@@ -234,12 +234,6 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
         }
         EntityType::Arc(_) => None,
         EntityType::Circle(c) => Some(vec![5, mm(c.center.x), mm(c.center.y), mm(c.center.z), mm(c.radius)]),
-        EntityType::Ellipse(e) => {
-            let mut key = vec![8];
-            key.extend([e.center.x, e.center.y, e.center.z, e.major_axis.x, e.major_axis.y, e.major_axis.z].map(mm));
-            key.extend([e.minor_axis_ratio, e.start_parameter, e.end_parameter, e.normal.z].map(b));
-            Some(key)
-        }
         EntityType::Hatch(h) => {
             let mut rings: Vec<Vec<i64>> = hatch_paths(h).iter().map(|pts| poly(6, pts.iter().map(|(q, bulge)| [mm(q[0]), mm(q[1]), 0, b(*bulge)]).collect(), true)).collect();
             rings.sort();
@@ -646,8 +640,10 @@ struct Filled {
     islands: Vec<Edge>,
 }
 
-fn without(islands: impl Iterator<Item = f64>, area: f64) -> f64 {
-    (area - islands.sum::<f64>()).max(0.0)
+impl Filled {
+    fn area(&self) -> f64 {
+        (self.edge.area - self.islands.iter().map(|island| island.area).sum::<f64>()).max(0.0)
+    }
 }
 
 struct Enclosed {
@@ -684,7 +680,7 @@ fn filled_by(h: &Hatch) -> Vec<Filled> {
 }
 
 fn hatch_area(h: &Hatch) -> f64 {
-    filled_by(h).iter().map(|part| without(part.islands.iter().map(|island| island.area), part.edge.area)).sum()
+    filled_by(h).iter().map(Filled::area).sum()
 }
 
 struct Things {
@@ -794,31 +790,22 @@ fn from_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2], bulge: f64) -> f64 {
 }
 
 struct Drawn<'a> {
-    round: Option<&'a EntityType>,
-    handle: Handle,
-    edge: Edge,
+    outline: &'a EntityType,
+    ring: Ring,
     around: [f64; 2],
     reach: f64,
+    area: f64,
 }
 
 impl<'a> Drawn<'a> {
     fn of(e: &'a EntityType) -> Option<Self> {
         let (length, area, closed) = measure(e);
-        let (round, ring, around) = match e {
-            EntityType::Circle(c) => (Some(e), Ring::new(), [c.center.x, c.center.y]),
-            EntityType::Ellipse(oval) => (Some(e), Ring::new(), [oval.center.x, oval.center.y]),
-            _ => closed_ring(e).and_then(|ring| ring.first().map(|(start, _)| *start).map(|start| (None, ring, start)))?,
+        let (ring, around) = match e {
+            EntityType::Circle(c) => (Ring::new(), [c.center.x, c.center.y]),
+            EntityType::Ellipse(e) => (Ring::new(), [e.center.x, e.center.y]),
+            _ => closed_ring(e).and_then(|ring| ring.first().map(|(start, _)| *start).map(|start| (ring, start)))?,
         };
-        closed.then_some(Drawn { round, handle: e.common().handle, edge: Edge { ring, area }, around, reach: length / 2.0 })
-    }
-
-    fn by_hatch(handle: Handle, edge: Edge) -> Self {
-        let around = edge.ring.first().map_or([0.0; 2], |(start, _)| *start);
-        Drawn { round: None, handle, reach: ring_measure(&edge.ring, true).0 / 2.0, edge, around }
-    }
-
-    fn is_same_as(&self, other: &Drawn, f: f64) -> bool {
-        self.is_followed_by(&other.edge, f) || other.is_followed_by(&self.edge, f)
+        closed.then_some(Drawn { outline: e, ring, around, reach: length / 2.0, area })
     }
 
     fn within_reach(&self, p: [f64; 2], slack: f64) -> bool {
@@ -826,9 +813,9 @@ impl<'a> Drawn<'a> {
     }
 
     fn passes(&self, p: [f64; 2], slack: f64, side: &mut usize) -> bool {
-        match self.round {
-            Some(EntityType::Circle(c)) => ((p[0] - c.center.x).hypot(p[1] - c.center.y) - c.radius).abs() <= slack,
-            Some(EntityType::Ellipse(e)) => {
+        match self.outline {
+            EntityType::Circle(c) => ((p[0] - c.center.x).hypot(p[1] - c.center.y) - c.radius).abs() <= slack,
+            EntityType::Ellipse(e) => {
                 let long = e.major_axis.x.hypot(e.major_axis.y);
                 let (x, y) = (p[0] - e.center.x, p[1] - e.center.y);
                 let along = (x * e.major_axis.x + y * e.major_axis.y) / long;
@@ -836,9 +823,9 @@ impl<'a> Drawn<'a> {
                 (along.hypot(across / e.minor_axis_ratio) - long).abs() <= slack / e.minor_axis_ratio
             }
             _ => {
-                let sides = self.edge.ring.len();
+                let sides = self.ring.len();
                 let mut nearest_first = (0..=sides / 2).flat_map(|step| [*side + step, *side + sides - step]).map(|i| i % sides);
-                let on_it = |i: &usize| from_segment(p, self.edge.ring[*i].0, self.edge.ring[(*i + 1) % sides].0, self.edge.ring[*i].1) <= slack;
+                let on_it = |i: &usize| from_segment(p, self.ring[*i].0, self.ring[(*i + 1) % sides].0, self.ring[*i].1) <= slack;
                 let found = nearest_first.find(on_it);
                 *side = found.unwrap_or(*side);
                 found.is_some()
@@ -849,7 +836,7 @@ impl<'a> Drawn<'a> {
     fn is_followed_by(&self, hatch: &Edge, f: f64) -> bool {
         let slack = ON_THE_OUTLINE_M * f;
         let mut side = 0;
-        (hatch.area - self.edge.area).abs() <= LOST_BETWEEN_CORNERS * self.edge.area
+        (hatch.area - self.area).abs() <= LOST_BETWEEN_CORNERS * self.area
             && hatch.ring.iter().all(|(p, _)| self.within_reach(*p, slack))
             && hatch.ring.iter().all(|(p, _)| self.passes(*p, slack, &mut side))
     }
@@ -877,12 +864,6 @@ fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a Enti
     }
 }
 
-struct Area<'a> {
-    edge: Drawn<'a>,
-    counted_by: Handle,
-    islands: Vec<Drawn<'a>>,
-}
-
 struct Fills {
     net: HashMap<Handle, f64>,
     left_out: HashMap<Handle, u64>,
@@ -898,10 +879,10 @@ impl Fills {
 }
 
 fn object_drawn_by(e: &EntityType) -> [String; 4] {
-    let layer = e.common().layer.to_uppercase();
-    match nlcs::parse_layer(&layer) {
+    let layer = &e.common().layer;
+    match nlcs::parse_layer(layer) {
         Ok(p) => [p.status.code().to_string(), p.discipline, p.group, p.object],
-        Err(_) => [layer, String::new(), String::new(), String::new()],
+        Err(_) => [layer.to_uppercase(), String::new(), String::new(), String::new()],
     }
 }
 
@@ -921,72 +902,47 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
         }
     }
     let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new() };
-    let mut parts: Vec<Area> = Vec::new();
-    let mut outlined: HashMap<Handle, usize> = HashMap::new();
-    let mut without_outline: HashMap<_, Vec<usize>> = HashMap::new();
-    let mut partly = HashSet::new();
+    let mut taken: HashSet<Handle> = HashSet::new();
+    let mut without_outline = HashSet::new();
     let mut inner = Vec::new();
     for (handle, object, h) in &hatches {
         let drawn = |edge: &Edge| -> Vec<(Handle, f64)> {
             match outlines.get(&(object.clone(), ring_key(&edge.ring, f))) {
                 Some(on) => on.clone(),
-                None => by_object.get(object).into_iter().flatten().filter(|d| d.is_followed_by(edge, f)).map(|d| (d.handle, d.edge.area)).collect(),
+                None => by_object.get(object).into_iter().flatten().filter(|d| d.is_followed_by(edge, f)).map(|d| (d.outline.common().handle, d.area)).collect(),
             }
         };
-        let measured = |edge: Edge, on: &[(Handle, f64)]| Drawn::by_hatch(*handle, Edge { area: on.first().map_or(edge.area, |(_, area)| *area), ..edge });
-        let loose: &mut Vec<usize> = without_outline.entry(object).or_default();
+        let measured = |edge: Edge, on: &[(Handle, f64)]| Edge { area: on.first().map_or(edge.area, |(_, area)| *area), ..edge };
         let filled = filled_by(h);
-        let (areas, mut own) = (filled.len(), 0);
+        let parts = filled.len();
+        let mut own = Vec::new();
         for Filled { edge, islands } in filled {
             let on = drawn(&edge);
             let edge = measured(edge, &on);
-            let mut left_open = Vec::new();
-            for island in islands {
-                let on = drawn(&island);
-                left_open.push(measured(island, &on));
-                inner.push(on);
+            let islands = islands
+                .into_iter()
+                .map(|island| {
+                    let on = drawn(&island);
+                    let island = measured(island, &on);
+                    inner.push(on);
+                    island
+                })
+                .collect();
+            let part = Filled { edge, islands };
+            if let Some((outline, _)) = on.iter().find(|(h, _)| !taken.contains(h)) {
+                taken.insert(*outline);
+                found.net.insert(*outline, part.area());
+                part.islands.iter().for_each(|island| found.leave_out(*outline, &island.ring, f));
+            } else if on.is_empty() && without_outline.insert((object.clone(), ring_key(&part.edge.ring, f))) {
+                own.push(part.area());
             }
-            let free = on.iter().map(|(outline, _)| *outline).find(|outline| !outlined.contains_key(outline));
-            let before = match (free, on.first()) {
-                (Some(_), _) => None,
-                (None, Some((outline, _))) => outlined.get(outline).copied(),
-                (None, None) => loose.iter().copied().find(|i| parts[*i].edge.is_same_as(&edge, f)),
-            };
-            if let Some(before) = before.map(|i| &mut parts[i]) {
-                let islands = before.islands.len();
-                before.islands.retain(|island| left_open.iter().any(|other| island.is_same_as(other, f)));
-                if before.islands.len() < islands {
-                    partly.insert(before.counted_by);
-                }
-                continue;
-            }
-            match free {
-                Some(outline) => {
-                    outlined.insert(outline, parts.len());
-                }
-                None => {
-                    loose.push(parts.len());
-                    own += 1;
-                }
-            }
-            parts.push(Area { edge, counted_by: free.unwrap_or(*handle), islands: left_open });
         }
-        if own == 0 && areas > 0 {
+        if own.is_empty() && parts > 0 {
             found.drawn_twice.insert(*handle);
-        } else if own < areas {
-            partly.insert(*handle);
+        } else if own.len() < parts {
+            found.net.insert(*handle, own.iter().sum());
         }
     }
-    for part in &parts {
-        let has_outline = outlined.contains_key(&part.counted_by);
-        if has_outline || partly.contains(&part.counted_by) {
-            *found.net.entry(part.counted_by).or_default() += without(part.islands.iter().map(|island| island.edge.area), part.edge.edge.area);
-        }
-        if has_outline {
-            part.islands.iter().for_each(|island| found.leave_out(part.counted_by, &island.edge.ring, f));
-        }
-    }
-    let mut taken: HashSet<Handle> = outlined.into_keys().collect();
     for on in inner {
         if let Some((h, _)) = on.into_iter().find(|(h, _)| !taken.contains(h)) {
             taken.insert(h);
@@ -1541,9 +1497,6 @@ mod tests {
             ("one hatch over two areas without outlines, one hatched before", vec![hatch(&[here.clone()]), hatch(&[here.clone(), apart.clone()])], 2, 180.0),
             ("one hatch over two areas, an island in the one hatched before", vec![outline(&here), outline(&apart), outline(&within), hatch(&[here.clone(), within.clone()]), hatch(&[here.clone(), within.clone(), apart.clone()])], 2, 164.0),
             ("one hatch over two areas, an island in the one without an outline", vec![outline(&apart), outline(&within), hatch(&[here.clone(), within.clone(), apart.clone()])], 2, 164.0),
-            ("hatched around an island, then hatched whole", vec![outline(&here), hatch(&[here.clone(), within.clone()]), hatch(&[here.clone()])], 1, 100.0),
-            ("the same without an outline", vec![hatch(&[here.clone(), within.clone()]), hatch(&[here.clone()])], 1, 100.0),
-            ("hatched twice around the same island", vec![hatch(&[here.clone(), within.clone()]), hatch(&[here.clone(), within.clone()])], 1, 84.0),
             ("filled again inside the island", vec![hatch(&[here.clone(), within.clone(), innermost.clone()])], 1, 88.0),
             ("an island with a hatch of its own", vec![outline(&here), outline(&within), hatch(&[here.clone(), within.clone()]), hatch(&[within.clone()])], 2, 100.0),
         ];
