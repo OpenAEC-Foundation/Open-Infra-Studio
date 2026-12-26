@@ -1,6 +1,8 @@
 use ocs_plugin_api::host::codec::{CadDocument, EntityType};
 
 use super::as_profiel::{Outlines, SectionView};
+use super::heights::HeightReference;
+use super::riool_in_profiel::{Sewers, Traced};
 use super::{Ctx, Maaiveld};
 use crate::datum::Datum;
 use crate::gis::crs::XY;
@@ -10,7 +12,7 @@ use crate::nlcs::{self, LayerSpec};
 use crate::things::ground::{datum_of, Ground};
 use crate::things::kinds::Kinds;
 use crate::things::shape::Geometry;
-use crate::things::views::section::{Nearby, Trace, Tracer, Untraced};
+use crate::things::views::section::{Nearby, Strip, Trace, Tracer, Untraced};
 use crate::things::views::{Looks, Shown};
 
 pub struct Cuttable {
@@ -79,7 +81,7 @@ impl Buried {
     }
 }
 
-fn spec_of(name: &str) -> LayerSpec {
+pub(super) fn spec_of(name: &str) -> LayerSpec {
     if let Ok(p) = nlcs::parse_layer(name) {
         if let Some(obj) = nlcs::object_by_name(&p.group, &p.object) {
             let element = match p.element.as_str() {
@@ -280,14 +282,18 @@ pub fn things_along(doc: &CadDocument, around: &CadDocument, area: [f64; 4]) -> 
     found
 }
 
-pub fn things_fingerprint(shown: &[Shown]) -> Option<String> {
-    let mut parts: Vec<String> = shown.iter().map(|s| super::labels::fingerprint(&[], &[format!("{} {:?} {:?}", s.id, s.record, s.geometry)])).collect();
+pub fn objects_fingerprint(shown: &[Shown], sewers: &Sewers) -> Option<String> {
+    let things = shown.iter().map(|s| super::labels::fingerprint(&[], &[format!("{} {:?} {:?}", s.id, s.record, s.geometry)]));
+    let mut parts: Vec<String> = things.chain(sewers.fingerprints()).collect();
     parts.sort();
     (!parts.is_empty()).then(|| super::labels::fingerprint(&[], &parts))
 }
 
 pub struct Things {
     shown: Vec<Shown>,
+    sewers: Sewers,
+    ground_reference: HeightReference,
+    sewers_reference: HeightReference,
     kinds: Kinds,
     looks: Looks,
     ground: Option<Ground>,
@@ -295,27 +301,34 @@ pub struct Things {
 }
 
 impl Things {
-    pub fn read(ctx: &Ctx, doc: &CadDocument, around: &CadDocument, area: [f64; 4], surface: &Maaiveld) -> Things {
+    pub fn read(ctx: &Ctx, doc: &CadDocument, around: &CadDocument, area: [f64; 4], surface: &Maaiveld, lines: &[Vec<XY>], strip: Option<Strip>) -> Result<Things, String> {
         let shown = things_along(doc, around, area);
+        let sewers = Sewers::read(doc, around, area, ctx.f)?;
         let kinds = crate::things::copies::kinds_or_shipped();
         let region = ctx.site.as_ref().map_or(crate::localisation::Region::International, |s| s.region);
         let project = ctx.site.as_ref().and_then(crate::things::place::project_datum);
         let datum = Tracer::common_datum(&shown, &kinds, datum_of(&surface.reference()), project);
         let ground = if shown.is_empty() { None } else { Ground::read(doc, ctx.f).ok().flatten() };
-        Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, kinds, ground, datum }
+        let sewers_reference = sewers.reference(&surface.reference(), lines, strip, ctx.f);
+        Ok(Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, sewers, ground_reference: surface.reference(), sewers_reference, kinds, ground, datum })
     }
 
     pub fn fingerprint(&self) -> Option<String> {
-        things_fingerprint(&self.shown)
+        objects_fingerprint(&self.shown, &self.sewers)
     }
 
     pub fn heights_said(&self, surface: &Maaiveld) -> String {
         let ground = surface.reference();
-        match self.datum.filter(|_| !self.shown.is_empty()) {
+        let of_the_objects = self.datum.filter(|_| !self.shown.is_empty()).map(Datum::name).or_else(|| self.sewers_reference.known().then(|| self.sewers_reference.label()));
+        match of_the_objects {
             _ if ground.known() => tr_format!("hoogtes in {}", "heights in {}", ground.label()),
-            Some(objects) => tr_format!("maaiveld zonder genoemd peil, objecten in {}", "ground without a named height datum, objects in {}", objects.name()),
+            Some(objects) => tr_format!("maaiveld zonder genoemd peil, objecten in {}", "ground without a named height datum, objects in {}", objects),
             None => tr("maaiveld zonder genoemd peil", "ground without a named height datum").to_string(),
         }
+    }
+
+    pub fn trace_sewers(&self, line: &[XY], strip: Option<Strip>) -> Traced {
+        self.sewers.trace(line, strip, &self.sewers_reference, self.looks.unit_factor)
     }
 
     pub fn trace(&self, line: &[XY], near: Nearby) -> (Vec<Trace>, Vec<Untraced>) {
@@ -331,9 +344,15 @@ pub struct Label {
     pub words: String,
 }
 
-pub fn stacked(mut labels: Vec<Label>, letter: f64, line: f64) -> Vec<Label> {
-    labels.sort_by(|a, b| a.at[0].total_cmp(&b.at[0]));
+pub const LABEL_LETTER_MM: f64 = 1.45;
+
+pub fn stacked(mut labels: Vec<Label>, letter: f64, line: f64, (left, right): (f64, f64)) -> Vec<Label> {
     let half = |l: &Label| l.words.chars().count() as f64 * letter / 2.0;
+    for l in &mut labels {
+        let half = half(l).min((right - left) / 2.0);
+        l.at[0] = l.at[0].min(right - half).max(left + half);
+    }
+    labels.sort_by(|a, b| a.at[0].total_cmp(&b.at[0]));
     let mut placed: Vec<Label> = Vec::new();
     for mut l in labels {
         while let Some(z) = placed.iter().filter(|p| (p.at[0] - l.at[0]).abs() < half(p) + half(&l) && (p.at[1] - l.at[1]).abs() < line * 0.999).map(|p| p.at[1]).reduce(f64::max) {
