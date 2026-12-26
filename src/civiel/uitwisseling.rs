@@ -60,6 +60,7 @@ impl Surface {
 pub struct Axis {
     pub name: String,
     pub start: f64,
+    pub status: char,
     pub segs: Vec<Seg>,
     pub ground: Option<(String, Vec<(f64, f64)>)>,
     pub design: Option<Vec<Pvi>>,
@@ -143,11 +144,14 @@ pub struct Model {
     pub surfaces: Vec<Surface>,
     pub axes: Vec<Axis>,
     pub corridors: Vec<Corridor>,
+    pub features: Vec<(FeatureLine, char)>,
+    pub sewers: Vec<super::riool::Net>,
+    pub sewer_objects_apart: usize,
 }
 
 impl Model {
     pub fn is_empty(&self) -> bool {
-        self.points.is_empty() && self.surfaces.is_empty() && self.axes.is_empty() && self.corridors.is_empty()
+        self.points.is_empty() && self.surfaces.is_empty() && self.axes.is_empty() && self.corridors.is_empty() && self.features.is_empty() && self.sewers.iter().all(|net| net.leidingen.iter().all(|l| l.bobs().is_none()))
     }
 }
 
@@ -195,6 +199,10 @@ pub(crate) fn record_key(e: &EntityType) -> String {
         .unwrap_or_default()
 }
 
+fn status_of(e: &EntityType) -> char {
+    e.common().layer.chars().next().unwrap_or('B').to_ascii_uppercase()
+}
+
 fn unique(name: &str, taken: &mut HashSet<String>) -> String {
     let mut n = name.to_string();
     let mut i = 2;
@@ -207,7 +215,7 @@ fn unique(name: &str, taken: &mut HashSet<String>) -> String {
 
 pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, String> {
     progress(tr("Tekening lezen…", "Reading the drawing…").into());
-    let doc = super::document(&["tin", "as", "lengteprofiel", "ontwerpprofiel", "corridor", "punten"], &[])?;
+    let doc = super::document(&["tin", "as", "lengteprofiel", "ontwerpprofiel", "corridor", "punten", "kantlijn", "riool"], &[])?;
     let selection: HashSet<Handle> = if all { HashSet::new() } else { crate::bridge::selection()?.into_iter().collect() };
     let index = crate::bridge::index_read();
     let scope = Scope { all, selection };
@@ -221,6 +229,9 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
     }));
     let mut model = gather_from(ctx, &doc, &scope, &index, &mut ground, progress)?;
     drop(ground);
+    if scope.all || scope.selection.is_empty() {
+        model.sewer_objects_apart = super::riool::pipes_from_a_source()?;
+    }
     model.ground_warning = [ground_warning, model.ground_warning.take()].into_iter().flatten().reduce(|a, b| format!("{a}. {b}"));
     model.name = ctx.site.as_ref().map(|s| s.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(crate::bridge::drawing_name);
     Ok(model)
@@ -291,7 +302,7 @@ pub fn gather_from(
         if !matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_)) || !layer.contains("-OG-TRIANGULATIE-") {
             continue;
         }
-        let status = layer.chars().next().unwrap_or('B').to_ascii_uppercase();
+        let status = status_of(e);
         let key = if super::levering::placed_only(e) { terrains.delivery(e) } else { terrains.key(e) };
         match groups.iter_mut().find(|g| g.0 == status && g.1 == key) {
             Some(g) => g.2.push(e.common().handle),
@@ -382,6 +393,7 @@ pub fn gather_from(
         model.axes.push(Axis {
             name,
             start: al.start,
+            status: status_of(e),
             segs: al.segs.iter().map(|s| seg_to_project(ctx, s)).collect(),
             ground: profile,
             design: super::corridor::profile_of(doc, e.common().handle, &al.name),
@@ -478,6 +490,20 @@ pub fn gather_from(
     for c in model.corridors.iter_mut() {
         c.surface = c.surface.and_then(|i| new_index[i]);
     }
+    let mut taken = HashSet::new();
+    for e in doc.model_space_entities().filter(|e| scope.wants([&e.common().handle])) {
+        let (EntityType::Polyline3D(line), Some(name)) = (e, data_value(e, "kantlijn")) else { continue };
+        let mut pts: Vec<P3> = line.vertices.iter().map(|v| to_project([v.position.x, v.position.y, v.position.z])).collect();
+        if line.flags.closed {
+            pts.extend(pts.first().copied());
+        }
+        model.height_references.add_for(e, super::heights::HeightReference::from_object(e).or_as_ground());
+        model.features.push((FeatureLine { name: unique(&name, &mut taken), kind: LineKind::Other, offset: None, pts }, status_of(e)));
+    }
+    for g in super::riool::lees(doc, ctx).into_iter().filter(|g| scope.wants(&g.handles)) {
+        model.height_references.extend(&g.net.references);
+        model.sewers.push(g.net);
+    }
     if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
         model.height_references.add(super::heights::HeightReference::as_ground());
     }
@@ -513,6 +539,7 @@ pub(crate) fn sample_model() -> Model {
         axes: vec![Axis {
             name: "As 1".into(),
             start: 100.0,
+            status: 'N',
             segs: al.segs.clone(),
             ground: Some(("Terrein 1".into(), vec![(0.0, 0.6), (len / 2.0, 0.9), (len, 1.2)])),
             design: Some(super::as_profiel::fit_curves(&[(0.0, 1.5), (60.0, 2.5), (len, 1.0)], 30.0)),
@@ -524,8 +551,39 @@ pub(crate) fn sample_model() -> Model {
             lines: vec![FeatureLine { name: "Corridor As 1 Kant verharding links".into(), kind: LineKind::Pavement, offset: Some(-3.25), pts: vec![at(-80.0, -16.75, 1.4), at(-40.0, -16.75, 1.6)] }],
             ..Default::default()
         }],
+        features: vec![(FeatureLine { name: "Oever".into(), kind: LineKind::Other, offset: None, pts: vec![at(-60.0, 30.0, 0.2), at(-20.0, 32.0, 0.4), at(20.0, 30.0, 0.3)] }, 'B')],
+        sewers: vec![sample_sewer([o[0] - 40.0, o[1] - 10.0])],
+        sewer_objects_apart: 0,
     }
 }
+
+#[cfg(test)]
+fn sample_sewer(at: XY) -> super::riool::Net {
+    use super::riool::{Leiding, Materiaal, Net, Put, Stelsel};
+    use crate::gis::site::Metric;
+    let put = |name: &str, east: f64, ground: f64, size: Option<[f64; 2]>| {
+        let mut p = Put::new(name.into(), Metric::from_metres([at[0] + east, at[1]]), Stelsel::Dwa, size);
+        p.maaiveld = Some(ground);
+        p
+    };
+    let pipe = |from, to, dn, material, inverts: (f64, f64), existing| {
+        let mut l = Leiding::new(from, to, dn, material, Stelsel::Dwa);
+        (l.bob_van, l.bob_naar, l.bestaand) = (Some(inverts.0), Some(inverts.1), existing);
+        l
+    };
+    let mut culvert = pipe(1, 2, 300.0, Materiaal::Beton, (-1.06, -1.2), true);
+    culvert.stelsel = Stelsel::NietOpgegeven;
+    culvert.keep_source_kind("Duiker");
+    let mut last = put("V03", 90.0, 1.1, Some([800.0, 1000.0]));
+    last.bestaand = true;
+    Net {
+        naam: "Riool & 1".into(),
+        putten: vec![put("V01", 0.0, 1.25, Some([800.0, 0.0])), put("V02", 50.0, 1.2, None), last],
+        leidingen: vec![pipe(0, 1, 250.0, Materiaal::Pvc, (-0.85, -1.05), false), culvert],
+        references: super::heights::HeightReference::nap().into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
 

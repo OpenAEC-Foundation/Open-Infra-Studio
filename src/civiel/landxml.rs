@@ -14,6 +14,9 @@ use crate::gis::crs::{self, XY};
 use crate::lang::tr;
 use crate::nlcs::Element;
 use super::puntenwolk::trf;
+use crate::nlcs::Status;
+
+mod pipes;
 
 #[derive(Debug, Default)]
 pub struct LandXml {
@@ -26,7 +29,65 @@ pub struct LandXml {
     pub warnings: Vec<String>,
     pub dates: super::levering::Dates,
     pub surface_dates: Vec<super::levering::Dates>,
-    pub proposed: Vec<String>,
+    pub surface_states: Vec<Option<Stated>>,
+    pub features: Vec<XmlFeature>,
+    pub networks: Vec<pipes::Network>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stated {
+    Existing,
+    Proposed,
+}
+
+fn state_of(node: roxmltree::Node) -> Option<Stated> {
+    let said = node.attribute("state")?;
+    [("existing", Stated::Existing), ("proposed", Stated::Proposed)].into_iter().find(|(word, _)| said.eq_ignore_ascii_case(word)).map(|(_, state)| state)
+}
+
+#[derive(Debug, Clone)]
+pub enum Design {
+    AsStated { also: Vec<String> },
+    Everything,
+}
+
+impl Default for Design {
+    fn default() -> Self {
+        Design::AsStated { also: Vec::new() }
+    }
+}
+
+impl Design {
+    fn status(&self, stated: Option<Stated>, setting: Status) -> Status {
+        if matches!(self, Design::Everything) { Status::N } else { status_for(stated, setting) }
+    }
+
+    fn also(&self) -> &[String] {
+        match self {
+            Design::AsStated { also } => also,
+            Design::Everything => &[],
+        }
+    }
+}
+
+fn status_for(stated: Option<Stated>, setting: Status) -> Status {
+    match (stated, setting) {
+        (Some(Stated::Proposed), _) => Status::N,
+        (Some(Stated::Existing), Status::N) => Status::B,
+        _ => setting,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct XmlFeature {
+    pub name: String,
+    pub state: Option<Stated>,
+    pub points: Vec<P3>,
+}
+
+struct FeaturePoint {
+    at: XY,
+    height: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +96,8 @@ pub struct XmlAlignment {
     pub start: f64,
     pub segs: Vec<Seg>,
     pub spirals: usize,
+    pub state: Option<Stated>,
+    pub design: Vec<(f64, f64, f64)>,
 }
 
 fn local<'a>(n: &roxmltree::Node<'a, '_>) -> &'a str {
@@ -82,6 +145,20 @@ fn number_attr(n: roxmltree::Node, name: &str, unit: f64) -> Result<Option<f64>,
         if !value.is_finite() { return Err(crate::lang::tr_format!("LandXML: niet-eindig {name}", "LandXML: {name} is not finite")); }
         Ok(value)
     }).transpose()
+}
+
+fn arc_between(a: XY, b: XY, c: XY, ccw: bool) -> Result<Seg, String> {
+    let r = (a[0] - c[0]).hypot(a[1] - c[1]);
+    if !r.is_finite() || r <= 0.0 { return Err(crate::lang::tr("LandXML: ongeldige boogstraal", "LandXML: invalid curve radius").into()); }
+    let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
+    let a1 = (b[1] - c[1]).atan2(b[0] - c[0]);
+    let mut sweep = a1 - a0;
+    if ccw && sweep <= 0.0 {
+        sweep += 2.0 * PI;
+    } else if !ccw && sweep >= 0.0 {
+        sweep -= 2.0 * PI;
+    }
+    Ok(Seg::Arc { c, r, a0, sweep })
 }
 
 fn unit_of(name: &str) -> Result<f64, String> {
@@ -193,6 +270,16 @@ fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<String, Strin
         alignment.segs = alignment.segs.iter().map(|seg| carried(seg, &place)).collect::<Result<_, _>>()?;
         placement.end_object(true);
     }
+    for feature in &mut x.features {
+        for p in &mut feature.points {
+            [p[0], p[1]] = place([p[0], p[1]])?;
+        }
+        placement.end_object(true);
+    }
+    for put in x.networks.iter_mut().flat_map(|n| &mut n.net.putten) {
+        put.xy = Metric::from_metres(place(put.xy.metres())?);
+        placement.end_object(true);
+    }
     Ok(placement.note(&site.crs).unwrap_or_else(|| format!("{} {system} → {}: {}.", tr("Omgerekend", "Converted"), site.crs, crs::Accuracy::Exact.describe())))
 }
 
@@ -265,9 +352,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         }
         if !faces.is_empty() {
             let name = surf.attribute("name").unwrap_or("Oppervlak").to_string();
-            if surf.attribute("state").is_some_and(|s| s.eq_ignore_ascii_case("proposed")) {
-                out.proposed.push(name.clone());
-            }
+            out.surface_states.push(state_of(surf));
             out.surface_dates.push(surface_dates(surf, &out.dates));
             out.surfaces.push((name, faces));
         }
@@ -289,18 +374,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 ("Line", Some(a), Some(b)) => segs.push(Seg::Line { a, b }),
                 ("Curve", Some(a), Some(b)) => {
                     let c = en(child(g, "Center"), unit, &points)?.ok_or(crate::lang::tr("LandXML: Curve zonder Center", "LandXML: Curve without Center"))?;
-                    let r = (a[0] - c[0]).hypot(a[1] - c[1]);
-                    if !r.is_finite() || r <= 0.0 { return Err(crate::lang::tr("LandXML: ongeldige boogstraal", "LandXML: invalid curve radius").into()); }
-                    let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
-                    let a1 = (b[1] - c[1]).atan2(b[0] - c[0]);
-                    let ccw = g.attribute("rot") != Some("cw");
-                    let mut sweep = a1 - a0;
-                    if ccw && sweep <= 0.0 {
-                        sweep += 2.0 * PI;
-                    } else if !ccw && sweep >= 0.0 {
-                        sweep -= 2.0 * PI;
-                    }
-                    segs.push(Seg::Arc { c, r, a0, sweep });
+                    segs.push(arc_between(a, b, c, g.attribute("rot") != Some("cw"))?);
                 }
                 ("Spiral", Some(a), Some(b)) => {
                     let len = number_attr(g, "length", unit)?.unwrap_or_else(|| (b[0] - a[0]).hypot(b[1] - a[1]));
@@ -336,18 +410,30 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 start: number_attr(al, "staStart", unit)?.unwrap_or(0.0),
                 segs,
                 spirals,
+                state: state_of(al),
+                design: design_line(al, unit)?,
             });
         }
         Ok(())
         })();
         if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("LandXML: Alignment {} overgeslagen: {error}", "LandXML: Alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
-    if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
-        return Err(crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file").into());
+    for node in root.descendants().filter(|n| n.is_element() && local(n) == "PlanFeature") {
+        let name = node.attribute("name").unwrap_or(tr("Kantlijn", "Feature line")).to_string();
+        match feature_points(node, unit, &points) {
+            Ok(points) => out.features.push(XmlFeature { name, state: state_of(node), points }),
+            Err(why) => out.warnings.push(crate::lang::tr_format!("LandXML: PlanFeature {name} overgeslagen: {why}", "LandXML: PlanFeature {name} skipped: {why}")),
+        }
+    }
+    let (networks, said) = pipes::read(root, unit, &points)?;
+    out.networks = networks;
+    out.warnings.extend(said);
+    if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() && out.features.is_empty() && out.networks.is_empty() {
+        return Err(crate::lang::tr("geen punten, oppervlakken, assen, kantlijnen of riolen in dit LandXML-bestand", "no points, surfaces, alignments, feature lines or pipe networks in this LandXML file").into());
     }
     if let Some(crs) = child(root, "CoordinateSystem") {
         out.stated_systems = stated_systems(crs);
-        if !out.points.is_empty() || !out.surfaces.is_empty() {
+        if !out.points.is_empty() || !out.surfaces.is_empty() || !out.features.is_empty() || !out.networks.is_empty() {
             out.vertical = super::heights::HeightReference::new(
                 crs.attribute("verticalDatum").unwrap_or_default(),
                 crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
@@ -357,7 +443,71 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     Ok(out)
 }
 
-fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, bool, super::levering::Dates)> {
+fn design_line(alignment: roxmltree::Node, unit: f64) -> Result<Vec<(f64, f64, f64)>, String> {
+    let profiles: Vec<_> = children(alignment, "Profile").flat_map(|p| children(p, "ProfAlign")).filter(|p| state_of(*p) != Some(Stated::Existing)).collect();
+    let Some(profile) = profiles.last() else { return Ok(Vec::new()) };
+    let mut line = Vec::new();
+    for node in profile.children().filter(|c| c.is_element() && matches!(local(c), "PVI" | "ParaCurve" | "UnsymParaCurve" | "CircCurve")) {
+        let v = numbers(node.text().unwrap_or(""), unit)?;
+        let [station, height] = v[..] else { return Err(tr("LandXML: een PVI verwacht station en hoogte", "LandXML: a PVI needs a station and a height").into()) };
+        let mut length = 0.0;
+        for part in ["length", "lengthIn", "lengthOut"] {
+            length += number_attr(node, part, unit)?.unwrap_or(0.0);
+        }
+        line.push((station, height, length));
+    }
+    Ok(line)
+}
+
+fn feature_points<'a, 'i>(feature: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>) -> Result<Vec<P3>, String> {
+    let geometry = child(feature, "CoordGeom").ok_or_else(|| tr("geen lijn (CoordGeom)", "no line (CoordGeom)").to_owned())?;
+    let at = |node: Option<roxmltree::Node<'a, 'i>>| -> Result<FeaturePoint, String> {
+        let node = node.ok_or_else(|| tr("begin- of eindpunt ontbreekt", "its start or end is missing").to_owned())?;
+        match point_values(node, unit, points, 0)?[..] {
+            [n, e] => Ok(FeaturePoint { at: [e, n], height: None }),
+            [n, e, z] => Ok(FeaturePoint { at: [e, n], height: Some(z) }),
+            _ => Err(tr("een punt verwacht twee of drie coördinaten", "a point needs two or three coordinates").into()),
+        }
+    };
+    let mut line: Vec<FeaturePoint> = Vec::new();
+    for part in geometry.children().filter(|c| c.is_element()) {
+        match local(&part) {
+            "Line" => line.extend([at(child(part, "Start"))?, at(child(part, "End"))?]),
+            "Curve" => {
+                let (start, end) = (at(child(part, "Start"))?, at(child(part, "End"))?);
+                let centre = at(child(part, "Center"))?.at;
+                let arc = arc_between(start.at, end.at, centre, part.attribute("rot") != Some("cw"))?;
+                let pieces = (arc.length() / CHORD_M).ceil().clamp(1.0, 200.0) as usize;
+                let between = |i: usize| i as f64 / pieces as f64;
+                line.extend((0..=pieces).map(|i| FeaturePoint {
+                    at: arc.at(arc.length() * between(i)).0,
+                    height: start.height.zip(end.height).map(|(a, b)| a + (b - a) * between(i)),
+                }));
+            }
+            "IrregularLine" => {
+                let list = child(part, "PntList3D").or_else(|| child(part, "PntList2D")).ok_or_else(|| tr("geen punten", "no points").to_owned())?;
+                let size = if local(&list) == "PntList3D" { 3 } else { 2 };
+                let values = numbers(list.text().unwrap_or(""), unit)?;
+                line.extend(values.chunks_exact(size).map(|v| FeaturePoint { at: [v[1], v[0]], height: v.get(2).copied() }));
+            }
+            other => return Err(crate::lang::tr_format!("{other} in een lijn wordt niet gelezen", "{other} in a line is not read")),
+        }
+    }
+    let mut line: Vec<P3> = line.into_iter().map(|p| p.height.map(|z| [p.at[0], p.at[1], z])).collect::<Option<_>>().ok_or_else(|| tr("de lijn heeft geen hoogtes", "the line has no heights").to_owned())?;
+    line.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6 && (a[2] - b[2]).abs() < 1e-6);
+    if line.len() < 2 { Err(tr("minder dan twee punten", "fewer than two points").into()) } else { Ok(line) }
+}
+
+const CHORD_M: f64 = 1.0;
+
+struct NewSurface {
+    name: String,
+    tin: Tin,
+    status: Status,
+    dates: super::levering::Dates,
+}
+
+fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &Design) -> Vec<NewSurface> {
     let f = ctx.f;
     x.surfaces
         .iter()
@@ -367,20 +517,20 @@ fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, b
                 let q = ctx.drawn_at(Metric::from_metres([p[0], p[1]]));
                 [q[0], q[1], p[2] * f]
             })).collect();
-            let is_design = design.iter().any(|n| n.eq_ignore_ascii_case(name)) || x.proposed.contains(name);
+            let status = if design.also().iter().any(|n| n.eq_ignore_ascii_case(name)) { Status::N } else { design.status(x.surface_states.get(i).copied().flatten(), ctx.opt.nlcs.status) };
             let dates = x.surface_dates.get(i).cloned().unwrap_or_else(|| x.dates.clone());
-            Tin::from_faces(&d).map(|t| (name.clone(), t, is_design, dates))
+            Tin::from_faces(&d).map(|tin| NewSurface { name: name.clone(), tin, status, dates })
         })
         .collect()
 }
 
-pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super::levering::Choice, design: &[String], progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super::levering::Choice, design: &Design, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     progress(crate::lang::tr("LandXML lezen…", "Reading LandXML…").into());
     let mut x = parse(&text)?;
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    if let Some(n) = design.iter().find(|n| !x.surfaces.iter().any(|(s, _)| s.eq_ignore_ascii_case(n))) {
+    if let Some(n) = design.also().iter().find(|n| !x.surfaces.iter().any(|(s, _)| s.eq_ignore_ascii_case(n))) {
         return Err(trf!(
             "ONTWERP: geen oppervlak '{}' in dit bestand (wel: {})",
             "ONTWERP: no surface '{}' in this file (there are: {})",
@@ -390,45 +540,45 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     }
     let given = ctx.given_system()?;
     let system = ctx.site.as_ref().map(|site| convert_to(site, given, &mut x)).transpose()?.flatten();
-    let existing_status = ctx.opt.nlcs.status;
-    let design_ctx = if existing_status != crate::nlcs::Status::N {
+    let setting = ctx.opt.nlcs.status;
+    let with_status = |status: Status| {
         let mut o = opt.clone();
-        o.nlcs.status = crate::nlcs::Status::N;
-        Some(Ctx::new(&o)?)
-    } else {
-        None
+        o.nlcs.status = status;
+        Ctx::new(&o)
     };
+    let (design_ctx, existing_ctx) = (with_status(Status::N)?, with_status(status_for(Some(Stated::Existing), setting))?);
+    let drawn_as = |status: Status| if status == Status::N { &design_ctx } else { &existing_ctx };
     let mut surfaces_new = surfaces_of(&ctx, &x, design);
-    let mut standing = Vec::new();
+    let has_ground = surfaces_new.iter().any(|s| s.status == Status::B);
+    let ground_status = if has_ground { Status::B } else { setting };
+    let mut parts = Vec::new();
     if *choice == super::levering::Choice::Default && !surfaces_new.is_empty() {
         let doc = super::document(&["tin"], &[])?;
         let there = super::levering::Deliveries::read(&doc)?;
-        surfaces_new.retain(|(name, tin, is_design, _)| {
-            let status = if *is_design { crate::nlcs::Status::N } else { existing_status };
-            let found = there.holds(status, &file, Some(name), tin);
+        surfaces_new.retain(|NewSurface { name, tin, status, .. }| {
+            let found = there.holds(*status, None, Some(name), tin);
             if found {
-                standing.push(crate::lang::tr_format!("oppervlak {name} (staat er al, ongewijzigd)", "surface {name} (already here, unchanged)"));
+                parts.push(crate::lang::tr_format!("oppervlak {name} (staat er al, ongewijzigd)", "surface {name} (already here, unchanged)"));
             }
             !found
         });
     }
-    let ground: Vec<(&Tin, super::levering::Dates)> = surfaces_new.iter().filter(|s| !s.2 || design_ctx.is_none()).map(|s| (&s.1, s.3.clone())).collect();
-    let placement = super::levering::Placement::plan(choice, existing_status, super::levering::Origin::Survey, &ground)?;
+    let ground: Vec<(&Tin, super::levering::Dates)> = surfaces_new.iter().filter(|s| s.status == ground_status).map(|s| (&s.tin, s.dates.clone())).collect();
+    let placement = super::levering::Placement::plan(choice, ground_status, super::levering::Origin::Survey, &ground)?;
     let own: Vec<(&str, &str, &str)> = {
-        let b: Vec<_> = surfaces_new.iter().filter(|s| !s.2 || design_ctx.is_none()).collect();
+        let b: Vec<_> = surfaces_new.iter().filter(|s| s.status == ground_status).collect();
         let mut pairs = Vec::new();
         for (i, a) in b.iter().enumerate() {
             for (j, c) in b.iter().enumerate().skip(i + 1) {
-                if super::terrein::surfaces_overlap(&a.1, &c.1) {
+                if super::terrein::surfaces_overlap(&a.tin, &c.tin) {
                     let top = if placement.above(i, j) { a } else { c };
-                    pairs.push((a.0.as_str(), c.0.as_str(), top.0.as_str()));
+                    pairs.push((a.name.as_str(), c.name.as_str(), top.name.as_str()));
                 }
             }
         }
-        if existing_status == crate::nlcs::Status::B { pairs } else { Vec::new() }
+        if ground_status == Status::B { pairs } else { Vec::new() }
     };
     let mut out = Out::default();
-    let mut parts = standing;
     let mut n_points = 0;
     if !x.points.is_empty() {
         for p in &mut x.points {
@@ -439,54 +589,68 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     }
     let mut surfaces: Vec<(String, String)> = Vec::new();
     let mut i = 0;
-    for (name, tin, is_design, _) in &surfaces_new {
-        let (c, place) = match (&design_ctx, is_design) {
-            (Some(n), true) => (n, Vec::new()),
-            _ => {
-                i += 1;
-                (&ctx, placement.stamp(i - 1))
-            }
+    for NewSurface { name, tin, status, .. } in &surfaces_new {
+        let place = if *status == ground_status {
+            i += 1;
+            placement.stamp(i - 1)
+        } else {
+            Vec::new()
         };
-        let (spec, _, id) = super::terrein::draw_referenced(c, tin, name, &file, 0.0, &x.vertical, &place, &mut out)?;
+        let (spec, _, id) = super::terrein::draw_referenced(drawn_as(*status), tin, name, &file, 0.0, &x.vertical, &place, &mut out)?;
         surfaces.push((spec.name.chars().next().unwrap_or('B').to_string(), id));
-        let what = if *is_design && design_ctx.is_some() { trf!("ontwerp", "design") } else { String::new() };
+        let what = if *status == Status::N && ground_status != Status::N { trf!("ontwerp", "design") } else { String::new() };
         parts.push(crate::lang::tr_format!("oppervlak {name}{} ({} driehoeken)", "surface {name}{} ({} triangles)", if what.is_empty() { String::new() } else { format!(" ({what})") }, tin.triangles.len()));
     }
-    let axis_on = ctx.layer("AM", "AS", Element::G)?;
-    let axis_text = ctx.layer("AM", "AS", Element::T)?;
+    let own_lines = if x.features.is_empty() { Vec::new() } else { super::grading::lines_not_imported("LandXML")? };
+    let (features, there) = draw_features(&x, &|state| design.status(state, setting), &drawn_as, &file, &own_lines, &mut out)?;
+    if features > 0 {
+        parts.push(crate::lang::tr_format!("{features} kantlijnen", "{features} feature lines"));
+    }
+    if there > 0 {
+        parts.push(crate::lang::tr_format!("{there} kantlijnen van uzelf (staan er al, ongewijzigd)", "{there} feature lines of your own (already here, unchanged)"));
+    }
     let axes_doc = if x.alignments.is_empty() { None } else { Some(super::document(&["as"], &[])?) };
-    let mut revised: Vec<((Handle, Alignment), EntityType, EntityType, String, Out)> = Vec::new();
+    let mut revised: Vec<((Handle, Alignment), EntityType, EntityType, String, Out, Status)> = Vec::new();
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
+    let mut axis_layers: Vec<String> = Vec::new();
+    let mut axis_lengths: Vec<f64> = Vec::new();
     for a in &x.alignments {
+        let status = design.status(a.state, setting);
+        let ctx = drawn_as(status);
+        let axis = ctx.layer("AM", "AS", Element::G)?;
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect() };
+        axis_lengths.push(al.length() / ctx.f);
         let (poly, spiral_data) = al.to_polyline_data(0.001 * ctx.f);
         let mut pairs = vec![("as", a.name.clone()), ("beginstation", format!("{:.3}", a.start)), ("lengte_m", format!("{:.3}", al.length() / ctx.f)), ("bron", file.clone())];
         pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
         let d = record(&pairs);
         let mut e = EntityType::LwPolyline(poly);
         let c = e.common_mut();
-        c.layer = axis_on.name.clone();
+        c.layer = axis.name.clone();
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
         c.linetype_scale = ctx.k;
         c.extended_data.add_record(d);
         let found = match &axes_doc {
-            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(ctx.opt.nlcs.status))?.0,
+            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(status))?.0,
             None => None,
         };
         let old = match &found {
             Some((h, _)) => crate::bridge::entities(&[*h])?.into_iter().flatten().next(),
             None => None,
         };
+        let unchanged = matches!((&old, &found), (Some(old), Some((_, was))) if (was.start - a.start).abs() <= SAME_POINT_M && same_course(old, &e, SAME_POINT_M * ctx.f));
         match (old, found) {
+            (Some(_), Some((h, _))) if unchanged => axis_handles.push(Some(h)),
             (Some(old), Some(found)) => {
                 let h = found.0;
-                let marks = super::as_profiel::axis_marks(&ctx, &al)?;
-                revised.push((found, super::as_profiel::revise_axis(&old, e), old, a.name.clone(), marks));
+                let marks = super::as_profiel::axis_marks(ctx, &al)?;
+                revised.push((found, super::as_profiel::revise_axis(&old, e), old, a.name.clone(), marks, status));
                 axis_handles.push(Some(h));
             }
             _ => {
-                out.put(&axis_on, [e]);
+                out.put(&axis, [e]);
                 axis_handles.push(None);
+                axis_layers.push(axis.name.clone());
             }
         }
         parts.push(crate::lang::tr_format!(
@@ -495,6 +659,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             al.length() / ctx.f,
             if a.spirals > 0 { crate::lang::tr_format!(", {} overgangsbogen", ", {} transition curves", a.spirals) } else { String::new() },
             match axis_handles.last() {
+                _ if unchanged => tr(", staat er al, ongewijzigd", ", already here, unchanged").to_string(),
                 Some(Some(h)) => trf!(", herzien: {}", ", revised: {}", super::api::handle_text(*h)),
                 _ => String::new(),
             }
@@ -504,31 +669,45 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let mut replaced = None;
     let mut new_ground = Vec::new();
     let mut writes: Vec<String> = Vec::new();
-    for (_, new, old, _, marks) in &revised {
+    for (_, new, old, _, marks, _) in &revised {
         writes.push(old.common().layer.clone());
         writes.push(new.common().layer.clone());
         writes.extend(marks.layers.iter().map(|(spec, _)| spec.name.clone()));
     }
+    let networks: Vec<super::riool::Net> = std::mem::take(&mut x.networks).into_iter().map(|n| n.settled(&|state| design.status(state, setting), &x.vertical)).collect();
+    let sewers = super::riool::FromFilePlan::of(opt, &file, networks)?;
+    writes.extend(sewers.replaces());
+    let mut sewers = Some(sewers);
+    let (mut profiles, mut not_given) = (Vec::new(), Vec::new());
     let refreshed = crate::bridge::with_import_undo(&label, || {
         if !writes.is_empty() {
             crate::bridge::refuse_locked(&label, &writes)?;
         }
         let mut revised_so_far: Vec<EntityType> = Vec::new();
         let (written, drawn) = crate::bridge::collect_drawn(|| -> Result<crate::bridge::Refreshed, String> {
-            for (axis, new, old, name, marks) in revised.iter_mut() {
-                super::as_profiel::revise_in_place(&ctx, name, (&axis_on, &axis_text), axis, Some(old), Some(new.clone()), std::mem::take(marks), true)?;
+            for (axis, new, old, name, marks, status) in revised.iter_mut() {
+                let ctx = drawn_as(*status);
+                let layers = (ctx.layer("AM", "AS", Element::G)?, ctx.layer("AM", "AS", Element::T)?);
+                super::as_profiel::revise_in_place(ctx, name, (&layers.0, &layers.1), axis, Some(old), Some(new.clone()), std::mem::take(marks), true)?;
                 revised_so_far.push(old.clone());
             }
             let mesh_places: Vec<(usize, String)> = out.entities().enumerate()
                 .filter(|(_, e)| matches!(e, EntityType::Mesh(_)))
                 .filter_map(|(at, e)| Some((at, crate::object_data::value(e, super::terrein::TERRAIN_ID)?.to_string())))
                 .collect();
+            let axis_places = places_of(&out, &axis_layers, |e| matches!(e, EntityType::LwPolyline(_)) && crate::object_data::value(e, "as").is_some());
+            let feature_places: Vec<(usize, String)> = out.entities().enumerate().filter_map(|(at, e)| Some((at, crate::object_data::value(e, "kantlijn")?.to_owned()))).collect();
             let delivery = crate::bridge::Delivery {
                 apart: |e| [super::terrein::TERRAIN_ID, "as"].iter().any(|key| crate::object_data::value(e, key).is_some()),
                 ..super::landmeten::from_a_file(&file, true, ctx.opt.point_labels)
             };
             let refreshed = out.refresh(&label, "LandXML", &delivery)?;
             let handles = &refreshed.placed;
+            for (at, name) in &feature_places {
+                if let Some(h) = handles.get(*at) {
+                    crate::bridge::index_add("kantlijn", name, &[*h], false);
+                }
+            }
             super::landmeten::index_points(handles, n_points);
             if !surfaces.is_empty() {
                 let meshes: Vec<(Handle, &str)> = mesh_places.iter().filter_map(|(at, id)| Some((*handles.get(*at)?, id.as_str()))).collect();
@@ -541,16 +720,21 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 }
                 replaced = placement.apply(&label, &new_ground)?;
             }
-            let fresh = axis_handles.iter().filter(|h| h.is_none()).count();
-            let mut new_axes = handles[handles.len().saturating_sub(fresh)..].iter();
+            let mut new_axes = axis_places.iter().map(|at| handles.get(*at).copied());
             for (a, h) in x.alignments.iter().zip(axis_handles.iter_mut()) {
                 if h.is_none() {
-                    *h = new_axes.next().copied();
+                    *h = new_axes.next().flatten();
                     if let Some(h) = h {
                         crate::bridge::index_add("as", &a.name, &[*h], false);
                     }
                 }
             }
+            if let Some(sewers) = sewers.take() {
+                let (laid, left_open) = sewers.draw(&new_ground)?;
+                parts.extend(laid);
+                not_given = left_open;
+            }
+            profiles = draw_profiles(opt, &file, &x.alignments, &axis_handles, &axis_lengths, has_ground, progress)?;
             Ok(refreshed)
         });
         if written.is_err() {
@@ -568,12 +752,12 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     super::api::note("oppervlakken", x.surfaces.iter().map(|(n, f)| serde_json::json!({"naam": n, "driehoeken": f.len()})).collect::<Vec<_>>());
     super::api::note("assen", x.alignments.iter().zip(&axis_handles).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": h.map(super::api::handle_text).unwrap_or_default(), "beginstation": a.start})).collect::<Vec<_>>());
     let mut stale = Vec::new();
-    for ((h, _), new, old, name, _) in &revised {
+    for ((h, _), new, old, name, _, _) in &revised {
         if super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old) {
             stale.extend(super::as_profiel::drawn_on(*h, &super::api::handle_text(*h), name));
         }
     }
-    super::api::note("herzien", revised.iter().map(|((h, _), _, _, _, _)| super::api::handle_text(*h)).collect::<Vec<_>>());
+    super::api::note("herzien", revised.iter().map(|((h, _), ..)| super::api::handle_text(*h)).collect::<Vec<_>>());
     super::api::note("verouderd", stale.clone());
     let hint = if x.alignments.is_empty() { "" } else { crate::lang::tr(" Selecteer een as en klik op As voor de stationering.", " Select an axis and click Axis for the stationing.") };
     let hint = if stale.is_empty() { hint.to_string() } else { format!("{hint} {} {}.", trf!("Op de herziene as getekend, nu verouderd:", "Drawn on the revised alignment, now out of date:"), stale.join(", ")) };
@@ -589,7 +773,115 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     if let Some(system) = system {
         after.push_str(&format!(" {system}"));
     }
+    x.warnings.splice(0..0, not_given);
+    for said in profiles.iter().chain(x.warnings.iter().take(SAID_AT_MOST)) {
+        after.push_str(&format!(" {}.", said.trim_end_matches('.')));
+    }
+    if x.warnings.len() > SAID_AT_MOST {
+        after.push_str(&trf!(" En nog {} meldingen over dit bestand.", " And {} more notices on this file.", x.warnings.len() - SAID_AT_MOST));
+    }
+    super::api::note("meldingen", x.warnings.clone());
     Ok(refreshed.tell(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", "))))
+}
+
+const SAID_AT_MOST: usize = 5;
+
+fn places_of(out: &Out, layers: &[String], wanted: impl Fn(&EntityType) -> bool) -> Vec<usize> {
+    let mut by_layer: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
+    for (at, e) in out.entities().enumerate().filter(|(_, e)| wanted(e)) {
+        by_layer.entry(e.common().layer.as_str()).or_default().push_back(at);
+    }
+    layers.iter().filter_map(|layer| by_layer.get_mut(layer.as_str())?.pop_front()).collect()
+}
+
+fn draw_features<'c>(x: &LandXml, status: &dyn Fn(Option<Stated>) -> Status, drawn_as: &dyn Fn(Status) -> &'c Ctx, file: &str, own: &[(Vec<P3>, bool)], out: &mut Out) -> Result<(usize, usize), String> {
+    let (mut drawn, mut there) = (0, 0);
+    for feature in &x.features {
+        let ctx = drawn_as(status(feature.state));
+        let mut pts: Vec<P3> = feature.points.iter().map(|p| {
+            let q = ctx.drawn_at(Metric::from_metres([p[0], p[1]]));
+            [q[0], q[1], p[2] * ctx.f]
+        }).collect();
+        let closed = pts.len() > 3 && pts.first() == pts.last();
+        if closed {
+            pts.pop();
+        }
+        if own.iter().any(|(line, is_closed)| *is_closed == closed && same_points(line, &pts, SAME_POINT_M * ctx.f)) {
+            there += 1;
+            continue;
+        }
+        drawn += 1;
+        let spec = ctx.layer("OG", "BREUKLIJN", Element::G)?;
+        out.put(&spec, [super::grading::feature_from_file(ctx, &spec, &feature.name, file, &pts, closed, &x.vertical)]);
+    }
+    Ok((drawn, there))
+}
+
+const SAME_POINT_M: f64 = 0.002;
+
+fn same_course(a: &EntityType, b: &EntityType, within: f64) -> bool {
+    const SAME_BULGE: f64 = 1e-5;
+    let (EntityType::LwPolyline(a), EntityType::LwPolyline(b)) = (a, b) else { return false };
+    a.vertices.len() == b.vertices.len() && a.vertices.iter().zip(&b.vertices).all(|(a, b)| {
+        (a.location.x - b.location.x).hypot(a.location.y - b.location.y) <= within && (a.bulge - b.bulge).abs() <= SAME_BULGE
+    })
+}
+
+fn same_points(a: &[P3], b: &[P3], within: f64) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= within))
+}
+
+fn draw_profiles(opt: &super::CivielOptions, file: &str, alignments: &[XmlAlignment], axes: &[Option<Handle>], lengths: &[f64], has_ground: bool, progress: &dyn Fn(String)) -> Result<Vec<String>, String> {
+    let mut design = opt.clone();
+    design.nlcs.status = Status::N;
+    let mut said = Vec::new();
+    for ((a, h), length) in alignments.iter().zip(axes).zip(lengths).filter(|((a, _), _)| a.design.len() >= 2) {
+        let Some(h) = *h else { continue };
+        let line: Vec<(f64, f64)> = a.design.iter().map(|p| (p.0, p.1)).collect();
+        design.vertical_curve = a.design.iter().map(|p| p.2).fold(0.0, f64::max);
+        let axis = super::api::handle_text(h);
+        let by_hand = || line.iter().map(|(s, z)| format!("{}:{}", n4(*s), n4(*z))).collect::<Vec<_>>().join(";");
+        let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &[h])?;
+        if let Some(there) = super::as_profiel::DesignOnAxis::read(&doc, h, &a.name) {
+            if there.follows(&super::as_profiel::fit_curves(&super::as_profiel::along(&line, a.start, *length), design.vertical_curve)) {
+                said.push(trf!("Ontwerpprofiel {} staat er al, ongewijzigd", "Design profile {} is already here, unchanged", a.name));
+                continue;
+            }
+            if there.file_as_read.as_deref() != Some(file) {
+                said.push(trf!(
+                    "Het ontwerpprofiel van {} in de tekening komt niet uit dit bestand, wijkt ervan af en is niet gewijzigd. Dat van het bestand tekent u met CIV_DESIGN_PROFILE AS={} PVI={}",
+                    "The design profile of {} in the drawing is not from this file, differs from it and is not changed. Draw the one of the file with CIV_DESIGN_PROFILE AS={} PVI={}",
+                    a.name, axis, by_hand()
+                ));
+                continue;
+            }
+        }
+        let framed = if super::as_profiel::has_length_profile(&doc, h, &a.name) {
+            Ok(())
+        } else if has_ground {
+            super::as_profiel::length_profile(&design, Some(h), None, progress).map(|_| ())
+        } else {
+            Err(tr("er is geen bestaand maaiveld in het bestand om het lengteprofiel op te maken", "the file has no existing ground to make the long section on").into())
+        };
+        match framed.and_then(|_| super::as_profiel::design_profile_from(&design, None, Some(h), Some(line.clone()), Some(file))) {
+            Ok(told) => {
+                said.push(told);
+                let kept = super::as_profiel::fit_curves(&line, design.vertical_curve);
+                let other = kept.iter().zip(&a.design).filter(|(is, was)| (is.l - was.2).abs() > 0.01).count();
+                if other > 0 {
+                    said.push(trf!("Ontwerpprofiel {}: {} verticale bogen hebben in het bestand een andere lengte dan getekend", "Design profile {}: {} vertical curves have another length in the file than drawn", a.name, other));
+                }
+            }
+            Err(why) => {
+                said.push(trf!(
+                    "Het ontwerpprofiel van {} is niet getekend ({}). Teken het met CIV_LONG_PROFILE AS={} en dan CIV_DESIGN_PROFILE AS={} PVI={}",
+                    "The design profile of {} is not drawn ({}). Draw it with CIV_LONG_PROFILE AS={} and then CIV_DESIGN_PROFILE AS={} PVI={}",
+                    a.name, why.trim_end_matches('.'), axis, axis, by_hand()
+                ));
+            }
+        }
+    }
+    Ok(said)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -602,15 +894,12 @@ pub struct Candidate {
 
 pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -> Vec<Candidate> {
     let Ok(ctx) = Ctx::new(opt) else { return Vec::new() };
-    if ctx.opt.nlcs.status != crate::nlcs::Status::B {
-        return Vec::new();
-    }
     let Some(mut x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
     let Ok(given) = ctx.given_system() else { return Vec::new() };
     if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, given, &mut x)).is_err()) {
         return Vec::new();
     }
-    let new: Vec<(String, Tin, super::levering::Dates)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _, d)| (n, t, d)).collect();
+    let new: Vec<(String, Tin, super::levering::Dates)> = surfaces_of(&ctx, &x, &Design::default()).into_iter().filter(|s| s.status == Status::B).map(|s| (s.name, s.tin, s.dates)).collect();
     if new.is_empty() {
         return Vec::new();
     }
@@ -728,6 +1017,18 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
     }
 }
 
+fn state_word(status: char) -> &'static str {
+    if status == 'N' { "proposed" } else { "existing" }
+}
+
+fn plan_feature(x: &mut String, l: &super::uitwisseling::FeatureLine, status: char) {
+    x.push_str(&format!("    <PlanFeature name=\"{}\" desc=\"{}\" state=\"{}\">\n      <CoordGeom>\n", esc(&l.name), l.kind.label(), state_word(status)));
+    for w in l.pts.windows(2) {
+        x.push_str(&format!("        <Line><Start>{}</Start><End>{}</End></Line>\n", nez(w[0]), nez(w[1])));
+    }
+    x.push_str("      </CoordGeom>\n    </PlanFeature>\n");
+}
+
 pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
     let mut x = String::new();
     x.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -737,7 +1038,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
          date=\"{}\" time=\"{}\" version=\"1.2\" readOnly=\"false\">\n",
         stamp.date, stamp.time
     ));
-    x.push_str("  <Units><Metric areaUnit=\"squareMeter\" linearUnit=\"meter\" volumeUnit=\"cubicMeter\" temperatureUnit=\"celsius\" pressureUnit=\"milliBars\" angularUnit=\"decimal degrees\" directionUnit=\"decimal degrees\"/></Units>\n");
+    x.push_str("  <Units><Metric areaUnit=\"squareMeter\" linearUnit=\"meter\" diameterUnit=\"meter\" widthUnit=\"meter\" heightUnit=\"meter\" volumeUnit=\"cubicMeter\" temperatureUnit=\"celsius\" pressureUnit=\"milliBars\" angularUnit=\"decimal degrees\" directionUnit=\"decimal degrees\"/></Units>\n");
     let vertical = m.height_references.common().unwrap_or_default();
     if m.crs.is_some() || vertical.known() {
         let mut a = String::new();
@@ -789,7 +1090,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         x.push_str("  <Surfaces>\n");
         for s in surfaces {
             let (lo, hi) = s.range();
-            let state = if s.status == 'N' { "proposed" } else { "existing" };
+            let state = state_word(s.status);
             let desc = if s.source.is_empty() { String::new() } else { format!(" desc=\"{}\"", esc(&s.source)) };
             x.push_str(&format!("    <Surface name=\"{}\" state=\"{state}\"{desc}>\n", esc(&s.name)));
             let breaklines: Vec<&super::uitwisseling::FeatureLine> =
@@ -823,7 +1124,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
     if !m.axes.is_empty() {
         x.push_str("  <Alignments name=\"Assen\">\n");
         for a in &m.axes {
-            x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\">\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start)));
+            x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\" state=\"{}\">\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start), state_word(a.status)));
             let mut station = a.start;
             for seg in &a.segs {
                 coord_geom_segment(&mut x, seg, station);
@@ -854,6 +1155,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         }
         x.push_str("  </Alignments>\n");
     }
+    pipes::write(&mut x, &m.sewers);
     for c in &m.corridors {
         let lines: Vec<&super::uitwisseling::FeatureLine> = c.lines.iter().filter(|l| l.pts.len() >= 2).collect();
         if lines.is_empty() {
@@ -866,11 +1168,14 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
             if c.template.is_empty() { String::new() } else { format!(", {} {}", crate::lang::tr("sjabloon", "assembly"), esc(&c.template)) }
         ));
         for l in lines {
-            x.push_str(&format!("    <PlanFeature name=\"{}\" desc=\"{}\" state=\"proposed\">\n      <CoordGeom>\n", esc(&l.name), l.kind.label()));
-            for w in l.pts.windows(2) {
-                x.push_str(&format!("        <Line><Start>{}</Start><End>{}</End></Line>\n", nez(w[0]), nez(w[1])));
-            }
-            x.push_str("      </CoordGeom>\n    </PlanFeature>\n");
+            plan_feature(&mut x, l, 'N');
+        }
+        x.push_str("  </PlanFeatures>\n");
+    }
+    if !m.features.is_empty() {
+        x.push_str(&format!("  <PlanFeatures name=\"{}\">\n", crate::lang::tr("Kantlijnen", "Feature lines")));
+        for (line, status) in &m.features {
+            plan_feature(&mut x, line, *status);
         }
         x.push_str("  </PlanFeatures>\n");
     }
@@ -883,7 +1188,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     let ctx = Ctx::new(opt)?;
     let m = super::uitwisseling::gather(&ctx, all, progress)?;
     if m.is_empty() {
-        return Err(tr("niets om te exporteren: geen meetpunten, TIN's, assen of corridors (in de selectie)", "nothing to export: no survey points, TINs, alignments or corridors (in the selection)").into());
+        return Err(tr("niets om te exporteren: geen meetpunten, TIN's, assen, corridors, kantlijnen of riolen met BOB (in de selectie)", "nothing to export: no survey points, TINs, alignments, corridors, feature lines or sewers with inverts (in the selection)").into());
     }
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("landxml.xml"));
     progress(tr("LandXML schrijven…", "Writing LandXML…").into());
@@ -927,7 +1232,23 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     if !m.corridors.is_empty() {
         parts.push(format!("{} corridor(s), {} {}", m.corridors.len(), m.corridors.iter().map(|c| c.lines.len()).sum::<usize>(), tr("kantlijnen", "feature lines")));
     }
+    if !m.features.is_empty() {
+        parts.push(format!("{} {}", m.features.len(), tr("eigen kantlijnen", "feature lines of your own")));
+    }
+    let laid: Vec<pipes::Laid> = m.sewers.iter().map(pipes::Laid::of).collect();
+    let (manholes, pipes) = laid.iter().map(pipes::Laid::counts).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    api("riolen", laid.iter().zip(&m.sewers).map(|(laid, net)| json!({"naam": net.naam, "putten": laid.counts().0, "leidingen": laid.counts().1})).collect::<Vec<_>>());
+    if pipes > 0 {
+        parts.push(crate::lang::tr_format!("{} riolen ({manholes} putten, {pipes} leidingen)", "{} sewers ({manholes} manholes, {pipes} pipes)", laid.iter().filter(|laid| laid.counts().1 > 0).count()));
+    }
     let mut warnings = Vec::new();
+    let without_invert: usize = laid.iter().map(pipes::Laid::without_invert).sum();
+    if without_invert > 0 {
+        warnings.push(crate::lang::tr_format!("{without_invert} leidingen weggelaten: hun BOB is niet aan beide kanten bekend", "{without_invert} pipes left out: their invert is not known at both ends"));
+    }
+    if m.sewer_objects_apart > 0 {
+        warnings.push(crate::lang::tr_format!("{} opgehaalde GWSW-leidingen weggelaten: neem ze eerst over als riool (CIV_SEWER_GWSW)", "{} fetched GWSW pipes left out: take them over as a sewer first (CIV_SEWER_GWSW)", m.sewer_objects_apart));
+    }
     if let Some(warning) = m.ground_warning {
         warnings.push(warning);
     }
@@ -964,7 +1285,7 @@ mod tests {
             let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
             let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_303, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let options = super::super::CivielOptions { point_labels: false, ..Default::default() };
-            crate::bridge::with_command_context(target, None, None, || import(&path, &options, &super::super::levering::Choice::Default, &[], &|_| {}).unwrap());
+            crate::bridge::with_command_context(target, None, None, || import(&path, &options, &super::super::levering::Choice::Default, &Design::default(), &|_| {}).unwrap());
             let group = "LandXML B-XX-AM-AS-G B-XX-OG-GRENS-G B-XX-OG-HOOGTEPUNT-S B-XX-OG-TRIANGULATIE-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
         });
@@ -975,7 +1296,7 @@ mod tests {
     #[test]
     fn sol_unreadable_landxml_returns_the_complete_original_error() {
         let text = "<LandXML><CgPoints><CgPoint name=\"bad\">bad</CgPoint></CgPoints></LandXML>";
-        assert_eq!(parse(text).unwrap_err(), crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file"));
+        assert_eq!(parse(text).unwrap_err(), crate::lang::tr("geen punten, oppervlakken, assen, kantlijnen of riolen in dit LandXML-bestand", "no points, surfaces, alignments, feature lines or pipe networks in this LandXML file"));
     }
 
     #[test]
@@ -1238,5 +1559,19 @@ mod tests {
             }
         }
         assert!(matches!(a.segs[1], Seg::Arc { sweep, .. } if sweep > 0.0), "a left turn stays counter-clockwise");
+        assert_eq!((x.surface_states[0], a.state), (Some(Stated::Existing), Some(Stated::Proposed)));
+        assert_eq!(a.design.iter().map(|p| (p.0, p.1)).collect::<Vec<_>>()[..2], [(100.0, 1.5), (160.0, 2.5)]);
+        assert_eq!(x.features.iter().map(|f| (f.name.as_str(), f.state, f.points.len())).collect::<Vec<_>>(), [("Corridor As 1 Kant verharding links", Some(Stated::Proposed), 2), ("Oever", Some(Stated::Existing), 3)]);
+        assert_eq!(x.features[1].points, m.features[0].0.pts);
+        let (read, drawn) = (&x.networks[0], &m.sewers[0]);
+        assert_eq!(read.net.naam, "Riool & 1");
+        assert_eq!(read.manhole_states, [Some(Stated::Proposed), Some(Stated::Proposed), Some(Stated::Existing)]);
+        for (p, q) in read.net.putten.iter().zip(&drawn.putten) {
+            assert!(p.xy.distance(q.xy) < 1e-6);
+            assert_eq!((&p.naam, p.maaiveld, p.maat, p.stelsel), (&q.naam, q.maaiveld, q.maat, q.stelsel));
+        }
+        for (l, k) in read.net.leidingen.iter().zip(&drawn.leidingen) {
+            assert_eq!((l.van, l.naar, l.dn, l.materiaal, l.bobs(), l.stelsel, &l.soort), (k.van, k.naar, k.dn, k.materiaal, k.bobs(), k.stelsel, &k.soort));
+        }
     }
 }

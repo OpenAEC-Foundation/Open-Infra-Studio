@@ -317,12 +317,19 @@ impl Deliveries {
         self
     }
 
-    pub(crate) fn holds(&self, status: crate::nlcs::Status, source: &str, name: Option<&str>, tin: &Tin) -> bool {
-        let spots = |tin: &Tin| -> HashSet<[i64; 3]> { (0..tin.triangles.len()).flat_map(|t| tin.corners(t)).map(|p| p.map(|v| (v * 1e4).round() as i64)).collect() };
-        let wanted = spots(tin);
-        self.all.iter().filter(|d| !d.superseded() && status.code().starts_with(d.status)).any(|d| {
-            d.source == source && name.is_none_or(|name| d.name == name) && d.tin.triangles.len() == tin.triangles.len() && spots(&d.tin) == wanted
-        })
+    pub(crate) fn holds(&self, status: crate::nlcs::Status, source: Option<&str>, name: Option<&str>, tin: &Tin) -> bool {
+        let spots = |tins: &[&Tin]| -> HashSet<[i64; 3]> {
+            tins.iter().flat_map(|tin| (0..tin.triangles.len()).flat_map(|t| tin.corners(t))).map(|p| p.map(|v| (v * 1e4).round() as i64)).collect()
+        };
+        let wanted = spots(&[tin]);
+        let is_it = |tins: &[&Tin]| tins.iter().map(|tin| tin.triangles.len()).sum::<usize>() == tin.triangles.len() && spots(tins) == wanted;
+        let alike: Vec<&Tin> = self
+            .all
+            .iter()
+            .filter(|d| !d.superseded() && status.code().starts_with(d.status) && source.is_none_or(|source| d.source == source) && name.is_none_or(|name| d.name == name))
+            .map(|d| &d.tin)
+            .collect();
+        alike.iter().any(|one| is_it(&[one])) || is_it(&alike)
     }
 
     pub(crate) fn current(&self, status: char) -> impl Iterator<Item = &Delivery> {

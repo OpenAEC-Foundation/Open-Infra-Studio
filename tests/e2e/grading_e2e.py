@@ -242,15 +242,15 @@ def main():
             run.cmd(f"CIV_DESIGN_PROFILE AS={a['as']} PVI={pvi} BOOG=60")
             c = run.cmd(f"CIV_CORRIDOR AS={a['as']} SJABLOON=weg FREQUENTIE=10")
             s["c"] = c
-            return c["dwarsprofielen"] > 10 and Path(c["csv"]).exists(), f"{L:.0f} m, {c['dwarsprofielen']} sections, cut {c['afgraven_m3']:.0f} m³, fill {c['ophogen_m3']:.0f} m³"
+            return c["dwarsprofielen"] > 10, f"{L:.0f} m, {c['dwarsprofielen']} sections, cut {c['afgraven_m3']:.0f} m³, fill {c['ophogen_m3']:.0f} m³"
 
         def mass_haul():
             d = run.cmd(f"CIV_MASS_HAUL AS={s['as']['as']} VRIJ=50 FACTOR=0.9 HERGEBRUIK=80")
             s["gb"] = d
             c = s["c"]
-            ok = len(d["stations"]) == c["dwarsprofielen"] and close(d["afgraven_m3"], c["afgraven_m3"], 0.001, 1.0) and close(d["ophogen_m3"], c["ophogen_m3"], 0.001, 1.0)
+            ok = len(d["stations"]) == c["dwarsprofielen"] and close(d["afgraven_m3"], c["afgraven_onderkant_m3"], 0.001, 1.0) and close(d["ophogen_m3"], c["ophogen_onderkant_m3"], 0.001, 1.0)
             layers = ocs.layers()
-            ok &= Path(d["csv"]).exists() and "OI-GRONDBALANS-MASSALIJN" in layers and ("OI-GRONDBALANS-VOORUIT" in layers or "OI-GRONDBALANS-TERUG" in layers)
+            ok &= "OI-GRONDBALANS-MASSALIJN" in layers and ("OI-GRONDBALANS-VOORUIT" in layers or "OI-GRONDBALANS-TERUG" in layers)
             ok &= close(d["eindmassa_m3"], d["afgraven_m3"] * 0.8 * 0.9 - d["ophogen_m3"], 1e-6, 0.5)
             return ok, (
                 f"{len(d['stations'])} stations, {len(d['balanspunten'])} balance points {[b['tekst'] for b in d['balanspunten']]}, "

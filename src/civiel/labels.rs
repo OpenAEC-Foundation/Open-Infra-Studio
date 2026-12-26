@@ -739,7 +739,22 @@ fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> R
     Ok(Group { key: key(kind, &bron, ""), ents })
 }
 
-fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, String> {
+fn keep_apart(ctx: &Ctx, groups: &mut [Group]) {
+    let moves = super::apart::moves(ctx, groups.iter().flat_map(|g| g.ents.iter().map(|(_, e)| e)), std::iter::empty(), &[]);
+    let place: Vec<(usize, usize)> = groups.iter().enumerate().flat_map(|(g, group)| (0..group.ents.len()).map(move |i| (g, i))).collect();
+    for m in moves {
+        let (g, i) = place[m.index];
+        let (spec, text) = &mut groups[g].ents[i];
+        m.apply(text);
+        if let Some(line) = m.leader {
+            let leader = (spec.clone(), super::apart::leader(ctx, line, text));
+            groups[g].ents.push(leader);
+        }
+    }
+}
+
+fn write(ctx: &Ctx, label: &str, mut groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, String> {
+    keep_apart(ctx, &mut groups);
     let mut made: HashSet<String> = HashSet::new();
     let mut flat = Vec::new();
     let mut owner = Vec::new();
@@ -862,7 +877,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         let _ = bridge::remove_entities(tr("Labels vervangen", "Replace labels"), &old);
     }
     let n_groups = groups.len();
-    let written = write(tr("Labels", "Labels"), groups)?;
+    let written = write(&ctx, tr("Labels", "Labels"), groups)?;
     let total: usize = written.iter().map(|(_, h)| h.len()).sum();
     bridge::index_set_many("labels", &written);
     let mut per_kind: HashMap<&str, usize> = HashMap::new();
@@ -967,7 +982,7 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         bridge::remove_entities(tr("Labels bijwerken", "Update labels"), &removed)?;
     }
     if !redraw.is_empty() {
-        changes.extend(write(tr("Labels bijwerken", "Update labels"), redraw)?);
+        changes.extend(write(&ctx, tr("Labels bijwerken", "Update labels"), redraw)?);
     }
     bridge::index_set_many("labels", &changes);
     api::note("bijgewerkt", updated);

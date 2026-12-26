@@ -13,15 +13,19 @@ The Civiel tab's group **Bladen** turns a design into contract drawings (bestekt
 
 ```
 CIV_SHEETS [AS=<handle>] [FORMAAT=A0|A1|A2|A3] [SCHAAL=1:1000] [VSCHAAL=10|1:100]
-           [OVERLAP=<m>] [PROJECT=<text>] [ONDERWERP=<text>] [NUMMER=<text>] [STATUS=B|N|T|V] [ID=<name>]
+           [OVERLAP=<m>] [PROJECT=<text>] [ONDERWERP=<text>] [NUMMER=<text>] [STATUS=B|N|T|V]
+           [BUREAU=<text>] [GETEKEND=<text>] [DWARSPROFIELEN=ja|nee] [RIOOLPROFIELEN=ja|nee] [ID=<name>]
 ```
 
-- **AS**: the alignment; from the ribbon, select one first.
+- **AS**: the alignment; from the ribbon, select one first. A window then asks for the paper size, the scale, the project, the subject, the drawing number and which sections go along.
 - **FORMAAT**: landscape ISO 216 A-format, A1 by default.
 - **SCHAAL**: plan scale (`1:1000`, `1000` or `1/1000`); the settings' drawing scale by default.
 - **VSCHAAL**: vertical exaggeration of the profile (`10`), or the vertical scale (`1:100`). The settings' exaggeration by default.
 - **OVERLAP**: how much of the neighbouring sheets each plan shows beyond its match lines, in metres. Default: 20 mm on paper (20 m at 1:1000, 10 m at 1:500).
 - **PROJECT**, **ONDERWERP**, **NUMMER**: title block texts. Sheet *n* gets drawing number `<NUMMER>-0n`; without `NUMMER` that cell stays open.
+- **STATUS**: the status in the title block. Without it the sheets take the status of the alignment, and "N — nieuw" when an existing alignment has a design profile.
+- **DWARSPROFIELEN**, **RIOOLPROFIELEN**: the cross sections and the sewer long sections as extra sheets in the same set. Without them they come along when they are in the drawing.
+- **BUREAU**, **GETEKEND**: your own office and the draughtsman in the title block. The settings (Civiel → Instellingen → Tekenen, or beside `GIS_SHEET`) keep them for every next sheet; without them the title block shows a dash.
 
 A sheet set is an alignment plus a paper size. Run the command again with the same alignment and paper size, and the set is replaced (layouts and model-space parts). An A1 set and an A3 set of the same alignment live side by side. One `U` takes back a whole run: its layouts, sheets and model-space parts, and a set it replaced comes back as it was.
 
@@ -34,17 +38,26 @@ Each sheet is a real paper-space layout, named `<alignment>_<paper>_blad_01`, `�
 - **Length profile (LENGTEPROFIEL):** a second viewport below, as wide, at the same horizontal scale.
 - **Match-line references:** "ZIE BLAD n" inside the plan, beside each match line, on the side of the other sheet.
 - **Title column on the right:** 185 mm wide (125 mm on A3). It holds:
-  - the NLCS title block of `GIS_SHEET` (drawing number, status, coordinate system, format, scale, date, subject, project, sources);
+  - the NLCS title block of `GIS_SHEET` (drawing number, status, coordinate system, format, scale, date, subject, project, office, draughtsman, sources);
   - "BLAD n VAN N" and the stretch's stations;
   - the scale bar, and the profile's horizontal and vertical scales;
   - the north arrow, turned as the plan is;
   - the legend of the NLCS layers with elements in the plan windows, read from the drawing (if it cannot be read: the layers drawn in this session, with a note in the command result). Only elements whose geometry reaches into a turned plan window count (a symbol: what its block draws there), not those in the corners of the rectangle around the windows, nor elements of paper space or of block definitions. A legend too long for its column says on the sheet and in the command result how many of its layers it shows.
 
+Check and analysis layers (`OI-RIOOLTOETS`, `OI-ANALYSE-…` and so on) and the surfaces that only serve the calculation (the triangles and the outline of a terrain model, the subgrade of a corridor) are frozen in the plan viewport and left out of the legend. They stay visible in the drawing itself.
+
+After the plan sheets come the sheets with sections, in the same numbering and with the same title block:
+
+- **Cross sections (dwarsprofielen):** the section views that `CIV_CORRIDOR DWARSPROFIELEN=ja` or `CIV_CROSS_SECTIONS` drew for this alignment, in rows, each at its own scale.
+- **Sewer long sections (lengteprofielen riool):** the views of `CIV_SEWER_PROFILE` of every sewer with a manhole in one of the plan windows. A section longer than the sheet goes on below, with its row headings repeated.
+
+The sheets show the views as they stand in the drawing. Views drawn by a version before this one are not recognised: draw them again first.
+
 In model space, the command draws:
 
 - **View frames:** the outline of every sheet's plan along the alignment, with "BLAD n VAN N". They sit on `AL-TEKENBLADGRENS`, a layer that does not plot.
 - **Match lines (aansluitlijnen):** across the alignment at every sheet boundary, with "AANSLUITLIJN 0+500", on `AL-BLADVERWIJZING_AS`.
-- **One profile view per sheet:** in a column below the project area, at the plan scale. Each holds the band rows (Stationering, Maaiveld, Ontwerp, Helling / boog, Alignement) and the height grid with NAP labels. In the graph:
+- **One profile view per sheet:** in a column below the project area, at the plan scale. Each holds the band rows (Stationering, Maaiveld, Ontwerp, Helling / boog, Alignement) and the height grid with NAP labels. The grid is thin and grey, the ground and the design are the heaviest lines, and every number stands beside its line. In the graph:
   - the ground line (`GW-MAAIVELD`);
   - the design line (`GW-HOOGTE_AFWERKHOOGTE`);
   - the PVIs with their tangents (`ZZ-CONSTRUCTIELIJN`) and heights;
@@ -70,7 +83,7 @@ The vertical exaggeration you ask for is lowered when a sheet's profile would no
 CIV_SHEETS_PDF [AS=<handle> | NAAM=<alignment name>] [MAP=<folder>] [ID=<name>]
 ```
 
-Plots every sheet of the alignment (or of all sheet sets) to `<layout>.pdf`, through Open CAD Studio's `-PLOT`. The settings are: the layout at 1:1, centred, with lineweights, on the set's paper size, landscape. The files go to `<drawing>_bladen/` beside the drawing, or to MAP.
+Plots every sheet of the alignment (or of all sheet sets) to `<layout>.pdf`, through Open CAD Studio's `-PLOT`. The settings are: the layout at 1:1, centred, with lineweights and the plot style `open-infra-nlcs.ctb`, on the set's paper size, landscape. That style prints the NLCS text and pen colours black and darkens the other colours until they can be read on white paper; existing and new, foul and storm water keep their own colour. Every sheet carries it, so the plot window of Open CAD Studio uses it too. The files go to `<drawing>_bladen/` beside the drawing, or to MAP.
 
 `-PLOT` takes its answers as words separated by spaces, so the folder may not contain a space. When it does, the plugin's own folder (`<config>/OpenCADStudio/open-infra/bladen`) is used instead. If that one also contains a space, the command asks for `MAP=`.
 
@@ -117,6 +130,10 @@ The style is `<config>/OpenCADStudio/open-infra/labels.json`. The first `CIV_LAB
 - **Layers:** a layer is an NLCS main group and object (`"AM KILOMETRERING"`). The status and discipline come from the settings.
 - **Missing keys** keep their default.
 
+### Texts that keep apart
+
+The texts of `CIV_ALIGNMENT`, `CIV_SEWER`, `CIV_DESIGN_PROFILE`, the cross sections and `CIV_LABELS` do not cover each other or a text that is already in the drawing. A text stays where it belongs when that place is free. Otherwise it goes to the nearest free place, preferably off the lines, and gets a leader when that is more than 4 mm away on paper. Large and short texts (manhole numbers, inverts) choose first, long ones (the text along a pipe) last.
+
 ### Labels that follow their source (`CIV_LABELS_UPDATE`)
 
 Open CAD Studio has no reactors, so a label cannot follow its source by itself. Every label entity carries object data (`OPENINFRA`) instead:
@@ -144,7 +161,7 @@ Labels are exported as `IfcAnnotation`: texts as TEXT, ticks, crosses and slope 
 ## Limits
 
 - **Viewports cannot be clipped.** The plugin API has no clipped (polygonal) viewports, so a sheet's plan is the rectangular window, overlap included. The match lines and "ZIE BLAD" references mark where the next sheet takes over.
-- **Plot styles are not set.** `CIV_SHEETS_PDF` plots without them, with the layer lineweights. The plot runs in Open CAD Studio's window: it must be the active drawing.
+- **The plot of `CIV_SHEETS_PDF`** runs in Open CAD Studio's window: it must be the active drawing.
 - **The title block is plain lines and texts,** as on `GIS_SHEET`, not a block with attributes: edit its texts directly, or run the command again with other `PROJECT`, `ONDERWERP` or `NUMMER`.
 - **Model-space texts do not turn with the plan.** In a turned plan view, texts drawn in model space with a fixed rotation (street names, spot heights) appear turned on the sheet. The stationing and curve labels run along the alignment, so they read well.
 - **Labels follow only through `CIV_LABELS_UPDATE`.** They do not move while you edit. Labels made by the other Civiel commands (the fixed texts of `CIV_ALIGNMENT`, `CIV_DESIGN_PROFILE`) do not follow at all.

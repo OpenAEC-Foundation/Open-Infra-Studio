@@ -338,6 +338,7 @@ const CORRIDOR_ARGS: &[Arg] = &[
     k("frequency", "FREQUENTIE", Ty::Num, "A section every … m"),
     k("sections", "DWARSPROFIELEN", Ty::Bool, "Also draw section views, placed beside the drawing"),
     k("sections_at", "DWARSPROFIELEN", Ty::Point, "Also draw section views, at this point (instead of sections)"),
+    k("sections_scale", "DWARSSCHAAL", Ty::Num, "Scale of the section views; without it 1:100, and 1:200 when a section is wider than 50 m"),
 ];
 
 const SOIL_PROFILE_ARGS: &[Arg] = &[LINE, SOIL_SOURCE, SOIL_RADIUS, k("max", "MAX", Ty::Int, "Most BRO columns"), SOIL_MIN, NAME, SOIL_OVERRIDES, AT];
@@ -549,7 +550,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_Q_OSM", doc: "Import OpenStreetMap vectors of the project area.", args: &[] },
     Cmd { name: "GIS_Q_OSM_MAP", doc: "Import the OpenStreetMap map of the project area as an image.", args: &[] },
     Cmd { name: "GIS_Q_SATELLITE", doc: "Import a satellite image of the project area.", args: &[] },
-    Cmd { name: "GIS_SHEET", doc: "Draw a title block (tekenblad) around the project area.", args: &[] },
+    Cmd { name: "GIS_SHEET", doc: "Make a sheet (tekenblad) of the project area to scale, as a paper tab of its own with a title block; the drawing itself stays as it is.", args: &[] },
     Cmd { name: "GIS_CONTOURS", doc: "Contour lines from AHN in the project area.", args: &[] },
     Cmd { name: "GIS_SPOT_HEIGHTS", doc: "Spot heights from AHN in the project area.", args: &[] },
     Cmd { name: "GIS_POINT_CLOUD", doc: "The AHN point cloud of the project area.", args: &[] },
@@ -595,7 +596,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_PLAN_GML", doc: "Import a local IMRO GML file with planning styles and source metadata; no API key needed.", args: &[req(w("path", Ty::Path, "IMRO GML file")), FILE_CRS] },
     Cmd { name: "GIS_NLCS_REPORT", doc: "NLCS 5.0.2 check of the drawing, with a report beside the drawing.", args: &[] },
     Cmd { name: "GIS_NLCS_REPAIR", doc: "NLCS 5.0.2 check of the drawing that also sets layer styles and ByLayer.", args: &[] },
-    Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; in the unit of the project.", args: &[] },
+    Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; the earthwork of the corridors, the sewer trench and the existing paving under a new road; in the unit of the project. With a corridor in the drawing also its cross sections as CSV.", args: &[] },
     Cmd {
         name: "GIS_BGT_MUTATION",
         doc: "The NLCS design as a BGT mutation (IMGeo-GML 2.1.1) with a report, beside the drawing. Layers N become plan topography (as_built: built), R built (changed when it carries a BGT lokaal_id), V ends the BGT object; ambiguous objects are listed in the report, not exported.",
@@ -750,8 +751,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_MASS_HAUL",
-        doc: "Mass haul diagram of an axis from its corridor's cut and fill per section (or measured on the TINs): balance points, haul (m³·km), free haul and overhaul, surplus/shortage; drawn as a graph, returned per station.",
-        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "A section list to read instead of the corridor on the axis (a csv CIV_CORRIDOR wrote, or your own)"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT],
+        doc: "Mass haul diagram of an axis from its corridor's cut and fill to the underside of the build-up per section (or measured on the TINs): balance points, haul (m³·km), free haul and overhaul, surplus/shortage; drawn as a graph, returned per station.",
+        args: &[AXIS, k("source", "BRON", Ty::Choice(&["AUTO", "CORRIDOR", "TIN"]), "Where cut and fill come from"), k("csv", "CSV", Ty::Path, "A section list to read instead of the corridor on the axis (the cross-sections csv of GIS_QUANTITIES_CSV with one corridor in it, or your own)"), k("factor", "FACTOR", Ty::Num, "Bulking factor"), k("reuse_pct", "HERGEBRUIK", Ty::Num, "Reuse of cut (%)"), k("free_haul", "VRIJ", Ty::Num, "Free haul distance (m)"), AT, k("list", "LIJST", Ty::Bool, "Also write the list per station beside the drawing")],
     },
     Cmd {
         name: "CIV_BAG3D",

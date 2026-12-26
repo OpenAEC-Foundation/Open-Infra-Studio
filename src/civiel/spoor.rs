@@ -3,7 +3,6 @@ use std::f64::consts::PI;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
-use ocs_plugin_api::host::ExtendedDataRecord;
 use serde::Deserialize;
 
 use super::as_profiel::{self, Alignment, AxisInput, Seg};
@@ -416,8 +415,11 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         if let (Some(line), Some(h), None) = (line, laid.axis, along) {
             super::rerun::keep(&made_from("spoor", line, &al.name), &[h]);
         }
-        if let (Some(h), Some(e)) = (along, own_line.filter(|e| super::data_value(e, "as").as_ref() != Some(&al.name))) {
-            crate::bridge::register_object_data(h, named_track(&e, &al, &data));
+        if let (Some(h), Some(e)) = (along, own_line) {
+            let pairs = track_data(&e, &al, &data);
+            if pairs.iter().any(|(key, value)| super::data_value(&e, key).unwrap_or_default() != *value) {
+                crate::bridge::register_object_data(h, record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
+            }
         }
         let run = super::rerun::key("verkantingsdiagram", &laid.axis.map(super::api::handle_text).unwrap_or_default());
         let mut band = Out::default();
@@ -486,12 +488,12 @@ fn rail_axes(doc: &CadDocument, axis: &LayerSpec) -> Vec<Drawn> {
         .collect()
 }
 
-fn named_track(line: &EntityType, al: &Alignment, data: &[(String, String)]) -> ExtendedDataRecord {
+fn track_data(line: &EntityType, al: &Alignment, data: &[(String, String)]) -> Vec<(String, String)> {
     let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
     pairs.extend(data.iter().cloned());
     let before = super::grading::data_pairs(line);
     pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
-    record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>())
+    pairs
 }
 
 fn made_from(tool: &str, line: Handle, name: &str) -> String {
@@ -533,9 +535,9 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
     let mut d = 0.0;
     while d <= top_mm + 1e-9 {
         if d > 1e-9 {
-            out.put(&frame, pl(vec![[at[0], gy(d)], [x1, gy(d)]], &frame));
+            out.put(&frame, crate::profielkader::grid(pl(vec![[at[0], gy(d)], [x1, gy(d)]], &frame)));
         }
-        let tt = ctx.text([at[0] - 2.0 * k, gy(d)], &format!("{d:.0}"), 1.8, 0.0, &frame_t, None);
+        let tt = ctx.text([at[0] - 2.0 * k, crate::profielkader::level_label(gy(d), gy(0.0), y1, k)], &format!("{d:.0}"), 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         d += step_mm;
     }
@@ -548,8 +550,8 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
     for m in al.marks() {
         let x = gx(m.s / f);
         out.put(&tp, pl(vec![[x, y0], [x, y1]], &tp));
-        let tt = ctx.text([x - 1.0 * k, y0 + row / 2.0], &station(al.start + m.s / f), 1.8, PI / 2.0, &frame_t, None);
-        out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
+        let tt = ctx.text([crate::profielkader::number_beside(x, k), y0 + row / 2.0], &station(al.start + m.s / f), 1.8, PI / 2.0, &frame_t, None);
+        out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Center, TextVerticalAlignment::Middle)]);
     }
     for c in &plan.curves {
         let tt = ctx.text([gx((c.s0 + c.s1) / 2.0), gy(c.d) + 2.0 * k], &format!("D {} · Deq {} · I {}", comma(c.d, 0), comma(c.d_eq, 0), comma(c.i, 0)), 1.8, 0.0, &frame_t, None);

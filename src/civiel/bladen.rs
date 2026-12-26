@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 
-use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment, Viewport};
-use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, EntityType, Handle, Vector3};
+use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
+use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
@@ -12,9 +12,10 @@ use super::{api, nice_step, record, station, CivielOptions, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
-use crate::nlcs::{Element, LayerSpec};
+use crate::profielkader;
+use crate::nlcs::{Element, LayerSpec, Status};
 use crate::lang::{tr, DecimalMark};
-use crate::tekenblad::{self, SheetInfo};
+use crate::tekenblad::{self, table, SheetInfo};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Paper {
@@ -366,6 +367,140 @@ pub struct Request {
     pub project: Option<String>,
     pub subject: Option<String>,
     pub number: Option<String>,
+    pub office: Option<String>,
+    pub drawn_by: Option<String>,
+    pub status_given: bool,
+    pub cross_sections: Option<bool>,
+    pub sewer_sections: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Drawn {
+    CrossSections,
+    SewerSections,
+}
+
+impl Drawn {
+    fn recorded_as(self) -> &'static str {
+        match self {
+            Drawn::CrossSections => "dwarsprofielen",
+            Drawn::SewerSections => "lengteprofielen riool",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Drawn::CrossSections => tr("dwarsprofielen", "cross sections"),
+            Drawn::SewerSections => tr("lengteprofielen riool", "sewer long sections"),
+        }
+    }
+
+    fn make_first(self) -> &'static str {
+        match self {
+            Drawn::CrossSections => tr(
+                " Er zijn geen dwarsprofielen voor op de bladen: teken ze (opnieuw) met CIV_CORRIDOR DWARSPROFIELEN=ja.",
+                " There are no cross sections to put on the sheets: draw them (again) with CIV_CORRIDOR DWARSPROFIELEN=ja.",
+            ),
+            Drawn::SewerSections => tr(
+                " Er zijn geen lengteprofielen van het riool voor op de bladen: teken ze (opnieuw) met CIV_SEWER_PROFILE.",
+                " There are no sewer long sections to put on the sheets: draw them (again) with CIV_SEWER_PROFILE.",
+            ),
+        }
+    }
+}
+
+type Area = [f64; 4];
+
+#[derive(Clone, Debug, PartialEq)]
+struct Placed {
+    paper: Rect,
+    model: Area,
+    continues: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ViewSheet {
+    drawn: Drawn,
+    scale: f64,
+    vertical: f64,
+    views: Vec<Placed>,
+    cut_off: bool,
+}
+
+const BETWEEN_VIEWS_MM: f64 = 3.0;
+const CONTINUED_MM: f64 = 6.0;
+const REPEATED_AT_A_CUT_MM: f64 = 10.0;
+
+fn pieces(view: &profielkader::View, widest: f64, repeated: f64) -> Vec<Vec<Area>> {
+    let [x0, y0, x1, y1] = view.area();
+    let head_end = view.frame[0] + view.head;
+    let width = widest - (head_end - x0);
+    let below_title = view.frame[3];
+    let mut to = x1.min(x0 + widest);
+    let mut out = vec![vec![[x0, y0, to, y1]]];
+    while to < x1 && width > repeated {
+        let from = to - repeated;
+        to = x1.min(from + width);
+        out.push(vec![[x0, y0, head_end, below_title], [from, y0, to, below_title]]);
+    }
+    out
+}
+
+fn arrange(views: &[(Drawn, profielkader::View)], room: &Rect, f: f64) -> Vec<ViewSheet> {
+    let mut sheets: Vec<ViewSheet> = Vec::new();
+    let (mut x, mut top, mut row) = (room.x0, room.y1, 0.0f64);
+    for (drawn, view) in views {
+        let k = view.scale / 1000.0 * f;
+        let vertical = (view.scale / view.exaggeration).round();
+        for (n, piece) in pieces(view, room.w() * k, REPEATED_AT_A_CUT_MM * k).into_iter().enumerate() {
+            let continued = if n > 0 { CONTINUED_MM } else { 0.0 };
+            let width = piece.iter().map(|a| a[2] - a[0]).sum::<f64>() / k;
+            let wanted = (piece[0][3] - piece[0][1]) / k;
+            let height = wanted.min(room.h() - continued);
+            if x > room.x0 && x + width > room.x1 + 1e-6 {
+                (x, top, row) = (room.x0, top - row - BETWEEN_VIEWS_MM, 0.0);
+            }
+            if top - continued - height < room.y0 - 1e-6 || sheets.last().is_none_or(|s| s.drawn != *drawn || s.scale != view.scale || s.vertical != vertical) {
+                sheets.push(ViewSheet { drawn: *drawn, scale: view.scale, vertical, views: Vec::new(), cut_off: false });
+                (x, top, row) = (room.x0, room.y1, 0.0);
+            }
+            let Some(sheet) = sheets.last_mut() else { continue };
+            sheet.cut_off |= height < wanted - 1e-6;
+            let under = top - continued;
+            for (part, area) in piece.into_iter().enumerate() {
+                let w = (area[2] - area[0]) / k;
+                let continues = view.sewer.clone().filter(|_| n > 0 && part == 0);
+                sheet.views.push(Placed { paper: Rect { x0: x, y0: under - height, x1: x + w, y1: under }, model: [area[0], area[3] - height * k, area[2], area[3]], continues });
+                x += w;
+            }
+            x += BETWEEN_VIEWS_MM;
+            row = row.max(continued + height);
+        }
+    }
+    sheets
+}
+
+fn drawn_views(doc: &CadDocument, ctx: &Ctx, axis: Handle, spans: &[Span], fr: &Frame, wanted: &dyn Fn(Drawn) -> bool) -> Result<Vec<(Drawn, profielkader::View)>, String> {
+    let on_a_sheet = |p: XY| {
+        spans.iter().any(|sp| {
+            let q = rotate([p[0] - sp.centre[0], p[1] - sp.centre[1]], -sp.angle);
+            q[0].abs() <= fr.w / 2.0 && q[1].abs() <= fr.h / 2.0
+        })
+    };
+    let sewers: Vec<String> = super::riool::lees(doc, ctx).into_iter().map(|g| g.net).filter(|net| net.putten.iter().any(|p| on_a_sheet(ctx.drawn_at(p.xy)))).map(|net| net.naam).collect();
+    let mut found = Vec::new();
+    bridge::visit_query_pages(serde_json::json!({"type": "LWPOLYLINE", "layer": "*-AL-PROFIELBALK-G"}), 500, |e| {
+        let Some(view) = profielkader::View::of(&e) else { return Ok(()) };
+        let of_axis = || super::data_value(&e, "as_handle").and_then(|h| api::parse_handle(&h).ok()).and_then(line_drawn_for) == Some(axis);
+        let drawn = match super::data_value(&e, "rioolprofiel") {
+            Some(name) => sewers.contains(&name).then_some(Drawn::SewerSections),
+            None => of_axis().then_some(Drawn::CrossSections),
+        };
+        found.extend(drawn.filter(|d| wanted(*d)).map(|d| (d, e.common().handle, view)));
+        Ok(())
+    })?;
+    found.sort_by_key(|(drawn, handle, _)| (*drawn, handle.value()));
+    Ok(found.into_iter().map(|(drawn, _, view)| (drawn, view)).collect())
 }
 
 pub fn parse_scale(s: &str) -> Option<f64> {
@@ -381,13 +516,6 @@ pub fn layout_name(axis: &str, paper: &str, n: usize) -> String {
     let clean: String = axis.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
     let clean = clean.trim_matches('_');
     format!("{}_{paper}_blad_{n:02}", if clean.is_empty() { "As" } else { clean })
-}
-
-fn table(op: TableOperation) -> Result<Handle, String> {
-    match bridge::request(PluginRequest::TableOperation { operation: op })? {
-        PluginResponse::TableResult(r) => r,
-        other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
-    }
 }
 
 struct BackToModel;
@@ -618,12 +746,20 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     opt.nlcs.scale = req.scale;
     let mut ctx = Ctx::new(&opt)?;
     let (f, k) = (ctx.f, ctx.k);
-    let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
+    let doc = super::document(&["tin", "as", "ontwerpprofiel", "riool"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
     let mut listed = sheets_read();
     let before = doc.get_entity(axis).and_then(|e| super::data_value(e, "as")).unwrap_or_default();
     let name = own_name(or_unnamed(&al.name), or_unnamed(&before), req.paper.name, axis, &listed);
     let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
+    if !req.status_given {
+        opt.nlcs.status = match doc.get_entity(axis).and_then(|e| as_profiel::axis_status(&e.common().layer)) {
+            Some(status) if status != Status::B => status,
+            _ if design.is_some() => Status::N,
+            other => other.unwrap_or(opt.nlcs.status),
+        };
+        ctx = Ctx::new(&opt)?;
+    }
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
     let bands_mm: f64 = rows.iter().map(|r| r.mm()).sum();
@@ -638,7 +774,13 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         start: al.start * f,
     };
     let spans = divide(&al, &frame);
-    let n = spans.len();
+    let wanted = |drawn| match drawn {
+        Drawn::CrossSections => req.cross_sections != Some(false),
+        Drawn::SewerSections => req.sewer_sections != Some(false),
+    };
+    let room = Rect { x0: lay.plan.x0, y0: lay.profile.y0, x1: lay.plan.x1, y1: lay.plan.y1 + VIEW_TITLE };
+    let view_sheets = arrange(&drawn_views(&doc, &ctx, axis, &spans, &frame, &wanted)?, &room, f);
+    let n = spans.len() + view_sheets.len();
     if n > 99 {
         return Err(crate::lang::tr_format!("{n} bladen is te veel: kies een kleinere schaal of een groter formaat", "{n} sheets is too many: choose a smaller scale or a larger paper size"));
     }
@@ -684,19 +826,21 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         let t = ctx.text(at, &crate::lang::tr_format!("BLAD {} VAN {n}", "SHEET {} OF {n}", i + 1), 3.5, sp.angle, &grens_t, None);
         out.put(&grens_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let mut matches = Vec::new();
-    for sp in spans.iter().take(n.saturating_sub(1)) {
+    let (mut matches, mut said) = (Vec::new(), Sheets::on_ground(&set, &ground));
+    for sp in spans.iter().take(spans.len().saturating_sub(1)) {
         let (p, dir) = al.at(sp.s1);
         let nrm = [-dir.sin(), dir.cos()];
-        let half = frame.h * (0.5 - SIDE / 2.0);
+        let half = match_line_reach(frame.h);
         let label = st(&al, sp.s1, f);
         let d = record(&[("aansluitlijn", label.clone()), ("as", al.name.clone()), ("bladen", set.clone())]);
         out.put(&match_g, crate::emit::polylines(&[(vec![add(p, scaled(nrm, -half)), add(p, scaled(nrm, half))], false)], &match_g.name, k, Some(&d)));
         let at = add(add(p, scaled(nrm, half - 30.0 * k)), scaled([dir.cos(), dir.sin()], -2.0 * k));
         let t = ctx.text(at, &format!("{} {label}", tr("AANSLUITLIJN", "MATCH LINE")), 2.5, dir + FRAC_PI_2, &match_t, None);
-        out.put(&match_t, [t]);
+        said.put(&match_t, [t]);
         matches.push(al.start + sp.s1 / f);
     }
+    said.out.keep_apart(&ctx, &[&out.out], &indexed(&set));
+    out.out.take(said.out);
     let hw = HEADER_MM * k;
     let sizes: Vec<[f64; 2]> =
         spans.iter().zip(&vert.ranges).map(|(sp, (base, top))| [hw + (sp.s1 - sp.s0) + 4.0 * k, bands_mm * k + (top - base) * vert.v * f + TITLE_MM * k]).collect();
@@ -729,9 +873,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     let handles = replace_model(out, &set, &crate::lang::tr_format!("Bladen {name}", "Sheets {name}"), axis)?;
     afgeleid::register(afgeleid::SHEETS, &format!("{} {set}", tr("Bladen", "Sheets")), handles.first(), &[], sources)?;
-    for spec in [&grens, &grens_t] {
-        let _ = bridge::request(PluginRequest::ModifyLayer(ocs_plugin_api::host::LayerConfig { name: spec.name.clone(), plottable: Some(false), ..Default::default() }));
-    }
+    bridge::keep_off_paper(&[&grens.name, &grens_t.name]);
 
     progress(format!("{name}: {n} layouts …"));
     for l in listed.iter().filter(|l| l.is_set_of(&name, req.paper.name)) {
@@ -741,27 +883,50 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
-    let legend = tekenblad::legend_layers(&windows, source.as_ref());
+    let legend_of = |windows: &[tekenblad::Window]| {
+        let mut legend = tekenblad::legend_layers(windows, source.as_ref());
+        legend.layers.retain(|l| !crate::nlcs::is_kept_off_sheets(&l.name) && !l.name.ends_with("-A"));
+        legend
+    };
+    let legend = legend_of(&windows);
+    let hidden = bridge::layers_where(crate::nlcs::is_kept_off_sheets);
     let sources = bridge::sources_in_sight(source.as_ref().map(|source| &source.layers)).join(" · ");
     let mut overflow: Option<(usize, usize)> = None;
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;
-        for (i, view) in views.iter().enumerate() {
+        let subject = |drawn: &str| match &req.subject {
+            Some(subject) => format!("{subject} — {drawn}"),
+            None => format!("{name} — {drawn}"),
+        };
+        for i in 0..n {
             let lname = layout_name(&name, req.paper.name, i + 1);
             let _ = table(TableOperation::LayoutDelete { name: lname.clone() });
             table(TableOperation::LayoutCreate { name: lname.clone() }).map_err(|e| format!("layout {lname}: {e}"))?;
             listed.push(Listed { name: name.clone(), layout: lname.clone(), paper: req.paper.name.to_string(), axis: Some(axis) });
             layouts.push(lname.clone());
-            table(TableOperation::LayoutSetPage { name: lname.clone(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
-                .map_err(|e| format!("layout {lname}: {e}"))?;
+            tekenblad::set_paper(&lname, [req.paper.w, req.paper.h]).map_err(|e| format!("layout {lname}: {e}"))?;
+            let defaults = SheetInfo::default();
             let info = SheetInfo {
                 project: req.project.clone().unwrap_or_default(),
-                subject: req.subject.clone().unwrap_or_else(|| crate::lang::tr_format!("{name} — situatie en lengteprofiel", "{name} — plan and profile")),
+                subject: match i.checked_sub(views.len()) {
+                    Some(at) => subject(view_sheets[at].drawn.title()),
+                    None => req.subject.clone().unwrap_or_else(|| subject(tr("situatie en lengteprofiel", "plan and profile"))),
+                },
                 number: req.number.as_ref().map_or_else(String::new, |number| format!("{number}-{:02}", i + 1)),
-                ..SheetInfo::default()
+                office: req.office.clone().unwrap_or(defaults.office),
+                drawn_by: req.drawn_by.clone().unwrap_or(defaults.drawn_by),
+                sources: sources.clone(),
+                ..defaults
             };
             let mut paper = Sheets::new(&set);
-            let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &sources, &mut paper)?;
+            let page = Page { ctx: &ctx, paper: &req.paper, column: lay.column, number: i + 1, of: n, info: &info, crs: &crs, place: &place };
+            let (shown, total) = match i.checked_sub(views.len()) {
+                None => sheet(&page, &req, &lay, &al, &spans, &views[i], &vert, &legend.layers, &hidden, &mut paper)?,
+                Some(at) => {
+                    let windows: Vec<tekenblad::Window> = view_sheets[at].views.iter().map(|v| v.model).map(|[x0, y0, x1, y1]| [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]).collect();
+                    sheet_of_views(&page, &view_sheets[at], &legend_of(&windows).layers, &mut paper)?
+                }
+            };
             if shown < total {
                 overflow = Some((overflow.map_or(shown, |(s, _)| s.min(shown)), total));
             }
@@ -797,6 +962,10 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
                     "layout": layouts.get(i),
                 })
             })
+            .chain(view_sheets.iter().enumerate().map(|(i, s)| {
+                let blad = spans.len() + i;
+                serde_json::json!({"blad": blad + 1, "toont": s.drawn.recorded_as(), "schaal": s.scale, "aanzichten": s.views.len(), "layout": layouts.get(blad)})
+            }))
             .collect::<Vec<_>>(),
     );
     let (paper_name, vs) = (req.paper.name, (req.scale / vert.v).round());
@@ -812,6 +981,16 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     if !vert.fits {
         msg.push_str(tr(" Let op: het profiel is hoger dan het kader en wordt afgesneden.", " Note: the profile is taller than its frame and is cut off."));
+    }
+    for (drawn, asked) in [(Drawn::CrossSections, req.cross_sections), (Drawn::SewerSections, req.sewer_sections)] {
+        match view_sheets.iter().filter(|s| s.drawn == drawn).count() {
+            0 if asked == Some(true) => msg.push_str(drawn.make_first()),
+            0 => {}
+            count => msg.push_str(&crate::lang::tr_format!(" {count} blad(en) met {}.", " {count} sheet(s) with {}.", drawn.title())),
+        }
+    }
+    if view_sheets.iter().any(|s| s.cut_off) {
+        msg.push_str(tr(" Let op: een profiel is hoger dan het blad en wordt afgesneden; kies een groter formaat.", " Note: a section is taller than the sheet and is cut off; choose a larger paper size."));
     }
     if let Some((shown, total)) = overflow {
         msg.push_str(&crate::lang::tr_format!(" De legenda toont {shown} van {total} lagen: de rest past niet in de kolom.", " The legend shows {shown} of {total} layers: the rest does not fit in the column."));
@@ -865,9 +1044,9 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
     while z <= view.top + 1e-9 {
         let y = gy(z);
         if z > view.base + 1e-9 && z < view.top - 1e-9 {
-            out.put(&frame, pl(vec![[gx(view.s0), y], [x1, y]], &frame));
+            out.put(&frame, profielkader::grid(pl(vec![[gx(view.s0), y], [x1, y]], &frame)));
         }
-        let t = ctx.text([gx(view.s0) - 1.5 * k, y], &nap(z, 2), 1.8, 0.0, &frame_t, None);
+        let t = ctx.text([gx(view.s0) - 1.5 * k, profielkader::level_label(y, gy(view.base), y1, k)], &nap(z, 2), 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         z += vert.step;
     }
@@ -894,18 +1073,18 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
     for s in &kept {
         let x = gx(*s);
         let low = if design.is_some() { on_a } else { mv_a };
-        out.put(&frame, pl(vec![[x, low], [x, st_b]], &frame));
+        out.put(&frame, profielkader::grid(pl(vec![[x, low], [x, st_b]], &frame)));
         if *s > view.s0 + 1e-6 && *s < view.s1 - 1e-6 {
-            out.put(&frame, pl(vec![[x, gy(view.base)], [x, y1]], &frame));
+            out.put(&frame, profielkader::grid(pl(vec![[x, gy(view.base)], [x, y1]], &frame)));
         }
-        let rot = FRAC_PI_2;
-        out.put(&frame_t, [ctx.text([x - 1.0 * k, (st_a + st_b) / 2.0], &st(al, *s, f), 1.8, rot, &frame_t, None)]);
+        let (rot, beside) = (FRAC_PI_2, profielkader::number_beside(x, k));
+        out.put(&frame_t, [ctx.text([beside, (st_a + st_b) / 2.0], &st(al, *s, f), 1.8, rot, &frame_t, None)]);
         if let Some(z) = samples.at(*s) {
-            out.put(&frame_t, [ctx.text([x - 1.0 * k, (mv_a + mv_b) / 2.0], &nap(z, 2), 1.8, rot, &frame_t, None)]);
+            out.put(&frame_t, [ctx.text([beside, (mv_a + mv_b) / 2.0], &nap(z, 2), 1.8, rot, &frame_t, None)]);
         }
         if design.is_some() {
             if let Some(z) = in_design(*s) {
-                out.put(&frame_t, [ctx.text([x - 1.0 * k, (on_a + on_b) / 2.0], &nap(z, 2), 1.8, rot, &frame_t, None)]);
+                out.put(&frame_t, [ctx.text([beside, (on_a + on_b) / 2.0], &nap(z, 2), 1.8, rot, &frame_t, None)]);
             }
         }
     }
@@ -940,9 +1119,10 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
         }
         run += l;
     }
+    let above_grades = if rows.contains(&Row::Helling) { row_y(Row::Helling).1 } else { al_b };
     for m in al.marks() {
         if m.s > view.s0 + 1e-6 && m.s < view.s1 - 1e-6 {
-            out.put(&tp, pl(vec![[gx(m.s), al_b], [gx(m.s), y1]], &tp));
+            out.put(&tp, pl(vec![[gx(m.s), above_grades], [gx(m.s), y1]], &tp));
         }
     }
     let mut pts: Vec<(f64, Option<f64>)> = vec![(view.s0, samples.at(view.s0))];
@@ -954,14 +1134,14 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
             Some(z) => line.push([gx(s), gy(z)]),
             None => {
                 if line.len() > 1 {
-                    out.put(&ground_l, pl(std::mem::take(&mut line), &ground_l));
+                    out.put(&ground_l, profielkader::ground(pl(std::mem::take(&mut line), &ground_l)));
                 }
                 line.clear();
             }
         }
     }
     if line.len() > 1 {
-        out.put(&ground_l, pl(line, &ground_l));
+        out.put(&ground_l, profielkader::ground(pl(line, &ground_l)));
     }
     if let Some(p) = design {
         let (d0, d1) = ((p[0].s * f).max(view.s0), (p[p.len() - 1].s * f).min(view.s1));
@@ -980,7 +1160,7 @@ fn draw_profile(ctx: &Ctx, al: &Alignment, samples: &Samples, design: Option<&[P
             ss.retain(|s| *s >= d0 - 1e-9 && *s <= d1 + 1e-9);
             ss.sort_by(f64::total_cmp);
             ss.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-            out.put(&design_l, pl(ss.iter().map(|s| [gx(*s), gy(design_z(p, s / f))]).collect(), &design_l));
+            out.put(&design_l, profielkader::design(pl(ss.iter().map(|s| [gx(*s), gy(design_z(p, s / f))]).collect(), &design_l)));
         }
         let (hl_a, hl_b) = row_y(Row::Helling);
         for (j, q) in p.iter().enumerate() {
@@ -1045,23 +1225,9 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
-fn viewport(r: &Rect, target: XY, view_height: f64, twist: f64, layer: &str, data: &ExtendedDataRecord) -> EntityType {
-    let mut vp = Viewport::new();
-    let c = r.centre();
-    vp.center = Vector3::new(c[0], c[1], 0.0);
-    vp.width = r.w();
-    vp.height = r.h();
-    vp.view_target = Vector3::new(target[0], target[1], 0.0);
-    vp.view_center = Vector3::new(0.0, 0.0, 0.0);
-    vp.view_direction = Vector3::new(0.0, 0.0, 1.0);
-    vp.view_height = view_height;
-    vp.twist_angle = twist;
-    vp.custom_scale = vp.height / vp.view_height;
-    vp.status.locked = true;
-    let mut e = EntityType::Viewport(Box::new(vp));
-    let cm = e.common_mut();
-    cm.layer = layer.to_string();
-    cm.extended_data.add_record(data.clone());
+fn viewport(r: &Rect, target: XY, view_height: f64, twist: f64, hidden: &[Handle], layer: &str, data: &ExtendedDataRecord) -> EntityType {
+    let mut e = tekenblad::viewport([r.x0, r.y0, r.x1, r.y1], target, view_height, twist, hidden, layer);
+    e.common_mut().extended_data.add_record(data.clone());
     e
 }
 
@@ -1075,38 +1241,88 @@ fn legend_x(col: &Rect) -> (f64, f64) {
     (col.x0 + 5.0, col.x1 - 5.0)
 }
 
+fn match_line_reach(window_high: f64) -> f64 {
+    window_high * (0.5 - SIDE / 2.0)
+}
+
+struct Page<'a> {
+    ctx: &'a Ctx,
+    paper: &'a Paper,
+    column: Rect,
+    number: usize,
+    of: usize,
+    info: &'a SheetInfo,
+    crs: &'a str,
+    place: &'a str,
+}
+
+const NORTH_ARROW_MM: f64 = 40.0;
+const SCALE_ABOVE_TITLE_BLOCK_MM: f64 = tekenblad::Parts::TITLE_H + 34.0;
+
+impl Page<'_> {
+    fn column(&self, scale: f64, stretch: &str, below_scale_bar: &str, between: f64, legend: &[Layer], out: &mut Sheets) -> (usize, usize) {
+        let mut nlcs = self.ctx.opt.nlcs.clone();
+        nlcs.scale = scale;
+        let mut parts = tekenblad::Parts::new([0.0, 0.0], 1.0, &nlcs);
+        parts.frame(self.paper.w, self.paper.h);
+        let col = self.column;
+        parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
+        parts.title_block(col.x0, col.x1, self.info, &nlcs, self.paper.name, self.crs, self.place);
+        let tb = col.y0 + tekenblad::Parts::TITLE_H;
+        parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
+        let cxm = (col.x0 + col.x1) / 2.0;
+        parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 15.0, &crate::lang::tr_format!("BLAD {} VAN {}", "SHEET {} OF {}", self.number, self.of), 5.0, false);
+        parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 6.5, stretch, 2.5, false);
+        parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb + 24.0), (col.x1, tb + 24.0)]);
+        let ysc = col.y0 + SCALE_ABOVE_TITLE_BLOCK_MM;
+        parts.scale_bar(col.x0 + 8.0, ysc, scale);
+        parts.text("TEKENBLAD_SCHAALBALK", col.x0 + 8.0, ysc + 12.0, below_scale_bar, 1.8, true);
+        parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ysc + 18.0), (col.x1, ysc + 18.0)]);
+        let ylg = ysc + 18.0 + between;
+        if between > 0.0 {
+            parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ylg), (col.x1, ylg)]);
+        }
+        let (lx0, lx1) = legend_x(&col);
+        let counts = parts.legend(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
+        for (spec, e) in parts.finish() {
+            out.put(&spec, e);
+        }
+        counts
+    }
+
+    fn data(&self, shows: &str) -> ExtendedDataRecord {
+        record(&[("blad", format!("{} van {}", self.number, self.of)), ("aanzicht", shows.to_string())])
+    }
+}
+
+fn sheet_of_views(page: &Page, sheet: &ViewSheet, legend: &[Layer], out: &mut Sheets) -> Result<(usize, usize), String> {
+    let (scale, vertical) = (sheet.scale, sheet.vertical);
+    let said = crate::lang::tr_format!("{}: horizontaal 1:{scale} · verticaal 1:{vertical}", "{}: horizontal 1:{scale} · vertical 1:{vertical}", sheet.drawn.title());
+    let counts = page.column(scale, &sheet.drawn.title().to_uppercase(), &said, 0.0, legend, out);
+    let vpl = page.ctx.layer("AL", "TEKENBLAD_VIEWPORT", Element::G)?;
+    let data = page.data(sheet.drawn.recorded_as());
+    let explain = page.ctx.layer("AL", "TEKENBLAD_VERKLARING", Element::T)?;
+    for Placed { paper, model: [x0, y0, x1, y1], continues } in &sheet.views {
+        out.put(&explain, continues.iter().map(|name| ptext([paper.x0, paper.y1 + 2.5], &crate::lang::tr_format!("vervolg {name}", "{name}, continued"), 2.5, 0.0, &explain, TextHorizontalAlignment::Left)));
+        out.put(&vpl, [viewport(paper, [(x0 + x1) / 2.0, (y0 + y1) / 2.0], y1 - y0, 0.0, &[], &vpl.name, &data)]);
+    }
+    Ok(counts)
+}
+
 #[allow(clippy::too_many_arguments)]
-fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &[Layer], sources: &str, out: &mut Sheets) -> Result<(usize, usize), String> {
+fn sheet(page: &Page, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], view: &View, vert: &Vertical, legend: &[Layer], hidden: &[Handle], out: &mut Sheets) -> Result<(usize, usize), String> {
+    let ctx = page.ctx;
     let (f, k) = (ctx.f, ctx.k);
-    let n = spans.len();
+    let (i, n) = (page.number - 1, spans.len());
     let sp = &spans[i];
-    let p = &req.paper;
-    let mut parts = tekenblad::Parts::new([0.0, 0.0], 1.0, &ctx.opt.nlcs);
-    parts.frame(p.w, p.h);
     let col = lay.column;
-    parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
-    let mut info = info.clone();
-    info.sources = sources.to_owned();
-    parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, p.name, crs, place);
-    let tb = col.y0 + tekenblad::Parts::TITLE_H;
-    parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
     let cxm = (col.x0 + col.x1) / 2.0;
-    parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 15.0, &crate::lang::tr_format!("BLAD {} VAN {n}", "SHEET {} OF {n}", i + 1), 5.0, false);
-    parts.text("TEKENBLAD_TITELBLOK", cxm, tb + 6.5, &format!("{} — {}", st(al, sp.s0, f), st(al, sp.s1, f)), 2.5, false);
-    parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb + 24.0), (col.x1, tb + 24.0)]);
-    let ysc = tb + 34.0;
-    parts.scale_bar(col.x0 + 8.0, ysc, req.scale);
+    let ysc = col.y0 + SCALE_ABOVE_TITLE_BLOCK_MM;
     let vscale = (req.scale / vert.v).round();
     let hs = req.scale;
-    parts.text("TEKENBLAD_SCHAALBALK", col.x0 + 8.0, ysc + 12.0, &crate::lang::tr_format!("lengteprofiel: horizontaal 1:{hs} · verticaal 1:{vscale}", "profile: horizontal 1:{hs} · vertical 1:{vscale}"), 1.8, true);
-    parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ysc + 18.0), (col.x1, ysc + 18.0)]);
-    let ylg = ysc + 58.0;
-    parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ylg), (col.x1, ylg)]);
-    let (lx0, lx1) = legend_x(&col);
-    let counts = parts.legend(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
-    for (spec, e) in parts.finish() {
-        out.put(&spec, e);
-    }
+    let stretch = format!("{} — {}", st(al, sp.s0, f), st(al, sp.s1, f));
+    let said = crate::lang::tr_format!("lengteprofiel: horizontaal 1:{hs} · verticaal 1:{vscale}", "profile: horizontal 1:{hs} · vertical 1:{vscale}");
+    let counts = page.column(hs, &stretch, &said, NORTH_ARROW_MM, legend, out);
     let twist = -sp.angle;
     let orient = ctx.layer("AL", "ORIENTATIE", Element::S)?;
     let c = [cxm, ysc + 38.0];
@@ -1131,25 +1347,31 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
         out.put(&part, crate::emit::polylines(&[(vec![[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], true)], &part.name, 1.0, None));
     }
     let vpl = ctx.layer("AL", "TEKENBLAD_VIEWPORT", Element::G)?;
-    let d = record(&[("blad", format!("{} van {n}", i + 1)), ("aanzicht", "situatie".into())]);
-    out.put(&vpl, [viewport(&pl, sp.centre, pl.h() * k, twist, &vpl.name, &d)]);
+    out.put(&vpl, [viewport(&pl, sp.centre, pl.h() * k, twist, hidden, &vpl.name, &page.data("situatie"))]);
     let w_model = [pr.w() * k, pr.h() * k];
     let target = [view.org[0] - 2.0 * k + w_model[0] / 2.0, view.org[1] - 2.0 * k + w_model[1] / 2.0];
-    let d = record(&[("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
-    out.put(&vpl, [viewport(&pr, target, pr.h() * k, 0.0, &vpl.name, &d)]);
+    out.put(&vpl, [viewport(&pr, target, pr.h() * k, 0.0, &[], &vpl.name, &page.data("lengteprofiel"))]);
     let refs = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     let to_paper = |q: XY| -> XY { add(pl.centre(), scaled(rotate([q[0] - sp.centre[0], q[1] - sp.centre[1]], twist), 1.0 / k)) };
     let mut refer = |s: f64, other: usize, after: bool| {
         let (q, dir) = al.at(s);
-        let nrm = [-dir.sin(), dir.cos()];
-        let at = to_paper(add(q, scaled(nrm, 9.0 * k)));
-        let (x, yt) = (at[0], at[1].clamp(pl.y0 + 4.0, pl.y1 - 4.0));
+        let end = add(q, scaled([-dir.sin(), dir.cos()], match_line_reach(pl.h() * k)));
+        let x = to_paper(end)[0];
         if x < pl.x0 + 2.0 || x > pl.x1 - 2.0 {
             return;
         }
-        let (xt, h) = if after { (x + 2.5, TextHorizontalAlignment::Left) } else { (x - 2.5, TextHorizontalAlignment::Right) };
-        let text = crate::lang::tr_format!("ZIE BLAD {other}", "SEE SHEET {other}");
-        out.put(&refs, [ptext([xt, yt], &text, 2.5, 0.0, &refs, h)]);
+        let (beside, h) = if after { (2.5, TextHorizontalAlignment::Left) } else { (-2.5, TextHorizontalAlignment::Right) };
+        let words = crate::lang::tr_format!("ZIE BLAD {other}", "SEE SHEET {other}");
+        let start = add(end, scaled(rotate([beside, -3.0], sp.angle), k));
+        let mut text = aligned(crate::emit::text(start, &words, 2.5 * k, sp.angle, &refs.name, None), h, TextVerticalAlignment::Middle);
+        for m in super::apart::moves(ctx, std::iter::once(&text), std::iter::empty(), &[]) {
+            m.apply(&mut text);
+        }
+        if let EntityType::Text(t) = &text {
+            let free = crate::emit::text_anchor(t);
+            let at = to_paper([free.x, free.y]);
+            out.put(&refs, [ptext([at[0], at[1].clamp(pl.y0 + 4.0, pl.y1 - 4.0)], &words, 2.5, 0.0, &refs, h)]);
+        }
     };
     if i > 0 {
         refer(sp.s0, i, false);
@@ -1200,6 +1422,8 @@ pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::Pa
         return Err(crate::lang::tr_format!("de map {d} bevat een spatie; geef MAP=<map zonder spaties>", "the folder {d} contains a space; give MAP=<folder without spaces>"));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let style = crate::plot_style::install()?;
+    let style = if spaced(&style) { crate::plot_style::NAME.into() } else { style.display().to_string() };
     let mut done = Vec::new();
     for (i, Listed { layout, paper, .. }) in sheets.iter().enumerate() {
         progress(format!("PDF {}/{}: {layout} …", i + 1, sheets.len()));
@@ -1213,7 +1437,7 @@ pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::Pa
                 ));
             }
         }
-        let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center N Y N N N {p} N Y");
+        let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center Y {style} Y N N N {p} N Y");
         bridge::execute(&line)?;
         if !is_whole_pdf(&path) {
             return Err(crate::lang::tr_format!(

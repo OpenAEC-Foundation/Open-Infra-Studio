@@ -41,6 +41,7 @@ pub enum Source<'a> {
     Surfaces(&'a [Handle]),
     AllSurfaces(char),
     Sections(Handle),
+    Sewers { axis: Handle, reach: f64 },
 }
 
 impl Source<'_> {
@@ -58,6 +59,7 @@ impl Source<'_> {
             Source::Surfaces(hs) => format!("vlakken:{}", hs.iter().map(hex).collect::<Vec<_>>().join(",")),
             Source::AllSurfaces(status) => format!("status:{status}"),
             Source::Sections(h) => format!("secties:{}", hex(h)),
+            Source::Sewers { axis, reach } => format!("riolen:{}:{:.1}", hex(axis), reach),
         })
     }
 }
@@ -70,6 +72,7 @@ fn reason(key: &str) -> &'static str {
         "profieltype" => tr("profieltype gewijzigd", "assembly changed"),
         "maaiveld" => tr("maaiveld gewijzigd", "ground changed"),
         "secties" => tr("corridor gewijzigd", "corridor changed"),
+        "riolen" => tr("riool gewijzigd", "sewer changed"),
         "status" if key.ends_with('B') => tr("maaiveld gewijzigd", "ground changed"),
         "status" => tr("ontwerpoppervlak gewijzigd", "design surface changed"),
         _ => tr("gebruikt oppervlak gewijzigd", "surface used is changed"),
@@ -123,9 +126,15 @@ impl<'a> Reader<'a> {
             "vlakken" => rest.split(',').map(|h| entity(h).map(surface_fingerprint)).collect::<Option<Vec<_>>>().map(joined),
             "status" => Some(joined(doc.model_space_entities().filter(|e| terrein::terrain_status(e) == rest.chars().next()).map(surface_fingerprint).collect())),
             "secties" => match corridor::sections_of(api::parse_handle(rest).ok()?) {
-                Ok(found) => found.map(|(_, rows)| labels::fingerprint(&rows.concat(), &[])),
+                Ok(found) => found.map(|c| labels::fingerprint(&c.rows.concat(), &[])),
                 Err(e) => Some(format!("{UNREADABLE}{e}")),
             },
+            "riolen" => {
+                let (axis, reach) = rest.split_once(':')?;
+                let axis = Alignment::from_entity(entity(axis)?)?;
+                let ctx = super::Ctx::new(&super::settings()).ok()?;
+                Some(sewers_fingerprint(doc, &ctx, &axis, reach.parse().ok()?))
+            }
             _ => None,
         }
     }
@@ -161,6 +170,17 @@ fn strip(axis: &Alignment, (lo, hi): (f64, f64), reach: f64, f: f64) -> Vec<XY> 
             })
         })
         .collect()
+}
+
+fn sewers_fingerprint(doc: &CadDocument, ctx: &super::Ctx, axis: &Alignment, reach: f64) -> String {
+    let sewers = riool::lees(doc, ctx);
+    let steps = (axis.length() / (GROUND_STEP_M * ctx.f)).ceil().max(1.0) as usize;
+    let pipes = (0..=steps).flat_map(|i| {
+        let (p, dir) = axis.at(axis.length() * i as f64 / steps as f64);
+        let at = |o: f64| [p[0] + dir.sin() * o * ctx.f, p[1] - dir.cos() * o * ctx.f];
+        riool::crossing(&sewers, ctx, at(-reach), at(reach), -reach).into_iter().map(move |pipe| format!("{i} {:.2} {:.3} {}", pipe.at, pipe.invert, pipe.label[0]))
+    });
+    joined(pipes.collect())
 }
 
 fn profile_fingerprint(pvis: &[Pvi]) -> String {

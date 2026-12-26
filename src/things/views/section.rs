@@ -911,6 +911,13 @@ pub struct Tracer<'a> {
     pub datum: Option<Datum>,
 }
 
+#[derive(Default)]
+pub struct Traced {
+    pub traces: Vec<Trace>,
+    pub untraced: Vec<Untraced>,
+    pub surfaces: usize,
+}
+
 #[derive(Clone, Copy)]
 pub struct Strip {
     pub left: f64,
@@ -1067,12 +1074,12 @@ impl Tracer<'_> {
         Some(Ok(Trace { layer: self.layer(shown, kind), lines, label: Some(([(first.0 + last.0) / 2.0, middle.2.max(middle.1)], words)) }))
     }
 
-    pub fn trace(&self, points: &[XY], near: Nearby) -> (Vec<Trace>, Vec<Untraced>) {
+    pub fn trace(&self, points: &[XY], near: Nearby) -> Traced {
         let line = Cut::new(points);
         let u = self.looks.unit_factor;
         let frame = Frame { datum: self.datum, looks: self.looks };
         let open = self.looks.paper(12.0) / u;
-        let (mut traces, mut untraced) = (Vec::new(), Vec::new());
+        let (mut traces, mut untraced, mut surfaces) = (Vec::new(), Vec::new(), 0);
         let mut followed: Vec<(Uuid, Run)> = Vec::new();
         if near.alongside {
             for s in self.shown {
@@ -1096,6 +1103,10 @@ impl Tracer<'_> {
             if followed.iter().any(|(id, run)| *id == shown.id && is_followed(run)) {
                 continue;
             }
+            if near.alongside && matches!(hit.reached, Reached::Mark(Reach::Spans(..))) {
+                surfaces += 1;
+                continue;
+            }
             if self.datum.is_none() {
                 let at = match &hit.reached {
                     Reached::Point(v) => v.d,
@@ -1113,6 +1124,11 @@ impl Tracer<'_> {
                 untraced.push(self.untraced(shown, kind, n.at, n.reason));
             }
             let Some(item) = item else { continue };
+            let without_height = matches!(kind.section, Some(Section::AreaExtrusion { .. })) && !item.marks.iter().any(|m| matches!(m, Mark::Closed(_)));
+            if without_height && (near.alongside || matches!(kind.section, Some(Section::AreaExtrusion { base: Some(Base::UnderExistingGround), .. }))) {
+                surfaces += 1;
+                continue;
+            }
             let lines = item
                 .marks
                 .into_iter()
@@ -1127,7 +1143,7 @@ impl Tracer<'_> {
                 .collect();
             traces.push(Trace { layer: self.layer(shown, kind), lines, label: item.label.map(|(at, words, _)| (at, words)) });
         }
-        (traces, untraced)
+        Traced { traces, untraced, surfaces }
     }
 }
 

@@ -38,6 +38,20 @@ pub(crate) fn save_lock_imported_layers(on: bool) -> Result<(), String> {
     })
 }
 
+pub(crate) fn text(key: &str) -> String {
+    std::fs::read_to_string(path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|settings| settings[key].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+pub(crate) fn save_text(key: &str, value: &str) -> Result<(), String> {
+    update(&path(), |settings| {
+        settings.insert(key.into(), value.trim().into());
+    })
+}
+
 pub(crate) fn update(path: &Path, edit: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let mut settings = match std::fs::read_to_string(path) {
         Ok(text) => serde_json::from_str::<Map<String, Value>>(&text).map_err(|e| e.to_string())?,

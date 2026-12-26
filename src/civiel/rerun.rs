@@ -7,6 +7,25 @@ use super::Out;
 
 const KIND: &str = "run";
 
+thread_local! {
+    static GOING: std::cell::RefCell<std::collections::HashSet<Handle>> = std::cell::RefCell::default();
+}
+
+pub fn is_going(h: Handle) -> bool {
+    GOING.with(|g| g.borrow().contains(&h))
+}
+
+pub fn with_going<R>(handles: &[Handle], draw: impl FnOnce() -> R) -> R {
+    let before = GOING.with(|g| {
+        let before = g.borrow().clone();
+        g.borrow_mut().extend(handles);
+        before
+    });
+    let drawn = draw();
+    GOING.with(|g| *g.borrow_mut() = before);
+    drawn
+}
+
 pub fn key(tool: &str, subject: &str) -> String {
     format!("{tool}:{subject}")
 }
@@ -78,7 +97,7 @@ fn standing(handles: &[Handle]) -> Result<Vec<EntityType>, String> {
 }
 
 fn replace_earlier<R>(label: &str, key: Option<&str>, earlier: Vec<Handle>, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, Left), String> {
-    let (r, drawn) = bridge::collect_drawn(draw);
+    let (r, drawn) = with_going(&earlier, || bridge::collect_drawn(draw));
     let undo = |e: String| -> String {
         match bridge::take_back_drawn(label, &drawn) {
             Ok(()) => e,

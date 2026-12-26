@@ -39,6 +39,7 @@ pub mod nlcs;
 mod object_data;
 pub mod nlcs_check;
 pub mod output;
+pub mod plot_style;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod things;
@@ -548,13 +549,12 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                 }
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
-                    let path = bridge::beside_drawing(lang::tr("hoeveelheden.csv", "quantities.csv"));
-                    let path = output::write(&path, hoeveelheden::csv(&q))?;
+                    let saved: Vec<String> = hoeveelheden::save(&q)?.iter().map(|path| path.display().to_string()).collect();
                     let looks = q.looks();
                     let rows = hoeveelheden::per_object(&q);
                     let top: Vec<String> = rows.iter().take(6).map(|r| format!("{} ({}) {}", r.object_label(), hoeveelheden::status_label(&r.status), r.told(&looks))).collect();
                     let note = q.notes().map(|n| format!(" — {n}")).unwrap_or_default();
-                    Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
+                    Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), saved.join(lang::tr(" en ", " and ")), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
                     let r = nlcs_check::check(&doc, &opt);
@@ -1073,7 +1073,8 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 if !arg.is_empty() {
                     info.subject = arg.clone();
                 }
-                tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
+                let page = Some(tekenblad::Page::at_scale(&site, opt.scale)).filter(|page| page.holds(&site)).unwrap_or_else(|| tekenblad::Page::around(&site));
+                tekenblad::lay_out(&site, page, &opt, &info, tekenblad::legend_source().as_ref())
             }
         };
         match result {

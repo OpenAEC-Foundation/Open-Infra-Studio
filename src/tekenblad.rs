@@ -2,20 +2,27 @@ use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::tables::{Layer, Table};
 use ocs_plugin_api::host::codec::types::Matrix3;
+use ocs_plugin_api::host::codec::entities::Viewport;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3};
-use ocs_plugin_api::host::XDataValue;
+use ocs_plugin_api::host::{TableOperation, XDataValue};
+use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
 use crate::basisdata::NlcsOptions;
 use crate::bridge;
 use crate::emit;
 use crate::gis::crs::XY;
 use crate::gis::site::Site;
+use crate::lang::tr_format;
 use crate::nlcs::{self, Element, LayerSpec};
+
+const OFFICE: &str = "office";
+const DRAWN_BY: &str = "drawn_by";
 
 #[derive(Clone, Debug)]
 pub struct SheetInfo {
     pub project: String,
     pub subject: String,
+    pub office: String,
     pub drawn_by: String,
     pub number: String,
     pub date: String,
@@ -27,7 +34,8 @@ impl Default for SheetInfo {
         Self {
             project: String::new(),
             subject: String::new(),
-            drawn_by: "Open Infra".into(),
+            office: crate::settings::text(OFFICE),
+            drawn_by: crate::settings::text(DRAWN_BY),
             number: String::new(),
             date: today(),
             sources: String::new(),
@@ -55,7 +63,7 @@ impl SheetInfo {
         Self {
             project: unless(below(["project", "project"], 16.0, " "), &[place]),
             subject: unless(below(["onderwerp", "subject"], 16.0, " "), &["Situatie bestaand", "Existing situation"]),
-            drawn_by: below(["getekend", "drawn by"], 12.0, ""),
+            drawn_by: unless(below(["getekend", "drawn by"], 12.0, ""), &["Open Infra"]),
             number: below(["tekeningnummer", "drawing number"], 12.0, ""),
             ..Self::default()
         }
@@ -71,6 +79,11 @@ impl SheetInfo {
             ..self.clone()
         }
     }
+
+    pub(crate) fn save_office(&self) -> Result<(), String> {
+        crate::settings::save_text(OFFICE, &self.office)?;
+        crate::settings::save_text(DRAWN_BY, &self.drawn_by)
+    }
 }
 
 fn today() -> String {
@@ -81,9 +94,63 @@ const PAPERS: &[(&str, f64, f64)] = &[("A3", 420.0, 297.0), ("A2", 594.0, 420.0)
 const STRIP: f64 = 185.0;
 const TITLE_H: f64 = 88.0;
 
-pub fn paper_for(site: &Site, scale: f64) -> (&'static str, f64, f64) {
-    let [w, h] = site.drawing_size_in_metres().map(|m| m * 1000.0 / scale);
-    PAPERS.iter().copied().find(|(_, pw, ph)| map_area(*pw, *ph).fits(w, h)).unwrap_or(PAPERS[PAPERS.len() - 1])
+const DETAILED: f64 = 1000.0;
+pub const SCALES: [f64; 13] = [50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 2500.0, 5000.0, 10000.0, 25000.0, 50000.0, 100000.0];
+
+#[derive(Clone, Copy, Debug)]
+pub struct Page {
+    pub paper: usize,
+    pub scale: usize,
+}
+
+impl Page {
+    pub fn around(site: &Site) -> Page {
+        let pages = (0..PAPERS.len()).filter_map(|paper| Some(Page { paper, scale: Page { paper, scale: 0 }.scale_that_fits(site)? }));
+        let mut detailed = pages.clone().filter(|page| page.scale() <= DETAILED);
+        detailed.next().or_else(|| pages.last()).unwrap_or(Page { paper: PAPERS.len() - 1, scale: SCALES.len() - 1 })
+    }
+
+    pub fn at_scale(site: &Site, scale: f64) -> Page {
+        let scale = SCALES.iter().position(|known| *known >= scale).unwrap_or(SCALES.len() - 1);
+        let mut pages = (0..PAPERS.len()).map(|paper| Page { paper, scale });
+        pages.find(|page| page.holds(site)).unwrap_or(Page { paper: PAPERS.len() - 1, scale })
+    }
+
+    pub fn paper(self) -> &'static str {
+        PAPERS[self.paper].0
+    }
+
+    pub fn scale(self) -> f64 {
+        SCALES[self.scale]
+    }
+
+    pub fn shown_in_metres(self) -> [f64; 2] {
+        let (_, w, h) = PAPERS[self.paper];
+        let map = map_area(w, h);
+        [map.x1 - map.x0, map.y1 - map.y0].map(|mm| mm * self.scale() / 1000.0)
+    }
+
+    pub fn holds(self, site: &Site) -> bool {
+        let [w, h] = site.drawing_size_in_metres();
+        let [shown_w, shown_h] = self.shown_in_metres();
+        w <= shown_w && h <= shown_h
+    }
+
+    pub fn scale_that_fits(self, site: &Site) -> Option<usize> {
+        (0..SCALES.len()).find(|scale| Page { scale: *scale, ..self }.holds(site))
+    }
+
+    pub fn leaves_out(self, site: &Site) -> Option<String> {
+        if self.holds(site) {
+            return None;
+        }
+        let [width, height] = self.shown_in_metres();
+        let shown = tr_format!("Op het blad past {width:.0} × {height:.0} m, uit het midden van je gebied.", "The sheet holds {width:.0} × {height:.0} m, from the middle of your area.");
+        Some(match self.scale_that_fits(site) {
+            Some(scale) => format!("{shown} {}", tr_format!("Het hele gebied past op 1:{}.", "The whole area fits at 1:{}.", SCALES[scale])),
+            None => shown,
+        })
+    }
 }
 
 struct Area {
@@ -93,14 +160,29 @@ struct Area {
     y1: f64,
 }
 
-impl Area {
-    fn fits(&self, w: f64, h: f64) -> bool {
-        w <= self.x1 - self.x0 && h <= self.y1 - self.y0
-    }
-}
-
 fn map_area(pw: f64, ph: f64) -> Area {
     Area { x0: 20.0, y0: 10.0, x1: pw - 10.0 - STRIP, y1: ph - 10.0 }
+}
+
+struct Ground {
+    origin: XY,
+    k: f64,
+}
+
+impl Ground {
+    fn under(ma: &Area, site: &Site, scale: f64, f: f64) -> Ground {
+        let k = scale / 1000.0 * f;
+        let [x0, y0, x1, y1] = site.drawing_rect(f);
+        Ground { origin: [(x0 + x1) / 2.0 - (ma.x0 + ma.x1) / 2.0 * k, (y0 + y1) / 2.0 - (ma.y0 + ma.y1) / 2.0 * k], k }
+    }
+
+    fn at(&self, x: f64, y: f64) -> XY {
+        [self.origin[0] + x * self.k, self.origin[1] + y * self.k]
+    }
+
+    fn window(&self, ma: &Area) -> Window {
+        [self.at(ma.x0, ma.y0), self.at(ma.x1, ma.y0), self.at(ma.x1, ma.y1), self.at(ma.x0, ma.y1)]
+    }
 }
 
 struct Sheet {
@@ -579,67 +661,140 @@ fn nice(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
-pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
-    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
-    let f = t.unit_factor;
-    let (paper, pw, ph) = paper_for(site, opt.scale);
-    let k = opt.scale / 1000.0 * f;
+#[allow(clippy::too_many_arguments)]
+fn furnish(s: &mut Sheet, ground: &Ground, site: &Site, opt: &NlcsOptions, info: &SheetInfo, (paper, pw, ph): (&str, f64, f64), f: f64, layers: &[Layer]) -> (usize, usize) {
     let ma = map_area(pw, ph);
-    let rect = site.drawing_rect(f);
-    let centre = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
-    let origin = [centre[0] - (ma.x0 + ma.x1) / 2.0 * k, centre[1] - (ma.y0 + ma.y1) / 2.0 * k];
-    let mut s = Sheet { origin, k, out: Vec::new(), status: nlcs::Status::B, discipline: opt.discipline.clone() };
-
     s.rect("TEKENBLAD_KADER_AFSNIJMARKERING", 0.0, 0.0, pw, ph);
     s.rect("TEKENBLAD_KADER", 20.0, 10.0, pw - 10.0, ph - 10.0);
     s.rect("TEKENBLAD_DEELKADER", ma.x0, ma.y0, ma.x1, ma.y1);
     let sx = ma.x1;
     s.poly("TEKENBLAD_DEELKADER", &[(sx, 10.0 + TITLE_H), (pw - 10.0, 10.0 + TITLE_H)], false);
 
-    coordinate_crosses(&mut s, site, opt.scale, f, &ma);
-    north_arrow(&mut s, ma.x1 - 18.0, ma.y1 - 26.0);
-    scale_bar(&mut s, ma.x0 + 10.0, ma.y0 + 10.0, opt.scale);
-    let sources = bridge::sources_in_sight(source.map(|source| &source.layers)).join(" · ");
-    let info = info.or(SheetInfo::on_the_sheet(&bridge::sheet_around(rect), &site.label));
-    let info = &if info.sources.is_empty() { SheetInfo { sources, ..info } } else { info };
-    title_block(&mut s, sx, pw - 10.0, info, opt, paper, &site.crs, &site.label);
-    let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
-    let drawn = legend_layers(&[window], source);
-    let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0, ph - 15.0);
+    coordinate_crosses(s, ground, site, opt.scale, f, &ma);
+    north_arrow(s, ma.x1 - 18.0, ma.y1 - 26.0);
+    scale_bar(s, ma.x0 + 10.0, ma.y0 + 10.0, opt.scale);
+    title_block(s, sx, pw - 10.0, info, opt, paper, &site.crs, &site.label);
+    legend(s, layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0, ph - 15.0)
+}
 
-    let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
-    let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
-    let refreshed = bridge::with_import_undo(label, || {
+pub fn lay_out(site: &Site, page: Page, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
+    let f = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let (paper, pw, ph) = PAPERS[page.paper];
+    let opt = NlcsOptions { scale: page.scale(), ..opt.clone() };
+    let ma = map_area(pw, ph);
+    let ground = Ground::under(&ma, site, opt.scale, f);
+    let mut drawn = legend_layers(&[ground.window(&ma)], source);
+    drawn.layers.retain(|layer| !nlcs::is_kept_off_sheets(&layer.name));
+    let designed = drawn.layers.iter().any(|layer| nlcs::parse_layer(&layer.name.to_uppercase()).is_ok_and(|parsed| matches!(parsed.status, nlcs::Status::N | nlcs::Status::T)));
+    let opt = NlcsOptions { status: if designed { nlcs::Status::N } else { opt.status }, ..opt };
+    let mut s = Sheet { origin: [0.0, 0.0], k: 1.0, out: Vec::new(), status: nlcs::Status::B, discipline: opt.discipline.clone() };
+    let rect = site.drawing_rect(f);
+    let earlier_tab = bridge::latest_sheet_tab_around(rect);
+    let has_earlier_tab = earlier_tab.is_some();
+    let info = info.or(SheetInfo::on_the_sheet(&earlier_tab.unwrap_or_else(|| bridge::sheet_in_the_model_around(rect)), &site.label));
+    let sources = if info.sources.is_empty() { bridge::sources_in_sight(source.map(|source| &source.layers)).join(" · ") } else { info.sources.clone() };
+    let info = &SheetInfo { sources, ..info };
+    let (named, total) = furnish(&mut s, &ground, site, &opt, info, (paper, pw, ph), f, &drawn.layers);
+    let view = s.spec("TEKENBLAD_VIEWPORT", Element::G);
+    let [w, s0, e, n] = rect;
+    let window = viewport([ma.x0, ma.y0, ma.x1, ma.y1], [(w + e) / 2.0, (s0 + n) / 2.0], (ma.y1 - ma.y0) * ground.k, 0.0, &bridge::layers_where(nlcs::is_kept_off_sheets), &view.name);
+    s.out.insert(0, (view, vec![window]));
+
+    let label = crate::lang::tr("Tekenblad", "Drawing sheet");
+    let (name, in_the_model) = bridge::with_import_undo(label, || {
+        let in_the_model = bridge::refresh_own(label, bridge::SHEET_GROUP, Vec::new(), &bridge::Delivery { one_object_around: Some(rect), ..bridge::Delivery::default() })?;
+        let name = new_layout(if info.subject.is_empty() { SheetInfo::usual_subject() } else { &info.subject })?;
+        set_paper(&name, [pw, ph])?;
+        table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
         let mut entities = Vec::new();
         for (spec, parts) in s.out {
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::default() })
+        bridge::remember_sheet_tab(rect, &bridge::append_entities(label, None, entities, &[])?)?;
+        Ok((name, in_the_model))
     })?;
-    let n = refreshed.in_drawing();
-    let mut msg = if shown < total {
-        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} of {total} layers (the rest does not fit the column).", opt.scale)
-    } else {
-        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
-    };
-    msg = refreshed.tell(msg);
-    for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
-        msg.push(' ');
-        msg.push_str(&note);
+    table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
+    bridge::zoom_extents();
+    let mut says = crate::lang::tr_format!("Blad \"{name}\" staat klaar: {paper} liggend, 1:{}.", "Sheet \"{name}\" is ready: {paper} landscape, 1:{}.", opt.scale);
+    if named < total {
+        says.push_str(&crate::lang::tr_format!(" De legenda toont {named} van {total} lagen; de rest past niet.", " The legend shows {named} of {total} layers; the rest does not fit."));
     }
-    Ok(msg)
+    if has_earlier_tab {
+        says.push_str(crate::lang::tr(" Een eerder blad van dit gebied blijft staan op zijn eigen tabblad.", " An earlier sheet of this area stays on a tab of its own."));
+    }
+    says = in_the_model.tell(says);
+    for more in page.leaves_out(site).into_iter().chain(drawn.note).chain(bridge::folders_still_inside()) {
+        says.push(' ');
+        says.push_str(&more);
+    }
+    Ok(says)
 }
 
-fn coordinate_crosses(s: &mut Sheet, site: &Site, scale: f64, f: f64, ma: &Area) {
+fn new_layout(subject: &str) -> Result<String, String> {
+    let plain: String = subject.chars().map(|c| if "<>/\\\":;?*|,=`".contains(c) || c.is_control() { ' ' } else { c }).take(60).collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = if words.is_empty() { crate::lang::tr("Tekenblad", "Sheet").to_owned() } else { words };
+    let mut tried = name.clone();
+    for number in 2.. {
+        match table(TableOperation::LayoutCreate { name: tried.clone() }) {
+            Ok(_) => break,
+            Err(why) if why.contains("already exists") && number < 1000 => tried = format!("{name} {number}"),
+            Err(why) => return Err(why),
+        }
+    }
+    Ok(tried)
+}
+
+const SHEET_PLOT_FLAGS: i16 = {
+    const SHOW_PLOT_STYLES: i16 = 2;
+    const PLOT_WITH_STYLES: i16 = 32;
+    const PLOT_LINEWEIGHTS: i16 = 128;
+    const VIEWPORTS_FIRST: i16 = 512;
+    SHOW_PLOT_STYLES | PLOT_WITH_STYLES | PLOT_LINEWEIGHTS | VIEWPORTS_FIRST
+};
+
+pub(crate) fn set_paper(layout: &str, size: [f64; 2]) -> Result<(), String> {
+    crate::plot_style::install()?;
+    table(TableOperation::LayoutSetPage { name: layout.into(), paper_size: Some(size), rotation: Some(0), scale: Some([1.0, 1.0]) })?;
+    table(TableOperation::LayoutSetPlotSettings { name: layout.into(), texts: vec![(7, crate::plot_style::NAME.into())], reals: Vec::new(), ints: vec![(70, SHEET_PLOT_FLAGS)] })?;
+    Ok(())
+}
+
+pub(crate) fn table(operation: TableOperation) -> Result<Handle, String> {
+    match bridge::request(PluginRequest::TableOperation { operation })? {
+        PluginResponse::TableResult(done) => done,
+        other => Err(tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
+    }
+}
+
+pub(crate) fn viewport([x0, y0, x1, y1]: [f64; 4], target: XY, view_height: f64, twist: f64, hidden: &[Handle], layer: &str) -> EntityType {
+    let mut vp = Viewport::new();
+    vp.center = Vector3::new((x0 + x1) / 2.0, (y0 + y1) / 2.0, 0.0);
+    vp.width = x1 - x0;
+    vp.height = y1 - y0;
+    vp.view_target = Vector3::new(target[0], target[1], 0.0);
+    vp.view_center = Vector3::new(0.0, 0.0, 0.0);
+    vp.view_direction = Vector3::new(0.0, 0.0, 1.0);
+    vp.view_height = view_height;
+    vp.twist_angle = twist;
+    vp.custom_scale = vp.height / vp.view_height;
+    vp.status.locked = true;
+    vp.frozen_layers = hidden.to_vec();
+    let mut e = EntityType::Viewport(Box::new(vp));
+    e.common_mut().layer = layer.to_string();
+    e
+}
+
+fn coordinate_crosses(s: &mut Sheet, ground: &Ground, site: &Site, scale: f64, f: f64, ma: &Area) {
     let step = nice(scale / 10.0);
     let arm = 2.5;
-    let (origin, k) = (s.origin, s.k);
+    let (origin, k) = (ground.origin, ground.k);
     let paper = |e: f64, n: f64| -> (f64, f64) {
         let d = site.to_drawing([e, n], f);
         ((d[0] - origin[0]) / k, (d[1] - origin[1]) / k)
     };
-    let (lo, hi) = (site.from_drawing(s.at(ma.x0, ma.y0), f), site.from_drawing(s.at(ma.x1, ma.y1), f));
+    let (lo, hi) = (site.from_drawing(ground.at(ma.x0, ma.y0), f), site.from_drawing(ground.at(ma.x1, ma.y1), f));
     let mut e = (lo[0] / step).ceil() * step;
     let mut labels_x = Vec::new();
     while e <= hi[0] {
@@ -833,9 +988,10 @@ fn title_block(s: &mut Sheet, x0: f64, x1: f64, info: &SheetInfo, opt: &NlcsOpti
     value(s, x0, y0 + rows[3] + 6.0, if info.subject.is_empty() { SheetInfo::usual_subject() } else { &info.subject }, 3.5, w, 2);
     label(s, x0, y0 + rows[5], "project");
     value(s, x0, y0 + rows[4] + 6.0, if info.project.is_empty() { place } else { &info.project }, 3.5, w, 2);
-    s.text(TITLE, x0 + 2.0, y0 + rows[5] + 9.5, "OPEN INFRA", 5.0, true);
+    label(s, x0, y0 + TITLE_H, tr("bureau", "office"));
+    value(s, x0, y0 + rows[5] + 7.0, &info.office, 5.0, w - 42.0, 2);
     s.text(TITLE, x1 - 2.0 - 40.0, y0 + rows[5] + 9.5, "NLCS 5.02", 2.5, true);
-    s.text(TITLE, x0 + 2.0, y0 + rows[5] + 3.5, "OpenAEC Foundation — Open CAD Studio", SMALL_TEXT, true);
+    s.text(TITLE, x1 - 2.0 - 40.0, y0 + rows[5] + 3.5, "Open CAD Studio · Open Infra", SMALL_TEXT, true);
 }
 
 const LEGEND_ROWS: [f64; 4] = [5.0, 4.5, 4.0, 3.5];

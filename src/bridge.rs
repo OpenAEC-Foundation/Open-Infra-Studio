@@ -991,7 +991,7 @@ fn write_site(site: &Site) -> Result<Site, String> {
         )));
     }
     if another_area {
-        let sheets = sheets();
+        let sheets = areas_of_sheets();
         if !sheets.is_empty() && no_sheet_holds(&sheets, site.drawing_rect(target().map_or(t.unit_factor, |t| t.unit_factor))) {
             push_info(crate::lang::tr(
                 "Het tekenblad blijft staan waar het stond en omvat dit gebied niet. GIS_SHEET maakt een blad om dit gebied.",
@@ -1283,6 +1283,12 @@ pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) {
         send_ahead(PluginRequest::AddLayer(LayerConfig { linetype: Some(spec.linetype.clone()), ..layer.clone() }));
     }
     send_ahead(PluginRequest::AddLayer(layer));
+}
+
+pub(crate) fn keep_off_paper(layers: &[&str]) {
+    for name in layers {
+        let _ = request(PluginRequest::ModifyLayer(LayerConfig { name: name.to_string(), plottable: Some(false), ..Default::default() }));
+    }
 }
 
 pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Result<bool, String> {
@@ -1630,8 +1636,10 @@ fn layout_spot_held(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f6
         None => (area[0], area[1] - gap),
     };
     let (spot, next) = if side == "rechts" {
+        let x = first_free(x, size[0], gap, |from, to| drawn_within([from, y - size[1], to, y + size[1]], 0));
         ([x, y], (x + size[0] + gap, y))
     } else {
+        let y = -first_free(-y, size[1], gap, |from, to| drawn_within([x, -to, x + size[0], -from], 1).into_iter().map(|[low, high]| [-high, -low]).collect());
         ([x, y - size[1]], (x, y - size[1] - gap))
     };
     cursors.retain(|c| c.0 != side);
@@ -1642,6 +1650,65 @@ fn layout_spot_held(side: &str, size: [f64; 2], area: [f64; 4], gap: f64) -> [f6
         let _ = request(PluginRequest::CreateXRecord { dictionary_path: path, name: "LAYOUT".into(), entries });
     }
     spot
+}
+
+const MOST_LOOKS: usize = 40;
+
+fn first_free(from: f64, size: f64, gap: f64, taken_within: impl Fn(f64, f64) -> Vec<[f64; 2]>) -> f64 {
+    let mut free = from;
+    let mut look = 4.0 * size;
+    for _ in 0..MOST_LOOKS {
+        let seen = free + look;
+        let mut taken = taken_within(free, seen);
+        taken.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        for [start, end] in taken {
+            if start - free >= size {
+                return free;
+            }
+            free = free.max(end + gap);
+        }
+        if seen - free >= size {
+            return free;
+        }
+        look *= 2.0;
+    }
+    free
+}
+
+fn drawn_within(area: [f64; 4], along: usize) -> Vec<[f64; 2]> {
+    let mut spans = Vec::new();
+    let _ = visit_query_pages(serde_json::json!({"bounds": area}), 2000, |e| {
+        spans.extend(edges(&e).into_iter().filter_map(|edge| span_within(edge, area, along)));
+        Ok(())
+    });
+    spans
+}
+
+fn edges(e: &EntityType) -> Vec<[[f64; 2]; 2]> {
+    match e {
+        EntityType::LwPolyline(l) => {
+            let p: Vec<[f64; 2]> = l.vertices.iter().chain(l.vertices.first().filter(|_| l.is_closed)).map(|v| [v.location.x, v.location.y]).collect();
+            p.windows(2).map(|w| [w[0], w[1]]).collect()
+        }
+        EntityType::Line(l) => vec![[[l.start.x, l.start.y], [l.end.x, l.end.y]]],
+        EntityType::Ray(_) | EntityType::XLine(_) => Vec::new(),
+        other => {
+            let b = other.as_entity().bounding_box();
+            vec![[[b.min.x, b.min.y], [b.max.x, b.max.y]]]
+        }
+    }
+}
+
+fn span_within([a, b]: [[f64; 2]; 2], area: [f64; 4], along: usize) -> Option<[f64; 2]> {
+    let side = 1 - along;
+    let (low, high) = (a[side].min(b[side]), a[side].max(b[side]));
+    if high < area[side] || low > area[side + 2] {
+        return None;
+    }
+    let at = |edge: f64| a[along] + (edge.clamp(low, high) - a[side]) / (b[side] - a[side]) * (b[along] - a[along]);
+    let ends = if high - low < 1e-9 { [a[along], b[along]] } else { [at(area[side]), at(area[side + 2])] };
+    let span = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+    (span[1] > area[along] && span[0] < area[along + 2]).then_some(span)
 }
 
 const INDEX_RECORD: &str = "INDEX";
@@ -2414,6 +2481,10 @@ pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Tab
     CREDITS_DUE.with(|due| add_credits(&mut credits, due.borrow().iter().cloned()));
     if let Err(e) = crate::survey::append_credits(&mut credits, |layer| !hidden(layer)) {
         push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
+    }
+    match keeping_reads(|| crate::things::present::credits(hidden)) {
+        Ok(panel) => add_credits(&mut credits, panel),
+        Err(e) => push_info(&format!("{} · {e}", crate::lang::tr("Vul de bronvermelding van de lagen uit het paneel zelf aan", "Add the credits of the layers from the panel yourself"))),
     }
     by_file(&credits)
 }
@@ -3978,7 +4049,42 @@ pub(crate) fn sheets_were_made_again() {
     shared().lock().unwrap().told_that_the_sheet_stays.remove(&this_drawing());
 }
 
-pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
+const SHEET_TABS_RECORD: &str = "TEKENBLADEN";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SheetTab {
+    area: [f64; 4],
+    parts: String,
+}
+
+impl SheetTab {
+    fn read_all() -> Vec<Self> {
+        json_record_read(SHEET_TABS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
+    }
+
+    fn drawn(&self) -> Vec<EntityType> {
+        let parts: Vec<(Handle, usize)> = handles_of(&self.parts).into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
+        entities_bounded(&parts).unwrap_or_default().into_iter().flatten().collect()
+    }
+
+    fn standing() -> Vec<Self> {
+        Self::read_all().into_iter().filter(|tab| !tab.drawn().is_empty()).collect()
+    }
+}
+
+pub(crate) fn remember_sheet_tab(area: [f64; 4], parts: &[Handle]) -> Result<(), String> {
+    let mut tabs = SheetTab::standing();
+    tabs.push(SheetTab { area, parts: listed(parts.iter()) });
+    json_record_write(SHEET_TABS_RECORD, &serde_json::to_string(&tabs).map_err(|e| e.to_string())?)?;
+    sheets_were_made_again();
+    Ok(())
+}
+
+pub(crate) fn latest_sheet_tab_around(area: [f64; 4]) -> Option<Vec<EntityType>> {
+    SheetTab::read_all().into_iter().rev().filter(|tab| refresh::are_around_each_other(tab.area, area)).map(|tab| tab.drawn()).find(|parts| !parts.is_empty())
+}
+
+pub(crate) fn sheet_in_the_model_around(area: [f64; 4]) -> Vec<EntityType> {
     let all = sheets();
     let boxed = |part: &EntityType| {
         let around = part.as_entity().bounding_box();
@@ -3997,16 +4103,23 @@ fn sheets() -> Vec<EntityType> {
     entities_bounded(&elements).unwrap_or_default().into_iter().flatten().collect()
 }
 
-fn no_sheet_holds(sheets: &[EntityType], area: [f64; 4]) -> bool {
-    let frames = sheets.iter().filter(|part| part.common().layer.contains("TEKENBLAD_DEELKADER")).map(|frame| frame.as_entity().bounding_box());
-    !frames.into_iter().any(|frame| frame.min.x <= area[0] && frame.min.y <= area[1] && frame.max.x >= area[2] && frame.max.y >= area[3])
+fn areas_of_sheets() -> Vec<[f64; 4]> {
+    let in_the_model = sheets().into_iter().filter(|part| part.common().layer.contains("TEKENBLAD_DEELKADER")).map(|frame| {
+        let around = frame.as_entity().bounding_box();
+        [around.min.x, around.min.y, around.max.x, around.max.y]
+    });
+    in_the_model.chain(SheetTab::standing().into_iter().map(|tab| tab.area)).collect()
+}
+
+fn no_sheet_holds(sheets: &[[f64; 4]], area: [f64; 4]) -> bool {
+    !sheets.iter().any(|sheet| sheet[0] <= area[0] && sheet[1] <= area[1] && sheet[2] >= area[2] && sheet[3] >= area[3])
 }
 
 fn tell_once_that_the_sheets_stay() {
     if shared().lock().unwrap().told_that_the_sheet_stays.contains(&this_drawing()) {
         return;
     }
-    let standing = [("GIS_SHEET", !sheets().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
+    let standing = [("GIS_SHEET", !sheets().is_empty() || !SheetTab::standing().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
     let commands: Vec<&str> = standing.into_iter().filter(|(_, stands)| *stands).map(|(command, _)| command).collect();
     if commands.is_empty() {
         return;
@@ -4073,6 +4186,12 @@ pub(crate) fn import_layer(name: &str, old: &str) -> String {
 }
 
 const VALUE_LAYERS_RECORD: &str = "WAARDELAGEN";
+
+pub(crate) fn layers_where(wanted: impl Fn(&str) -> bool) -> Vec<Handle> {
+    let reader = document_reader();
+    let Some(view) = reader.as_ref().and_then(|r| r.payload()) else { return Vec::new() };
+    view.layers.iter().filter(|l| wanted(l.name.as_str())).map(|l| Handle::new(l.handle.into())).collect()
+}
 
 pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) -> Result<String, String> {
     const RECORD: &str = "WMS_LAYER_HANDLES_V1";
@@ -5541,6 +5660,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     Some(_) => Ok(ocs_plugin_api::host::codec::objects::XRecord::new()),
                     None => Err(format!("{name} does not exist")),
                 }),
+                Q::ListXRecordsWithEntries { .. } => A::ListXRecordsWithEntriesResult(Ok(Vec::new())),
                 Q::ListXRecords { .. } => A::XRecordNames(Ok(self.records.lock().unwrap().keys().cloned().chain(["INDEX".to_string()]).collect())),
                 Q::DocumentSnapshot => A::Document(Box::new(self.snapshot(&doc).into())),
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(self.index.lock().unwrap().clone())),
@@ -5591,6 +5711,9 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                         (None, Some("VIEWPORT")) => doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).cloned().collect(),
                         (None, Some("LEADER")) => doc.entities().filter(|e| matches!(e, EntityType::Leader(_))).cloned().collect(),
                         (None, Some("POINT")) => doc.entities().filter(|e| matches!(e, EntityType::Point(_))).cloned().collect(),
+                        (None, Some("TEXT")) => doc.model_space_entities().filter(|e| matches!(e, EntityType::Text(_))).cloned().collect(),
+                        (None, Some("POLYLINE3D")) => doc.model_space_entities().filter(|e| matches!(e, EntityType::Polyline3D(_))).cloned().collect(),
+                        (None, None) if query["bounds"].is_array() => doc.model_space_entities().cloned().collect(),
                         _ => panic!("unexpected query: {query}"),
                     };
                     let entities = entities.into_iter().filter(|e| handles.as_ref().is_none_or(|h| h.contains(&e.common().handle))).collect::<Vec<_>>();
@@ -6275,7 +6398,8 @@ mod layer_group_tests {
             };
             imported(Some("© Map makers"), "XYZ-Map", "GIS-MAP");
             imported(None, "Bestand-survey.csv", "GIS-SURVEY");
-            append_entities("NLCS-tekenblad", Some(SHEET_GROUP), vec![on("B-XX-AL-TEKENBLAD_KADER-G")], &[]).unwrap();
+            let sheet = append_entities("Tekenblad", None, vec![on("B-XX-AL-TEKENBLAD_KADER-G")], &[]).unwrap();
+            remember_sheet_tab([0.0, 0.0, 100.0, 100.0], &sheet).unwrap();
             let mut layers = drawing.doc.lock().unwrap().layers.clone();
             assert_eq!(sources_in_sight(Some(&layers)), ["© Map makers", "survey.csv"]);
             credited("again", ["© Map makers".to_owned()], || Ok(())).unwrap();

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::corridor::{material_nlcs, nlcs_id, num, trf, Assembly, Condition, Ditch, Layer, NlcsId, Part, PartKind, Target};
+use super::corridor::{nlcs_id, num, trf, Assembly, Condition, Ditch, Layer, NlcsId, Part, PartKind, Target};
+use super::materials;
 use crate::lang::tr;
 use super::{Ctx, Out};
 use crate::gis::crs::XY;
@@ -231,20 +232,7 @@ fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) 
         if out.height < out.upstand || out.height <= 0.0 {
             return Err(trf!("{}: hoogte {} m is lager dan de opstand {} m", "{}: hoogte {} m (height) is below the opstand {} m (upstand)", out.name, out.height, out.upstand));
         }
-        let n = out.name.to_lowercase();
-        out.surface = if n.contains("opsluit") {
-            nlcs_id("VH", "KANTOPSLUITING_OPSLUITBAND")
-        } else if n.contains("rotonde") {
-            nlcs_id("VH", "KANTOPSLUITING_ROTONDEBLOK")
-        } else if n.contains("inrit") {
-            nlcs_id("VH", "KANTOPSLUITING_INRITBAND")
-        } else if n.contains("rijwielpad") || n.contains("fietspad") {
-            nlcs_id("VH", "KANTOPSLUITING_RIJWIELPADBAND")
-        } else if n.contains("gazon") {
-            nlcs_id("VH", "KANTOPSLUITING_GAZONBAND")
-        } else {
-            nlcs_id("VH", "KANTOPSLUITING_TROTTOIRBAND")
-        };
+        out.surface = materials::kerb_layer(&out.name);
     } else if p.opstand.is_some() || p.hoogte.is_some() || p.schuinte.is_some() {
         return Err(trf!("{}: opstand, hoogte en schuinte horen bij een band", "{}: opstand, hoogte and schuinte belong to a kerb (band)", kind.name()));
     }
@@ -270,7 +258,7 @@ fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) 
     };
     if kind != PartKind::Kerb {
         if let Some(m) = &p.materiaal {
-            out.surface = material_nlcs(m);
+            out.surface = Layer::new(m, 0.0).nlcs;
         } else if let Some(l) = out.layers.first() {
             if !matches!(kind, PartKind::Shoulder | PartKind::Verge | PartKind::Median | PartKind::Crest) {
                 let course = ["GESLOTENVERHARDING_ASFALT_DEKLAAG", "GESLOTENVERHARDING_ASFALT_TUSSENLAAG", "GESLOTENVERHARDING_ASFALT_ONDERLAAG"];
@@ -293,6 +281,14 @@ fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) 
         return Err(trf!("{}: helling_min is groter dan helling_max", "{}: helling_min is larger than helling_max", kind.name()));
     }
     Ok(out)
+}
+
+fn without_layer<'a>(parts: impl Iterator<Item = &'a PartFile>, a: &Assembly) -> Vec<String> {
+    let generic = nlcs_id("VH", "FUNDERING");
+    let surfaces = parts.filter(|p| p.nlcs.is_none() && PartKind::parse(&p.kind) != Some(PartKind::Kerb)).filter_map(|p| p.materiaal.as_deref());
+    let layers = a.sides.iter().flatten().flat_map(|p| &p.layers).filter(|l| l.nlcs == generic).map(|l| l.material.as_str());
+    let unknown: std::collections::BTreeSet<&str> = surfaces.chain(layers).filter(|m| materials::layer_of(m).is_none()).collect();
+    unknown.into_iter().map(str::to_string).collect()
 }
 
 pub fn parse(text: &str) -> Result<Assembly, String> {
@@ -324,6 +320,7 @@ pub fn parse(text: &str) -> Result<Assembly, String> {
         _ => f.omschrijving,
     };
     a.sources = f.bronnen;
+    a.without_layer = without_layer(f.beide.iter().chain(&f.links).chain(&f.rechts).flatten(), &a);
     a.fill = f.talud.unwrap_or(3.0).max(0.1);
     a.cut = f.ingraving.unwrap_or(2.0).max(0.1);
     a.reach = f.reikwijdte.unwrap_or(60.0).max(1.0);
@@ -496,6 +493,10 @@ pub fn show(opt: &super::CivielOptions, name: &str, copy: Option<&str>, at: Opti
     if let Some(at) = at {
         let n = draw(opt, &a, at)?;
         msg.push_str(&trf!(". Getekend: {} elementen", ". Drawn: {} entities", n));
+    }
+    if let Some(unknown) = a.unknown_materials() {
+        msg.push('.');
+        msg.push_str(&unknown);
     }
     Ok(msg)
 }

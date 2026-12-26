@@ -8,6 +8,7 @@ use super::as_profiel::{self, Alignment};
 use super::grading::{fmt_n, tf};
 use super::terrein::{m3, Tin};
 use super::{api, nice_step, record, station, Ctx, Maaiveld, Out};
+use crate::profielkader;
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::lang::{tr, DecimalMark};
@@ -175,7 +176,11 @@ pub fn read_corridor_csv(path: &Path) -> Result<Vec<Row>, String> {
             continue;
         }
         let n = |i: usize| super::grading::number(c[i]);
-        rows.push(Row { s: n(1)?, cut: n(5)?, fill: n(6)? });
+        let (cut, fill) = if c.len() < 10 { (5, 6) } else { (8, 9) };
+        rows.push(Row { s: n(1)?, cut: n(cut)?, fill: n(fill)? });
+    }
+    if rows.windows(2).any(|w| w[1].s <= w[0].s) {
+        return Err(tf!("{}: de afstanden lopen niet op; geef een lijst van één corridor", "{}: the distances do not increase; give a list of one corridor", path.display()));
     }
     if rows.len() < 2 {
         return Err(tf!("{}: te weinig dwarsprofielen", "{}: too few sections", path.display()));
@@ -243,6 +248,7 @@ pub struct Request {
     pub every: f64,
     pub reach: f64,
     pub at: Option<XY>,
+    pub list: bool,
 }
 
 fn tool_layer(name: &str, aci: u8) -> LayerSpec {
@@ -290,7 +296,10 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     };
     let sources = afgeleid::sources(&doc, &sources);
     let (rows, source) = match (corridor, &req.from) {
-        (Some((c, rows)), _) => (rows.into_iter().map(|[s, cut, fill]| Row { s, cut, fill }).collect(), tf!("dwarsprofielen van {c}", "sections of {c}")),
+        (Some(c), _) => {
+            let to = if c.finished_surface_only { tr("tot het afgewerkte oppervlak", "to the finished surface") } else { tr("tot de onderkant van de opbouw", "to the underside of the build-up") };
+            (c.rows.into_iter().map(|[s, cut, fill]| Row { s, cut, fill }).collect(), tf!("dwarsprofielen van {} {to}", "sections of {} {to}", c.corridor))
+        }
         (None, VolumeSource::Csv(p)) => (read_corridor_csv(p)?, tf!("dwarsprofielen uit {}", "sections from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
         (None, _) => {
             progress(tr("Dwarsprofielen meten op het ontwerpoppervlak…", "Measuring sections on the design surface…").into());
@@ -299,7 +308,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
             let rows = rows_from_tin(&ctx, &al, &design, &mut ground, req.every, req.reach)?;
             ground.confirm()?;
             ground.reference().check_against(&design.reference)?;
-            (rows, tf!("ontwerp (N) t.o.v. {} om de {} m", "design (N) against {} every {} m", ground.label(), fmt_n(req.every)))
+            (rows, tf!("afgewerkt oppervlak (N) t.o.v. {} om de {} m", "finished surface (N) against {} every {} m", ground.label(), fmt_n(req.every)))
         }
     };
     let h = mass_haul(&rows, req.factor, req.reuse, req.free);
@@ -353,9 +362,9 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     while v <= top + 1e-9 {
         let y = gy(v);
         if v > base + 1e-9 && v < top - 1e-9 {
-            out.put(&frame, pl(vec![[at[0], y], [x1, y]], &frame));
+            out.put(&frame, profielkader::grid(pl(vec![[at[0], y], [x1, y]], &frame)));
         }
-        let t = ctx.text([at[0] - 2.0 * k, y], &m3(v), 1.8, 0.0, &frame_t, None);
+        let t = ctx.text([at[0] - 2.0 * k, profielkader::level_label(y, gy(base), y1, k)], &m3(v), 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         v += vstep;
     }
@@ -372,12 +381,12 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     let mut s = 0.0;
     while s <= len + 1e-9 {
         let x = gx(s);
-        out.put(&frame, pl(vec![[x, y0], [x, y0 + band]], &frame));
+        out.put(&frame, profielkader::grid(pl(vec![[x, y0], [x, y0 + band]], &frame)));
         if s > 1e-9 && s < len - 1e-9 {
-            out.put(&frame, pl(vec![[x, gy(base)], [x, y1]], &frame));
+            out.put(&frame, profielkader::grid(pl(vec![[x, gy(base)], [x, y1]], &frame)));
         }
-        out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 1.5 * row], &station(al.start + s), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
-        out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 0.5 * row], &m3(mass_at(s)), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
+        out.put(&frame_t, [ctx.text([profielkader::number_beside(x, k), y0 + 1.5 * row], &station(al.start + s), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
+        out.put(&frame_t, [ctx.text([profielkader::number_beside(x, k), y0 + 0.5 * row], &m3(mass_at(s)), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
         s += label;
     }
     let (mut fwd, mut back) = (super::model3d::MeshBuilder::default(), super::model3d::MeshBuilder::default());
@@ -468,13 +477,19 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     if as_profiel::axes_named(&doc, &al.name).len() > 1 {
         file = format!("{file}_{}", api::handle_text(axis_h).to_lowercase());
     }
-    let csv_out = bridge::beside_drawing(&format!("grondbalans_{file}.csv"));
-    let csv_out = match crate::output::write(&csv_out, text) {
-        Ok(path) => {
-            api::note("csv", path.to_string_lossy().into_owned());
-            path.display().to_string()
+    let list = bridge::beside_drawing(&format!("grondbalans_{file}.csv"));
+    let about_the_list = if req.list {
+        match crate::output::write(&list, text) {
+            Ok(path) => {
+                api::note("csv", path.to_string_lossy().into_owned());
+                tf!(" Lijst: {}", " List: {}", path.display())
+            }
+            Err(e) => tf!(" Lijst niet geschreven ({})", " List not written ({})", e),
         }
-        Err(e) => tf!("niet geschreven ({})", "not written ({})", e),
+    } else if let Some(name) = list.exists().then(|| list.file_name()).flatten() {
+        tf!(" Naast de tekening staat nog {} van een eerdere keer; LIJST=ja schrijft hem opnieuw.", " Still beside the drawing from an earlier time: {}; LIJST=ja writes it again.", name.to_string_lossy())
+    } else {
+        String::new()
     };
     api::note("grondbalans", handles.first().map(|h| api::handle_text(*h)).unwrap_or_default());
     api::note("as", al.name.clone());
@@ -504,14 +519,15 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     );
     api::note("plaats", serde_json::json!([at[0], at[1]]));
     Ok(tf!(
-        "{title}: {} stations, transport {} m³·km, {} balanspunt(en), {} — {} elementen. Lijst: {}",
-        "{title}: {} stations, haul {} m³·km, {} balance point(s), {} — {} entities. List: {}",
+        "{title}: {} stations, transport {} m³·km, {} balanspunt(en), {}, {} — {} elementen.{}",
+        "{title}: {} stations, haul {} m³·km, {} balance point(s), {}, {} — {} entities.{}",
         rows.len(),
         m3km(h.haul),
         h.balance_points.len(),
         if end >= 0.0 { tf!("overschot {} m³", "surplus {} m³", m3(h.surplus)) } else { tf!("tekort {} m³", "shortage {} m³", m3(h.shortage)) },
+        source,
         handles.len(),
-        csv_out
+        about_the_list
     ))
 }
 

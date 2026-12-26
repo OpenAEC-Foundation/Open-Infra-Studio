@@ -420,18 +420,16 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     while z <= top + 1e-9 {
         let y = gy(z);
         if z > base + 1e-9 && z < top - 1e-9 {
-            out.put(&frame, pl(vec![[at[0], y], [x1, y]], false, &frame));
+            out.put(&frame, crate::profielkader::grid(pl(vec![[at[0], y], [x1, y]], false, &frame)).collect());
         }
-        if z < top - 1e-9 {
-            let t = txt([at[0] - 2.0 * k, y + 1.4 * k], &height_text(z, 2, &src), TEXT_MM, 0.0, &frame_t, false);
-            let t = if let EntityType::Text(mut tx) = t {
-                tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Right;
-                EntityType::Text(tx)
-            } else {
-                t
-            };
-            out.put(&frame_t, vec![t]);
-        }
+        let t = txt([at[0] - 2.0 * k, crate::profielkader::level_label(y, gy(base), y1, k)], &height_text(z, 2, &src), TEXT_MM, 0.0, &frame_t, false);
+        let t = if let EntityType::Text(mut tx) = t {
+            tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Right;
+            EntityType::Text(tx)
+        } else {
+            t
+        };
+        out.put(&frame_t, vec![t]);
         z += hstep;
     }
     if base < 0.0 && top > 0.0 {
@@ -452,9 +450,9 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     chainages.push(length);
     for ch in &chainages {
         let x = gx(*ch);
-        out.put(&frame, pl(vec![[x, y0], [x, y0 + band]], false, &frame));
+        out.put(&frame, crate::profielkader::grid(pl(vec![[x, y0], [x, y0 + band]], false, &frame)).collect());
         if *ch > 1e-6 && *ch < length - 1e-6 {
-            out.put(&frame, pl(vec![[x, gy(base)], [x, y1]], false, &frame));
+            out.put(&frame, crate::profielkader::grid(pl(vec![[x, gy(base)], [x, y1]], false, &frame)).collect());
         }
         let rot = std::f64::consts::FRAC_PI_2;
         let whole = (ch - ch.round()).abs() < 1e-6;
@@ -470,7 +468,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         }
         for (s, r) in values {
             let y = y0 + band - (r as f64 + 0.5) * row;
-            out.put(&frame_t, vec![txt([x - 1.0 * k, y], &s, TEXT_MM, rot, &frame_t, false)]);
+            out.put(&frame_t, vec![txt([crate::profielkader::number_beside(x, k), y], &s, TEXT_MM, rot, &frame_t, false)]);
         }
     }
     let mut add_line = |pick: fn(&Station) -> Option<f64>, spec: &LayerSpec| {

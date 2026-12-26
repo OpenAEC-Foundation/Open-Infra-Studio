@@ -258,6 +258,7 @@ fn cross_section_graphics_stay_out_of_the_map_export_and_the_quantities() {
     let _ = doc.add_entity(polyline(0, "B-WE-BANDEN-G", &[[frame[0] + 1.0, frame[3] + 1.0], [frame[0] + 5.0, frame[3] + 1.0]], false, &[]));
     let (cx, cy) = ((frame[0] + frame[2]) / 2.0, (frame[1] + frame[3]) / 2.0);
     let old_handle = doc.add_entity(polyline(0, "B-GW-MAAIVELD-G", &[[cx - 1.0, cy], [cx + 1.0, cy]], false, &[])).unwrap();
+    let _ = doc.add_entity(polyline(0, "N-XX-GW-MAAIVELD-G", &[[cx - 1.0, cy + 1.0], [cx + 1.0, cy + 1.0]], false, &[("bladen", "Straat A1")]));
     let (x, y) = (frame[2], (frame[1] + frame[3]) / 2.0);
     let shaft = polyline(0, "B-RI-PUT-G", &[[x - 0.5, y], [x + 0.5, y], [x + 0.5, y + 3.0], [x - 0.5, y + 3.0]], true, &[("rioolprofiel", "R1"), ("rol", "profiel")]);
     let _ = doc.add_entity(shaft);

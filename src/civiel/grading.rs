@@ -927,7 +927,11 @@ fn zs_m(pts: &[P3], f: f64) -> (f64, f64) {
 
 const UNRECORDED_GROUND: [(&str, String); 2] = [(super::GROUND_RECORD, String::new()), (super::GROUND_PLACE_RECORD, String::new())];
 
-fn feature_data(name: &str, source: &str, [ground_source, ground_place]: [(&'static str, String); 2], pts: &[P3], closed: bool, f: f64) -> ocs_plugin_api::host::ExtendedDataRecord {
+fn feature_data(name: &str, source: &str, ground: [(&'static str, String); 2], pts: &[P3], closed: bool, f: f64) -> ocs_plugin_api::host::ExtendedDataRecord {
+    record(&feature_pairs(name, source, ground, pts, closed, f))
+}
+
+fn feature_pairs(name: &str, source: &str, [ground_source, ground_place]: [(&'static str, String); 2], pts: &[P3], closed: bool, f: f64) -> Vec<(&'static str, String)> {
     let s = cumulative(pts);
     let mut len = s[s.len() - 1];
     if closed {
@@ -935,7 +939,7 @@ fn feature_data(name: &str, source: &str, [ground_source, ground_place]: [(&'sta
     }
     let (lo, hi) = zs_m(pts, f);
     let g: Vec<String> = grades(pts, closed).iter().map(|g| format!("{g:.3}")).collect();
-    record(&[
+    vec![
         ("kantlijn", name.to_string()),
         ("bron", source.to_string()),
         ("punten", pts.len().to_string()),
@@ -945,7 +949,22 @@ fn feature_data(name: &str, source: &str, [ground_source, ground_place]: [(&'sta
         ("hellingen", g.join(";")),
         ground_source,
         ground_place,
-    ])
+    ]
+}
+
+pub(super) fn feature_from_file(ctx: &Ctx, spec: &LayerSpec, name: &str, file: &str, pts: &[P3], closed: bool, reference: &super::heights::HeightReference) -> EntityType {
+    let mut pairs = feature_pairs(name, file, UNRECORDED_GROUND, pts, closed, ctx.f);
+    reference.write(&mut pairs);
+    poly3(pts, closed, spec, ctx.k, Some(&record(&pairs)))
+}
+
+pub(super) fn lines_not_imported(group: &str) -> Result<Vec<(Vec<P3>, bool)>, String> {
+    let doc = super::document(&["kantlijn", "corridor"], &[])?;
+    let imported = bridge::Imported::of(group)?;
+    Ok(doc.model_space_entities().filter(|e| imported.as_drawn(e.common().handle).is_none()).filter_map(|e| match e {
+        EntityType::Polyline3D(line) => Some((line.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect(), line.flags.closed)),
+        _ => None,
+    }).collect())
 }
 
 fn feature_labels(ctx: &Ctx, pts: &[P3], closed: bool, spec: &LayerSpec) -> Vec<EntityType> {
@@ -1847,7 +1866,11 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         design_key = "BOUWRIJP".into();
         tag = "BOUWRIJP".into();
     }
-    let terrein::Comparison { ground, design, selected, order, said, ground_faces, .. } = compared;
+    let terrein::Comparison { ground, design, selected, order, said, ground_faces, design_faces, .. } = compared;
+    let below = match req.design {
+        DesignPick::Auto => super::corridor::BelowTheSurface::of(&doc, design_faces.as_deref())?.lines(),
+        DesignPick::Level | DesignPick::Bouwrijp => Vec::new(),
+    };
     if let Some(faces) = &ground_faces {
         match req.ground {
             Some(h) => tag.push_str(&format!("-G{}", api::handle_text(h))),
@@ -1994,6 +2017,7 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         tf!("Losfactor {} → {} m³ los · verdichtingsfactor {} → {} m³ nodig", "Bulking factor {} → {} m³ loose · compaction factor {} → {} m³ needed", fmt_n(req.loose), m3(cut_loose), fmt_n(req.compaction), m3(fill_need)),
         tf!("Balans {} {} m³ (los)", "Balance: {} of {} m³ (loose)", if balance >= 0.0 { tr("overschot", "surplus") } else { tr("tekort", "shortage") }, m3(balance.abs())),
     ];
+    lines.splice(2..2, below.iter().cloned());
     if let Some(w) = grid {
         lines.push(tf!("Ter vergelijking raster {} m: afgraven {} m³, ophogen {} m³", "For comparison, grid of {} m: cut {} m³, fill {} m³", fmt_n(opt.volume_cell), m3(w.cut), m3(w.fill)));
     }
@@ -2046,15 +2070,20 @@ pub fn volume_tin(opt: &super::CivielOptions, req: VolumeRequest, progress: &dyn
         api::note("raster_afgraven_m3", w.cut);
         api::note("raster_ophogen_m3", w.fill);
     }
+    let what_remains = if balance >= 0.0 { tr("overschot", "surplus") } else { tr("tekort", "shortage") };
+    let factors = if req.loose == 1.0 && req.compaction == 1.0 {
+        tf!("{} {} m³", "a {} of {} m³", what_remains, m3(balance.abs()))
+    } else {
+        tf!("met los- en verdichtingsfactor {} {} m³", "with bulking and compaction a {} of {} m³", what_remains, m3(balance.abs()))
+    };
     Ok(tf!(
-        "{}: afgraven {} m³, ophogen {} m³; met los- en verdichtingsfactor {} {} m³ — {n} elementen.",
-        "{}: cut {} m³, fill {} m³; with bulking and compaction a {} of {} m³ — {n} entities.",
+        "{}: afgraven {} m³, ophogen {} m³; {} — {n} elementen.",
+        "{}: cut {} m³, fill {} m³; {} — {n} entities.",
         lines[0],
         m3(v.cut),
         m3(v.fill),
-        if balance >= 0.0 { tr("overschot", "surplus") } else { tr("tekort", "shortage") },
-        m3(balance.abs())
-    ) + &if open > 0 {
+        factors
+    ) + &below.iter().map(|line| format!(" {line}.")).collect::<String>() + &if open > 0 {
         tf!(
             " Let op: {open} rand(en) van de kaart sloten niet; controleer de vlakken met de hoogtelijnen.",
             " Note: {open} outline(s) of the map did not close; check the areas against the contours.",

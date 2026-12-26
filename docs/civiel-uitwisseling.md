@@ -1,6 +1,6 @@
 # Exchange: LandXML 1.2 export (and corridors in IFC 4.3)
 
-The Civiel tab reads LandXML (points, surfaces, alignments). `CIV_LANDXML_EXPORT` writes the model back out, so it can go to a partner who works in other civil design software. For open BIM there is the IFC 4.3 export (`GIS_IFC` / `CIV_IFC`); this stream adds the corridor's road parts and earthworks to it (see [below](#corridors-in-the-ifc-43-export)).
+The Civiel tab reads LandXML (points, surfaces, alignments with their design profile, feature lines and gravity sewers). `CIV_LANDXML_EXPORT` writes the model back out, so it can go to a partner who works in other civil design software. For open BIM there is the IFC 4.3 export (`GIS_IFC` / `CIV_IFC`); this stream adds the corridor's road parts and earthworks to it (see [below](#corridors-in-the-ifc-43-export)).
 
 ## The command
 
@@ -9,9 +9,9 @@ The Civiel tab reads LandXML (points, surfaces, alignments). `CIV_LANDXML_EXPORT
 | `CIV_LANDXML_EXPORT` | `[BESTAND=<path>]` (or a path as a word), `[ALLES]`, `[ID=<name>]` | LandXML 1.2 |
 
 - **Ribbon:** Civiel → Points (Punten) → **LandXML export**, beside the LandXML import.
-- **What goes out:** with a selection, only the objects that have an entity in it (an alignment, a TIN mesh, survey points, a corridor line). Without a selection, or with `ALLES`, everything except a [replaced survey](#a-survey-revision).
+- **What goes out:** with a selection, only the objects that have an entity in it (an alignment, a TIN mesh, survey points, a corridor line, a feature line, a sewer). Without a selection, or with `ALLES`, everything except a [replaced survey](#a-survey-revision).
 - **Where it goes:** without a path the file goes beside the drawing: `<drawing>_landxml.xml`. The ribbon button always writes there, because the plugin API has no save dialog.
-- **Result:** with `ID=` the JSON result lists the file, the number of points, the surfaces (name, status, points, triangles), the alignments (name, length, start station, segments, ground profile points, PVIs) and the corridors (name, feature lines).
+- **Result:** with `ID=` the JSON result lists the file, the number of points, the surfaces (name, status, points, triangles), the alignments (name, length, start station, segments, ground profile points, PVIs), the corridors (name, feature lines) and the sewers (name, manholes, pipes).
 
 From a script or an agent (MCP tool `civ_landxml_export`):
 
@@ -31,21 +31,24 @@ The command reads the drawing the way the other civil commands do: through the o
 | Ground profile | sampled along the alignment every `STAP` m (and at every tangent point) on the [existing ground](#one-existing-ground); with a length profile but no TIN, from AHN; left out with a warning where the surveys along it have different height references |
 | Design profile | the PVIs (`pvi`) and curve length (`boog_m`) of the design profile, with the same parabolic curves the drawing shows |
 | Corridors | the feature lines of the index entry `corridor`, the design surface by its `corridor` data, the alignment and assembly from the corridor's 3D axis line |
+| Feature lines | the 3D polylines of `CIV_FEATURE_LINE`, with their name, and their status from the layer |
+| Sewers | the sewers of `CIV_SEWER`; a pipe without an invert at both ends stays out and the message counts it. Pipes fetched from GWSW go out after `CIV_SEWER_GWSW` has taken them over as a sewer; the message says how many were not |
 
 ## What the file holds
 
 | LandXML | From |
 |---|---|
-| `Units/Metric` | metres, square and cubic metres; angles in decimal degrees |
+| `Units/Metric` | metres (also for `diameterUnit`, `widthUnit` and `heightUnit`), square and cubic metres; angles in decimal degrees |
 | `CoordinateSystem` | the site's horizontal CRS (`name`, `epsgCode`, `horizontalCoordinateSystemName`) and, when established, `verticalDatum` and `verticalCoordinateSystemName` from the selected heights |
 | `Project`, `Application` | the site name; Open Infra and its version |
 | `CgPoints/CgPoint` | survey points: name, `code`, "N E Z"; a repeated name gets a suffix (`101-2`), as names must be unique |
 | `Surfaces/Surface` | every TIN: `state="existing"` for B, `state="proposed"` for N; `Definition surfType="TIN"` with `Pnts` and `Faces` (counter-clockwise), `area2DSurf`, `elevMin`, `elevMax` |
 | `SourceData/Breaklines` | a corridor's feature lines on its design surface |
-| `Alignments/Alignment` | `name`, `length`, `staStart`; `CoordGeom` with `Line` (Start, End) and `Curve` (`rot`, `radius`, `length`, `delta`, `chord`; Start, Center, End, PI), each with its `staStart` |
+| `Alignments/Alignment` | `name`, `length`, `staStart`, `state`; `CoordGeom` with `Line` (Start, End) and `Curve` (`rot`, `radius`, `length`, `delta`, `chord`; Start, Center, End, PI), each with its `staStart` |
 | `Profile/ProfSurf` | the ground line: station and height pairs |
 | `Profile/ProfAlign` | the design: `PVI` at both ends, `ParaCurve length=…` at every PVI with a vertical curve |
-| `PlanFeatures/PlanFeature` | per corridor, its feature lines (pavement edge, shoulder, crest, toe and top of slope, axis) as 3D `Line`s |
+| `PlanFeatures/PlanFeature` | per corridor, its feature lines (pavement edge, shoulder, crest, toe and top of slope, axis) as 3D `Line`s; then your own feature lines, each with its `state` |
+| `PipeNetworks/PipeNetwork` | per sewer: `Struct` with the centre, ground level (`elevRim`), lowest invert (`elevSump`), the inside size (`CircStruct` or `RectStruct`, or `Connection` when it is not given) and an `Invert` per pipe (`elev`, `flowDir`, `refPipe`); `Pipe` with its manholes in the direction of flow and `CircPipe` with the inside diameter, wall and material; `state` on each. The network type is `sanitary` for foul water, `storm` for storm water and infiltration sewers, `other` for combined sewers. An invert that was estimated is described as such |
 
 Northing comes before easting everywhere, as LandXML requires and as the reader expects. Alignment geometry is written to 6 decimals (so tangency survives), the rest to 4 (0.1 mm).
 
@@ -446,11 +449,42 @@ left out.
 ### A file with existing ground and a design
 
 A LandXML file can hold both (Civil 3D's EG and FG). A surface with
-`state="proposed"` is read as a design (status N), whatever `STATUS=` the
-import has; the other surfaces take that status. Name others with
+`state="proposed"` is read as a design (status N), whatever the status of the
+import; the others are existing ground. Name other designs with
 `ONTWERP=<surface>[;…]`. When two surfaces of one file read as existing
 ground overlap, the import says so (`eigen_overlap`) and how to read one as
 a design; the later one in the file lies on top.
+
+`state` counts for every object, not for surfaces alone. When the drawing
+status is set to N, what the file calls existing still becomes status B; with
+any other status what it calls proposed becomes N. An object without a `state`
+takes the status of the import. `STATUS=N` typed with the command reads the
+whole file as a design.
+
+The design profile of an alignment (`ProfAlign`) is drawn with a length
+profile when the file brings existing ground. Without it the message gives
+the two commands that draw it once the ground is there. A `PlanFeature`
+becomes a feature line on `OG-BREUKLIJN`, a `PipeNetwork` a sewer that the
+sewer commands know, with the inverts of the file. What the import could not
+read is named in its message.
+
+### Reading the same LandXML again
+
+A second import adds nothing. A file replaces only what a file of the same
+name drew, and only when at least half of that is still in it. Then a
+corrected file changes what it says differently, adds what is new and removes
+what it no longer has. The message counts each and names what was left.
+
+For a sewer this goes per manhole and per pipe. Each keeps what the file said
+of it, so a manhole you moved or a level you changed stays yours while the
+rest of the sewer follows the file. A sewer that is gone from the file stays
+in the drawing. A design profile drawn from a file follows the file until you
+draw it yourself.
+
+Your own sewers, feature lines, corridor lines and design profiles do not
+come in a second time when you read back an export. A sewer of yours that
+differs from the file is not changed and not drawn beside it: the message
+names the manholes and pipes that differ.
 
 ### Profiles on the existing ground
 
@@ -673,7 +707,8 @@ target/e2e-uitwisseling/venv/bin/python tests/e2e/uitwisseling_check.py --landxm
 
 - **No spirals yet:** they come with `Seg::Spiral` (see above).
 - **No cross sections, superelevation or assembly in LandXML:** the corridor goes out as its surface (with breaklines) and feature lines.
-- **The reader** (`CIV_LANDXML`) does not read profiles back; the round trip compares points, surfaces and alignments.
+- **The reader** (`CIV_LANDXML`) draws every vertical curve of a design profile with one length and says so when the file has several; it reads a sewer that is not round as round, with its height as the diameter. A manhole without a size and a network of type "other" stay "size not given" and "system not given", also when they go out again. A pipe without a material is read as PVC, above 630 mm as concrete, and one without a wall thickness at its nominal size; the message counts both.
+- **Gullies in LandXML:** a gully placed from the library has no connection to a pipe, so it is in the IFC export only.
 - **Pavement build-up (IFC):** the assemblies have no layer thicknesses, so the pavement and shoulders are surfaces (the top), not solids. The fill body under them is a solid.
 - **Ground under the corridor (IFC):** taken at the corners of the design triangles; ground relief within one triangle is not followed. That is why the IFC volumes differ a little from the corridor's section volumes.
 

@@ -252,7 +252,7 @@ fn tekenblad_kiest_het_formaat() {
         let mut s = site(l);
         s.width = breedte;
         s.height = hoogte;
-        assert_eq!(tekenblad::paper_for(&s, schaal).0, formaat, "{breedte} × {hoogte} m op 1:{schaal}");
+        assert_eq!(tekenblad::Page::at_scale(&s, schaal).paper(), formaat, "{breedte} × {hoogte} m op 1:{schaal}");
     }
 }
 
@@ -504,8 +504,7 @@ fn locaties_online() {
         });
 
         rapport.bron(&l, "tekenblad", true, || {
-            let (formaat, _, _) = tekenblad::paper_for(&s, 500.0);
-            Ok((1, format!("{formaat} bij 1:500")))
+            Ok((1, format!("{} bij 1:500", tekenblad::Page::at_scale(&s, 500.0).paper())))
         });
     }
     let pad = rapport.schrijf();
