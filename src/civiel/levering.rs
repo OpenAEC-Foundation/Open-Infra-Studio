@@ -807,9 +807,10 @@ struct Tolerance {
 }
 
 const CUT_ONE_BY_ONE: usize = 12;
+const HALVED_IN_VAIN: u32 = 3;
 
-fn rest(poly: Vec<XY>, near: &[[XY; 3]], tol: Tolerance, depth: u32, pieces: &mut Vec<Vec<XY>>) -> bool {
-    if near.len() > CUT_ONE_BY_ONE && depth < 48 {
+fn rest(poly: Vec<XY>, near: &[[XY; 3]], tol: Tolerance, in_vain: u32, pieces: &mut Vec<Vec<XY>>) -> bool {
+    if near.len() > CUT_ONE_BY_ONE && in_vain < HALVED_IN_VAIN {
         let (lo, hi) = plan_box(&poly);
         let covers = |c: &[XY; 3]| {
             let (clo, chi) = plan_box(c);
@@ -825,7 +826,8 @@ fn rest(poly: Vec<XY>, near: &[[XY; 3]], tol: Tolerance, depth: u32, pieces: &mu
             if mine.is_empty() {
                 pieces.push(half);
             } else {
-                touched |= rest(half, &mine, tol, depth + 1, pieces);
+                let in_vain = if mine.len() < near.len() { 0 } else { in_vain + 1 };
+                touched |= rest(half, &mine, tol, in_vain, pieces);
             }
         }
         return touched;
