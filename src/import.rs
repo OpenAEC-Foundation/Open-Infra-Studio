@@ -730,7 +730,7 @@ mod import_layer_tests {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "Luchtfoto 2025".into(), crs: vec![], bbox: None };
                 let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
-                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false, crs::Position::made_in_the_drawing());
                 let summary = bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap();
                 assert!(summary.contains("GIS-WMS-LUCHTFOTO 2025 "), "{summary}");
             });
@@ -751,7 +751,7 @@ mod import_layer_tests {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "DTM 0,5m".into(), crs: vec![], bbox: None };
                 let image = raster::PlacedImage { path: "dtm.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
-                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false, crs::Position::made_in_the_drawing());
                 bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap()
             });
             (host, summary)
@@ -780,7 +780,7 @@ mod import_layer_tests {
             parts: 3,
             missing: vec![2],
         };
-        let prepared = bridge::with_workbench_document(None, None, || prepared_wms(&Site::default(), &server, &layer, result, true));
+        let prepared = bridge::with_workbench_document(None, None, || prepared_wms(&Site::default(), &server, &layer, result, true, crs::Position::made_in_the_drawing()));
         let PreparedDataset::Map { images, summary, destination, .. } = prepared else {
             panic!("an aerial import must prepare a map");
         };

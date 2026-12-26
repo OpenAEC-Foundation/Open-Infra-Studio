@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::bridge;
 use crate::gis::crs::{self, Position};
 use crate::gis::geodata::{self, GeoLocation};
-use crate::gis::site::Site;
+use crate::gis::site::{unit_factor_for_insunits, Site};
 use crate::lang::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,20 +158,20 @@ pub fn import(from: &Path, opener: bridge::Opener) -> Result<String, String> {
     if project.exists() {
         return Err(format!("{} {}", project.display(), tr("bestaat al. Open dat project, of verplaats het eerst.", "already exists. Open that project, or move it first.")));
     }
+    let located = read(from).ok().as_ref().and_then(located);
     convert(from, &project)?;
     opener.continue_in(&project)?;
     save(&project)?;
     crate::civiel::api::note("bestand", project.to_string_lossy().into_owned());
-    let position = located()?.map_or_else(Position::not_known, |site| crs::position(&site.crs, &site.crs));
+    let position = located.map_or_else(Position::not_known, |site| crs::position(&site.crs, &site.crs));
     Ok(position.follow(format!("{} {}.", tr("Geïmporteerd als project:", "Imported as project:"), project.display())))
 }
 
-fn located() -> Result<Option<Site>, String> {
-    if let Some(site) = bridge::site() {
-        return Ok(Some(site));
-    }
-    let unit = bridge::target().map_or(1.0, |t| t.unit_factor);
-    Ok(GeoLocation::of_drawing(&bridge::snapshot()?).and_then(|location| geodata::site_from(&location, unit).ok()))
+fn located(doc: &CadDocument) -> Option<Site> {
+    bridge::site_of_drawing(doc).or_else(|| {
+        let unit = unit_factor_for_insunits(doc.header.insertion_units as i64);
+        geodata::site_from(&GeoLocation::of_drawing(doc)?, unit).ok()
+    })
 }
 
 pub fn export(to: Option<PathBuf>) -> Result<String, String> {
