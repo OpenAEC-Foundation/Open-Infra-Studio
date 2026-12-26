@@ -604,10 +604,11 @@ pub fn attach(host: &mut dyn HostApi) {
             None => handle_document_notification(&notification),
         }
     }
+    let told = units_told(host, tab_id);
     let scale_notice = {
         let mut s = shared().lock().unwrap();
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
-        let unit_factor = s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor).unwrap_or(1.0);
+        let unit_factor = told.or_else(|| s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor)).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
             Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
@@ -620,7 +621,7 @@ pub fn attach(host: &mut dyn HostApi) {
         host.push_info(&format!("[Open Infra] {notice}"));
     }
     crate::civiel::style_was_read(tab_id, host.read_xrecord(SITE_DICT, crate::civiel::STYLE_RECORD).ok().map(record_text));
-    if require_work_folder().is_err() { return; }
+    if told.is_some() || require_work_folder().is_err() { return; }
     let f = units(host, tab_id);
     if let Some(t) = shared().lock().unwrap().target.as_mut() {
         t.unit_factor = f;
@@ -669,9 +670,10 @@ fn front(host: &mut dyn HostApi) {
         return;
     }
     let doc_path = host.document_path(tab_id);
+    let unit_factor = units_told(host, tab_id).unwrap_or(1.0);
     let mut s = shared().lock().unwrap();
     let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
-    s.target = Some(Target { sender, tab_id, unit_factor: 1.0, doc_path, writes: Writes::Replace });
+    s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
     s.site = None;
     s.unsettled = Some(tab_id);
 }
@@ -774,15 +776,20 @@ pub(crate) fn workbench_test_target(tab_id: u64, sender: Box<dyn PluginRequestSe
     Target { sender, tab_id, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }
 }
 
-pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
-    static CACHE: OnceLock<Mutex<std::collections::HashMap<u64, f64>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(f) = host.system_variable("INSUNITS").and_then(unit_factor_from_variable) {
-        cache.lock().unwrap().insert(tab_id, f);
-        return f;
+static UNITS: Mutex<BTreeMap<u64, f64>> = Mutex::new(BTreeMap::new());
+
+fn units_told(host: &mut dyn HostApi, tab_id: u64) -> Option<f64> {
+    let told = host.system_variable("INSUNITS").and_then(unit_factor_from_variable);
+    let mut known = UNITS.lock().unwrap();
+    if let Some(f) = told {
+        known.insert(tab_id, f);
     }
-    if let Some(f) = cache.lock().unwrap().get(&tab_id) {
-        return *f;
+    known.get(&tab_id).copied()
+}
+
+pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
+    if let Some(f) = units_told(host, tab_id) {
+        return f;
     }
     let recorded = || -> Option<f64> {
         host.read_xrecord(SITE_DICT, UNITS_RECORD).ok()?.into_iter().find_map(|e| match e.value {
@@ -794,7 +801,7 @@ pub fn units(host: &mut dyn HostApi, tab_id: u64) -> f64 {
         Some((_, _, size)) if size < SNAPSHOT_SAFE => unit_factor_for_insunits(host.document().header.insertion_units as i64),
         _ => recorded().unwrap_or(1.0),
     };
-    cache.lock().unwrap().insert(tab_id, f);
+    UNITS.lock().unwrap().insert(tab_id, f);
     f
 }
 
