@@ -2276,6 +2276,7 @@ fn took_back(handles: &[Handle]) {
     each_drawn_set(|drawn| handles.iter().for_each(|handle| {
         drawn.remove(handle);
     }));
+    STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().forget(handles));
     step_imports(|imports| imports.take_back(handles));
     crate::identity::taken_back(handles);
 }
@@ -4506,6 +4507,14 @@ struct Backdrop {
     pictures: Vec<Handle>,
 }
 
+impl Backdrop {
+    fn forget(&mut self, gone: &[Handle]) {
+        for lying in [&mut self.surfaces, &mut self.pictures] {
+            lying.retain(|handle| !gone.contains(handle));
+        }
+    }
+}
+
 thread_local! {
     static STEP_BACKDROP: std::cell::RefCell<Backdrop> = std::cell::RefCell::default();
 }
@@ -4549,17 +4558,36 @@ fn lay_the_backdrop() {
         return;
     }
     let moves = match stack_around(&[surfaces.as_slice(), pictures.as_slice()].concat()) {
-        Some(stack) => backdrop_moves(stack, !pictures.is_empty()),
-        None => [pictures, surfaces].into_iter().filter(|handles| !handles.is_empty())
-            .map(|handles| Move { handles, placement: DrawOrderPlacement::Back }).collect(),
+        Some(stack) => Ok(backdrop_moves(stack, !pictures.is_empty())),
+        None => moves_without_the_stack(surfaces, pictures),
     };
-    let laid = moves.into_iter().try_for_each(|Move { handles, placement }| match request(PluginRequest::SetDrawOrder { handles, placement })? {
+    let laid = moves.and_then(|moves| moves.into_iter().try_for_each(|Move { handles, placement }| match request(PluginRequest::SetDrawOrder { handles, placement })? {
         PluginResponse::SetDrawOrderResult(result) => result,
         other => Err(format!("SetDrawOrder: {other:?}")),
-    });
+    }));
     if let Err(why) = laid {
         push_info(&crate::lang::tr_format!("Getekend, maar niet achter de lijnen gelegd: {why}", "Drawn, but not put behind the lines: {why}"));
     }
+}
+
+fn moves_without_the_stack(drawn_surfaces: Vec<Handle>, new_pictures: Vec<Handle>) -> Result<Vec<Move>, String> {
+    let to_back = |handles| Move { handles, placement: DrawOrderPlacement::Back };
+    if new_pictures.is_empty() {
+        return Ok(vec![to_back(drawn_surfaces)]);
+    }
+    let pictures = query(serde_json::json!({"type": "RASTERIMAGE"}))?;
+    let space = pictures.iter().map(EntityType::common).find(|c| new_pictures.contains(&c.handle)).map(|c| c.owner_handle)
+        .ok_or(crate::lang::tr("OCS gaf de geplaatste kaartbeelden niet terug", "OCS did not return the placed map images"))?;
+    let mut surfaces = Vec::new();
+    visit_query_pages(serde_json::json!({"type": "MESH", "xdata_app": XDATA_APP}), 4, |mesh| {
+        if Lies::of(&mesh) == Lies::Surface && mesh.common().owner_handle == space {
+            surfaces.push(mesh.common().handle);
+        }
+        Ok(())
+    })?;
+    let older = pictures.iter().map(EntityType::common).filter(|c| c.owner_handle == space && !new_pictures.contains(&c.handle)).map(|c| c.handle);
+    let backdrop = surfaces.iter().copied().chain(older).chain(new_pictures.iter().copied()).collect();
+    Ok([backdrop, surfaces].into_iter().filter(|handles: &Vec<Handle>| !handles.is_empty()).map(to_back).collect())
 }
 
 fn backdrop_moves(mut stack: Vec<Stacked>, with_pictures: bool) -> Vec<Move> {
