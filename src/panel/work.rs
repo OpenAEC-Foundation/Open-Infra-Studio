@@ -144,7 +144,7 @@ pub fn look(host: &mut dyn HostApi) {
             }
             redraw(None);
         };
-        let looked = in_drawing(|| update::look(&Args::of(&[("FORM", form.clone())]), cancelled, &progress));
+        let looked = in_drawing(|| update::look(&Args::of(&[("FORM", form.clone()), (update::TO_THE_SITE, "1".into())]), cancelled, &progress));
         Box::new(move |panel: &mut Panel| match looked {
             Ok((json, _)) => {
                 let review = Review::of(&form, &name, &json);
