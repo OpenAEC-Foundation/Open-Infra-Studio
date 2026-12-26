@@ -621,6 +621,8 @@ pub fn token(text: &str) -> bool {
         && text.as_bytes()[0].is_ascii_lowercase()
 }
 
+pub const DATUM: &str = "datum";
+
 pub fn placeholders(template: &str) -> Result<Vec<(String, Option<String>)>, String> {
     let mut found = Vec::new();
     let mut rest = template;
@@ -863,7 +865,11 @@ impl Kind {
                 return Err(fail(&self.id(), format!("{{{name}}} · {}", tr("onbekende eigenschap", "unknown property"))));
             };
             if let Some(unit) = unit {
-                let fits = Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u));
+                let fits = if unit == DATUM {
+                    property.quantity == Some(Quantity::Elevation)
+                } else {
+                    Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u))
+                };
                 if !fits {
                     return Err(fail(&self.id(), format!("{{{name}:{unit}}} · {}", tr("eenheid past niet", "unit does not fit"))));
                 }
