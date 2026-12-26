@@ -1,9 +1,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use ocs_plugin_api::host::codec::{EntityType, Line, Vector3};
+use ocs_plugin_api::host::codec::{EntityType, Handle, Line, Vector3};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
+use crate::beside::{self, Sheet, Shows};
 use crate::basisdata::{rd_bbox, NlcsOptions};
 use crate::bridge;
 use crate::civiel::api::with_notes;
@@ -139,18 +140,21 @@ impl Out {
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
-    fn as_a_profile(&mut self) {
+    fn as_a_profile(&mut self) -> usize {
         let of_the_profile = record(&[("rol", "profiel".into())]);
-        self.layers.iter_mut().flat_map(|(_, drawn)| drawn).for_each(|e| e.common_mut().extended_data.upsert_record(of_the_profile.clone()));
+        let drawn: Vec<&mut EntityType> = self.layers.iter_mut().flat_map(|(_, drawn)| drawn).collect();
+        let count = drawn.len();
+        drawn.into_iter().for_each(|e| e.common_mut().extended_data.upsert_record(of_the_profile.clone()));
+        count
     }
-    fn write(self, label: &str, credit: &str) -> Result<usize, bridge::ImportError> {
+    fn write(self, label: &str, credit: &str) -> Result<Vec<Handle>, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
             for (spec, e) in self.layers {
                 ensure_layer(&spec);
                 all.extend(e);
             }
-            bridge::add_entities_handles(label, all).map(|h| h.len())
+            bridge::add_entities_handles(label, all)
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
@@ -506,7 +510,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     );
     out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), TEXT_MM, 0.0, &frame_t, true)]);
 
-    out.as_a_profile();
+    let beside_the_map = out.as_a_profile();
     let d = record(&[("bron", src.label()), ("profiel", format!("{name}-{name}'")), ("lengte_m", format!("{length:.2}"))]);
     out.put(&section, emit::polylines(&[(route.to_vec(), false)], &section.name, k, Some(&d)));
     let ends = [(route[0], route[1], name.clone()), (route[route.len() - 1], route[route.len() - 2], format!("{name}'"))];
@@ -517,7 +521,12 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         let t = txt(at, &label, TITLE_MM, 0.0, &section_t, false);
         out.put(&section_t, vec![t]);
     }
-    let n = out.write(&format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile")), src.attribution())?;
+    let label = format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile"));
+    let n = bridge::with_import_undo(&label, || {
+        let handles = out.write(&label, src.attribution()).map_err(String::from)?;
+        beside::placed(Sheet::new(Shows::Profile(name.clone()), &handles[..beside_the_map]))?;
+        Ok(handles.len())
+    })?;
     let missing = stations.iter().filter(|s| s.ground.is_none()).count();
     let mut msg = format!(
         "{} {name}–{name}': {:.1} m, {} stations, {} – {} m {} ({n} {}).",

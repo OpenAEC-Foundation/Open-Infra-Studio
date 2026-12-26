@@ -11,6 +11,7 @@ use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
+use crate::beside::Way;
 use crate::civiel::api::Reply;
 use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
@@ -174,6 +175,7 @@ struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Optio
 thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static SELECTED_AT_THE_START: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static IMPORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static WRITES_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! {
     static STEP_IMPORTS: std::cell::RefCell<Option<StepImports>> = const { std::cell::RefCell::new(None) };
@@ -901,14 +903,39 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 }
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
+    let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let before = self::site();
+    let site = keep_placed_objects_in_place(site)?;
+    let way = match before.filter(|before| before.crs == site.crs) {
+        Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
+        None => return write_site(&site),
+    };
+    if way.as_ref().is_ok_and(Way::is_free) {
+        return write_site(&site);
+    }
+    let label = crate::lang::tr("Projectlocatie", "Project location");
+    with_import_undo(label, || {
+        let site = write_site(&site)?;
+        match way.and_then(|way| way.make(label)) {
+            Ok(moved) => push_info(&moved),
+            Err(why) => push_error(&crate::lang::tr_format!(
+                "Een profiel of hoeveelhedenstaat naast je oude gebied is blijven staan en kan onder de kaart komen: {}.",
+                "A profile or bill of quantities beside your old area stayed where it was and can end up under the map: {}.",
+                why.trim_end_matches('.')
+            )),
+        }
+        Ok(site)
+    })
+}
+
+fn write_site(site: &Site) -> Result<Site, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
-    let site = &keep_placed_objects_in_place(site)?;
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
     let sender = t.sender.clone();
     let label = crate::lang::tr("Projectlocatie", "Project location").to_string();
-    let grouped = matches!(sender.request(PluginRequest::BeginUndoGroup { label }), Ok(PluginResponse::Ok));
+    let grouped = !IMPORT_UNDO_OPEN.get() && matches!(sender.request(PluginRequest::BeginUndoGroup { label }), Ok(PluginResponse::Ok));
     let stored = store_site(site, t.clone());
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
@@ -2458,6 +2485,9 @@ fn finish_step() -> Result<(), String> {
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
     }
+    if IMPORTED.take() {
+        crate::quantity_table::follow();
+    }
     let due = CREDITS_DUE.take();
     if !due.is_empty() {
         OtherCredits::change(|other| add_credits(&mut other.noted, due));
@@ -2978,7 +3008,10 @@ pub(crate) fn with_import_layers<R>(
     group: Option<&str>,
     write: impl FnOnce(&mut ImportLayers) -> Result<R, String>,
 ) -> Result<R, String> {
-    with_layer_writes(label, crate::settings::lock_imported_layers(), Locks::Open, group, write)
+    with_import_undo(label, || {
+        IMPORTED.set(true);
+        with_layer_writes(label, crate::settings::lock_imported_layers(), Locks::Open, group, write)
+    })
 }
 
 fn with_layer_writes<R>(
@@ -3364,6 +3397,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let elements = import.elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
+        IMPORTED.set(true);
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
         let mut removal = Removal {
             removed: erased.removed.len(),
