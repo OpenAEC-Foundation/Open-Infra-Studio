@@ -13,7 +13,7 @@ pub const COLLECTIONS: &[(&str, &str)] = &[
     ("aansluitingpunt", "Aansluitpunten"),
 ];
 
-fn term_of(s: &str) -> String {
+pub(crate) fn term_of(s: &str) -> String {
     s.rsplit(['/', '#']).next().unwrap_or(s).to_string()
 }
 
@@ -257,6 +257,8 @@ pub struct OroxLeiding {
     pub naar: usize,
     pub punten: Vec<[f64; 2]>,
     pub breedte: f64,
+    pub hoogte: Option<f64>,
+    pub vorm: String,
     pub materiaal: String,
     pub lengte: f64,
     pub bob_van: Option<f64>,
@@ -404,11 +406,11 @@ pub fn write_orox(o: &Orox) -> String {
         let mut aspects = vec![
             ori.clone(),
             st.aspect(of, "BreedteLeiding", format!("{:.0}", l.breedte)),
-            st.aspect(of, "HoogteLeiding", format!("{:.0}", l.breedte)),
-            st.aspect(of, "VormLeiding", "gwsw:Rond".into()),
             st.aspect(of, "MateriaalLeiding", format!("gwsw:{}", l.materiaal)),
             st.aspect(of, "LengteLeiding", format!("{:.2}", l.lengte)),
         ];
+        aspects.extend(l.hoogte.map(|h| st.aspect(of, "HoogteLeiding", format!("{h:.0}"))));
+        aspects.extend((!l.vorm.is_empty()).then(|| st.aspect(of, "VormLeiding", format!("gwsw:{}", l.vorm))));
         aspects.push(st.status(of, l.ontwerp));
         let (bgp, enp) = (part(of, "BeginpuntLeiding"), part(of, "EindpuntLeiding"));
         let line = st.aspect(of, "Lijn", gml_line(&l.punten));
@@ -1002,7 +1004,7 @@ mod tests {
                 OroxPut { subject: id(1), naam: "P101".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104900.0, 425300.0], maaiveld: Some(1.25), maat: Some([800.0, 0.0]), hoogte: Some(2150.0), materiaal: None, ontwerp: true },
                 OroxPut { subject: id(2), naam: "P102".into(), klasse: "Inspectieput".into(), stelsel: 0, xy: [104945.2, 425300.0], maaiveld: Some(1.1), maat: None, hoogte: None, materiaal: None, ontwerp: true },
             ],
-            leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, materiaal: "PVC".into(), lengte: 45.2, bob_van: Some(-0.9), bob_naar: Some(-1.081), ontwerp: true, geschat: [false; 2] }],
+            leidingen: vec![OroxLeiding { subject: id(3), naam: "P101-P102".into(), klasse: "Vuilwaterriool".into(), stelsel: 0, van: 0, naar: 1, punten: vec![[104900.0, 425300.0], [104945.2, 425300.0]], breedte: 250.0, hoogte: Some(250.0), vorm: "Rond".into(), materiaal: "PVC".into(), lengte: 45.2, bob_van: Some(-0.9), bob_naar: Some(-1.081), ontwerp: true, geschat: [false; 2] }],
         };
         let ttl = write_orox(&o);
         assert!(ttl.contains("a gwsw:BobBeginpuntLeiding ;\n    gwsw:hasValue -0.900"), "{ttl}");

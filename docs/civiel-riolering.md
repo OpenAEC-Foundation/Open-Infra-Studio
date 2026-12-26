@@ -49,9 +49,10 @@ Without arguments it picks up what was changed in the drawing:
 - edited object data on a pipe or manhole (diameter, material, levels).
 
 Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
-- one manhole, `PUTNR=P103`: `BOB=` (fixed outgoing invert, `AUTO` frees it), `MAAIVELD=` (fixed ground level, `AUTO` frees it), `PUT=` (size);
+- one manhole, `PUTNR=P103`: `BOB=` (fixed invert of the pipe that starts there, `AUTO` frees it; refused at a manhole where no gravity pipe starts), `MAAIVELD=` (fixed ground level, `AUTO` frees it), `PUT=` (size);
 - one pipe, `LEIDING=P103-P104` (or its sequence number): `DIAMETER=`, `MATERIAAL=`, `VERHANG=`, `DEKKING=`, `STELSEL=`;
-- without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every manhole;
+- without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every design manhole; the answer counts the existing ones that were not changed;
+- an existing pipe that gets another property or another `BOB=` becomes a design pipe, and the answer names it with its measured inverts. After `BOB=` the other end keeps its measured level, or the level at which it meets an existing pipe, when the pipe still falls towards it; otherwise the pipe is laid by the design rules;
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
 - `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. A sewer that is already in the drawing keeps the source it was laid on, also when the centre of the project lies on the other side of the border; `REFERENTIE=AUTO` and `REFERENTIE=AHN` choose anew. `REFERENTIE=ONTWERP` adds the design and keeps the source where there is no design, unless the sewer was set to AHN. When the ground becomes another one the reply names both. When the height source cannot be read, no other source takes its place. A length profile is then not drawn, and a sewer is not updated when the ground is unknown at a manhole, along a design pipe or along a length profile that would be redrawn; the check goes on without that ground and says so.
 
@@ -100,7 +101,7 @@ What it checks:
 | Cover | error | ground minus the outside top of the pipe, along the whole pipe, against the pipe's minimum |
 | Slope | error | flatter than the pipe's minimum, or adverse. Not for a pressure or vacuum main, which may rise and gets no full-pipe velocity or capacity either. |
 | Manhole spacing | error | pipe longer than the maximum |
-| Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook). A pipe taken over from GWSW whose system is not given, and one that does not flow by gravity, gets a warning that its design flow has not been checked. |
+| Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook). A rectangular pipe and an egg-shaped one of 2:3 are calculated with their own area and wetted perimeter. Any other shape gets a warning that its velocity and capacity have not been checked. A pipe taken over from GWSW whose system is not given, and one that does not flow by gravity, gets a warning that its design flow has not been checked. |
 | Velocity | warning | full-pipe velocity below 0.6 m/s (self-cleansing) or above 4 m/s (3 m/s for concrete) |
 | KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. A cable or pipe above the sewer needs its `diameter` too (`110 mm`, `11 cm`, `110 PVC`); if it is missing or cannot be used, the crossing is a warning instead of passing. |
 | Other sewers | error or warning | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB. Error below 0.15 m clearance, outside to outside. |
@@ -167,7 +168,8 @@ Takes the GWSW pipes and manholes in the drawing (the selected ones, else all), 
 - a manhole taken over before counts too, so a street can be taken over today and the next one later: a pipe that ends in it joins that network, which keeps its name and its choice of ground levels. Its length profile is drawn again at the same place and vertical scale (`OVERHOGING=` changes the scale); when its run is gone, it shows the longest run and the command says so;
 - a pipe the import area cut off is skipped and reported: enlarge the area and import again to get the whole pipe;
 - a manhole keeps the system its file gave it, and so its layer; a manhole whose file names no system (PDOK) takes the system of its pipe;
-- a pipe that rises from begin to end is turned, so pipes point downstream. A pressure or vacuum main keeps the direction of the source. A pipe without a stated system is turned too, and the answer names it;
+- a pipe that rises from begin to end is turned, so pipes point downstream. It keeps the direction of the source where the water from above would have no way out otherwise, as with a settled pipe: the check then reports its adverse slope. The answer names both. A turned pipe stays recorded (`omgedraaid=ja`) and the check names it. A pressure or vacuum main always keeps the direction of the source;
+- a pipe that is not round keeps its shape, width and height (`vorm`, `diameter`, `hoogte_leiding`), on the plan, in the check and in the exports;
 - each object stays what the import read (`ontwerp`): an existing one keeps its measured BOB and ground level (`bestaand=ja`, status B), never recomputed; an existing pipe without BOB stays existing and its BOB stays unknown (`?` on the plan, empty in the exports), and the message says how many there are;
 - an existing pipe with one BOB keeps it, and the other end stays unknown; a design pipe gets what is missing calculated by the design rules;
 - design pipes without a BOB get one by the design rules (reported);
@@ -186,7 +188,7 @@ The network is a graph of manholes and pipes pointing downstream. The design pip
 2. The highest allowed start is the lowest of:
    - the ground at the upstream manhole minus the minimum cover minus the pipe's height (inner diameter plus one wall);
    - the BOB of each pipe flowing in, lowered by the difference in inner diameter when this pipe is larger (crown on crown);
-   - a fixed BOB at the manhole (`BOB=`), which overrides and is warned about when it is too shallow or above an incoming pipe.
+   - a fixed BOB at the manhole (`BOB=`), which overrides and is warned about when it is too shallow or above an incoming pipe. The pipe gets steeper only to pass under low ground in its second half. Low ground nearer to its start would make it dive, so there the cover that is missing is reported.
 
    When an existing pipe flows in without a known BOB, the result names the pipe and the manhole: whether the water can flow on is then not checked.
 3. The pipe is laid with the least digging: the start and the slope for which the pipe lies closest to its minimum cover over its whole length, never above it at any sample, never above the highest allowed start and never flatter than the minimum slope. Depth counts squared, as a deeper trench is also wider. So where the ground falls steeply the pipe follows it at minimum cover; one low point close to the upstream manhole lowers the start, instead of making the whole pipe steep; and a small change in the ground gives a small change in the levels. With a fixed BOB the start stays where it is, and the slope is the smallest one that keeps the minimum cover at every sample.
