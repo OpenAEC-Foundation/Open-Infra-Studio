@@ -12,7 +12,7 @@ use crate::nlcs::{self, LayerSpec};
 use crate::things::ground::{datum_of, Ground};
 use crate::things::kinds::Kinds;
 use crate::things::shape::Geometry;
-use crate::things::views::section::{Nearby, Trace, Tracer, Untraced};
+use crate::things::views::section::{Nearby, Strip, Trace, Tracer, Untraced};
 use crate::things::views::{Looks, Shown};
 
 pub struct Cuttable {
@@ -293,6 +293,7 @@ pub struct Things {
     shown: Vec<Shown>,
     sewers: Sewers,
     ground_reference: HeightReference,
+    sewers_reference: HeightReference,
     kinds: Kinds,
     looks: Looks,
     ground: Option<Ground>,
@@ -300,7 +301,7 @@ pub struct Things {
 }
 
 impl Things {
-    pub fn read(ctx: &Ctx, doc: &CadDocument, around: &CadDocument, area: [f64; 4], surface: &Maaiveld) -> Result<Things, String> {
+    pub fn read(ctx: &Ctx, doc: &CadDocument, around: &CadDocument, area: [f64; 4], surface: &Maaiveld, lines: &[Vec<XY>], strip: Option<Strip>) -> Result<Things, String> {
         let shown = things_along(doc, around, area);
         let sewers = Sewers::read(doc, around, area, ctx.f)?;
         let kinds = crate::things::copies::kinds_or_shipped();
@@ -308,7 +309,8 @@ impl Things {
         let project = ctx.site.as_ref().and_then(crate::things::place::project_datum);
         let datum = Tracer::common_datum(&shown, &kinds, datum_of(&surface.reference()), project);
         let ground = if shown.is_empty() { None } else { Ground::read(doc, ctx.f).ok().flatten() };
-        Ok(Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, sewers, ground_reference: surface.reference(), kinds, ground, datum })
+        let sewers_reference = sewers.reference(&surface.reference(), lines, strip, ctx.f);
+        Ok(Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, sewers, ground_reference: surface.reference(), sewers_reference, kinds, ground, datum })
     }
 
     pub fn fingerprint(&self) -> Option<String> {
@@ -317,8 +319,7 @@ impl Things {
 
     pub fn heights_said(&self, surface: &Maaiveld) -> String {
         let ground = surface.reference();
-        let of_the_sewers = self.sewers.reference(&ground);
-        let of_the_objects = self.datum.filter(|_| !self.shown.is_empty()).map(Datum::name).or_else(|| of_the_sewers.known().then(|| of_the_sewers.label()));
+        let of_the_objects = self.datum.filter(|_| !self.shown.is_empty()).map(Datum::name).or_else(|| self.sewers_reference.known().then(|| self.sewers_reference.label()));
         match of_the_objects {
             _ if ground.known() => tr_format!("hoogtes in {}", "heights in {}", ground.label()),
             Some(objects) => tr_format!("maaiveld zonder genoemd peil, objecten in {}", "ground without a named height datum, objects in {}", objects),
@@ -326,8 +327,8 @@ impl Things {
         }
     }
 
-    pub fn trace_sewers(&self, line: &[XY], strip: Option<f64>) -> Traced {
-        self.sewers.trace(line, strip, &self.ground_reference, self.looks.unit_factor)
+    pub fn trace_sewers(&self, line: &[XY], strip: Option<Strip>) -> Traced {
+        self.sewers.trace(line, strip, &self.sewers_reference, self.looks.unit_factor)
     }
 
     pub fn trace(&self, line: &[XY], near: Nearby) -> (Vec<Trace>, Vec<Untraced>) {

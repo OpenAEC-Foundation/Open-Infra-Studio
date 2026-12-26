@@ -293,13 +293,15 @@ pub fn stale(doc: &CadDocument, products: &[Product]) -> Vec<Option<String>> {
 fn stale_reading(doc: &CadDocument, products: &[Product], options: &[CivielOptions], around: &dyn Fn([f64; 4]) -> Result<CadDocument, String>) -> Result<Vec<Option<String>>, String> {
     let mut by_units = std::collections::HashMap::new();
     let mut ground = Ground::read(doc);
+    let unit = bridge::target().map_or(1.0, |t| t.unit_factor);
     products
         .iter()
         .zip(options)
         .map(|(p, opt)| {
             let Some(h) = handle(&p.as_handle) else { return Ok(Some(String::new())) };
             let Some(mut now) = fingerprints(doc, h, &p.soort, opt, &mut ground) else { return Ok(Some(String::new())) };
-            if let Some(sn) = &p.snijlijnen {
+            let recorded = p.snijlijnen.or_else(|| (p.soort == LENGTH).then(|| super::as_profiel::section_layout(opt, unit).0));
+            if let Some(sn) = &recorded {
                 let along = doc.get_entity(h).and_then(Alignment::from_entity).map(|al| Ok::<_, String>((sn.lines(&al), sn.area(&al), around(sn.area(&al))?))).transpose()?;
                 if p.soort != LENGTH {
                     let base = by_units.entry(sn.eenheid.to_bits()).or_insert_with(|| doorsnede::cuttables_in(doc, sn.eenheid));

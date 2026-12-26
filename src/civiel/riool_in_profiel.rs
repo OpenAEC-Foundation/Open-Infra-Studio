@@ -13,7 +13,7 @@ use crate::lang::{tr, tr_format};
 use crate::sources::{forms, meaning, store};
 use crate::things::kinds::Bore;
 use crate::things::record::{carried_by, Value};
-use crate::things::views::section::{runs, straightened, Cut, Trace};
+use crate::things::views::section::{runs, straightened, Cut, Run, Strip, Trace};
 
 const LEVELS_THAT_MEAN_UNKNOWN: &str = "nl-gwsw-pipe";
 const SAME_PLACE_M: f64 = 0.25;
@@ -24,6 +24,7 @@ const SIZES_MM: std::ops::RangeInclusive<f64> = 20.0..=10_000.0;
 #[derive(Debug)]
 struct Sewer {
     own: bool,
+    taken_over: bool,
     source: Option<String>,
     layer: String,
     line: Vec<XY>,
@@ -81,8 +82,11 @@ impl Sewer {
     }
 
     fn is_the_import_of(&self, own: &Sewer, unit: f64) -> bool {
-        if self.source.is_some() && self.source == own.source {
-            return true;
+        if !own.taken_over {
+            return false;
+        }
+        if self.source.is_some() && own.source.is_some() {
+            return self.source == own.source;
         }
         let (Some([a, b]), Some([c, d])) = (self.ends(), own.ends()) else { return false };
         let near = |p: XY, q: XY| (p[0] - q[0]).hypot(p[1] - q[1]) <= SAME_PLACE_M * unit;
@@ -93,6 +97,13 @@ impl Sewer {
         let Some(([p, q], [r, s])) = self.known_inverts().zip(own.known_inverts()) else { return true };
         let level = |x: f64, y: f64| (x - y).abs() <= SAME_LEVEL_M;
         if same_way { level(p, r) && level(q, s) } else { level(p, s) && level(q, r) }
+    }
+
+    fn met_by(&self, line: &Cut, strip: Option<Strip>, unit: f64) -> (Vec<Run>, Vec<(f64, f64)>) {
+        let parts = [self.line.clone()];
+        let beside = strip.map(|strip| runs(line, &parts, strip, unit)).unwrap_or_default();
+        let crossed = line.crossings(&parts).into_iter().filter(|(_, along)| !beside.iter().any(|run| run.follows(*along))).collect();
+        (beside, crossed)
     }
 
     fn described(&self, levels: &str) -> String {
@@ -229,6 +240,7 @@ fn sewer(e: &EntityType) -> Option<Sewer> {
     let declared = HeightReference::from_object(e);
     Some(Sewer {
         own,
+        taken_over: own && yes(e, "bestaand"),
         source,
         line,
         words,
@@ -247,7 +259,7 @@ fn sewer(e: &EntityType) -> Option<Sewer> {
 }
 
 fn without_levels_that_mean_unknown(read: &mut [(&EntityType, Sewer)]) -> Result<(), String> {
-    let from_a_register: Vec<usize> = (0..read.len()).filter(|n| !read[*n].1.own || yes(read[*n].0, "bestaand")).collect();
+    let from_a_register: Vec<usize> = (0..read.len()).filter(|n| !read[*n].1.own || read[*n].1.taken_over).collect();
     let form = store::in_this_program(LEVELS_THAT_MEAN_UNKNOWN).ok_or(LEVELS_THAT_MEAN_UNKNOWN)?;
     let features: Vec<_> = from_a_register
         .iter()
@@ -255,10 +267,13 @@ fn without_levels_that_mean_unknown(read: &mut [(&EntityType, Sewer)]) -> Result
             let (e, sewer) = &read[*n];
             json!({
                 "geometry": {"type": "LineString", "coordinates": [[0.0, 0.0], [1.0, 0.0]]},
-                "properties": {"uri": n.to_string(), "dataset": dataset(e), "bobBeginpuntLeiding": sewer.inverts[0], "bobEindpuntLeiding": sewer.inverts[1]},
+                "properties": {"uri": n.to_string(), "dataset": dataset(e).unwrap_or_else(|| "-".into()), "bobBeginpuntLeiding": sewer.inverts[0], "bobEindpuntLeiding": sewer.inverts[1]},
             })
         })
         .collect();
+    for n in &from_a_register {
+        read[*n].1.inverts = [None, None];
+    }
     for thing in meaning::objects(form, &form.layers[0].name, forms::kinds(), &features)?.things {
         read[from_a_register[thing.row]].1.inverts = ["invert_start", "invert_end"].map(|end| match thing.properties.get(end) {
             Some(Value::Elevation(level)) => Some(level.metres()),
@@ -303,23 +318,25 @@ impl Sewers {
         self.0.iter().map(|sewer| super::labels::fingerprint(&[], &[format!("{sewer:?}")]))
     }
 
-    pub fn reference(&self, ground: &HeightReference) -> HeightReference {
-        std::iter::once(ground).chain(self.0.iter().map(|sewer| &sewer.reference)).find(|reference| reference.known()).cloned().unwrap_or_default()
+    pub fn reference(&self, ground: &HeightReference, lines: &[Vec<XY>], strip: Option<Strip>, unit: f64) -> HeightReference {
+        if ground.known() {
+            return ground.clone();
+        }
+        let lines: Vec<Cut> = lines.iter().map(|points| Cut::new(points)).collect();
+        let is_met = |sewer: &&Sewer| lines.iter().map(|line| sewer.met_by(line, strip, unit)).any(|(beside, crossed)| !beside.is_empty() || !crossed.is_empty());
+        self.0.iter().filter(|sewer| sewer.reference.known()).find(is_met).map(|sewer| sewer.reference.clone()).unwrap_or_default()
     }
 
-    pub fn trace(&self, points: &[XY], strip: Option<f64>, ground: &HeightReference, unit: f64) -> Traced {
+    pub fn trace(&self, points: &[XY], strip: Option<Strip>, section: &HeightReference, unit: f64) -> Traced {
         let line = Cut::new(points);
-        let section = self.reference(ground);
         let mut out = Traced::default();
         for sewer in &self.0 {
-            let parts = [sewer.line.clone()];
-            let beside = strip.map(|strip| runs(&line, &parts, strip, unit)).unwrap_or_default();
-            let crossed = if beside.is_empty() { line.crossings(&parts) } else { Vec::new() };
+            let (beside, crossed) = sewer.met_by(&line, strip, unit);
             let times = crossed.len() + usize::from(!beside.is_empty());
             if times == 0 {
                 continue;
             }
-            match sewer.levels(&section) {
+            match sewer.levels(section) {
                 Err(why) => *out.left_out.entry(why).or_default() += times,
                 Ok([begin, end]) => {
                     out.drawn += times;
