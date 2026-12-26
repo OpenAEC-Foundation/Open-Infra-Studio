@@ -909,7 +909,7 @@ impl Hoogtebron {
     }
 
     pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
-        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
+        self.grid_points_in(ctx, self.site.bbox(), spacing, progress)
     }
 
     pub fn in_source(&self, area: [f64; 4]) -> Result<[f64; 4], String> {
@@ -925,10 +925,10 @@ impl Hoogtebron {
         [p[0], p[1], q[0], q[1]]
     }
 
-    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
+    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
+        let cell = spacing / self.src.unit_in_metres();
         let b = self.in_source(area)?;
-        let b = if beyond { [b[0] - spacing, b[1] - spacing, b[2] + spacing, b[3] + spacing] } else { b };
-        let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
+        let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
         if cells > 200_000.0 {
             return Err(format!("{cells:.0} {} {spacing} m", crate::lang::tr("punten is te veel: kies een grotere puntafstand dan", "points is too many: choose a spacing larger than")));
         }
@@ -941,7 +941,7 @@ impl Hoogtebron {
                 let Some(z) = grid.at(col, row) else { continue };
                 let Some(q) = to(grid.centre(col, row)) else { continue };
                 let p = self.site.to_drawing(q, self.f);
-                if beyond || crate::gis::vector::inside(p, rect) {
+                if crate::gis::vector::inside(p, rect) {
                     out.push([p[0], p[1], z * ctx.f]);
                 }
             }
@@ -950,6 +950,19 @@ impl Hoogtebron {
             return Err(format!("{} {}", self.src.label(), crate::lang::tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")));
         }
         Ok((out, self.src.gaps_said(&grid)))
+    }
+
+    pub(crate) fn own_points(&self, area: [f64; 4], reading: crate::sources::heights::Reading, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, crate::sources::heights::OwnCells), String> {
+        let mut cells = self.src.own_cells(&self.site, area, reading, progress)?;
+        let to = crate::gis::vector::data_to_site(&self.site, &self.src.ground_crs(), &[])?;
+        let mut points = Vec::with_capacity(cells.heights.len());
+        cells.heights.retain(|[x, y, z]| {
+            let Some(q) = to([*x, *y]) else { return false };
+            let p = self.site.to_drawing(q, self.f);
+            points.push([p[0], p[1], z * self.f]);
+            true
+        });
+        Ok((points, cells))
     }
 
     pub fn label(&self) -> String {

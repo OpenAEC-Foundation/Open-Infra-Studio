@@ -76,7 +76,7 @@ fn a_wfs_keeps_its_objects_in_place_when_a_mirrored_place_also_lies_in_the_layer
     }));
     let places = |bbox: [f64; 4]| -> Vec<Json> {
         let area = Area { crs: "EPSG:4326".into(), bbox };
-        let delivery = fetch::fetch(Request { form: &form, layer: "lakes", together: &Default::default(), area, key: None, most: None, cancelled: &|| false, progress: &|_| {} }).unwrap();
+        let delivery = fetch::fetch(Request { form: &form, layer: "lakes", together: &Default::default(), area, key: None, most: None, large: true, cancelled: &|| false, progress: &|_| {} }).unwrap();
         delivery.features.iter().map(|f| f["geometry"]["coordinates"].clone()).collect()
     };
     assert_eq!(places([10.0, 50.0, 10.01, 50.01]), [json!([10.005, 50.005])]);

@@ -686,7 +686,7 @@ impl Look<'_> {
         if self.clock.is_over() {
             return Err(Clock::too_slow().into());
         }
-        let read = fetch::fetch(Request { form: self.form, layer: self.layer, together: self.together, area: self.widened(sides), key: self.key, most: Some(WIDER_OBJECTS), cancelled: &stop, progress: &|_| {} });
+        let read = fetch::fetch(Request { form: self.form, layer: self.layer, together: self.together, area: self.widened(sides), key: self.key, most: Some(WIDER_OBJECTS), large: true, cancelled: &stop, progress: &|_| {} });
         let read = match read {
             Err(Fault::Cancelled) if too_long() => return Err(Clock::too_slow().into()),
             read => read.map_err(|fault| self.why(&fault))?,
@@ -767,7 +767,7 @@ impl Look<'_> {
         for meaning in form.meaning.iter_mut().chain(form.layers.iter_mut().filter_map(|l| l.meaning.as_mut())) {
             meaning.keep.get_or_insert_default().extend(judged_by.iter().cloned());
         }
-        let read = fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), cancelled: self.stop, progress: &|_| {} }).map_err(|fault| self.why(&fault))?;
+        let read = fetch::fetch(Request { form: &form, layer: self.layer, together: self.together, area: self.widened(NEARBY_SIDES), key: self.key, most: Some(NEARBY_OBJECTS), large: true, cancelled: self.stop, progress: &|_| {} }).map_err(|fault| self.why(&fault))?;
         match read.short.iter().find(|short| matches!(short, Short::Cancelled | Short::Failed { .. })) {
             Some(Short::Cancelled) => Err(self.why(&Fault::Cancelled)),
             Some(short) => Err(short.says()),

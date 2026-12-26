@@ -137,7 +137,7 @@ impl Piece {
             print,
             shape: shape(entity).unwrap_or(print),
             form: std::mem::discriminant(entity),
-            kind: value_of(entity, &KINDS),
+            kind: value_of(entity, &KINDS).or_else(|| crate::sources::detail::Placed::read(entity).map(|map| map.variant())),
             id: value_of(entity, &IDS)
                 .or_else(|| matches!(entity, EntityType::Point(_)).then(|| value_of(entity, &["puntnummer"]))?)
                 .or_else(|| is_a_klic_area(entity).then(|| value_of(entity, &["id"]))?),

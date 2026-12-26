@@ -1,10 +1,11 @@
 
 use super::geotiff;
-use crate::gis::caps::{self, WmsCaps};
+use crate::gis::caps::{self, WmsCaps, WmsLayer};
+use crate::gis::site::Site;
 use crate::gis::{http, raster};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::form::AxisOrder;
+use crate::sources::form::{AxisOrder, Subject};
 use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
 use crate::xmldoc;
@@ -124,9 +125,9 @@ impl Grids for Reader {
             .ok_or_else(|| Fault::Failed(format!("WMS · {}", tr("de dienst levert geen GeoTIFF, dus geen hoogtegetallen", "the service offers no GeoTIFF, so no height numbers"))))?;
         Ok(Box::new(Grid {
             layer: server.layer.name.clone(),
+            cell: heights::stated_cell(server.form, &crs),
             crs,
             format,
-            cell: server.form.cell,
             band: heights::band(server.form, server.layer),
             nodata: heights::nodata(server.form),
             said: [entry.title, entry.description, entry.said].join("\n"),
@@ -148,28 +149,40 @@ fn legend(xml: &str, name: &str, caps: &WmsCaps) -> Option<String> {
     ])))
 }
 
+fn drawn(server: &Server) -> Result<(String, WmsCaps, WmsLayer), Fault> {
+    let url = http::clean_service_url(&server.form.url);
+    let fetched = server.get(&http::with_params(&url, &[("SERVICE", "WMS".into()), ("REQUEST", "GetCapabilities".into())]))?;
+    let xml = http::decode_text(fetched.body);
+    if let Some(e) = http::service_error(&xml) {
+        return Err(Fault::Failed(format!("WMS · {e}")));
+    }
+    let caps = in_stated_axis_order(server, caps::parse_wms(&url, &xml).map_err(|e| Fault::Failed(format!("WMS GetCapabilities · {e}")))?);
+    let names: Vec<&str> = server.form.layers.iter().map(|l| l.name.as_str()).collect();
+    let layer = caps.resolve_layer(Some(&names.join(",")), "").map_err(Fault::Failed)?;
+    Ok((xml, caps, layer))
+}
+
 impl Pictures for Reader {
+    fn request_side(&self, server: &Server) -> Result<u32, Fault> {
+        let (_, caps, layer) = drawn(server)?;
+        Ok(raster::drawn_side(&caps, &layer))
+    }
+
+    fn suited(&self, server: &Server, site: &Site) -> Result<f64, Fault> {
+        let (_, caps, layer) = drawn(server)?;
+        raster::wms_map_resolution(site, &caps, &layer).map(|r| r * site.crs_unit_in_metres()).map_err(Fault::Failed)
+    }
+
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
-        let url = http::clean_service_url(&server.form.url);
-        let fetched = server.get(&http::with_params(&url, &[("SERVICE", "WMS".into()), ("REQUEST", "GetCapabilities".into())]))?;
-        let xml = http::decode_text(fetched.body);
-        if let Some(e) = http::service_error(&xml) {
-            return Err(Fault::Failed(format!("WMS · {e}")));
-        }
-        let caps = in_stated_axis_order(server, caps::parse_wms(&url, &xml).map_err(|e| Fault::Failed(format!("WMS GetCapabilities · {e}")))?);
+        let (xml, caps, layer) = drawn(server)?;
         let names: Vec<&str> = server.form.layers.iter().map(|l| l.name.as_str()).collect();
-        let layer = caps.resolve_layer(Some(&names.join(",")), "").map_err(Fault::Failed)?;
-        let resolution = match asked.resolution {
-            Some(r) => r,
-            None => raster::wms_map_resolution(asked.site, &caps, &layer).map_err(Fault::Failed)?,
-        };
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| raster::default_format(&caps, &layer.name));
-        let opt = raster::Options { resolution, format, confirmed_large: false };
-        let result = raster::import_wms(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress).map_err(|e| e.told(|says| format!("{}. {says}", heights::form_name(server.form))))?;
-        if !result.missing.is_empty() {
-            return Err(Fault::Failed(format!("{}. {} {} {} {}. {}", heights::form_name(server.form), tr("Niet goed binnengekomen, ook niet bij de tweede poging:", "Not arrived properly, not at the second try either:"), result.missing.len(), tr("van de", "of"), format_args!("{} {}", result.parts, tr("kaartdelen", "map parts")), raster::what_to_do())));
-        }
-        let notes = layer.bbox.filter(|b| beyond(*b, "EPSG:4326", asked.site)).map(|_| Note::Partial).into_iter().collect();
+        let opt = raster::Options { resolution: asked.resolution, format, confirmed_large: false };
+        let import = if server.form.subject == Some(Subject::Aerial) { raster::import_wms_photo } else { raster::import_wms };
+        let result = import(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress).map_err(|e| e.told(|says| format!("{}. {says}", heights::form_name(server.form))))?;
+        let gaps = (!result.missing.is_empty()).then(|| Note::Gaps { share: result.missing.len() as f64 / f64::from(result.parts) });
+        let partial = layer.bbox.filter(|b| beyond(*b, "EPSG:4326", asked.site)).map(|_| Note::Partial);
+        let notes = gaps.into_iter().chain(partial).collect();
         Ok(Pictured { images: vec![result.image], legends: names.iter().filter_map(|n| legend(&xml, n, &caps)).collect(), notes })
     }
 }

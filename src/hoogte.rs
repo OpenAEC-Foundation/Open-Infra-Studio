@@ -191,60 +191,72 @@ fn target_factor() -> Result<f64, String> {
     bridge::target().map(|t| t.unit_factor).ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
 }
 
+fn between_cells(grid: &terrain::Grid, b: [f64; 4], step: f64) -> Vec<[f64; 3]> {
+    let steps = |from: f64, to: f64| ((from / step).ceil() as i64..=(to / step).floor() as i64).map(move |i| i as f64 * step);
+    steps(b[1], b[3]).flat_map(|y| steps(b[0], b[2]).filter_map(move |x| grid.sample(x, y).map(|z| [x, y, z]))).collect()
+}
+
 pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {
     let f = target_factor()?;
     let src = Source::for_site(site, opt.model)?;
     let b = src.bbox(site)?;
-    let grid = src.fetch(b, src.native_cell(), progress)?;
-    let to = grid_to_drawing(site, &src.crs, f)?;
+    let step = opt.spot_spacing.max(1.0);
+    let (spots, crs, detail, gaps) = if crate::settings::things() {
+        let (reading, detail) = src.reading(site, site.bbox(), Some(step))?;
+        progress(detail.says());
+        let crs = src.ground_crs();
+        let cells = src.own_cells(site, site.bbox(), reading, progress)?;
+        let within = if crs == site.crs { site.bbox() } else { crate::gis::site::envelope(site.bbox(), &crate::gis::crs::Transformer::new(&site.crs, &crs)?)? };
+        let gaps = cells.coarser.clone().into_iter().chain(cells.gaps_within(within)).map(|note| format!(" {}", note.says())).collect();
+        (cells.heights, crs, Some(detail), gaps)
+    } else {
+        let grid = src.fetch(b, src.native_cell(), progress)?;
+        (between_cells(&grid, b, step), src.crs.clone(), None, src.gaps_said(&grid))
+    };
+    let step = detail.map_or(step, |d| d.used);
+    let to = grid_to_drawing(site, &crs, f)?;
     let o = &opt.nlcs;
     let k = o.scale / 1000.0 * f;
     let (s_spec, t_spec) = (spot_layer(&src, o, Element::S)?, spot_layer(&src, o, Element::T)?);
     let rect = site.drawing_rect(f);
     let mut out = Out::new();
-    let step = opt.spot_spacing.max(1.0);
     let mut n = 0;
-    let mut y = (b[1] / step).ceil() * step;
-    while y <= b[3] {
-        let mut x = (b[0] / step).ceil() * step;
-        while x <= b[2] {
-            if let (Some(z), Some(p)) = (grid.sample(x, y), to([x, y])) {
-                if vector::inside(p, rect) {
-                    let d = if src.on_rd() {
-                        heights_record(&src, &[("bron", src.label()), ("hoogte_nap", format!("{z:.3}")), ("x_rd", format!("{x:.2}")), ("y_rd", format!("{y:.2}"))])
-                    } else {
-                        heights_record(&src, &[("source", src.label()), ("height_m", format!("{z:.3}")), ("datum", src.datum()), ("x", format!("{x:.2}")), ("y", format!("{y:.2}")), ("crs", src.crs.clone())])
-                    };
-                    let zz = z * f;
-                    let arm = 0.8 * k;
-                    let mut cross = Vec::new();
-                    for (a, c) in [([p[0] - arm, p[1]], [p[0] + arm, p[1]]), ([p[0], p[1] - arm], [p[0], p[1] + arm])] {
-                        let mut l = EntityType::Line(Line::from_points(Vector3::new(a[0], a[1], zz), Vector3::new(c[0], c[1], zz)));
-                        let cm = l.common_mut();
-                        cm.layer = s_spec.name.clone();
-                        cm.extended_data.add_record(d.clone());
-                        cross.push(l);
-                    }
-                    out.put(&s_spec, cross);
-                    if o.labels {
-                        let mut t = emit::text([p[0] + 1.2 * k, p[1] + 1.2 * k], &height_text(z, 2, &src), 1.8 * k, 0.0, &t_spec.name, Some(&d));
-                        if let EntityType::Text(tx) = &mut t {
-                            tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
-                        }
-                        out.put(&t_spec, vec![at_z(t, zz)]);
-                    }
-                    n += 1;
+    for [x, y, z] in spots {
+        if let Some(p) = to([x, y]) {
+            if vector::inside(p, rect) {
+                let d = if src.on_rd() {
+                    heights_record(&src, &[("bron", src.label()), ("hoogte_nap", format!("{z:.3}")), ("x_rd", format!("{x:.2}")), ("y_rd", format!("{y:.2}"))])
+                } else {
+                    heights_record(&src, &[("source", src.label()), ("height_m", format!("{z:.3}")), ("datum", src.datum()), ("x", format!("{x:.2}")), ("y", format!("{y:.2}")), ("crs", crs.clone())])
+                };
+                let zz = z * f;
+                let arm = 0.8 * k;
+                let mut cross = Vec::new();
+                for (a, c) in [([p[0] - arm, p[1]], [p[0] + arm, p[1]]), ([p[0], p[1] - arm], [p[0], p[1] + arm])] {
+                    let mut l = EntityType::Line(Line::from_points(Vector3::new(a[0], a[1], zz), Vector3::new(c[0], c[1], zz)));
+                    let cm = l.common_mut();
+                    cm.layer = s_spec.name.clone();
+                    cm.extended_data.add_record(d.clone());
+                    cross.push(l);
                 }
+                out.put(&s_spec, cross);
+                if o.labels {
+                    let mut t = emit::text([p[0] + 1.2 * k, p[1] + 1.2 * k], &height_text(z, 2, &src), 1.8 * k, 0.0, &t_spec.name, Some(&d));
+                    if let EntityType::Text(tx) = &mut t {
+                        tx.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
+                    }
+                    out.put(&t_spec, vec![at_z(t, zz)]);
+                }
+                n += 1;
             }
-            x += step;
         }
-        y += step;
     }
     if n == 0 {
         return Err(format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")).into());
     }
     let written = out.refresh(tr("Hoogtepunten", "Spot heights"), src.short(), src.attribution(), format!("hoogtepunten {step}"), Some(src.label()), o, rect)?;
-    Ok(with_notes(written.tell(format!("{n} {} ({} m {}, {}, {}) — {} {} {}.", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), src.model_said(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name) + &src.gaps_said(&grid))))
+    let coarser = detail.filter(|d| d.needs_a_word()).map(|d| format!(" {}", d.says())).unwrap_or_default();
+    Ok(with_notes(written.tell(format!("{n} {} ({} m {}, {}, {}) — {} {} {}.{coarser}{gaps}", tr("hoogtepunten", "spot heights"), step, tr("raster", "grid"), src.label(), src.model_said(), written.in_drawing(), tr("elementen op", "entities on"), s_spec.name))))
 }
 
 pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, bridge::ImportError> {

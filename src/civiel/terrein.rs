@@ -399,7 +399,7 @@ fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, refere
     out
 }
 
-const MAX_TRIANGLES: usize = 120_000;
+const MAX_TRIANGLES: usize = 275_000;
 
 static TERRAINS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -473,14 +473,133 @@ pub struct Heights {
 
 pub(crate) const FORM: &str = "oi.terrain.v1.form";
 pub(crate) const CLAIMS: &str = "oi.terrain.v1.claims";
-pub(crate) const MOST_POINTS: u64 = (MAX_TRIANGLES / 2) as u64;
+const CHOSEN_TRIANGLES: usize = MAX_TRIANGLES / 12 * 11;
+const CLOSE_ENOUGH_M: f64 = 0.01;
+const BRIDGED_CELLS: f64 = 3.0;
+
+fn cells_as_tin(points: &[P3], spacing: f64, f: f64) -> Result<(Tin, Option<crate::sources::heights::Note>), String> {
+    if points.len() <= CHOSEN_TRIANGLES / 2 {
+        return Ok((Tin::build(points, spacing * BRIDGED_CELLS * f)?, None));
+    }
+    let chosen = super::puntenwolk::dunnen::greedy_tin(points, CLOSE_ENOUGH_M * f, CHOSEN_TRIANGLES, spacing * BRIDGED_CELLS / 2.0 * f)?;
+    let faces: Vec<[P3; 3]> = chosen.triangles.iter().map(|t| t.map(|i| chosen.points[i])).collect();
+    let tin = Tin::from_faces(&faces).ok_or_else(|| crate::lang::tr("geen driehoeken", "no triangles").to_owned())?;
+    let note = crate::sources::heights::Note::Kept { of: points.len(), points: tin.points.len(), usual: chosen.usual_error / f, most: chosen.max_error / f, at: chosen.worst_at.map_or([0.0, 0.0], |p| [p[0], p[1]]) };
+    Ok((tin, Some(note)))
+}
+
+#[derive(Default)]
+struct Bridged {
+    square_metres: f64,
+    farthest_metres: f64,
+}
+
+fn bridged(points: &[P3], own: &crate::sources::heights::OwnCells, tin: &Tin, rect: [f64; 4]) -> Bridged {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Cell {
+        Bare,
+        Height,
+        Counted,
+    }
+    let around = BRIDGED_CELLS as i64 + 1;
+    let first = own.heights.iter().fold([f64::MAX; 2], |b, h| [b[0].min(h[0]), b[1].min(h[1])]);
+    let cell_of = |h: &[f64; 3]| [0, 1].map(|axis| ((h[axis] - first[axis]) / own.step[axis]).round() as i64);
+    let [columns, rows] = own.heights.iter().map(cell_of).fold([0, 0], |most, at| [most[0].max(at[0] + 1), most[1].max(at[1] + 1)]);
+    let index = |column: i64, row: i64| (row * columns + column) as usize;
+    let mut cells = vec![Cell::Bare; (columns * rows) as usize];
+    let place = |p: &P3| [p[0].to_bits(), p[1].to_bits()];
+    let mut cell_at: HashMap<[u64; 2], [i64; 2]> = tin.points.iter().map(|p| (place(p), [-1, -1])).collect();
+    for (p, h) in points.iter().zip(&own.heights) {
+        let at = cell_of(h);
+        cells[index(at[0], at[1])] = Cell::Height;
+        if let Some(known) = cell_at.get_mut(&place(p)) {
+            *known = at;
+        }
+    }
+    let [wide, high] = own.step_in_metres;
+    let mut found = Bridged::default();
+    for t in 0..tin.triangles.len() {
+        let drawn = tin.corners(t);
+        let corners = drawn.map(|p| cell_at[&place(&p)]);
+        let side = |a: [i64; 2], b: [i64; 2], p: [i64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        let whole = side(corners[0], corners[1], corners[2]);
+        if whole == 0 {
+            continue;
+        }
+        let span = |axis: usize| {
+            let along = corners.map(|c| c[axis]);
+            along.into_iter().min().unwrap_or(0)..=along.into_iter().max().unwrap_or(-1)
+        };
+        for row in span(1) {
+            for column in span(0) {
+                let here = [column, row];
+                let shares = [side(corners[1], corners[2], here), side(corners[2], corners[0], here), side(corners[0], corners[1], here)].map(|s| s * whole.signum());
+                if shares.iter().any(|&s| s < 0) || cells[index(column, row)] != Cell::Bare {
+                    continue;
+                }
+                let along = |axis: usize| (0..3).map(|i| drawn[i][axis] * shares[i] as f64).sum::<f64>() / whole.abs() as f64;
+                if !crate::gis::vector::inside([along(0), along(1)], rect) {
+                    continue;
+                }
+                cells[index(column, row)] = Cell::Counted;
+                let nearest = (-around..=around)
+                    .flat_map(|down| (-around..=around).map(move |right| (right, down)))
+                    .filter(|(right, down)| (0..columns).contains(&(column + right)) && (0..rows).contains(&(row + down)))
+                    .filter(|(right, down)| cells[index(column + right, row + down)] == Cell::Height)
+                    .map(|(right, down)| (right as f64 * wide).hypot(down as f64 * high))
+                    .fold(f64::INFINITY, f64::min);
+                found.square_metres += wide * high;
+                found.farthest_metres = found.farthest_metres.max(nearest.min(around as f64 * wide.max(high)));
+            }
+        }
+    }
+    found
+}
 
 pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     if let TinSource::Puntenwolk(v) = &source {
         return super::puntenwolk::create_tin(opt, v, choice, progress);
     }
-    let opt = opt.clone();
-    let ctx = Ctx::new(&opt)?;
+    let ctx = Ctx::new(opt)?;
+    let made = made(&ctx, opt, source, progress)?.ok_or_else(nothing_inside)?;
+    let detail = made.detail;
+    draw_made(&ctx, opt, vec![made], detail, choice, progress)
+}
+
+pub(crate) fn create_adjoining(opt: &super::CivielOptions, pieces: Vec<Heights>, detail: crate::sources::detail::Detail, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let of = pieces.len();
+    let mut all = Vec::with_capacity(of);
+    for piece in pieces {
+        all.extend(made(&ctx, opt, TinSource::Form(Box::new(piece)), progress)?);
+    }
+    let empty = of - all.len();
+    let last = all.last_mut().ok_or_else(nothing_inside)?;
+    if empty > 0 {
+        last.notes.push(crate::sources::heights::Note::Empty { pieces: empty, of });
+    }
+    draw_made(&ctx, opt, all, Some(detail), choice, progress)
+}
+
+fn nothing_inside() -> String {
+    tr("de bron heeft geen hoogtes binnen het projectgebied", "the source has no heights inside the project area").to_owned()
+}
+
+struct Made {
+    tin: Tin,
+    source: String,
+    provider: Option<(String, String)>,
+    vertical: HeightReference,
+    max_edge: f64,
+    form: Option<String>,
+    placed: Option<crate::sources::detail::Placed>,
+    detail: Option<crate::sources::detail::Detail>,
+    notes: Vec<crate::sources::heights::Note>,
+    claims: Vec<crate::sources::heights::Note>,
+    gaps: String,
+}
+
+fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(String)) -> Result<Option<Made>, String> {
     let fetched = matches!(source, TinSource::Ahn | TinSource::Form(_));
     let doc = if fetched { ocs_plugin_api::host::codec::CadDocument::new() } else { super::document(&["punten"], &[])? };
     let mut sel: HashSet<Handle> = match &source {
@@ -507,41 +626,65 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         sel.clear();
     }
     let mut stamp_form = None;
-    let mut thinned = None;
+    let mut notes = Vec::new();
+    let mut placed = None;
+    let mut detail = None;
     let mut claims = Vec::new();
     let mut spacing = opt.ahn_spacing;
     let mut site_edge = None;
+    let mut own = None;
     let mut gaps = String::new();
     let (points, source, provider, vertical) = if sel.is_empty() {
         let (bron, area) = match &source {
-            TinSource::Form(h) => (super::Hoogtebron::of_form(&ctx, &h.form, h.layer.as_deref())?, h.area),
-            TinSource::Ahn => (super::hoogtebron_ahn(&ctx)?, None),
-            _ => (super::hoogtebron(&ctx)?, None),
+            TinSource::Form(h) => (super::Hoogtebron::of_form(ctx, &h.form, h.layer.as_deref())?, h.area),
+            TinSource::Ahn => (super::hoogtebron_ahn(ctx)?, None),
+            _ => (super::hoogtebron(ctx)?, None),
         };
         let area = match area {
             Some(a) => a,
             None => ctx.site.as_ref().map(|s| s.bbox()).ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?,
         };
         let asked = match &source {
-            TinSource::Form(h) => h.resolution.unwrap_or(0.0),
-            _ => opt.ahn_spacing.max(0.5),
+            TinSource::Form(h) => h.resolution,
+            _ => Some(opt.ahn_spacing),
         };
-        let (used, note) = if crate::settings::things() {
-            bron.source().thinned(bron.in_source(area)?, asked, MOST_POINTS)
+        let pts = if crate::settings::things() {
+            let site = ctx.site.as_ref().ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
+            let (reading, seen) = bron.source().reading(site, area, asked)?;
+            progress(format!("{}: {}", bron.label(), seen.says()));
+            super::api::note("detail", serde_json::to_value(seen).unwrap_or_default());
+            spacing = seen.used;
+            detail = Some(seen);
+            if let TinSource::Form(h) = &source {
+                placed = Some(crate::sources::detail::Placed {
+                    form: bron.source().reference(),
+                    layer: h.layer.clone(),
+                    alternative: None,
+                    area: crate::sources::fetch::Area { crs: site.crs.clone(), bbox: area },
+                    resolution: h.resolution,
+                    used: seen.used,
+                    fade: 0,
+                    legend: false,
+                });
+            }
+            let (points, cells) = bron.own_points(area, reading, progress)?;
+            if points.len() < 3 {
+                return Ok(None);
+            }
+            notes.extend(cells.coarser.clone());
+            own = Some(cells);
+            points
         } else {
-            (opt.ahn_spacing.max(0.5), None)
+            let b = bron.in_source(area)?;
+            spacing = opt.ahn_spacing;
+            let used = spacing.max(0.5);
+            let cell = used / bron.source().unit_in_metres();
+            let expected = ((b[2] - b[0]) / cell).ceil() * ((b[3] - b[1]) / cell).ceil();
+            progress(format!("{}: {expected:.0} {} {used} m…", bron.label(), crate::lang::tr("punten om de", "points every")));
+            let (points, without_height) = bron.grid_points_in(ctx, area, used, progress)?;
+            gaps = without_height;
+            points
         };
-        spacing = if crate::settings::things() { used } else { opt.ahn_spacing };
-        thinned = note;
-        let b = bron.in_source(area)?;
-        let expected = ((b[2] - b[0]) / used).ceil() * ((b[3] - b[1]) / used).ceil();
-        if crate::settings::things() {
-            super::api::note("punten_vooraf", expected);
-        }
-        progress(match &thinned {
-            Some(n) => format!("{}: {expected:.0} {} {used} m. {}", bron.label(), crate::lang::tr("punten om de", "points every"), n.says()),
-            None => format!("{}: {expected:.0} {} {used} m…", bron.label(), crate::lang::tr("punten om de", "points every")),
-        });
         if matches!(source, TinSource::Form(_)) {
             stamp_form = Some(bron.source().reference());
         }
@@ -549,9 +692,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
             claims = bron.source().claims_said();
         }
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
-        let (pts, without_height) = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
-        gaps = without_height;
-        (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
+        let every = if detail.is_some() { crate::sources::detail::size(spacing) } else { format!("{spacing} m") };
+        (pts, bron.source().claim().after(format!("{} {} {every}", bron.label(), crate::lang::tr("om de", "every"))), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
@@ -562,67 +704,112 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     };
     progress(tr_format!("Driehoeken maken van {} punten…", "Making triangles from {} points…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;
-    let tin = Tin::build(&points, max_edge)?;
+    let tin = if detail.is_some() {
+        let (tin, kept) = cells_as_tin(&points, spacing, ctx.f)?;
+        notes.extend(kept);
+        tin
+    } else {
+        Tin::build(&points, max_edge)?
+    };
+    let filled = own.zip(site_edge).map(|(own, rect)| bridged(&points, &own, &tin, rect));
     let tin = match site_edge {
-        Some(rect) => tin.cut_to(rect).ok_or_else(|| crate::lang::tr("de bron heeft geen hoogtes binnen het projectgebied", "the source has no heights inside the project area").to_owned())?,
+        Some(rect) => match tin.cut_to(rect) {
+            Some(tin) => tin,
+            None => return Ok(None),
+        },
         None => tin,
     };
+    if let (Some(_), Some(rect)) = (&detail, site_edge) {
+        let covered: f64 = (0..tin.triangles.len()).map(|t| area_centroid(&xy3(tin.corners(t))).0.abs()).sum();
+        let empty = ((rect[2] - rect[0]) * (rect[3] - rect[1]) - covered) / (ctx.f * ctx.f);
+        if empty >= 1.0 {
+            notes.push(crate::sources::heights::Note::Open { square_metres: empty, wider_than: spacing * BRIDGED_CELLS });
+        }
+    }
+    if let Some(filled) = filled.filter(|filled| filled.square_metres > 0.0) {
+        notes.push(crate::sources::heights::Note::Bridged { square_metres: filled.square_metres, within: filled.farthest_metres });
+    }
     if tin.triangles.len() > MAX_TRIANGLES {
         return Err(tr_format!("{} driehoeken is te veel voor de tekening; kies een grotere puntafstand of een kleiner gebied", "{} triangles is too many for the drawing; choose a larger point spacing or a smaller area", tin.triangles.len()));
     }
-    use super::levering::{Origin, Placement};
-    let origin = if provider.is_some() { Origin::Model } else { Origin::Survey };
-    let dates = super::levering::Dates { survey: None, delivered: provider.as_ref().map(|_| chrono::Local::now().format("%Y-%m-%d").to_string()) };
-    let placement = Placement::plan(choice, opt.nlcs.status, origin, &[(&tin, dates)])?;
-    let name = next_name();
-    let mut out = Out::default();
-    let mut stamp = placement.stamp(0);
-    if let Some(reference) = &stamp_form {
-        stamp.push((FORM, reference.clone()));
-        super::api::note("formulier", reference.clone());
+    Ok(Some(Made { tin, source, provider, vertical, max_edge: max_edge / ctx.f, form: stamp_form, placed, detail, notes, claims, gaps }))
+}
+
+fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Option<crate::sources::detail::Detail>, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
+    use super::levering::{Dates, Origin, Placement};
+    let provided = all.iter().any(|made| made.provider.is_some());
+    let origin = if provided { Origin::Model } else { Origin::Survey };
+    let today = provided.then(|| chrono::Local::now().format("%Y-%m-%d").to_string());
+    let arriving: Vec<(&Tin, Dates)> = all.iter().map(|made| (&made.tin, Dates { survey: None, delivered: today.clone() })).collect();
+    let placement = Placement::plan(choice, opt.nlcs.status, origin, &arriving)?;
+    let names: Vec<String> = all.iter().map(|_| next_name()).collect();
+    let mut drawings = Vec::with_capacity(all.len());
+    for (i, (made, name)) in all.iter().zip(&names).enumerate() {
+        let mut stamp = placement.stamp(i);
+        stamp.extend(made.form.clone().map(|form| (FORM, form)));
+        stamp.extend(made.placed.iter().flat_map(|placed| placed.pairs()));
+        if !made.claims.is_empty() {
+            stamp.push((CLAIMS, made.claims.iter().map(|n| n.says()).collect::<Vec<_>>().join(" ")));
+        }
+        let mut out = Out::default();
+        let (faces, meshes, _) = draw_referenced(ctx, &made.tin, name, &made.source, made.max_edge, &made.vertical, &stamp, &mut out)?;
+        drawings.push((faces, meshes, out));
     }
-    if let Some(n) = &thinned {
-        super::api::note("uitgedund", serde_json::to_value(n).unwrap_or_default());
+    let claims: &[_] = all.first().map_or(&[], |made| &made.claims);
+    let notes: Vec<_> = all.iter().flat_map(|made| &made.notes).collect();
+    if let Some(form) = all.iter().find_map(|made| made.form.clone()) {
+        super::api::note("formulier", form);
+    }
+    if !notes.is_empty() {
+        super::api::note("notes", serde_json::to_value(&notes).unwrap_or_default());
     }
     if !claims.is_empty() {
-        stamp.push((CLAIMS, claims.iter().map(|n| n.says()).collect::<Vec<_>>().join(" ")));
-        super::api::note("bewijs", serde_json::to_value(&claims).unwrap_or_default());
+        super::api::note("bewijs", serde_json::to_value(claims).unwrap_or_default());
     }
-    let (faces, meshes, _) = draw_referenced(&ctx, &tin, &name, &source, max_edge / ctx.f, &vertical, &stamp, &mut out)?;
-    let (zmin, zmax) = tin.range();
-    super::api::note("terrein", name.clone());
-    super::api::note("driehoeken", tin.triangles.len());
-    super::api::note("punten", tin.points.len());
-    super::api::note("laag", faces.name.clone());
-    super::api::note("hoogte_min", zmin / ctx.f);
-    super::api::note("hoogte_max", zmax / ctx.f);
+    if let Some(detail) = detail {
+        super::api::note("detail", serde_json::to_value(detail).unwrap_or_default());
+    }
+    let ranges: Vec<(f64, f64)> = all.iter().map(|made| made.tin.range()).collect();
+    super::api::note("terrein", names.join("; "));
+    super::api::note("driehoeken", all.iter().map(|made| made.tin.triangles.len()).sum::<usize>());
+    super::api::note("punten", all.iter().map(|made| made.tin.points.len()).sum::<usize>());
+    super::api::note("laag", drawings.first().map(|(faces, ..)| faces.name.clone()).unwrap_or_default());
+    super::api::note("hoogte_min", ranges.iter().map(|r| r.0).fold(f64::INFINITY, f64::min) / ctx.f);
+    super::api::note("hoogte_max", ranges.iter().map(|r| r.1).fold(f64::NEG_INFINITY, f64::max) / ctx.f);
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
-    let status = faces.name.chars().next().unwrap_or('B').to_string();
-    let credit = provider.as_ref().map(|(_, attribution)| attribution.clone());
-    let handles = crate::bridge::credited(&name, credit, || {
-        let handles = match &provider {
-            Some((group, _)) => out.write_from(&name, group.as_str())?,
-            None => out.write_handles(&name)?,
-        };
-        let new = &handles[..meshes.min(handles.len())];
-        crate::bridge::index_add("tin", &status, new, false);
-        let replaced = placement.apply(&name, new)?;
-        Ok((handles, replaced))
+    let label = names.join(", ");
+    let credits: std::collections::BTreeSet<String> = all.iter().filter_map(|made| made.provider.as_ref()).map(|(_, attribution)| attribution.clone()).collect();
+    let (said, new, replaced) = crate::bridge::credited(&label, credits, || {
+        let (mut said, mut new) = (Vec::with_capacity(all.len()), Vec::new());
+        for (((made, name), (faces, meshes, out)), (zmin, zmax)) in all.iter().zip(&names).zip(drawings).zip(&ranges) {
+            let handles = match &made.provider {
+                Some((group, _)) => out.write_from(name, group.as_str())?,
+                None => out.write_handles(name)?,
+            };
+            let ground = &handles[..meshes.min(handles.len())];
+            let status = faces.name.chars().next().unwrap_or('B').to_string();
+            crate::bridge::index_add("tin", &status, ground, false);
+            new.extend_from_slice(ground);
+            let datum = if crate::settings::things() && made.vertical.known() && made.vertical.datum != "NAP" { format!(" {}", made.vertical.datum) } else { String::new() };
+            said.push(tr_format!(
+                "{name}: {} punten, {} driehoeken, {} tot {} m{datum} ({}) — {} elementen op {}.{}{}",
+                "{name}: {} points, {} triangles, {} to {} m{datum} ({}) — {} elements on {}.{}{}",
+                made.tin.points.len(),
+                made.tin.triangles.len(),
+                nap(zmin / ctx.f, 2),
+                nap(zmax / ctx.f, 2),
+                made.source,
+                handles.len(),
+                faces.name,
+                made.notes.iter().map(|note| format!(" {}", note.says())).collect::<String>(),
+                made.gaps,
+            ));
+        }
+        let replaced = placement.apply(&label, &new)?;
+        Ok((said, new, replaced))
     })?;
-    let (handles, replaced) = handles;
-    let written = handles.len();
-    Ok(tr_format!(
-        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}{gaps}",
-        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}{gaps}",
-        tin.points.len(),
-        tin.triangles.len(),
-        nap(zmin / ctx.f, 2),
-        nap(zmax / ctx.f, 2),
-        if crate::settings::things() && vertical.known() && vertical.datum != "NAP" { format!(" {}", vertical.datum) } else { String::new() },
-        faces.name,
-        placement.report(replaced, &handles[..meshes.min(handles.len())]),
-        thinned.iter().chain(&claims).map(|n| format!(" {}", n.says())).collect::<String>(),
-    ))
+    let whole = detail.iter().map(|d| d.says()).chain(claims.iter().map(|n| n.says())).map(|said| format!(" {said}")).collect::<String>();
+    Ok(format!("{}{}{whole}", said.join(" "), placement.report(replaced, &new)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

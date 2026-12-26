@@ -17,11 +17,11 @@ use super::border::{Border, Borders};
 use super::{copies, levels, originals, reconcile};
 use crate::bridge;
 use crate::datum::Datum;
-use crate::gis::crs::{Placement, Transformer};
+use crate::gis::crs::{Placement, Transformer, normalize};
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
-use crate::sources::fetch::{self, Area};
+use crate::sources::fetch::{self, Area, Fault};
 use crate::sources::form::{Form, OWN_ID};
 use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
@@ -36,6 +36,7 @@ pub struct Request {
     pub area: Area,
     pub incomplete: bool,
     pub again: bool,
+    pub large: bool,
     pub other_revisions: Vec<Form>,
 }
 
@@ -398,7 +399,7 @@ fn unknowns(things: &[Ready]) -> BTreeMap<String, BTreeMap<String, usize>> {
     out
 }
 
-pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Prepared, String> {
+pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Prepared, Fault> {
     let mut timings = BTreeMap::new();
     let t0 = Instant::now();
     let form_id = format!("{}@{}", request.form.id, request.form.revision);
@@ -411,11 +412,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let fetch_request = || fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, cancelled, progress };
+        let fetch_request = || fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, large: request.large, cancelled, progress };
         let mut delivery = fetch::fetch(fetch_request())?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
-            return Err(cancelled_text());
+            return Err(cancelled_text().into());
         }
         let short: Vec<String> = delivery.short.iter().map(fetch::Short::says).collect();
         let mut report = json!({
@@ -450,6 +451,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         if delivery.notes.iter().any(|n| matches!(n, fetch::Note::FilteredThere { .. })) {
             report["left_out_at_supplier"] = json!(true);
+        }
+        if let Some(only) = delivery.shows_only().filter(|_| delivery.nothing_here().is_none()) {
+            report["shows_only"] = json!(only);
         }
         if !delivery.complete && !request.incomplete {
             report["placed"] = json!(0);
@@ -498,7 +502,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let built = Instant::now();
         for thing in &outcome.things {
             if cancelled() {
-                return Err(cancelled_text());
+                return Err(cancelled_text().into());
             }
             let Some(kind) = request.kinds.get(&thing.kind) else { continue };
             let delivered = std::mem::take(&mut features[thing.row]);
@@ -594,14 +598,14 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(updated) = &delivery.updated {
             report["updated"] = json!(updated);
         }
-        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if transform.accuracy().metres() == 0.0 {
+        let position = placement.note(&setting.site.crs).unwrap_or_else(|| if normalize(&delivery.crs) == normalize(&setting.site.crs) {
             tr("Geen omzetting nodig: de posities staan precies zoals de leverancier ze levert; hoe nauwkeurig ze zijn, zegt alleen de leverancier.", "No conversion needed: positions are exactly as the supplier delivers them; how accurate they are is the supplier's to say.").into()
         } else {
             format!("{} {}", tr("omgerekend naar het stelsel van de tekening,", "converted to the drawing's coordinate system,"), transform.accuracy().describe())
         });
         let position = request.form.with_position_doubt(layer, position);
         report["position"] = json!({
-            "metres": accuracy.metres().is_finite().then(|| accuracy.metres()),
+            "system_within_metres": accuracy.metres().is_finite().then(|| accuracy.metres()),
             "says": position,
         });
         report["datum"] = json!({
@@ -984,12 +988,25 @@ fn distinct<'a>(said: impl Iterator<Item = &'a str>) -> Vec<String> {
     said.filter(|text| told.insert(*text)).map(str::to_owned).collect()
 }
 
-pub fn nothing_here(report: &Json) -> Vec<String> {
+fn by_layer(report: &Json, key: &str) -> Vec<String> {
+    const LAYERS_NAMED: usize = 3;
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
-    distinct(layers.iter().filter_map(|l| l["nothing_here"].as_str())).into_iter().map(|why| {
-        let names: Vec<&str> = layers.iter().filter(|l| l["nothing_here"] == *why).map(|l| called(l)).collect();
-        if layers.len() > 1 { format!("{}: {why}", names.join(", ")) } else { why }
+    distinct(layers.iter().filter_map(|l| l[key].as_str())).into_iter().map(|said| {
+        let names: Vec<&str> = layers.iter().filter(|l| l[key] == *said).map(|l| called(l)).collect();
+        match names.len() {
+            _ if layers.len() == 1 => said,
+            n if n > LAYERS_NAMED => format!("{n} {} {} {}: {said}", tr("van de", "of the"), layers.len(), tr("lagen van deze bron", "layers of this source")),
+            _ => format!("{}: {said}", names.join(", ")),
+        }
     }).collect()
+}
+
+pub fn nothing_here(report: &Json) -> Vec<String> {
+    by_layer(report, "nothing_here")
+}
+
+pub fn shows_only(report: &Json) -> Vec<String> {
+    by_layer(report, "shows_only")
 }
 
 pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
@@ -1084,6 +1101,7 @@ pub fn says(report: &Json) -> String {
         parts.push(late.to_string());
     }
     parts.extend(nothing_here(report));
+    parts.extend(shows_only(report));
     parts.extend(refused(report));
     parts.extend(left_out_for_being_empty(report));
     parts.extend(said_of_the_file(report));
@@ -1118,7 +1136,7 @@ pub fn says(report: &Json) -> String {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));
     }
-    parts.extend(distinct(layers.iter().filter(|l| l["position"]["metres"] != 0.0).filter_map(|l| l["position"]["says"].as_str())));
+    parts.extend(distinct(layers.iter().filter(|l| l["position"]["system_within_metres"] != 0.0).filter_map(|l| l["position"]["says"].as_str())));
     let elevations = |key: &str| layers.iter().filter_map(|l| l["datum"][key].as_u64()).sum::<u64>();
     let (differs, missing) = (elevations("differs"), elevations("missing"));
     if differs + missing > 0 {

@@ -203,7 +203,7 @@ pub fn decode(bytes: &[u8], band: u32, nodata: &[f64]) -> Result<(Raw, Georef), 
     let georef = georef(&mut dec, None)?;
     let samples = whole(&mut dec)?;
     let z = georef.band_of(samples, band, nodata)?;
-    Ok((Raw { at: georef.lattice, z }, georef))
+    Ok((Raw { at: georef.lattice, z, names_empty: georef.nodata.is_some() }, georef))
 }
 
 pub fn decode_on(bytes: &[u8], band: u32, nodata: &[f64], asked: Lattice) -> Result<Raw, String> {
@@ -215,7 +215,7 @@ pub fn decode_on(bytes: &[u8], band: u32, nodata: &[f64], asked: Lattice) -> Res
     }
     let samples = whole(&mut dec)?;
     let z = georef.band_of(samples, band, nodata)?;
-    Ok(Raw { at: georef.lattice, z })
+    Ok(Raw { at: georef.lattice, z, names_empty: georef.nodata.is_some() })
 }
 
 pub fn is_tiff(bytes: &[u8]) -> bool {
@@ -510,7 +510,7 @@ impl Cog {
         let (c0, c1) = (col(bbox[0]).max(0.0) as usize, (col(bbox[2]).min(l.w as f64 - 1.0)).max(-1.0));
         let (r0, r1) = (row(bbox[3]).max(0.0) as usize, (row(bbox[1]).min(l.h as f64 - 1.0)).max(-1.0));
         if c1 < c0 as f64 || r1 < r0 as f64 {
-            return Ok(Raw { at: Lattice { w: 0, h: 0, ..l }, z: Vec::new() });
+            return Ok(Raw { at: Lattice { w: 0, h: 0, ..l }, z: Vec::new(), names_empty: true });
         }
         let (c1, r1) = (c1 as usize, r1 as usize);
         let (w, h) = (c1 - c0 + 1, r1 - r0 + 1);
@@ -565,7 +565,7 @@ impl Cog {
                 }
             }
         }
-        Ok(Raw { at, z })
+        Ok(Raw { at, z, names_empty: georef.nodata.is_some() })
     }
 }
 

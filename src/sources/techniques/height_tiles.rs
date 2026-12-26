@@ -120,7 +120,7 @@ impl Tiles {
                 values[start..start + TILE].copy_from_slice(&tile[row * TILE..(row + 1) * TILE]);
             }
         }
-        Ok(vec![Raw { at, z: values }])
+        Ok(vec![Raw { at, z: values, names_empty: true }])
     }
 }
 

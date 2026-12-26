@@ -27,6 +27,8 @@ enum Locator {
     Sheets { asked: form::Sheets, index: sheets::Index },
 }
 
+const ASC_HEADER_LINES: usize = 6;
+
 enum Grid {
     Cog(Box<Cog>),
     Whole(Raw),
@@ -38,8 +40,10 @@ impl Grid {
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
         let text = || std::fs::read(path).map(http::decode_text).map_err(|e| Fault::Failed(format!("{name} · {e}")));
         if file.ending == "asc" {
-            let grid = rasterbestand::read_asc(&text()?).map_err(|e| Fault::Failed(format!("{name} · {e}")))?;
-            return Ok(Grid::Whole(Raw { at: Lattice { x0: grid.x0, y1: grid.y1, dx: grid.cell, dy: grid.cell, w: grid.w, h: grid.h }, z: grid.z }));
+            let text = text()?;
+            let grid = rasterbestand::read_asc(&text).map_err(|e| Fault::Failed(format!("{name} · {e}")))?;
+            let names_empty = text.lines().take(ASC_HEADER_LINES).any(|line| line.trim_start().to_ascii_lowercase().starts_with("nodata_value"));
+            return Ok(Grid::Whole(Raw { at: Lattice { x0: grid.x0, y1: grid.y1, dx: grid.cell, dy: grid.cell, w: grid.w, h: grid.h }, z: grid.z, names_empty }));
         }
         if file.ending == "xyz" {
             return Ok(Grid::Whole(points_as_grid(&text()?).map_err(|e| Fault::Failed(format!("{name} · {e}")))?));
@@ -90,7 +94,7 @@ fn cut(raw: &Raw, b: [f64; 4]) -> Raw {
     let columns = span((b[0] - l.x0) / l.dx, (b[2] - l.x0) / l.dx, l.w);
     let rows = span((l.y1 - b[3]) / l.dy, (l.y1 - b[1]) / l.dy, l.h);
     let at = Lattice { x0: l.x0 + columns.start as f64 * l.dx, y1: l.y1 - rows.start as f64 * l.dy, w: columns.len(), h: rows.len(), ..l };
-    Raw { at, z: rows.flat_map(|r| &raw.z[r * l.w + columns.start..r * l.w + columns.end]).copied().collect() }
+    Raw { at, z: rows.flat_map(|r| &raw.z[r * l.w + columns.start..r * l.w + columns.end]).copied().collect(), names_empty: raw.names_empty }
 }
 
 pub(super) fn point(line: &str) -> Option<[f64; 3]> {
@@ -128,7 +132,8 @@ fn points_as_grid(text: &str) -> Result<Raw, String> {
         }
         z[row.round() as usize * at.w + column.round() as usize] = height as f32;
     }
-    Ok(Raw { at, z })
+    let leaves_out_empty = z.iter().any(|z| z.is_nan());
+    Ok(Raw { at, z, names_empty: leaves_out_empty })
 }
 
 fn is_grid(url: &str) -> bool {
@@ -503,9 +508,11 @@ impl Turned {
         Ok(Turned { its, to_sheet, from_sheet, b: [around[0] - margin, around[1] - margin, around[2] + margin, around[3] + margin], cell, raws: Vec::new() })
     }
 
-    fn back(&self, b: [f64; 4], cell: f64) -> Result<Option<Raw>, Fault> {
+    fn back(self, b: [f64; 4], cell: f64) -> Result<Option<Raw>, Fault> {
+        let metres_per_unit = crs::metres_per_unit(&self.its).unwrap_or(f64::INFINITY);
+        let raws: Vec<Raw> = self.raws.into_iter().map(|raw| raw.without_unnamed_marker().without_voids_at_zero(metres_per_unit)).collect();
         let mut filled = Vec::new();
-        for raw in &self.raws {
+        for raw in &raws {
             let [w, s, e, n] = envelope(raw.at.bbox(), &self.from_sheet)?;
             filled.push([w - cell, s - cell, e + cell, n + cell]);
         }
@@ -513,8 +520,8 @@ impl Turned {
         let (x0, y1) = ((b[0] / cell).floor() * cell, (b[3] / cell).ceil() * cell);
         let at = Lattice { x0, y1, dx: cell, dy: cell, w: ((b[2] - x0) / cell).ceil() as usize, h: ((y1 - b[1]) / cell).ceil() as usize };
         let centre = |i: usize| [x0 + ((i % at.w) as f64 + 0.5) * cell, y1 - ((i / at.w) as f64 + 0.5) * cell];
-        let height = |i: usize| self.to_sheet.apply(centre(i)).ok().and_then(|[x, y]| heights::height_in(&self.raws, x, y, true));
-        Ok(Some(Raw { at, z: (0..at.w * at.h).map(|i| height(i).map_or(f32::NAN, |z| z as f32)).collect() }))
+        let height = |i: usize| self.to_sheet.apply(centre(i)).ok().and_then(|[x, y]| heights::height_in(&raws, x, y, true));
+        Ok(Some(Raw { at, z: (0..at.w * at.h).map(|i| height(i).map_or(f32::NAN, |z| z as f32)).collect(), names_empty: raws.iter().all(|raw| raw.names_empty) }))
     }
 }
 
@@ -522,6 +529,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
     let form = server.form;
     let url = form.url.clone();
     let asset = server.layer.asset.clone();
+    let mut metres_per_cell = None;
     let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), sheets: HashMap::new(), said: String::new() };
     if let Some(asked) = form.sheets.clone() {
         if files.crs.is_empty() {
@@ -545,7 +553,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
             files.crs = collection["summaries"]["proj:epsg"][0].as_u64().or_else(|| collection["proj:epsg"].as_u64()).map(|c| format!("EPSG:{c}")).unwrap_or_default();
         }
         if files.cell.is_none() {
-            files.cell = ["gsd", "eo:gsd"].iter().find_map(|k| collection.get(*k).and_then(Json::as_f64));
+            metres_per_cell = ["gsd", "eo:gsd"].iter().find_map(|k| collection.get(*k).and_then(Json::as_f64));
         }
         files.said = crate::sources::fetch::said(&collection);
         files.locator = Locator::Catalogue { collection: url.clone(), items: None };
@@ -558,7 +566,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         if files.cell.is_none() {
             let gsd = |at: &Json| ["gsd", "eo:gsd"].iter().find_map(|k| at.get(*k).cloned());
             let asked = serde_json::to_value(&server.layer.asset).unwrap_or_default();
-            files.cell = gsd(&asked).and_then(|g| g.as_f64()).or_else(|| gsd(&collection["summaries"]).and_then(|g| g.as_array().and_then(|g| g.iter().filter_map(Json::as_f64).reduce(f64::min))));
+            metres_per_cell = gsd(&asked).and_then(|g| g.as_f64()).or_else(|| gsd(&collection["summaries"]).and_then(|g| g.as_array().and_then(|g| g.iter().filter_map(Json::as_f64).reduce(f64::min))));
         }
         files.said = crate::sources::fetch::said(&collection);
         let items = collection["links"].as_array().into_iter().flatten().find(|l| l["rel"] == "items").and_then(|l| l["href"].as_str()).map_or_else(|| format!("{root}/collections/{}/items", server.layer.name), str::to_owned);
@@ -578,6 +586,8 @@ fn files(server: &Server) -> Result<Files, Fault> {
     if files.crs.is_empty() {
         return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel; vul crs in", "the file names no CRS; fill in crs"))));
     }
+    let per_unit = crs::metres_per_unit(&files.crs).unwrap_or(1.0);
+    files.cell = heights::stated_cell(form, &files.crs).or(metres_per_cell.map(|cell: f64| cell / per_unit)).or(files.cell);
     Ok(files)
 }
 

@@ -125,9 +125,14 @@ pub struct Greedy {
     pub points: Vec<P3>,
     pub triangles: Vec<[usize; 3]>,
     pub max_error: f64,
+    pub worst_at: Option<P3>,
+    pub usual_error: f64,
     pub capped: bool,
     pub passes: usize,
 }
+
+const CELL_OF_GAP: f64 = 2.0 / 3.0;
+const LOST_HEIGHT: f64 = 0.075;
 
 fn area2(a: P3, b: P3, c: P3) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
@@ -194,6 +199,28 @@ impl Occupancy {
     }
 }
 
+struct Rim {
+    cell: f64,
+    filled: HashSet<(i64, i64)>,
+}
+
+impl Rim {
+    fn new(pts: &[P3], cell: f64) -> Rim {
+        let mut rim = Rim { cell, filled: HashSet::with_capacity(pts.len()) };
+        rim.filled = pts.iter().map(|p| rim.key(*p)).collect();
+        rim
+    }
+
+    fn key(&self, p: P3) -> (i64, i64) {
+        ((p[0] / self.cell).floor() as i64, (p[1] / self.cell).floor() as i64)
+    }
+
+    fn holds(&self, p: P3) -> bool {
+        let (i, j) = self.key(p);
+        (-1..=1).any(|di| (-1..=1).any(|dj| !self.filled.contains(&(i + di, j + dj))))
+    }
+}
+
 struct Locator {
     origin: [f64; 2],
     cell: f64,
@@ -225,12 +252,13 @@ impl Locator {
         Locator { origin: [bbox[0], bbox[1]], cell, cols, rows, cells }
     }
 
-    fn find(&self, pts: &[P3], tris: &[[usize; 3]], p: P3) -> Option<(usize, f64)> {
+    fn find(&self, pts: &[P3], tris: &[[usize; 3]], holes: &[bool], p: P3) -> Option<(usize, f64)> {
         let c = ((p[0] - self.origin[0]) / self.cell).floor();
         let r = ((p[1] - self.origin[1]) / self.cell).floor();
         if c < 0.0 || r < 0.0 || c as usize >= self.cols || r as usize >= self.rows {
             return None;
         }
+        let mut in_hole = None;
         for &t in &self.cells[r as usize * self.cols + c as usize] {
             let [a, b, cc] = tris[t as usize].map(|i| pts[i]);
             let d = area2(a, b, cc);
@@ -240,10 +268,14 @@ impl Locator {
             let (u, v, w) = (area2(p, b, cc) / d, area2(a, p, cc) / d, area2(a, b, p) / d);
             let eps = -1e-9;
             if u >= eps && v >= eps && w >= eps {
-                return Some((t as usize, u * a[2] + v * b[2] + w * cc[2]));
+                let found = Some((t as usize, u * a[2] + v * b[2] + w * cc[2]));
+                if !holes.get(t as usize).is_some_and(|&hole| hole) {
+                    return found;
+                }
+                in_hole = found;
             }
         }
-        None
+        in_hole
     }
 }
 
@@ -299,6 +331,9 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
     let centre = [(bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0];
     let occ = (gap > 0.0).then(|| Occupancy::new(pts, gap));
     let max_points = (max_triangles / 2).max(4);
+    let rim = Rim::new(pts, if gap > 0.0 { gap * CELL_OF_GAP } else { f64::INFINITY });
+    let on_rim: Vec<bool> = pts.iter().map(|p| gap > 0.0 && rim.holds(*p)).collect();
+    let lost_per_point = LOST_HEIGHT * rim.cell * CELL_OF_GAP;
     let mut chosen: Vec<usize> = hull(pts);
     if chosen.len() < 3 {
         return Err(tr("geen driehoeken: de punten liggen op één lijn", "no triangles: the points lie on one line").into());
@@ -347,39 +382,54 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
             }
             let stays = places[i].filter(|place| place.clear_of_edges).and_then(|place| Some(Place { triangle: kept[place.triangle as usize]?, ..place }));
             stays.or_else(|| {
-                let (t, z) = loc.find(pts, &tris, pts[i])?;
+                let (t, z) = loc.find(pts, &tris, &holes, pts[i])?;
                 Some(Place { triangle: t as u32, z, clear_of_edges: clear_of_edges(tris[t].map(|v| pts[v]), pts[i], margin) })
             })
         });
         let mut worst: Vec<(f64, usize)> = vec![(0.0, usize::MAX); tris.len()];
+        let mut lost = vec![0u32; tris.len()];
         let mut max_error: f64 = 0.0;
+        let mut worst_at = None;
+        let mut errors: Vec<f64> = Vec::with_capacity(pts.len());
         for (i, place) in places.iter().enumerate() {
             let Some(Place { triangle, z, .. }) = *place else { continue };
-            let t = triangle as usize;
-            let err = if holes[t] { f64::INFINITY } else { (pts[i][2] - z).abs() };
-            if !holes[t] {
-                max_error = max_error.max(err);
-            }
+            let (t, p) = (triangle as usize, pts[i]);
+            let err = if holes[t] {
+                lost[t] += 1;
+                let from_corners = tris[t].iter().map(|&c| (pts[c][0] - p[0]).hypot(pts[c][1] - p[1])).fold(f64::INFINITY, f64::min);
+                if on_rim[i] { from_corners + bbox[2] - bbox[0] + bbox[3] - bbox[1] } else { from_corners }
+            } else {
+                let err = (p[2] - z).abs();
+                if err > max_error {
+                    (max_error, worst_at) = (err, Some(p));
+                }
+                errors.push(err);
+                err
+            };
             if err > worst[t].0 {
                 worst[t] = (err, i);
             }
         }
+        for t in (0..tris.len()).filter(|&t| holes[t]) {
+            worst[t].0 = f64::from(lost[t]) * lost_per_point;
+        }
         let mut add: Vec<(f64, usize)> = worst.into_iter().filter(|(e, i)| *i != usize::MAX && *e > tol).collect();
-        let done = add.is_empty() || capped;
+        let room = max_points.saturating_sub(chosen.len());
+        capped |= add.len() > room;
+        let done = add.is_empty() || room <= max_points / 200;
         if done {
             let triangles: Vec<[usize; 3]> = tris.iter().zip(&holes).filter(|(_, h)| !**h).map(|(t, _)| *t).collect();
             if triangles.is_empty() {
                 return Err(tr("geen driehoeken over: de punten liggen te ver uit elkaar voor de gatgrootte (GAT)", "no triangles left: the points lie too far apart for the gap size (GAT)").into());
             }
-            return Ok(Greedy { points: pts.to_vec(), triangles, max_error, capped, passes });
+            errors.resize(errors.len() + chosen.len(), 0.0);
+            let usual = errors.len() * 95 / 100;
+            let (_, usual_error, _) = errors.select_nth_unstable_by(usual, f64::total_cmp);
+            return Ok(Greedy { points: pts.to_vec(), triangles, max_error, worst_at, usual_error: *usual_error, capped, passes });
         }
-        if chosen.len() + add.len() > max_points {
+        if add.len() > room / 2 {
             add.sort_by(|a, b| b.0.total_cmp(&a.0));
-            add.truncate(max_points.saturating_sub(chosen.len()));
-            capped = true;
-        }
-        if add.is_empty() {
-            capped = true;
+            add.truncate(room.div_ceil(2));
         }
         for (_, i) in add {
             in_set[i] = true;
@@ -408,7 +458,7 @@ mod tests {
         let tin_pts = &g.points;
         let bbox = pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
         let loc = Locator::new(tin_pts, &g.triangles, bbox);
-        pts.iter().map(|p| loc.find(tin_pts, &g.triangles, *p).map(|(_, z)| (p[2] - z).abs())).collect()
+        pts.iter().map(|p| loc.find(tin_pts, &g.triangles, &[], *p).map(|(_, z)| (p[2] - z).abs())).collect()
     }
 
     #[test]
