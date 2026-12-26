@@ -246,11 +246,16 @@ const OUT_OF_USE: &[&[&str]] = &[
     &["buiten", "gebruik"], &["buitengebruik"], &["buiten", "dienst"], &["stillgelegt"], &["ausser", "betrieb"], &["hors", "service"], &["abandonne"], &["fuera", "de", "servicio"],
 ];
 
-pub fn status(value: &str) -> Option<Status> {
+fn says_gone(value: &str) -> bool {
     let parts = tokens(value);
-    if super::form::gone_words().flat_map(tokens).any(|gone| parts.contains(&gone)) {
+    super::form::gone_words().flat_map(tokens).any(|gone| parts.contains(&gone))
+}
+
+pub fn status(value: &str) -> Option<Status> {
+    if says_gone(value) {
         return None;
     }
+    let parts = tokens(value);
     if OUT_OF_USE.iter().any(|phrase| parts.windows(phrase.len()).any(|w| w == *phrase)) {
         return Some(Status::Disused);
     }
@@ -267,6 +272,6 @@ pub fn status(value: &str) -> Option<Status> {
 pub fn status_field(fields: &[Field], sample: &[Json]) -> Option<Proposal> {
     fields.iter()
         .filter(|f| tokens(&f.name).iter().any(|t| STATUS_FIELDS.contains(&t.as_str())))
-        .find(|f| super::draft::distinct(sample, &f.name, &f.values).iter().any(|v| status(v).is_some()))
+        .find(|f| super::draft::distinct(sample, &f.name, &f.values).iter().any(|v| status(v).is_some() || says_gone(v)))
         .map(|f| Proposal { field: f.name.clone(), why: format!("{} «{}»", tr("de veldnaam is", "the field name is"), f.name) })
 }

@@ -247,6 +247,10 @@ fn is_only_a_mark(said: &str) -> bool {
     !said.contains(char::is_alphanumeric)
 }
 
+fn tells_no_number(said: &str) -> bool {
+    says_unknown(said) || is_only_a_mark(said)
+}
+
 fn whole(raw: &Json) -> Option<i128> {
     const EXACT_BELOW: f64 = 9_007_199_254_740_992.0;
     let written = match raw {
@@ -353,6 +357,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     let raw = match (source.decimal, raw.as_str()) {
         (Some(decimal), Some(written)) => match decimal.plain(written) {
             Some(plain) => Json::from(plain),
+            None if tells_no_number(written) => return Value::Unknown(Reason::Sentinel),
             None => return Value::Unknown(Reason::Unreadable),
         },
         _ => raw,
@@ -384,7 +389,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             term.map(Value::Text).unwrap_or(Value::Unknown(untranslated))
         }
         ValueType::Table => Value::Unknown(Reason::Absent),
-        ValueType::Number if raw.as_str().is_some_and(|said| says_unknown(said) || is_only_a_mark(said)) => Value::Unknown(Reason::Sentinel),
+        ValueType::Number if raw.as_str().is_some_and(tells_no_number) => Value::Unknown(Reason::Sentinel),
         ValueType::Number => {
             let mut value = match written(&raw, property.quantity) {
                 Some((found, Some(unit))) if source.unit.is_none_or(|u| u == unit) => found * unit.to_si(),
@@ -802,7 +807,6 @@ fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
 }
 
 pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Result<Outcome, String> {
-    form.validate(kinds)?;
     let meaning = form.meaning(layer).ok_or_else(|| format!("{layer} · {}", tr("geen betekenis voor deze laag", "no meaning for this layer")))?;
     let unproven = meaning.unproven();
     if form.delivery != form::Delivery::Objects {
