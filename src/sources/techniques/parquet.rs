@@ -676,13 +676,14 @@ impl<'a> Opened<'a> {
         let leaves = leaves(meta.file_metadata().schema_descr().root_schema());
         let at = |name: &str| leaves.iter().position(|l| l.name == name);
         let shape = at(column).ok_or_else(|| wrong(&format!("{column} · {}", tr("kolom ontbreekt", "column is missing"))))?;
-        let sides = ["xmin", "ymin", "xmax", "ymax"];
+        let sides = [["xmin", "min_x"], ["ymin", "min_y"], ["xmax", "max_x"], ["ymax", "max_y"]];
         let said = |side: &str| {
             let path: Vec<&str> = geometry["covering"]["bbox"][side].as_array()?.iter().filter_map(Json::as_str).collect();
             at(&path.join("."))
         };
-        let by_form = |side: &str| at(&format!("{}.{side}", server.form.catalogue.as_ref()?.extent.as_ref()?));
-        let around: Option<Vec<usize>> = sides.iter().map(|side| said(side).or_else(|| by_form(side))).collect();
+        let extent = server.form.catalogue.as_ref().and_then(|c| c.extent.as_ref());
+        let by_form = |spellings: &[&str]| spellings.iter().find_map(|side| at(&format!("{}.{side}", extent?)));
+        let around: Option<Vec<usize>> = sides.iter().map(|spellings| said(spellings[0]).or_else(|| by_form(spellings))).collect();
         let crs = server.form.crs.clone().or_else(|| crs_said(geometry))
             .ok_or_else(|| wrong(tr("het bestand noemt geen stelsel met een code; zet crs in het formulier", "the file names no CRS with a code; set crs in the form")))?;
         Ok(Opened { around: around.and_then(|a| a.try_into().ok()), shape, crs, meta: Arc::new(meta), leaves, remote })
