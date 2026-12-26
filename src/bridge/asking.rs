@@ -1,6 +1,6 @@
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ocs_plugin_api::host::{PluginRequestError, PluginRequestSender};
@@ -10,7 +10,7 @@ use ocs_plugin_api::ops::{OpItemOutcome, OpRequest, OpUndo, OpUndoMode, OP_CREAT
 const DRAWING_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
 const ASK_AGAIN_AFTER: Duration = Duration::from_millis(10);
 
-static COMMANDS_OPEN: AtomicUsize = AtomicUsize::new(0);
+static DRAWINGS_WITH_AN_OPEN_COMMAND: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static STEPS: AtomicU64 = AtomicU64::new(0);
 thread_local! { static HOST_WAITS_FOR_THIS_THREAD: Cell<bool> = const { Cell::new(false) }; }
 
@@ -38,21 +38,34 @@ impl Drop for HostStep {
     }
 }
 
-pub(super) struct OpenCommand;
+pub(super) struct OpenCommand {
+    tab: u64,
+}
 
 impl OpenCommand {
-    pub(super) fn new() -> Self {
+    pub(super) fn on(tab: u64) -> Self {
         STEPS.fetch_add(1, SeqCst);
-        COMMANDS_OPEN.fetch_add(1, SeqCst);
-        Self
+        drawings_with_an_open_command().push(tab);
+        Self { tab }
     }
 }
 
 impl Drop for OpenCommand {
     fn drop(&mut self) {
         STEPS.fetch_add(1, SeqCst);
-        COMMANDS_OPEN.fetch_sub(1, SeqCst);
+        let mut open = drawings_with_an_open_command();
+        if let Some(this) = open.iter().position(|tab| *tab == self.tab) {
+            open.swap_remove(this);
+        }
     }
+}
+
+fn drawings_with_an_open_command() -> MutexGuard<'static, Vec<u64>> {
+    DRAWINGS_WITH_AN_OPEN_COMMAND.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn a_command_of_ours_waits_in(tab: u64) -> bool {
+    drawings_with_an_open_command().contains(&tab)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -83,12 +96,7 @@ fn when_sent_twice(req: &PluginRequest) -> SentTwice {
         | Q::TableOperation { .. } | Q::RunCommand { .. } => SentTwice::AnswerTellsItWasDone,
         Q::BeginUndoGroup { .. } => SentTwice::MovesTheUndoGroup { open: true },
         Q::EndUndoGroup => SentTwice::MovesTheUndoGroup { open: false },
-        Q::ExecuteCommand { .. } | Q::PushUndo { .. } | Q::StartInteractive { .. } | Q::ShowDialog { .. } | Q::TogglePanel { .. } | Q::OpInvoke { .. }
-        | Q::SolidOperation { .. } | Q::SetReferenceOnly { .. } | Q::GripDrag { .. } | Q::SetPluginGrips { .. } | Q::SetPluginGripsRef { .. }
-        | Q::SetPluginGripsBased { .. } | Q::CreateConstraint { .. } | Q::StageParametricChain { .. } | Q::RegisterPluginClass { .. }
-        | Q::StagePluginClassInstance { .. } | Q::RegisterQuadPanels { .. } | Q::UnregisterQuadPanels { .. } | Q::PanelSurfacePublish { .. }
-        | Q::PanelSurfacePatch { .. } | Q::PanelSurfacePage { .. } | Q::PanelSurfaceTablePatch { .. }
-        | Q::RegisterCommandName { .. } | Q::UnregisterCommandName { .. } => SentTwice::MayDoubleWork,
+        _ => SentTwice::MayDoubleWork,
     }
 }
 
@@ -187,7 +195,7 @@ impl Asking {
     }
 
     pub(super) fn arrives_unanswered(&self, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {
-        Ok(COMMANDS_OPEN.load(SeqCst) == 0 && self.reaches_the_drawing(sender)?)
+        Ok(drawings_with_an_open_command().is_empty() && self.reaches_the_drawing(sender)?)
     }
 
     pub(super) fn post(&self, sender: &dyn PluginRequestSender, req: PluginRequest) -> Result<(), PluginRequestError> {
@@ -229,7 +237,7 @@ fn drawing_answers(sender: &dyn PluginRequestSender) -> Result<bool, PluginReque
 }
 
 fn undisturbed_since(steps: u64, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {
-    Ok((COMMANDS_OPEN.load(SeqCst) == 0 || drawing_answers(sender)?) && STEPS.load(SeqCst) == steps)
+    Ok((drawings_with_an_open_command().is_empty() || drawing_answers(sender)?) && STEPS.load(SeqCst) == steps)
 }
 
 fn undo_group_is(open: bool, sender: &dyn PluginRequestSender, started: Instant) -> Result<bool, PluginRequestError> {

@@ -864,6 +864,14 @@ impl Hoogtebron {
         }
     }
 
+    pub(crate) fn could_not_read_ground(&self, p: XY) -> bool {
+        self.in_src(p).is_some_and(|q| self.ground.could_not_read(q[0], q[1]))
+    }
+
+    pub(crate) fn could_not_read_surface(&self, p: XY) -> bool {
+        self.in_src(p).is_some_and(|q| self.surface.as_ref().unwrap_or(&self.ground).could_not_read(q[0], q[1]))
+    }
+
     pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
         let points: Vec<XY> = points.into_iter().filter_map(|p| self.in_src(p)).collect();
         self.ground.load(points);
@@ -897,11 +905,11 @@ impl Hoogtebron {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.ground.error()
+        self.ground.error().or_else(|| self.surface.as_ref()?.error())
     }
 
-    pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
-        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress).map(|(points, _)| points)
+    pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
+        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
     }
 
     pub fn in_source(&self, area: [f64; 4]) -> Result<[f64; 4], String> {

@@ -170,6 +170,8 @@ pub struct Property {
     pub possible: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_least: Option<AtLeast>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -196,6 +198,10 @@ pub fn with_unit(number: &str, unit: &str) -> String {
 }
 
 impl Property {
+    pub fn tells_a_date(&self) -> bool {
+        self.words.iter().flatten().any(|word| word == "date")
+    }
+
     pub fn unit_for_people(&self) -> &'static str {
         match (self.quantity, self.unit) {
             (Some(Quantity::Length | Quantity::Elevation), _) => "m",

@@ -2,32 +2,32 @@
   "attribution": "Bruxelles Mobilité (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west26",
-    "checked": "2026-12-22T20:15:54.409926584+01:00",
-    "digest": "e5cdeee638c02440",
+    "by": "checker-chain-3",
+    "checked": "2026-12-24T11:24:30.682847404+01:00",
+    "digest": "da7effd391630e45",
     "expect": {
       "values": [
         {
-          "equals": "Aesculus hippocastanum",
-          "id": "56000",
+          "equals": "Quercus phellos",
+          "id": "59784",
           "property": "species",
           "tolerance": 0
         },
         {
-          "equals": "Aesculus hippocastanum",
-          "id": "55999",
+          "equals": "Acer saccharinum",
+          "id": "59785",
           "property": "species",
           "tolerance": 0
         }
       ]
     },
-    "result": "128 objects, 5 pieces of evidence found",
+    "result": "77 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
-        148100,
-        167700,
-        148500,
-        168000
+        142415,
+        167010,
+        142815,
+        167310
       ],
       "crs": "EPSG:31370"
     }
@@ -60,8 +60,7 @@
           "value": [
             "en vie",
             "mort",
-            "chandelle",
-            "enlevé"
+            "chandelle"
           ]
         }
       ],
@@ -88,6 +87,10 @@
         "at": "field essence",
         "says": "essence"
       },
+      "properties.species.missing": {
+        "at": "field essence",
+        "says": "Indéterminé"
+      },
       "status": {
         "at": "field status",
         "says": "en vie"
@@ -101,7 +104,10 @@
     "position": null,
     "properties": {
       "species": {
-        "from": "essence"
+        "from": "essence",
+        "missing": [
+          "Indéterminé"
+        ]
       }
     },
     "status": {
@@ -109,7 +115,6 @@
       "map": {
         "chandelle": "existing",
         "en vie": "existing",
-        "enlevé": "removed",
         "mort": "existing"
       }
     }
@@ -121,7 +126,7 @@
   },
   "provider": "Bruxelles Mobilité",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

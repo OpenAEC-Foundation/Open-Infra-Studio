@@ -2880,7 +2880,7 @@ impl App {
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.project).hint_text(site.label.as_str()).desired_width(240.0));
                     ui.end_row();
                     ui.label(tr("Onderwerp", "Subject"));
-                    ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.subject).desired_width(240.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.subject).hint_text(SheetInfo::usual_subject()).desired_width(240.0));
                     ui.end_row();
                     ui.label(tr("Tekeningnummer", "Drawing number"));
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.number).desired_width(240.0));
@@ -3364,7 +3364,7 @@ impl App {
         if let Some(r) = poll(&mut self.controle.job) {
             match r {
                 Ok(rep) => {
-                    self.message = Some((true, if !nlcs_check::applies() { format!("{}.", nlcs_check::elsewhere()) } else { tr_format!("NLCS-controle: {} conform — {}, {}.", "NLCS check: {} compliant — {}, {}.", rep.score_label(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"))) }));
+                    self.message = Some((true, if !nlcs_check::applies() { format!("{}.", nlcs_check::elsewhere()) } else { tr_format!("NLCS-controle: {} — {}, {}.", "NLCS check: {} — {}, {}.", rep.outcome(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"))) }));
                     self.controle.report = Some(rep);
                 }
                 Err(e) => self.err(e),
@@ -3423,7 +3423,7 @@ impl App {
             }
             ui.horizontal(|ui| {
                 let score = rep.score();
-                let colour = if score >= 95.0 { OK_GREEN } else if score >= 70.0 { WARN } else { ERR_RED };
+                let colour = if rep.nothing_to_check() { WARN } else if score >= 95.0 { OK_GREEN } else if score >= 70.0 { WARN } else { ERR_RED };
                 ui.label(RichText::new(rep.score_label()).size(30.0).strong().color(colour));
                 ui.vertical(|ui| {
                     ui.label(RichText::new(tr("conform NLCS", "NLCS compliant")).strong());
@@ -3436,11 +3436,32 @@ impl App {
             });
             let bar = egui::ProgressBar::new((rep.score() / 100.0) as f32).desired_height(6.0);
             ui.add(bar);
-            if let Some(pictures) = rep.left_out() {
-                ui.label(RichText::new(pictures).small().weak());
+            if let Some(coverage) = rep.coverage() {
+                ui.label(RichText::new(coverage).small());
             }
         });
+        if nlcs_check::applies() && !rep.reference.is_empty() {
+            group(ui, nlcs_check::reference_title(), |ui| {
+                list_frame(ui, 160.0, "reference", |ui| {
+                    egui::Grid::new("reference_rows").num_columns(4).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
+                        for (layer, count, to, handles) in rep.reference_rows() {
+                            ui.label(RichText::new(layer).monospace().small());
+                            ui.label(RichText::new(count.to_string()).small());
+                            ui.label(RichText::new(to.map(|to| format!("→ {to}")).unwrap_or_default()).monospace().small());
+                            if ui.small_button(tr("Selecteer", "Select")).clicked() {
+                                let _ = bridge::select(&handles);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            });
+        }
         group(ui, tr("Bevindingen", "Findings"), |ui| {
+            if rep.findings.is_empty() && rep.nothing_to_check() {
+                ui.label(rep.outcome());
+                return;
+            }
             if rep.findings.is_empty() {
                 ui.label(RichText::new(tr("Geen bevindingen: de tekening volgt NLCS.", "No findings: the drawing follows NLCS.")).color(OK_GREEN));
                 return;
@@ -3614,7 +3635,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes; een arcering binnen haar eigen omtrek telt één keer. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts; a hatch inside its own outline counts once. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
+            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes; een arcering binnen een omtrek op dezelfde laag telt één keer. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts; a hatch inside an outline on the same layer counts once. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
         });
     }
 

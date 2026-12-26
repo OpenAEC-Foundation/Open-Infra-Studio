@@ -184,14 +184,71 @@ pub(crate) fn written(raw: &Json, quantity: Option<Quantity>) -> Option<(f64, Op
         return Some((found, None));
     }
     let text = raw.as_str()?.trim();
-    let split = text.find(|c: char| c.is_alphabetic() || c == '%')?;
-    let found: f64 = text[..split].trim().replace(',', ".").parse().ok().filter(|v: &f64| v.is_finite())?;
+    let Some(split) = text.find(|c: char| c.is_alphabetic() || c == '%') else {
+        return Some((with_a_comma(text)?, None));
+    };
+    let figures = text[..split].trim();
+    let found = number(&Json::from(figures)).or_else(|| with_a_comma(figures))?;
     let unit = Unit::parse(&text[split..].trim().to_lowercase())?;
     quantity.is_some_and(|q| q.accepts(unit)).then_some((found, Some(unit)))
 }
 
+fn with_a_comma(figures: &str) -> Option<f64> {
+    let (whole, part) = figures.split_once(',')?;
+    let could_be_thousands = part.len() == 3 && whole.trim_start_matches('-') != "0";
+    let only_digits = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    (only_digits && !could_be_thousands).then(|| number(&Json::from(format!("{whole}.{part}"))))?
+}
+
+fn is_no_date_at_all(text: &str) -> bool {
+    let day = text.split(['T', ' ']).next().unwrap_or_default();
+    let only_zeros = day.contains('0') && day.chars().all(|c| c == '0' || !c.is_alphanumeric());
+    let year = day.split(['-', '/']).next().unwrap_or_default();
+    let is_a_year = year.len() == 4 && year.len() < day.len() || day.len() == 8 && day.bytes().all(|b| b.is_ascii_digit());
+    only_zeros || is_a_year && ["0000", "0001"].contains(&&year[..4])
+}
+
+fn as_a_date(text: &str) -> String {
+    let only_digits = text.bytes().all(|b| b.is_ascii_digit());
+    let is_a_month = |two: &str| matches!(two.parse(), Ok(1..=12));
+    let year_and_month = || text.len() == 6 && matches!(text[..4].parse(), Ok(1800..=2100)) && is_a_month(&text[4..]);
+    let could_be_a_day = || is_a_month(&text[2..4]);
+    if only_digits && year_and_month() && !could_be_a_day() {
+        return format!("{}-{}", &text[..4], &text[4..]);
+    }
+    let packed = only_digits && text.len() == 8;
+    let known = |form: &str, upto: usize| chrono::NaiveDate::parse_from_str(&format!("{}{}", &text[..upto], &"00000101"[upto..]), "%Y%m%d").ok().map(|day| day.format(form).to_string());
+    let date = match packed.then(|| (&text[4..6], &text[6..])) {
+        Some(("00", "00")) => known("%Y", 4),
+        Some((_, "00")) => known("%Y-%m", 6),
+        Some(_) => known("%Y-%m-%d", 8),
+        None => None,
+    };
+    date.unwrap_or_else(|| text.to_owned())
+}
+
 pub(crate) fn blank(raw: &Json) -> bool {
     raw.is_null() || raw.as_str().is_some_and(|s| s.trim().is_empty())
+}
+
+const UNKNOWN_IN_THEIR_WORDS: [&str; 45] = [
+    "unknown", "unk", "not known", "unspecified", "not specified", "undetermined", "<null>", "null", "n/a", "onbekend", "niet bekend", "unbekannt", "nicht bekannt", "keine angabe",
+    "inconnu", "inconnue", "indéterminé", "indéterminée", "non déterminé", "non renseigné", "non renseignée", "sin especificar", "desconocido", "desconocida", "sin información",
+    "desconhecido", "desconhecida", "não informado", "sem informação", "sconosciuto", "sconosciuta", "non definito", "ei tiedossa", "tuntematon", "okänd", "okänt", "ukendt", "ukjent",
+    "neznámý", "neznámé", "nieznany", "neznano", "ismeretlen", "teadmata", "necunoscut",
+];
+
+pub(crate) fn says_unknown(word: &str) -> bool {
+    let word = word.trim().rsplit(['/', '#']).next().filter(|_| word.trim().starts_with("http")).unwrap_or(word.trim()).to_lowercase();
+    UNKNOWN_IN_THEIR_WORDS.contains(&word.as_str())
+}
+
+fn is_only_a_mark(said: &str) -> bool {
+    !said.contains(char::is_alphanumeric)
+}
+
+fn tells_no_number(said: &str) -> bool {
+    says_unknown(said) || is_only_a_mark(said)
 }
 
 fn whole(raw: &Json) -> Option<i128> {
@@ -214,6 +271,10 @@ pub(crate) fn same(marker: &Json, raw: &Json) -> bool {
         Json::Bool(_) => marker == raw,
         _ => false,
     }
+}
+
+pub(crate) fn same_or_both_empty(marker: &Json, raw: &Json) -> bool {
+    if marker.is_null() { blank(raw) } else { same(marker, raw) }
 }
 
 struct Reader<'a> {
@@ -296,6 +357,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     let raw = match (source.decimal, raw.as_str()) {
         (Some(decimal), Some(written)) => match decimal.plain(written) {
             Some(plain) => Json::from(plain),
+            None if tells_no_number(written) => return Value::Unknown(Reason::Sentinel),
             None => return Value::Unknown(Reason::Unreadable),
         },
         _ => raw,
@@ -313,6 +375,9 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         }
     };
     match property.value_type() {
+        ValueType::Text if raw.as_str().is_some_and(says_unknown) => Value::Unknown(Reason::Sentinel),
+        ValueType::Text if property.tells_a_date() && text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
+        ValueType::Text if property.tells_a_date() => text(&raw).map(|said| Value::Text(as_a_date(&said))).unwrap_or(Value::Unknown(Reason::Unreadable)),
         ValueType::Text => text(&raw).map(Value::Text).unwrap_or(Value::Unknown(Reason::Unreadable)),
         ValueType::Term => {
             let Some(mut word) = text(&raw) else { return Value::Unknown(Reason::Unreadable) };
@@ -320,9 +385,11 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 word = word.rsplit(['/', '#']).next().unwrap_or_default().to_owned();
             }
             let term = if source.map.is_empty() { property.terms.iter().find(|t| **t == word).cloned() } else { listed(&source.map, &word).cloned() };
-            term.map(Value::Text).unwrap_or(Value::Unknown(Reason::Unmapped))
+            let untranslated = if says_unknown(&word) { Reason::Sentinel } else { Reason::Unmapped };
+            term.map(Value::Text).unwrap_or(Value::Unknown(untranslated))
         }
         ValueType::Table => Value::Unknown(Reason::Absent),
+        ValueType::Number if raw.as_str().is_some_and(tells_no_number) => Value::Unknown(Reason::Sentinel),
         ValueType::Number => {
             let mut value = match written(&raw, property.quantity) {
                 Some((found, Some(unit))) if source.unit.is_none_or(|u| u == unit) => found * unit.to_si(),
@@ -723,8 +790,8 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
             relations.insert(role.clone(), format!("src:{target}"));
         }
     }
-    for field in meaning.keep.iter().flatten() {
-        reader.get(field);
+    for field in meaning.keep.iter().flatten().cloned() {
+        reader.get(&field);
     }
     let measured = properties.iter().filter(|(_, v)| !matches!(v, Value::Unknown(_))).filter_map(|(name, _)| meaning.measured(kind, name).map(|a| (name.clone(), a))).collect();
     let quality = meaning.quality.as_ref().and_then(|q| q.from.as_ref()).and_then(|f| text(reader.get(f))).map(|q| q.chars().take(200).collect());
@@ -740,11 +807,10 @@ fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
 }
 
 pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Result<Outcome, String> {
-    form.validate(kinds)?;
     let meaning = form.meaning(layer).ok_or_else(|| format!("{layer} · {}", tr("geen betekenis voor deze laag", "no meaning for this layer")))?;
     let unproven = meaning.unproven();
     if form.delivery != form::Delivery::Objects {
-        return Err(tr("Dit formulier levert geen objecten.", "This form does not deliver objects.").into());
+        return Err(tr("Deze bron levert geen objecten.", "This source does not deliver objects.").into());
     }
     let mut outcome = Outcome { unproven: unproven.iter().cloned().collect(), ..Outcome::default() };
     let mut seen = BTreeSet::new();
@@ -785,6 +851,10 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     }
     let present: BTreeSet<&String> = features.iter().filter_map(|f| f["properties"].as_object()).flat_map(|p| p.keys()).collect();
     outcome.absent_fields.retain(|f| !present.contains(f));
+    if !outcome.things.is_empty() {
+        let never_filled_in = meaning.series.values().filter(|series| !series.addresses.iter().any(|address| form::fields_in(address).iter().all(|field| present.contains(field))));
+        outcome.absent_fields.extend(never_filled_in.flat_map(form::Series::fields).filter(|field| !present.contains(field)));
+    }
     outcome.own_ids = crate::sources::fetch::numbered(features);
     Ok(outcome)
 }

@@ -186,7 +186,7 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
             return Err(crate::lang::tr_format!("dit hoogtemodel heeft cellen die niet vierkant zijn ({cell} bij {tall}); maak er in een GIS-programma eerst vierkante cellen van", "this elevation model has cells that are not square ({cell} by {tall}); resample it to square cells in a GIS program first"));
         }
         let z = v.into_iter().map(|v| if !v.is_finite() || is_nodata(v) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
-        Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z }, crs: crs.clone(), height_unit })
+        Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z, beside: None }, crs: crs.clone(), height_unit })
     };
     match (color, data) {
         (ColorType::Gray(bits @ (1 | 2 | 4 | 8)), DecodingResult::U8(v)) => {
@@ -282,7 +282,7 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
     if z.len() != count {
         return Err(crate::lang::tr_format!("ASC: {} waarden, {count} verwacht", "ASC: {} values, {count} expected", z.len()));
     }
-    Ok(Grid { x0, y1, cell, w, h, z })
+    Ok(Grid { x0, y1, cell, w, h, z, beside: None })
 }
 
 fn north_up([a, d, b, e]: [f64; 4], [x0, y1]: [f64; 2], w: u32, h: u32) -> Option<[f64; 4]> {
@@ -374,15 +374,14 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let placement = super::crs::Placement::start();
             let (img, bbox) = to_site(&placement, site, img, bbox, &crs)?;
-            let file = dir.join(format!("{name}.png"));
-            let file = super::raster::save(&img, &file)?;
+            let file = super::raster::save_unless_there(&img, &dir, &name, false)?;
             let placed = PlacedImage::of(&img, file.clone(), bbox);
             let group = bridge::file_source(path);
             let layer = bridge::gis_layer("GIS", &name);
             let label = format!("Raster {name}");
             let refreshed = bridge::with_import_undo(&label, || {
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
-                bridge::refresh_import(&label, &group, emit::images(site, &[placed], &layer, f, 0), &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
+                bridge::refresh_map(&label, &group, emit::images(site, &[placed], &layer, f, 0), &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
             })?;
             let n = refreshed.in_drawing();
             let summary = crate::lang::tr_format!("{name}: {}×{} px geplaatst ({crs}) — {n} element op {layer}.", "{name}: {}×{} px placed ({crs}) — {n} entity on {layer}.", img.width(), img.height());
@@ -422,8 +421,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let bbox = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
     let placement = super::crs::Placement::start();
     let (shade, sbbox) = to_site(&placement, site, shade, bbox, crs)?;
-    let file = dir.join(format!("{name}_relief.png"));
-    let file = super::raster::save(&shade, &file)?;
+    let file = super::raster::save_unless_there(&shade, dir, &format!("{name}_relief"), false)?;
     let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
     let mut ents = emit::images(site, &[PlacedImage::of(&shade, file, sbbox)], &relief_layer, f, 0);
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
@@ -453,7 +451,7 @@ fn heights(site: &Site, grid: &Grid, crs: &str, name: &str, group: &str, dir: &P
     let refreshed = bridge::with_import_undo(&label, || {
         bridge::ensure_layer(&relief_layer, ocs_plugin_api::host::codec::Color::ByLayer);
         bridge::ensure_nlcs_layer(&spec);
-        bridge::refresh_import(&label, group, ents, &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
+        bridge::refresh_map(&label, group, ents, &bridge::Delivery { service: bridge::Service::File, ..bridge::Delivery::default() })
     })?;
     let n = refreshed.in_drawing();
     let summary = crate::lang::tr_format!(
@@ -720,7 +718,7 @@ mod tests {
                 z.push((c + r) as f32);
             }
         }
-        let shade = hillshade(&Grid { x0: 0.0, y1: 5.0, cell: 1.0, w: 5, h: 5, z }, 1.0);
+        let shade = hillshade(&Grid { x0: 0.0, y1: 5.0, cell: 1.0, w: 5, h: 5, z, beside: None }, 1.0);
         assert_eq!(shade.get_pixel(2, 2)[3], 255);
     }
 
