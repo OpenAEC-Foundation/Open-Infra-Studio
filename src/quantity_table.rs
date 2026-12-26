@@ -10,7 +10,7 @@ use crate::lang::{tr, tr_format};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Counted {
-    whole_drawing: bool,
+    pub(crate) whole_drawing: bool,
     as_drawn: Option<u64>,
     said_to_lag_behind: bool,
 }
@@ -88,10 +88,19 @@ fn look(there: &[EntityType]) -> Option<u64> {
     let told = there.iter().map(|part| {
         let drawn = match part {
             EntityType::Line(line) => format!("line {} {}", from_the_corner(line.start), from_the_corner(line.end)),
-            EntityType::Text(text) => format!("text {} {} {} {}", from_the_corner(text.alignment_point.unwrap_or(text.insertion_point)), steps(text.height), steps(text.rotation), text.value),
+            EntityType::Text(text) => format!(
+                "text {} {} {} {} {} {} {} {} {}",
+                from_the_corner(text.alignment_point.unwrap_or(text.insertion_point)), steps(text.height), steps(text.rotation), steps(text.width_factor), steps(text.oblique_angle),
+                text.horizontal_alignment as u8, text.vertical_alignment as u8, text.style.to_lowercase(), text.value,
+            ),
             _ => return None,
         };
-        Some(format!("{} {} {drawn}\n", part.common().layer, colour(part.common().color)))
+        let common = part.common();
+        let linetype = if common.linetype.is_empty() { "bylayer".into() } else { common.linetype.to_lowercase() };
+        Some(format!(
+            "{} {} {} {linetype} {} {} {drawn}\n",
+            common.layer, colour(common.color), common.line_weight.value(), steps(common.linetype_scale), common.transparency.to_alpha_value(),
+        ))
     }).collect::<Option<String>>()?;
     Some(crate::identity::hash(&told))
 }
@@ -117,8 +126,10 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
         return Ok(Follows::Matches);
     }
     let former: Vec<(Handle, String)> = there.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+    bridge::refuse_locked(label(), &former.iter().map(|(_, layer)| layer.clone()).collect::<Vec<_>>())?;
+    let placed = now.place(true)?;
     bridge::remove_drawn(label(), &former)?;
-    Ok(Follows::CountedAgain(now.place(true)?))
+    Ok(Follows::CountedAgain(placed))
 }
 
 pub(crate) fn follow() {
@@ -165,7 +176,7 @@ mod tests {
             (count.common_mut().layer, count.common_mut().color) = ("B-XX-AL-X-T".into(), Color::Index(7));
             [line, count]
         };
-        assert_eq!(look(&table(0.0, 0.0)), Some(0xcc0ced79da3fd62e));
-        assert_eq!(look(&table(136757.0, 456224.0)), Some(0xcc0ced79da3fd62e));
+        assert_eq!(look(&table(0.0, 0.0)), Some(0xed1e839d70e4aaae));
+        assert_eq!(look(&table(136757.0, 456224.0)), Some(0xed1e839d70e4aaae));
     }
 }

@@ -37,6 +37,10 @@ impl Sheet {
         }
     }
 
+    fn grows(&self) -> bool {
+        matches!(&self.shows, Shows::Quantities(counted) if counted.whole_drawing)
+    }
+
     pub(crate) fn parts(&self) -> Result<Vec<EntityType>, String> {
         let handles: Vec<Handle> = self.handles.iter().copied().map(Handle::from).collect();
         Ok(bridge::entities(&handles)?.into_iter().flatten().collect())
@@ -74,6 +78,10 @@ fn shared(a: Rect, b: Rect) -> f64 {
     (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
 }
 
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
 fn gets_covered(sheet: Rect, before: Rect, now: Rect) -> bool {
     let stood_on_the_map = 2.0 * shared(sheet, before) >= shared(sheet, sheet);
     !stood_on_the_map && shared(sheet, now) > shared(sheet, before)
@@ -83,11 +91,17 @@ fn free_spot_under(area: Rect, size: XY, gap: f64, taken: &[Rect]) -> Rect {
     let mut top = area[1] - gap;
     loop {
         let spot = [area[0], top - size[1], area[0] + size[0], top];
-        match taken.iter().filter(|there| shared(spot, **there) > 0.0).map(|there| there[1]).reduce(f64::min) {
+        match taken.iter().filter(|there| overlaps(spot, **there)).map(|there| there[1]).reduce(f64::min) {
             Some(lowest) => top = lowest - gap,
             None => return spot,
         }
     }
+}
+
+struct Standing {
+    name: String,
+    grows: bool,
+    parts: Vec<EntityType>,
 }
 
 struct Move {
@@ -98,15 +112,15 @@ struct Move {
 
 pub(crate) struct Way(Vec<Move>);
 
-fn moves(standing: Vec<(String, Vec<EntityType>)>, drawn: &[EntityType], before: Rect, now: Rect, gap: f64) -> Vec<Move> {
-    let mut covered_by_the_map: Vec<(String, Vec<EntityType>, Rect)> = standing.into_iter()
-        .filter_map(|(name, parts)| parts.iter().filter_map(covered).reduce(around).map(|covers| (name, parts, covers)))
-        .filter(|(_, _, covers)| gets_covered(*covers, before, now))
+fn moves(standing: Vec<Standing>, drawn: &[EntityType], before: Rect, now: Rect, gap: f64) -> Vec<Move> {
+    let mut covered_by_the_map: Vec<(Standing, Rect)> = standing.into_iter()
+        .filter_map(|sheet| sheet.parts.iter().filter_map(covered).reduce(around).map(|covers| (sheet, covers)))
+        .filter(|(_, covers)| gets_covered(*covers, before, now))
         .collect();
-    covered_by_the_map.sort_by(|a, b| b.2[3].total_cmp(&a.2[3]));
-    let leaving: HashSet<Handle> = covered_by_the_map.iter().flat_map(|(_, parts, _)| parts).map(|e| e.common().handle).collect();
+    covered_by_the_map.sort_by(|(a, a_covers), (b, b_covers)| a.grows.cmp(&b.grows).then(b_covers[3].total_cmp(&a_covers[3])));
+    let leaving: HashSet<Handle> = covered_by_the_map.iter().flat_map(|(sheet, _)| &sheet.parts).map(|e| e.common().handle).collect();
     let mut taken: Vec<Rect> = drawn.iter().filter(|e| !leaving.contains(&e.common().handle)).filter_map(covered).collect();
-    covered_by_the_map.into_iter().map(|(name, parts, from)| {
+    covered_by_the_map.into_iter().map(|(Standing { name, parts, .. }, from)| {
         let to = free_spot_under(now, [from[2] - from[0], from[3] - from[1]], gap, &taken);
         taken.push(to);
         Move { name, parts, by: [to[0] - from[0], to[1] - from[1]] }
@@ -119,7 +133,7 @@ impl Way {
         if sheets.is_empty() {
             return Ok(Way(Vec::new()));
         }
-        let standing = sheets.iter().map(|sheet| Ok((sheet.name(), sheet.parts()?))).collect::<Result<Vec<_>, String>>()?;
+        let standing = sheets.iter().map(|sheet| Ok(Standing { name: sheet.name(), grows: sheet.grows(), parts: sheet.parts()? })).collect::<Result<Vec<_>, String>>()?;
         let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
         let drawn: Vec<EntityType> = drawing.model_space_entities().cloned().collect();
         let gap = CLEAR_OF_THE_AREA_MM * crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit_factor;
@@ -154,7 +168,7 @@ mod tests {
         };
         let sheets = [("below", line(1, 0.0, -10.0)), ("a little over the edge", line(2, 95.0, 60.0)), ("on the map", line(3, 20.0, 60.0))];
         let drawn: Vec<EntityType> = sheets.iter().map(|(_, e)| e.clone()).chain([line(4, -40.0, -90.0)]).collect();
-        let standing = sheets.into_iter().map(|(name, e)| (name.to_owned(), vec![e])).collect();
+        let standing = sheets.into_iter().map(|(name, e)| Standing { name: name.to_owned(), grows: false, parts: vec![e] }).collect();
         let moved = moves(standing, &drawn, [0.0, 0.0, 100.0, 100.0], [-50.0, -50.0, 150.0, 150.0], 5.0);
         let told: Vec<_> = moved.iter().map(|sheet| (sheet.name.as_str(), sheet.by)).collect();
         assert_eq!(told, [("a little over the edge", [-145.0, -115.0]), ("below", [-50.0, -105.0])]);

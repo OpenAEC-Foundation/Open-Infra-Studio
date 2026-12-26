@@ -443,8 +443,8 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     let height_at = |ch: f64, pick: fn(&Station) -> Option<f64>| -> Option<f64> {
         stations.iter().min_by(|a, b| (a.chainage - ch).abs().total_cmp(&(b.chainage - ch).abs())).and_then(pick)
     };
-    let mut ch = 0.0;
-    let mut chainages = Vec::new();
+    let mut ch = label_step;
+    let mut chainages = vec![0.0];
     while ch < length - text_row {
         chainages.push(ch);
         ch += label_step;
