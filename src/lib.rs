@@ -583,8 +583,9 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     }
                     let faults = nlcs_check::counted(r.count(nlcs_check::Severity::Fout), lang::tr("fout", "error"), lang::tr("fouten", "errors"));
                     let warnings = nlcs_check::counted(r.count(nlcs_check::Severity::Waarschuwing), lang::tr("waarschuwing", "warning"), lang::tr("waarschuwingen", "warnings"));
+                    let coverage = r.coverage().map(|said| format!("{said} ")).unwrap_or_default();
                     let notes = nlcs_check::counted(r.count(nlcs_check::Severity::Info), lang::tr("melding", "note"), lang::tr("meldingen", "notes"));
-                    Ok(lang::tr_format!("NLCS-controle: {} conform — {faults}, {warnings}, {notes}. Rapport: {path}", "NLCS check: {} compliant — {faults}, {warnings}, {notes}. Report: {path}", r.score_label()))
+                    Ok(lang::tr_format!("NLCS-controle: {} — {faults}, {warnings}, {notes}. {coverage}Rapport: {path}", "NLCS check: {} — {faults}, {warnings}, {notes}. {coverage}Report: {path}", r.outcome()))
                 }
             }
         };

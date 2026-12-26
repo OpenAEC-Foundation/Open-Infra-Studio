@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashMap};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight};
 
 use crate::lang::{tr, DecimalMark};
-use crate::nlcs::{self, LayerSpec};
+use crate::nlcs::{self, Element, LayerSpec};
+use crate::things::record::{self, Read};
+use crate::things::views::{Looks, View};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -109,6 +111,13 @@ impl Default for Options {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Reference {
+    pub layer: String,
+    pub handles: Vec<Handle>,
+    pub named: BTreeMap<String, Vec<Handle>>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub findings: Vec<Finding>,
@@ -117,6 +126,8 @@ pub struct Report {
     pub entities: usize,
     pub conform_entities: usize,
     pub pictures: Vec<String>,
+    pub reference: Vec<Reference>,
+    pub left_out: usize,
 }
 
 pub fn applies() -> bool {
@@ -131,16 +142,72 @@ pub fn counted(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+pub fn reference_title() -> &'static str {
+    tr("Referentiegegevens (niet getoetst)", "Reference data (not checked)")
+}
+
+fn some_of(parts: Vec<String>) -> String {
+    const SHOWN: usize = 6;
+    let more = parts.len().saturating_sub(SHOWN);
+    let shown = parts.into_iter().take(SHOWN).collect::<Vec<_>>().join(", ");
+    if more == 0 { shown } else { crate::lang::tr_format!("{shown} en nog {more}", "{shown} and {more} more") }
+}
+
 impl Report {
-    pub fn left_out(&self) -> Option<String> {
-        (!self.pictures.is_empty()).then(|| format!("{}: {}.", tr("Beelden met hun bijschrift niet meegeteld, want die hebben geen NLCS-laag", "Pictures and their captions left out, as they have no NLCS layer"), self.pictures.join(", ")))
+    pub fn coverage(&self) -> Option<String> {
+        if self.left_out == 0 {
+            return None;
+        }
+        let mut said = vec![crate::lang::tr_format!("Het percentage gaat over {} van de {} elementen.", "The percentage covers {} of the {} entities.", self.entities, self.entities + self.left_out)];
+        if !self.reference.is_empty() {
+            let count: usize = self.reference.iter().map(|r| r.handles.len()).sum();
+            let layers = some_of(self.reference.iter().map(|r| format!("{} {}", r.layer, r.handles.len())).collect());
+            said.push(crate::lang::tr_format!("Referentiegegevens, niet getoetst: {count} ({layers}).", "Reference data, not checked: {count} ({layers})."));
+        }
+        let named: Vec<(&str, &String, usize)> = self.reference.iter().flat_map(|r| r.named.iter().map(|(to, handles)| (r.layer.as_str(), to, handles.len()))).collect();
+        if !named.is_empty() {
+            let count: usize = named.iter().map(|(_, _, n)| n).sum();
+            let layers = some_of(named.iter().map(|(from, to, n)| format!("{from} {n} → {to}")).collect());
+            said.push(crate::lang::tr_format!("Daarvan heeft NLCS voor {count} wel een laag: {layers}.", "NLCS does have a layer for {count} of these: {layers}."));
+        }
+        if !self.pictures.is_empty() {
+            said.push(format!("{}: {}.", tr("Beelden met hun bijschrift niet meegeteld, want die hebben geen NLCS-laag", "Pictures and their captions left out, as they have no NLCS layer"), self.pictures.join(", ")));
+        }
+        Some(said.join(" "))
+    }
+
+    pub fn reference_rows(&self) -> Vec<(&str, usize, Option<&str>, Vec<Handle>)> {
+        let mut rows = Vec::new();
+        for r in &self.reference {
+            let named: std::collections::HashSet<Handle> = r.named.values().flatten().copied().collect();
+            let rest: Vec<Handle> = r.handles.iter().filter(|h| !named.contains(h)).copied().collect();
+            rows.extend(r.named.iter().map(|(to, handles)| (r.layer.as_str(), handles.len(), Some(to.as_str()), handles.clone())));
+            if !rest.is_empty() {
+                rows.push((r.layer.as_str(), rest.len(), None, rest));
+            }
+        }
+        rows
+    }
+
+    pub fn outcome(&self) -> String {
+        if self.nothing_to_check() {
+            tr("geen elementen om te toetsen", "no entities to check").into()
+        } else {
+            crate::lang::tr_format!("{} conform", "{} compliant", self.score_label())
+        }
+    }
+
+    pub fn nothing_to_check(&self) -> bool {
+        self.entities == 0 && self.left_out > 0
     }
 
     pub fn count(&self, s: Severity) -> usize {
         self.findings.iter().filter(|f| f.rule.severity() == s).count()
     }
     pub fn score_label(&self) -> String {
-        if self.conform_entities >= self.entities {
+        if self.nothing_to_check() {
+            "–".into()
+        } else if self.conform_entities >= self.entities {
             "100 %".into()
         } else {
             format!("{:.1} %", (self.score() * 10.0).floor() / 10.0).with_decimal_mark()
@@ -148,7 +215,7 @@ impl Report {
     }
 
     pub fn score(&self) -> f64 {
-        if self.entities == 0 { 100.0 } else { self.conform_entities as f64 * 100.0 / self.entities as f64 }
+        if self.nothing_to_check() { 0.0 } else if self.entities == 0 { 100.0 } else { self.conform_entities as f64 * 100.0 / self.entities as f64 }
     }
     pub fn by_rule(&self) -> BTreeMap<Rule, Vec<&Finding>> {
         let mut m: BTreeMap<Rule, Vec<&Finding>> = BTreeMap::new();
@@ -198,10 +265,36 @@ fn leave_pictures_out(doc: &CadDocument, per_layer: &mut HashMap<String, Vec<&En
         }
         if elements.len() < before {
             report.entities -= before - elements.len();
+            report.left_out += before - elements.len();
             report.pictures.push(layer.clone());
         }
     }
     report.pictures.sort();
+}
+
+fn holds_reference_data(layer: &str) -> bool {
+    layer.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("GIS-")) || crate::gis::osm::THEMES.iter().any(|t| t.layer.eq_ignore_ascii_case(layer))
+}
+
+fn nlcs_layer_of(e: &EntityType, looks: &Looks) -> Option<String> {
+    let element = match e {
+        EntityType::Text(_) | EntityType::MText(_) => Element::T,
+        EntityType::Hatch(_) => Element::A,
+        EntityType::Insert(_) => Element::S,
+        _ => Element::G,
+    };
+    if let Some(Read::Thing(thing)) = record::of(e) {
+        let view = match element {
+            Element::T => View::Label,
+            Element::A => View::Hatch,
+            _ => View::Shape,
+        };
+        let look = looks.look(&thing.kind, view, crate::things::place::status_of(&thing), &|p| thing.effective(p).cloned());
+        return look.listed.then_some(look.layer.name);
+    }
+    let (group, object) = crate::gis::osm::theme_of(&e.common().layer, &crate::object_data::data(e))?.nlcs?;
+    let object = nlcs::object_by_name(group, object)?;
+    Some(nlcs::layer(object, nlcs::Status::B, &crate::basisdata::NlcsOptions::default().discipline, nlcs::element_for(object, element)).name)
 }
 
 pub(crate) const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
@@ -220,6 +313,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
     let mut layers: Vec<_> = doc.layers.iter().collect();
     layers.sort_by(|a, b| a.name.cmp(&b.name));
     let paper = opt.scale / 1000.0 * opt.unit_factor;
+    let looks = Looks::new(crate::localisation::Region::Netherlands, opt.scale, opt.unit_factor);
 
     for layer in layers {
         let name = layer.name.clone();
@@ -232,6 +326,20 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             continue;
         }
         if elements.is_empty() && report.pictures.contains(&name) {
+            continue;
+        }
+        if holds_reference_data(&name) {
+            if !elements.is_empty() {
+                let mut named: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
+                for e in elements {
+                    if let Some(to) = nlcs_layer_of(e, &looks) {
+                        named.entry(to).or_default().push(e.common().handle);
+                    }
+                }
+                report.reference.push(Reference { layer: name, handles: handles(), named });
+                report.entities -= elements.len();
+                report.left_out += elements.len();
+            }
             continue;
         }
         if exempt(&name) || layer.flags.xref_dependent {
@@ -424,7 +532,7 @@ pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> 
 }
 
 pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {
-    let outcome = if applies() { crate::lang::tr_format!("**{} conform**", "**{} compliant**", r.score_label()) } else { elsewhere().to_string() };
+    let outcome = if applies() { format!("**{}**", r.outcome()) } else { elsewhere().to_string() };
     let faults = counted(r.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors"));
     let warnings = counted(r.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"));
     let notes = counted(r.count(Severity::Info), tr("melding", "note"), tr("meldingen", "notes"));
@@ -436,13 +544,20 @@ pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {
         r.nlcs_layers,
         r.entities
     );
-    if let Some(pictures) = r.left_out() {
-        md.push_str(&format!("{pictures}\n\n"));
+    if let Some(coverage) = r.coverage() {
+        md.push_str(&format!("{coverage}\n\n"));
     }
     for (rule, list) in r.by_rule() {
         md.push_str(&format!("## {} {} ({}, {}×)\n\n| {} | {} |\n|---|---|\n", rule.code(), rule.title(), rule.severity().label(), list.len(), tr("laag", "layer"), tr("melding", "finding")));
         for f in list {
             md.push_str(&format!("| `{}` | {} |\n", f.layer, f.message.replace('|', "/")));
+        }
+        md.push('\n');
+    }
+    if !r.reference.is_empty() {
+        md.push_str(&format!("## {}\n\n| {} | {} | {} |\n|---|---|---|\n", reference_title(), tr("laag", "layer"), tr("elementen", "entities"), tr("NLCS-laag", "NLCS layer")));
+        for (layer, count, to, _) in r.reference_rows() {
+            md.push_str(&format!("| `{layer}` | {count} | {} |\n", to.map_or("–".into(), |to| format!("`{to}`"))));
         }
         md.push('\n');
     }
@@ -501,6 +616,28 @@ mod tests {
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(h) if h.len() == 1)));
         assert!(r.score() < 100.0 && r.score() > 0.0);
         assert!(markdown(&r, "test.dwg", &Options::default()).contains(crate::lang::tr("L4 Laagkleur", "L4 Layer colour")));
+    }
+
+    #[test]
+    fn reference_data_is_no_error_and_no_part_of_the_percentage() {
+        let mut doc = CadDocument::new();
+        let good = nlcs::layer(nlcs::object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap(), nlcs::Status::B, "XX", nlcs::Element::G);
+        layer(&mut doc, &good.name, good.color, good.lineweight.unwrap(), &good.linetype);
+        line(&mut doc, &good.name, Color::ByLayer);
+        for name in ["GIS-WEGEN", "GIS-WEGEN", "OSM-GEBOUWEN", "OSM-LANDGEBRUIK"] {
+            layer(&mut doc, name, 7, 25, "CONTINUOUS");
+            line(&mut doc, name, Color::Index(3));
+        }
+        let mut building = EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)));
+        building.common_mut().layer = "GIS-WEGEN".into();
+        building.common_mut().extended_data.add_record(crate::bridge::object_data([("osm_id", "1".to_string()), ("building", "yes".to_string())]));
+        let _ = doc.add_entity(building);
+        let r = check(&doc, &Options::default());
+        assert!(r.findings.is_empty(), "{:?}", r.findings);
+        assert_eq!((r.entities, r.conform_entities, r.left_out), (1, 1, 5));
+        let rows: Vec<(&str, usize, Option<&str>)> = r.reference_rows().into_iter().map(|(layer, n, to, _)| (layer, n, to)).collect();
+        assert_eq!(rows, [("GIS-WEGEN", 1, Some("B-XX-OG-BEBOUWING-G")), ("GIS-WEGEN", 2, None), ("OSM-GEBOUWEN", 1, Some("B-XX-OG-BEBOUWING-G")), ("OSM-LANDGEBRUIK", 1, None)]);
+        assert!(markdown(&r, "test.dwg", &Options::default()).contains(&r.coverage().unwrap()));
     }
 
     #[test]

@@ -483,6 +483,7 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[
             k("form", "FORM", Ty::Text, "Only this source"),
             k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; default the area each source was placed in"),
+            k("to_the_site", "TO_THE_SITE", Ty::Bool, "true: also look in the project area as it is now; an object that was cut at the old edge grows along"),
             k("take", "TAKE", Ty::Text, "all, new, changed, gone, measured (objects of which only the measured values are new), shape, kind:<kind> or property:<name>, several with ;"),
             k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
             k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),

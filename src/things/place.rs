@@ -580,10 +580,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "differs": differs,
             "missing": missing,
         });
+        let area = serde_json::to_string(&request.area).unwrap_or_default();
         let header = originals::Header {
             form: form_id.clone(),
             address: request.form.url.clone(),
-            area: serde_json::to_string(&request.area).unwrap_or_default(),
+            area: area.clone(),
             time: delivery.at.clone(),
             count: things.len() as u32,
             licence: request.form.licence_said(),
@@ -597,6 +598,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
+            project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
@@ -709,11 +711,13 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     drop(doc);
     let again = p.again;
     let mut found: BTreeMap<Uuid, usize> = BTreeMap::new();
+    let mut asked_for_the_project: BTreeMap<Uuid, String> = BTreeMap::new();
     for d in &mut p.deliveries {
         let mut there = 0usize;
         d.things.retain(|t| match here.delivered(t) {
             Some(delivery) => {
                 *found.entry(delivery).or_default() += 1;
+                asked_for_the_project.entry(delivery).or_insert_with(|| d.header.project_area.clone());
                 there += 1;
                 again
             }
@@ -763,12 +767,20 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     if placed == 0 && p.deliveries.iter().any(|d| d.report["held_back"].is_string()) {
         return Err(says(&report));
     }
+    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
+    let mut puts: Vec<bridge::Put> = asked_for_the_project.into_iter().filter_map(|(delivery, project_area)| {
+        let header = earlier.get(&delivery).filter(|h| !project_area.is_empty() && h.project_area != project_area)?;
+        let (name, entries) = originals::header(&originals::Header { project_area, ..header.clone() });
+        Some((originals::path(&delivery), name, entries))
+    }).collect();
     if placed == 0 {
+        if !puts.is_empty() {
+            bridge::burst(bridge::Burst { updates: puts, ..burst })?;
+        }
         report["timings"] = json!(p.timings);
         return Ok((report, Vec::new()));
     }
     let built = Instant::now();
-    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
     for spec in p.layers.iter().filter(|s| !layers_here.contains(&s.name.to_ascii_uppercase())) {
         let (linetype, config) = bridge::layer_to_add(spec);
         burst.linetypes.extend(linetype);
@@ -787,7 +799,6 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         }
     }
     let count = burst.entities.len();
-    let mut puts: Vec<bridge::Put> = Vec::new();
     let mut list: Vec<String> = bridge::xrecords_list(&path(DELIVERY_PATH))?
         .into_iter()
         .filter(|(n, _)| n.eq_ignore_ascii_case("LIST"))
