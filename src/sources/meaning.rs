@@ -7,12 +7,13 @@ use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::apart;
-use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, StartAt, StatusSource, Zero};
+use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, StartAt, Stated, Zero};
 
 pub const STATUS: &str = "status";
+const LIES: &str = "lies";
 pub const POSITION: &str = "position";
 use crate::things::kinds::{Kind, Kinds, LineEnd, Quantity, Shape, Unit, ValueType};
-use crate::things::record::{Elevation, Reason, Status, Value};
+use crate::things::record::{Elevation, Lies, Reason, Status, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vertex {
@@ -42,6 +43,8 @@ pub struct Thing {
     pub version: Option<String>,
     pub quality: Option<String>,
     pub status: Status,
+    pub lies: Option<Lies>,
+    pub height_order: Option<String>,
     pub properties: BTreeMap<String, Value>,
     pub relations: BTreeMap<String, String>,
     pub parts: Vec<Part>,
@@ -639,13 +642,13 @@ fn joined(parts: &[Part]) -> Result<(Vec<Part>, Option<NoStart>), NoStart> {
     Ok((steps.into_iter().map(line).collect(), doubt))
 }
 
-fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, unmapped: &mut BTreeMap<String, BTreeMap<String, usize>>, on_layer: impl FnOnce() -> bool) -> Option<Status> {
-    let status = meaning.status.as_ref()?;
-    if let StatusSource::All { all } = status {
-        return (!unproven.contains(STATUS)).then_some(*all);
+fn stated<T: Copy>(named: &str, stated: Option<&Stated<T>>, unproven: &BTreeSet<String>, reader: &mut Reader, unmapped: &mut BTreeMap<String, BTreeMap<String, usize>>, on_layer: impl Fn() -> bool) -> Option<T> {
+    let stated = stated?;
+    if let Stated::All { all } = stated {
+        return (!unproven.contains(named)).then_some(*all);
     }
-    let rules = status.rules();
-    if matches!(status, StatusSource::Priority(_)) {
+    let rules = stated.rules();
+    if matches!(stated, Stated::Priority(_)) {
         if !on_layer() {
             return None;
         }
@@ -660,7 +663,7 @@ fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, u
         if rule.optional && reader.props.get(&rule.field).is_none_or(blank) {
             continue;
         }
-        if !unproven.is_empty() && unproven.contains(&status.claim(rule)) {
+        if !unproven.is_empty() && unproven.contains(&stated.claim(named, rule)) {
             return None;
         }
         let word = text(reader.get(&rule.field))?;
@@ -668,7 +671,7 @@ fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, u
             return Some(*found);
         }
         if i + 1 == rules.len() {
-            *unmapped.entry(status.claim(rule)).or_default().entry(word).or_default() += 1;
+            *unmapped.entry(stated.claim(named, rule)).or_default().entry(word).or_default() += 1;
         }
     }
     None
@@ -692,7 +695,7 @@ pub fn identifier_from(parts: &[Json]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, Refusal> {
+fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl Fn() -> bool) -> Result<Thing, Refusal> {
     let Outcome { absent_fields: absent, unmapped, unreadable, no_start, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
     let mut reader = Reader { props, absent };
@@ -734,7 +737,9 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     }
     let identifier = identifier(meaning, unproven, |field| reader.get(field).clone());
     let version = meaning.version.as_ref().and_then(|f| text(reader.get(f)));
-    let status = status(meaning, unproven, &mut reader, unmapped, on_layer).unwrap_or(Status::Unknown);
+    let status = stated(STATUS, meaning.status.as_ref(), unproven, &mut reader, unmapped, &on_layer).unwrap_or(Status::Unknown);
+    let lies = stated(LIES, meaning.lies.as_ref(), unproven, &mut reader, unmapped, &on_layer);
+    let height_order = meaning.height_order.as_ref().filter(|_| !unproven.contains("height_order")).and_then(|field| text(reader.get(field)));
     let mut properties = BTreeMap::new();
     for (name, source) in &meaning.properties {
         let end = kind.end_of(name);
@@ -795,11 +800,11 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     }
     let measured = properties.iter().filter(|(_, v)| !matches!(v, Value::Unknown(_))).filter_map(|(name, _)| meaning.measured(kind, name).map(|a| (name.clone(), a))).collect();
     let quality = meaning.quality.as_ref().and_then(|q| q.from.as_ref()).and_then(|f| text(reader.get(f))).map(|q| q.chars().take(200).collect());
-    Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured })
+    Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, lies, height_order, properties, relations, parts, measured })
 }
 
 fn sameness(thing: &Thing) -> String {
-    format!("{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}", thing.identifier, thing.kind, thing.status, thing.quality, thing.properties, thing.relations, thing.parts)
+    format!("{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", thing.identifier, thing.kind, thing.status, thing.lies, thing.height_order, thing.quality, thing.properties, thing.relations, thing.parts)
 }
 
 fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
@@ -899,10 +904,10 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
             failures.push(at(format!("{} · {}", thing.kind, tr("onbekende soort", "unknown kind"))));
             continue;
         };
-        let found = if expected.property == STATUS {
-            serde_json::to_value(thing.status).ok().and_then(|s| s.as_str().map(|s| Value::Text(s.to_owned()))).unwrap_or(Value::Unknown(Reason::Unreadable))
-        } else {
-            thing.value(kind, &expected.property)
+        let found = match expected.property.as_str() {
+            STATUS => said(thing.status),
+            LIES => said(thing.lies),
+            property => thing.value(kind, property),
         };
         let Some(equals) = &expected.equals else { continue };
         let ok = match (equals, &found) {
@@ -932,6 +937,7 @@ pub fn seen(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Strin
         let value = match expected.property.as_str() {
             POSITION => json!(null),
             STATUS => json!(thing.status),
+            LIES => json!(thing.lies),
             name => apart::spelled(&thing.value(kinds.get(&thing.kind)?, name)),
         };
         let in_degrees = crs::metres_per_unit(delivered.get(layer)?).is_some_and(|metres| metres > 1000.0);
@@ -949,6 +955,10 @@ impl Thing {
             Geometry::Line(all) | Geometry::Ring(all) => all.as_slice(),
         })
     }
+}
+
+fn said<T: serde::Serialize>(word: T) -> Value {
+    serde_json::to_value(word).ok().and_then(|word| word.as_str().map(|word| Value::Text(word.to_owned()))).unwrap_or(Value::Unknown(Reason::Absent))
 }
 
 fn as_expected(found: &Value) -> String {

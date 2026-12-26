@@ -44,7 +44,19 @@ report a change back to the register it came from, as BGT mutation does.
    stated": the object says so, the quantities count it so, and it is drawn on
    the ordinary layer, where existing objects are. That a source holds an object
    does not prove that it stands there.
-7. **Narrow first, then broad**, behind a switch until it is better than what
+7. **Every object can say where it lies**: on the ground, under it, over it, or
+   not stated. A form says so only on the supplier's own words; a number that
+   merely orders objects over each other is kept beside it as given. Not stated
+   never passes for ground: the object says so, and a section, 3D and IFC, which
+   show it at ground height, count it in their message. Under ground is drawn
+   dashed on a layer of its own that can be switched off, with the word in its
+   label, and the quantities count under and over apart, with the total. An
+   object that is not on the ground and has no known depth or height stays out
+   of a section, 3D and IFC, and the message says how many. Cables, pipes and
+   other kinds that normally lie under ground keep their ordinary layer. NLCS
+   has no name for this: `_ONDER` behind its own layer name is our extension,
+   and our NLCS check says so.
+8. **Narrow first, then broad**, behind a switch until it is better than what
    it replaces. Every release keeps working and nobody loses work.
 
 Also settled: no country setting, the project's location decides what is

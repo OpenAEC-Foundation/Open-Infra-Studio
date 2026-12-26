@@ -21,7 +21,7 @@ use crate::things::ground::Ground;
 use crate::things::journal::Named;
 use crate::things::kinds::{self, Kinds};
 use crate::things::place::VIEW_PATH;
-use crate::things::record::{self, Read, Record, Status, Value};
+use crate::things::record::{self, counting, Lies, Read, Record, Status, Value};
 use crate::things::shape::{Geometry, Ring};
 
 const TABLE: &str = include_str!("../../../assets/kinds/layers.tsv");
@@ -128,6 +128,31 @@ impl View {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct State {
+    pub status: Status,
+    pub lies: Option<Lies>,
+}
+
+impl State {
+    pub fn of(r: &Record) -> State {
+        State { status: counting(&r.status).unwrap_or(Status::Unknown), lies: counting(&r.lies) }
+    }
+
+    pub fn under_the_street(self, kind: &str) -> bool {
+        self.lies == Some(Lies::Under) && !buried(kind)
+    }
+}
+
+pub(crate) fn height_of(r: &Record) -> (Option<Lies>, Option<String>) {
+    (State::of(r).lies, r.origin.as_ref().and_then(|o| o.height_order.clone()))
+}
+
+pub fn buried(kind: &str) -> bool {
+    let name = kind.split('@').next().unwrap_or(kind);
+    rows().iter().any(|r| r.view == "buried" && r.kind == name)
+}
+
 struct Row {
     standard: String,
     kind: String,
@@ -229,8 +254,10 @@ impl Looks {
         known.then_some(name)
     }
 
-    pub fn look(&self, kind: &str, view: View, status: Status, said: &dyn Fn(&str) -> Option<Value>) -> Look {
+    pub fn look(&self, kind: &str, view: View, state: State, said: &dyn Fn(&str) -> Option<Value>) -> Look {
         let name = kind.split('@').next().unwrap_or(kind);
+        let (status, under) = (state.status, state.under_the_street(name));
+        let dashed = under && matches!(view, View::Shape | View::Section);
         let find = |v: View| rows().iter()
             .filter(|r| r.standard == self.standard.code() && r.kind == name && r.view == v.code())
             .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Text(found)) if found == *t)))
@@ -244,16 +271,21 @@ impl Looks {
         let nlcs_object = layer.filter(|_| self.standard == Standard::Nlcs).and_then(|l| l.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
         if let (Some(object), Some(status)) = (nlcs_object, nlcs::Status::from_code(&code)) {
             let discipline = crate::basisdata::NlcsOptions::default().discipline;
-            return Look { layer: nlcs::layer(object, status, &discipline, nlcs::element_for(object, view.element())), paper, listed: true, linetype: status_linetype };
+            let mut layer = nlcs::layer(object, status, &discipline, nlcs::element_for(object, view.element()));
+            if under {
+                layer = nlcs::under_ground(layer);
+            }
+            return Look { layer, paper, listed: true, linetype: status_linetype };
         }
         let base = layer.filter(|_| self.standard == Standard::Neutral).map_or_else(|| name.to_uppercase(), str::to_owned);
-        let color = row.and_then(|r| r.color).unwrap_or(7);
+        let readable_on_a_fill = under && view == View::Label;
+        let color = row.filter(|_| !readable_on_a_fill).and_then(|r| r.color).unwrap_or(7);
         let drawn = self.status_row(status).filter(|_| matches!(view, View::Shape | View::Section));
-        let linetype = drawn.map(|r| r.linetype.clone()).filter(|l| !l.is_empty()).or_else(|| row.map(|r| r.linetype.clone()).filter(|l| !l.is_empty())).unwrap_or_else(|| "CONTINUOUS".into());
+        let linetype = dashed.then(|| UNDER_GROUND.to_owned()).or_else(|| drawn.map(|r| r.linetype.clone()).filter(|l| !l.is_empty())).or_else(|| row.map(|r| r.linetype.clone()).filter(|l| !l.is_empty())).unwrap_or_else(|| "CONTINUOUS".into());
         let lineweight = drawn.and_then(|r| r.lineweight).or_else(|| row.and_then(|r| r.lineweight));
         Look {
             layer: LayerSpec {
-                name: format!("{base}-{code}{}", view.suffix()),
+                name: format!("{base}{}-{code}{}", if under { "-UNDER" } else { "" }, view.suffix()),
                 color,
                 rgb: nlcs::color_rgb(color),
                 true_color: None,
@@ -270,7 +302,8 @@ impl Looks {
     pub fn gives(&self, kind: &str, said: &dyn Fn(&str) -> Option<Value>, layer: &str) -> bool {
         on_the_dotted_layer(layer)
             || [Standard::Nlcs, Standard::Neutral].into_iter().any(|standard| {
-                Status::ALL.into_iter().any(|status| Looks { standard, ..*self }.look(kind, View::Shape, status, said).layer.name.eq_ignore_ascii_case(layer))
+                let looks = Looks { standard, ..*self };
+                Status::ALL.into_iter().any(|status| [None, Some(Lies::Under)].into_iter().any(|lies| looks.look(kind, View::Shape, State { status, lies }, said).layer.name.eq_ignore_ascii_case(layer)))
             })
     }
 
@@ -315,6 +348,13 @@ impl Looks {
         status_word(status, self.language)
     }
 
+    pub fn lies_apart(&self, lies: Option<Lies>) -> &'static str {
+        match lies {
+            None => self.words("ligging niet vermeld", "position not stated"),
+            lies => lies_word(lies, self.language),
+        }
+    }
+
     pub fn words(&self, nl: &'static str, en: &'static str) -> &'static str {
         if self.language == "nl" { nl } else { en }
     }
@@ -349,6 +389,47 @@ pub fn status_word(status: Status, language: &str) -> &'static str {
     if language == "nl" { nl } else { en }
 }
 
+pub fn lies_word(lies: Option<Lies>, language: &str) -> &'static str {
+    let (nl, en) = match lies {
+        Some(Lies::OnGround) => ("op maaiveld", "on the ground"),
+        Some(Lies::Under) => ("onder maaiveld", "under ground"),
+        Some(Lies::Above) => ("boven maaiveld", "above ground"),
+        None => ("niet vermeld", "not stated"),
+    };
+    if language == "nl" { nl } else { en }
+}
+
+pub fn silent_about_ground(kind: &str, r: &Record) -> bool {
+    r.lies.is_empty() && !buried(kind)
+}
+
+pub fn without_level(lies: Lies, language: &str) -> String {
+    let (nl, en) = match lies {
+        Lies::OnGround => ("op maaiveld", "on the ground"),
+        Lies::Under => ("ligt onder maaiveld, hoe diep is onbekend", "lies under ground, how deep is unknown"),
+        Lies::Above => ("ligt boven maaiveld, hoe hoog is onbekend", "lies above ground, how high is unknown"),
+    };
+    if language == "nl" { nl } else { en }.to_owned()
+}
+
+pub fn off_the_ground_left_out(n: usize, language: &str) -> String {
+    match (language, n) {
+        ("nl", 1) => "1 object ligt niet op maaiveld en heeft geen bekende hoogte; het is niet getekend".into(),
+        ("nl", n) => format!("{n} objecten liggen niet op maaiveld en hebben geen bekende hoogte; ze zijn niet getekend"),
+        (_, 1) => "1 object is not on the ground and has no known level; it is not drawn".into(),
+        (_, n) => format!("{n} objects are not on the ground and have no known level; they are not drawn"),
+    }
+}
+
+pub fn at_ground_unstated(n: usize, language: &str) -> String {
+    match (language, n) {
+        ("nl", 1) => "Van 1 object is niet vermeld of het op maaiveld ligt; het staat op maaiveldhoogte".into(),
+        ("nl", n) => format!("Van {n} objecten is niet vermeld of ze op maaiveld liggen; ze staan op maaiveldhoogte"),
+        (_, 1) => "1 object does not say whether it lies on the ground; it is shown at ground height".into(),
+        (_, n) => format!("{n} objects do not say whether they lie on the ground; they are shown at ground height"),
+    }
+}
+
 pub fn fixed(value: f64, decimals: usize, language: &str) -> String {
     let text = format!("{:.decimals$}", value.abs());
     let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
@@ -375,6 +456,7 @@ pub fn level(value: f64, language: &str) -> String {
 }
 
 pub const DISUSED: &str = "DISUSED";
+const UNDER_GROUND: &str = "OI-UNDER";
 
 pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
     name.eq_ignore_ascii_case(DISUSED).then(|| vec![2.0, -1.5])

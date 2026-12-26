@@ -1730,7 +1730,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         }
         let shapes: Vec<(u32, Option<Ring>, EntityType)> = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), (*e).clone())).collect();
         let value = |n: &str| r.value(kind, n);
-        let f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));
+        let f = views::plan::follow(kind, &looks, *thing, views::State::of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));
         if !f.is_empty() {
             followed += 1;
         }

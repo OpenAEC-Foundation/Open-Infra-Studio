@@ -106,6 +106,7 @@ pub struct Element {
     pub source: Vec<Property>,
     pub quantities: Vec<Property>,
     pub in_datum: bool,
+    pub on_ground_unstated: bool,
 }
 
 impl Element {
@@ -195,6 +196,13 @@ fn reason_word(reason: Reason) -> String {
 
 pub(crate) fn status_word(s: Status) -> String {
     serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+pub(crate) fn position_word(kind: &str, r: &Record) -> Option<String> {
+    match super::State::of(r).lies {
+        Some(lies) => serde_json::to_value(lies).ok()?.as_str().map(str::to_string),
+        None => super::silent_about_ground(kind, r).then(|| "not stated".to_owned()),
+    }
 }
 
 pub(crate) fn table_text(rows: &[Vec<Cell>]) -> String {
@@ -377,7 +385,16 @@ fn lacking_words(kind: &Kind, lacking: &Lacking, language: &str) -> String {
     match lacking {
         Lacking::Property(name, l) => level(kind.property_name(name, language), l),
         Lacking::Ground(l) => level(tr("maaiveldhoogte", "ground level").to_string(), l),
+        Lacking::Position(lies) => super::without_level(*lies, language),
     }
+}
+
+fn lacking(kind: &Kind, r: &Record, what: &Lacking, bottom: Option<&str>, base: Option<Base>, language: &str) -> Missing {
+    let base = base.filter(|_| ground::off_the_ground(kind, r).is_none());
+    missing(lacking_words(kind, what, language), match (bottom, base) {
+        (None, None) => tr("een eigen hoogte", "a level of its own").into(),
+        _ => ground::needed(kind, bottom, base, language),
+    })
 }
 
 fn plan_pieces(shapes: &[&EntityType]) -> Vec<Piece> {
@@ -402,7 +419,7 @@ fn plan_pieces(shapes: &[&EntityType]) -> Vec<Piece> {
 
 fn foot(kind: &Kind, r: &Record, bottom: Option<&String>, top: Option<&str>, base: Option<crate::things::kinds::Base>, shapes: &[&EntityType], cx: &Context) -> Result<Foot, Missing> {
     ground::foot(kind, r, bottom.map(String::as_str), top, base, cx.datum, cx.ground, &plan_pieces(shapes))
-        .map_err(|l| missing(lacking_words(kind, &l, cx.language), ground::needed(kind, bottom.map(String::as_str), base, cx.language)))
+        .map_err(|l| lacking(kind, r, &l, bottom.map(String::as_str), base, cx.language))
 }
 
 fn known(kind: &Kind, name: &str, language: &str, read: Result<f64, String>) -> Result<f64, Missing> {
@@ -540,10 +557,14 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
                 };
                 let rise = height.as_ref().and_then(|h| known_length(kind, r, h).ok());
                 let grounds = || drawn.iter().map(|p| ground::at_ground(*base, cx.ground, cx.datum, *p).ok()).collect::<Option<Vec<f64>>>();
+                let off = ground::off_the_ground(kind, r);
                 let lows = levels(bottom)
-                    .or_else(|| base.and_then(|_| grounds()))
+                    .or_else(|| base.filter(|_| off.is_none()).and_then(|_| grounds()))
                     .or_else(|| levels(top).zip(rise).map(|(highs, h)| highs.iter().map(|z| z - h).collect()));
                 let Some(lows) = lows else {
+                    if let Some(lies) = off {
+                        return Err(lacking(kind, r, &Lacking::Position(lies), bottom.first().or(top.first()).map(String::as_str), *base, language));
+                    }
                     let named = bottom.first().or(top.first()).map_or_else(|| tr("onderkant", "bottom level").to_string(), |n| kind.property_name(n, language));
                     return Err(missing(format!("{named} {}", tr("onbekend", "unknown")), named));
                 };
@@ -674,7 +695,7 @@ fn lying(kind: &Kind, r: &Record, level: Option<&String>, base: Option<Base>, sh
             let t = [corners[ear[0]], corners[ear[1]], corners[ear[2]]];
             let pieces = match flat {
                 Some(z) => vec![t.map(|p| [p[0], p[1], z])],
-                None => ground::laid(base, cx.ground, cx.datum, t).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, base, language)))?,
+                None => ground::off_the_ground(kind, r).map_or_else(|| ground::laid(base, cx.ground, cx.datum, t), |lies| Err(Lacking::Position(lies))).map_err(|l| lacking(kind, r, &l, None, base, language))?,
             };
             for piece in pieces {
                 triangles.push(piece.map(|p| {
@@ -746,6 +767,9 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, symbol: Opt
     }
     let said_by = r.status.iter().map(|(layer, _)| *layer).max().map_or("not stated", layer_word);
     out.push(Property { name: "Status".into(), value: Some(Measure::Label(status_word(status_of(r)))), note: said_by.into() });
+    if let Some(word) = position_word(&kind.kind, r) {
+        out.push(Property { name: "VerticalPosition".into(), value: Some(Measure::Label(word)), note: r.lies.iter().map(|(layer, _)| *layer).max().map_or("not stated", layer_word).into() });
+    }
     match &r.origin {
         Some(o) => {
             out.push(say("Form", o.form.clone()));
@@ -763,6 +787,9 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, symbol: Opt
             }
             if !d.attribution.trim().is_empty() {
                 out.push(say("Attribution", d.attribution));
+            }
+            if let Some(order) = &o.height_order {
+                out.push(say("HeightOrder", order.clone()));
             }
             if let Some(word) = &o.quality {
                 out.push(say("Quality", word.clone()));
@@ -819,8 +846,10 @@ pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Resul
         )
     });
     let foot = foot.filter(|_| body.is_ok());
+    let own_level = kind.section.iter().flat_map(|s| super::section::elevations(s, kind)).any(|name| known_level(kind, levels, &name, cx.datum).is_ok());
+    let from_ground = matches!(foot, Some(Foot::Ground(..))) || (cx.ground.is_some() && !own_level && body.as_ref().is_ok_and(|solids| !solids.is_empty()));
     let symbol = if body.as_ref().map_or(true, Vec::is_empty) { symbol_level(kind, levels, foot, &thing.shapes, cx) } else { None };
-    let standing = kind.section.as_ref().filter(|_| body.is_err()).and_then(|s| standing(kind, r, s));
+    let standing = kind.section.as_ref().filter(|_| body.is_err() && ground::off_the_ground(kind, r).is_none()).and_then(|s| standing(kind, r, s));
     let said = cx.said.get(&thing.id);
     let values = kind.properties.keys().map(|name| property(kind, r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
     Ok(Element {
@@ -839,6 +868,7 @@ pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Resul
         source: source(r, kind, cx, foot, symbol.as_ref(), standing.is_some()),
         standing,
         in_datum: lies || symbol.is_some() || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(levels.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
+        on_ground_unstated: from_ground && super::silent_about_ground(&kind.kind, r),
         foot,
         symbol,
     })

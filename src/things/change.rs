@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::journal::{self, Cause, Change, Journal, Patch, ThingChange};
 use super::kinds::{with_unit, Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
-use super::record::{self, Layer, Record, Status, Target, Value};
+use super::record::{self, state, Layer, Lies, Record, Status, Target, Value};
 use super::views::{self, Looks};
 use super::follow::Followed;
 use super::{copies, place, shape};
@@ -18,6 +18,7 @@ use crate::nlcs::LayerSpec;
 
 pub const SHAPE: &str = "shape";
 pub const STATUS: &str = "status";
+pub const LIES: &str = "lies";
 pub const RELATION: &str = "@";
 const EDITED: &str = "edited";
 const COPY_OF: &str = "copy_of";
@@ -195,6 +196,15 @@ fn status_named(word: &str) -> Result<Status, String> {
     }
 }
 
+fn lies_named(word: &str) -> Result<Lies, String> {
+    match word.to_ascii_lowercase().replace(' ', "_").as_str() {
+        "op_maaiveld" | "maaiveld" | "ground" | "on_the_ground" | "on_ground_surface" => Ok(Lies::OnGround),
+        "onder" | "onder_maaiveld" | "under" | "under_ground" | "underground" => Ok(Lies::Under),
+        "boven" | "boven_maaiveld" | "over" | "above_ground" | "suspended_or_elevated" => Ok(Lies::Above),
+        other => Err(format!("{other} · {}", tr("kies maaiveld, onder of boven; wat de bron zegt komt terug met SOURCE=lies", "choose ground, under or over; SOURCE=lies returns to what the source says"))),
+    }
+}
+
 fn time_text(t: &str) -> String {
     chrono::DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%z").map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|_| t.to_string())
 }
@@ -210,6 +220,7 @@ fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
         Value::Number(n) => told.map_or_else(|| views::number(*n, language()), |p| with_unit(&views::number(p.for_people(*n), language()), p.unit_for_people())),
         Value::Elevation(e) => e.to_string(),
         Value::Text(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
+        Value::Text(t) if property == LIES => lies_named(t).map(|lies| views::lies_word(Some(lies), language()).to_string()).unwrap_or_else(|_| t.replace('_', " ")),
         Value::Text(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
         Value::Text(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
         Value::Text(t) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
@@ -222,6 +233,7 @@ fn property_word(kind: Option<&Kind>, property: &str) -> String {
     match (property, kind) {
         (SHAPE, _) => tr("vorm", "shape").into(),
         (STATUS, _) => tr("status", "status").into(),
+        (LIES, _) => tr("ligging", "position").into(),
         (COPY_OF, _) => tr("kopie van", "copy of").into(),
         (BROKEN_OFF, _) => tr("afgebroken van", "broken off from").into(),
         (p, _) if p.starts_with(RELATION) => format!("{} {}", tr("koppeling", "link"), &p[RELATION.len()..]),
@@ -246,7 +258,7 @@ pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<crate::datum:
     })
 }
 
-fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {
+pub(crate) fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {
     let values = r.properties.get_mut(property)?;
     let at = values.iter().position(|(l, _)| *l == layer)?;
     let (_, old) = values.remove(at);
@@ -256,23 +268,23 @@ fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {
     Some(old)
 }
 
-fn status_value(s: Status) -> Value {
-    Value::Text(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
+pub(crate) fn worded(term: impl Serialize) -> Value {
+    Value::Text(serde_json::to_value(term).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
 }
 
-fn set_status(r: &mut Record, layer: Layer, status: Option<Status>) -> Option<Value> {
-    let old = r.status.iter().position(|(l, _)| *l == layer).map(|at| r.status.remove(at).1);
-    if let Some(s) = status {
-        r.status.push((layer, s));
-        r.status.sort_by_key(|(l, _)| *l);
-    }
-    old.map(status_value)
-}
-
-fn status_term(v: &Option<Value>) -> Option<Status> {
+pub(crate) fn term<T: serde::de::DeserializeOwned>(v: Option<&Value>) -> Option<T> {
     match v {
-        Some(Value::Text(t)) => status_named(t).ok(),
+        Some(Value::Text(t)) => serde_json::from_value(json!(t)).ok(),
         _ => None,
+    }
+}
+
+pub(crate) fn put(r: &mut Record, property: &str, layer: Layer, value: Option<&Value>) -> Option<Value> {
+    match (property, value) {
+        (STATUS, _) => state(&mut r.status, layer, term::<Status>(value)).map(worded),
+        (LIES, _) => state(&mut r.lies, layer, term::<Lies>(value)).map(worded),
+        (_, Some(value)) => r.set(property, layer, value.clone()),
+        (_, None) => unset(r, property, layer),
     }
 }
 
@@ -375,7 +387,7 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     }
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
     let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, d.unit_factor);
-    let status = place::status_of(&r);
+    let state = views::State::of(&r);
     let mut layers = Vec::new();
     let look = place::shape_look(&kind, &r, &looks);
     for (_, _, e) in &mut drawn {
@@ -390,7 +402,7 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
                 Some(placed) => {
                     let mut removes: Vec<Handle> = t.views.iter().filter_map(|h| d.entity(h)).filter(|e| plan_view(e)).map(|e| e.common().handle).collect();
                     removes.extend(went_with_copy(d, from, &placed));
-                    let fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, &|n| r.value(&kind, n));
+                    let fresh = views::plan::views(&kind, &looks, t.id, plan, state, &placed, &|n| r.value(&kind, n));
                     layers.extend(fresh.iter().map(|v| v.layer.clone()));
                     (Vec::new(), fresh.into_iter().map(|v| v.entity).collect(), removes)
                 }
@@ -399,11 +411,18 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
         }
         None => {
             let shown: Vec<EntityType> = t.views.iter().filter_map(|h| d.entity(h)).filter(|v| plan_view(v) && !crate::identity::view_record_of(v).is_some_and(|w| d.frozen.contains(&w))).cloned().collect();
-            let followed = views::plan::follow(&kind, &looks, t.id, status, &|n| r.value(&kind, n), &drawn, &shown, &|_| false);
+            let followed = views::plan::follow(&kind, &looks, t.id, state, &|n| r.value(&kind, n), &drawn, &shown, &|_| false);
             layers.extend(followed.layers);
             (followed.update, followed.add, followed.remove)
         }
     };
+    let mut adds = adds;
+    if adopted.is_none() && patch.iter().any(|p| p.property == LIES) {
+        for made in views_of_the_new_position(d, t, &r, &kind, &looks, &drawn)? {
+            layers.push(made.layer);
+            adds.push(made.entity);
+        }
+    }
     let shapes: Vec<EntityType> = drawn.into_iter().map(|(_, _, e)| e).collect();
     r.rev += 1;
     r.fp = shape::fingerprint(shapes.iter());
@@ -416,6 +435,16 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     let mut entities = shapes;
     entities.extend(views_now);
     Ok(Write { id: t.id, base_rev, record: Some(r), entities, adds, removes, layers, patch, views })
+}
+
+fn views_of_the_new_position(d: &Drawing, t: &Thing, r: &Record, kind: &Kind, looks: &Looks, drawn: &[(u32, Option<shape::Ring>, EntityType)]) -> Result<Vec<views::plan::Drawn>, String> {
+    let (plan, frozen) = place::plan_view()?;
+    let Some(placed) = views::plan::placed_of(drawn).filter(|_| !frozen) else { return Ok(Vec::new()) };
+    let shown: Vec<&EntityType> = t.views.iter().filter_map(|h| d.entity(h)).filter(|v| plan_view(v)).collect();
+    let text = |e: &EntityType| matches!(e, EntityType::Text(_));
+    let labelled = shown.iter().any(|v| text(v));
+    let fresh = views::plan::views(kind, looks, t.id, plan, views::State::of(r), &placed, &|n| r.value(kind, n));
+    Ok(fresh.into_iter().filter(|made| shown.is_empty() || (!labelled && text(&made.entity))).collect())
 }
 
 fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Followed), String> {
@@ -607,11 +636,13 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
     };
     let mut properties = BTreeMap::new();
     let mut status = Vec::new();
+    let mut lies = Vec::new();
     if let Some(r) = &t.record {
         for (name, values) in &r.properties {
             properties.insert(name.clone(), values.iter().map(|(l, v)| said(name, *l, say(kind.as_ref(), name, &Some(v.clone())))).collect::<Vec<_>>());
         }
         status = r.status.iter().map(|(l, s)| said(STATUS, *l, status_word(*s).into())).collect();
+        lies = r.lies.iter().map(|(l, lies)| said(LIES, *l, views::lies_word(Some(*lies), language()).into())).collect();
     }
     let open: Vec<&str> = t.findings.iter().filter_map(question_of).collect();
     let conflicts = match kind.as_ref().filter(|k| k.kind == super::levels::CHAMBER) {
@@ -631,6 +662,11 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
     if let Some(r) = &t.record {
         let told = if status.is_empty() { status_word(place::status_of(r)).to_string() } else { each(&status) };
         lines.push(format!("{}: {told}", property_word(None, STATUS)));
+        let told = if lies.is_empty() { views::lies_word(None, language()).to_string() } else { each(&lies) };
+        lines.push(format!("{}: {told}", property_word(None, LIES)));
+        if let Some(order) = r.origin.as_ref().and_then(|o| o.height_order.as_ref()) {
+            lines.push(format!("{}: {order}", tr("hoogteligging bij de bron", "height order at the source")));
+        }
     }
     for (name, values) in &properties {
         lines.push(format!("{}: {}", property_word(kind.as_ref(), name), each(values)));
@@ -642,12 +678,13 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
     if !open.is_empty() {
         lines.push(format!("{} GIS_CHANGES", tr("Open vragen over dit object; zie", "Open questions about this object; see")));
     }
-    Ok((json!({"thing": id, "kind": t.kind, "rev": t.rev, "status": status, "properties": properties, "history": steps, "questions": open, "levels_conflict": conflicts}), lines.join("\n")))
+    Ok((json!({"thing": id, "kind": t.kind, "rev": t.rev, "status": status, "lies": lies, "height_order": t.record.as_ref().and_then(|r| r.origin.as_ref()).and_then(|o| o.height_order.clone()), "properties": properties, "history": steps, "questions": open, "levels_conflict": conflicts}), lines.join("\n")))
 }
 
 pub enum Set {
     Property(String, String),
     Status(String),
+    Lies(String),
     Supplied(String),
 }
 
@@ -672,13 +709,17 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
                     vec![Patch { property: property.clone(), layer, old, new: Some(value) }]
                 }
                 Set::Status(word) => {
-                    let status = status_named(word)?;
-                    let old = set_status(r, layer, Some(status));
-                    vec![Patch { property: STATUS.into(), layer, old, new: Some(status_value(status)) }]
+                    let new = Some(worded(status_named(word)?));
+                    let old = put(r, STATUS, layer, new.as_ref());
+                    vec![Patch { property: STATUS.into(), layer, old, new }]
+                }
+                Set::Lies(word) => {
+                    let new = Some(worded(lies_named(word)?));
+                    let old = put(r, LIES, layer, new.as_ref());
+                    vec![Patch { property: LIES.into(), layer, old, new }]
                 }
                 Set::Supplied(property) => [Layer::Designed, Layer::Corrected].into_iter().filter_map(|own| {
-                    let old = if property == STATUS { set_status(r, own, None) } else { unset(r, property, own) };
-                    old.map(|old| Patch { property: property.clone(), layer: own, old: Some(old), new: None })
+                    put(r, property, own, None).map(|old| Patch { property: property.clone(), layer: own, old: Some(old), new: None })
                 }).collect(),
             })
         })?);
@@ -708,19 +749,14 @@ pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
                 skipped.push(SHAPE);
                 continue;
             }
-            let old = if p.property == STATUS {
-                set_status(r, p.layer, status_term(&p.old))
-            } else if let Some(role) = p.property.strip_prefix(RELATION) {
+            let old = if let Some(role) = p.property.strip_prefix(RELATION) {
                 r.supply_relation(role, match &p.old {
                     Some(Value::Text(to)) => Some(to.clone()),
                     _ => None,
                 })
                 .map(Value::Text)
             } else {
-                match &p.old {
-                    Some(v) => r.set(&p.property, p.layer, v.clone()),
-                    None => unset(r, &p.property, p.layer),
-                }
+                put(r, &p.property, p.layer, p.old.as_ref())
             };
             patch.push(Patch { property: p.property.clone(), layer: p.layer, old, new: p.old.clone() });
         }

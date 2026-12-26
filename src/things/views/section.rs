@@ -5,17 +5,16 @@ use ocs_plugin_api::host::codec::EntityType;
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
-use super::{fixed, level, number, tag, Drawn, Look, Looks, Sheet, Shown, Stored, View};
+use super::{fixed, level, number, silent_about_ground, tag, Drawn, Look, Looks, Sheet, Shown, State, Stored, View};
 use crate::civiel::doorsnede::inside_intervals;
 use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::things::datums::{self, Converted, Place};
-use crate::things::ground::{self, level_of, rise, Foot, Ground, Lacking, Level, Under};
+use crate::things::ground::{self, level_of, off_the_ground, rise, Foot, Ground, Lacking, Level, Under};
 use crate::things::kinds::{Base, Footprint, Kind, Kinds, Plan, Quantity, Section};
-use crate::things::place::status_of;
-use crate::things::record::{Record, Value};
+use crate::things::record::{Lies, Record, Value};
 use crate::things::shape::Geometry;
 
 pub const WHAT: &str = "section";
@@ -244,7 +243,7 @@ fn datum_of(r: &Record, kind: &Kind, name: &str) -> Option<Datum> {
     }
 }
 
-fn elevations(section: &Section, kind: &Kind) -> Vec<String> {
+pub(super) fn elevations(section: &Section, kind: &Kind) -> Vec<String> {
     let is_elevation = |n: &String| kind.property(n).and_then(|p| p.quantity) == Some(Quantity::Elevation);
     match section {
         Section::PointVertical { top, bottom, .. } => [Some(top), bottom.as_ref()].into_iter().flatten().filter(|n| is_elevation(n)).cloned().collect(),
@@ -327,6 +326,7 @@ impl Frame {
         match lacking {
             Lacking::Property(name, level) => self.missing(&kind.property_name(cause(kind, r, name), self.looks.language), level),
             Lacking::Ground(level) => self.missing(self.looks.words("maaiveldhoogte", "ground level"), level),
+            Lacking::Position(lies) => super::without_level(*lies, self.looks.language),
         }
     }
 
@@ -356,7 +356,10 @@ fn point_vertical<'a>(shown: &'a Shown, kind: &'a Kind, cut: Vertical, frame: &F
             Ok(f) => f,
             Err(reason) => return listed(reason),
         },
-        None => Foot::Own(0.0),
+        None => match off_the_ground(kind, r) {
+            Some(lies) => return listed(super::without_level(lies, l.language)),
+            None => Foot::Own(0.0),
+        },
     };
     let base = foot.level();
     let peak = if top_is_level {
@@ -416,7 +419,10 @@ fn area_extrusion<'a>(shown: &'a Shown, kind: &'a Kind, spans: &[(f64, f64)], fr
             };
             (foot.level(), peak, Some(foot))
         }
-        None => (0.0, rise(kind, r, bottom, top), None),
+        None => match off_the_ground(kind, r) {
+            Some(lies) => return (None, Some(Listed { shown, kind, at, reason: super::without_level(lies, l.language), drawn: false })),
+            None => (0.0, rise(kind, r, bottom, top), None),
+        },
     };
     let on_ground = matches!(foot, Some(Foot::Ground(..)));
     let peak = peak.filter(|p| *p > base);
@@ -473,6 +479,7 @@ impl Frame {
         ground::at_ground(base, ground, self.datum, at).map_err(|l| match l {
             Lacking::Ground(level) => self.missing(self.looks.words("maaiveldhoogte", "ground level"), &level),
             Lacking::Property(name, level) => self.missing(&name, &level),
+            Lacking::Position(lies) => super::without_level(lies, self.looks.language),
         })
     }
 
@@ -540,7 +547,12 @@ fn line_box<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Frame,
     let r = &shown.record;
     let l = &frame.looks;
     let d = hit.d;
+    let off = off_the_ground(kind, r);
+    let base = base.filter(|_| off.is_none());
     let mut unknown: Vec<String> = Vec::new();
+    if let Some(lies) = off.filter(|_| bottom.iter().chain(top).all(|name| level_of(r, kind, name, frame.datum) == Level::Unknown)) {
+        unknown.push(super::without_level(lies, l.language));
+    }
     let mut level = |names: &[String]| match frame.level_along(r, kind, names, hit.along) {
         Ok(z) => z,
         Err(reason) => {
@@ -603,9 +615,12 @@ fn mark<'a>(shown: &'a Shown, kind: &'a Kind, reach: &Reach, frame: &Frame, leve
         Reach::Spans(spans, at) => (spans[0].0, *at),
         Reach::Crossing(c) => (c.d, c.at),
     };
+    let off = off_the_ground(kind, r);
     let own = level.map(|n| (n, level_of(r, kind, n, frame.datum)));
     let z = match own {
         Some((_, Level::At(z))) => Ok(z),
+        Some((name, other @ (Level::Other(_) | Level::Unreferenced))) if off.is_some() => Err(frame.missing(&kind.property_name(name, l.language), &other)),
+        _ if off.is_some() => Err(off.map(|lies| super::without_level(lies, l.language)).unwrap_or_default()),
         Some((name, other)) if base.is_none() || matches!(other, Level::Other(_)) => Err(frame.missing(&kind.property_name(name, l.language), &other)),
         _ => match base {
             Some(_) => frame.ground_at(base, ground, at),
@@ -1009,7 +1024,7 @@ impl Tracer<'_> {
     }
 
     fn layer(&self, shown: &Shown, kind: &Kind) -> LayerSpec {
-        self.looks.look(&kind.kind, View::Section, status_of(&shown.record), &|p| shown.record.effective(p).cloned()).layer
+        self.looks.look(&kind.kind, View::Section, State::of(&shown.record), &|p| shown.record.effective(p).cloned()).layer
     }
 
     fn alongside(&self, frame: &Frame, shown: &Shown, kind: &Kind, run: &Run) -> Option<Result<Trace, Untraced>> {
@@ -1162,10 +1177,10 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     let mut drawn = Vec::new();
     let mut free = f64::NEG_INFINITY;
     for item in &items {
-        let status = status_of(&item.shown.record);
+        let state = State::of(&item.shown.record);
         let said = |p: &str| Some(item.shown.record.value(item.kind, p));
-        let look = looks.look(&item.kind.kind, View::Section, status, &said);
-        let label = looks.look(&item.kind.kind, View::Label, status, &said);
+        let look = looks.look(&item.kind.kind, View::Section, state, &said);
+        let label = looks.look(&item.kind.kind, View::Label, state, &said);
         let id = item.shown.id;
         for m in &item.marks {
             match m {
@@ -1178,7 +1193,7 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
             }
         }
         if item.kind.plan.iter().any(|p| matches!(p, Plan::Hatch)) && !item.hatch.is_empty() {
-            let hatch = looks.look(&item.kind.kind, View::Hatch, status, &said);
+            let hatch = looks.look(&item.kind.kind, View::Hatch, state, &said);
             for outline in &item.hatch {
                 let ring: Vec<XY> = outline.iter().map(|q| pen.xy(*q)).collect();
                 let e = super::plan::hatch(&[ring], looks.paper(hatch.paper), &hatch.layer.name);
@@ -1272,6 +1287,11 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         let words = format!("{}: {things}; {} {names}", looks.words("Zonder eigen hoogte, op het maaiveld gezet", "Without a level of their own, set on the ground"), looks.words("maaiveld uit", "ground from"));
         pen.text(&frame_text, pen.raw([left, y]), &words, frame_text.paper, 0.0, LEFT, view, "section-frame");
     }
+    let position_not_stated = items.iter().filter(|i| (i.on_ground || frame.datum.is_none()) && silent_about_ground(&i.kind.kind, &i.shown.record)).count();
+    if position_not_stated > 0 {
+        y -= row;
+        pen.text(&frame_text, pen.raw([left, y]), &super::at_ground_unstated(position_not_stated, looks.language), frame_text.paper, 0.0, LEFT, view, "section-frame");
+    }
     let mut out_listed = Vec::new();
     for (heading, drawn_too) in [(looks.words("Niet getekend:", "Not drawn:"), false), (looks.words("Getekend, met onbekende maat:", "Drawn, with a size unknown:"), true)] {
         let group: Vec<&Listed> = listed.iter().filter(|l| l.drawn == drawn_too).collect();
@@ -1335,6 +1355,8 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         "left": left,
         "drawn": drawn,
         "listed": out_listed,
+        "position_not_stated": position_not_stated,
+        "off_the_ground_without_level": listed.iter().filter(|l| !l.drawn && Lies::ALL.iter().any(|lies| l.reason == super::without_level(*lies, looks.language))).count(),
         "ground": surface.as_ref().map(|(runs, names)| json!({"names": names, "runs": runs})),
     });
     Drawn { entities: pen.out, report, things: Vec::new() }

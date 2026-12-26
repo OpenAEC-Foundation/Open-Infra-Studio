@@ -7,19 +7,20 @@ use serde_json::{json, Value as Json};
 use unicode_width::UnicodeWidthChar;
 use uuid::Uuid;
 
-use super::{fixed, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
+use super::{fixed, height_of, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, State, Stored};
 use crate::areas;
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::sources::fetch::Area;
 use crate::sources::meaning::undotted;
 use crate::things::shape::Geometry;
+use crate::things::change::LIES;
 use crate::things::copies::FORM_PATH;
 use crate::things::kinds::{with_unit, Count, Kind, Kinds, Plan, Quantity, Unit};
 use crate::things::levels;
 use crate::things::border::Borders;
 use crate::things::place::{placed_in, runs_on, status_of};
-use crate::things::record::{Layer, Status, Value};
+use crate::things::record::{Layer, Lies, Status, Value};
 
 pub const WHAT: &str = "quantities";
 
@@ -182,6 +183,8 @@ fn key(kind: &Kind, group: &Kind, shown: &Shown, property: &str, marked: &HashSe
         (None, None)
     } else if property == "status" {
         (Some(status_of(r) as u8 as f64), None)
+    } else if property == LIES {
+        (Some(State::of(r).lies.map_or(Lies::ALL.len() as f64, |lies| lies as u8 as f64)), None)
     } else {
         match r.value(kind, property) {
             Value::Text(t) if !t.trim().is_empty() => {
@@ -207,6 +210,8 @@ fn label(kind: &Kind, group: &Kind, shown: &Shown, property: &str, looks: &Looks
             Status::Unknown => looks.words("status niet vermeld", "status not stated").to_string(),
             status => looks.status_word(status).to_string(),
         }
+    } else if property == LIES {
+        looks.lies_apart(State::of(&shown.record).lies).to_string()
     } else {
         match shown.record.value(kind, property) {
             Value::Text(t) if !t.trim().is_empty() => group.property(property).map_or_else(|| t.clone(), |p| p.text_name(&t, looks.language)),
@@ -240,6 +245,11 @@ pub(crate) fn needs_levels(view: &Stored, kinds: &Kinds) -> bool {
     }))
 }
 
+pub(crate) fn kinds_off_the_ground<'a>(shown: impl IntoIterator<Item = &'a Shown>) -> HashSet<String> {
+    let name = |s: &Shown| s.record.kind.split('@').next().unwrap_or_default().to_owned();
+    shown.into_iter().filter(|s| matches!(State::of(&s.record).lies, Some(Lies::Under | Lies::Above))).map(name).collect()
+}
+
 pub fn rows<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, wanted: &[String], looks: &Looks, marked: &HashSet<Uuid>) -> Vec<Row> {
     let selected: Vec<_> = wanted.iter().filter_map(|s| s.split('@').next()).collect();
     grouped(shown, kinds, &selected, looks, marked, &|_, _| false, true).entries
@@ -270,6 +280,7 @@ fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, select
     let groups = newest_of_each_group(counted.iter().map(|(_, kind)| *kind));
     let things = counted.len();
     let cut = counted.iter().filter(|(s, kind)| runs_on(kind, s)).count();
+    let apart = kinds_off_the_ground(counted.iter().map(|(s, _)| *s));
     let mut found = Vec::new();
     let mut at = HashMap::new();
     let (mut in_row, mut in_kind) = (areas::Counted::default(), areas::Counted::default());
@@ -284,10 +295,11 @@ fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, select
                 Count::Length { by, .. } => (Rule::Length, by, s.length / looks.unit_factor),
                 Count::Area { by } => (Rule::Area, by, s.area / (looks.unit_factor * looks.unit_factor)),
             };
+            let by: Vec<&str> = by.iter().map(String::as_str).chain(apart.contains(&kind.kind).then_some(LIES)).collect();
             let keys: Vec<_> = by.iter().map(|p| key(kind, group, s, p, marked)).collect();
             let id = (g, n, keys);
             let i = *at.entry(id).or_insert_with_key(|(_, _, keys)| {
-                let unknown = by.iter().zip(keys).filter(|(_, k)| !k.known()).map(|(p, _)| p.clone()).collect();
+                let unknown = by.iter().zip(keys).filter(|(_, k)| !k.known()).map(|(p, _)| p.to_string()).collect();
                 let labels = |looks: &Looks| by.iter().zip(keys).map(|(p, k)| label(kind, group, s, p, looks, k)).collect::<Vec<_>>();
                 found.push(Row {
                     kind: group.id(),
@@ -308,10 +320,10 @@ fn grouped<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, select
             let row = &mut found[i];
             let (mut again, mut elsewhere) = (false, false);
             if rule == Rule::Area {
-                let status = status_of(&s.record);
+                let surface = (status_of(&s.record), height_of(&s.record));
                 let outline = areas::outline(&s.geometry, looks.unit_factor);
-                again = in_row.before((i, status), outline, s.area);
-                elsewhere = in_kind.before((g, n, status), outline, s.area);
+                again = in_row.before((i, surface.clone()), outline, s.area);
+                elsewhere = in_kind.before((g, n, surface), outline, s.area);
             }
             row.on_another += usize::from(elsewhere);
             if !again {

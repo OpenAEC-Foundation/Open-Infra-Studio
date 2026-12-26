@@ -11,7 +11,7 @@ use open_infra::things::journal::{self, Cause, Change, Checkpoint, Patch, ThingC
 use open_infra::things::kinds::{Kind, Kinds};
 use open_infra::things::originals;
 use open_infra::things::reconcile::{reconcile, Binding};
-use open_infra::things::record::{Cell, Elevation, Kept, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+use open_infra::things::record::{Cell, Elevation, Kept, Layer, Lies, Origin, Read, Reason, Record, Status, Target, Value};
 use open_infra::things::shape::{self, Geometry};
 
 pub(crate) const VERSIONS: &[DxfVersion] = &[DxfVersion::AC1015, DxfVersion::AC1018, DxfVersion::AC1021, DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
@@ -72,12 +72,12 @@ fn put(doc: &mut CadDocument, geometry: &Geometry, mut record: Record, radius: O
 
 fn with_what_a_later_version_says(mut r: Record) -> Record {
     let fields = |json| serde_json::from_value(json).unwrap();
-    r.origin.as_mut().unwrap().more = fields(json!({"heightOrder": "-1"}));
+    r.origin.as_mut().unwrap().more = fields(json!({"laterField": "-1"}));
     r.others = fields(json!({
-        "openaec::infra::vertical_position": "on_ground_surface",
+        "openaec::infra::later_property": "one",
         "openaec::infra::statements": [
-            {"property": "openaec::infra::vertical_position", "layer": "supplied", "text": "underground"},
-            {"property": "openaec::infra::vertical_position", "layer": "corrected", "by": "survey"}
+            {"property": "openaec::infra::later_property", "layer": "supplied", "text": "other"},
+            {"property": "openaec::infra::later_property", "layer": "corrected", "by": "survey"}
         ]
     }));
     let surveyed = fields(json!({"by": "survey"}));
@@ -94,7 +94,8 @@ fn with_what_a_later_version_says(mut r: Record) -> Record {
 fn every_kind_of_value(delivery: Uuid) -> Record {
     let mut r = Record::new("tree@1");
     r.status = vec![(Layer::Supplied, Status::Existing), (Layer::Designed, Status::Removed)];
-    r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()), more: Map::new() });
+    r.lies = vec![(Layer::Supplied, Lies::OnGround), (Layer::Corrected, Lies::Under)];
+    r.origin = Some(Origin { form: "lyon-trees@9".into(), layer: "metropole-de-lyon:abr_arbres_alignement.abrarbre".into(), delivery, row: 0, content: 0x0123_4567_89ab_cdef, source: Some("209181".into()), version: Some("2017-02-01".into()), quality: Some("Survey Accurate Z and Accurate XY".into()), height_order: Some("-1".into()), more: Map::new() });
     r.set("height", Layer::Supplied, Value::Number(6.0));
     r.set("height", Layer::Corrected, Value::Number(6.5));
     r.set("height", Layer::Designed, Value::Number(0.0));
@@ -114,7 +115,7 @@ fn every_kind_of_value(delivery: Uuid) -> Record {
 fn plain(kind: &str, delivery: Uuid, source: &str) -> Record {
     let mut r = Record::new(kind);
     r.status = vec![(Layer::Supplied, Status::Existing)];
-    r.origin = Some(Origin { form: "recorded@0".into(), layer: "0".into(), delivery, row: 0, content: 7, source: Some(source.into()), version: None, quality: None, more: Map::new() });
+    r.origin = Some(Origin { form: "recorded@0".into(), layer: "0".into(), delivery, row: 0, content: 7, source: Some(source.into()), version: None, quality: None, height_order: None, more: Map::new() });
     r
 }
 
@@ -270,6 +271,8 @@ const PACKED: &str = "tests/fixtures/dwg/things-packed-d4d62ce.dwg";
 fn packed_things() -> Vec<(Uuid, Geometry, Record)> {
     let delivery = Uuid::from_u128(0xD1);
     let mut tree = every_kind_of_value(delivery);
+    tree.lies.clear();
+    tree.origin.as_mut().unwrap().height_order = None;
     tree.relations = vec![("pit".into(), Target::Thing(Uuid::from_u128(3))), ("manhole".into(), Target::Source("src:S0037321".into()))];
     let mut pipe = plain("sewer_pipe@2", delivery, "P01012");
     pipe.rev = 3;

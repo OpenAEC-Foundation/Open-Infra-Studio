@@ -12,7 +12,7 @@ use super::kinds::{without_revision, Kind, Kinds, Shape};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
-use super::views::{Look, Looks, View};
+use super::views::{Look, Looks, State, View};
 use super::border::{Border, Borders};
 use super::{copies, levels, originals, reconcile};
 use crate::bridge;
@@ -271,6 +271,7 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
 pub(crate) fn record_of(kind: &Kind, thing: &Thing, origin: Origin) -> Record {
     let mut r = Record::new(&kind.id());
     r.status.push((Layer::Supplied, thing.status));
+    r.lies.extend(thing.lies.map(|lies| (Layer::Supplied, lies)));
     r.origin = Some(origin);
     for (name, v) in &thing.properties {
         r.set(name, Layer::Supplied, v.clone());
@@ -289,7 +290,7 @@ pub(crate) struct Built {
 }
 
 pub(crate) fn shape_look(kind: &Kind, r: &Record, looks: &Looks) -> Look {
-    looks.look(&kind.kind, View::Shape, status_of(r), &|p| r.effective(p).cloned())
+    looks.look(&kind.kind, View::Shape, State::of(r), &|p| r.effective(p).cloned())
 }
 
 pub(crate) fn wear(e: &mut EntityType, look: &Look) {
@@ -364,7 +365,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
     let views = if setting.plan_view.1 {
         Vec::new()
     } else {
-        plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, &|n| r.value(kind, n))
+        plan::views(kind, &setting.looks, id, setting.plan_view.0, State::of(&r), &built.placed, &|n| r.value(kind, n))
             .into_iter()
             .map(|d| {
                 layers.entry(d.layer.name.clone()).or_insert(d.layer);
@@ -508,7 +509,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
             let content = content(&request.form, layer, &feature);
-            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: Default::default() };
+            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), height_order: thing.height_order.clone(), more: Default::default() };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
@@ -764,6 +765,10 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
                 d.report[what] = json!(reached);
             }
         }
+        let under = d.things.iter().filter(|t| State::of(&t.record).under_the_street(&t.record.kind)).count();
+        if under > 0 {
+            d.report["under_ground"] = json!(under);
+        }
         let anonymous = d.things.iter().filter(|t| t.record.origin.as_ref().is_some_and(|o| o.source.is_none())).count();
         if anonymous > 0 {
             d.report["without_identifier"] = json!(anonymous);
@@ -831,6 +836,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             burst.entities.append(&mut t.views);
         }
     }
+    burst.entities.sort_by_key(|e| matches!(e, EntityType::Text(_)));
     let count = burst.entities.len();
     let mut list: Vec<String> = bridge::xrecords_list(&path(DELIVERY_PATH))?
         .into_iter()
@@ -1045,10 +1051,11 @@ pub fn refused(report: &Json) -> Option<String> {
     report["refused"].as_u64().filter(|n| *n > 0).map(|n| format!("{n} {}: {}", tr("niet geplaatst", "not placed"), said.join("; ")))
 }
 
-pub fn beyond_the_area(report: &Json) -> Vec<String> {
+pub fn drawn_otherwise(report: &Json) -> Vec<String> {
     let total = |key: &str| report["layers"].as_array().into_iter().flatten().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let said = [
         ("cut_at_area", tr("afgesneden op de rand van het gebied; alleen het deel erbinnen is getekend", "cut at the edge of the area; only the part inside is drawn")),
+        ("under_ground", tr("onder maaiveld; gestreept getekend op een eigen laag", "under ground; drawn dashed on a layer of their own")),
         ("around_area", tr("om het hele gebied heen: er loopt hier geen grens, alleen de naam is getekend", "around the whole area: no boundary runs here, only the name is drawn")),
     ];
     said.into_iter().filter(|(key, _)| total(key) > 0).map(|(key, what)| format!("{} {what}", total(key))).collect()
@@ -1088,7 +1095,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(left_out_for_being_empty(report));
     parts.extend(said_of_the_file(report));
     parts.extend(measured_series(report));
-    parts.extend(beyond_the_area(report));
+    parts.extend(drawn_otherwise(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));
@@ -1131,5 +1138,5 @@ pub fn says(report: &Json) -> String {
 }
 
 pub fn status_of(r: &Record) -> Status {
-    r.status.iter().max_by_key(|(layer, _)| *layer).map_or(Status::Unknown, |(_, status)| *status)
+    State::of(r).status
 }

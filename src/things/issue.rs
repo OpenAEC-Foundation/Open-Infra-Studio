@@ -609,7 +609,7 @@ fn stale(doc: &CadDocument) -> Result<Stale, String> {
         let Some(r) = records.get(&id) else { continue };
         let Some(kind) = kinds.get(&r.kind) else { continue };
         let Some(template) = label_template(kind) else { continue };
-        let words = views::plan::label_words(kind, &template, &|n| r.value(kind, n), place::status_of(r), language);
+        let words = views::plan::label_words(kind, &template, &|n| r.value(kind, n), views::State::of(r), language);
         if t.value != words {
             let mut t = t.clone();
             t.value = words;

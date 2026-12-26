@@ -54,6 +54,7 @@ pub struct Report {
     pub identities: Vec<(Handle, String, ocs_plugin_api::host::ExtendedDataRecord)>,
     pub things: BTreeMap<String, usize>,
     pub without_body: BTreeMap<String, usize>,
+    pub on_ground_unstated: usize,
     pub things_skipped: BTreeMap<String, usize>,
     pub datums: Vec<String>,
 }
@@ -111,6 +112,9 @@ impl Report {
         }
         for (sentence, n) in &self.without_body {
             s.push_str(&format!(". {n}× {sentence}"));
+        }
+        if self.on_ground_unstated > 0 {
+            s.push_str(&format!(". {}", crate::things::views::at_ground_unstated(self.on_ground_unstated, if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" })));
         }
         if !self.things_skipped.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
@@ -1601,7 +1605,10 @@ impl<'a, W: Write> Exporter<'a, W> {
         for t in &found {
             let own = kinds.get(&t.record.kind).zip(things_ifc::spot(t)).and_then(|(kind, at)| converted.as_mut()?.record(&t.record, kind, at));
             match things_ifc::element(t, own.as_ref(), &cx) {
-                Ok(el) => out.push(el),
+                Ok(el) => {
+                    report.on_ground_unstated += usize::from(el.on_ground_unstated);
+                    out.push(el);
+                }
                 Err(why) => *report.things_skipped.entry(why.says()).or_insert(0) += 1,
             }
         }

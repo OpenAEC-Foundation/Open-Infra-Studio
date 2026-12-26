@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value};
 use crate::lang::tr;
 use crate::sources::form::{self, Problem, Problems};
 use crate::things::kinds::Kinds;
+use crate::things::record::{Lies, Status};
 
 #[derive(Clone, Copy)]
 enum Node {
@@ -15,6 +16,8 @@ enum Node {
     KindFrom,
     Status,
     StatusRule,
+    Lies,
+    LiesRule,
     Missing,
     Outside,
     Together,
@@ -53,9 +56,12 @@ impl Node {
             Node::PropertySource => shape::<form::PropertySource>(value),
             Node::Evidence => shape::<form::Evidence>(value),
             Node::KindFrom => shape::<form::FieldMap<String>>(value),
-            Node::Status if value.get("all").is_none() && value.is_object() => shape::<form::StatusMapping>(value),
-            Node::StatusRule => shape::<form::StatusMapping>(value),
-            Node::Status => shape::<std::collections::BTreeMap<String, crate::things::record::Status>>(value),
+            Node::Status if value.get("all").is_none() && value.is_object() => shape::<form::Mapping<Status>>(value),
+            Node::StatusRule => shape::<form::Mapping<Status>>(value),
+            Node::Status => shape::<std::collections::BTreeMap<String, Status>>(value),
+            Node::Lies if value.get("all").is_none() && value.is_object() => shape::<form::Mapping<Lies>>(value),
+            Node::LiesRule => shape::<form::Mapping<Lies>>(value),
+            Node::Lies => shape::<std::collections::BTreeMap<String, Lies>>(value),
             Node::Outside => shape::<form::Outside>(value),
             Node::Together => shape::<form::Together>(value),
             Node::Missing if value.is_object() => shape::<form::DeclaredEmpty>(value),
@@ -80,7 +86,7 @@ impl Node {
     fn keys(self, value: &Value) -> Option<Vec<String>> {
         let object = value.as_object()?;
         let fixed = match self {
-            Node::Status if object.contains_key("all") => return Some(vec!["all".into()]),
+            Node::Status | Node::Lies if object.contains_key("all") => return Some(vec!["all".into()]),
             Node::Missing => return Some(vec!["field".into(), "values".into()]),
             Node::Encoding => return Some(vec!["rgb24".into(), "band".into()]),
             other => other,
@@ -110,6 +116,8 @@ impl Node {
             (Node::Meaning, "kind_from") => Holds::One(Node::KindFrom),
             (Node::Meaning, "status") if value.is_array() => Holds::List(Node::StatusRule),
             (Node::Meaning, "status") => Holds::One(Node::Status),
+            (Node::Meaning, "lies") if value.is_array() => Holds::List(Node::LiesRule),
+            (Node::Meaning, "lies") => Holds::One(Node::Lies),
             (Node::Meaning, "properties") => Holds::Map(Node::PropertySource),
             (Node::Meaning, "evidence") => Holds::Map(Node::Evidence),
             (Node::PropertySource, "missing") => Holds::List(Node::Missing),
@@ -148,7 +156,7 @@ fn join(at: &str, key: &str) -> String {
 const STAND_INS: [fn() -> Value; 6] = [|| json!("x"), || json!(1), || json!([]), || json!({}), || json!(false), || json!([0, 0, 0, 0])];
 
 fn missing_fields(node: Node, object: &Map<String, Value>) -> Vec<(String, Value)> {
-    if matches!(node, Node::Status) && object.contains_key("all") {
+    if matches!(node, Node::Status | Node::Lies) && object.contains_key("all") {
         return Vec::new();
     }
     let mut probe = Map::new();

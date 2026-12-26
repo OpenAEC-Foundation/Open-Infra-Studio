@@ -2,34 +2,62 @@
   "attribution": "Kadaster, Basisregistratie Grootschalige Topografie (BGT)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-gap-65",
-    "checked": "2026-12-24T16:43:57.131228017+01:00",
-    "digest": "26de56fe66bdd24c",
+    "by": "checker-coordinator",
+    "checked": "2026-12-24T17:25:40.546197350+01:00",
+    "digest": "af90cbcef70a0dc3",
     "expect": {
       "values": [
         {
-          "equals": "cycleway",
-          "id": "G0503.059bd03f392749e5a8bc0a312263ed45",
+          "equals": "underground",
+          "id": "L0002.65b18d50ec9048e08d0198ae4134bf6f",
           "layer": "wegdeel",
-          "property": "function",
+          "property": "lies",
           "tolerance": 0.0
         },
         {
           "equals": "asphalt",
-          "id": "G0503.059bd03f392749e5a8bc0a312263ed45",
+          "id": "L0002.65b18d50ec9048e08d0198ae4134bf6f",
+          "layer": "wegdeel",
+          "property": "surface",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "underground",
+          "id": "L0002.8e968e2c23744d2d8895b28187b185cc",
+          "layer": "wegdeel",
+          "property": "lies",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "asphalt",
+          "id": "L0002.8e968e2c23744d2d8895b28187b185cc",
+          "layer": "wegdeel",
+          "property": "surface",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "on_ground_surface",
+          "id": "G0935.1c4f29c21d194253b0cdd20dd0da3fb5",
+          "layer": "wegdeel",
+          "property": "lies",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "concrete",
+          "id": "G0935.1c4f29c21d194253b0cdd20dd0da3fb5",
           "layer": "wegdeel",
           "property": "surface",
           "tolerance": 0.0
         }
       ]
     },
-    "result": "68 objects, 18 pieces of evidence found",
+    "result": "43 objects, 22 pieces of evidence found",
     "sample": {
       "area": [
-        83892.0,
-        448119.0,
-        84092.0,
-        448319.0
+        177700.0,
+        317900.0,
+        177900.0,
+        318100.0
       ],
       "crs": "EPSG:28992"
     }
@@ -104,6 +132,10 @@
   "meaning": {
     "complete": "unknown",
     "evidence": {
+      "height_order": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Het niveaugetal geeft geen informatie over de absolute hoogte van een object."
+      },
       "identifier": {
         "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
         "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
@@ -115,6 +147,10 @@
       "kind": {
         "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
         "says": "Kleinste functioneel onafhankelijk stukje van een NEN 3610 Weg met gelijkblijvende, homogene eigenschappen en relaties en primair bedoeld voor gebruik door weg-, spoor- en vliegverkeer te land."
+      },
+      "lies": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Hiervoor wordt gebruik gemaakt van niveaus die aangeven of een object zich op maaiveldniveau (niveau 0) bevindt of op een onder- of bovenliggend niveau."
       },
       "properties.function": {
         "at": "field functie",
@@ -133,17 +169,31 @@
         "says": "De BGT bevat alleen die objecten die de bestaande situatie in de werkelijkheid representeren."
       }
     },
+    "height_order": "relatieve_hoogteligging",
     "identifier": [
       "lokaal_id"
     ],
     "identity": "stable_across_deliveries",
-    "keep": [
-      "relatieve_hoogteligging"
-    ],
     "kind_from": {
       "field": "status",
       "map": {
         "bestaand": "road_surface"
+      }
+    },
+    "lies": {
+      "field": "relatieve_hoogteligging",
+      "map": {
+        "-1": "underground",
+        "-2": "underground",
+        "-3": "underground",
+        "-4": "underground",
+        "-5": "underground",
+        "0": "on_ground_surface",
+        "1": "suspended_or_elevated",
+        "2": "suspended_or_elevated",
+        "3": "suspended_or_elevated",
+        "4": "suspended_or_elevated",
+        "5": "suspended_or_elevated"
       }
     },
     "properties": {
@@ -214,11 +264,11 @@
     "nl": "Wegdeel (BGT)"
   },
   "note": {
-    "en": "Roads in a tunnel, on a viaduct or under a deck are drawn and counted as if they belong to the street. The drawing does not say which those are, but where roads or footways overlap in it, one lies above the other. Compare with the aerial photo before you count: where the drawing has a road and the photo shows none, something usually covers it: a deck, a building, a tunnel or only trees. In a section and in IFC the height comes from the ground in the drawing; in a tunnel, under a deck or on a viaduct it can be wrong or missing. For a public transport lane (OV-baan), a home zone (woonerf) or a bridleway (ruiterpad) the function stays unknown. Railway beds, runways, taxiways and paved verges are missing. We do not know whether the source is complete.",
-    "nl": "Wegen in een tunnel, op een viaduct of onder een dek worden getekend en geteld alsof ze bij de straat horen. De tekening zegt niet welke dat zijn, maar waar wegen of voetpaden elkaar in de tekening overlappen, ligt het ene boven het andere. Vergelijk met de luchtfoto voordat je telt: waar de tekening een weg heeft en de foto niet, ligt er meestal iets overheen: een dek, een gebouw, een tunnel of alleen bomen. In een doorsnede en in IFC komt de hoogte uit het maaiveld in de tekening; in een tunnel, onder een dek of op een viaduct kan die fout zijn of ontbreken. Bij een OV-baan, woonerf of ruiterpad blijft de functie onbekend. Spoorbanen, start- en taxibanen en verharde bermen ontbreken. Of de bron volledig is, weten we niet."
+    "en": "Roads under ground, such as in a tunnel, are dashed on a layer of their own. Roads under and above ground are counted apart. Where roads or footways overlap in the drawing, one lies above the other. Compare with the aerial photo before you count: where the drawing has a road and the photo shows none, something usually covers it: a deck, a building, a tunnel or only trees. The source gives no heights. In a section and in IFC a road on the ground gets its height from the ground in the drawing; a road under or above ground stays out of the section, and has only its plan shape in IFC, until you give it a level. For a public transport lane (OV-baan), a home zone (woonerf) or a bridleway (ruiterpad) the function stays unknown. Railway beds, runways, taxiways and paved verges are missing. We do not know whether the source is complete.",
+    "nl": "Wegen onder maaiveld, zoals in een tunnel, staan gestreept op een eigen laag. Wegen onder en boven maaiveld worden apart geteld. Waar wegen of voetpaden elkaar in de tekening overlappen, ligt het ene boven het andere. Vergelijk met de luchtfoto voordat je telt: waar de tekening een weg heeft en de foto niet, ligt er meestal iets overheen: een dek, een gebouw, een tunnel of alleen bomen. De bron geeft geen hoogtes. In een doorsnede en in IFC krijgt een weg op maaiveld zijn hoogte uit het maaiveld in de tekening; een weg onder of boven maaiveld blijft uit de doorsnede, en heeft in IFC alleen zijn vorm in plan, tot je hem een hoogte geeft. Bij een OV-baan, woonerf of ruiterpad blijft de functie onbekend. Spoorbanen, start- en taxibanen en verharde bermen ontbreken. Of de bron volledig is, weten we niet."
   },
   "request_crs": "EPSG:28992",
-  "revision": 6,
+  "revision": 7,
   "subject": "roads",
   "technique": "ogcapi_features",
   "terms": {

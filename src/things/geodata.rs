@@ -139,6 +139,8 @@ fn fields(id: Uuid, record: &Record, kind: Option<&Kind>, delivery: Option<&thin
         Field::text("kind", tr("Soort", "Kind"), Some(record.kind.clone())),
         Field::text("laag", tr("Laag", "Layer"), Some(layer.to_owned())),
         Field::text("status", "Status", Some(things_ifc::status_word(status_of(record)))),
+        Field::text("vertical_position", tr("Ligging", "Position"), things_ifc::position_word(&record.kind, record)),
+        Field::text("height_order", tr("Hoogteligging bij de bron", "Height order at the source"), origin.and_then(|o| o.height_order.clone())),
         Field::text("source_id", tr("Id bij de bron", "Id at the source"), origin.and_then(|o| o.source.clone())),
         Field::text("source", tr("Bron", "Source"), origin.map(|o| o.form.clone())),
         Field::text("attribution", tr("Bronvermelding", "Attribution"), delivery.map(|d| d.attribution.clone())),

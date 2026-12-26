@@ -352,7 +352,12 @@ impl Look<'_> {
         }
         if let Some(status) = &meaning.status {
             for rule in status.rules() {
-                words(status.claim(rule), &rule.field, rule.map.keys().cloned().collect(), false, named(&rule.map));
+                words(status.claim("status", rule), &rule.field, rule.map.keys().cloned().collect(), false, named(&rule.map));
+            }
+        }
+        if let Some(lies) = &meaning.lies {
+            for rule in lies.rules() {
+                words(lies.claim("lies", rule), &rule.field, rule.map.keys().cloned().collect(), false, named(&rule.map));
             }
         }
         if let Some(super::form::LineStart::Field(from)) = &meaning.start {

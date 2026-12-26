@@ -11,7 +11,7 @@ use crate::datum::Datum;
 use crate::lang::tr;
 use crate::things::kinds::Kind;
 
-use super::{packed, Cell, Elevation, Kept, Layer, Origin, Read, Reason, Record, Status, Target, Value};
+use super::{packed, state, Cell, Elevation, Kept, Layer, Lies, Origin, Read, Reason, Record, Status, Target, Value};
 
 pub const APP: &str = "IFCX";
 const BUDGET: usize = 7_500;
@@ -22,6 +22,7 @@ const KIND: &str = "openaec::infra::kind";
 const REVISION: &str = "openaec::infra::revision";
 const FINGERPRINT: &str = "openaec::infra::fingerprint";
 const STATUS: &str = "openaec::infra::status";
+const LIES: &str = "openaec::infra::vertical_position";
 const ORIGIN: &str = "openaec::infra::origin";
 const STATEMENTS: &str = "openaec::infra::statements";
 const LINKS: &str = "openaec::links";
@@ -92,6 +93,8 @@ struct Source {
     version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quality: Option<String>,
+    #[serde(default, rename = "heightOrder", skip_serializing_if = "Option::is_none")]
+    height_order: Option<String>,
     content: String,
     #[serde(flatten)]
     more: Map<String, Json>,
@@ -357,6 +360,20 @@ fn kept(out: &mut Map<String, Json>, name: &str) -> Vec<Json> {
     }
 }
 
+fn layered<T: Serialize>(name: &str, said: &[(Layer, T)], out: &mut Map<String, Json>, statements: &mut Vec<Statement>) {
+    let counting = said.iter().map(|(layer, _)| *layer).max();
+    for (layer, value) in said {
+        if Some(*layer) != counting {
+            statements.push(Statement { text: Some(word(value)), ..Statement::new(name, *layer) });
+            continue;
+        }
+        out.insert(name.into(), json!(value));
+        if *layer != Layer::Supplied {
+            statements.push(Statement::new(name, *layer));
+        }
+    }
+}
+
 fn space(kind: &str) -> String {
     format!("openaec::infra::{}::", kind.split('@').next().unwrap_or(kind))
 }
@@ -390,20 +407,11 @@ impl Record {
         out.insert(REVISION.into(), json!(self.rev));
         out.insert(FINGERPRINT.into(), json!(format!("{:016x}", self.fp)));
         if let Some(o) = &self.origin {
-            let source = Source { delivery: o.delivery, form: o.form.clone(), layer: o.layer.clone(), row: o.row, id: o.source.clone(), version: o.version.clone(), quality: o.quality.clone(), content: format!("{:016x}", o.content), more: o.more.clone() };
+            let source = Source { delivery: o.delivery, form: o.form.clone(), layer: o.layer.clone(), row: o.row, id: o.source.clone(), version: o.version.clone(), quality: o.quality.clone(), height_order: o.height_order.clone(), content: format!("{:016x}", o.content), more: o.more.clone() };
             out.insert(ORIGIN.into(), serde_json::to_value(source).map_err(|e| e.to_string())?);
         }
-        let counting = self.status.iter().map(|(layer, _)| *layer).max();
-        for (layer, status) in &self.status {
-            if Some(*layer) == counting {
-                out.insert(STATUS.into(), json!(status));
-                if *layer != Layer::Supplied {
-                    statements.push(Statement::new(STATUS, *layer));
-                }
-            } else {
-                statements.push(Statement { text: Some(word(status)), ..Statement::new(STATUS, *layer) });
-            }
-        }
+        layered(STATUS, &self.status, &mut out, &mut statements);
+        layered(LIES, &self.lies, &mut out, &mut statements);
         let space = space(&self.kind);
         for (name, values) in &self.properties {
             let property = format!("{space}{name}");
@@ -464,7 +472,7 @@ fn read(text: &str) -> Result<Record, String> {
     }
     if let Some(origin) = attributes.remove(ORIGIN) {
         let s: Source = meaning(ORIGIN, origin)?;
-        record.origin = Some(Origin { form: s.form, layer: s.layer, delivery: s.delivery, row: s.row, content: hexadecimal(&s.content)?, source: s.id, version: s.version, quality: s.quality, more: s.more });
+        record.origin = Some(Origin { form: s.form, layer: s.layer, delivery: s.delivery, row: s.row, content: hexadecimal(&s.content)?, source: s.id, version: s.version, quality: s.quality, height_order: s.height_order, more: s.more });
     }
     if let Some(class) = attributes.get(CLASS).and_then(|v| meaning::<Class>(CLASS, v).ok()).filter(|c| c.uri.strip_prefix(CLASSES) == Some(c.code.as_str())) {
         attributes.remove(CLASS);
@@ -485,30 +493,36 @@ fn read(text: &str) -> Result<Record, String> {
     let statements: Vec<Json> = attributes.remove(STATEMENTS).map(|v| meaning(STATEMENTS, v)).transpose()?.unwrap_or_default();
     let mut own: BTreeMap<String, Vec<Json>> = attributes.keys().filter(|key| key.starts_with(&space)).map(|key| (key.clone(), Vec::new())).collect();
     let mut theirs = Vec::new();
-    let mut layer_of_status = Layer::Supplied;
+    let mut counting: BTreeMap<String, Layer> = BTreeMap::new();
     for statement in statements {
         let property = statement.get("property").and_then(Json::as_str).unwrap_or_default();
         if property.starts_with(&space) {
             own.entry(property.into()).or_default().push(statement);
-        } else if property == STATUS || property.starts_with(LINKED) {
+        } else if property == STATUS || property == LIES || property.starts_with(LINKED) {
             let s: Statement = serde_json::from_value(statement).map_err(|e| format!("{STATEMENTS}: {e}"))?;
             if let Some(role) = s.property.strip_prefix(LINKED) {
                 record.relations.push((role.into(), Target::Source(s.text.unwrap_or_default())));
                 continue;
             }
-            let layer = s.layer;
+            let (property, layer) = (s.property.clone(), s.layer);
             match s.value()? {
-                Some(Value::Text(status)) => record.status.push((layer, meant(&status)?)),
-                None => layer_of_status = layer.max(layer_of_status),
-                _ => return Err(format!("statement on {STATUS}")),
+                Some(Value::Text(status)) if property == STATUS => record.status.push((layer, meant(&status)?)),
+                Some(Value::Text(lies)) => record.lies.push((layer, meant(&lies)?)),
+                None => {
+                    let known = counting.entry(property).or_insert(layer);
+                    *known = layer.max(*known);
+                }
+                _ => return Err(format!("statement on {property}")),
             }
         } else {
             theirs.push(statement);
         }
     }
     if let Some(status) = attributes.remove(STATUS).and_then(|v| meaning::<String>(STATUS, v).ok()) {
-        record.status.push((layer_of_status, meant::<Status>(&status)?));
-        record.status.sort_by_key(|(layer, _)| *layer);
+        state(&mut record.status, counting.get(STATUS).copied().unwrap_or(Layer::Supplied), Some(meant::<Status>(&status)?));
+    }
+    if let Some(lies) = attributes.remove(LIES).and_then(|v| meaning::<String>(LIES, v).ok()) {
+        state(&mut record.lies, counting.get(LIES).copied().unwrap_or(Layer::Supplied), Some(meant::<Lies>(&lies)?));
     }
     for (key, statements) in own {
         let attribute: Option<Json> = attributes.remove(&key).map(|raw| meaning(&key, raw)).transpose()?;

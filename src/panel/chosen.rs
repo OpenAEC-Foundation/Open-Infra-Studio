@@ -11,11 +11,12 @@ use crate::bridge;
 use crate::lang::tr;
 use crate::sources::draft;
 use crate::things::kinds::{Kind, Property, ValueType};
-use crate::things::record::{Layer, Record, Status, Value};
+use crate::things::record::{Layer, Lies, Record, Status, Value};
 use crate::things::{change, copies, follow, originals, record, views};
 
 const MOST: usize = 20_000;
 const STATUSES: [(&str, Status); 7] = [("existing", Status::Existing), ("planned", Status::Planned), ("under_construction", Status::UnderConstruction), ("temporary", Status::Temporary), ("disused", Status::Disused), ("removed", Status::Removed), ("unknown", Status::Unknown)];
+const POSITIONS: [(&str, Lies); 3] = [("ground", Lies::OnGround), ("under", Lies::Under), ("over", Lies::Above)];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -184,10 +185,6 @@ fn said(kind: &Kind, r: &Record, property: &str, given: bool) -> Said {
     }
 }
 
-fn status_of(r: &Record) -> (Status, Option<Layer>) {
-    r.status.iter().max_by_key(|(l, _)| *l).map_or((Status::Unknown, None), |(l, s)| (*s, Some(*l)))
-}
-
 fn same(texts: Vec<String>) -> Option<String> {
     texts.first().filter(|first| texts.iter().all(|t| t == *first)).cloned()
 }
@@ -196,22 +193,30 @@ fn differ() -> String {
     tr("verschilt", "differs").into()
 }
 
-fn status_row(records: &[&Record]) -> Row {
-    let statuses: Vec<(Status, Option<Layer>)> = records.iter().map(|r| status_of(r)).collect();
-    let status_text = same(statuses.iter().map(|(s, _)| status_word(*s)).collect());
-    let status_by = same(statuses.iter().map(|(_, l)| l.map_or_else(|| tr("niet gezegd", "not stated").to_string(), |l| layer_word(l).to_string())).collect());
-    let status_code = statuses.first().map(|(s, _)| *s).filter(|_| status_text.is_some()).and_then(|s| STATUSES.iter().find(|(_, x)| *x == s).map(|(c, _)| c.to_string())).unwrap_or_default();
+fn stated_rows(records: &[&Record]) -> Vec<Row> {
+    let lies_word = |lies: Option<Lies>| views::lies_word(lies, draft::language()).to_string();
+    vec![
+        stated_row(change::STATUS, tr("Status", "Status"), records.iter().map(|r| r.status.as_slice()), &STATUSES, &|s| status_word(s.unwrap_or(Status::Unknown))),
+        stated_row(change::LIES, tr("Ligging", "Position"), records.iter().map(|r| r.lies.as_slice()), &POSITIONS, &lies_word),
+    ]
+}
+
+fn stated_row<'a, T: Copy + PartialEq + 'a>(property: &str, name: &str, said: impl Iterator<Item = &'a [(Layer, T)]> + Clone, terms: &[(&str, T)], word: &dyn Fn(Option<T>) -> String) -> Row {
+    let counting: Vec<Option<(Layer, T)>> = said.clone().map(|said| said.iter().max_by_key(|(l, _)| *l).copied()).collect();
+    let value = same(counting.iter().map(|c| word(c.map(|(_, t)| t))).collect());
+    let by = same(counting.iter().map(|c| c.map_or_else(|| tr("niet gezegd", "not stated").to_string(), |(l, _)| layer_word(l).to_string())).collect());
+    let term = counting.first().copied().flatten().map(|(_, t)| t).filter(|_| value.is_some());
     Row {
-        property: change::STATUS.into(),
-        name: tr("Status", "Status").into(),
-        value: status_text.unwrap_or_else(differ),
-        why: status_by.clone().unwrap_or_default(),
-        by: status_by.unwrap_or_default(),
+        property: property.into(),
+        name: name.into(),
+        value: value.unwrap_or_else(differ),
+        why: by.clone().unwrap_or_default(),
+        by: by.unwrap_or_default(),
         detail: String::new(),
-        raw: status_code,
+        raw: term.and_then(|t| terms.iter().find(|(_, x)| *x == t)).map(|(c, _)| c.to_string()).unwrap_or_default(),
         supplied: None,
-        own: records.iter().any(|r| r.status.iter().any(|(l, _)| *l != Layer::Supplied)),
-        terms: STATUSES.iter().map(|(c, s)| (c.to_string(), status_word(*s))).collect(),
+        own: said.flatten().any(|(l, _)| *l != Layer::Supplied),
+        terms: terms.iter().map(|(c, t)| (c.to_string(), word(Some(*t)))).collect(),
         editable: true,
         number: false,
         unit: "",
@@ -219,7 +224,7 @@ fn status_row(records: &[&Record]) -> Row {
 }
 
 fn rows_of(kind: &Kind, records: &[&Record], given: &dyn Fn(&str) -> bool) -> Vec<Row> {
-    let mut rows = vec![status_row(records)];
+    let mut rows = stated_rows(records);
     let mut named: Vec<(String, &String)> = kind.properties.keys().map(|p| (kind.property_name(p, draft::language()), p)).collect();
     named.sort();
     for (name, property) in named {
@@ -258,12 +263,13 @@ fn day(text: &str) -> String {
 
 fn details(rows: &mut [Row], shown: &Json, kind: &Kind, r: &Record, source: &str) {
     for row in rows.iter_mut() {
-        let said = if row.property == change::STATUS { &shown["status"] } else { &shown["properties"][&row.property] };
+        let stated = [change::STATUS, change::LIES].contains(&row.property.as_str());
+        let said = if stated { &shown[&row.property] } else { &shown["properties"][&row.property] };
         let mut parts: Vec<String> = Vec::new();
         for s in said.as_array().into_iter().flatten() {
             let layer = [Layer::Supplied, Layer::Corrected, Layer::Designed].into_iter().find(|l| serde_json::to_value(l).ok().as_ref() == Some(&s["layer"]));
             let value = match (layer, row.property.as_str()) {
-                (_, change::STATUS) => s["value"].as_str().unwrap_or_default().to_string(),
+                (_, change::STATUS | change::LIES) => s["value"].as_str().unwrap_or_default().to_string(),
                 (Some(l), p) => r.properties.get(p).and_then(|vs| vs.iter().find(|(at, _)| *at == l)).map(|(_, v)| draft::says(v, kind.property(p))).unwrap_or_default(),
                 (None, _) => continue,
             };
@@ -337,7 +343,7 @@ fn read(handles: &[Handle]) -> Result<Option<Chosen>, String> {
     }
     let title = by_kind.iter().map(|(k, list)| format!("{} × {}", list.len(), named(k))).collect::<Vec<_>>().join(", ");
     let all: Vec<&Record> = by_kind.values().flatten().copied().collect();
-    Ok(Some(Chosen { ids, title, rows: vec![status_row(&all)], history: Vec::new(), asked: false, more, quality: Vec::new() }))
+    Ok(Some(Chosen { ids, title, rows: stated_rows(&all), history: Vec::new(), asked: false, more, quality: Vec::new() }))
 }
 
 pub fn expect(panel: &mut Panel, property: &str, value: String, layer: Layer) {

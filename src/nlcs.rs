@@ -52,8 +52,26 @@ pub fn group_name(code: &str) -> &'static str {
     GROUPS.lines().skip(1).find_map(|l| l.split_once('\t').filter(|(c, _)| *c == code).map(|(_, d)| d.trim())).unwrap_or("")
 }
 
+const UNDER: &str = "_ONDER";
+const DASHED: &str = "ZZ-HIDDEN-SO";
+
+pub fn under_ground(mut layer: LayerSpec) -> LayerSpec {
+    if let Some((object, element)) = layer.name.rsplit_once('-') {
+        layer.name = format!("{object}{UNDER}-{element}");
+    }
+    if !ANNOTATION_ELEMENTS.iter().any(|element| layer.name.ends_with(&format!("-{element}"))) {
+        layer.linetype = DASHED.into();
+    }
+    layer
+}
+
 pub fn humanize(name: &str) -> String {
-    let lower = name.replace('_', " ").to_lowercase();
+    let lower = match name.strip_suffix(UNDER) {
+        Some(object) => format!("{object} onder maaiveld"),
+        None => name.to_owned(),
+    }
+    .replace('_', " ")
+    .to_lowercase();
     let mut c = lower.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
@@ -71,6 +89,12 @@ pub struct LayerName {
     pub group: String,
     pub object: String,
     pub element: String,
+}
+
+impl LayerName {
+    pub fn is_own_extension(&self) -> bool {
+        self.object.to_uppercase().ends_with(UNDER)
+    }
 }
 
 pub fn parse_layer(name: &str) -> Result<LayerName, String> {
@@ -236,7 +260,9 @@ pub fn object(id: u32) -> Option<&'static Object> {
 }
 
 pub fn object_by_name(group: &str, name: &str) -> Option<&'static Object> {
-    tables().by_name.get(&(group.to_uppercase(), name.to_uppercase())).and_then(|id| object(*id))
+    let (group, name) = (group.to_uppercase(), name.to_uppercase());
+    let known = |name: &str| tables().by_name.get(&(group.clone(), name.to_owned())).and_then(|id| object(*id));
+    known(&name).or_else(|| known(name.strip_suffix(UNDER)?))
 }
 
 pub fn color_rgb(n: u8) -> (u8, u8, u8) {
@@ -284,7 +310,8 @@ pub fn layer_of(obj: &Object, parsed: &LayerName, name: &str) -> LayerSpec {
         "T" => Element::T,
         _ => Element::G,
     };
-    LayerSpec { name: name.to_string(), ..layer(obj, parsed.status, &parsed.discipline, element) }
+    let spec = layer(obj, parsed.status, &parsed.discipline, element);
+    LayerSpec { name: name.to_string(), ..if parsed.is_own_extension() { under_ground(spec) } else { spec } }
 }
 
 pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {

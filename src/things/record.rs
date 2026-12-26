@@ -37,6 +37,20 @@ impl Status {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Lies {
+    #[serde(rename = "on_ground_surface")]
+    OnGround,
+    #[serde(rename = "underground")]
+    Under,
+    #[serde(rename = "suspended_or_elevated")]
+    Above,
+}
+
+impl Lies {
+    pub const ALL: [Lies; 3] = [Lies::OnGround, Lies::Under, Lies::Above];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reason {
     Absent,
@@ -143,6 +157,7 @@ pub struct Origin {
     pub source: Option<String>,
     pub version: Option<String>,
     pub quality: Option<String>,
+    pub height_order: Option<String>,
     #[serde(skip_serializing_if = "Map::is_empty")]
     pub more: Map<String, Json>,
 }
@@ -153,6 +168,8 @@ pub struct Record {
     pub rev: u32,
     pub fp: u64,
     pub status: Vec<(Layer, Status)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lies: Vec<(Layer, Lies)>,
     pub origin: Option<Origin>,
     pub properties: BTreeMap<String, Vec<(Layer, Value)>>,
     pub relations: Vec<(String, Target)>,
@@ -187,9 +204,24 @@ pub enum Read {
     Broken(String),
 }
 
+pub fn stated<T: Copy>(said: &[(Layer, T)], layer: Layer) -> Option<T> {
+    said.iter().find(|(at, _)| *at == layer).map(|(_, value)| *value)
+}
+
+pub fn counting<T: Copy>(said: &[(Layer, T)]) -> Option<T> {
+    said.iter().max_by_key(|(at, _)| *at).map(|(_, value)| *value)
+}
+
+pub fn state<T>(said: &mut Vec<(Layer, T)>, layer: Layer, value: Option<T>) -> Option<T> {
+    let old = said.iter().position(|(at, _)| *at == layer).map(|at| said.remove(at).1);
+    said.extend(value.map(|value| (layer, value)));
+    said.sort_by_key(|(at, _)| *at);
+    old
+}
+
 impl Record {
     pub fn new(kind: &str) -> Record {
-        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new(), kept: BTreeMap::new() }
+        Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), lies: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new(), kept: BTreeMap::new() }
     }
 
     pub fn datum(&self) -> Option<Datum> {
