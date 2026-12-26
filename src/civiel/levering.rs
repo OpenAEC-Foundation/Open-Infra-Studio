@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -407,8 +409,24 @@ fn stacked_with_claims<'a>(parts: impl Iterator<Item = (&'a str, GroundClaim)>) 
     stacked(shown.iter().map(String::as_str))
 }
 
+pub struct Terrains<'a> {
+    pub doc: &'a CadDocument,
+    read: RefCell<HashMap<&'static [char], Result<Ground, String>>>,
+}
+
+impl<'a> Terrains<'a> {
+    pub fn of(doc: &'a CadDocument) -> Terrains<'a> {
+        Terrains { doc, read: RefCell::default() }
+    }
+
+    pub fn ground(&self, statuses: &'static [char]) -> Result<Ground, String> {
+        self.read.borrow_mut().entry(statuses).or_insert_with(|| Ground::read(self.doc, statuses)).clone()
+    }
+}
+
+#[derive(Clone)]
 pub struct Ground {
-    sets: Vec<(char, Vec<Delivery>)>,
+    sets: Arc<Vec<(char, Vec<Delivery>)>>,
     used: BTreeSet<(usize, usize)>,
     references: HeightReferences,
     conflict: Option<(char, String, String, XY)>,
@@ -427,7 +445,7 @@ impl Ground {
                 (s, mine)
             })
             .collect();
-        Ok(Ground { sets, used: BTreeSet::new(), references: HeightReferences::default(), conflict: None })
+        Ok(Ground { sets: Arc::new(sets), used: BTreeSet::new(), references: HeightReferences::default(), conflict: None })
     }
 
     pub fn is_empty(&self) -> bool {

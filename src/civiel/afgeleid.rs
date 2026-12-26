@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::as_profiel::{self, Alignment, Pvi};
 use super::corridor::{self, trf, Assembly};
 use super::graaf::{self, UNREADABLE};
+use super::levering::Terrains;
 use super::terrein::{self, Tin};
 use super::{api, data_value, labels, profieltype, riool, Ctx};
 use crate::bridge;
@@ -84,8 +85,8 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(doc: &'a CadDocument) -> Reader<'a> {
-        Reader { doc, ground: graaf::Ground::read(doc), f: bridge::target().map_or(1.0, |t| t.unit_factor), known: HashMap::new() }
+    fn new(terrains: &Terrains<'a>) -> Reader<'a> {
+        Reader { doc: terrains.doc, ground: graaf::Ground::of(terrains), f: bridge::target().map_or(1.0, |t| t.unit_factor), known: HashMap::new() }
     }
 
     fn value(&mut self, key: &str) -> Option<String> {
@@ -194,8 +195,8 @@ fn standing(all: Vec<Drawn>) -> Result<Vec<Drawn>, String> {
     Ok(all.into_iter().filter(|d| api::parse_handle(&d.eerste).is_ok_and(|h| present.contains(&h))).collect())
 }
 
-pub fn sources(doc: &CadDocument, sources: &[Source]) -> Vec<(String, String)> {
-    let mut reader = Reader::new(doc);
+pub fn sources(terrains: &Terrains, sources: &[Source]) -> Vec<(String, String)> {
+    let mut reader = Reader::new(terrains);
     sources.iter().filter_map(Source::key).filter_map(|k| reader.value(&k).filter(|v| !v.starts_with(UNREADABLE)).map(|v| (k, v))).collect()
 }
 
@@ -344,11 +345,11 @@ fn follows(d: &Drawn, stale: &[Drawn]) -> Vec<String> {
         .collect()
 }
 
-pub fn state(doc: &CadDocument, opt: &super::CivielOptions) -> Result<State, String> {
-    let ctx = Ctx::new(opt)?;
+pub fn state(terrains: &Terrains, opt: &super::CivielOptions) -> Result<State, String> {
+    let (ctx, doc) = (Ctx::new(opt)?, terrains.doc);
     let recorded = standing(read())?;
     let known: HashSet<Handle> = recorded.iter().filter_map(|d| api::parse_handle(&d.eerste).ok()).collect();
-    let mut reader = Reader::new(doc);
+    let mut reader = Reader::new(terrains);
     let judged: Vec<(Drawn, Vec<String>)> = recorded
         .into_iter()
         .map(|d| {
@@ -384,7 +385,7 @@ pub fn state(doc: &CadDocument, opt: &super::CivielOptions) -> Result<State, Str
             _ => None,
         }).collect()))
         .collect();
-    for (name, why) in riool::outdated(&ctx, doc, &outdated) {
+    for (name, why) in riool::outdated(&ctx, terrains, &outdated) {
         out.total += 1;
         if !why.is_empty() {
             out.stale.push((name, why.join(", ")));

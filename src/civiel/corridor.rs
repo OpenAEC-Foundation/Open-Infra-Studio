@@ -1434,7 +1434,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let axis_hex = super::api::handle_text(axis_h);
     let corridor = format!("Corridor {name}");
     let was = super::LaidOn::of(doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str()) && super::data_value(e, "as_handle").is_none_or(|h| h == axis_hex)));
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(super::graaf::laid_along(axis_h)?))?;
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &was.or(super::graaf::laid_along(axis_h)?))?;
     let mut stations: Vec<f64> = al.stations(req.every.max(0.5) * f, true).into_iter().map(|s| s / f).collect();
     let (lo, hi) = asked_stretch(&al, len_m, req.from, req.to);
     if hi - lo < 0.5 {
@@ -1774,7 +1775,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if matches!(grade, Grade::Profile(_)) {
         sources.push(Source::Profile(axis_h));
     }
-    let sources = afgeleid::sources(&doc, &sources);
+    let sources = afgeleid::sources(&terrains, &sources);
     let ((handles, body_count, view_count), _, left) = super::rerun::replace(&corridor, Some(&run), |last| {
         let mut all = if last.is_empty() { earlier } else { last };
         all.extend(replaced.iter().flat_map(|r| super::rerun::drawn(&r.run)));

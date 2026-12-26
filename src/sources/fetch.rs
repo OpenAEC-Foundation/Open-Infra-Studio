@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{self, AtomicBool};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -21,6 +22,7 @@ const CUTS_OF_AN_ANSWER_WITH_ROOM_TO_SPARE: u32 = 2;
 const UNDER_A_USED_NUMBER: char = '\u{1d}';
 const WITHOUT_ITS_NUMBER: char = '\u{1c}';
 const ATTEMPTS: u32 = 3;
+const SILENCE_REMEMBERED: Duration = Duration::from_secs(180);
 const LONGEST_ADDRESS: usize = 2000;
 const LONGEST_SILENCE_WORTH_REPEATING: Duration = Duration::from_secs(15);
 const PAGE: u64 = 10_000;
@@ -921,6 +923,7 @@ impl<'a> Server<'a> {
 
     fn asked<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
         self.urls.borrow_mut().push(self.clean(url));
+        let attempts = if was_silent_lately(url) { 1 } else { attempts };
         let mut attempt = 0;
         loop {
             self.pace()?;
@@ -928,7 +931,9 @@ impl<'a> Server<'a> {
                 return Err(Fault::Cancelled);
             }
             self.requests.set(self.requests.get() + 1);
-            let error = match ask() {
+            let answer = ask();
+            remember_silence(url, matches!(&answer, Err(error) if error.unanswered));
+            let error = match answer {
                 Ok(answer) => return Ok(answer),
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
@@ -1041,6 +1046,23 @@ impl<'a> Server<'a> {
             return Err(Fault::Failed(format!("{} · {}", origin(&self.clean(&to)), tr("de server stuurt de volgende pagina naar een andere host; niet gevolgd", "the server sends the next page to another host; not followed"))));
         }
         Ok(to)
+    }
+}
+
+static SILENT_SERVERS: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+fn was_silent_lately(url: &str) -> bool {
+    let silent = SILENT_SERVERS.lock().unwrap_or_else(PoisonError::into_inner);
+    http::origin(url).and_then(|server| silent.get(&server)).is_some_and(|since| since.elapsed() < SILENCE_REMEMBERED)
+}
+
+fn remember_silence(url: &str, silent: bool) {
+    let Some(server) = http::origin(url) else { return };
+    let mut servers = SILENT_SERVERS.lock().unwrap_or_else(PoisonError::into_inner);
+    if silent {
+        servers.insert(server, Instant::now());
+    } else {
+        servers.remove(&server);
     }
 }
 
