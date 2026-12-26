@@ -3842,9 +3842,15 @@ pub(crate) fn sheets_were_made_again() {
 
 pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
     let all = sheets();
-    let boxed = |part: &EntityType| part.as_entity().bounding_box();
-    let frames: Vec<_> = all.iter().filter(|part| part.common().layer.contains("TEKENBLAD_KADER")).map(boxed).filter(|frame| frame.min.x <= area[0] && frame.min.y <= area[1] && frame.max.x >= area[2] && frame.max.y >= area[3]).collect();
-    all.into_iter().filter(|part| Some(boxed(part)).is_some_and(|part| frames.iter().any(|frame| part.min.x >= frame.min.x && part.max.x <= frame.max.x && part.min.y >= frame.min.y && part.max.y <= frame.max.y))).collect()
+    let boxed = |part: &EntityType| {
+        let around = part.as_entity().bounding_box();
+        [around.min.x, around.min.y, around.max.x, around.max.y]
+    };
+    let within = |inner: [f64; 4], outer: [f64; 4]| inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
+    let frames = |layer: &str| all.iter().filter(|part| part.common().layer.contains(layer)).map(boxed).collect::<Vec<_>>();
+    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| refresh::are_around_each_other(*map, area)).collect();
+    let sheets: Vec<_> = frames("TEKENBLAD_KADER").into_iter().filter(|sheet| maps.iter().any(|map| within(*map, *sheet))).collect();
+    all.iter().filter(|part| sheets.iter().any(|sheet| within(boxed(part), *sheet))).cloned().collect()
 }
 
 fn sheets() -> Vec<EntityType> {
