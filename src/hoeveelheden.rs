@@ -907,9 +907,94 @@ fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a Enti
 }
 
 struct Area<'a> {
+    object: &'a [String; 4],
     edge: Drawn<'a>,
     counted_by: Handle,
     islands: Vec<Drawn<'a>>,
+}
+
+impl Area<'_> {
+    fn filled(&self) -> f64 {
+        without(self.islands.iter().map(|island| island.edge.area), self.edge.edge.area)
+    }
+}
+
+struct Around<'a> {
+    outline: Drawn<'a>,
+    corners: Vec<[f64; 2]>,
+    extent: [f64; 4],
+}
+
+impl<'a> Around<'a> {
+    fn of(e: &'a EntityType) -> Option<Self> {
+        let outline = Drawn::of(e)?;
+        let corners = Enclosed::by(&outline.edge.ring).corners;
+        let extent = match outline.round {
+            Some(_) => extent_of(&[-1.0, 1.0].map(|side| [0, 1].map(|axis| outline.around[axis] + side * outline.reach))),
+            None => extent_of(&corners),
+        };
+        Some(Around { outline, corners, extent })
+    }
+
+    fn encloses(&self, p: [f64; 2]) -> bool {
+        match self.outline.round {
+            Some(EntityType::Circle(c)) => (p[0] - c.center.x).hypot(p[1] - c.center.y) <= c.radius,
+            Some(EntityType::Ellipse(e)) => {
+                let (x, y, long) = (p[0] - e.center.x, p[1] - e.center.y, e.major_axis.x.hypot(e.major_axis.y));
+                let along = (x * e.major_axis.x + y * e.major_axis.y) / long;
+                let across = (y * e.major_axis.x - x * e.major_axis.y) / long;
+                along.hypot(across / e.minor_axis_ratio) <= long
+            }
+            _ => crate::gis::vector::point_in_ring(p, &self.corners),
+        }
+    }
+
+    fn holds(&self, part: &Edge, extent: [f64; 4], f: f64) -> bool {
+        let slack = ON_THE_OUTLINE_M * f;
+        let mut side = 0;
+        let mut within = |p: [f64; 2], chord: f64| self.encloses(p) || self.outline.passes(p, chord, slack, &mut side);
+        (0..2).all(|axis| self.extent[axis] <= extent[axis] + slack && self.extent[axis + 2] >= extent[axis + 2] - slack)
+            && part.ring.iter().all(|(p, _)| within(*p, 0.0))
+            && part.halfway_sides().all(|(p, chord)| within(p, chord))
+    }
+}
+
+fn extent_of(points: &[[f64; 2]]) -> [f64; 4] {
+    points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
+}
+
+fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> HashMap<Handle, f64> {
+    let mut by_object: HashMap<[String; 4], Vec<&EntityType>> = parts.iter().map(|part| (part.object.clone(), Vec::new())).collect();
+    for e in entities {
+        if let Some(drawn) = by_object.get_mut(&object_drawn_by(e)) {
+            drawn.push(e);
+        }
+    }
+    let around: HashMap<&[String; 4], [Vec<Around>; 2]> = by_object
+        .iter()
+        .filter_map(|(object, drawn)| {
+            let mut outlines: Vec<Around> = drawn.iter().filter_map(|e| Around::of(e)).collect();
+            outlines.sort_by(|a, b| a.outline.edge.area.total_cmp(&b.outline.edge.area));
+            let (hatched, open): (Vec<Around>, Vec<Around>) = outlines.into_iter().partition(|around| hatched(around.outline.handle));
+            (!open.is_empty()).then_some((object, [open, hatched]))
+        })
+        .collect();
+    let mut within = HashMap::new();
+    for part in parts {
+        let Some([open, hatched]) = around.get(part.object) else { continue };
+        let corners = Enclosed::by(&part.edge.edge.ring).corners;
+        let (extent, area) = (extent_of(&corners), part.edge.edge.area);
+        let nearest = |outlines: &[Around]| {
+            let larger = outlines.partition_point(|around| around.outline.edge.area < area * (1.0 - LOST_BETWEEN_CORNERS));
+            let holds = |around: &&Around| around.outline.handle != part.counted_by && around.holds(&part.edge.edge, extent, f);
+            outlines[larger..].iter().find(holds).map(|around| (around.outline.handle, around.outline.edge.area))
+        };
+        let Some((outline, size)) = nearest(open) else { continue };
+        if nearest(hatched).is_none_or(|(_, nearer)| nearer >= size) {
+            *within.entry(outline).or_default() += part.filled();
+        }
+    }
+    within
 }
 
 struct Fills {
@@ -917,6 +1002,7 @@ struct Fills {
     left_out: HashMap<Handle, u64>,
     drawn_twice: HashSet<Handle>,
     holes: HashSet<Handle>,
+    hatched_within: HashMap<Handle, f64>,
 }
 
 impl Fills {
@@ -934,11 +1020,11 @@ fn object_drawn_by(e: &EntityType) -> [String; 4] {
     }
 }
 
-fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
+fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, f: f64) -> Fills {
     let mut outlines: HashMap<_, Vec<(Handle, f64)>> = HashMap::new();
     let mut by_object: HashMap<_, Vec<Drawn>> = HashMap::new();
     let mut hatches = Vec::new();
-    for e in entities {
+    for e in entities.clone() {
         if let (EntityType::Hatch(h), None) = (e, boundary_hatch(e)) {
             hatches.push((e.common().handle, object_drawn_by(e), &**h));
         }
@@ -949,7 +1035,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
             by_object.entry(object_drawn_by(e)).or_default().push(drawn);
         }
     }
-    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new() };
+    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new() };
     let mut parts: Vec<Area> = Vec::new();
     let mut outlined: HashMap<Handle, usize> = HashMap::new();
     let mut without_outline: HashMap<_, Vec<usize>> = HashMap::new();
@@ -998,7 +1084,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
                     own += 1;
                 }
             }
-            parts.push(Area { edge, counted_by: free.unwrap_or(*handle), islands: left_open });
+            parts.push(Area { object, edge, counted_by: free.unwrap_or(*handle), islands: left_open });
         }
         if own == 0 && areas > 0 {
             found.drawn_twice.insert(*handle);
@@ -1009,12 +1095,13 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Fills {
     for part in &parts {
         let has_outline = outlined.contains_key(&part.counted_by);
         if has_outline || partly.contains(&part.counted_by) {
-            *found.net.entry(part.counted_by).or_default() += without(part.islands.iter().map(|island| island.edge.area), part.edge.edge.area);
+            *found.net.entry(part.counted_by).or_default() += part.filled();
         }
         if has_outline {
             part.islands.iter().for_each(|island| found.leave_out(part.counted_by, &island.edge.ring, f));
         }
     }
+    found.hatched_within = hatched_within(&parts, entities, |outline| outlined.contains_key(&outline), f);
     let mut taken: HashSet<Handle> = outlined.into_keys().collect();
     for on in inner {
         if let Some((h, _)) = on.into_iter().find(|(h, _)| !taken.contains(h)) {
@@ -1120,16 +1207,16 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     };
     let lines = RoadLines::of(doc, f, &counted);
     let mut junctions: Vec<(String, crate::civiel::terrein::Tin)> = Vec::new();
-    let loose = || doc.model_space_entities().filter(|e| counted(e));
-    let mut fills = fills(loose(), f);
-    take_off_holes(doc, loose(), f, &mut fills);
+    let loose: Vec<&EntityType> = doc.model_space_entities().filter(|e| counted(e)).collect();
+    let mut fills = fills(loose.iter().copied(), f);
+    take_off_holes(doc, loose.iter().copied(), f, &mut fills);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
     let mut counted_areas = areas::Counted::default();
     let mut on_another = things.on_another;
     let mut symbols = Symbols::default();
     let library_part = host::output_parts(doc, f);
-    let mut bodies = Bodies::of(loose());
-    for e in loose() {
+    let mut bodies = Bodies::of(loose.iter().copied());
+    for e in loose.iter().copied() {
         let c = e.common();
         if fills.drawn_twice.contains(&c.handle) {
             continue;
@@ -1251,7 +1338,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if key.or_else(|| shape_key(e, f)).is_some_and(|key| counted_areas.before(row_key, areas::hashed(&(key, fills.left_out.get(&c.handle))), area)) {
             on_another += 1;
         } else {
-            row.area += area / (f * f);
+            row.area += (area - fills.hatched_within.get(&c.handle).unwrap_or(&0.0)).max(0.0) / (f * f);
         }
     }
     q.past_edge = things.past_edge;
@@ -1632,8 +1719,11 @@ mod tests {
         let pair = |other: &Vec<[f64; 2]>| vec![outline(&here), hatch(&[here.clone()]), outline(other), hatch(&[other.clone()])];
         let cases = [
             ("side by side", pair(&beside), 2, 200.0),
-            ("a hatch that leaves a corner of the outline out", vec![outline(&here), hatch(&[vec![[0.0, 0.0], [10.0, 0.0], [10.0, 9.0], [9.0, 10.0], [0.0, 10.0]]])], 2, 199.5),
-            ("a hatch over part of an outline", vec![outline(&here), hatch(&[block(0.0, 0.0, 4.0, 10.0)])], 2, 140.0),
+            ("a hatch that leaves a corner of the outline out", vec![outline(&here), hatch(&[vec![[0.0, 0.0], [10.0, 0.0], [10.0, 9.0], [9.0, 10.0], [0.0, 10.0]]])], 2, 100.0),
+            ("a hatch over part of an outline", vec![outline(&here), hatch(&[block(0.0, 0.0, 4.0, 10.0)])], 2, 100.0),
+            ("a square cut in two", vec![outline(&here), hatch(&[block(0.0, 0.0, 4.0, 10.0)]), hatch(&[block(4.0, 0.0, 6.0, 10.0)])], 3, 100.0),
+            ("a hatch that runs past the outline", vec![outline(&here), hatch(&[block(5.0, 0.0, 10.0, 10.0)])], 2, 200.0),
+            ("an outline and its hatch within a larger outline", vec![outline(&here), outline(&within), hatch(&[within.clone()])], 2, 100.0),
             ("hatched twice", vec![outline(&here), hatch(&[here.clone()]), hatch(&[here.clone()])], 1, 100.0),
             ("an island", vec![outline(&here), outline(&within), hatch(&[here.clone(), within.clone()])], 1, 84.0),
             ("one hatch over two areas, one hatched before", vec![outline(&here), outline(&apart), hatch(&[here.clone()]), hatch(&[here.clone(), apart.clone()])], 2, 180.0),
@@ -1669,12 +1759,19 @@ mod tests {
             h.common.layer = "Design path".into();
             EntityType::Hatch(Box::new(h))
         };
+        let circle = || {
+            let mut c = EntityType::Circle(Circle::from_center_radius(Vector3::new(0.0, 0.0, 0.0), 5.0));
+            c.common_mut().layer = "Design path".into();
+            c
+        };
         let turned = |ring: &Bulging| -> Bulging { ring.iter().map(|(x, y, bulge)| (-x, -y, *bulge)).collect() };
         let half = vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 0.0)];
         let bed = vec![(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)];
         let around_a_bed = vec![(0.0, 10.0, 0.0), (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (13.0, 10.0, 0.0), (13.0, -2.5, 0.0), (-3.0, -2.5, 0.0), (-3.0, 10.0, 0.0)];
         let cases = [
             ("two halves of a circle", vec![hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
+            ("a circle cut in two", vec![circle(), hatch(&[half.clone()]), hatch(&[turned(&half)])], 3, 25.0 * PI),
+            ("half a circle", vec![circle(), hatch(&[half.clone()])], 2, 25.0 * PI),
             ("two halves, one with an outline", vec![outline(&half), hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
             ("a bed within an outline around three sides of it", vec![outline(&around_a_bed), hatch(&[around_a_bed.clone()]), hatch(&[bed])], 2, 200.0),
             ("a circle hatched by its arcs, then with straight sides", vec![hatch(&[vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 1.0)]]), hatch(&[(0..72).map(|i| f64::from(i) * PI / 36.0).map(|t| (5.0 * t.cos(), 5.0 * t.sin(), 0.0)).collect()])], 1, 25.0 * PI),
