@@ -27,6 +27,7 @@ pub struct Export {
     pub version: u32,
     pub features: Vec<GeoFeature>,
     pub shape_crs: Option<String>,
+    pub system: Option<String>,
     pub frame: Option<Frame>,
     pub layers: Layers,
     pub linetypes: BTreeMap<String, LinetypeDef>,
@@ -240,6 +241,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
     let mut survey = SurveyShifts::default();
     for (table, geom_col, srs) in &tables {
         let from = files::gpkg_crs(&db, *srs);
+        out.system = out.system.take().or_else(|| from.clone());
         let survey_crs = files::gpkg_epsg(&db, *srs);
         let shift = Shift::new(from.as_deref().unwrap_or(crs), crs)?;
         let renamed = marker.as_ref().and_then(|m| m["kolommen"][table.as_str()].as_object().cloned()).unwrap_or_default();
@@ -423,6 +425,7 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
         ..Default::default()
     };
     let precise_from = out.shape_crs.clone().filter(|_| out.version >= 1);
+    out.system = precise_from.clone().or_else(|| Some("EPSG:4326".into()));
     let precise = match &precise_from {
         Some(from) => Some(Shift::new(from, crs)?),
         None => None,

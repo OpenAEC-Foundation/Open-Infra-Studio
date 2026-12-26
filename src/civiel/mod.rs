@@ -230,6 +230,14 @@ impl Ctx {
         crate::import::given_system(self.opt.source_crs.as_deref(), self.site.as_ref())
     }
 
+    pub(crate) fn position(&self, system: &str) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::position(system, &site.crs))
+    }
+
+    pub(crate) fn position_of_unstated_numbers(&self) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::Placement::current().position_of_a_file(false, &site.crs, &site.crs))
+    }
+
     pub fn to_drawing(&self, p: XY) -> XY {
         match &self.site {
             Some(s) => s.to_drawing(p, self.f),
@@ -387,7 +395,6 @@ pub struct Out {
 
 enum LayerWrite<'a> {
     Draw,
-    Import(&'a str),
     Append(Option<&'a str>, &'a [(ocs_plugin_api::host::codec::Handle, String)]),
 }
 
@@ -451,12 +458,14 @@ impl Out {
         Ok(refreshed)
     }
 
-    pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Import(group))
+    pub(crate) fn write_import(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::add_imported_entities(label, group, self.into_entities(), position))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
     }
 
-    pub(crate) fn write_from(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Append(Some(group), &[]))
+    pub(crate) fn write_from(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        Ok(bridge::Refreshed { drawn: self.write_to(label, LayerWrite::Append(Some(group), &[]))?, position, ..bridge::Refreshed::default() })
     }
 
     fn append(self, label: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
@@ -468,7 +477,6 @@ impl Out {
             let all = self.into_entities();
             let handles = match mode {
                 LayerWrite::Draw => bridge::add_entities_handles(label, all)?,
-                LayerWrite::Import(group) => bridge::add_imported_entities(label, group, all)?,
                 LayerWrite::Append(group, originals) => bridge::append_entities(label, group, all, originals)?,
             };
             api::note("elementen", handles.len());

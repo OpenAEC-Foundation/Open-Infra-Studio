@@ -27,6 +27,7 @@ pub(crate) struct Delivery {
     pub(crate) apart: fn(&EntityType) -> bool,
     pub(crate) left_out: HashMap<ObjectKey, LeftOut>,
     pub(crate) lies_at_no_height: fn(&EntityType) -> bool,
+    pub(crate) position: Position,
 }
 
 pub(crate) type ObjectKey = (Option<String>, String);
@@ -37,9 +38,9 @@ pub(crate) enum LeftOut {
     HeightsNotFetched,
 }
 
-impl Default for Delivery {
-    fn default() -> Self {
-        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false, left_out: HashMap::new(), lies_at_no_height: |_| false }
+impl Delivery {
+    pub(crate) fn placed(position: Position) -> Self {
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false, left_out: HashMap::new(), lies_at_no_height: |_| false, position }
     }
 }
 
@@ -972,6 +973,7 @@ pub(crate) struct Refreshed {
     pub(crate) incomplete: bool,
     pub(crate) older_maps: usize,
     pub(crate) beside: Option<f64>,
+    pub(crate) position: Position,
 }
 
 impl Refreshed {
@@ -980,7 +982,7 @@ impl Refreshed {
     }
 
     pub(crate) fn found_any(&self) -> bool {
-        !self.tell(String::new()).is_empty()
+        !self.tell_what_stood_here(String::new()).is_empty()
     }
 
     pub(crate) fn include(&mut self, other: Refreshed) {
@@ -996,12 +998,18 @@ impl Refreshed {
         self.incomplete |= other.incomplete;
         self.older_maps += other.older_maps;
         self.beside = self.beside.or(other.beside);
+        self.position.include(other.position);
         for (layer, count) in other.uncertain {
             *self.uncertain.entry(layer).or_default() += count;
         }
     }
 
     pub(crate) fn tell(&self, message: String) -> String {
+        let told = self.tell_what_stood_here(message);
+        if self.in_drawing() == 0 { told } else { self.position.follow(told) }
+    }
+
+    fn tell_what_stood_here(&self, message: String) -> String {
         use crate::lang::{tr, tr_format};
 
         let uncertain: usize = self.uncertain.values().sum();
@@ -1064,6 +1072,7 @@ struct Judged {
     relations: Relations,
     decision: Decision,
     beside: Option<f64>,
+    position: Position,
 }
 
 fn shifted_from(old: &Earlier, entity: &EntityType, piece: &Piece, per_metre: f64) -> Option<[f64; 2]> {
@@ -1112,11 +1121,11 @@ impl Judged {
             decision = Rule::decide(&mut earlier, &relations, source, entities, &arriving, delivery);
         }
         let beside = beside_the_new(&earlier, &decision.old, entities, &arriving);
-        Ok(Self { imports, earlier, relations, decision, beside })
+        Ok(Self { imports, earlier, relations, decision, beside, position: delivery.position.clone() })
     }
 
     fn counted(&self) -> (Refreshed, Vec<(&EntityType, usize)>) {
-        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, beside: self.beside, ..Refreshed::default() };
+        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, beside: self.beside, position: self.position.clone(), ..Refreshed::default() };
         let mut updates = Vec::new();
         for (old, fate) in self.earlier.iter().zip(&self.decision.old) {
             match fate {

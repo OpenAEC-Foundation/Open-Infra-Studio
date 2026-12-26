@@ -411,7 +411,7 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
     }
     progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
     let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::default() };
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::placed(ctx.position("EPSG:28992")) };
     let refreshed = out.refresh_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits, &delivery)?;
     let n = refreshed.in_drawing();
     super::api::note("panden", buildings.len());
@@ -575,7 +575,7 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         .map(|corner| to_site(corner).map(|q| site.to_drawing(q, f)).map(|q| [q[0], q[1], q[0], q[1]]))
         .collect::<Option<Vec<_>>>()
         .and_then(|corners| corners.into_iter().reduce(crate::bridge::union));
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::default() };
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::placed(ctx.position(&bron.src.crs)) };
     let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
     let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
@@ -1015,7 +1015,7 @@ fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, bron: super::Hoogteb
         clipped: true,
         left_out: std::mem::take(&mut ground.left_out),
         lies_at_no_height,
-        ..Delivery::default()
+        ..Delivery::placed(ctx.position("EPSG:28992"))
     };
     let refreshed = out.refresh_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), ground.bron.attribution().to_owned()], &delivery)?;
     let n = refreshed.in_drawing();
@@ -1580,7 +1580,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         apart: |e| crate::object_data::value(e, super::terrein::TERRAIN_ID).is_some(),
         left_out,
         lies_at_no_height,
-        ..Default::default()
+        ..crate::bridge::Delivery::placed(crate::gis::crs::Placement::current().position_of_a_file(given.is_some() || model.crs.is_some(), &crs, &site.crs))
     };
     let (refreshed, placed) = crate::bridge::credited(kind, ground.as_ref().map(|ground| ground.bron.attribution().to_owned()), || {
         let refreshed = out.refresh(kind, &crate::bridge::file_source(path), &delivery)?;
@@ -1893,7 +1893,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         complete: lev.contents.is_complete(),
         area: Some(area),
         clipped: true,
-        ..Delivery::default()
+        ..Delivery::placed(ctx.position("EPSG:28992"))
     };
     let refreshed = out.refresh_credited(&label, "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()], &delivery)?;
     let n = refreshed.in_drawing();

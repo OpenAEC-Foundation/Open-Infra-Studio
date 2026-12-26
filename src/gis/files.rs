@@ -47,6 +47,14 @@ pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, Stri
 }
 
 impl FileData {
+    pub fn system_is_known(&self) -> bool {
+        match self.format {
+            "CSV" => false,
+            "GeoJSON" => self.crs.is_some() || self.source_crs.is_some(),
+            _ => self.crs.is_some(),
+        }
+    }
+
     pub fn report(&self, message: String) -> String {
         report(message, &self.warnings)
     }

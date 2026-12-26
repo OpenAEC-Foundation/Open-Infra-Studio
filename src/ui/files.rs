@@ -380,6 +380,7 @@ impl FilesPage {
                     let edit = ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
                     if edit.changed() {
                         self.chosen_crs = Some(opt.crs.trim().to_owned());
+                        opt.crs_given = true;
                     }
                     self.crs_typing = edit.has_focus();
                     if self.chosen_crs.is_some() {

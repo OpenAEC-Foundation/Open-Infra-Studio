@@ -19,6 +19,7 @@ use crate::nlcs::{self, LayerSpec};
 #[derive(Clone, Debug)]
 pub struct FileOptions {
     pub crs: String,
+    pub crs_given: bool,
     pub layer: String,
     pub typed_layer: bool,
     pub split_by: Option<String>,
@@ -38,6 +39,7 @@ impl FileOptions {
                 None if data.format == "GeoJSON" => "EPSG:4326".into(),
                 None => site.crs.clone(),
             }),
+            crs_given: given.is_some(),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
             split_by: None,
@@ -197,7 +199,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             labels: opt.label_field.is_some(),
             area: opt.clip.then(|| site.drawing_rect(f)),
             clipped: opt.clip,
-            ..bridge::Delivery::default()
+            ..bridge::Delivery::placed(placement.position_of_a_file(opt.crs_given || data.system_is_known(), &opt.crs, &site.crs))
         })
     })?;
     bridge::zoom_extents();
@@ -211,7 +213,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
     );
-    Ok(data.report(crate::import::with_note(refreshed.tell(summary), &placement, site)))
+    Ok(data.report(refreshed.tell(summary)))
 }
 
 fn value_of(feat: &vector::Feature, split_by: Option<&str>) -> Option<String> {
@@ -313,7 +315,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     }
     let label = format!("GIS {source}");
     let n = rebuilt.entities.len();
-    let (handles, n_layers, notes) = bridge::credited(&label, [source.to_owned()], || {
+    let (refreshed, n_layers, notes) = bridge::credited(&label, [source.to_owned()], || {
         let mut notes: Vec<String> = Vec::new();
         let mut made = HashSet::new();
         for b in &to_make {
@@ -432,8 +434,9 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                 r.apply(c);
             }
         }
-        let handles = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities))?;
-        Ok((handles, layers.len(), notes))
+        let position = crate::gis::crs::Placement::current().position_of_a_file(export.system.is_some(), export.system.as_deref().unwrap_or(&site.crs), &site.crs);
+        let refreshed = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities), position)?;
+        Ok((refreshed, layers.len(), notes))
     })?;
     bridge::zoom_extents();
     let mut message = format!(
@@ -441,7 +444,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         tr("Open Infra-export teruggezet", "Open Infra export restored"),
         tr("versie", "version"),
         export.version,
-        handles.len().min(n),
+        refreshed.in_drawing().min(n),
         tr("elementen op", "entities on"),
         n_layers,
         tr("lagen", "layers"),

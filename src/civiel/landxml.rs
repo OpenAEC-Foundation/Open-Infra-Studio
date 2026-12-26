@@ -11,7 +11,6 @@ use crate::gis::site::{Metric, Site};
 use super::{record, Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
 use crate::gis::crs::{self, XY};
-use crate::lang::tr;
 use crate::nlcs::Element;
 use super::puntenwolk::trf;
 
@@ -150,7 +149,7 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
 
 const COMMAND: &str = "CIV_LANDXML ";
 
-fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<Option<String>, String> {
+fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<crs::Position, String> {
     let given = given.map(|code| plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))).transpose()?;
     let Some(system) = given.clone().or_else(|| x.stated_systems.iter().find_map(|said| plane_system(said, site))) else {
         let said = match x.stated_systems.first() {
@@ -165,16 +164,30 @@ fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<Optio
                 site.crs
             ),
         };
-        return Ok(Some(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", crate::import::with_file(COMMAND)))));
+        return Ok(crs::Position::said(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", crate::import::with_file(COMMAND)))));
     };
     if system == crs::without_height(&site.crs) {
-        return Ok(given.map(|given| trf!("Gelezen als {}, zoals opgegeven.", "Read as {}, as given.", given)));
+        return Ok(match given {
+            Some(given) => crs::Position::said(trf!("Gelezen als {}, zoals opgegeven.", "Read as {}, as given.", given)),
+            None => crs::position(&system, &site.crs),
+        });
     }
     let way_out = if given.is_some() { String::new() } else { crate::import::way_out(COMMAND, &system, site) };
-    converted(site, &system, x).map(|said| Some(crate::import::followed_by(said, &way_out))).map_err(|e| crate::import::followed_by(e, &way_out))
+    converted(site, &system, x).map(|position| position.followed_by(&way_out)).map_err(|e| crate::import::followed_by(e, &way_out))
 }
 
-fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<String, String> {
+fn position_without_a_project(x: &LandXml) -> crs::Position {
+    match x.stated_systems.first() {
+        Some(said) => crs::Position::said(trf!(
+            "Het bestand noemt '{}'; zonder projectlocatie is er niet omgerekend.",
+            "The file names '{}'; without a project location nothing was converted.",
+            said.chars().take(80).collect::<String>()
+        )),
+        None => crs::Position::not_known(),
+    }
+}
+
+fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<crs::Position, String> {
     let placement = crs::Placement::start();
     let to_site = placement.transformer(system, &site.crs)?;
     let unit = crs::plane_unit_in_metres(system);
@@ -193,7 +206,7 @@ fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<String, Strin
         alignment.segs = alignment.segs.iter().map(|seg| carried(seg, &place)).collect::<Result<_, _>>()?;
         placement.end_object(true);
     }
-    Ok(placement.note(&site.crs).unwrap_or_else(|| format!("{} {system} → {}: {}.", tr("Omgerekend", "Converted"), site.crs, crs::Accuracy::Exact.describe())))
+    Ok(placement.position(system, &site.crs))
 }
 
 pub fn parse(text: &str) -> Result<LandXml, String> {
@@ -389,7 +402,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         ));
     }
     let given = ctx.given_system()?;
-    let system = ctx.site.as_ref().map(|site| convert_to(site, given, &mut x)).transpose()?.flatten();
+    let position = ctx.site.as_ref().map(|site| convert_to(site, given, &mut x)).transpose()?.unwrap_or_else(|| position_without_a_project(&x));
     let existing_status = ctx.opt.nlcs.status;
     let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
@@ -525,7 +538,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 .collect();
             let delivery = crate::bridge::Delivery {
                 apart: |e| [super::terrein::TERRAIN_ID, "as"].iter().any(|key| crate::object_data::value(e, key).is_some()),
-                ..super::landmeten::from_a_file(&file, true, ctx.opt.point_labels)
+                ..super::landmeten::from_a_file(&file, true, ctx.opt.point_labels, position)
             };
             let refreshed = out.refresh(&label, "LandXML", &delivery)?;
             let handles = &refreshed.placed;
@@ -585,9 +598,6 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             " In this file {} overlap. Is one of them the design, read it with ONTWERP=<name>.",
             own.iter().map(|(a, b, top)| trf!("{} en {} ({} ligt boven)", "{} and {} ({} lies on top)", a, b, top)).collect::<Vec<_>>().join(", ")
         ));
-    }
-    if let Some(system) = system {
-        after.push_str(&format!(" {system}"));
     }
     Ok(refreshed.tell(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", "))))
 }

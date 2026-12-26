@@ -385,19 +385,20 @@ impl Description {
         let mut out = Out::default();
         let count = landmeten::draw_observations(&ctx, plan.rows.iter().map(|(p, f)| (p, f.as_slice())), &plan.source, &plan.reference, &mut out)?;
         let label = format!("{} {}", tr("Meetpunten", "Survey points"), plan.source);
-        bridge::with_import_undo(&label, || {
+        let position = crs::position(&plan.source_crs, &site.crs);
+        let refreshed = bridge::with_import_undo(&label, || {
             plan.unrecorded()?;
-            let handles = out.write_import(&label, "Landmeten")?;
-            landmeten::index_points(&handles, count);
-            Ok(())
+            let refreshed = out.write_import(&label, "Landmeten", position)?;
+            landmeten::index_points(&refreshed.drawn, count);
+            Ok(refreshed)
         })?;
         api::note("punten", count);
         api::note("met_hoogte", plan.heights.known);
         api::note("hoogtebereik_m", plan.heights.range);
         api::note("bron", self.id.clone());
         api::note("hoogtereferentie", plan.reference.datum.clone());
-        Ok(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
-            plan.heights.summary(count), self.height.datum, self.attribution))
+        Ok(refreshed.tell(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
+            plan.heights.summary(count), self.height.datum, self.attribution)))
     }
 }
 

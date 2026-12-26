@@ -1574,14 +1574,53 @@ impl Placement {
     }
 
     pub fn note(&self, site_crs: &str) -> Option<String> {
+        self.told(&self.source(site_crs)?, site_crs).filter(|told| told.worth_a_warning).map(|told| told.text)
+    }
+
+    pub fn position(&self, from: &str, site_crs: &str) -> Position {
+        let (from, to) = [from, site_crs].map(|code| normalize(&without_height(code))).into();
+        let told = self.told(&from, site_crs);
+        Position(Some(if from == to {
+            told.filter(|told| told.worth_a_warning).map_or_else(|| crate::lang::tr_format!(
+                "Geleverd in {to}, het stelsel van de tekening; niet omgerekend.",
+                "Delivered in {to}, the drawing's own system; not converted."
+            ), |told| told.text)
+        } else {
+            told.map_or_else(|| format!("{} {from} → {to}: {}.", tr("Omgerekend", "Converted"), Accuracy::Unknown.describe()), |told| told.text)
+        }))
+    }
+
+    pub fn position_of_a_map(&self, site_crs: &str) -> Position {
+        self.position(self.source(site_crs).as_deref().unwrap_or(site_crs), site_crs)
+    }
+
+    pub fn position_of_a_file(&self, known: bool, read_as: &str, site_crs: &str) -> Position {
+        let position = self.position(read_as, site_crs);
+        if known {
+            return position;
+        }
+        let read_as = normalize(read_as);
+        let unknown = crate::lang::tr_format!("Het coördinatenstelsel van het bestand is niet bekend; gelezen als {read_as}.", "The coordinate system of the file is not known; read as {read_as}.");
+        Position(Some(match position.0 {
+            Some(converted) if read_as != normalize(site_crs) => format!("{unknown} {converted}"),
+            _ => unknown,
+        }))
+    }
+
+    fn source(&self, site_crs: &str) -> Option<String> {
         let to = normalize(site_crs);
-        let all: Vec<Arc<Tally>> = self.0.tallies.lock().unwrap().clone();
-        let from = all.iter()
+        let all = self.0.tallies.lock().unwrap();
+        all.iter()
             .filter(|t| t.points.iter().any(|n| n.load(Ordering::Relaxed) > 0))
             .find_map(|t| if t.to == to && t.from != to { Some(t.from.clone()) } else if t.from == to && t.to != to { Some(t.to.clone()) } else { None })
-            .or_else(|| all.iter().any(|t| t.from == to && t.to == to && t.doubt.load(Ordering::Relaxed) > 0).then(|| to.clone()))?;
-        let tallies: Vec<Arc<Tally>> = all.into_iter()
+            .or_else(|| all.iter().any(|t| t.from == to && t.to == to && t.doubt.load(Ordering::Relaxed) > 0).then(|| to.clone()))
+    }
+
+    fn told(&self, from: &str, site_crs: &str) -> Option<Told> {
+        let (from, to) = (normalize(from), normalize(site_crs));
+        let tallies: Vec<Arc<Tally>> = self.0.tallies.lock().unwrap().iter()
             .filter(|t| (t.from == from && t.to == to) || (t.from == to && t.to == from))
+            .cloned()
             .collect();
         let objects = self.0.in_objects.load(Ordering::Relaxed);
         let mut used: Vec<(&Route, usize)> = Vec::new();
@@ -1635,7 +1674,7 @@ impl Placement {
                 let total: usize = levels.iter().map(|(_, n)| n).sum();
                 format!(" {} {worst_count} {} {total} {}, {} {rest}", tr("voor", "for"), tr("van", "of"), tr("objecten", "objects"), tr("de andere", "the others"))
             } else {
-                format!(" {}, {} {rest}", tr("in een deel van het kaartbeeld", "in part of the map image"), tr("elders", "elsewhere"))
+                format!(" {}, {} {rest}", tr("in een deel van het gebied", "in part of the area"), tr("elders", "elsewhere"))
             };
         }
         let ensemble = tallies.iter().find_map(|t| t.ensemble.clone());
@@ -1672,8 +1711,53 @@ impl Placement {
             }
         }
         let published = tallies.iter().any(|t| t.published.is_some());
-        (worst != Accuracy::Exact || ensemble.is_some() || later.is_some() || published).then(|| format!("{text}."))
+        Some(Told { text: format!("{text}."), worth_a_warning: worst != Accuracy::Exact || ensemble.is_some() || later.is_some() || published })
     }
+}
+
+struct Told {
+    text: String,
+    worth_a_warning: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Position(Option<String>);
+
+impl Position {
+    pub fn made_in_the_drawing() -> Self {
+        Self(None)
+    }
+
+    pub fn not_known() -> Self {
+        Self(Some(tr("Het coördinatenstelsel van het bestand is niet bekend.", "The coordinate system of the file is not known.").into()))
+    }
+
+    pub fn said(text: String) -> Self {
+        Self(Some(text))
+    }
+
+    pub fn followed_by(self, way_out: &str) -> Self {
+        Self(self.0.map(|said| crate::import::followed_by(said, way_out)))
+    }
+
+    pub fn include(&mut self, other: Position) {
+        match (&mut self.0, other.0) {
+            (Some(said), Some(more)) if !said.contains(&more) => *said = format!("{said} {more}"),
+            (said @ None, more) => *said = more,
+            _ => {}
+        }
+    }
+
+    pub fn follow(&self, message: String) -> String {
+        match &self.0 {
+            Some(said) => format!("{message} {said}"),
+            None => message,
+        }
+    }
+}
+
+pub fn position(from: &str, site_crs: &str) -> Position {
+    Placement::current().position(from, site_crs)
 }
 
 #[derive(PartialEq)]
