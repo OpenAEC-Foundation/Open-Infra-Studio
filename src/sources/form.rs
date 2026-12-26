@@ -9,7 +9,7 @@ use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::apart;
-use crate::things::record::{Reason, Status};
+use crate::things::record::{Lies, Reason, Status};
 use crate::things::kinds::{self, Kind, Kinds, Quantity, Shape, Unit, ValueType};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -439,23 +439,23 @@ pub struct FieldMap<T> {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct StatusMapping {
+pub struct Mapping<T> {
     pub field: String,
-    pub map: BTreeMap<String, Status>,
+    pub map: BTreeMap<String, T>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub optional: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged, deny_unknown_fields)]
-pub enum StatusSource {
-    Field(StatusMapping),
-    Priority(Vec<StatusMapping>),
-    All { all: Status },
+pub enum Stated<T> {
+    Field(Mapping<T>),
+    Priority(Vec<Mapping<T>>),
+    All { all: T },
 }
 
-impl StatusSource {
-    pub fn rules(&self) -> &[StatusMapping] {
+impl<T> Stated<T> {
+    pub fn rules(&self) -> &[Mapping<T>] {
         match self {
             Self::Field(one) => std::slice::from_ref(one),
             Self::Priority(rules) => rules,
@@ -463,10 +463,17 @@ impl StatusSource {
         }
     }
 
-    pub fn claim(&self, rule: &StatusMapping) -> String {
+    pub fn claim(&self, named: &str, rule: &Mapping<T>) -> String {
         match self {
-            Self::Priority(_) => format!("status.{}", rule.field),
-            _ => "status".into(),
+            Self::Priority(_) => format!("{named}.{}", rule.field),
+            _ => named.into(),
+        }
+    }
+
+    fn claims(&self, named: &str) -> BTreeSet<String> {
+        match self {
+            Self::Priority(rules) => rules.iter().map(|rule| self.claim(named, rule)).collect(),
+            _ => [named.to_owned()].into(),
         }
     }
 }
@@ -781,7 +788,11 @@ pub struct Meaning {
     #[serde(default)]
     pub complete: Complete,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<StatusSource>,
+    pub status: Option<Stated<Status>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lies: Option<Stated<Lies>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_order: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<LineStart>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1013,10 +1024,10 @@ impl Meaning {
         if !self.identifier.is_empty() {
             claims.push("identifier".to_owned());
         }
-        match &self.status {
-            Some(status @ StatusSource::Priority(rules)) => claims.extend(rules.iter().map(|rule| status.claim(rule)).collect::<BTreeSet<_>>()),
-            Some(_) => claims.push("status".to_owned()),
-            None => {}
+        claims.extend(self.status.iter().flat_map(|status| status.claims("status")));
+        claims.extend(self.lies.iter().flat_map(|lies| lies.claims("lies")));
+        if self.height_order.is_some() {
+            claims.push("height_order".to_owned());
         }
         if self.start.is_some() {
             claims.push("start".to_owned());
@@ -1090,6 +1101,10 @@ impl Meaning {
         if let Some(status) = &self.status {
             fields.extend(status.rules().iter().map(|rule| rule.field.clone()));
         }
+        if let Some(lies) = &self.lies {
+            fields.extend(lies.rules().iter().map(|rule| rule.field.clone()));
+        }
+        fields.extend(self.height_order.clone());
         if let Some(LineStart::Field(map)) = &self.start {
             fields.insert(map.field.clone());
         }
@@ -1886,7 +1901,7 @@ impl Form {
                 continue;
             };
             let possible = possible_kinds(meaning, kinds).unwrap_or_default();
-            if !possible.is_empty() && !["status", "position"].contains(&expected.property.as_str()) && !possible.iter().any(|k| k.property(&expected.property).is_some()) {
+            if !possible.is_empty() && !["status", "lies", "position"].contains(&expected.property.as_str()) && !possible.iter().any(|k| k.property(&expected.property).is_some()) {
                 let known: BTreeSet<&String> = possible.iter().flat_map(|k| k.properties.keys()).collect();
                 p.add(format!("{here}.property"), format!("«{}»", expected.property), format!("{} {}", tr("één van", "one of"), known.into_iter().cloned().collect::<Vec<_>>().join(", ")));
             }
@@ -1951,20 +1966,32 @@ fn tells_gone(field: &str, term: &str) -> bool {
     gone(&term) || gone(&field) && YES.contains(&term.as_str())
 }
 
-fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
-    if let Some(status) = &meaning.status {
-        let priority = matches!(status, StatusSource::Priority(_));
-        if priority && status.rules().is_empty() {
-            p.add(format!("{at}.status"), tr("lege lijst", "empty list"), tr("minstens één veld met een statustabel", "at least one field with a status map"));
+fn check_stated<'a, T>(at: String, stated: &'a Stated<T>, p: &mut Problems) -> Vec<(String, &'a Mapping<T>)> {
+    let priority = matches!(stated, Stated::Priority(_));
+    if priority && stated.rules().is_empty() {
+        p.add(at.clone(), tr("lege lijst", "empty list"), tr("minstens één veld met een tabel", "at least one field with a map"));
+    }
+    let rules: Vec<(String, &Mapping<T>)> = stated.rules().iter().enumerate().map(|(i, rule)| (if priority { format!("{at}[{i}]") } else { at.clone() }, rule)).collect();
+    for (path, rule) in &rules {
+        if !named(&rule.field) {
+            p.add(format!("{path}.field"), tr("lege veldnaam", "empty field name"), tr("de veldnaam zoals de leverancier hem schrijft", "the field name as the supplier writes it"));
         }
-        for (i, rule) in status.rules().iter().enumerate() {
-            let path = if priority { format!("{at}.status[{i}]") } else { format!("{at}.status") };
-            if !named(&rule.field) {
-                p.add(format!("{path}.field"), tr("lege veldnaam", "empty field name"), tr("de veldnaam zoals de leverancier hem schrijft", "the field name as the supplier writes it"));
-            }
-            if priority && rule.map.is_empty() {
-                p.add(format!("{path}.map"), tr("lege tabel", "empty map"), tr("minstens één veldwaarde met een status", "at least one field value with a status"));
-            }
+        if priority && rule.map.is_empty() {
+            p.add(format!("{path}.map"), tr("lege tabel", "empty map"), tr("minstens één veldwaarde", "at least one field value"));
+        }
+    }
+    rules
+}
+
+fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
+    if let Some(lies) = &meaning.lies {
+        check_stated(format!("{at}.lies"), lies, p);
+    }
+    if meaning.height_order.as_ref().is_some_and(|field| !named(field)) {
+        p.add(format!("{at}.height_order"), tr("lege veldnaam", "empty field name"), tr("de veldnaam zoals de leverancier hem schrijft", "the field name as the supplier writes it"));
+    }
+    if let Some(status) = &meaning.status {
+        for (path, rule) in check_stated(format!("{at}.status"), status, p) {
             for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && tells_gone(&rule.field, term)) {
                 p.add(
                     format!("{path}.map.{term}"),

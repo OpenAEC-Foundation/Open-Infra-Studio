@@ -502,7 +502,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     }
     lines.extend(crate::things::place::left_out_for_being_empty(report).into_iter().map(|why| (TextStyle::Warning, why)));
     lines.extend(crate::things::place::refused(report).map(|why| (TextStyle::Danger, format!("{why}."))));
-    lines.extend(crate::things::place::beyond_the_area(report).into_iter().chain(crate::things::place::updated(report)).map(|said| (TextStyle::Normal, format!("{said}."))));
+    lines.extend(crate::things::place::drawn_otherwise(report).into_iter().chain(crate::things::place::updated(report)).map(|said| (TextStyle::Normal, format!("{said}."))));
     let mut unknown: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
     for layer in &layers {
         for (property, reasons) in layer["unknown"].as_object().into_iter().flatten() {

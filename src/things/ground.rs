@@ -10,8 +10,9 @@ use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::things::kinds::{Base, Kind};
-use crate::things::record::{Record, Value};
+use crate::things::record::{Lies, Record, Value};
 use crate::things::shape::Geometry;
+use crate::things::views::{buried, State};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Level {
@@ -218,8 +219,16 @@ impl Foot {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lacking {
+    Position(Lies),
     Property(String, Level),
     Ground(Level),
+}
+
+pub fn off_the_ground(kind: &Kind, r: &Record) -> Option<Lies> {
+    match State::of(r).lies {
+        Some(Lies::Under) if buried(&kind.kind) => None,
+        lies => lies.filter(|lies| *lies != Lies::OnGround),
+    }
 }
 
 pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, base: Option<Base>, datum: Option<Datum>, ground: Option<&Ground>, plan: &[Piece]) -> Result<Foot, Lacking> {
@@ -228,6 +237,9 @@ pub fn foot(kind: &Kind, r: &Record, bottom: Option<&str>, top: Option<&str>, ba
         Some((_, Level::At(z))) => return Ok(Foot::Own(z)),
         Some((b, level @ (Level::Other(_) | Level::Unreferenced))) => return Err(Lacking::Property(b.to_string(), level)),
         _ => {}
+    }
+    if let Some(lies) = off_the_ground(kind, r) {
+        return Err(Lacking::Position(lies));
     }
     match (base, ground) {
         (Some(base), Some(g)) => match g.level(datum) {

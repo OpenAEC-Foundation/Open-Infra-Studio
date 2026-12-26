@@ -38,6 +38,7 @@ pub enum Rule {
     LayerZero,
     TextHeight,
     EmptyLayer,
+    OwnExtension,
 }
 
 impl Rule {
@@ -55,6 +56,7 @@ impl Rule {
             Rule::LayerZero => "E4",
             Rule::TextHeight => "E5",
             Rule::EmptyLayer => "L7",
+            Rule::OwnExtension => "L8",
         }
     }
     pub fn title(self) -> &'static str {
@@ -71,13 +73,14 @@ impl Rule {
             Rule::LayerZero => crate::lang::tr("Elementen op laag 0", "Entities on layer 0"),
             Rule::TextHeight => crate::lang::tr("Teksthoogte geen NLCS-tekstklasse", "Text height does not match an NLCS text class"),
             Rule::EmptyLayer => crate::lang::tr("Lege NLCS-laag", "Empty NLCS layer"),
+            Rule::OwnExtension => crate::lang::tr("Eigen uitbreiding, staat niet in NLCS", "Own extension, not in NLCS"),
         }
     }
     pub fn severity(self) -> Severity {
         match self {
             Rule::LayerName | Rule::LayerObject | Rule::LayerElement | Rule::LayerColor | Rule::LayerLineweight | Rule::LayerLinetype => Severity::Fout,
             Rule::EntityColor | Rule::EntityLineweight | Rule::EntityLinetype | Rule::LayerZero | Rule::TextHeight => Severity::Waarschuwing,
-            Rule::EmptyLayer => Severity::Info,
+            Rule::EmptyLayer | Rule::OwnExtension => Severity::Info,
         }
     }
 }
@@ -289,7 +292,7 @@ fn nlcs_layer_of(e: &EntityType, looks: &Looks) -> Option<String> {
             Element::A => View::Hatch,
             _ => View::Shape,
         };
-        let look = looks.look(&thing.kind, view, crate::things::place::status_of(&thing), &|p| thing.effective(p).cloned());
+        let look = looks.look(&thing.kind, view, crate::things::views::State::of(&thing), &|p| thing.effective(p).cloned());
         return look.listed.then_some(look.layer.name);
     }
     let (group, object) = crate::gis::osm::theme_of(&e.common().layer, &crate::object_data::data(e))?.nlcs?;
@@ -365,6 +368,15 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         };
         report.nlcs_layers += 1;
         let mut layer_ok = true;
+        if parsed.is_own_extension() {
+            report.findings.push(Finding {
+                rule: Rule::OwnExtension,
+                layer: name.clone(),
+                message: crate::lang::tr_format!("{} onder maaiveld: NLCS heeft hier geen object voor, dus deze naam is van Open Infra Studio", "{} under ground: NLCS has no object for this, so this name is Open Infra Studio's own", obj.name),
+                handles: handles(),
+                repair: None,
+            });
+        }
         if !nlcs::element_allowed(obj, &parsed.element) {
             layer_ok = false;
             report.findings.push(Finding {

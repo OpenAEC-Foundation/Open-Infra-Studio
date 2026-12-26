@@ -11,7 +11,7 @@ use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
-use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
+use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, Stated};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::strict::Judged;
@@ -148,7 +148,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
                 .map(|(n, p)| (n, p, t.value(kind, n)))
                 .filter(|(n, _, value)| t.properties.contains_key(*n) || !matches!(value, crate::things::record::Value::Unknown(_)))
                 .map(|(n, p, value)| (n.clone(), Json::String(draft::says(&value, Some(p))))).collect();
-            json!({"id": t.identifier, "status": t.status, "properties": properties})
+            json!({"id": t.identifier, "status": t.status, "lies": t.lies, "height_order": t.height_order, "properties": properties})
         }));
         if let Some(meaning) = form.meaning(layer) {
             for name in meaning.properties.keys() {
@@ -504,8 +504,12 @@ fn fields_of_claim(meaning: &form::Meaning, claim: &str) -> Vec<String> {
         ["kind"] => meaning.kind_from.iter().map(|k| k.field.clone()).collect(),
         ["identifier"] => meaning.identifier.clone(),
         ["status", ..] => meaning.status.iter().filter_map(|status| {
-            status.rules().iter().find(|rule| status.claim(rule) == claim).map(|rule| rule.field.clone())
+            status.rules().iter().find(|rule| status.claim("status", rule) == claim).map(|rule| rule.field.clone())
         }).collect(),
+        ["lies", ..] => meaning.lies.iter().filter_map(|lies| {
+            lies.rules().iter().find(|rule| lies.claim("lies", rule) == claim).map(|rule| rule.field.clone())
+        }).collect(),
+        ["height_order"] => meaning.height_order.iter().cloned().collect(),
         ["properties", name, "otherwise"] => read(property(name).and_then(|s| s.otherwise.as_deref())),
         ["properties", name, ..] if meaning.series_of_property(name).is_some() => Vec::new(),
         ["properties", name, ..] => read(property(name)),
@@ -543,6 +547,7 @@ fn can_fail(form: &Form, expected: &form::Expected) -> bool {
     match expected.property.as_str() {
         meaning::POSITION => expected.equals.is_none() || expected.position().is_some(),
         "status" => meaning.status.as_ref().is_some_and(|s| !s.rules().is_empty()),
+        "lies" => meaning.lies.as_ref().is_some_and(|l| !l.rules().is_empty()),
         name => meaning.properties.get(name).is_some_and(|s| s.from.is_some() || s.geometry.is_some() || s.band.is_some() || s.template.is_some()),
     }
 }
@@ -1169,7 +1174,7 @@ fn kinds_answer() -> Json {
         "updated": "{\"at\": \"https://… a JSON page of the supplier\", \"path\": \"dotted.path.0.to.the.date\"}: where the supplier gives the date of the data's last update, for sources whose service does not say it itself (ArcGIS and Socrata do). The credit line shows that date; without one it shows the day of fetching and calls it that",
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),
         "evidence": {
-            "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
+            "claims": "kind, identifier, identity, complete, status, status.<field>, lies, lies.<field>, height_order, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
             "at": "layer | field <field name> | page <https://…>",
             "says": "the supplier's own words, verbatim, as they stand at that place",
             "measured": {
@@ -1194,6 +1199,12 @@ fn kinds_answer() -> Json {
     if let (Json::Object(answer), Json::Object(more)) = (&mut answer, levels_and_numbers()) {
         answer.extend(more);
     }
+    answer["lies"] = json!({
+        "on_ground_surface": "the supplier says it lies on the ground",
+        "underground": "under ground, such as a tunnel; drawn dashed on a layer of its own",
+        "suspended_or_elevated": "above the ground, such as a deck of a bridge",
+    });
+    answer["lies_mapping"] = json!("Written as status is: {all}, {field, map} or an ordered list of {field, map, optional?}, with evidence at lies or lies.<field>. Give it only where the supplier's words tie the value to the ground. A number that only orders objects over each other says nothing about the ground: give its field as height_order, kept as written, with evidence at height_order. Not said stays not stated; it is never read as on the ground");
     answer["files_read_in_parts"] = json!("technique parquet reads GeoParquet by range requests: url is one .parquet file, or a STAC catalogue (catalog.json or collection.json) with layers[].name the names of its folders, such as buildings/building. catalogue.newest names the mark on the link of the newest release, such as latest; catalogue.extent names the column that holds the box around each object, only where the file does not say it. A field may point into nested data: names.primary, or sources[property=/properties/height].dataset for the first entry whose property holds that text; != turns it round and null stands for empty, as in road_surface[between=null].value. Several conditions on the same entry stand behind each other: access_restrictions[when.heading=backward][between=null].access_type; a condition on a list holds when the list contains the word: road_flags[values=is_bridge][between=null].values[=is_bridge]. A missing rule {\"field\": \"road_surface[between!=null].value\"} without values makes the value unknown as soon as that field holds anything");
     answer["area_in_the_address"] = area_in_the_address_help();
     answer["series"] = series_help();
@@ -1464,7 +1475,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             if let Some(field) = fields.iter().find(|f| f.name == found.field) {
                 meaning.evidence.insert("status".into(), field_evidence(field));
             }
-            meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
+            meaning.status = Some(Stated::Field(form::Mapping { field: found.field, map, optional: false }));
         }
         None => questions.push(question("status", tr("Bestaan de objecten (status all: existing), of zegt een veld het? Geen veld heet status of toestand.", "Do the objects exist (status all: existing), or does a field say so? No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
     }

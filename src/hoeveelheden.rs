@@ -791,12 +791,15 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             layers.entry(ids.get(c.handle).object).or_insert(&c.layer);
         }
     }
-    let mut rows: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    let mut rows: BTreeMap<(String, String, String, &str), Row> = BTreeMap::new();
     let area = crate::bridge::site().map(|s| s.drawing_rect(f));
     let (mut past_edge, mut on_another) = (0, 0);
     let mut counted = areas::Counted::default();
-    for s in crate::things::views::things(doc) {
+    let shown: Vec<_> = crate::things::views::things(doc).into_iter().filter(|s| layers.contains_key(&s.id)).collect();
+    let off_the_ground = crate::things::views::quantity::kinds_off_the_ground(&shown);
+    for s in shown {
         let (Some(kind), Some(layer)) = (kinds.get(&s.record.kind), layers.get(&s.id)) else { continue };
+        let lies = if off_the_ground.contains(&kind.kind) { looks.lies_apart(crate::things::views::State::of(&s.record).lies) } else { "" };
         let role = nlcs::parse_layer(layer).ok();
         let stated = crate::things::place::status_of(&s.record);
         let status = match &role {
@@ -804,13 +807,13 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             _ => looks.status_word(stated),
         }.to_string();
         let rules = rules(kind);
-        let row_key = (layer.to_string(), kind.kind.clone(), status.clone());
+        let row_key = (layer.to_string(), kind.kind.clone(), status.clone(), lies);
         let row = rows.entry(row_key.clone()).or_insert_with(|| Row {
             layer: layer.to_string(),
             status,
             discipline: role.as_ref().map(|r| r.discipline.clone()).unwrap_or_default(),
             group: role.map(|r| r.group).unwrap_or_default(),
-            object: looks.kind_name(kind),
+            object: [&looks.kind_name(kind), lies].into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(", "),
             quantity_unit: match rules.last() {
                 Some(Rule::Area) => "m2",
                 Some(Rule::Length) => "m",
@@ -828,7 +831,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
         }
         if rules.contains(&Rule::Area) {
             row.closed += 1;
-            if counted.before(row_key, areas::outline(&s.geometry, f), s.area) {
+            if counted.before((row_key, crate::things::views::height_of(&s.record)), areas::outline(&s.geometry, f), s.area) {
                 on_another += 1;
             } else {
                 row.area += s.area / (f * f);

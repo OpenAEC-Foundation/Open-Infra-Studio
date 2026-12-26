@@ -4,7 +4,6 @@ use ocs_plugin_api::host::codec::EntityType;
 use uuid::Uuid;
 
 use super::kinds::Kinds;
-use super::place;
 use super::record::{self, Read, Record};
 use super::shape::{self, Ring};
 use super::views::{self, plan, plan::Placed};
@@ -98,7 +97,7 @@ pub fn dotted<'a>(entities: impl IntoIterator<Item = &'a EntityType> + Clone, lo
     let looks = views::Looks { dotted: false, ..*looks };
     let ordinary = |(e, view): &(&EntityType, views::View)| {
         let r = records.get(&identity::view_of(e).map(|(thing, _)| thing).or_else(|| Some(identity::part_of(e)?.0))?)?;
-        Some(looks.look(&r.kind, *view, place::status_of(r), &|p| r.effective(p).cloned()).layer.name)
+        Some(looks.look(&r.kind, *view, views::State::of(r), &|p| r.effective(p).cloned()).layer.name)
     };
     let from: BTreeMap<String, EntityType> = there.iter().map(|(e, _)| (e.common().layer.to_ascii_uppercase(), (*e).clone())).collect();
     let to = there.iter().filter_map(ordinary).collect();

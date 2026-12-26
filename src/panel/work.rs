@@ -85,7 +85,11 @@ pub fn set(host: &mut dyn HostApi, layer: Layer) {
     };
     chosen::expect(&mut PANEL.lock().unwrap(), &row.property, shown.clone(), layer);
     spawn(Some(host), tr("Wijzigen…", "Changing…").into(), move |_| {
-        let what = if row.property == change::STATUS { change::Set::Status(raw) } else { change::Set::Property(row.property.clone(), raw) };
+        let what = match row.property.as_str() {
+            change::STATUS => change::Set::Status(raw),
+            change::LIES => change::Set::Lies(raw),
+            property => change::Set::Property(property.to_string(), raw),
+        };
         let outcome = in_drawing(|| change::set(&ids, what, layer)).map(|_| format!("{}: {shown}, {as_what}.", row.name));
         Box::new(move |panel: &mut Panel| {
             if outcome.is_ok() {
@@ -148,7 +152,7 @@ pub fn look(host: &mut dyn HostApi) {
         Box::new(move |panel: &mut Panel| match looked {
             Ok((json, _)) => {
                 let review = Review::of(&form, &name, &json);
-                if review.items.is_empty() && review.confirmed == 0 {
+                if review.items.is_empty() && review.confirmed == 0 && !review.fills_in {
                     let head = if review.notes.is_empty() { tr("Niets veranderd bij de bron sinds je het plaatste.", "Nothing changed at the source since you placed it.") } else { tr("Niets om over te nemen van de bron.", "Nothing to take over from the source.") };
                     panel.message = Some((TextStyle::Success, std::iter::once(head.to_string()).chain(review.notes.iter().cloned()).collect::<Vec<_>>().join(" ")));
                 } else {
@@ -169,9 +173,10 @@ pub fn take(host: &mut dyn HostApi) {
                 let n = |key: &str| json[key].as_u64().unwrap_or(0);
                 let failed: Vec<&str> = json["failed"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect();
                 let failed = if failed.is_empty() { String::new() } else { format!(" {}: {}", tr("Niet overgenomen", "Not taken over"), failed.join("; ")) };
+                let positions = json["positions"].as_str().map(|said| format!(" {said}")).unwrap_or_default();
                 let measured = if n("renewed") > 0 { format!(", {} {}", n("renewed"), tr("met nieuwe meetwaarden", "with new measured values")) } else { String::new() };
                 format!(
-                    "{}: {} {}, {} {}, {} {}{measured}. {}{failed}",
+                    "{}: {} {}, {} {}, {} {}{measured}.{positions} {}{failed}",
                     tr("Overgenomen", "Taken over"),
                     n("new"),
                     tr("nieuw", "new"),

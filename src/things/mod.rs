@@ -183,11 +183,12 @@ fn command(verb: &str, a: &Args) -> Result<(Json, String), String> {
             _ => Err(tr("Geef QUESTION= en ANSWER= samen; GIS_CHANGES zonder iets toont de vragen.", "Give QUESTION= and ANSWER= together; GIS_CHANGES alone lists the questions.").into()),
         },
         _ if a.str("SOURCE").or(a.str("BRON")).is_some() => change::set(&ids, change::Set::Supplied(a.str("SOURCE").or(a.str("BRON")).unwrap_or_default().to_string()), layer),
-        _ => match (a.str("PROPERTY").or(a.str("SET")), a.str("STATUS"), a.str("BACK")) {
-            (Some(property), _, _) => change::set(&ids, change::Set::Property(property.to_string(), a.str("VALUE").ok_or_else(|| tr("VALUE ontbreekt", "VALUE missing").to_string())?.to_string()), layer),
-            (None, Some(status), _) => change::set(&ids, change::Set::Status(status.to_string()), layer),
-            (None, None, Some(seq)) => change::back(change::one(&ids)?, seq.parse().map_err(|_| format!("BACK={seq} · {}", tr("geef het nummer van een wijziging", "give the number of a change")))?),
-            (None, None, None) => change::show(change::one(&ids)?),
+        _ => match (a.str("PROPERTY").or(a.str("SET")), a.str("STATUS"), a.str("LIES").or(a.str("LIGGING")), a.str("BACK")) {
+            (Some(property), ..) => change::set(&ids, change::Set::Property(property.to_string(), a.str("VALUE").ok_or_else(|| tr("VALUE ontbreekt", "VALUE missing").to_string())?.to_string()), layer),
+            (None, Some(status), ..) => change::set(&ids, change::Set::Status(status.to_string()), layer),
+            (None, None, Some(lies), _) => change::set(&ids, change::Set::Lies(lies.to_string()), layer),
+            (None, None, None, Some(seq)) => change::back(change::one(&ids)?, seq.parse().map_err(|_| format!("BACK={seq} · {}", tr("geef het nummer van een wijziging", "give the number of a change")))?),
+            (None, None, None, None) => change::show(change::one(&ids)?),
         },
     }
 }
@@ -595,6 +596,11 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
                 let mut says = format!("{} {} {}; {what}", tr("Doorsnede", "Section"), v["name"].as_str().unwrap_or_default(), tr("getekend onder de kaart", "drawn below the map"));
                 for sentence in v["datums_said"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str) {
                     says.push_str(&format!(" {sentence}."));
+                }
+                for (key, said) in [("off_the_ground_without_level", views::off_the_ground_left_out as fn(usize, &str) -> String), ("position_not_stated", views::at_ground_unstated)] {
+                    if let Some(n) = v[key].as_u64().filter(|n| *n > 0) {
+                        says.push_str(&format!(" {}.", said(n as usize, crate::sources::draft::language())));
+                    }
                 }
                 let unknown_ground = v["relative"] == true && cut > 0;
                 if unknown_ground {

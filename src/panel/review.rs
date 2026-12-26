@@ -63,6 +63,7 @@ pub struct Review {
     pub picks: HashMap<String, bool>,
     pub conflicts: Vec<Conflict>,
     pub confirmed: usize,
+    pub fills_in: bool,
     pub let_go: bool,
     pub notes: Vec<String>,
     pub complete: bool,
@@ -135,8 +136,10 @@ impl Review {
         if !complete {
             notes.push(tr("Het antwoord van de bron was niet compleet: wat ontbreekt, telt niet als weg.", "The source's answer was not complete: what is missing does not count as gone.").into());
         }
+        let fills_in = looked["positions"].is_object();
+        notes.extend(looked["positions"]["says"].as_str().map(str::to_string));
         notes.extend(looked["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)));
-        Review { form: form.into(), name: name.into(), items, on: [true, true, true, true, false], picks: HashMap::new(), conflicts, confirmed, let_go: true, notes, complete, pointed: None }
+        Review { form: form.into(), name: name.into(), items, on: [true, true, true, true, false], picks: HashMap::new(), conflicts, confirmed, fills_in, let_go: true, notes, complete, pointed: None }
     }
 
     pub fn count(&self, g: Group) -> usize {
@@ -175,11 +178,11 @@ impl Review {
     }
 
     pub fn takes_any(&self) -> bool {
-        self.items.iter().any(|i| self.taken(i)) || (self.let_go && self.confirmed > 0)
+        self.items.iter().any(|i| self.taken(i)) || (self.let_go && self.confirmed > 0) || self.fills_in
     }
 
     pub fn args(&self) -> crate::civiel::api::Args {
-        let keys: Vec<&str> = self.items.iter().filter(|i| self.taken(i)).map(|i| i.key.as_str()).collect();
+        let keys: Vec<&str> = self.items.iter().filter(|i| self.taken(i)).map(|i| i.key.as_str()).chain(self.fills_in.then_some("positions")).collect();
         let mut pairs = vec![("TAKE", keys.join(";"))];
         if self.items.iter().any(|i| i.group == Group::GoneMine && self.taken(i)) {
             pairs.push(("GONE", "remove".into()));

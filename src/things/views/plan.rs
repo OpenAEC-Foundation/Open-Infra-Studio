@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, H
 use ocs_plugin_api::host::codec::{EntityType, Vector2};
 use uuid::Uuid;
 
-use super::{status_word, Looks, Standard, View};
+use super::{lies_word, status_word, Looks, Standard, State, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::sources::form::pieces;
@@ -84,16 +84,22 @@ fn angle(value: Value) -> Option<f64> {
     }
 }
 
-pub fn label_words(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, status: Status, language: &str) -> String {
+pub fn label_words(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, state: State, language: &str) -> String {
     let words = text(kind, template, value, language);
-    if matches!(status, Status::Disused | Status::Temporary | Status::UnderConstruction) {
-        return format!("{words} ({})", status_word(status, language)).trim().to_string();
+    let status = matches!(state.status, Status::Disused | Status::Temporary | Status::UnderConstruction).then(|| status_word(state.status, language));
+    let lies = state.under_the_street(&kind.kind).then(|| lies_word(state.lies, language));
+    if let (true, None, Some(lies)) = (words.is_empty(), status, lies) {
+        return lies.to_string();
     }
-    words
+    let apart: Vec<&str> = status.into_iter().chain(lies).collect();
+    if apart.is_empty() {
+        return words;
+    }
+    format!("{words} ({})", apart.join(", ")).trim().to_string()
 }
 
-fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
-    let words = label_words(kind, template, value, status, looks.language);
+fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, state: State) -> Option<EntityType> {
+    let words = label_words(kind, template, value, state, looks.language);
     if words.is_empty() {
         return None;
     }
@@ -203,23 +209,26 @@ pub fn followed(tag: &str) -> bool {
     matches!(tag, "label" | "hatch" | OUTLINE)
 }
 
-pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
+pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, state: State, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
     let said = |p: &str| Some(value(p));
+    let under = state.under_the_street(&kind.kind);
+    let labelled = |text: &str, rotation: Option<&str>| {
+        let look = looks.look(&kind.kind, View::Label, state, &said);
+        let mut e = label(kind, text, rotation, looks, placed, &look.layer, looks.paper(look.paper), value, state)?;
+        let marks = Marks { at: spot(&e).unwrap_or_default(), of: anchor(placed).unwrap_or_default(), hand: false };
+        e.common_mut().extended_data.add_record(crate::identity::label_view(id, record, &marks));
+        Some(Drawn { layer: look.layer, entity: e })
+    };
     let mut out = Vec::new();
+    if under && !has_label(kind) {
+        out.extend(labelled("", None));
+    }
     for recipe in &kind.plan {
         match recipe {
-            Plan::Label { text, rotation } => {
-                let look = looks.look(&kind.kind, View::Label, status, &said);
-                let height = looks.paper(look.paper);
-                if let Some(mut e) = label(kind, text, rotation.as_deref(), looks, placed, &look.layer, height, value, status) {
-                    let marks = Marks { at: spot(&e).unwrap_or_default(), of: anchor(placed).unwrap_or_default(), hand: false };
-                    e.common_mut().extended_data.add_record(crate::identity::label_view(id, record, &marks));
-                    out.push(Drawn { layer: look.layer, entity: e });
-                }
-            }
+            Plan::Label { text, rotation } => out.extend(labelled(text, rotation.as_deref())),
             Plan::Outline => {
                 let (Placed::Point { at, .. }, Some(footprint)) = (placed, kind.footprint(value)) else { continue };
-                let look = looks.look(&kind.kind, View::Shape, status, &said);
+                let look = looks.look(&kind.kind, View::Shape, state, &said);
                 let f = looks.unit_factor;
                 let mut e = match footprint {
                     Footprint::Round { diameter } => crate::emit::marker(*at, &look.layer.name, diameter / 2.0 * f, None),
@@ -228,9 +237,10 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
                 e.common_mut().extended_data.add_record(crate::identity::thing_view(id, OUTLINE, record));
                 out.push(Drawn { layer: look.layer, entity: e });
             }
+            Plan::Hatch if under => {}
             Plan::Hatch => {
                 let Placed::Areas(polygons) = placed else { continue };
-                let look = looks.look(&kind.kind, View::Hatch, status, &said);
+                let look = looks.look(&kind.kind, View::Hatch, state, &said);
                 for rings in polygons {
                     let mut e = match looks.standard {
                         Standard::Neutral => fill(rings, &look.layer.name),
@@ -243,6 +253,10 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
         }
     }
     out
+}
+
+fn has_label(kind: &Kind) -> bool {
+    kind.plan.iter().any(|recipe| matches!(recipe, Plan::Label { .. }))
 }
 
 pub fn anchor(placed: &Placed) -> Option<XY> {
@@ -396,19 +410,19 @@ pub fn handed_over(view: &EntityType, to: Uuid, placed: &Placed) -> EntityType {
     n
 }
 
-pub fn follow(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value: &dyn Fn(&str) -> Value, shapes: &[(u32, Option<Ring>, EntityType)], shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
-    follow_placed(kind, looks, id, status, value, placed_of(shapes).as_ref(), shown, together)
+pub fn follow(kind: &Kind, looks: &Looks, id: Uuid, state: State, value: &dyn Fn(&str) -> Value, shapes: &[(u32, Option<Ring>, EntityType)], shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
+    follow_placed(kind, looks, id, state, value, placed_of(shapes).as_ref(), shown, together)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value: &dyn Fn(&str) -> Value, placed: Option<&Placed>, shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
+pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, state: State, value: &dyn Fn(&str) -> Value, placed: Option<&Placed>, shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
     let mut out = Followed::default();
     let Some(record) = shown.iter().find_map(crate::identity::view_record_of) else { return out };
     let Some(placed) = placed else {
         out.remove = shown.iter().map(|v| v.common().handle).collect();
         return out;
     };
-    let fresh = views(kind, looks, id, record, status, placed, value);
+    let fresh = views(kind, looks, id, record, state, placed, value);
     let a = anchor(placed).unwrap_or_default();
     let (labels, hatches): (Vec<Drawn>, Vec<Drawn>) = fresh.into_iter().partition(|d| matches!(d.entity, EntityType::Text(_)));
     let mut hatches = hatches.into_iter();
@@ -417,6 +431,10 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
         let (n, layer) = match tag.as_str() {
             "label" => {
                 let Some(made) = labels.first() else {
+                    if !has_label(kind) {
+                        out.remove.push(v.common().handle);
+                        continue;
+                    }
                     let mut n = v.clone();
                     if let EntityType::Text(t) = &mut n {
                         t.value.clear();

@@ -425,3 +425,18 @@ neutral	pumping_station		label	PUMPING-STATION	1.8	30	0.13	CONTINUOUS
 neutral	drain		shape	DRAIN		150	0.25	CONTINUOUS
 neutral	drain		label	DRAIN	1.8	150	0.13	CONTINUOUS
 neutral	parcel_boundary		shape	PARCEL		212	0.25	CONTINUOUS
+*	sewer_pipe		buried	
+*	water_main		buried	
+*	gas_main		buried	
+*	heat_pipe		buried	
+*	power_cable		buried	
+*	telecom_cable		buried	
+*	drain		buried	
+*	culvert		buried	
+*	culvert_point		buried	
+*	manhole		buried	
+*	borehole		buried	
+*	valve		buried	
+*	hydrant		buried	
+*	gully		buried	
+*	pumping_station		buried	
