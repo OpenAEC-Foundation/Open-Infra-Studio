@@ -408,8 +408,11 @@ fn shark_teeth(a: XY, b: XY, toward: XY, base: f64, height: f64, gap: f64) -> Ve
 
 fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>) -> Result<Road, String> {
     let (al, _, _) = as_profiel::axis(doc, Some(h))?;
-    let name = asm.map(str::to_string).or_else(|| corridor::assembly_of(doc, h, &al.name)).unwrap_or_else(|| "weg".into());
-    let asm = super::profieltype::find(&name)?;
+    let asm = match (asm, corridor::assembly_of(doc, h, &al.name)) {
+        (Some(given), _) => super::profieltype::find(given)?,
+        (None, Some(drawn)) => corridor::assembly_as_drawn(h, &drawn).map_or_else(|| super::profieltype::find(&drawn), Ok)?,
+        (None, None) => super::profieltype::find("weg")?,
+    };
     let pvis = corridor::profile_of(doc, h, &al.name);
     Ok(Road { al, asm, pvis })
 }

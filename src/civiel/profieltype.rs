@@ -208,6 +208,64 @@ fn defaults(kind: PartKind) -> (Option<f64>, f64) {
     }
 }
 
+pub fn written(assembly: &Assembly) -> Value {
+    let code = |id: NlcsId| crate::nlcs::object(id).map(|object| format!("{}-{}", object.group, object.name));
+    let target = |target: &Target| match target {
+        Target::Offset(x) | Target::Level(x) => Value::from(*x),
+        Target::Ground => Value::from("maaiveld"),
+        Target::Line(name) => Value::from(name.clone()),
+    };
+    let layer = |layer: &Layer| {
+        let mut fields = serde_json::json!({"materiaal": layer.material, "dikte": layer.thickness, "rol": if layer.bound { "verharding" } else { "fundering" }});
+        fields["nlcs"] = code(layer.nlcs).into();
+        fields
+    };
+    let part = |part: &Part| {
+        let kerb = part.kind == PartKind::Kerb;
+        let ditch = part.ditch.filter(|_| part.kind == PartKind::Ditch);
+        let mut fields = serde_json::json!({
+            "type": part.kind.name(),
+            "naam": part.name,
+            "breedte": part.width,
+            "helling": part.slope * 100.0,
+            "opstand": kerb.then_some(part.upstand),
+            "hoogte": kerb.then_some(part.height),
+            "schuinte": kerb.then_some(part.batter),
+            "nlcs": code(part.surface),
+            "bodembreedte": ditch.map(|ditch| ditch.bottom),
+            "diepte": ditch.map(|ditch| ditch.depth),
+            "bodempeil": ditch.and_then(|ditch| ditch.level),
+            "talud_binnen": ditch.map(|ditch| ditch.inner),
+            "talud_buiten": ditch.map(|ditch| ditch.outer),
+            "breedte_doel": part.width_target.as_ref().map(target),
+            "hoogte_doel": part.level_target.as_ref().map(target),
+            "helling_min": part.slope_min * 100.0,
+            "helling_max": part.slope_max * 100.0,
+        });
+        if !part.layers.is_empty() {
+            fields["lagen"] = part.layers.iter().map(layer).collect();
+        }
+        if let Some(condition) = part.condition {
+            fields["als"] = serde_json::json!({"type": if condition.cut { "ingraving" } else { "ophoging" }, "min": condition.min, "max": condition.max.is_finite().then_some(condition.max)});
+        }
+        fields
+    };
+    let sides = assembly.sides.each_ref().map(|side| side.iter().map(part).collect::<Vec<_>>());
+    let [left, right] = sides;
+    serde_json::json!({
+        "naam": assembly.name,
+        "omschrijving": assembly.description,
+        "bronnen": assembly.sources,
+        "talud": assembly.fill,
+        "ingraving": assembly.cut,
+        "reikwijdte": assembly.reach,
+        "verkanting": assembly.superelevation * 100.0,
+        "uitrol": assembly.runoff,
+        "links": left,
+        "rechts": right,
+    })
+}
+
 fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) -> Result<Part, String> {
     let kind = PartKind::parse(&p.kind).ok_or_else(|| {
         trf!("type '{}' bestaat niet; kies {}", "type '{}' does not exist; choose {}", p.kind, PartKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>().join(", "))

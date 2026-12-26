@@ -1312,10 +1312,11 @@ fn place_arg(args: &Args) -> Result<Option<[f64; 2]>, String> {
 }
 
 fn corridor_request(o: &civiel::CivielOptions, args: &Args, redraw: corridor::Redraw) -> Result<corridor::Request, String> {
-    let assembly = args.str("PROFIELTYPE").unwrap_or(&o.assembly);
+    let (axis, assembly) = (args.handle("AS")?, args.str("PROFIELTYPE").unwrap_or(&o.assembly));
+    let as_drawn = || axis.and_then(|axis| corridor::assembly_as_drawn(axis, assembly));
     Ok(corridor::Request {
-        axis: args.handle("AS")?,
-        assembly: civiel::profieltype::find(assembly)?.with_args(args)?,
+        axis,
+        assembly: civiel::profieltype::find(assembly).or_else(|unknown| as_drawn().ok_or(unknown))?.with_args(args)?,
         grade: match (args.f64("NIVEAU")?, args.f64("BOVEN")?) {
             (Some(z), _) => Some(corridor::Grade::Level(z)),
             (None, Some(dz)) => Some(corridor::Grade::AboveGround(dz)),

@@ -455,6 +455,8 @@ struct RunSections {
     rows: Vec<[f64; 3]>,
     #[serde(default)]
     drawn_with: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assembly: Option<serde_json::Value>,
 }
 
 fn rounded(v: f64) -> f64 {
@@ -808,6 +810,12 @@ pub fn without_sections(axis: Handle, axis_name: &str) -> Result<Option<String>,
         }
     }
     Ok(None)
+}
+
+pub fn assembly_as_drawn(axis: Handle, name: &str) -> Option<Assembly> {
+    let of_this_road = |run: &RunSections| super::api::parse_handle(&run.axis).ok() == Some(axis);
+    let written = standing_sections().ok()?.into_iter().rev().filter(of_this_road).find_map(|run| run.assembly.filter(|assembly| assembly["naam"] == name))?;
+    super::profieltype::parse(&written.to_string()).ok()
 }
 
 pub fn assembly_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<String> {
@@ -1788,7 +1796,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
-        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, drawn_with: req.drawn_with })?;
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, drawn_with: req.drawn_with, assembly: Some(super::profieltype::written(&asm)) })?;
         afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&al), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok((handles, body_count, view_count))
     })?;
