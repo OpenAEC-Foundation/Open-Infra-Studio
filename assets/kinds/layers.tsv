@@ -52,10 +52,14 @@ neutral	tree		shape	TREE		92	0.18	CONTINUOUS
 neutral	tree		label	TREE	1.8	92	0.13	CONTINUOUS
 neutral	building		shape	BUILDING		32	0.35	CONTINUOUS
 neutral	building		hatch	BUILDING	2.5	32	0.09	CONTINUOUS
+neutral	sewer_pipe	flow=pressure	shape	SEWER-PRESSURE		114	0.35	CONTINUOUS
+neutral	sewer_pipe	flow=vacuum	shape	SEWER-VACUUM		203	0.35	CONTINUOUS
 neutral	sewer_pipe	system=foul	shape	SEWER-FOUL		30	0.35	CONTINUOUS
 neutral	sewer_pipe	system=storm	shape	SEWER-STORM		150	0.35	CONTINUOUS
 neutral	sewer_pipe	system=combined	shape	SEWER-COMBINED		210	0.35	CONTINUOUS
 neutral	sewer_pipe		shape	SEWER		30	0.35	CONTINUOUS
+neutral	sewer_pipe	flow=pressure	label	SEWER-PRESSURE	1.8	114	0.18	CONTINUOUS
+neutral	sewer_pipe	flow=vacuum	label	SEWER-VACUUM	1.8	203	0.18	CONTINUOUS
 neutral	sewer_pipe	system=foul	label	SEWER-FOUL	1.8	30	0.18	CONTINUOUS
 neutral	sewer_pipe	system=storm	label	SEWER-STORM	1.8	150	0.18	CONTINUOUS
 neutral	sewer_pipe	system=combined	label	SEWER-COMBINED	1.8	210	0.18	CONTINUOUS
@@ -216,6 +220,12 @@ nlcs	green_area		shape	GR/GROENVOORZIENING
 nlcs	green_area		hatch		3.0
 nlcs	fence	fence_type=mesh	shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK_RASTER	
 nlcs	fence	fence_type=wildlife	shape	FV/GELEIDING_WILDRASTER	
+nlcs	fence	fence_type=guard_rail	shape	BV/GELEIDECONSTRUCTIE_GELEIDERAIL_{support}	
+nlcs	fence	fence_type=guard_rail	shape	BV/GELEIDECONSTRUCTIE_GELEIDERAIL	
+nlcs	fence	fence_type=safety_barrier	shape	BV/GELEIDECONSTRUCTIE_GELEIDEBARRIER	
+nlcs	fence	fence_type=vehicle_restraint	shape	BV/GELEIDECONSTRUCTIE	
+nlcs	fence	support=ground	word	AARDENBAAN
+nlcs	fence	support=structure	word	KUNSTWERK
 nlcs	fence		shape	IE/TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK	
 nlcs	wall	wall_type=retaining	shape	GK/KEERWAND	
 nlcs	wall	wall_type=sheet_pile	shape	GK/KEERWAND_DAMWAND	
@@ -247,7 +257,16 @@ nlcs	boundary	level=district	shape	KG/GRENS_WIJK
 nlcs	boundary	level=neighbourhood	shape	KG/GRENS_WIJK	
 nlcs	boundary	level=zoning	shape	KG/GRENS_BESTEMMINGSPLAN	
 nlcs	boundary	level=water_board	shape	KG/GRENS_WATERSCHAP	
+nlcs	boundary	level=protection_zone_a	shape	OG/ZONE_BELEMMERING	
+nlcs	boundary	level=protection_zone_b	shape	OG/ZONE	
+nlcs	boundary	level=surface_water_zone	shape	OG/ZONE	
+nlcs	boundary	level=free_space	shape	KW/PROFIELVRIJERUIMTE	
 nlcs	boundary		shape	KG/GRENS	
+nlcs	boundary	level=flood_defence	label	KG/GRENS	1.8
+nlcs	boundary	level=protection_zone_a	label	OG/ZONE_BELEMMERING	1.8
+nlcs	boundary	level=protection_zone_b	label	OG/ZONE	1.8
+nlcs	boundary	level=surface_water_zone	label	OG/ZONE	1.8
+nlcs	boundary	level=free_space	label	KW/PROFIELVRIJERUIMTE	1.8
 nlcs	boundary		label	KG/GRENS	2.5
 nlcs	borehole		shape	MO/ONDERZOEK_BORING	
 nlcs	borehole		label	MO/ONDERZOEK_BORING	1.8
@@ -349,6 +368,9 @@ neutral	green_area	cover=flower_bed	shape	GREEN		92	0.18	CONTINUOUS
 neutral	green_area	cover=woodland	shape	GREEN		92	0.18	CONTINUOUS
 neutral	green_area		shape	GREEN		92	0.18	CONTINUOUS
 neutral	green_area		hatch	GREEN	3.0	92	0.09	CONTINUOUS
+neutral	fence	fence_type=guard_rail	shape	GUARD-RAIL		230	0.35	CONTINUOUS
+neutral	fence	fence_type=safety_barrier	shape	SAFETY-BARRIER		230	0.5	CONTINUOUS
+neutral	fence	fence_type=vehicle_restraint	shape	VEHICLE-RESTRAINT		230	0.35	CONTINUOUS
 neutral	fence		shape	FENCE		172	0.25	CONTINUOUS
 neutral	wall	wall_type=retaining	shape	WALL		172	0.5	CONTINUOUS
 neutral	wall	wall_type=sheet_pile	shape	WALL		172	0.5	CONTINUOUS
@@ -373,7 +395,17 @@ neutral	boundary	level=district	shape	BOUNDARY		6	0.25	CONTINUOUS
 neutral	boundary	level=neighbourhood	shape	BOUNDARY		6	0.25	CONTINUOUS
 neutral	boundary	level=zoning	shape	ZONING		6	0.25	CONTINUOUS
 neutral	boundary	level=water_board	shape	BOUNDARY		6	0.35	CONTINUOUS
+neutral	boundary	level=flood_defence	shape	FLOOD-DEFENCE		6	0.5	CONTINUOUS
+neutral	boundary	level=protection_zone_a	shape	PROTECTION-ZONE-A		140	0.35	CONTINUOUS
+neutral	boundary	level=protection_zone_b	shape	PROTECTION-ZONE-B		53	0.35	CONTINUOUS
+neutral	boundary	level=surface_water_zone	shape	PROTECTION-ZONE-WATER		133	0.25	CONTINUOUS
+neutral	boundary	level=free_space	shape	FREE-SPACE		11	0.25	CONTINUOUS
 neutral	boundary		shape	BOUNDARY		6	0.25	CONTINUOUS
+neutral	boundary	level=flood_defence	label	FLOOD-DEFENCE	1.8	6	0.13	CONTINUOUS
+neutral	boundary	level=protection_zone_a	label	PROTECTION-ZONE-A	1.8	140	0.13	CONTINUOUS
+neutral	boundary	level=protection_zone_b	label	PROTECTION-ZONE-B	1.8	53	0.13	CONTINUOUS
+neutral	boundary	level=surface_water_zone	label	PROTECTION-ZONE-WATER	1.8	133	0.13	CONTINUOUS
+neutral	boundary	level=free_space	label	FREE-SPACE	1.8	11	0.13	CONTINUOUS
 neutral	boundary		label	BOUNDARY	2.5	6	0.13	CONTINUOUS
 neutral	borehole		shape	BOREHOLE		1	0.25	CONTINUOUS
 neutral	borehole		label	BOREHOLE	1.8	1	0.13	CONTINUOUS
