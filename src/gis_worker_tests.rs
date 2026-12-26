@@ -141,6 +141,8 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
                     }
                     A::XRecordUpdateResult(Ok(Handle::from(1u64)))
                 }
+                Q::ListXRecords { .. } => A::XRecordNames(Ok(Vec::new())),
+                Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
                 Q::QueryEntities { .. } => {
                     self.asked.lock().unwrap().push(self.tab_id);
                     A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None }))

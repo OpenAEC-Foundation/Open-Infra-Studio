@@ -148,12 +148,6 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
     image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| crate::lang::tr_format!("afbeelding onleesbaar: {e}", "unreadable image: {e}"))
 }
 
-pub(crate) fn save(img: &RgbaImage, path: &Path) -> Result<PathBuf, String> {
-    let mut out = crate::output::create(path)?;
-    img.write_to(&mut out, ImageFormat::Png).map_err(|e| format!("{}: {e}", path.display()))?;
-    out.finish()
-}
-
 pub(crate) fn save_unless_there(img: &RgbaImage, out_dir: &Path, family: &str, jpeg: bool) -> Result<PathBuf, String> {
     let told = |e: &dyn std::fmt::Display| format!("{}: {e}", out_dir.display());
     std::fs::create_dir_all(out_dir).map_err(|e| told(&e))?;

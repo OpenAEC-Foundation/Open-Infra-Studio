@@ -541,6 +541,7 @@ struct Shared {
     unsettled: Option<u64>,
     changed: bool,
     told_of_scale: HashSet<PathBuf>,
+    told_that_the_sheet_stays: HashSet<usize>,
 }
 
 impl Shared {
@@ -930,6 +931,7 @@ pub fn save_site(site: &Site) -> Result<Site, String> {
 
 fn write_site(site: &Site) -> Result<Site, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
+    let another_area = self::site().is_some_and(|before| before.drawing_rect(1.0) != site.drawing_rect(1.0));
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
@@ -979,6 +981,15 @@ fn write_site(site: &Site) -> Result<Site, String> {
                 "The project location is stored. GEODATA could not be updated; other CAD programs may read an old location or none. For an unknown coordinate system, choose an EPSG code."
             )
         )));
+    }
+    if another_area {
+        let sheets = sheets();
+        if !sheets.is_empty() && no_sheet_holds(&sheets, site.drawing_rect(target().map_or(t.unit_factor, |t| t.unit_factor))) {
+            push_info(crate::lang::tr(
+                "Het tekenblad blijft staan waar het stond en omvat dit gebied niet. GIS_SHEET maakt een blad om dit gebied.",
+                "The drawing sheet stays where it was and does not hold this area. GIS_SHEET makes one around this area.",
+            ));
+        }
     }
     Ok(site.clone())
 }
@@ -2311,7 +2322,8 @@ fn crediting<R>(credits: impl IntoIterator<Item = String>, write: impl FnOnce() 
     let result = write();
     CREDITED_WRITES.with(|writes| {
         if let Some(write) = writes.borrow().last().filter(|write| !write.held_by_import && (result.is_ok() || !write.drawn.is_empty())) {
-            CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), write.credits.iter().cloned()));
+            let of_an_import: Vec<String> = if write.drawn.is_empty() { ImportRecord::all().into_iter().flat_map(|import| import.credits).collect() } else { Vec::new() };
+            CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), write.credits.iter().filter(|credit| !of_an_import.contains(credit)).cloned()));
         }
     });
     result
@@ -2341,9 +2353,11 @@ fn record_credits_without_a_step() {
     }
 }
 
-pub fn sources() -> Vec<String> {
+pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>>) -> Vec<String> {
     let mut credits = Vec::new();
-    add_credits(&mut credits, ImportRecord::all().into_iter().flat_map(|import| import.credits));
+    let hidden = |name: &String| layers.and_then(|layers| layers.get(name)).is_some_and(|layer| !layer.is_visible());
+    let in_sight = |import: &ImportRecord| import.layers.is_empty() || !import.layers.keys().all(hidden);
+    add_credits(&mut credits, ImportRecord::all().into_iter().filter(in_sight).flat_map(ImportRecord::sources));
     add_credits(&mut credits, OtherCredits::read().still_due());
     STEP_IMPORTS.with(|step| {
         let step = step.borrow();
@@ -2351,7 +2365,7 @@ pub fn sources() -> Vec<String> {
         add_credits(&mut credits, open.flat_map(|write| write.credits.iter().cloned()));
     });
     CREDITS_DUE.with(|due| add_credits(&mut credits, due.borrow().iter().cloned()));
-    if let Err(e) = crate::survey::append_credits(&mut credits) {
+    if let Err(e) = crate::survey::append_credits(&mut credits, |layer| !hidden(layer)) {
         push_info(&format!("{} · {e}", crate::lang::tr("Controleer de bronvermelding van de meetpunten", "Check the survey credits")));
     }
     by_file(&credits)
@@ -3187,6 +3201,15 @@ fn listed<'a>(handles: impl Iterator<Item = &'a Handle>) -> String {
 }
 
 impl ImportRecord {
+    fn sources(self) -> Vec<String> {
+        if !self.credits.is_empty() {
+            return self.credits;
+        }
+        let service = self.source.split_once('-').filter(|(kind, _)| ["WMS", "XYZ", "WFS"].contains(kind));
+        let named = self.source.strip_prefix(FILE_SOURCE).map(str::to_owned).or_else(|| service.map(|(kind, name)| format!("{name} ({kind})")));
+        named.into_iter().collect()
+    }
+
     pub(crate) fn name(&self) -> String {
         match self.label.strip_prefix("GIS ") {
             Some(source) => format!("GIS {}", without_folder(source)),
@@ -3788,6 +3811,8 @@ impl StepImports {
         if self.sources.is_empty() {
             return;
         }
+        let drew = |sheet: bool| self.sources.iter().any(|((source, _), write)| (source == SHEET_GROUP) == sheet && !write.drawn.is_empty());
+        let (new_sheet, new_data) = (drew(true), drew(false));
         let mut record = GroupRecord::read();
         let before = record.clone();
         let mut drawing = None;
@@ -3831,7 +3856,63 @@ impl StepImports {
                 )));
             }
         }
+        if new_sheet {
+            sheets_were_made_again();
+        } else if new_data {
+            tell_once_that_the_sheets_stay();
+        }
     }
+}
+
+pub(crate) const SHEET_GROUP: &str = "Tekenblad";
+
+fn this_drawing() -> usize {
+    target().as_ref().map_or(0, drawing_key)
+}
+
+pub(crate) fn sheets_were_made_again() {
+    shared().lock().unwrap().told_that_the_sheet_stays.remove(&this_drawing());
+}
+
+pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
+    let all = sheets();
+    let boxed = |part: &EntityType| {
+        let around = part.as_entity().bounding_box();
+        [around.min.x, around.min.y, around.max.x, around.max.y]
+    };
+    let within = |inner: [f64; 4], outer: [f64; 4]| inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
+    let frames = |layer: &str| all.iter().filter(|part| part.common().layer.contains(layer)).map(boxed).collect::<Vec<_>>();
+    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| refresh::are_around_each_other(*map, area)).collect();
+    let sheets: Vec<_> = frames("TEKENBLAD_KADER").into_iter().filter(|sheet| maps.iter().any(|map| within(*map, *sheet))).collect();
+    all.iter().filter(|part| sheets.iter().any(|sheet| within(boxed(part), *sheet))).cloned().collect()
+}
+
+fn sheets() -> Vec<EntityType> {
+    let handles = ImportRecord::all().iter().filter(|import| import.source == SHEET_GROUP).flat_map(ImportRecord::handles).collect::<Vec<_>>();
+    let elements: Vec<(Handle, usize)> = handles.into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
+    entities_bounded(&elements).unwrap_or_default().into_iter().flatten().collect()
+}
+
+fn no_sheet_holds(sheets: &[EntityType], area: [f64; 4]) -> bool {
+    let frames = sheets.iter().filter(|part| part.common().layer.contains("TEKENBLAD_DEELKADER")).map(|frame| frame.as_entity().bounding_box());
+    !frames.into_iter().any(|frame| frame.min.x <= area[0] && frame.min.y <= area[1] && frame.max.x >= area[2] && frame.max.y >= area[3])
+}
+
+fn tell_once_that_the_sheets_stay() {
+    if shared().lock().unwrap().told_that_the_sheet_stays.contains(&this_drawing()) {
+        return;
+    }
+    let standing = [("GIS_SHEET", !sheets().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
+    let commands: Vec<&str> = standing.into_iter().filter(|(_, stands)| *stands).map(|(command, _)| command).collect();
+    if commands.is_empty() {
+        return;
+    }
+    shared().lock().unwrap().told_that_the_sheet_stays.insert(this_drawing());
+    let again = commands.join(" / ");
+    push_info(&crate::lang::tr_format!(
+        "De tekenbladen gaan niet mee met wat nu in de tekening komt: hun legenda en bronnen blijven zoals ze waren. {again} maakt ze opnieuw.",
+        "The drawing sheets do not follow what comes into the drawing now: their legend and sources stay as they were. {again} makes them again."
+    ));
 }
 
 fn listings(handles: BTreeMap<String, Vec<Handle>>) -> BTreeMap<String, String> {
@@ -3975,8 +4056,10 @@ pub(crate) fn file_name(path: &std::path::Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+const FILE_SOURCE: &str = "Bestand-";
+
 pub(crate) fn file_source(path: &std::path::Path) -> String {
-    format!("Bestand-{}", file_name(path))
+    format!("{FILE_SOURCE}{}", file_name(path))
 }
 
 fn names_a_folder(source: &str) -> bool {
@@ -4832,6 +4915,7 @@ mod tests {
                         PluginResponse::Bool(!refused)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
@@ -4959,6 +5043,7 @@ mod tests {
                         PluginResponse::Bool(true)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
@@ -5461,6 +5546,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                         (Some(layer), _) => doc.model_space_entities().filter(|e| e.common().layer == layer).cloned().collect(),
                         (None, Some("VIEWPORT")) => doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).cloned().collect(),
                         (None, Some("LEADER")) => doc.entities().filter(|e| matches!(e, EntityType::Leader(_))).cloned().collect(),
+                        (None, Some("POINT")) => doc.entities().filter(|e| matches!(e, EntityType::Point(_))).cloned().collect(),
                         _ => panic!("unexpected query: {query}"),
                     };
                     let entities = entities.into_iter().filter(|e| handles.as_ref().is_none_or(|h| h.contains(&e.common().handle))).collect::<Vec<_>>();
@@ -6131,6 +6217,31 @@ mod layer_group_tests {
             attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN", None).unwrap();
             assert_eq!(groups(drawing), [group("AHN", &["GIS-AHN5_PUNTENWOLK"])]);
             assert_eq!(ImportRecord::all().len(), 1);
+        });
+    }
+
+    #[test]
+    fn a_sheet_names_what_is_in_sight_and_says_once_that_it_does_not_follow() {
+        in_drawing(143_009, |drawing| {
+            for layer in ["GIS-MAP", "GIS-SURVEY", "GIS-KERBS", "GIS-TREES", "B-XX-AL-TEKENBLAD_KADER-G"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            let imported = |credit: Option<&str>, group: &str, layer: &str| {
+                credited(group, credit.map(str::to_owned), || add_imported_entities(group, group, vec![on(layer)])).unwrap();
+            };
+            imported(Some("© Map makers"), "XYZ-Map", "GIS-MAP");
+            imported(None, "Bestand-survey.csv", "GIS-SURVEY");
+            append_entities("NLCS-tekenblad", Some(SHEET_GROUP), vec![on("B-XX-AL-TEKENBLAD_KADER-G")], &[]).unwrap();
+            let mut layers = drawing.doc.lock().unwrap().layers.clone();
+            assert_eq!(sources_in_sight(Some(&layers)), ["© Map makers", "survey.csv"]);
+            credited("again", ["© Map makers".to_owned()], || Ok(())).unwrap();
+            layers.get_mut("GIS-MAP").unwrap().turn_off();
+            assert_eq!(sources_in_sight(Some(&layers)), ["survey.csv"]);
+            let told = || drawing.info.lock().unwrap().iter().filter(|line| line.contains("GIS_SHEET")).count();
+            assert_eq!(told(), 0);
+            imported(None, "Bestand-kerbs.csv", "GIS-KERBS");
+            imported(None, "Bestand-trees.csv", "GIS-TREES");
+            assert_eq!(told(), 1);
         });
     }
 
