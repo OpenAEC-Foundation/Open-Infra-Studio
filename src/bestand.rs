@@ -112,6 +112,8 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     let old_base = if generated { emit::spaced_layer_name("GIS", stem) } else { typed.to_string() };
     let spaced_base = !generated && typed.contains(char::is_whitespace);
     let group = bridge::file_source(Path::new(source));
+    let names = generated.then(|| bridge::ImportNames::read(&group, None)).transpose()?;
+    let mut resolved = HashMap::<String, String>::new();
     let renamed = if spaced_base { Default::default() } else { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) };
     let text_h = opt.text_m * f;
     let table_layers = if opt.per_table { table_layers(&opt.layer, &data.layers) } else { HashMap::new() };
@@ -155,6 +157,17 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
                     }
                 }
             }
+        };
+        let layer = match &names {
+            Some(names) => match resolved.get(&layer) {
+                Some(previous) => previous.clone(),
+                None => {
+                    let chosen = names.layer(&layer)?;
+                    resolved.insert(layer, chosen.clone());
+                    chosen
+                }
+            },
+            None => layer,
         };
         if !layers.contains(&layer) {
             layers.push(layer.clone());

@@ -54,12 +54,21 @@ impl MapDestination {
             self.group = self.layer.trim_start_matches("GIS-").to_owned();
             return Ok(());
         }
+        if let (Service::Named(service), [topic]) = (&self.delivery.service, self.delivery.asked.as_slice()) {
+            let names = bridge::ImportNames::read(&self.group, Some((service, topic)))?;
+            let (layer, group) = names.web(&self.layer, &self.group)?;
+            if layer != self.layer || self.former.as_ref().is_some_and(|old| !names.can_adopt(old)) {
+                self.former = None;
+            }
+            self.layer = layer;
+            self.group = group;
+        }
         ensure_map_layer(&self.layer, self.former.as_deref())
     }
 }
 
-fn asked_of(name: &str, narrowed: Option<String>) -> Vec<String> {
-    vec![format!("{name}{}", narrowed.unwrap_or_default())]
+fn asked_of(name: &str, narrowed: Option<String>) -> String {
+    format!("{name}{}", narrowed.unwrap_or_default())
 }
 
 fn wms_destination(server: &MapServer, layer: &WmsLayer, complete: bool) -> MapDestination {
@@ -76,7 +85,7 @@ fn wms_destination_of(server: &MapServer, layer: &WmsLayer) -> MapDestination {
     } else {
         let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
         let (service, narrowed) = crate::gis::http::service_identity(&server.url);
-        let delivery = Delivery { service: Service::Named(service), asked: asked_of(&layer.name, narrowed), ..Delivery::default() };
+        let delivery = Delivery { service: Service::Named(service), asked: vec![asked_of(&layer.name, narrowed)], ..Delivery::default() };
         MapDestination { layer: name, former, group: format!("WMS-{}", layer.title), owner: None, delivery, credit: Some(server.credit()) }
     }
 }
@@ -291,7 +300,10 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
     let (service, narrowed) = crate::gis::http::service_identity(&result.address);
-    let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: result.is_complete(), ..Delivery::default() };
+    let topic = asked_of(&ft.name, narrowed);
+    let names = bridge::ImportNames::read(&group, Some((&service, &topic)))?;
+    let delivery = Delivery { service: Service::Named(service), asked: vec![topic], complete: result.is_complete(), ..Delivery::default() };
+    let (layer, group) = names.web(&layer, &group)?;
     let label = format!("GIS WFS {}", ft.title);
     let refreshed = bridge::credited(&label, result.credit.clone(), || place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &label, &group, style, true, delivery))?;
     let message = refreshed.tell(crate::lang::tr_format!("{} objecten van {} op laag {layer}.", "{} objects of {} on layer {layer}.", refreshed.in_drawing(), ft.title));
@@ -1002,6 +1014,7 @@ mod tests {
                     placed.extend(entities);
                     PluginResponse::Handles(handles)
                 }
+                PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                 PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                 _ => PluginResponse::Ok,
             })
