@@ -54,9 +54,9 @@ pub struct Panel {
     view_known: bool,
     site: Option<[f64; 4]>,
     counted: Option<(TextStyle, String)>,
-    detail: Option<crate::sources::image::Detail>,
+    detail: Option<crate::sources::detail::Detail>,
     legend: bool,
-    resolution: Option<f64>,
+    resolution: String,
     asking: Option<home::Asking>,
     outcome: Vec<(TextStyle, String)>,
     writing: bool,
@@ -285,7 +285,8 @@ pub fn notify(host: &mut dyn HostApi, notification: &HostNotification) {
         Next::Nothing => {}
         Next::Redraw => redraw(None),
         Next::Count => home::count_now(host),
-        Next::Place => home::place_now(host),
+        Next::Place => home::place_now(host, false),
+        Next::PlaceLarge => home::place_now(host, true),
         Next::PlaceAnyway => home::place_anyway(host),
         Next::Zoom => home::zoom_now(host),
         Next::Remove => home::remove_now(host),
@@ -318,6 +319,7 @@ enum Next {
     Redraw,
     Count,
     Place,
+    PlaceLarge,
     PlaceAnyway,
     Zoom,
     Remove,
@@ -389,7 +391,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("mine", "change") => {
             panel.picked = index.unwrap_or(0).min(home::shown(panel).len());
             panel.detail = None;
-            panel.resolution = None;
+            panel.resolution.clear();
             panel.legend = false;
             panel.asking = None;
             panel.outcome.clear();
@@ -401,13 +403,25 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             Next::Count
         }
         ("resolution", "change") => {
-            panel.resolution = index.and_then(|i| i.checked_sub(1)).and_then(|i| home::resolutions(panel).get(i).copied());
+            panel.resolution = text_of(value);
             Next::Count
         }
         ("legend", "change") => {
             panel.legend = on(value);
             Next::Nothing
         }
+        ("resolution_finest" | "resolution_lighter", "click") => {
+            let size = panel.detail.and_then(|d| if control == "resolution_finest" { d.finest } else { d.lighter });
+            if let (Some(kept), Some(size)) = (&kept, size) {
+                panel.resolution = home::typed_as(kept, size);
+            }
+            Next::Count
+        }
+        ("resolution_to_suit", "click") => {
+            panel.resolution.clear();
+            Next::Count
+        }
+        ("place_large", "click") if kept.is_some() && !busy => Next::PlaceLarge,
         ("place", "click") if kept.is_some() && !busy => Next::Place,
         ("delete", "click") if kept.is_some() && !busy => {
             panel.asking = Some(home::Asking::Delete);

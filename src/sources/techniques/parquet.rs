@@ -965,6 +965,7 @@ impl Extract<'_> {
             let columns: BTreeSet<usize> = tested.iter().flat_map(|(_, w)| w.leaves.iter().copied()).collect();
             let sides: Vec<Span> = groups.iter().flat_map(|g| file.around.into_iter().flatten().map(|c| file.chunk(*g, c))).collect();
             file.remote.get(&sides)?;
+            self.server.will_fetch(total(&file.remote.missing(&file.shapes_that_tell_where())))?;
             for group in groups {
                 if self.server.cancelled() {
                     return Err(Fault::Cancelled);
@@ -1053,6 +1054,7 @@ impl Extract<'_> {
             left -= part.rows.len();
         }
         let (spans, whole, coming) = self.needed(&chosen)?;
+        self.server.will_fetch(coming)?;
         self.server.tell(Counted { objects: matched, bytes: Some(whole), coming: Some(coming), ..Counted::default() }.says());
         for (file, spans) in self.files.iter().zip(&spans) {
             file.remote.get(spans)?;

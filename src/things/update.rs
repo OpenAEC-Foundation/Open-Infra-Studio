@@ -556,7 +556,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         }
     }
     if members.is_empty() {
-        return Err(tr("Er staan geen objecten uit een bron in deze tekening.", "There are no objects from a source in this drawing.").into());
+        let none = tr("Er staan geen objecten uit een bron in deze tekening.", "There are no objects from a source in this drawing.");
+        return Err(std::iter::once(none.to_owned()).chain(crate::sources::detail::updated_by_name()).collect::<Vec<_>>().join(" "));
     }
     let file = match wanted.filter(|w| std::path::Path::new(w).is_file()) {
         Some(f) => Some(Form::parse(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?, &here.kinds)?),
@@ -573,7 +574,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         }
     };
     let mut groups = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = if wanted.is_none() { crate::sources::detail::updated_by_name().into_iter().collect() } else { Vec::new() };
     let mut failed: Vec<String> = Vec::new();
     let mut layers: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
     for (form_id, layer) in members.keys() {
@@ -629,7 +630,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
-                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
+                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, large: true, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
                 *timings.entry("fetch_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {
                     return Err(place::cancelled_text());
@@ -653,7 +654,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     }
                 }
             }
-            let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+            let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
             let measured = series::gather(&of_series(), &mut features, None).map_err(|e| unreachable(&form, &e))?;
             notes.extend(measured.lines().into_iter().map(|said| format!("{form_id}: {said}")));
             let clock = Instant::now();
@@ -712,7 +713,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 progress(format!("{form_id} · {layer} · {}", tr("zoeken wat niet meer in het gebied ligt…", "looking for what is no longer in the area…")));
                 let clock = Instant::now();
                 let delivered = looked.now.kept.iter().chain(&looked.now.left).find(|f| meaning::identifier_of(&form, layer, f).is_some());
-                let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+                let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
                 let traced = fetch::trace(&request, &areas, &sought, delivered);
                 *timings.entry("trace_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {

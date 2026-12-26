@@ -78,7 +78,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
     let mut delivered = BTreeMap::new();
     for layer in form.layers.iter().map(|l| l.name.clone()) {
         let at = |text: String| if form.layers.len() > 1 { format!("{layer} · {text}") } else { text };
-        let request = || Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled, progress: &|_| {} };
+        let request = || Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), large: true, cancelled, progress: &|_| {} };
         let mut delivery = match fetch::fetch(request()) {
             Ok(d) => d,
             Err(e) => return red(at(e.message())),
@@ -643,7 +643,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
     let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, apart, cancelled);
-    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), cancelled, progress: &|_| {} }).map_err(Fault::message);
+    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), large: true, cancelled, progress: &|_| {} }).map_err(Fault::message);
     let (first_read, delivered_crs, updated) = match read_sample(&form.layers[0].name) {
         Ok(d) => {
             let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
@@ -1279,7 +1279,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json,
         let Some(area) = here.clone().filter(|_| matched <= COUNTED || spot.layer.as_deref() == Some(o.name.as_str())) else { return Json::Null };
         let mut probe = form.clone();
         probe.layers = vec![form::Layer { name: o.name.clone(), ..form::Layer::default() }];
-        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), cancelled: &|| false, progress: &|_| {} })) {
+        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), large: true, cancelled: &|| false, progress: &|_| {} })) {
             Ok(d) if d.features.len() as u64 >= COUNT_UP_TO => json!(format!("{COUNT_UP_TO}+")),
             Ok(d) => json!(d.features.len()),
             Err(e) => json!(format!("? {e}")),
@@ -1608,9 +1608,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         Some(area) => area,
         None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
+    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
     let key = store::key_at(&spot.url);
-    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), cancelled, progress: &|_| {} }, &delivery) {
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} }, &delivery) {
         form.request_crs = Some(grid);
         delivery = sharper;
     }

@@ -237,7 +237,7 @@ fn fetch_companion(server: &Server, address: &str, known: Option<(&Option<String
     match server.download(address, &headers, arriving) {
         Ok(got) if got.unchanged => Ok(known.map_or(Companion::Absent, |(etag, modified)| Companion::Here { etag: etag.clone(), modified: modified.clone() })),
         Ok(got) => Ok(Companion::Here { etag: got.etag, modified: got.modified }),
-        Err(Fault::Cancelled) => Err(Fault::Cancelled),
+        Err(fault @ (Fault::Cancelled | Fault::Large { .. })) => Err(fault),
         Err(Fault::Answered { status: 404 | 410, .. }) => Ok(Companion::Absent),
         Err(fault) => {
             let says = format!("{} · {}", file_name(address), fault.message().trim_end_matches('.'));

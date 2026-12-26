@@ -5,7 +5,9 @@ use crate::gis::crs::{Placement, Transformer};
 use crate::gis::http::Caller;
 use crate::gis::raster::{self, Laid, PlacedImage};
 use crate::gis::site::{envelope, Site};
+use crate::gis::tilegrid::{self, TileGrid};
 use crate::lang::tr;
+use crate::sources::detail::{finest_named, strips, Detail, Placed, Unit, Why};
 use crate::sources::fetch::{Area, Fault, Server};
 use crate::sources::form::{Delivery, Form, Subject};
 use crate::sources::techniques;
@@ -13,24 +15,18 @@ use crate::sources::techniques;
 pub struct Asked<'a> {
     pub placement: &'a Placement,
     pub site: &'a Site,
-    pub resolution: Option<f64>,
+    pub resolution: f64,
     pub out_dir: &'a Path,
     pub progress: &'a dyn Fn(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Detail {
-    pub finest: f64,
-    pub used: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(tag = "note", rename_all = "kebab-case")]
 pub enum Note {
     Gaps { share: f64 },
-    TileLimit,
     TilesMissing,
     Partial,
+    PartMissing { why: String },
     Blank,
 }
 
@@ -38,8 +34,8 @@ impl Note {
     pub fn says(&self) -> String {
         match self {
             Note::Gaps { share } => format!("{} {}", crate::sources::heights::percent(*share), tr("van het gebied zonder beeld: de dienst dekt het niet, of er ontbreken tegels.", "of the area without an image: the service does not cover it, or tiles are missing.")),
-            Note::TileLimit => format!("{} {} {}", tr("Grover getekend dan gevraagd: zo fijn heeft dit gebied meer dan", "Drawn coarser than asked: this fine the area takes more than"), raster::MAX_TILES, tr("tegels. Kies een kleiner gebied voor meer detail.", "tiles. Choose a smaller area for more detail.")),
-            Note::TilesMissing => tr("Grover getekend dan gevraagd: op het fijnere niveau ontbreken hier tegels.", "Drawn coarser than asked: the finer level lacks tiles here.").into(),
+            Note::TilesMissing => tr("Hier grover dan het had gekund: op het fijnere niveau ontbreken tegels.", "Coarser here than it could be: the finer level lacks tiles.").into(),
+            Note::PartMissing { why } => format!("{} {why}", tr("Een deel van het beeld kwam niet:", "A part of the image did not arrive:")),
             Note::Partial => tr("De dienst zegt dat hij maar een deel van dit gebied dekt.", "The service says it covers only part of this area.").into(),
             Note::Blank => raster::blank_says().into(),
         }
@@ -57,7 +53,7 @@ impl Pictured {
     pub fn add(&mut self, laid: Laid) {
         self.images.extend(laid.images);
         let gaps = (laid.covered < 1.0).then(|| Note::Gaps { share: 1.0 - laid.covered });
-        for note in gaps.into_iter().chain(laid.limited.then_some(Note::TileLimit)).chain(laid.lacking.then_some(Note::TilesMissing)) {
+        for note in gaps.into_iter().chain(laid.lacking.then_some(Note::TilesMissing)) {
             if !self.notes.contains(&note) {
                 self.notes.push(note);
             }
@@ -80,8 +76,14 @@ pub fn beyond(extent: [f64; 4], crs: &str, site: &Site) -> bool {
 
 pub trait Pictures: Sync {
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault>;
-    fn finest(&self, _server: &Server, _site: &Site) -> Result<Option<f64>, Fault> {
-        Ok(None)
+    fn grids(&self, _server: &Server, _site: &Site) -> Result<Vec<TileGrid>, Fault> {
+        Ok(Vec::new())
+    }
+    fn request_side(&self, _server: &Server) -> Result<u32, Fault> {
+        Ok(raster::MAX_TILE_PX)
+    }
+    fn suited(&self, _server: &Server, site: &Site) -> Result<f64, Fault> {
+        Ok(raster::map_resolution(site.size_in_metres(), DRAWN_MAP_METRES_PER_PIXEL))
     }
 }
 
@@ -108,10 +110,14 @@ pub fn server<'a>(form: &'a Form, key: Option<&'a str>, cancelled: &'a dyn Fn() 
     Ok(Server::new(form, layer, key, cancelled))
 }
 
+pub fn nothing_says() -> &'static str {
+    tr("De leverancier gaf geen beeld voor dit gebied.", "The supplier gave no image for this area.")
+}
+
 pub fn fetch(server: &Server, asked: &Asked) -> Result<Pictured, String> {
     let mut pictured = server.pictures(asked)?;
     if pictured.images.is_empty() {
-        return Err(tr("De leverancier gaf geen beeld voor dit gebied.", "The supplier gave no image for this area.").into());
+        return Err(nothing_says().into());
     }
     if raster::all_blank(&pictured.images) {
         pictured.notes.push(Note::Blank);
@@ -125,23 +131,111 @@ pub(crate) fn resolution(a: &crate::civiel::api::Args) -> Result<Option<f64>, St
     metres.map(Some).ok_or_else(|| format!("RESOLUTION={text}: {}", tr("meter per pixel of hoogtepunt, boven 0", "metres per pixel or height point, above 0")))
 }
 
-pub fn detail(form: &Form, site: &Site, area: &Area, asked: Option<f64>) -> Result<Option<Detail>, String> {
-    let within = site.cut_to(area.within(&site.crs)?)?;
-    let Some(finest) = finest(form, None, &within)? else { return Ok(None) };
-    Ok(Some(Detail { finest, used: asked.unwrap_or_else(|| crate::gis::raster::map_resolution(within.size_in_metres(), finest)) }))
+pub(crate) fn large(a: &crate::civiel::api::Args) -> bool {
+    crate::things::yes(a, "LARGE") || crate::things::yes(a, "GROOT")
 }
 
-pub fn finest(form: &Form, alternative: Option<&str>, site: &Site) -> Result<Option<f64>, String> {
-    let chosen = alternative.map(|name| form.alternative(name)).transpose()?;
-    let form = chosen.as_ref().unwrap_or(form);
-    if form.finest.is_some() {
-        return Ok(form.finest);
+const DRAWN_MAP_METRES_PER_PIXEL: f64 = 0.25;
+pub const MOST_PIXELS: f64 = 640e6;
+const MOST_MEGABYTES_KEPT: f64 = 320.0;
+const IMAGE_SIDE_PX: f64 = 8000.0;
+const MOST_REQUESTS: u32 = 3000;
+const BYTES_PER_PIXEL: f64 = 0.25;
+const BYTES_PER_PIXEL_KEPT: f64 = 2.0;
+
+pub fn detail(form: &Form, site: &Site, area: &Area, asked: Option<f64>) -> Result<Detail, String> {
+    planned(&server(form, None, &|| false)?, &site.cut_to(area.within(&site.crs)?)?, asked)
+}
+
+fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, String> {
+    let pictures = techniques::find(&server.form.technique)?.pictures().ok_or_else(|| tr("geen beeldbron", "no image source").to_string())?;
+    let unit = site.crs_unit_in_metres();
+    let span = site.size_in_metres();
+    let grids = pictures.grids(server, site).map_err(Fault::message)?;
+    let finest_here = |grid: &TileGrid| -> Result<(f64, bool), String> {
+        let here = tilegrid::finest_here(server.caller(), grid, site)?;
+        Ok((raster::drawing_pitch(site, &grid.crs, here)? * unit, here > grid.finest() * 1.001))
+    };
+    let here = grids.iter().map(finest_here).collect::<Result<Vec<_>, _>>()?.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+    let finest = match (server.form.finest, here) {
+        (Some(stated), Some((here, true))) => Some(stated.max(here)),
+        (stated, _) => stated,
+    };
+    let delivered = here.map(|(pitch, _)| pitch);
+    let named = if finest.is_none() { finest_named(server.form) } else { None };
+    let reachable = finest.or_else(|| delivered.into_iter().chain(named).max_by(f64::total_cmp));
+    let side = f64::from(if grids.is_empty() { pictures.request_side(server).map_err(Fault::message)? } else { raster::MAX_TILE_PX });
+    let packed = grids.is_empty() && server.form.tiles.as_ref().and_then(|t| t.format.as_deref()) == Some("image/jpeg");
+    let kept = if packed { BYTES_PER_PIXEL } else { BYTES_PER_PIXEL_KEPT };
+    let most_drawn = if grids.is_empty() { side * side * f64::from(MOST_REQUESTS) } else { f64::INFINITY };
+    let most = MOST_PIXELS.min(MOST_MEGABYTES_KEPT * 1e6 / kept).min(most_drawn);
+    let mut suited = None;
+    let wished = match (asked, reachable) {
+        (Some(asked), reachable) => asked.max(reachable.unwrap_or(0.0)),
+        (None, Some(reachable)) => raster::finest_within(most, span, reachable),
+        (None, None) => {
+            let size = *suited.insert(pictures.suited(server, site).map_err(Fault::message)?);
+            if grids.is_empty() { raster::finest_within(raster::MAX_TOTAL_PX, span, size) } else { size }
+        }
+    };
+    let mut used = wished;
+    if asked.is_none() {
+        for grid in &grids {
+            let plan = grid.plan(site, wished / unit, MOST_REQUESTS)?;
+            if plan.limited {
+                used = used.max(raster::round_step(plan.pitch * unit));
+            }
+        }
     }
-    let Some(pictures) = techniques::find(&form.technique)?.pictures() else { return Ok(None) };
-    let Some(layer) = form.layers.first() else { return Ok(None) };
-    let server = Server::new(form, layer, None, &|| false);
-    let pitch = pictures.finest(&server, site).map_err(Fault::message)?;
-    Ok(pitch.map(|p| p * site.crs_unit_in_metres()))
+    let sides = span.map(|side| side / used);
+    let pixels = sides[0] * sides[1];
+    let drawn_requests = || sides.iter().map(|&length| strips(0.0, length, IMAGE_SIDE_PX).iter().map(|[from, to]| ((to - from) / side - 1e-6).ceil() as u64).sum::<u64>()).product::<u64>();
+    let pieces = |most: f64| sides.iter().map(|side| (side / most - 1e-6).ceil().max(1.0) as u64).product::<u64>();
+    let tiled = grids.iter().map(|grid| grid.plan(site, used / unit, u32::MAX)).collect::<Result<Vec<_>, _>>()?;
+    let (requests, fetched) = match tiled.as_slice() {
+        [] => (drawn_requests(), pixels),
+        plans => (plans.iter().map(|p| p.tiles).sum(), plans.iter().map(|p| p.pixels).sum::<u64>() as f64),
+    };
+    let why = match asked {
+        Some(asked) if used > asked * 1.001 && named == Some(used) => Why::AsNamed,
+        Some(asked) if used > asked * 1.001 => Why::SourceHasNoFiner,
+        Some(_) => Why::Asked,
+        None if suited.is_some_and(|suited| used <= suited * 1.001) => Why::OurChoice,
+        None if reachable.is_none_or(|finest| used > finest * 1.001) => Why::LargeArea,
+        None if finest.is_some() => Why::FinestOfSource,
+        None if named == Some(used) => Why::AsNamed,
+        None => Why::AsDelivered,
+    };
+    let lighter = match asked {
+        Some(_) if pixels > most * 1.001 || requests > u64::from(MOST_REQUESTS) => Some(planned(server, site, None)?.used).filter(|lighter| *lighter > used * 1.001),
+        _ => None,
+    };
+    let finest_up_to = match finest.filter(|finest| asked.is_none() && used > finest * 1.001) {
+        Some(finest) => {
+            let area = span[0] * span[1];
+            let tiles = grids.iter().map(|grid| grid.plan(site, finest / unit, u32::MAX).map(|plan| plan.tiles)).collect::<Result<Vec<_>, _>>()?;
+            let within_requests = tiles.into_iter().map(|tiles| area * f64::from(MOST_REQUESTS) / tiles as f64);
+            Some(within_requests.fold(most * finest * finest, f64::min).sqrt())
+        }
+        None => None,
+    };
+    Ok(Detail { finest, asked, used, why, finest_up_to, unit: Unit::Pixels, count: pixels as u64, parts: pieces(IMAGE_SIDE_PX), requests, megabytes: fetched * BYTES_PER_PIXEL / 1e6, megabytes_kept: pixels * kept / 1e6, lighter })
+}
+
+fn parts(site: &Site, resolution: f64) -> Result<Vec<Site>, String> {
+    let [west, south, east, north] = site.bbox();
+    let before = |edge: f64| (edge / resolution + 1e-6).floor() * resolution;
+    let after = |edge: f64| (edge / resolution - 1e-6).ceil() * resolution;
+    let [w, s, e, n] = [before(west), before(south), after(east), after(north)];
+    let most = IMAGE_SIDE_PX * resolution;
+    let pixels = |[from, to]: &[f64; 2]| ((to - from) / resolution).round() * resolution;
+    let columns = strips(0.0, e - w, most);
+    let rows = strips(0.0, n - s, most);
+    rows.iter().flat_map(|row| columns.iter().map(move |column| (row, column))).map(|(row, column)| {
+        let mut part = site.cut_to([w + column[0], n - row[1], w + column[1], n - row[0]])?;
+        (part.width, part.height) = (pixels(column), pixels(row));
+        Ok(part)
+    }).collect()
 }
 
 pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args) {
@@ -154,49 +248,26 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
         return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(tr("Er wordt al een bron geplaatst; GIS_SOURCE STOP breekt die af.", "A source is already being placed; GIS_SOURCE STOP cancels it.")));
     };
     let asked = (|| -> Result<_, String> {
-        let form = named(a.str("FORM").unwrap_or_default())?.ok_or_else(|| tr("geen beeldformulier", "no image form").to_string())?;
-        let form = match a.str("ALTERNATIVE").or(a.str("VARIANT")) {
-            Some(name) => form.alternative(name)?,
-            None => form,
-        };
-        let resolution = resolution(a)?;
+        let form = named(a.str("FORM").unwrap_or_default())?.ok_or_else(|| tr("geen beeldbron", "no image source").to_string())?;
         let fade = match a.str("FADE").or(a.str("VERVAGING")) {
             Some(f) => f.parse::<u8>().ok().filter(|f| *f <= 90).ok_or_else(|| format!("FADE={f}: {}", tr("0 tot 90 procent", "0 to 90 percent")))?,
             None => 0,
         };
-        let legend = crate::things::yes(a, "LEGEND") && form.subject != Some(Subject::Aerial);
-        let within = site.cut_to(crate::things::area(a, &site)?.within(&site.crs)?)?;
-        Ok((form, within, resolution, fade, legend))
+        let legend = (crate::things::yes(a, "LEGEND") || crate::things::yes(a, "LEGENDA")) && form.subject != Some(Subject::Aerial);
+        let alternative = a.str("ALTERNATIVE").or(a.str("VARIANT")).map(str::to_owned);
+        Ok(Wish { form, alternative, area: crate::things::area(a, &site)?, resolution: resolution(a)?, fade, legend, large: large(a) })
     })();
-    let (form, within, resolution, fade, legend) = match asked {
+    let wish = match asked {
         Ok(asked) => asked,
         Err(e) => {
             drop(placing);
             return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(&e));
         }
     };
+    let estimate = crate::things::yes(a, "ESTIMATE") || crate::things::yes(a, "SCHATTING");
     std::thread::spawn(move || {
         crate::bridge::with_command_context(target, Some(site.clone()), reply, || {
-            let placement = match form.images_placed(&Placement::start(), &site.crs) {
-                Ok(placement) => placement,
-                Err(e) => return crate::bridge::error(&e),
-            };
-            let progress = |m: String| crate::bridge::post_info(&m);
-            let out_dir = crate::bridge::image_dir();
-            let chosen = resolution.is_some();
-            let resolution = resolution.or_else(|| form.finest.map(|finest| crate::gis::raster::map_resolution(within.size_in_metres(), finest))).map(|metres| site.metres_to_crs(metres));
-            let asked = Asked { placement: &placement, site: &within, resolution, out_dir: &out_dir, progress: &progress };
-            let outcome = server(&form, None, &crate::things::stopping).and_then(|server| {
-                let mut pictured = fetch(&server, &asked)?;
-                if !chosen {
-                    pictured.notes.retain(|note| *note != Note::TileLimit);
-                }
-                let legends = if legend { legends(server.caller(), &pictured.legends, &out_dir) } else { Vec::new() };
-                let says = crate::import::form_map(&site, &form, &pictured.images, &legends, fade, &placement)?;
-                crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
-                let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));
-                Ok(std::iter::once(says).chain(doubt).chain(form.reading_note().map(str::to_owned)).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" "))
-            });
+            let outcome = if estimate { seen(&wish, &site) } else { lay(&site, wish, &|m| crate::bridge::post_info(&m)) };
             drop(placing);
             match outcome {
                 Ok(says) => crate::bridge::info(&says),
@@ -204,6 +275,118 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             }
         });
     });
+}
+
+pub struct Wish {
+    pub form: Form,
+    pub alternative: Option<String>,
+    pub area: Area,
+    pub resolution: Option<f64>,
+    pub fade: u8,
+    pub legend: bool,
+    pub large: bool,
+}
+
+impl Wish {
+    fn chosen(&self) -> Result<Form, String> {
+        self.alternative.as_ref().map_or_else(|| Ok(self.form.clone()), |name| self.form.alternative(name))
+    }
+
+    pub fn detail(&self, site: &Site) -> Result<Detail, String> {
+        detail(&self.chosen()?, site, &self.area, self.resolution)
+    }
+}
+
+fn seen(wish: &Wish, site: &Site) -> Result<String, String> {
+    let detail = wish.detail(site)?;
+    crate::civiel::api::note("detail", serde_json::json!(detail));
+    Ok(detail.says())
+}
+
+pub fn lay(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Result<String, String> {
+    lay_and_note(site, wish, progress).map(|laid| laid.says)
+}
+
+pub struct Noted {
+    pub says: String,
+    pub notes: Vec<Note>,
+    pub detail: Detail,
+}
+
+pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Result<Noted, String> {
+    let form = wish.chosen()?;
+    let placement = form.images_placed(&Placement::start(), &site.crs)?;
+    let out_dir = crate::bridge::image_dir();
+    let bbox = wish.area.within(&site.crs)?;
+    let within = site.cut_to(bbox)?;
+    let server = server(&form, None, &crate::things::stopping)?;
+    let mut detail = planned(&server, &within, wish.resolution)?.confirmed(wish.large)?;
+    progress(format!("{}: {}", form.called("en"), detail.says()));
+    crate::civiel::api::note("detail", serde_json::json!(detail));
+    let resolution = site.metres_to_crs(detail.used);
+    let pictured = fetch_parts(&server, &placement, &parts(&within, resolution)?, resolution, &out_dir, progress)?;
+    let coarsest = pictured.images.iter().map(|i| (i.bbox[2] - i.bbox[0]) / f64::from(i.px[0])).fold(0.0, f64::max) * site.crs_unit_in_metres();
+    if pictured.notes.contains(&Note::TilesMissing) && coarsest > detail.used * 1.01 {
+        (detail.used, detail.why) = (coarsest, Why::FinerIsMissing);
+        crate::civiel::api::note("detail", serde_json::json!(detail));
+    }
+    let legends = if wish.legend { legends(server.caller(), &pictured.legends, &out_dir) } else { Vec::new() };
+    let placed = Placed {
+        form: format!("{}@{}", form.id, form.revision),
+        layer: None,
+        alternative: wish.alternative,
+        area: Area { crs: site.crs.clone(), bbox },
+        resolution: wish.resolution,
+        used: detail.used,
+        fade: wish.fade,
+        legend: wish.legend,
+    };
+    let says = crate::import::form_map(site, &form, &pictured.images, &legends, &placed, &placement)?;
+    crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
+    let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));
+    let says = std::iter::once(says).chain(doubt).chain([detail.says()]).chain(form.reading_note().map(str::to_owned)).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" ");
+    Ok(Noted { says, notes: pictured.notes, detail })
+}
+
+fn fetch_parts(server: &Server, placement: &Placement, parts: &[Site], resolution: f64, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Pictured, String> {
+    let mut whole = Pictured::default();
+    let surface = |part: &Site| part.width * part.height;
+    let (mut empty, mut refused) = (0.0, None);
+    for (i, part) in parts.iter().enumerate() {
+        let told = |said: String| progress(if parts.len() > 1 { format!("{} {}/{}: {said}", tr("Beeld", "Image"), i + 1, parts.len()) } else { said });
+        let asked = Asked { placement, site: part, resolution, out_dir, progress: &told };
+        match fetch(server, &asked) {
+            Ok(pictured) => {
+                whole.images.extend(pictured.images);
+                if whole.legends.is_empty() {
+                    whole.legends = pictured.legends;
+                }
+                for note in pictured.notes {
+                    match note {
+                        Note::Gaps { share } => empty += share * surface(part),
+                        Note::Blank => {}
+                        note if !whole.notes.contains(&note) => whole.notes.push(note),
+                        _ => {}
+                    }
+                }
+            }
+            Err(why) if crate::things::stopping() => return Err(why),
+            Err(why) => {
+                empty += surface(part);
+                refused.get_or_insert(why);
+            }
+        }
+    }
+    match refused {
+        Some(why) if whole.images.is_empty() => return Err(why),
+        Some(why) => whole.notes.push(Note::PartMissing { why }),
+        None if raster::all_blank(&whole.images) => whole.notes.push(Note::Blank),
+        None => {}
+    }
+    if empty > 0.0 {
+        whole.notes.push(Note::Gaps { share: empty / parts.iter().map(surface).sum::<f64>() });
+    }
+    Ok(whole)
 }
 
 fn legends(caller: &Caller, urls: &[String], out_dir: &Path) -> Vec<(std::path::PathBuf, [u32; 2])> {
@@ -357,11 +540,11 @@ fn compared_at(form: &Form, key: Option<&str>, e: &crate::sources::form::Expecte
     site.reproject_origin()?;
     site.set_origin((within[0] + within[2]) / 2.0, (within[1] + within[3]) / 2.0)?;
     let placement = form.images_placed(&Placement::start(), &site.crs)?;
-    let asked = Asked { placement: &placement, site: &site, resolution: Some(site.width / f64::from(theirs.width())), out_dir, progress: &|_| {} };
+    let asked = Asked { placement: &placement, site: &site, resolution: site.width / f64::from(theirs.width()), out_dir, progress: &|_| {} };
     let ours = fetch(&server, &asked).and_then(|p| ours_on(&p.images, within, theirs.width(), theirs.height()))?;
     let c = compare(&ours, &theirs);
     let held = c.shift.iter().all(|s| s.abs() <= HELD);
-    let distinct = c.away >= c.difference * DISTINCT;
+    let distinct = c.away > 0.0 && c.away >= c.difference * DISTINCT;
     let alike = c.difference <= e.tolerance;
     let covered = c.covered >= COVERED;
     things.push(serde_json::json!({"box": within, "crs": area_crs, "shift_px": c.shift, "difference": c.difference, "away": c.away, "close": c.close, "covered": c.covered, "tolerance": e.tolerance, "ok": held && distinct && alike && covered}));

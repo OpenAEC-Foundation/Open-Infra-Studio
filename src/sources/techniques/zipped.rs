@@ -168,6 +168,7 @@ struct Zip<'a> {
     archive: ZipArchive<Box<dyn Place + 'a>>,
     name: String,
     reach: Rc<Reach>,
+    far: bool,
     stamp: Option<String>,
     origin: Origin,
 }
@@ -227,16 +228,16 @@ pub enum Source {
 }
 
 impl<'a> Zip<'a> {
-    fn open(place: Box<dyn Place + 'a>, name: String, reach: Rc<Reach>, stamp: Option<String>, origin: Origin) -> Result<Zip<'a>, Fault> {
+    fn open(place: Box<dyn Place + 'a>, name: String, reach: Rc<Reach>, far: bool, stamp: Option<String>, origin: Origin) -> Result<Zip<'a>, Fault> {
         let archive = ZipArchive::new(place).map_err(|e| wrong(&name, &reach, e))?;
         reach.looks.set(None);
-        Ok(Zip { archive, name, reach, stamp, origin })
+        Ok(Zip { archive, name, reach, far, stamp, origin })
     }
 
     fn on_disk(path: &Path, name: String, origin: Origin) -> Result<Zip<'a>, Fault> {
         let place = std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
         let reach = Reach { end: Cell::new(0), looks: Cell::new(None), fault: RefCell::default() };
-        Zip::open(Box::new(place), name, Rc::new(reach), None, origin)
+        Zip::open(Box::new(place), name, Rc::new(reach), false, None, origin)
     }
 
     fn remote(server: &'a Server<'a>, url: &str) -> Result<Option<Zip<'a>>, Fault> {
@@ -261,7 +262,7 @@ impl<'a> Zip<'a> {
         let stamp = about.etag.clone().or(about.modified.clone()).map(|version| format!("{size} {version}"));
         let from = about.address.split(['?', '#']).next().unwrap_or_default().to_owned();
         let origin = Origin { from, at: file::now(), etag: about.etag, modified: about.modified, size: 0 };
-        Zip::open(Box::new(remote), file::file_name(url), reach, stamp, origin).map(Some)
+        Zip::open(Box::new(remote), file::file_name(url), reach, true, stamp, origin).map(Some)
     }
 
     fn names(&self) -> Vec<String> {
@@ -365,6 +366,13 @@ impl<'a> Zip<'a> {
             let kept = Kept { stamp: self.stamp, origin, ..kept };
             keep(folder, &kept)?;
             return Ok(kept.taken(folder, false, said));
+        }
+        if self.far {
+            let mut bytes = 0;
+            for (i, _) in &writes {
+                bytes += self.archive.by_index_raw(*i).map_err(|e| wrong(&self.name, &self.reach, e))?.compressed_size();
+            }
+            server.will_fetch(bytes)?;
         }
         let partial = folder.with_extension(format!("{}.part", std::process::id()));
         let _ = std::fs::remove_dir_all(&partial);

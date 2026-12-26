@@ -163,6 +163,7 @@ impl From<Error> for String {
 
 pub struct Downloaded {
     pub unchanged: bool,
+    pub held_back: Option<u64>,
     pub from: String,
     pub size: u64,
     pub etag: Option<String>,
@@ -616,7 +617,7 @@ impl Caller {
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
-    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
+    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool, wanted: &dyn Fn(u64) -> bool) -> Result<Downloaded, Error> {
         use std::io::{Read, Write};
         const RESUMES: usize = 5;
         let asked = |range: Option<String>| {
@@ -632,6 +633,7 @@ impl Caller {
         let status = resp.status().as_u16();
         let mut got = Downloaded {
             unchanged: status == 304,
+            held_back: None,
             from: self.reached(&resp),
             size: 0,
             etag: said_in(&resp, "etag"),
@@ -639,6 +641,10 @@ impl Caller {
             content_type: said_in(&resp, "content-type").unwrap_or_default().to_ascii_lowercase(),
         };
         if got.unchanged {
+            return Ok(got);
+        }
+        got.held_back = resp.body().content_length().filter(|size| !wanted(*size));
+        if got.held_back.is_some() {
             return Ok(got);
         }
         let resumable = said_in(&resp, "accept-ranges").is_some_and(|r| r.contains("bytes")) && said_in(&resp, "content-encoding").is_none_or(|e| e == "identity");

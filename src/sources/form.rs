@@ -203,6 +203,29 @@ impl Filter {
         self.value.as_ref().and_then(Value::as_array).into_iter().flatten().filter(|v| !v.is_null())
     }
 
+    pub fn says(&self) -> String {
+        const NAMED: usize = 8;
+        let field = &self.field;
+        let named = |values: Vec<String>, sign: &str| {
+            let more = if values.len() > NAMED { ", …" } else { "" };
+            format!("{field} {sign} {}{more}", values.into_iter().take(NAMED).collect::<Vec<_>>().join(", "))
+        };
+        let one = || self.value.iter().filter_map(super::meaning::text).collect::<Vec<_>>();
+        let starts = || self.beginnings().into_iter().map(|text| format!("{text}…")).collect::<Vec<_>>();
+        let empty = tr("leeg", "empty");
+        match self.op {
+            Op::Equal => named(one(), "="),
+            Op::NotEqual => named(one(), "≠"),
+            Op::Less => named(one(), "<"),
+            Op::Greater => named(one(), ">"),
+            Op::StartsWith => named(starts(), "="),
+            Op::NotStartsWith => named(starts(), "≠"),
+            Op::In => named(self.accepts_null().then(|| empty.to_owned()).into_iter().chain(self.accepted().filter_map(super::meaning::text)).collect(), "="),
+            Op::Null => format!("{field} {empty}"),
+            Op::NotNull => format!("{field} {}", tr("gevuld", "filled in")),
+        }
+    }
+
     pub fn beginnings(&self) -> Vec<&str> {
         match &self.value {
             Some(Value::Array(texts)) => texts.iter().filter_map(Value::as_str).collect(),
@@ -1578,7 +1601,11 @@ impl Form {
     }
 
     pub fn position_doubt(&self, layer: &str) -> Option<String> {
-        self.position_measured_within(layer).map(|metres| format!("{} {metres} m; {}", tr("de positie bij de leverancier zelf is gemeten tot op", "the supplier's own position was measured to within"), tr("dat komt bij de omzetting", "that comes on top of the conversion")))
+        self.position_measured_within(layer).map(|metres| {
+            let system = tr("het coördinatenstelsel van de bron is nagemeten en klopt tot op", "the coordinate system of the source was measured and holds to within");
+            let survey = tr("hoe precies de leverancier de objecten zelf heeft ingemeten staat daar los van", "how precisely the supplier surveyed the objects themselves is another matter");
+            format!("{system} {metres} m, {}; {survey}", tr("bovenop de omzetting", "on top of the conversion"))
+        })
     }
 
     pub fn with_position_doubt(&self, layer: &str, converted: String) -> String {

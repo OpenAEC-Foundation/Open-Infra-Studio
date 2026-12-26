@@ -1,12 +1,12 @@
 {
+  "finest": 0.08,
   "form": 1,
   "id": "pdok-luchtfoto-rd",
-  "revision": 1,
+  "revision": 2,
   "label": {
     "en": "Aerial photo",
     "nl": "Luchtfoto"
   },
-  "finest": 0.08,
   "name": {
     "en": "PDOK aerial photo, current (Netherlands, RD)"
   },
@@ -60,8 +60,8 @@
       }
     }
   },
-  "technique": "wmts",
-  "url": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0",
+  "technique": "wms",
+  "url": "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0",
   "layers": [
     {
       "name": "Actueel_orthoHR"
@@ -70,34 +70,36 @@
   "axis_order": "auto",
   "limits": {},
   "tiles": {
-    "matrix_set": "EPSG:28992"
+    "format": "image/jpeg"
   },
-  "countries": ["NL"],
+  "countries": [
+    "NL"
+  ],
   "delivery": "image",
   "filled_by": "filler",
   "check": {
     "sample": {
       "area": [
-        104800.0,
-        425200.0,
-        104928.0,
-        425328.0
+        84440.0,
+        447436.48,
+        84466.88,
+        447463.36
       ],
       "crs": "EPSG:28992"
     },
     "expect": {
       "values": [
         {
-          "id": "104800 425200 104928 425328",
+          "id": "84440.0 447436.48 84466.88 447463.36",
           "property": "image",
-          "equals": "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Actueel_orthoHR&STYLES=&CRS=EPSG:28992&BBOX=104800,425200,104928,425328&WIDTH=512&HEIGHT=512&FORMAT=image/png",
-          "tolerance": 24.0
+          "equals": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=Actueel_orthoHR&STYLE=default&TILEMATRIXSET=EPSG:28992&TILEMATRIX=15&TILECOL=13759&TILEROW=16962&FORMAT=image/jpeg",
+          "tolerance": 12.0
         }
       ]
     },
-    "checked": "2026-12-16T13:22:29.393840596+01:00",
+    "checked": "2026-12-22T18:23:51.050308847+01:00",
     "result": "1 objects, 0 pieces of evidence found",
-    "by": "checker",
-    "digest": "588e76c6106b8bbe"
+    "by": "checker-datum",
+    "digest": "1cf7e9717576bf9e"
   }
 }

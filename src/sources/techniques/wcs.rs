@@ -42,6 +42,11 @@ fn in_either_version<T>(ask: impl Fn(&str) -> Result<T, Fault>) -> Result<T, Fau
     ask(VERSION).or_else(|fault| if may_know_another_version(&fault) { ask(FIRST_VERSION).map_err(|_| fault) } else { Err(fault) })
 }
 
+fn after_headers(part: &[u8]) -> usize {
+    let names_content = |line: &&[u8]| line.trim_ascii().is_empty() || line.get(..8).is_some_and(|name| name.eq_ignore_ascii_case(b"content-"));
+    part.split_inclusive(|b| *b == b'\n').take_while(names_content).map(<[u8]>::len).sum()
+}
+
 fn tiff_in(body: Vec<u8>) -> Option<Vec<u8>> {
     if geotiff::is_tiff(&body) {
         return Some(body);
@@ -57,7 +62,7 @@ fn tiff_in(body: Vec<u8>) -> Option<Vec<u8>> {
         rest = &rest[at + boundary.len()..];
         let part = &rest[..find(rest, boundary).unwrap_or(rest.len())];
         let blank = [&b"\r\n\r\n"[..], b"\n\n"].into_iter().filter_map(|gap| find(part, gap).map(|i| i + gap.len())).min();
-        if let Some(content) = blank.map(|i| &part[i..]).filter(|content| geotiff::is_tiff(content)) {
+        if let Some(content) = blank.into_iter().chain([after_headers(part)]).map(|i| &part[i..]).find(|content| geotiff::is_tiff(content)) {
             return Some(content.to_vec());
         }
     }
@@ -254,7 +259,9 @@ impl Grid {
     fn asked(&mut self, server: &Server, version: &str, averages: bool, b: [f64; 4], cell: f64) -> Result<Raw, Fault> {
         let body = self.fetched(server, version, averages, b, cell)?;
         let empty: Vec<f64> = self.nodata.iter().copied().chain(self.described.nodata).collect();
-        Ok(geotiff::decode(&body, self.band, &empty).map_err(Fault::Failed)?.0)
+        let (mut raw, _) = geotiff::decode(&body, self.band, &empty).map_err(Fault::Failed)?;
+        raw.names_empty |= self.described.nodata.is_some();
+        Ok(raw)
     }
 
     fn fetched(&mut self, server: &Server, version: &str, averages: bool, b: [f64; 4], cell: f64) -> Result<Vec<u8>, Fault> {

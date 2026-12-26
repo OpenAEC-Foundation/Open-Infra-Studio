@@ -8,6 +8,8 @@ use crate::sources::heights::{self, Coarser, Coverage, Grids, Raw};
 
 pub struct Reader;
 
+const EMPTY: f64 = -9999.0;
+
 fn service_of(address: &str) -> Option<String> {
     let plain = address.split('?').next().unwrap_or(address).trim_end_matches('/');
     let lower = plain.to_ascii_lowercase();
@@ -79,7 +81,6 @@ impl Coverage for Image {
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let (b, cell) = self.on_own_cells(b, cell);
         let (w, h) = (((b[2] - b[0]) / cell).round().max(1.0) as usize, ((b[3] - b[1]) / cell).round().max(1.0) as usize);
-        let interpolation = if self.cell.is_some_and(|n| cell > n * 1.01) { "RSP_BilinearInterpolation" } else { "RSP_NearestNeighbor" };
         let mut params = vec![
             ("bbox", format!("{},{},{},{}", b[0], b[1], b[2], b[3])),
             ("bboxSR", self.wkid.to_string()),
@@ -87,7 +88,9 @@ impl Coverage for Image {
             ("size", format!("{w},{h}")),
             ("format", "tiff".into()),
             ("pixelType", "F32".into()),
-            ("interpolation", interpolation.into()),
+            ("interpolation", "RSP_BilinearInterpolation".into()),
+            ("noData", EMPTY.to_string()),
+            ("noDataInterpretation", "esriNoDataMatchAny".into()),
             ("f", "image".into()),
         ];
         if self.band > 1 {
@@ -106,7 +109,7 @@ impl Coverage for Image {
 
 fn describe(server: &Server) -> Result<(Image, Json), Fault> {
     let url = service_of(&server.form.url).ok_or_else(|| Fault::Failed(format!("url · {}", tr("een adres dat eindigt op /ImageServer", "an address ending in /ImageServer"))))?;
-    let json = answer(server, &http::with_params(&url, &[("f", "json".into())]))?;
+    let json = super::arcgis::described(server, &url, answer)?;
     let wkid = wkid(&json["spatialReference"]).or_else(|| wkid(&json["extent"]["spatialReference"])).ok_or_else(|| Fault::Failed(tr("de dienst noemt geen stelsel", "the service names no CRS").into()))?;
     let e = &json["extent"];
     let extent = (|| Some([e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?]))();
@@ -117,7 +120,7 @@ fn describe(server: &Server) -> Result<(Image, Json), Fault> {
         cell: json["pixelSizeX"].as_f64().filter(|c| *c > 0.0),
         most: side("maxImageWidth").min(side("maxImageHeight")).pow(2),
         extent,
-        nodata: heights::nodata(server.form).into_iter().chain(json["noDataValue"].as_f64()).chain(json["noDataValues"].as_array().into_iter().flatten().filter_map(Json::as_f64)).collect(),
+        nodata: heights::nodata(server.form).into_iter().chain([EMPTY]).chain(json["noDataValue"].as_f64()).chain(json["noDataValues"].as_array().into_iter().flatten().filter_map(Json::as_f64)).collect(),
         band: heights::band(server.form, server.layer),
         said: crate::sources::fetch::said(&json),
     };

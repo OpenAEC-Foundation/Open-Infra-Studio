@@ -125,7 +125,7 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
 pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let placement = crs::Placement::start();
-    let placed = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, server, opt, &bridge::image_dir(), progress)?.images;
+    let placed = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, server, opt, raster::MAX_TILES, &bridge::image_dir(), progress)?.images;
     let (layer_name, refreshed) = place_map(site, &placed, MapDestination::xyz(server), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::zoom_extents();
     Ok(with_note(refreshed.tell(xyz_summary(site, server, &layer_name, &placed)), &placement, site))
@@ -133,7 +133,7 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
 
 const ROWS_BETWEEN_LEGENDS: u32 = 12;
 
-pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], fade: u8, placement: &crs::Placement) -> Result<String, String> {
+pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], placed: &crate::sources::detail::Placed, placement: &crs::Placement) -> Result<String, String> {
     let t = target()?;
     let first = images.first().ok_or_else(|| crate::lang::tr("geen beeld", "no image").to_string())?;
     let name = form.lasting_name().to_owned();
@@ -154,10 +154,14 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
     let text_m = (span[3] - span[1]) / 60.0;
     let (layer, refreshed) = bridge::credited(&label, [form.credit()], || {
         destination.reserve()?;
-        let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, fade);
+        let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, placed.fade);
         entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));
         let at = site.to_drawing([span[0], span[1] - text_m * 1.5], t.unit_factor);
         entities.push(emit::text(at, &form.credit(), text_m * t.unit_factor, 0.0, &destination.layer, None));
+        let kept = bridge::object_data(placed.pairs());
+        for entity in &mut entities {
+            entity.common_mut().extended_data.add_record(kept.clone());
+        }
         let refreshed = bridge::refresh_map(&label, &destination.group, entities, &destination.delivery)?;
         Ok((destination.layer.clone(), refreshed))
     })?;
@@ -502,7 +506,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             }
             if srv.kind == ServerKind::Xyz {
                 let opt = RasterOptions { resolution: raster::xyz_map_resolution(&Caller::ANONYMOUS, site, &srv)?, format: "image/png".into(), confirmed_large: false };
-                let images = raster::import_xyz(&Caller::ANONYMOUS, &crs::Placement::start(), site, &srv, &opt, &bridge::image_dir(), progress)?.images;
+                let images = raster::import_xyz(&Caller::ANONYMOUS, &crs::Placement::start(), site, &srv, &opt, raster::MAX_TILES, &bridge::image_dir(), progress)?.images;
                 let destination = MapDestination::xyz(&srv);
                 let label = format!("GIS {}", srv.name);
                 let summary = xyz_summary(site, &srv, &destination.layer, &images);

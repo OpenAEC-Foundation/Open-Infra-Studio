@@ -480,7 +480,7 @@ fn run(case: &Case) -> (Result<Delivery, Fault>, Arc<Simulator>) {
     let never = || false;
     let key = case.quirks.key.then_some(KEY);
     let layer = form.layers[0].name.clone();
-    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, cancelled: &never, progress: &|_| {} });
+    let delivery = fetch::fetch(Request { form: &form, layer: &layer, together: &fetch::Together::default(), area: area(&simulator, case.source), key, most: case.most, large: true, cancelled: &never, progress: &|_| {} });
     (delivery, simulator)
 }
 
@@ -579,7 +579,7 @@ fn a_form_field_is_followed_or_refused() {
     let paged = Quirks { cap: 20, paging: true, count: true, ..Quirks::default() };
     let (simulator, host) = serve("invented-buildings", Quirks { key: true, ..paged });
     let here = area(&simulator, "invented-buildings");
-    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, cancelled: &never, progress: &|_| {} }).map_err(|f| f.to_string());
+    let ask = |form: &Form, key: Option<&str>| fetch::fetch(Request { form, layer: "0", together: &fetch::Together::default(), area: here.clone(), key, most: None, large: true, cancelled: &never, progress: &|_| {} }).map_err(|f| f.to_string());
     let mut base = form("invented-buildings", &host);
     base.key = Some(Key { name: "token".into(), place: KeyIn::Query, origins: Vec::new() });
     let mut unknown = base.clone();
@@ -601,7 +601,7 @@ fn a_form_field_is_followed_or_refused() {
     let (simulator, host) = serve("invented-sewer-pipes", paged);
     let pipes = form("invented-sewer-pipes", &host);
     let stop = || simulator.requests.lock().unwrap().len() >= 4;
-    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, cancelled: &stop, progress: &|_| {} }).unwrap();
+    let cancelled = fetch::fetch(Request { form: &pipes, layer: "17", together: &fetch::Together::default(), area: area(&simulator, "invented-sewer-pipes"), key: None, most: None, large: true, cancelled: &stop, progress: &|_| {} }).unwrap();
     let short: Vec<String> = cancelled.short.iter().map(|s| serde_json::to_value(s).unwrap()["reason"].as_str().unwrap().to_owned()).collect();
     assert!(!cancelled.complete && short == ["cancelled", "fewer"] && cancelled.features.len() == 40, "{:?}", cancelled.short);
 }
@@ -661,7 +661,7 @@ fn a_lake_drawn_in_pieces_keeps_its_island_and_two_layers_cost_one_request() {
     let names = ["water".to_owned(), "buildings".to_owned()];
     let here = Area { crs: "EPSG:4326".into(), bbox: [5.0, 52.0, 5.01, 52.01] };
     let never = || false;
-    let request = |layer, together| Request { form: &form, layer, together, area: here.clone(), key: None, most: None, cancelled: &never, progress: &|_| {} };
+    let request = |layer, together| Request { form: &form, layer, together, area: here.clone(), key: None, most: None, large: true, cancelled: &never, progress: &|_| {} };
     let together = fetch::Together::of(&names);
     assert_eq!(["water", "buildings"].map(|layer| fetch::count(request(layer, &together)).unwrap().objects), [Some(4), Some(1)]);
     assert_eq!(simulator.requests.lock().unwrap().len(), 1);
@@ -710,7 +710,7 @@ fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
         let out = std::env::temp_dir().join(format!("ois-blank-{}-{}", std::process::id(), host.replace(':', "-")));
         let never = || false;
         let server = picture::server(&form, None, &never).unwrap();
-        let asked = picture::Asked { placement: &Placement::start(), site: &site, resolution: Some(1.0), out_dir: &out, progress: &|_| {} };
+        let asked = picture::Asked { placement: &Placement::start(), site: &site, resolution: 1.0, out_dir: &out, progress: &|_| {} };
         let pictured = picture::fetch(&server, &asked).unwrap();
         let _ = std::fs::remove_dir_all(&out);
         pictured.notes
@@ -761,7 +761,7 @@ fn the_last_highest_and_lowest_level_count_only_what_was_measured_and_found_good
     let form = Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap();
     let mut tubes = ["a", "dry", "silent", "lost"].map(|name| json!({"type": "Feature", "properties": {"name": name}, "geometry": {"type": "Point", "coordinates": [5.0, 52.0]}}));
     let never = || false;
-    let request = Request { form: &form, layer: "tubes", together: &fetch::Together::default(), area: Area { crs: "EPSG:4326".into(), bbox: [4.9, 51.9, 5.1, 52.1] }, key: None, most: None, cancelled: &never, progress: &|_| {} };
+    let request = Request { form: &form, layer: "tubes", together: &fetch::Together::default(), area: Area { crs: "EPSG:4326".into(), bbox: [4.9, 51.9, 5.1, 52.1] }, key: None, most: None, large: false, cancelled: &never, progress: &|_| {} };
     let gathered = series::gather(&request, &mut tubes, None).unwrap();
     let results = |tube: usize| ["last", "last_time", "highest", "lowest", "below", "count"].map(|result| tubes[tube]["properties"][format!("@level.{result}")].clone());
     assert_eq!(results(0), [json!(-0.95), json!("2024-05-01 12:00 +02:00"), json!(-0.8), json!(-1.1), Json::Null, json!(3)]);
@@ -795,7 +795,7 @@ fn a_server_that_refuses_is_asked_once() {
         for source in ["lyon-trees", "nyc-buildings"] {
             let form = form(source, &host);
             let area = Area { crs: "EPSG:4326".into(), bbox: [4.825, 45.725, 4.835, 45.735] };
-            let answer = fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &fetch::Together::default(), area, key: None, most: None, cancelled: &|| false, progress: &|_| {} });
+            let answer = fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &fetch::Together::default(), area, key: None, most: None, large: true, cancelled: &|| false, progress: &|_| {} });
             assert!(!answer.is_ok_and(|delivery| delivery.complete), "{status}");
         }
         assert_eq!(asked.load(Ordering::SeqCst), 1, "{status}");

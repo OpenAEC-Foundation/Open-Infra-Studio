@@ -22,8 +22,14 @@ pub struct PlacedImage {
 
 impl PlacedImage {
     pub fn of(img: &RgbaImage, path: PathBuf, bbox: [f64; 4]) -> PlacedImage {
-        PlacedImage { path, bbox, px: [img.width(), img.height()], blank: img.pixels().all(|pixel| pixel[3] == 0) }
+        PlacedImage { path, bbox, px: [img.width(), img.height()], blank: shows_nothing(img) }
     }
+}
+
+fn shows_nothing(img: &RgbaImage) -> bool {
+    const LOST_IN_JPEG: u8 = 4;
+    let all = |near: fn(u8) -> bool| img.pixels().all(|pixel| pixel[3] == 255 && pixel.0[..3].iter().all(|colour| near(*colour)));
+    img.pixels().all(|pixel| pixel[3] == 0) || all(|colour| colour >= 255 - LOST_IN_JPEG) || all(|colour| colour <= LOST_IN_JPEG)
 }
 
 pub fn all_blank(images: &[PlacedImage]) -> bool {
@@ -40,13 +46,17 @@ pub struct Options {
     pub confirmed_large: bool,
 }
 
-const MAX_TILE_PX: u32 = 2048;
+pub(crate) const MAX_TILE_PX: u32 = 2048;
 pub const MAX_TOTAL_PX: f64 = 64e6;
 const MAX_AERIAL_PX: u64 = 50_000_000;
 
 fn is_photo(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     ["ortho", "luchtfoto", "lufo", "s2cloud", "sentinel", "satell", "imagery", "bluemarble"].iter().any(|k| n.contains(k))
+}
+
+pub(crate) fn reprojecting() -> &'static str {
+    tr("Herprojecteren naar", "Reprojecting to")
 }
 
 pub fn default_format(caps: &WmsCaps, layer: &str) -> String {
@@ -165,7 +175,12 @@ pub(crate) fn save_unless_there(img: &RgbaImage, out_dir: &Path, family: &str, j
     }
     let path = out_dir.join(format!("{family}_{}.{ext}", stamp()));
     let mut out = crate::output::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    std::io::Write::write_all(&mut out, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Err(e) = std::io::Write::write_all(&mut out, &bytes) {
+        if out.abandon() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Err(format!("{}: {e}", path.display()));
+    }
     out.finish()
 }
 
@@ -334,7 +349,21 @@ pub fn import_wms(
     out_dir: &Path,
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, Error> {
-    import_wms_mosaic(caller, placement, site, caps, layer, opt, false, out_dir, progress)
+    import_wms_mosaic(caller, placement, site, caps, layer, opt, false, false, out_dir, progress)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn import_wms_photo(
+    caller: &Caller,
+    placement: &Placement,
+    site: &Site,
+    caps: &WmsCaps,
+    layer: &WmsLayer,
+    opt: &Options,
+    out_dir: &Path,
+    progress: &dyn Fn(String),
+) -> Result<WmsImport, Error> {
+    import_wms_mosaic(caller, placement, site, caps, layer, opt, false, true, out_dir, progress)
 }
 
 pub(crate) fn import_aerial_wms(
@@ -347,7 +376,7 @@ pub(crate) fn import_aerial_wms(
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, Error> {
     let opt = Options { resolution: finest, format: default_format(caps, &layer.name), confirmed_large: false };
-    import_wms_mosaic(&Caller::ANONYMOUS, placement, site, caps, layer, &opt, true, out_dir, progress)
+    import_wms_mosaic(&Caller::ANONYMOUS, placement, site, caps, layer, &opt, true, true, out_dir, progress)
 }
 
 fn source_displacement(bbox: [f64; 4], to_project: &Transformer) -> Result<[[f64; 2]; 2], String> {
@@ -495,11 +524,7 @@ fn is_a_whole_jpeg(bytes: &[u8]) -> bool {
     false
 }
 
-pub(crate) fn what_to_do() -> &'static str {
-    tr("Probeer het later opnieuw, of kies een andere foto of kaart.", "Try again later, or choose another photo or map.")
-}
-
-fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, pdok_orthophoto: bool) -> Result<RgbaImage, Error> {
+fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bool) -> Result<RgbaImage, Error> {
     let bytes = caller.get_image(url)?;
     if bytes.starts_with(&[0xff, 0xd8]) && !is_a_whole_jpeg(&bytes) {
         return Err(tr("het beeld kwam onvolledig binnen", "the image arrived incomplete").into());
@@ -516,16 +541,8 @@ fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, pdok_orth
     if img.dimensions() != (width, height) {
         return Err(another_size().into());
     }
-    if pdok_orthophoto && (width > 1 || height > 1) {
-        let first = img.get_pixel(0, 0);
-        let empty = if first.0 == [255; 4] {
-            img.pixels().all(|pixel| pixel == first)
-        } else {
-            first[3] == 0 && img.pixels().all(|pixel| pixel[3] == 0)
-        };
-        if empty {
-            return Err(tr("PDOK gaf een leeg luchtfotodeel terug.", "PDOK returned an empty aerial photo part.").into());
-        }
+    if photo && (width > 1 || height > 1) && shows_nothing(&img) {
+        return Err(blank_says().into());
     }
     Ok(img)
 }
@@ -539,6 +556,7 @@ fn import_wms_mosaic(
     layer: &WmsLayer,
     opt: &Options,
     automatic: bool,
+    photo: bool,
     out_dir: &Path,
     progress: &dyn Fn(String),
 ) -> Result<WmsImport, Error> {
@@ -560,7 +578,7 @@ fn import_wms_mosaic(
         ).into());
     }
     let source_px = grid.size(px).source;
-    let request_limit = [caps.max_width, caps.max_height].map(|n| n.unwrap_or(MAX_TILE_PX).min(MAX_TILE_PX));
+    let request_limit = request_sides(caps);
     let mut tile_size = request_limit;
     let pitch = [(source_bbox[2] - source_bbox[0]) / f64::from(source_px[0]), (source_bbox[3] - source_bbox[1]) / f64::from(source_px[1])];
     let pdok_orthophoto = is_pdok_orthophoto(caps, layer);
@@ -588,7 +606,7 @@ fn import_wms_mosaic(
     side_by_side(CONNECTIONS, tiles, |(_, tile)| {
         let (request_bbox, width, height, _) = request(tile);
         let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
-        let fetch = || fetch_wms_tile(caller, &url, width, height, pdok_orthophoto);
+        let fetch = || fetch_wms_tile(caller, &url, width, height, photo || pdok_orthophoto);
         fetch().or_else(|_| fetch())
     }, |(part, tile), raster| {
         if crate::things::stopping() {
@@ -611,7 +629,7 @@ fn import_wms_mosaic(
     missing.sort_unstable();
     if missing.len() == parts as usize {
         let last_error = last_error.unwrap_or_else(|| "".into());
-        return Err(last_error.told(|says| format!("{}: {}. {}", tr("Geen bruikbaar beeld van de leverancier, ook niet bij de tweede poging", "No usable image from the supplier, not at the second try either"), says.trim_end_matches('.'), what_to_do())));
+        return Err(last_error.told(|says| format!("{}: {}. {}", tr("Geen bruikbaar beeld van de leverancier, ook niet bij de tweede poging", "No usable image from the supplier, not at the second try either"), says.trim_end_matches('.'), tr("Probeer het later opnieuw, of kies een andere foto of kaart.", "Try again later, or choose another photo or map."))));
     }
     if !direct {
         progress(format!("{} {}…", tr("Kaartbeeld herprojecteren naar", "Reprojecting map image to"), site.crs));
@@ -659,7 +677,7 @@ fn below_min_zoom(server: &MapServer, z: i32) -> Result<(), String> {
 
 const MAP_BUDGET_PX: f64 = 25e6;
 const FINEST_MAP: f64 = 0.10;
-const MAP_STEPS: [f64; 10] = [0.10, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0];
+pub const MAP_STEPS: [f64; 10] = [0.10, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 25.0, 50.0, 100.0];
 const STANDARD_PIXEL: f64 = 0.00028;
 const INSIDE_SCALE_LIMIT: f64 = 0.995;
 
@@ -679,11 +697,24 @@ fn edge(mut good: f64, mut bad: f64, test: impl Fn(f64) -> bool) -> f64 {
     good
 }
 
+pub fn finest_within(most_px: f64, [width, height]: [f64; 2], finest: f64) -> f64 {
+    finest.max(two_digits_up((width * height / most_px).sqrt()))
+}
+
+fn two_digits_up(value: f64) -> f64 {
+    let digit = 10f64.powf(value.log10().floor() - 1.0);
+    (value / digit - 1e-6).ceil() * digit
+}
+
 pub fn map_resolution(span: [f64; 2], finest: f64) -> f64 {
     let fits = |res: f64| pixel_count(raster_size(span, res)) as f64 <= MAP_BUDGET_PX;
     map_ladder(finest)
         .find(|&res| fits(res))
         .unwrap_or_else(|| (span[0] * span[1] / MAP_BUDGET_PX).sqrt().max(span[0].max(span[1]) / MAP_BUDGET_PX).max(finest))
+}
+
+pub fn round_step(at_least: f64) -> f64 {
+    MAP_STEPS.into_iter().find(|step| *step >= at_least * 0.999).unwrap_or(at_least)
 }
 
 pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Result<f64, String> {
@@ -753,6 +784,15 @@ fn scaled_map_resolution(span: [f64; 2], [min_scale, max_scale]: [f64; 2], fits:
     Ok(edge(needed, one_pixel(needed), |res| pitch(res)[1] <= coarsest_pixel))
 }
 
+fn request_sides(caps: &WmsCaps) -> [u32; 2] {
+    [caps.max_width, caps.max_height].map(|n| n.unwrap_or(MAX_TILE_PX).min(MAX_TILE_PX))
+}
+
+pub fn drawn_side(caps: &WmsCaps, layer: &WmsLayer) -> u32 {
+    let side = request_sides(caps).into_iter().min().unwrap_or(MAX_TILE_PX);
+    if is_pdok_orthophoto(caps, layer) { side.saturating_sub(2).max(1) } else { side }
+}
+
 pub fn stated_pitch(caller: &Caller, site: &Site, server: &MapServer) -> Result<Option<f64>, Error> {
     if super::arcgis::is_tile_cache(&server.url) {
         let (crs, pixel) = super::arcgis::finest_level(caller, &server.url)?;
@@ -772,6 +812,16 @@ pub fn xyz_map_resolution(caller: &Caller, site: &Site, server: &MapServer) -> R
 
 fn xyz_max_zoom(server: &MapServer) -> i32 {
     server.max_zoom.unwrap_or(19) as i32
+}
+
+pub fn xyz_grid(caller: &Caller, server: &MapServer) -> Result<TileGrid, Error> {
+    if super::arcgis::is_tile_cache(&server.url) {
+        return super::arcgis::grid(caller, &server.url);
+    }
+    let zooms = server.min_zoom.unwrap_or(0) as i32..=xyz_max_zoom(server);
+    let levels = zooms.map(|z| super::tilegrid::Level { id: z.to_string(), resolution: mercator_pixel(z), origin: [-ORIGIN, ORIGIN], tile: [256, 256], matrix: None }).collect();
+    let template = server.url.clone();
+    Ok(TileGrid { crs: "EPSG:3857".into(), levels, blank_is_missing: false, url: Box::new(move |level, row, column| tile_url(&template, level.id.parse().unwrap_or(0), column, row)) })
 }
 
 fn mercator_pixel(z: i32) -> f64 {
@@ -1113,7 +1163,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &cache, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [26, 34]);
@@ -1125,7 +1175,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 8.0), (2, 0.5)], |_| true);
         let dir = import_dir();
         let opt = Options { resolution: 0.5, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(3000.0, 3000.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(3000.0, 3000.0), &cache, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [375, 375]);
@@ -1140,7 +1190,7 @@ mod map_resolution_tests {
         assert_eq!(res, 0.125);
         let dir = import_dir();
         let opt = Options { resolution: res, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &area, &cache, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &area, &cache, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1154,7 +1204,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1168,7 +1218,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1182,7 +1232,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [800, 800]);
     }
@@ -1196,7 +1246,7 @@ mod map_resolution_tests {
         });
         let dir = import_dir();
         let opt = Options { resolution: 0.1, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(images[0].px, [200, 200]);
@@ -1207,7 +1257,7 @@ mod map_resolution_tests {
         let cache = arcgis_cache(&[(0, 3440.64), (1, 0.5), (2, 0.125)], |_| false);
         let dir = import_dir();
         let opt = Options { resolution: 0.125, format: "image/png".into(), confirmed_large: false };
-        let result = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, &dir, &|_| {});
+        let result = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(100.0, 100.0), &cache, &opt, MAX_TILES, &dir, &|_| {});
         let _ = std::fs::remove_dir_all(&dir);
         assert!(result.is_err(), "{result:?}");
     }
@@ -1239,7 +1289,7 @@ mod map_resolution_tests {
         let (server, asked) = tile_server(18);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         let _ = std::fs::remove_dir_all(&dir);
         let asked = asked.lock().unwrap();
         assert_eq!(asked[0], 19);
@@ -1254,7 +1304,7 @@ mod map_resolution_tests {
         let (server, asked) = tile_server(-1);
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        assert!(import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).is_err());
+        assert!(import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, MAX_TILES, &dir, &|_| {}).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(*asked.lock().unwrap(), vec![19, 18, 17, 16]);
     }
@@ -1269,7 +1319,7 @@ mod map_resolution_tests {
         let (server, asked) = tiles_answered_by(move |z, x, y| if z == 19 && (x, y) == last { "404 Not Found" } else { "200 OK" });
         let dir = import_dir();
         let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &area, &server, &opt, &dir, &|_| {}).unwrap().images;
+        let images = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &area, &server, &opt, MAX_TILES, &dir, &|_| {}).unwrap().images;
         assert_tile_pixels(&images[0]);
         let _ = std::fs::remove_dir_all(&dir);
         let asked = asked.lock().unwrap();
@@ -1285,7 +1335,7 @@ mod map_resolution_tests {
             let (server, asked) = tiles_answered_by(move |_, _, _| status);
             let dir = import_dir();
             let opt = Options { resolution: 0.185, format: "image/png".into(), confirmed_large: false };
-            let err = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, &dir, &|_| {}).unwrap_err();
+            let err = import_xyz(&Caller::ANONYMOUS, &Placement::default(), &site(213.0, 278.0), &server, &opt, MAX_TILES, &dir, &|_| {}).unwrap_err();
             let _ = std::fs::remove_dir_all(&dir);
             assert!(err.to_string().starts_with(&format!("HTTP {}", &status[..3])), "{err}");
             assert_eq!(*asked.lock().unwrap(), vec![19], "{status}");
@@ -1304,14 +1354,13 @@ pub struct XyzPlan {
     x: [i64; 2],
     y: [i64; 2],
     pub size: [u32; 2],
-    limited: bool,
 }
 
 pub fn xyz_plan(site: &Site, server: &MapServer, resolution: f64) -> Result<XyzPlan, String> {
-    xyz_plan_upto(&Placement::default(), site, server, resolution, xyz_max_zoom(server))
+    xyz_plan_upto(&Placement::default(), site, server, resolution, MAX_TILES, xyz_max_zoom(server))
 }
 
-fn xyz_plan_upto(placement: &Placement, site: &Site, server: &MapServer, resolution: f64, max_zoom: i32) -> Result<XyzPlan, String> {
+fn xyz_plan_upto(placement: &Placement, site: &Site, server: &MapServer, resolution: f64, most_tiles: u32, max_zoom: i32) -> Result<XyzPlan, String> {
     let merc = envelope(site.bbox(), &placement.transformer(&site.crs, "EPSG:3857")?)?;
     let z_ideal = f64::from(max_zoom) + (drawing_pitch(site, "EPSG:3857", mercator_pixel(max_zoom))? / resolution).log2();
     let min_zoom = (server.min_zoom.unwrap_or(0) as i32).min(max_zoom);
@@ -1324,19 +1373,19 @@ fn xyz_plan_upto(placement: &Placement, site: &Site, server: &MapServer, resolut
         let y1 = ((ORIGIN - merc[1]) / size).floor() as i64;
         ([x0, x1], [y0, y1])
     };
-    let wanted = z;
     let mut r = range(z);
-    while z > 0 && ((r.0[1] - r.0[0] + 1) * (r.1[1] - r.1[0] + 1)) as u32 > MAX_TILES {
+    while z > 0 && ((r.0[1] - r.0[0] + 1) * (r.1[1] - r.1[0] + 1)) as u32 > most_tiles {
         z -= 1;
         r = range(z);
     }
     below_min_zoom(server, z)?;
     let pitch = drawing_pitch(site, "EPSG:3857", mercator_pixel(z))?;
-    Ok(XyzPlan { z, x: r.0, y: r.1, size: tile_image_size(site, resolution, pitch), limited: z < wanted })
+    Ok(XyzPlan { z, x: r.0, y: r.1, size: tile_image_size(site, resolution, pitch) })
 }
 
 fn tile_image_size(site: &Site, resolution: f64, pitch: f64) -> [u32; 2] {
-    let wanted = xyz_size(site, resolution.max(pitch));
+    let finest = resolution.max(pitch);
+    let wanted = if crate::settings::things() { raster_size([site.width, site.height], finest) } else { xyz_size(site, finest) };
     let held = [site.width, site.height].map(|length| ((length / pitch * (1.0 + 1e-9)).floor() as u32).max(1));
     [wanted[0].min(held[0]), wanted[1].min(held[1])]
 }
@@ -1367,22 +1416,21 @@ fn fetch_tiles(caller: &Caller, server: &MapServer, plan: &XyzPlan, progress: &d
 pub struct Laid {
     pub images: Vec<PlacedImage>,
     pub covered: f64,
-    pub limited: bool,
     pub lacking: bool,
 }
 
-pub fn import_tiles(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid, opt: &Options, name: &str, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
+pub fn import_tiles(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid, opt: &Options, most_tiles: u32, name: &str, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
-    let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, limited, lacking } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, MAX_TILES, progress)?;
+    let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, lacking } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, most_tiles, progress)?;
     if crate::settings::things() && super::crs::normalize(&crs) == super::crs::normalize(&site.crs) && pixel * 1.001 >= opt.resolution {
         let (img, bbox) = crop_on_pixels(&canvas, src_bbox, bbox);
-        return Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, limited, lacking });
+        return Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, lacking });
     }
-    progress(format!("{} {}…", tr("Herprojecteren naar", "Reprojecting to"), site.crs));
+    progress(format!("{} {}…", reprojecting(), site.crs));
     let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
     let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
-    Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, limited, lacking })
+    Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, lacking })
 }
 
 fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaImage, [f64; 4]) {
@@ -1397,21 +1445,21 @@ fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaIma
     (img, [src[0] + f64::from(x0) * sx, src[3] - f64::from(y1) * sy, src[0] + f64::from(x1) * sx, src[3] - f64::from(y0) * sy])
 }
 
-pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &MapServer, opt: &Options, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
+pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &MapServer, opt: &Options, most_tiles: u32, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
     if super::arcgis::is_tile_cache(&server.url) {
-        return import_tiles(caller, placement, site, super::arcgis::grid(caller, &server.url)?, opt, &server.id, out_dir, progress);
+        return import_tiles(caller, placement, site, super::arcgis::grid(caller, &server.url)?, opt, most_tiles, &server.id, out_dir, progress);
     }
-    let mut plan = xyz_plan_upto(placement, site, server, opt.resolution, xyz_max_zoom(server))?;
+    let mut plan = xyz_plan_upto(placement, site, server, opt.resolution, most_tiles, xyz_max_zoom(server))?;
     let min_zoom = server.min_zoom.unwrap_or(0) as i32;
-    let (deepest, limited) = (plan.z, plan.limited);
+    let deepest = plan.z;
     let canvas = loop {
         match fetch_tiles(caller, server, &plan, progress) {
             Ok(canvas) => break canvas,
             Err(e) if e.is_missing() && plan.z > min_zoom && deepest - plan.z < MISSING_LEVELS => {
                 progress(format!("Zoom {} {}…", plan.z, tr("niet beschikbaar, een niveau grover", "not available, one level coarser")));
-                plan = xyz_plan_upto(placement, site, server, opt.resolution, plan.z - 1)?;
+                plan = xyz_plan_upto(placement, site, server, opt.resolution, most_tiles, plan.z - 1)?;
             }
             Err(e) => return Err(e),
         }
@@ -1424,10 +1472,10 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
         (x1 + 1) as f64 * size - ORIGIN,
         ORIGIN - y0 as f64 * size,
     ];
-    progress(crate::lang::tr_format!("Herprojecteren naar {}…", "Reprojecting to {}…", site.crs));
+    progress(format!("{} {}…", reprojecting(), site.crs));
     let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
     let path = save_unless_there(&img, out_dir, &format!("{}_z{z}", slug(&server.id)), false)?;
-    Ok(Laid { images: vec![PlacedImage::of(&img, path, bbox)], covered: 1.0, limited, lacking: z < deepest })
+    Ok(Laid { images: vec![PlacedImage::of(&img, path, bbox)], covered: 1.0, lacking: z < deepest })
 }
 
 #[cfg(test)]
@@ -1621,6 +1669,7 @@ mod tests {
         assert!(is_pdok_orthophoto(&caps, &caps.layers[0]));
         let step = pdok_request_step(pitch);
         assert_eq!(step, [0.08; 2]);
+        assert_eq!(pdok_request_step([0.08 - 1e-12; 2]), step);
         let tiles: Vec<_> = wms_tiles([west, south, east, north], px, [2045, 2046]).collect();
         let left = &tiles[7];
         let right = &tiles[9];

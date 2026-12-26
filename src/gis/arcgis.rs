@@ -14,7 +14,11 @@ pub fn wkid_crs(wkid: u64) -> String {
 
 pub fn grid(caller: &Caller, url: &str) -> Result<TileGrid, Error> {
     let base = url.split('?').next().unwrap_or(url).trim_end_matches('/').to_string();
-    Ok(grid_of(&base, &caller.get_json(&format!("{base}?f=json"))?)?)
+    let service = match caller.get_json(&format!("{base}?f=json"))? {
+        refused if refused.get("error").is_some() => caller.get_json(&format!("{base}?f=pjson"))?,
+        service => service,
+    };
+    Ok(grid_of(&base, &service)?)
 }
 
 pub fn grid_of(base: &str, service: &serde_json::Value) -> Result<TileGrid, String> {
