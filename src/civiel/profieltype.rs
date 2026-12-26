@@ -430,20 +430,24 @@ pub fn list() -> Vec<Entry> {
 }
 
 pub fn find(name: &str) -> Result<Assembly, String> {
-    find_in(name, std::env::var("OPENAEC_BEHEERD").as_deref() == Ok("1"))
+    look_up(name)?.ok_or_else(|| unknown(name))
 }
 
-fn find_in(name: &str, managed: bool) -> Result<Assembly, String> {
+pub fn look_up(name: &str) -> Result<Option<Assembly>, String> {
+    look_in(name, std::env::var("OPENAEC_BEHEERD").as_deref() == Ok("1"))
+}
+
+pub fn unknown(name: &str) -> String {
+    trf!("profieltype '{}' bestaat niet; kies {} (of zet een .json in {})", "assembly '{}' does not exist; choose {} (or put a .json in {})", name.trim(), names().join(", "), user_dir().display())
+}
+
+fn look_in(name: &str, managed: bool) -> Result<Option<Assembly>, String> {
     let n = name.trim();
     if n.to_lowercase().ends_with(".json") && !managed && Path::new(n).exists() {
         let text = std::fs::read_to_string(n).map_err(|e| format!("{n}: {e}"))?;
-        return parse(&text).map_err(|e| format!("{n}: {e}"));
+        return parse(&text).map(Some).map_err(|e| format!("{n}: {e}"));
     }
-    let all = list();
-    match all.into_iter().find(|e| e.name == n.to_lowercase()) {
-        Some(e) => e.assembly,
-        None => Err(trf!("profieltype '{}' bestaat niet; kies {} (of zet een .json in {})", "assembly '{}' does not exist; choose {} (or put a .json in {})", n, names().join(", "), user_dir().display())),
-    }
+    list().into_iter().find(|e| e.name == n.to_lowercase()).map(|e| e.assembly).transpose()
 }
 
 pub fn names() -> Vec<String> {
@@ -642,10 +646,9 @@ mod tests {
         let file = dir.join("buiten.json");
         std::fs::write(&file, PRESETS[0]).unwrap();
         let path = file.to_string_lossy().to_string();
-        assert!(find_in(&path, false).is_ok());
-        let err = find_in(&path, true).err().expect("managed mode read a file");
-        assert!(err.contains("buiten.json"), "{err}");
-        assert!(find_in("weg", true).is_ok());
+        assert!(look_in(&path, false).is_ok_and(|found| found.is_some()));
+        assert!(look_in(&path, true).is_ok_and(|found| found.is_none()), "managed mode read a file");
+        assert!(look_in("weg", true).is_ok_and(|found| found.is_some()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

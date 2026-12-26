@@ -7,7 +7,7 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 
 use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment, Pvi};
-use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly};
+use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly, FoundType};
 use super::model3d::MeshBuilder;
 use super::terrein::{self, Tin, P3};
 use super::{record, station, v3, Ctx, Out};
@@ -148,6 +148,7 @@ fn profile_z(p: &[(f64, f64)], o: f64) -> f64 {
 pub struct Road {
     pub al: Alignment,
     pub asm: Assembly,
+    pub found: FoundType,
     pub pvis: Option<Vec<Pvi>>,
 }
 
@@ -408,17 +409,13 @@ fn shark_teeth(a: XY, b: XY, toward: XY, base: f64, height: f64, gap: f64) -> Ve
 
 fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>) -> Result<Road, String> {
     let (al, _, _) = as_profiel::axis(doc, Some(h))?;
-    let asm = match (asm, corridor::assembly_of(doc, h, &al.name)) {
-        (Some(given), _) => super::profieltype::find(given)?,
-        (None, Some(drawn)) => corridor::assembly_as_drawn(h, &drawn).map_or_else(|| super::profieltype::find(&drawn), Ok)?,
-        (None, None) => super::profieltype::find("weg")?,
-    };
+    let (asm, found) = corridor::section_of_the_road(doc, h, &al.name, asm)?;
     let pvis = corridor::profile_of(doc, h, &al.name);
-    Ok(Road { al, asm, pvis })
+    Ok(Road { al, asm, found, pvis })
 }
 
 fn drawn_from<'a>(axes: &[Handle], roads: &'a [Road]) -> Vec<Source<'a>> {
-    axes.iter().flat_map(|h| [Source::Axis(*h), Source::Profile(*h)]).chain(roads.iter().map(|r| Source::Assembly(&r.asm))).collect()
+    axes.iter().flat_map(|h| [Source::Axis(*h), Source::Profile(*h)]).chain(roads.iter().map(|r| Source::Assembly(&r.found.assembly))).collect()
 }
 
 fn axis_label(al: &Alignment) -> String {
@@ -762,7 +759,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     super::api::note("haaientanden", teeth);
     super::api::note("profieltypen", serde_json::json!([roads[0].asm.name, roads[1].asm.name]));
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb;
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb + &corridor::told_from_the_drawing(roads.iter().map(|road| &road.found));
     Ok(trf!(
         "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.{}",
         "{} ({} junction, {} arms, {} corners R {} m): {} triangles at {} m; the arms end at {} — build the corridors from there (VAN=/TOT=). {} entities.{}",
@@ -1228,7 +1225,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb;
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb + &corridor::told_from_the_drawing(roads.iter().map(|road| &road.found));
     Ok(trf!(
         "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.{}",
         "{}: D = {} m, carriageway {} m, overrunnable strip {} m, {} arms; {} triangles, inner edge {} m, outer edge {} m ({} % outward); the arms end at {} — build the corridors from there. {} entities.{}",
@@ -1261,7 +1258,7 @@ mod tests {
     fn road(pis: &[XY], z: f64) -> Road {
         let al = Alignment::from_pis(pis, &[]).unwrap();
         let l = al.length();
-        Road { al, asm: street(), pvis: Some(vec![Pvi { s: 0.0, z, l: 0.0 }, Pvi { s: l, z, l: 0.0 }]) }
+        Road { al, asm: street(), found: FoundType::on_this_computer(street()), pvis: Some(vec![Pvi { s: 0.0, z, l: 0.0 }, Pvi { s: l, z, l: 0.0 }]) }
     }
 
     #[test]
