@@ -238,7 +238,7 @@ impl LibraryPage {
                 });
                 self.outcome.show(ui);
                 ui.add_space(4.0);
-                ui.label(RichText::new(format!("{} GIS_VEHICLE {}{}", tr("Commando:", "Command:"), v.id, if self.view == View::Side { " SIDE" } else { "" })).small().monospace().weak());
+                ui.label(RichText::new(format!("{} >GIS_VEHICLE {}{}", tr("Commando:", "Command:"), v.id, if self.view == View::Side { " SIDE" } else { "" })).small().monospace().weak());
             });
         });
     }

@@ -1163,13 +1163,21 @@ pub fn info(msg: &str) {
 }
 
 pub fn push_info(msg: &str) {
-    let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
+    let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
 }
 
 pub(crate) fn post_info(msg: &str) {
     if let Some(t) = target() {
-        let _ = t.sender.post(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
+        let _ = t.sender.post(PluginRequest::PushInfo(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
     }
+}
+
+pub fn tell(host: &mut dyn HostApi, msg: &str) {
+    host.push_info(&crate::typed::keeping_its_spaces(msg));
+}
+
+pub fn warn(host: &mut dyn HostApi, msg: &str) {
+    host.push_error(&crate::typed::keeping_its_spaces(msg));
 }
 
 pub fn error(msg: &str) {
@@ -1178,7 +1186,7 @@ pub fn error(msg: &str) {
 }
 
 pub fn push_error(msg: &str) {
-    let _ = request(PluginRequest::PushError(format!("[Open Infra] {msg}")));
+    let _ = request(PluginRequest::PushError(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
 }
 
 fn pending_reply() -> &'static Mutex<Option<Reply>> {

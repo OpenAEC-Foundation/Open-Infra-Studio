@@ -647,7 +647,7 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
         }
     }
     if let Some(e) = bad.or_else(|| dimensions(req.class, req.angle, req.width).err()) {
-        host.push_error(&format!("[Open Infra] {}: {e}", tr("Parkeervakken", "Parking bays")));
+        bridge::warn(host, &format!("[Open Infra] {}: {e}", tr("Parkeervakken", "Parking bays")));
         bridge::reply(false, &e);
         return;
     }
@@ -659,11 +659,11 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
                 let _ = pc.run();
             }
             Ok(_) => {
-                host.push_error(&format!("[Open Infra] {}", tr("LIJN= heeft minstens twee punten nodig", "LINE= needs at least two points")));
+                bridge::warn(host, &format!("[Open Infra] {}", tr("LIJN= heeft minstens twee punten nodig", "LINE= needs at least two points")));
                 bridge::reply(false, "LIJN");
             }
             Err(e) => {
-                host.push_error(&format!("[Open Infra] {e}"));
+                bridge::warn(host, &format!("[Open Infra] {e}"));
                 bridge::reply(false, &e);
             }
         }

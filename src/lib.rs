@@ -42,6 +42,7 @@ pub mod output;
 pub mod profielkader;
 pub mod tekenblad;
 pub mod things;
+pub mod typed;
 mod parallel;
 pub mod xmldoc;
 pub mod ui;
@@ -476,7 +477,7 @@ fn selected_route(host: &mut dyn HostApi) -> Option<Vec<[f64; 2]>> {
 fn ahn_command(host: &mut dyn HostApi, verb: &str) {
     let Some(site) = require_site(host) else { return };
     let verb = verb.to_string();
-    host.push_info(&format!("[Open Infra] {verb} …"));
+    bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let opt = hoogte::settings();
         let progress = |_: String| {};
@@ -535,7 +536,7 @@ impl InteractiveCommand for TableCmd {
 
 fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
     let verb = verb.to_string();
-    host.push_info(&format!("[Open Infra] {verb} …"));
+    bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
@@ -597,7 +598,7 @@ fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
         match bridge::selection() {
             Ok(h) if !h.is_empty() => Some(h.into_iter().collect()),
             _ => {
-                host.push_error(lang::tr("[Open Infra] GIS_BGT_MUTATION SELECTIE: selecteer eerst de objecten.", "[Open Infra] GIS_BGT_MUTATION SELECTION: select the objects first."));
+                bridge::warn(host, lang::tr("[Open Infra] GIS_BGT_MUTATION SELECTIE: selecteer eerst de objecten.", "[Open Infra] GIS_BGT_MUTATION SELECTION: select the objects first."));
                 bridge::reply(false, lang::tr("niets geselecteerd", "nothing selected"));
                 return;
             }
@@ -607,7 +608,7 @@ fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
     };
     let bronhouder = args.str("BRONHOUDER").unwrap_or("").to_string();
     let as_built = flag("GEREALISEERD");
-    host.push_info(lang::tr("[Open Infra] BGT-mutatie maken …", "[Open Infra] Making the BGT change file …"));
+    bridge::tell(host, lang::tr("[Open Infra] BGT-mutatie maken …", "[Open Infra] Making the BGT change file …"));
     bridge::spawn_command(move || match bgt_mutatie::export(&bronhouder, as_built, only) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("GIS_BGT_MUTATION: {e}")),
@@ -617,7 +618,7 @@ fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
 fn ifc_command(host: &mut dyn HostApi, cmd: &str) {
     let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
     let (path, selection, texts) = ifc::args(&args);
-    host.push_info(lang::tr("[Open Infra] IFC 4x3 exporteren …", "[Open Infra] Exporting IFC 4x3 …"));
+    bridge::tell(host, lang::tr("[Open Infra] IFC 4x3 exporteren …", "[Open Infra] Exporting IFC 4x3 …"));
     bridge::spawn_command(move || {
         let _ = civiel::api::take();
         match ifc::command(path, selection, texts, &|_| {}) {
@@ -631,7 +632,7 @@ fn exchange_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let given = cmd.split_once(char::is_whitespace).map(|(_, a)| std::path::PathBuf::from(a.trim().trim_matches('"'))).filter(|p| !p.as_os_str().is_empty());
     let import = (verb == "GIS_DWG_IMPORT").then(|| given.clone().zip(bridge::opener(host)));
     if matches!(import, Some(None)) {
-        host.push_error("[Open Infra] GIS_DWG_IMPORT <.dwg | .dxf>");
+        bridge::warn(host, "[Open Infra] GIS_DWG_IMPORT <.dwg | .dxf>");
         bridge::reply(false, "GIS_DWG_IMPORT <.dwg | .dxf>");
         return;
     }
@@ -652,7 +653,7 @@ fn exchange_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
 fn geodata_command(host: &mut dyn HostApi, cmd: &str) {
     let Some(site) = require_site(host) else { return };
     let arg = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim().trim_matches('"').to_string()).unwrap_or_default();
-    host.push_info(&format!("[Open Infra] GEODATA {} …", lang::tr("schrijven", "writing")));
+    bridge::tell(host, &format!("[Open Infra] GEODATA {} …", lang::tr("schrijven", "writing")));
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
             let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no drawing active"))?;
@@ -697,12 +698,12 @@ fn klic_aanvraag_command(host: &mut dyn HostApi, cmd: &str) {
     let ring = match ring {
         Ok(r) => r,
         Err(e) => {
-            host.push_error(&format!("[Open Infra] GIS_KLIC_REQUEST: {e}"));
+            bridge::warn(host, &format!("[Open Infra] GIS_KLIC_REQUEST: {e}"));
             bridge::reply(false, &e);
             return;
         }
     };
-    host.push_info(&format!(
+    bridge::tell(host, &format!(
         "[Open Infra] {} ({}) …",
         lang::tr("KLIC-aanvraag voorbereiden", "Preparing KLIC request"),
         if drawn.is_some() { lang::tr("geselecteerde polylijn", "selected polyline") } else { lang::tr("importgebied van het project", "project import extent") }
@@ -732,7 +733,7 @@ fn nlcspp_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
         toelichting: String::new(),
     };
     let path = args.str("PAD").map(str::to_string).or_else(|| (verb == "GIS_NLCSPP_IMPORT").then(|| rest.trim_matches('"').to_string()));
-    host.push_info(&format!("[Open Infra] {verb} …"));
+    bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
             let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no drawing active"))?;
@@ -823,7 +824,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let everything = flag("ALLES") || flag("ALL");
     let opt = geoexport::Options { selection: None, layers: args.str("LAGEN").map(str::to_string), annotation: everything, round_trip: true, whole_things: settings::things() && !everything };
     let selection = flag("SELECTIE") || flag("SELECTION");
-    host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Exporteren naar", "Exporting to"), path.display()));
+    bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Exporteren naar", "Exporting to"), path.display()));
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
             let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
@@ -879,12 +880,12 @@ fn server_args(cmd: &str) -> Option<(String, Option<String>, Option<f64>)> {
 
 fn server_command(host: &mut dyn HostApi, cmd: &str) {
     let Some((id, layer, res)) = server_args(cmd) else {
-        host.push_error(lang::tr("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>", "[Open Infra] GIS_Q_SERVER <id> [LAYER=] [RES=] or GIS_Q_SERVER YEAR=<1815–2014>"));
+        bridge::warn(host, lang::tr("[Open Infra] GIS_Q_SERVER <id> [LAAG=] [RES=] of GIS_Q_SERVER JAAR=<1815–2014>", "[Open Infra] GIS_Q_SERVER <id> [LAYER=] [RES=] or GIS_Q_SERVER YEAR=<1815–2014>"));
         bridge::reply(false, lang::tr("GIS_Q_SERVER <id> [LAAG=] [RES=]", "GIS_Q_SERVER <id> [LAYER=] [RES=]"));
         return;
     };
     let Some(site) = require_site(host) else { return };
-    host.push_info(&crate::lang::tr_format!("[Open Infra] {id} ophalen…", "[Open Infra] fetching {id}…"));
+    bridge::tell(host, &crate::lang::tr_format!("[Open Infra] {id} ophalen…", "[Open Infra] fetching {id}…"));
     bridge::spawn_command(move || match import::run_server(&site, &id, layer.as_deref(), res, &|_| {}) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("GIS_Q_SERVER {id}: {e}")),
@@ -902,7 +903,7 @@ pub(crate) fn path_and_crs(rest: &str) -> (&str, Option<String>) {
 fn require_site(host: &mut dyn HostApi) -> Option<Site> {
     let s = bridge::site();
     if s.is_none() {
-        host.push_error(lang::tr("[Open Infra] Stel eerst de projectlocatie in: GIS → Locatie.", "[Open Infra] Set the project location first: GIS → Location."));
+        bridge::warn(host, lang::tr("[Open Infra] Stel eerst de projectlocatie in: GIS → Locatie.", "[Open Infra] Set the project location first: GIS → Location."));
         bridge::reply(false, crate::lang::tr("geen projectlocatie: GIS_SITE eerst", "no project location: GIS_SITE first"));
         let _ = ui::open(ui::Tab::Location);
     }
@@ -911,7 +912,7 @@ fn require_site(host: &mut dyn HostApi) -> Option<Site> {
 
 fn require_site_to_read_in(host: &mut dyn HostApi, given: Option<&str>) -> Option<Site> {
     if let Err(e) = import::given_system(given, bridge::site().as_ref()) {
-        host.push_error(&format!("[Open Infra] {e}"));
+        bridge::warn(host, &format!("[Open Infra] {e}"));
         bridge::reply(false, &e);
         let _ = ui::open(ui::Tab::Location);
         return None;
@@ -921,8 +922,12 @@ fn require_site_to_read_in(host: &mut dyn HostApi, given: Option<&str>) -> Optio
 
 fn open(host: &mut dyn HostApi, tab: ui::Tab) {
     if let Err(e) = ui::open(tab) {
-        host.push_error(&format!("[Open Infra] {e}"));
+        bridge::warn(host, &format!("[Open Infra] {e}"));
     }
+}
+
+fn typed_bare(cmd: &str) -> bool {
+    !bridge::scripted() && cmd.split_whitespace().nth(1).is_none()
 }
 
 fn open_at_klic(host: &mut dyn HostApi) {
@@ -932,7 +937,7 @@ fn open_at_klic(host: &mut dyn HostApi) {
 
 fn quick(host: &mut dyn HostApi, q: &'static Quick, label: &'static str) {
     let Some(site) = require_site(host) else { return };
-    host.push_info(&crate::lang::tr_format!("[Open Infra] {label} ophalen…", "[Open Infra] fetching {label}…"));
+    bridge::tell(host, &crate::lang::tr_format!("[Open Infra] {label} ophalen…", "[Open Infra] fetching {label}…"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
         let result = match q {
@@ -964,13 +969,13 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let at = if rd { 1 } else { 0 };
     let (Some(a), Some(b)) = (num(at), num(at + 1)) else {
         let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE RD <x> <y> [width] [height]");
-        host.push_error(&format!("[Open Infra] {usage}"));
+        bridge::warn(host, &format!("[Open Infra] {usage}"));
         bridge::reply(false, usage);
         return;
     };
     if !rd && (a.abs() > 180.0 || b.abs() > 90.0) {
         let msg = lang::tr_format!("GIS_SITE {a} {b}: dat zijn geen lengte- en breedtegraad. Voor RD-coördinaten: GIS_SITE RD {a} {b} …", "GIS_SITE {a} {b}: that is no longitude and latitude. For RD coordinates: GIS_SITE RD {a} {b} …");
-        host.push_error(&format!("[Open Infra] {msg}"));
+        bridge::warn(host, &format!("[Open Infra] {msg}"));
         bridge::reply(false, &msg);
         return;
     }
@@ -1057,7 +1062,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     let Some(site) = require_site(host) else { return };
     let verb = verb.to_string();
     let arg = arg.trim().trim_matches('"').to_string();
-    host.push_info(&format!("[Open Infra] {verb} …"));
+    bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
         let opt = basisdata::NlcsOptions::default();
@@ -1129,11 +1134,11 @@ fn adopt_geodata(host: &mut dyn HostApi) {
 fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: Option<String>) {
     let Some(site) = require_site_to_read_in(host, crs.as_deref()) else { return };
     if path.is_empty() {
-        host.push_error(lang::tr("[Open Infra] GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving]", "[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]"));
+        bridge::warn(host, lang::tr("[Open Infra] GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving]", "[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]"));
         return;
     }
     let path = std::path::PathBuf::from(path);
-    host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
+    bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
     bridge::spawn_command(move || match bestand::import_described(&site, &path, crs.as_deref(), survey.as_deref(), &|_| {}) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
@@ -1197,11 +1202,11 @@ fn services_command(host: &mut dyn HostApi, cmd: &str) {
     })();
     match result {
         Ok(m) => {
-            host.push_info(&format!("[Open Infra] {m}"));
+            bridge::tell(host, &format!("[Open Infra] {m}"));
             bridge::reply(true, &m);
         }
         Err(e) => {
-            host.push_error(&format!("[Open Infra] GIS_SERVICES: {e}"));
+            bridge::warn(host, &format!("[Open Infra] GIS_SERVICES: {e}"));
             bridge::reply(false, &e);
         }
     }
@@ -1214,7 +1219,7 @@ fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
     let id = args.str("DIENST").or(args.str("SERVICE")).or(args.words.first().map(String::as_str)).unwrap_or("").to_string();
     let Some(service) = gis::catalog::all().into_iter().find(|s| s.id.eq_ignore_ascii_case(&id)) else {
         let msg = lang::tr_format!("GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>]: onbekende dienst '{id}' (zie GIS_SERVICES)", "GIS_SERVICE_LOAD SERVICE=<id> [LAYER=<layer>]: unknown service '{id}' (see GIS_SERVICES)");
-        host.push_error(&format!("[Open Infra] {msg}"));
+        bridge::warn(host, &format!("[Open Infra] {msg}"));
         bridge::reply(false, &msg);
         return;
     };
@@ -1222,12 +1227,12 @@ fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
     let (res, limit) = match service_load_options(&args) {
         Ok(options) => options,
         Err(e) => {
-            host.push_error(&format!("[Open Infra] GIS_SERVICE_LOAD: {e}"));
+            bridge::warn(host, &format!("[Open Infra] GIS_SERVICE_LOAD: {e}"));
             bridge::reply(false, &e);
             return;
         }
     };
-    host.push_info(&format!("[Open Infra] {} {} …", service.name, lang::tr("laden", "loading")));
+    bridge::tell(host, &format!("[Open Infra] {} {} …", service.name, lang::tr("laden", "loading")));
     let server = service.to_map_server();
     bridge::spawn_command(move || match import::service_layer(&site, &server, None, None, layer.as_deref(), res, limit, &|_| {}) {
         Ok(m) => bridge::info(&m),
@@ -1289,7 +1294,7 @@ fn vehicle_command(host: &mut dyn HostApi, cmd: &str) {
         return;
     }
     let Some(v) = library::find(id) else {
-        host.push_error(&format!("[Open Infra] {} {id} — {}", lang::tr("onbekend voertuig", "unknown vehicle"), lang::tr("zie GIS_VEHICLES", "see GIS_VEHICLES")));
+        bridge::warn(host, &format!("[Open Infra] {} {id} — {}", lang::tr("onbekend voertuig", "unknown vehicle"), lang::tr("zie GIS_VEHICLES", "see GIS_VEHICLES")));
         return;
     };
     let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
@@ -1469,7 +1474,7 @@ fn catalogue_command(host: &mut dyn HostApi, cmd: &str) {
     let cat = args.iter().find(|a| !a.eq_ignore_ascii_case("ZIJ") && !a.eq_ignore_ascii_case("SIDE")).map(|a| a.to_ascii_lowercase());
     let list: Vec<&'static library::Vehicle> = library::vehicles().iter().filter(|v| cat.as_deref().is_none_or(|c| v.category == c)).collect();
     if list.is_empty() {
-        host.push_error(&format!("[Open Infra] {}", lang::tr("geen voertuigen in die categorie", "no vehicles in that category")));
+        bridge::warn(host, &format!("[Open Infra] {}", lang::tr("geen voertuigen in die categorie", "no vehicles in that category")));
         return;
     }
     let view = if side { library::draw::View::Side } else { library::draw::View::Top };
@@ -1487,7 +1492,7 @@ impl BuiltinPlugin for OpenInfra {
 
     fn on_load(&mut self, host: &mut dyn HostApi) {
         if let Err(e) = agent::Mode::from_env() {
-            host.push_error(&format!("[Open Infra] {e}"));
+            bridge::warn(host, &format!("[Open Infra] {e}"));
         }
         bridge::listen(notice);
         panel::load(host);
@@ -1554,7 +1559,7 @@ impl OpenInfra {
         let cmd = cmd_owned.as_str();
         bridge::expect_reply(reply);
         if let Err(e) = bridge::require_work_folder() {
-            host.push_error(&format!("[Open Infra] {e}"));
+            bridge::warn(host, &format!("[Open Infra] {e}"));
             bridge::reply(false, &e);
             return true;
         }
@@ -1573,6 +1578,9 @@ impl OpenInfra {
             "GIS_LOCALISATION" => open(host,ui::Tab::Localisation),
             "GIS_US_SERVICES" => {open(host,ui::Tab::Services);ui::send(ui::UiMsg::RegionalServices(localisation::Region::UnitedStates));bridge::reply(true,"US services");}
             "GIS_PLANS" => open(host, ui::Tab::Planning),
+            "GIS_FILE_IMPORT" | "GIS_RASTER_IMPORT" if typed_bare(cmd) => open(host, ui::Tab::Files),
+            "GIS_NLCSPP_IMPORT" if typed_bare(cmd) => typed::ask_for_a_file(host, &typed::FileKind { title: lang::tr("NLCS++-levering openen", "Open an NLCS++ delivery"), kind: "NLCS++", extensions: &["xml"] }, verb.clone()),
+            "GIS_PLAN_GML" if typed_bare(cmd) => typed::ask_for_a_file(host, &typed::FileKind { title: lang::tr("Ruimtelijk plan openen", "Open a spatial plan"), kind: "GML", extensions: &["gml", "xml"] }, verb.clone()),
             "GIS_PLAN_SEARCH" | "GIS_PLAN_IMPORT" | "GIS_PLAN_GML" => planning_commands::dispatch(cmd),
             "GIS_SERVERS" => open(host, ui::Tab::Servers),
             "GIS_SERVICES" => services_command(host, cmd),
@@ -1607,12 +1615,13 @@ impl OpenInfra {
                 site.register_crs();
                 match selected_route(host) {
                     Some(route) => {
-                        host.push_info(lang::tr("[Open Infra] Profiel langs de geselecteerde lijn.", "[Open Infra] Profile along the selected line."));
+                        bridge::tell(host, lang::tr("[Open Infra] Profiel langs de geselecteerde lijn.", "[Open Infra] Profile along the selected line."));
                         bridge::start_interactive(host, Box::new(ProfileCmd { route, picking_route: false, site }));
                     }
                     None => bridge::start_interactive(host, Box::new(ProfileCmd { route: Vec::new(), picking_route: true, site })),
                 }
             }
+            "GIS_SITE" if typed_bare(cmd) => open(host, ui::Tab::Location),
             "GIS_SITE" => site_command(host, cmd),
             "GIS_GEODATA" => geodata_command(host, cmd),
             "GIS_DWG_IMPORT" | "GIS_DWG_EXPORT" if settings::things() => exchange_command(host, &verb, cmd),
@@ -1622,7 +1631,7 @@ impl OpenInfra {
                 let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
                 let dir = args.str("MAP").map(str::to_string).or_else(|| (!args.words.is_empty()).then(|| args.words.join(" "))).map(|d| std::path::PathBuf::from(d.trim_matches('"')));
                 let follow = args.str("VOLGEN").map(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "aan" | "on" | "1" | "true")).or((verb == "GIS_KLIC_WATCH").then_some(true));
-                host.push_info("[Open Infra] GIS_KLIC_FOLDER …");
+                bridge::tell(host, "[Open Infra] GIS_KLIC_FOLDER …");
                 bridge::spawn_command(move || match klic_map::command(site, dir, follow) {
                     Ok(m) => bridge::info(&m),
                     Err(e) => bridge::error(&format!("GIS_KLIC_FOLDER: {e}")),
@@ -1654,10 +1663,10 @@ impl OpenInfra {
                 let arg = arg.to_string();
                 let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                 if arg.is_empty() {
-                    host.push_error(&lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
+                    bridge::warn(host, &lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
                     bridge::reply(false, crate::lang::tr("geef een bestand", "give a file"));
                 } else {
-                    host.push_info("[Open Infra] GIS_RASTER_IMPORT …");
+                    bridge::tell(host, "[Open Infra] GIS_RASTER_IMPORT …");
                     bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, std::path::Path::new(&arg), chosen.as_deref(), &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("GIS_RASTER_IMPORT: {e}")),
@@ -1681,13 +1690,13 @@ impl OpenInfra {
                 if !arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud) {
                     let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                     let path = std::path::PathBuf::from(arg);
-                    host.push_info(&format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
+                    bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
                     bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
                     });
                 } else if !arg.is_empty() && kind == gis::files::Kind::Unknown {
-                    host.push_error(&format!("[Open Infra] {} {arg}", lang::tr("Dit bestandstype kan Open Infra niet openen:", "Open Infra cannot open this file type:")));
+                    bridge::warn(host, &format!("[Open Infra] {} {arg}", lang::tr("Dit bestandstype kan Open Infra niet openen:", "Open Infra cannot open this file type:")));
                 } else if arg.is_empty() {
                     open(host, ui::Tab::Files);
                 } else if ui::open(ui::Tab::Files).is_ok() {
@@ -1698,7 +1707,7 @@ impl OpenInfra {
             }
             "GIS_BGT_UPDATE" => {
                 let Some(site) = require_site(host) else { return true };
-                host.push_info(&format!("[Open Infra] {} …", lang::tr("BGT bijwerken", "Updating the BGT")));
+                bridge::tell(host, &format!("[Open Infra] {} …", lang::tr("BGT bijwerken", "Updating the BGT")));
                 bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::default(), &|_| {}) {
                     Ok(m) => bridge::info(&m),
                     Err(e) => bridge::error(&format!("BGT: {e}")),
@@ -1706,7 +1715,7 @@ impl OpenInfra {
             }
             "GIS_Q_GWSW" => {
                 let Some(site) = require_site(host) else { return true };
-                host.push_info(&format!("[Open Infra] GWSW {} …", lang::tr("riolering ophalen", "sewers")));
+                bridge::tell(host, &format!("[Open Infra] GWSW {} …", lang::tr("riolering ophalen", "sewers")));
                 bridge::spawn_command(move || {
                     let cols: Vec<&str> = gis::gwsw::COLLECTIONS.iter().map(|(c, _)| *c).collect();
                     match riolering::import(&site, &cols, &basisdata::NlcsOptions::default(), &|_| {}) {
@@ -1723,12 +1732,12 @@ impl OpenInfra {
                 let kinds = match civiel::ondergrond::kinds(args.str("BRON")) {
                     Ok(k) => k,
                     Err(e) => {
-                        host.push_error(&format!("[Open Infra] GIS_Q_CPT: {e}"));
+                        bridge::warn(host, &format!("[Open Infra] GIS_Q_CPT: {e}"));
                         bridge::reply(false, &e);
                         return true;
                     }
                 };
-                host.push_info(&format!("[Open Infra] {} …", lang::tr("Sonderingen en boringen (BRO) ophalen", "Fetching CPTs and boreholes (BRO)")));
+                bridge::tell(host, &format!("[Open Infra] {} …", lang::tr("Sonderingen en boringen (BRO) ophalen", "Fetching CPTs and boreholes (BRO)")));
                 bridge::spawn_command(move || match civiel::ondergrond::overview(&civiel::settings(), &kinds, &|_| {}) {
                     Ok(m) => bridge::info(&m),
                     Err(e) => bridge::error(&format!("BRO: {e}")),
@@ -1746,7 +1755,8 @@ impl OpenInfra {
             "GIS_PARKING" => library::parking::command(host, cmd),
             "GIS_VEHICLE_CATALOG" => catalogue_command(host, cmd),
             "GIS_HELP" => {
-                host.push_info(
+                bridge::tell(
+                    host,
                     lang::tr(
                         "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
                      snel: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
@@ -1785,13 +1795,13 @@ impl OpenInfra {
                     ),
                 );
                 if settings::things() {
-                    host.push_info(&lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
+                    bridge::tell(host, &lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
                 }
             }
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),
                 None => {
-                    host.push_error(&crate::lang::tr_format!("[Open Infra] onbekend commando {v} — zie GIS_HELP", "[Open Infra] unknown command {v} — see GIS_HELP"));
+                    bridge::warn(host, &crate::lang::tr_format!("[Open Infra] onbekend commando {v} — zie GIS_HELP", "[Open Infra] unknown command {v} — see GIS_HELP"));
                     bridge::reply(false, &crate::lang::tr_format!("onbekend commando {v}", "unknown command {v}"));
                 }
             },
