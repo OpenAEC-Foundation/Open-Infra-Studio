@@ -471,6 +471,10 @@ fn line_drawn_for(h: Handle) -> Option<Handle> {
     as_profiel::axis_meant(&CadDocument::new(), &e).ok().flatten().map(|(_, h, _)| h)
 }
 
+pub(crate) fn any() -> bool {
+    matches!(sheets_read(), Ok(Some(listed)) if !listed.is_empty())
+}
+
 fn sheets_read() -> Result<Option<Vec<Listed>>, String> {
     let path = vec!["OPENINFRA".to_string()];
     let entries = match bridge::request(PluginRequest::ReadXRecord { dictionary_path: path, name: SHEETS_RECORD.into() })? {
@@ -989,12 +993,9 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let legend = tekenblad::legend_layers(&windows, source.as_ref());
+    let credits = bridge::sources_in_sight(source.as_ref().map(|source| &source.layers)).join(" · ");
     drop(source);
     let mut overflow: Option<(usize, usize)> = None;
-    let credits = match bridge::sources() {
-        none if none.is_empty() => "—".to_string(),
-        some => some.join(" · "),
-    };
     let (handles, layouts) = replace_set(out, axis, &name, req.paper.name, views.len(), register, |i, lname, fresh| {
         let view = &views[i];
         if fresh {
@@ -1004,7 +1005,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
         let info = SheetInfo {
             project: req.project.clone().unwrap_or_default(),
             subject: req.subject.clone().unwrap_or_else(|| crate::lang::tr_format!("{name} — situatie en lengteprofiel", "{name} — plan and profile")),
-            number: format!("{}-{:02}", req.number.clone().unwrap_or_else(|| "OI-BL".into()), i + 1),
+            number: req.number.as_ref().map_or_else(String::new, |number| format!("{number}-{:02}", i + 1)),
             ..SheetInfo::default()
         };
         let mut paper = Sheets::new(&set);
@@ -1050,6 +1051,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
+    bridge::sheets_were_made_again();
     msg.push_str(&ground_change);
     if vert.v < req.exaggeration - 1e-9 {
         let (a, b) = (super::exaggeration_said(req.exaggeration).with_decimal_mark(), super::exaggeration_said(vert.v).with_decimal_mark());
@@ -1331,8 +1333,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let col = lay.column;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
     let mut info = info.clone();
-    let max_chars = ((col.w() - 4.0) / 1.25) as usize;
-    info.sources = if sources.chars().count() > max_chars { format!("{}…", sources.chars().take(max_chars.saturating_sub(1)).collect::<String>()) } else { sources.to_owned() };
+    info.sources = sources.to_owned();
     parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, p.name, crs, place);
     let tb = col.y0 + tekenblad::Parts::TITLE_H;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
@@ -1788,7 +1789,7 @@ mod tests {
     }
 
     #[test]
-    fn an_a3_legend_keeps_the_status_of_a_shortened_label() {
+    fn an_a3_legend_holds_a_long_label_whole_with_its_status() {
         let col = sheet_layout(&Paper::parse("A3").unwrap()).column;
         let (x0, x1) = legend_x(&col);
         let kerb = crate::nlcs::object_by_name("VH", "KANTOPSLUITING_TROTTOIRBAND_180X200").unwrap();
@@ -1804,9 +1805,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        for status in ["(B)", "(N)"] {
-            let label = texts.iter().find(|t| t.starts_with("Kantopsluiting") && t.ends_with(status));
-            assert!(label.is_some_and(|l| l.contains('…')), "a shortened label with {status} in {texts:?}");
+        for label in ["Kantopsluiting trottoirband 180x200 (B)", "Kantopsluiting trottoirband 180x200 (N)"] {
+            assert!(texts.iter().any(|text| text == label), "{label} in {texts:?}");
         }
     }
 

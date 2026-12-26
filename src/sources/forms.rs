@@ -15,7 +15,7 @@ use crate::sources::form::{self, Check, Evidence, Expect, Form, Place, Problem, 
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::strict::Judged;
-use crate::sources::{apart, beyond, draft, form_file, meaning, measure, propose, store, strict, techniques};
+use crate::sources::{apart, beyond, draft, form_file, meaning, measure, propose, series, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::record::{Reason, Status};
 
@@ -78,10 +78,20 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
     let mut delivered = BTreeMap::new();
     for layer in form.layers.iter().map(|l| l.name.clone()) {
         let at = |text: String| if form.layers.len() > 1 { format!("{layer} · {text}") } else { text };
-        let delivery = match fetch::fetch(Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled, progress: &|_| {} }) {
+        let request = || Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled, progress: &|_| {} };
+        let mut delivery = match fetch::fetch(request()) {
             Ok(d) => d,
             Err(e) => return red(at(e.message())),
         };
+        let last_day = form.check.as_ref().and_then(|check| check.expect.last_day());
+        match series::gather(&request(), &mut delivery.features, last_day) {
+            Ok(read) => {
+                green &= read.missing.is_empty();
+                lines.extend(read.missing.into_iter().map(|said| (TextStyle::Danger, at(said))));
+                lines.extend(read.says.into_iter().map(|said| (TextStyle::Muted, at(said))));
+            }
+            Err(e) => return red(at(e.message())),
+        }
         match reaches(form, &layer, &delivery, &area) {
             Err(e) => return red(at(e)),
             Ok(Accuracy::Exact) => {}
@@ -497,7 +507,9 @@ fn fields_of_claim(meaning: &form::Meaning, claim: &str) -> Vec<String> {
             status.rules().iter().find(|rule| status.claim(rule) == claim).map(|rule| rule.field.clone())
         }).collect(),
         ["properties", name, "otherwise"] => read(property(name).and_then(|s| s.otherwise.as_deref())),
+        ["properties", name, ..] if meaning.series_of_property(name).is_some() => Vec::new(),
         ["properties", name, ..] => read(property(name)),
+        ["series", name, ..] => meaning.series.get(*name).map(|s| s.fields().into_iter().collect()).unwrap_or_default(),
         ["relations", role] => meaning.relations.get(*role).map(|r| r.fields().into_iter().cloned().collect()).unwrap_or_default(),
         ["quality"] => meaning.quality.iter().filter_map(|q| q.from.clone()).collect(),
         _ => Vec::new(),
@@ -1069,6 +1081,30 @@ fn map_sheets_help() -> Json {
     })
 }
 
+fn series_help() -> Json {
+    json!({
+        "what": "a value computed from the measurements that hang on an object, such as the last groundwater level of a tube: meaning.series.<name>. The program fetches the series of each object in the area, keeps only the results and never puts the series in the drawing",
+        "example": {"series": {"level": {
+            "addresses": ["{series_assessed_url}", "{series_preliminary_url}"], "origin": "https://service.example",
+            "rows": {"format": "csv", "columns": ["time", "value", "status", "reason", "limit"]},
+            "time": "time", "value": "value", "status": "status",
+            "use_only": [{"field": "status", "op": "in", "value": ["approved", "preliminary"]}],
+            "limits": {"reason": "reason", "value": "limit", "below": ["below limit"], "above": ["above limit"]},
+        }}, "properties": {"last_level": {"from": "@level.last", "unit": "m", "datum": "EPSG:5709"}, "last_measured": {"from": "@level.last_time"}}},
+        "addresses": "the best series first. \"{field}\" is a field with the whole address and needs origin, the server it may lead to; https://service.example/{number}/readings fills a field in. An object without the field has no such series. A moment that stands in two series counts once, as the first one says",
+        "rows": "format csv (first line is the header, or columns names them; separator when it is not a comma) or json (path: the way to the list of rows, such as items or value.0.values; columns when a row is a list). In JSON a field inside a field is written with dots",
+        "time": "ISO 8601 with or without time zone, a date, or seconds or milliseconds since 1970 (one of the two for a whole series)",
+        "decimal": "\",\" where the supplier writes 1,25",
+        "use_only": "filters as on a layer: which rows count. A row they leave out at one moment also keeps out the same moment of the series after it",
+        "limits": "for a tube that ran dry or over: the words in reason that say so, and the column with the limit. The last or lowest level is then unknown, and below holds the limit",
+        "results": series::RESULTS,
+        "searched": "last, highest and lowest are searched by time and value; the order of the rows does not matter. When one series holds two values for one moment, the status that use_only names first counts, and with equal status the lowest value; the answer says how often. A row without a value is no measurement, nor is a row in the future",
+        "most_objects, most_megabytes": "50 objects and 200 MB at a time when left out. With more objects in the area no series is fetched and the objects come without measured values",
+        "check.expect.until": "yyyy-mm-dd: in GIS_FORM_CHECK only rows up to this day count, so that expected values stay true while the supplier keeps measuring",
+        "evidence": "series.<name>: the supplier's words for what a row means; .use_only: for its status words; .limits: for the words of a dry or overflowing tube",
+    })
+}
+
 fn area_in_the_address_help() -> Json {
     json!({
         "what": "a service of its own making that answers with JSON: technique area_in_address, url = the whole address with the area in it. GIS_FORM_DRAFT ADDRESS=<an address that works, with an area filled in> writes the form for bbox=, POLYGON((…)) and lon/lat/radius",
@@ -1132,7 +1168,7 @@ fn kinds_answer() -> Json {
         "updated": "{\"at\": \"https://… a JSON page of the supplier\", \"path\": \"dotted.path.0.to.the.date\"}: where the supplier gives the date of the data's last update, for sources whose service does not say it itself (ArcGIS and Socrata do). The credit line shows that date; without one it shows the day of fetching and calls it that",
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),
         "evidence": {
-            "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.missing, properties.<name>.otherwise, relations.<role>",
+            "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
             "at": "layer | field <field name> | page <https://…>",
             "says": "the supplier's own words, verbatim, as they stand at that place",
             "measured": {
@@ -1159,6 +1195,7 @@ fn kinds_answer() -> Json {
     }
     answer["files_read_in_parts"] = json!("technique parquet reads GeoParquet by range requests: url is one .parquet file, or a STAC catalogue (catalog.json or collection.json) with layers[].name the names of its folders, such as buildings/building. catalogue.newest names the mark on the link of the newest release, such as latest; catalogue.extent names the column that holds the box around each object, only where the file does not say it. A field may point into nested data: names.primary, or sources[property=/properties/height].dataset for the first entry whose property holds that text; != turns it round and null stands for empty, as in road_surface[between=null].value. Several conditions on the same entry stand behind each other: access_restrictions[when.heading=backward][between=null].access_type; a condition on a list holds when the list contains the word: road_flags[values=is_bridge][between=null].values[=is_bridge]. A missing rule {\"field\": \"road_surface[between!=null].value\"} without values makes the value unknown as soon as that field holds anything");
     answer["area_in_the_address"] = area_in_the_address_help();
+    answer["series"] = series_help();
     answer["heights_in_files_by_place"] = json!("technique cog with an address that holds {west} and {south} (or {east}, {north}; {west:/1000} divides, {south:04} pads with zeros): one file per square, tiles.span is its side in the units of crs. Squares count from 0,0; where they do not, such as 2 km squares on odd kilometres, give tiles.origin: [x, y], a corner of any one of them. Several grids beside each other in one zip are read together");
     answer["credit_with_a_year"] = json!("write {year} in attribution where the supplier wants the year the data was fetched, such as © Supplier {year}. The drawing shows the year of the delivery; the form keeps {year}");
     answer["values_file"] = json!(apart::SHAPE);

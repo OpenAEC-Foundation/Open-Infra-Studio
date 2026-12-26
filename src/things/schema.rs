@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 use super::{copies, journal::Named};
 use crate::bridge;
 
-pub const VERSION: &str = "v2026.52.1";
+pub const VERSION: &str = "v2026.52.2";
 const RELEASES: &str = "https://github.com/OpenAEC-Foundation/ifcx-schema/releases/download/";
 const FILE: &str = "/openaec.ifcx";
 pub const PATH: &[&str] = &["IFCX"];
