@@ -288,8 +288,10 @@ impl Old {
 fn numbers_under_another_name(olds: &mut [Old], delivered: &[Supplied], tolerance: f64) {
     let by_number: HashMap<&str, &Supplied> = delivered.iter().filter_map(|now| Some((now.identifier.as_deref()?, now))).collect();
     let same_number = olds.iter().filter(|old| old.number_lost()).filter_map(|old| Some((old, *by_number.get(old.recorded.as_deref()?)?)));
-    let (in_place, elsewhere): (Vec<_>, Vec<_>) = same_number.partition(|(old, now)| compare::differences(&old.supplied, now, tolerance).moved.is_none());
-    if !in_place.is_empty() && in_place.len() >= elsewhere.len() {
+    let stands_at = |old: &Old, now: &Supplied| compare::differences(&old.supplied, now, tolerance).moved.is_none();
+    let (in_place, elsewhere): (Vec<_>, Vec<_>) = same_number.partition(|(old, now)| stands_at(old, now));
+    let on_the_place_of_another = || elsewhere.iter().any(|(_, now)| olds.iter().any(|other| stands_at(other, now)));
+    if !in_place.is_empty() && in_place.len() >= elsewhere.len() && !on_the_place_of_another() {
         olds.iter_mut().filter(|old| old.number_lost()).for_each(|old| old.supplied.identifier = old.recorded.clone());
     }
 }
@@ -664,9 +666,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let metres_per_unit = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
             let first_crs = deliveries.iter().filter_map(|d| here.headers.get(d)).map(|h| h.crs.clone()).find(|c| !c.is_empty()).unwrap_or_else(|| crs_new.clone());
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
-            let read_now = |features: Vec<Json>, timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
+            let read_now = |(kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
                 let clock = Instant::now();
-                let (kept, left): (Vec<Json>, Vec<Json>) = features.into_iter().partition(|f| fetch::kept(&form, layer, f));
                 let outcome = meaning::objects(&form, layer, &here.kinds, &kept)?;
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
@@ -684,13 +685,13 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 Ok(Now { kept, left, outcome, placement, transform, news })
             };
             if old_list.iter().any(Old::number_lost) {
-                numbers_under_another_name(&mut old_list, &read_now(features.clone(), &mut timings)?.news, tol);
+                numbers_under_another_name(&mut old_list, &read_now((features.clone(), Vec::new()), &mut timings)?.news, tol);
             }
             let asked_about = |i: usize| -> Result<bool, String> { Ok(!narrowed || borders.meets_any(&areas, &placed_of(&old_list[i].supplied.shape, borders.site, borders.unit))?) };
             let stable = meaning_of.proven_stable() && !old_list.iter().any(Old::number_lost);
             let olds_supplied: Vec<Supplied> = old_list.iter().map(|o| o.supplied.clone()).collect();
             let compared = |features: Vec<Json>, timings: &mut BTreeMap<&str, u64>| -> Result<Compared, String> {
-                let now = read_now(features, timings)?;
+                let now = read_now(features.into_iter().partition(|f| fetch::kept(&form, layer, f)), timings)?;
                 let clock = Instant::now();
                 let found = compare::compare(&olds_supplied, &now.news, stable, tol);
                 *timings.entry("compare_ms").or_default() += clock.elapsed().as_millis() as u64;
@@ -828,7 +829,11 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
-                why_not.push(tr("het formulier belooft geen kenmerk dat over leveringen heen gelijk blijft", "the form promises no identifier that stays the same across deliveries"));
+                why_not.push(if meaning_of.proven_stable() {
+                    tr("deze uitgave van het formulier gebruikt een ander kenmerk dan de tekening bewaart", "this revision of the form uses another identifier than the drawing keeps")
+                } else {
+                    tr("het formulier belooft geen kenmerk dat over leveringen heen gelijk blijft", "the form promises no identifier that stays the same across deliveries")
+                });
             }
             if !promise {
                 why_not.push(tr("het formulier belooft niet dat de bron compleet is", "the form does not promise that the source is complete"));

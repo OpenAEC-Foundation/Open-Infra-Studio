@@ -343,8 +343,8 @@ fn field(name: &str, result: &str) -> String {
     format!("@{name}.{result}")
 }
 
-pub fn is_result(field: &str) -> bool {
-    field.rsplit_once('.').is_some_and(|(_, result)| result == FAILED || RESULTS.contains(&result))
+pub fn is_result(name: &str) -> bool {
+    name == FAILED || RESULTS.contains(&name)
 }
 
 fn write(feature: &mut Json, name: &str, found: Map<String, Json>) {
