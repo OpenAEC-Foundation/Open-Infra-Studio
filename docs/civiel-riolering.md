@@ -44,9 +44,11 @@ A run whose last (or first) point lies in a manhole of another network joins tha
 
 Without arguments it picks up what was changed in the drawing:
 - a manhole moved (its circle), or a pipe end dragged: the manhole follows;
-- a manhole deleted with one pipe in and one out: the two pipes become one; otherwise the manhole comes back;
+- a manhole deleted with one pipe in and one out: the two design pipes become one; otherwise the manhole comes back. Existing pipes are never joined: their manhole comes back as an existing one. A manhole that comes back has no size: "size not given", until you give it with `PUT=`;
 - a pipe deleted: the network loses it;
 - edited object data on a pipe or manhole (diameter, material, levels).
+
+A sewer of existing pipes only stays as it was surveyed. The reply names it; select it or give `RIOOL=<name>` to update it all the same.
 
 Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - one manhole, `PUTNR=P103`: `BOB=` (fixed outgoing invert, `AUTO` frees it), `MAAIVELD=` (fixed ground level, `AUTO` frees it), `PUT=` (size);

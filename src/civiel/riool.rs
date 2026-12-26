@@ -1557,6 +1557,10 @@ impl Gelezen {
         Gelezen { net, handles: Vec::new(), put_handles: vec![None; puts], leiding_handles: vec![None; pipes], changes: Vec::new(), referentie, verhang_auto, laid: Net::default(), choose_anew: true }
     }
 
+    fn is_surveyed(&self) -> bool {
+        !self.net.leidingen.is_empty() && self.net.leidingen.iter().all(|l| l.bestaand)
+    }
+
     fn laid_on(&self, ctx: &Ctx, tins: &mut super::levering::Ground) -> super::LaidOn {
         let levels = self
             .laid
@@ -1767,7 +1771,8 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     for name in &missing {
         let ins: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.1 == name).map(|(i, _)| i).collect();
         let outs: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.0 == name).map(|(i, _)| i).collect();
-        if ins.len() == 1 && outs.len() == 1 {
+        let existing = ins.iter().chain(&outs).find(|&&i| raw[i].2.bestaand).map(|&i| raw[i].2.stelsel);
+        if existing.is_none() && ins.len() == 1 && outs.len() == 1 {
             let (a, b) = (ins[0], outs[0]);
             let down = raw[b].clone();
             let up = &mut raw[a];
@@ -1788,12 +1793,15 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         } else {
             let at = raw.iter().find_map(|r| if &r.0 == name { r.3.map(|e| e.0) } else if &r.1 == name { r.3.map(|e| e.1) } else { None });
             if let Some(at) = at {
-                let st = raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel).unwrap_or(Stelsel::Dwa);
-                net.putten.push(Put::new(name.clone(), at, st, None));
+                let st = existing.or_else(|| raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel)).unwrap_or(Stelsel::Dwa);
+                net.putten.push(Put { bestaand: existing.is_some(), ..Put::new(name.clone(), at, st, None) });
                 put_handles.push(None);
                 recorded.push(Some(at));
                 moved.push(false);
-                changes.push(t!("put {} ontbrak en is teruggezet", "manhole {} was missing and is put back", name));
+                changes.push(match existing {
+                    Some(_) => t!("bestaande put {} gewist: komt terug, {}", "existing manhole {} deleted: comes back, {}", name, gwsw::told(gwsw::SIZE_NOT_GIVEN)),
+                    None => t!("put {} gewist: komt terug, {}", "manhole {} deleted: comes back, {}", name, gwsw::told(gwsw::SIZE_NOT_GIVEN)),
+                });
             }
         }
     }
@@ -2801,7 +2809,19 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riool bijwerken", "Update sewer"))?;
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let mut standing = lees(&doc, &ctx);
-    let chosen = choose(standing.clone(), &names, !targeted)?;
+    let everything = !targeted && names.is_empty();
+    let (existing, nets): (Vec<Gelezen>, Vec<Gelezen>) = standing.iter().cloned().partition(|g| everything && g.is_surveyed());
+    let existing: Vec<String> = existing.into_iter().map(|g| if g.changes.is_empty() { g.net.naam } else { t!("{} (in de tekening gewijzigd: {})", "{} (changed in the drawing: {})", g.net.naam, g.changes.join(", ")) }).collect();
+    let left_alone = (!existing.is_empty()).then(|| t!(
+        "Bestaand riool blijft zoals het is ingemeten: {}. Wil je het toch bijwerken, selecteer het of geef RIOOL=<naam>.",
+        "An existing sewer stays as it was surveyed: {}. To update it all the same, select it or give RIOOL=<name>.",
+        first_few(&existing)
+    ));
+    api::note("bestaand_ongewijzigd", existing);
+    if let (true, Some(left_alone)) = (nets.is_empty(), &left_alone) {
+        return Ok(left_alone.clone());
+    }
+    let chosen = choose(nets, &names, !targeted)?;
     if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some()) {
         return Err(tr("PUTNR= en LEIDING= gelden voor één riool: geef RIOOL=<naam>", "PUTNR= and LEIDING= apply to one sewer: give RIOOL=<name>").into());
     }
@@ -2888,6 +2908,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     if !all_warnings.is_empty() {
         msg.push_str(&t!(" Let op: {}.", " Note: {}.", all_warnings.join("; ")));
     }
+    msg.extend(left_alone.map(|text| format!(" {text}")));
     Ok(msg)
 }
 
@@ -3161,7 +3182,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     let mut chosen = choose(lees(&doc, &ctx), &names, false)?;
     let g = chosen.remove(0);
     if !g.changes.is_empty() {
-        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE first", g.net.naam, g.changes.join(", ")));
+        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE RIOOL={} uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={} first", g.net.naam, g.changes.join(", "), api::quoted(&g.net.naam)));
     }
     let from = put_index(&g.net, van.as_deref())?;
     let to = put_index(&g.net, naar.as_deref())?;
@@ -3477,7 +3498,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: tr("ontwerp ligt elders", "design lies elsewhere").into() });
         }
         if !g.changes.is_empty() {
-            add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE", g.changes.join(", ")), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
+            add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE RIOOL={} uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={}", g.changes.join(", "), api::quoted(&g.net.naam)), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
         }
         let share = net.aandeel();
         if flow.is_some() && !share.splits_at.is_empty() {
@@ -3972,7 +3993,7 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
     let doc = super::document(&["riool"], &[])?;
     let chosen = choose(lees(&doc, &ctx), &names, true)?;
     if let Some(g) = chosen.iter().find(|g| !g.changes.is_empty()) {
-        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE first", g.net.naam, g.changes.join(", ")));
+        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE RIOOL={} uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={} first", g.net.naam, g.changes.join(", "), api::quoted(&g.net.naam)));
     }
     let nets: Vec<&Net> = chosen.iter().map(|g| &g.net).collect();
     let abroad = abroad(&ctx, &nets)?;
