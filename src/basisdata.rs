@@ -10,6 +10,7 @@ use crate::gis::crs::XY;
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature, Rect};
 use crate::gis::{bgt, imkl, klic, ogcapi};
+use crate::klic_unrecorded;
 use crate::nlcs::{self, Element, LayerSpec, Status};
 
 #[derive(Clone, Debug)]
@@ -92,6 +93,17 @@ fn record<'a>(on: bool, pairs: impl IntoIterator<Item = (&'a str, String)>) -> O
 
 fn klic_detail_tag(kind: &str) -> Option<ExtendedDataRecord> {
     (kind == "extra_detailinfo").then(|| bridge::object_data([("bron", "KLIC".to_string()), ("soort", kind.to_string())]))
+}
+
+fn without_object_data(entity: &mut EntityType) {
+    let tag = crate::object_data::value(entity, "soort").and_then(klic_detail_tag);
+    let data = &mut entity.common_mut().extended_data;
+    match tag {
+        Some(tag) => data.upsert_record(tag),
+        None => {
+            data.remove_record(bridge::XDATA_APP);
+        }
+    }
 }
 
 fn bgt_skip(key: &str) -> bool {
@@ -387,7 +399,7 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         let mut pairs: Vec<(String, String)> = vec![("bron".into(), "KLIC".into()), ("meldnummer".into(), lev.meldnummer.clone())];
         pairs.extend(klic::attributes(feat));
         pairs.push(("nlcs".into(), obj.id.to_string()));
-        let d = record(o.object_data, pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
+        let d = record(true, pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
         let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, o.clip);
         if lines.is_empty() && points.is_empty() {
             continue;
@@ -423,6 +435,17 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     }
     let ev = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
     let label = lev.import_label();
+    let mut standing = klic_unrecorded::standing(klic_unrecorded::IN_PLAN, lev, &klic_unrecorded::ids(lev))?;
+    if !opt.themes.is_empty() {
+        let chosen: std::collections::HashSet<&str> = batch.entities.iter().filter_map(klic_unrecorded::id).collect();
+        standing.entities.retain(|old| klic_unrecorded::id(old).is_some_and(|id| chosen.contains(id)));
+    }
+    let unrecorded = klic_unrecorded::in_plan(standing.entities, &batch.entities, site.drawing_rect(f), o.clip, f);
+    klic_unrecorded::refuse_to_draw_twice(&label, &unrecorded, batch.entities.iter())?;
+    let kept_labels = klic_unrecorded::told_of_the_kept_labels(&unrecorded, &batch.entities);
+    if !o.object_data {
+        batch.entities.iter_mut().for_each(without_object_data);
+    }
     let delivery = bridge::Delivery {
         service: bridge::Service::Named(label.clone()),
         once_named: lev.once_labelled(),
@@ -431,10 +454,12 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         labels: o.labels,
         area: o.clip.then(|| site.drawing_rect(f)),
         clipped: o.clip,
+        unrecorded,
+        on_its_earlier_layer: klic_unrecorded::on_its_earlier_layer,
         ..bridge::Delivery::default()
     };
     let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
-    let mut extra = lev.told(&drawn, klic::View::Plan);
+    let mut extra = lev.told(&drawn, klic::View::Plan) + &standing.told + &kept_labels;
     if ev > 0 {
         extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
     }
@@ -470,7 +495,7 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
         if let Some(p) = &a.file {
             pairs.push(("bijlage", p.clone()));
         }
-        let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
+        let d = record(true, pairs);
         let mut areas = Feature::default();
         for p in &a.polygons {
             areas.push_area(p.iter().cloned());

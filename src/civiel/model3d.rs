@@ -10,6 +10,7 @@ use crate::gis::crs::XY;
 use crate::gis::downloads::{ahead, Ahead};
 use crate::gis::vector::Feature;
 use crate::hoogte::nap;
+use crate::klic_unrecorded;
 use crate::nlcs::{self, Element, LayerSpec};
 
 pub type P3 = [f64; 3];
@@ -1722,6 +1723,39 @@ fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
     }
 }
 
+#[derive(Default)]
+struct PathOnTheGround {
+    lines: Vec<Vec<(XY, f64)>>,
+    points: Vec<(XY, f64)>,
+}
+
+impl PathOnTheGround {
+    fn drawn_before_records(&self, old: &EntityType, scale: f64, f: f64) -> Vec<(usize, EntityType)> {
+        let data = crate::object_data::data(old);
+        let read = |key: &str| data.get(key).map_or("", String::as_str);
+        let number = |key: &str| read(key).replace(',', ".").parse::<f64>().ok().filter(|n| *n > 0.0);
+        let (thema, kind) = (read("thema"), read("type"));
+        let casing = crate::gis::imkl::is_container(kind);
+        let stated = number("diameter").or_else(|| number("buisdiameter")).map(|mm| (mm / 2000.0).clamp(0.02, 1.5));
+        let r = stated.unwrap_or_else(|| usual_klic_radius(thema)) * if casing { super::doorsnede::AROUND_THE_CABLE } else { 1.0 } * scale;
+        let Some(depth) = number("diepte_m") else { return Vec::new() };
+        let (red, green, blue) = if casing { (150, 150, 150) } else { nlcs::imkl_rgb(thema) };
+        let colour = Some(Color::Rgb { r: red, g: green, b: blue });
+        [1.0, 0.0].into_iter().flat_map(|measured| {
+            let mut m = MeshBuilder::default();
+            for line in &self.lines {
+                let line: Vec<P3> = line.iter().map(|(p, ground)| [p[0], p[1], (ground * measured - depth - r) * f]).collect();
+                tube(&mut m, &line, r * f);
+            }
+            for (p, ground) in &self.points {
+                let ground = ground * measured;
+                column(&mut m, [p[0], p[1], (ground - depth - 0.3) * f], [p[0], p[1], (ground - 0.05) * f], 0.25 * scale * f);
+            }
+            m.finish("", colour, None).into_iter().enumerate()
+        }).collect()
+    }
+}
+
 const NEARBY_M: f64 = 80.0;
 
 enum Nearest {
@@ -1800,8 +1834,15 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     let mut widths = klic::Widths::default();
     let (mut with_ground_nearby, mut without_ground) = (0usize, 0usize);
     let mut nearest = NearestGround::default();
+    let mut left_out: HashMap<ObjectKey, LeftOut> = HashMap::new();
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
     let total = lev.features.len();
+    let klic_unrecorded::Standing { entities, told: told_of_the_search } = klic_unrecorded::standing(klic_unrecorded::IN_MODEL, &lev, &klic_unrecorded::ids(&lev))?;
+    let mut standing: std::collections::HashMap<String, Vec<EntityType>> = Default::default();
+    for old in entities {
+        standing.entry(klic_unrecorded::id(&old).unwrap_or_default().to_owned()).or_default().push(old);
+    }
+    let mut drawn_then: std::collections::HashMap<String, Vec<(usize, EntityType)>> = Default::default();
     for (i, feat) in lev.features.iter().enumerate() {
         if i % 200 == 0 {
             progress(format!("KLIC in 3D: {}/{total}…", i + 1));
@@ -1838,16 +1879,26 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         }
         let d = record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
         let mut m = MeshBuilder::default();
-        let (mut nearby, mut unknown) = (false, false);
+        let (mut nearby, mut unknown, mut not_fetched) = (false, false, false);
+        let (mut metres_here, mut points_here) = (0.0f64, 0usize);
+        let mut path = PathOnTheGround::default();
         let mut ground_at = |p: XY| {
             let measured = smooth_ground(&mut bron, p, f);
+            not_fetched |= measured.is_none() && bron.could_not_read_ground(p);
+            if not_fetched {
+                return (0.0, 0.0);
+            }
             let ground = measured.or_else(|| match nearest.to(&mut bron, p, area, f) {
                 Nearest::Ground(z) => Some(z),
-                Nearest::NoneKnown | Nearest::NotFetched => None,
+                Nearest::NoneKnown => None,
+                Nearest::NotFetched => {
+                    not_fetched = true;
+                    None
+                }
             });
             nearby |= measured.is_none() && ground.is_some();
             unknown |= ground.is_none();
-            ground.unwrap_or(0.0)
+            (ground.unwrap_or(0.0), measured.unwrap_or(0.0))
         };
         for (line, _) in &feat.lines {
             let pts: Vec<XY> = line.iter().filter_map(|p| to(*p)).collect();
@@ -1856,23 +1907,36 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
                     continue;
                 }
                 let dense = densify(&part, 1.0 * f, false);
-                metres += dense.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>() / f;
-                let line3: Vec<P3> = dense.iter().map(|p| [p[0], p[1], (ground_at(*p) + if position == klic::Position::Underground { -depth - r } else { r }) * f]).collect();
+                metres_here += dense.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>() / f;
+                let ground: Vec<(f64, f64)> = dense.iter().map(|p| ground_at(*p)).collect();
+                let line3: Vec<P3> = dense.iter().zip(&ground).map(|(p, (ground, _))| [p[0], p[1], (ground + if position == klic::Position::Underground { -depth - r } else { r }) * f]).collect();
                 tube(&mut m, &line3, r * f);
+                path.lines.push(dense.into_iter().zip(ground.into_iter().map(|(_, measured)| measured)).collect());
             }
         }
         for p in feat.points.iter().filter_map(|p| to(*p)).filter(|p| crate::gis::vector::inside(*p, area)) {
-            let g = ground_at(p);
+            let (g, measured) = ground_at(p);
+            path.points.push((p, measured));
             let (bottom, top) = if position == klic::Position::Underground { (g - depth - 0.3, g - 0.05) } else { (g, g + 0.5) };
             column(&mut m, [p[0], p[1], bottom * f], [p[0], p[1], top * f], 0.25 * scale * f);
-            points += 1;
+            points_here += 1;
         }
         if m.is_empty() {
             continue;
         }
+        if not_fetched {
+            drawn.without_heights(feat);
+            left_out.extend(crate::bridge::object_key(&d).map(|key| (key, LeftOut::HeightsNotFetched)));
+            continue;
+        }
+        metres += metres_here;
+        points += points_here;
         if !feat.lines.is_empty() {
             tubes += 1;
             widths.add(feat);
+        }
+        if let Some((id, old)) = klic::attr(feat, "gmlId").and_then(|id| standing.get_key_value(id)) {
+            drawn_then.entry(id.clone()).or_insert_with(|| old.iter().flat_map(|old| path.drawn_before_records(old, scale, f)).collect());
         }
         drawn.add(feat);
         with_ground_nearby += nearby as usize;
@@ -1880,11 +1944,17 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         *per_theme.entry(thema.to_string()).or_default() += 1;
         out.put(&layer, m.finish(&layer.name, colour, Some(&d)));
     }
+    let told_of_the_failure = drawn.told_without_heights(&bron.error().unwrap_or_default());
+    if per_theme.is_empty() && !told_of_the_failure.is_empty() {
+        return Err(crate::lang::tr_format!("KLIC {} in 3D: niets getekend.{told_of_the_failure}", "KLIC {} in 3D: nothing was drawn.{told_of_the_failure}", lev.meldnummer));
+    }
     if per_theme.is_empty() {
         return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied", "KLIC {}: no cables or pipes in the project area", lev.meldnummer));
     }
     progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
     let label = format!("{} in 3D", lev.import_label());
+    let unrecorded = klic_unrecorded::in_model(standing.into_values().flatten().collect(), &drawn_then, out.entities(), f);
+    klic_unrecorded::refuse_to_draw_twice(&label, &unrecorded, out.entities())?;
     let delivery = Delivery {
         service: Service::Named(label.clone()),
         asked: vec![EVERYTHING.into()],
@@ -1893,6 +1963,9 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         complete: lev.contents.is_complete(),
         area: Some(area),
         clipped: true,
+        unrecorded,
+        on_its_earlier_layer: klic_unrecorded::on_its_earlier_layer,
+        left_out,
         ..Delivery::default()
     };
     let refreshed = out.refresh_credited(&label, "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()], &delivery)?;
@@ -1906,7 +1979,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     super::api::note("objecten_in_levering", lev.with_a_place());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v}× {}", klic::theme_label(k))).collect();
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{}{}{} — {n} elementen.", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth ASSUMED: the usual cover per theme, the deepest where there are several.{}{}{} — {n} entities.",
+        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{told_of_the_failure}{}{}{} — {n} elementen.{told_of_the_search}", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth ASSUMED: the usual cover per theme, the deepest where there are several.{told_of_the_failure}{}{}{} — {n} entities.{told_of_the_search}",
         lev.meldnummer,
         drawn.total(),
         lev.with_a_place(),
