@@ -147,7 +147,8 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
 }
 
 fn parse_coordinates(q: &str) -> Option<Hit> {
-    let parts: Vec<f64> = q.split([',', ';', ' ']).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
+    let is_a_name = |word: &str| ["rd", "x", "y"].iter().any(|name| word.eq_ignore_ascii_case(name));
+    let parts: Vec<f64> = q.split([',', ';', ':', '=', ' ']).filter(|s| !s.is_empty() && !is_a_name(s)).map(|s| s.parse().ok()).collect::<Option<_>>()?;
     let [a, b] = parts.as_slice() else { return None };
     if a.abs() <= 90.0 && b.abs() <= 180.0 {
         return Some(Hit::new(format!("{a}, {b}"), crate::lang::tr("breedtegraad, lengtegraad (WGS 84)", "latitude, longitude (WGS 84)").into(), "coördinaat", *b, *a, "invoer", ""));
