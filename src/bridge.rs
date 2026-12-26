@@ -5665,6 +5665,10 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     }
                     A::Ok
                 }
+                Q::SetDrawOrder { .. } => {
+                    self.log.lock().unwrap().push("draw order".into());
+                    A::SetDrawOrderResult(Ok(()))
+                }
                 Q::PushInfo(message) => {
                     self.info.lock().unwrap().push(message);
                     A::Ok
