@@ -551,7 +551,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let (pts, without_height) = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
         gaps = without_height;
-        (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
+        (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned(), bron.position())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
@@ -598,20 +598,21 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     super::api::note("hoogte_max", zmax / ctx.f);
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let status = faces.name.chars().next().unwrap_or('B').to_string();
-    let credit = provider.as_ref().map(|(_, attribution)| attribution.clone());
-    let handles = crate::bridge::credited(&name, credit, || {
-        let handles = match &provider {
-            Some((group, _)) => out.write_from(&name, group.as_str())?,
-            None => out.write_handles(&name)?,
+    let credit = provider.as_ref().map(|(_, attribution, _)| attribution.clone());
+    let (drawn, replaced) = crate::bridge::credited(&name, credit, || {
+        let written = match provider {
+            Some((group, _, position)) => out.write_from(&name, group.as_str(), position)?,
+            None => crate::bridge::Refreshed { drawn: out.write_handles(&name)?, ..Default::default() },
         };
+        let handles = &written.drawn;
         let new = &handles[..meshes.min(handles.len())];
         crate::bridge::index_add("tin", &status, new, false);
         let replaced = placement.apply(&name, new)?;
-        Ok((handles, replaced))
+        Ok((written, replaced))
     })?;
-    let (handles, replaced) = handles;
+    let handles = &drawn.drawn;
     let written = handles.len();
-    Ok(tr_format!(
+    Ok(drawn.tell(tr_format!(
         "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}{gaps}",
         "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}{gaps}",
         tin.points.len(),
@@ -622,7 +623,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         faces.name,
         placement.report(replaced, &handles[..meshes.min(handles.len())]),
         thinned.iter().chain(&claims).map(|n| format!(" {}", n.says())).collect::<String>(),
-    ))
+    )))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
