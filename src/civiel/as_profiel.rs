@@ -1284,7 +1284,9 @@ pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
     let mut e = new;
     *e.common_mut() = old.common().clone();
-    if let Some(d) = data {
+    if let Some(mut d) = data {
+        let guideline = super::data_value(old, super::ontwerpcriteria::KEY).map(|choice| format!("{}={choice}", super::ontwerpcriteria::KEY));
+        d.values.extend(guideline.map(ocs_plugin_api::host::XDataValue::String));
         e.common_mut().extended_data.upsert_record(d);
     }
     e
