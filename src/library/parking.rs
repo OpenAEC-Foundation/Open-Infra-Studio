@@ -5,6 +5,7 @@ use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, PreviewWire
 use super::Vehicle;
 use crate::bridge;
 use crate::lang::tr;
+use crate::sources::draft::number;
 
 macro_rules! t {
     ($nl:literal, $en:literal $(, $arg:expr)* $(,)?) => {
@@ -123,43 +124,80 @@ pub struct Dims {
     pub length: f64,
     pub class: Class,
     pub source: String,
+    pub remark: Option<String>,
+}
+
+const POSSIBLE_WIDTHS: std::ops::RangeInclusive<f64> = 1.0..=10.0;
+const NARROWEST_ALONG: f64 = 1.80;
+
+fn narrower_than_asked(w: f64, class: Class, asked: f64) -> Option<String> {
+    (w < asked - 1e-9).then(|| {
+        t!(
+            "Let op: een vak van {} m is smaller dan de {} m die NEN 2443 vraagt voor {}",
+            "Note: a bay of {} m is narrower than the {} m that NEN 2443 asks for {}",
+            number(w),
+            number(asked),
+            class.label()
+        )
+    })
 }
 
 pub fn dimensions(class: Class, angle: f64, width: Option<f64>) -> Result<Dims, String> {
+    if width.is_some_and(|w| !POSSIBLE_WIDTHS.contains(&w)) {
+        return Err(tr("typ een breedte van 1 tot 10 m", "type a width from 1 to 10 m").into());
+    }
     if angle.abs() < 1e-9 {
         let w = width.unwrap_or(2.0);
-        if w < 1.80 - 1e-9 {
-            return Err(tr("langsparkeren: een vak is minstens 1,80 m breed (NEN 2443 5.3.8.2)", "parallel parking: a bay is at least 1.80 m wide (NEN 2443 5.3.8.2)").into());
-        }
         let (length, aisle) = match class {
             Class::Intensive | Class::Public => (6.25, 4.00),
             Class::NonPublic | Class::Storage => (5.75, 3.50),
         };
-        return Ok(Dims { angle: 0.0, width: w, depth: w, aisle, length, class, source: "NEN 2443:2013 5.3.8.2, 5.3.8.3".into() });
+        return Ok(Dims { angle: 0.0, width: w, depth: w, aisle, length, class, source: "NEN 2443:2013 5.3.8.2, 5.3.8.3".into(), remark: narrower_than_asked(w, class, NARROWEST_ALONG) });
     }
     let table = match class {
         Class::Intensive | Class::Public => TABLE_4A,
         Class::NonPublic => TABLE_4B,
         Class::Storage => TABLE_4C,
     };
-    let Some((_, cols)) = table.iter().find(|(a, _)| (a - angle).abs() < 1e-6) else {
-        let angles: Vec<String> = table.iter().map(|(a, _)| format!("{a:.0}")).collect();
-        return Err(t!("parkeerhoek {angle}° staat niet in NEN 2443 tabel {}: kies {} of LANGS", "parking angle {angle}° is not in NEN 2443 table {}: choose {} or LANGS", class.table(), angles.join(", ")));
+    let Some(((low, narrow), (high, wide))) = table.iter().zip(table.iter().skip(1)).find(|(low, high)| (low.0..=high.0).contains(&angle)) else {
+        return Err(tr("typ een hoek van 30 tot 90°, of LANGS", "type an angle from 30 to 90°, or PARALLEL").into());
     };
     let w = width.unwrap_or(2.50);
-    if w < class.min_width() - 1e-9 {
-        return Err(t!(
-            "vakbreedte {w:.2} m is smaller dan de {:.2} m die NEN 2443 5.3.8.1 vraagt voor {}",
-            "bay width {w:.2} m is below the {:.2} m that NEN 2443 5.3.8.1 asks for {}",
-            class.min_width(),
-            class.label()
-        ));
+    let share = (angle - low) / (high - low);
+    let ((depth_low, aisle_low), (depth_high, aisle_high)) = (sizes(narrow, w), sizes(wide, w));
+    let (depth, aisle) = (depth_low + share * (depth_high - depth_low), aisle_low + share * (aisle_high - aisle_low));
+    let row = table.iter().find(|(listed, _)| (listed - angle).abs() < 1e-6);
+    let listed = row.is_some_and(|(_, cols)| cols.iter().any(|(b, _, _)| (b - w).abs() < 1e-6));
+    let of_the_table = format!("NEN 2443:2013 {} {}", tr("tabel", "table"), class.table());
+    let remark = narrower_than_asked(w, class, class.min_width()).or_else(|| {
+        (!listed).then(|| {
+            t!(
+                "Let op: een vak van {} m onder {}° staat niet in {of_the_table}; diepte en rijbaan zijn afgeleid van de maten ernaast in de tabel",
+                "Note: a bay of {} m at {}° is not in {of_the_table}; depth and aisle are derived from the sizes next to it in the table",
+                number(w),
+                number(angle)
+            )
+        })
+    });
+    let source = if listed { of_the_table } else { t!("eigen maat, naar {of_the_table}", "own size, after {of_the_table}") };
+    Ok(Dims { angle, width: w, depth, aisle, length: 0.0, class, source, remark })
+}
+
+fn sizes(widths: &[(f64, f64, f64)], w: f64) -> (f64, f64) {
+    let (_, depth, aisle) = widths.iter().rev().find(|(b, _, _)| *b < w + 1e-6).unwrap_or(&widths[0]);
+    (*depth, *aisle)
+}
+
+fn under_dutch_rules() -> bool {
+    bridge::site().is_none_or(|site| crate::gis::crs::in_netherlands(site.lon, site.lat))
+}
+
+fn remark_here(d: &Dims) -> Option<String> {
+    if under_dutch_rules() {
+        d.remark.clone()
+    } else {
+        Some(tr("Diepte en rijbaan komen uit de Nederlandse norm NEN 2443: ga na wat op deze plek geldt", "Depth and aisle come from the Dutch standard NEN 2443: check what applies at this place").into())
     }
-    let Some((b, p1, aisle)) = cols.iter().find(|(b, _, _)| (b - w).abs() < 1e-6) else {
-        let widths: Vec<String> = cols.iter().map(|(b, _, _)| format!("{b:.2}")).collect();
-        return Err(t!("vakbreedte {w:.2} m staat niet in tabel {} bij {angle}°: kies {}", "bay width {w:.2} m is not in table {} at {angle}°: choose {}", class.table(), widths.join(", ")));
-    };
-    Ok(Dims { angle, width: *b, depth: *p1, aisle: *aisle, length: 0.0, class, source: format!("NEN 2443:2013 {} {}", tr("tabel", "table"), class.table()) })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -506,7 +544,7 @@ pub fn draw(line: &[P], req: &Request) -> Result<String, String> {
     }
     let handles = bridge::add_entities_handles(tr("Parkeervakken", "Parking bays"), out)?;
     crate::civiel::api::note("elementen", handles.len());
-    Ok(msg + ".")
+    Ok([Some(msg), remark_here(&d)].into_iter().flatten().map(|said| said + ".").collect::<Vec<_>>().join(" "))
 }
 
 pub struct ParkingCmd {
@@ -576,7 +614,7 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
                 "HAAKS" | "PERPENDICULAR" => req.angle = 90.0,
                 a => match num(a) {
                     Some(x) => req.angle = x,
-                    None => bad = Some(t!("HOEK: 90, 80, 70, 65, 60, 45, 30 of LANGS", "ANGLE: 90, 80, 70, 65, 60, 45, 30 or LANGS")),
+                    None => bad = Some(t!("HOEK: 30 tot 90, of LANGS", "ANGLE: 30 to 90, or PARALLEL")),
                 },
             },
             "KLASSE" | "CLASS" => match Class::parse(v) {
@@ -656,10 +694,16 @@ mod tests {
         let d = dimensions(Class::Public, 0.0, None).unwrap();
         assert_eq!((d.width, d.length, d.aisle), (2.0, 6.25, 4.0));
         assert_eq!(dimensions(Class::Storage, 0.0, None).unwrap().length, 5.75);
-        assert!(dimensions(Class::Intensive, 90.0, Some(2.45)).is_err());
-        assert!(dimensions(Class::Public, 50.0, None).is_err());
-        assert!(dimensions(Class::Public, 90.0, Some(2.42)).is_err());
-        assert!(dimensions(Class::Public, 0.0, Some(1.7)).is_err());
+        assert!(dimensions(Class::Public, 20.0, None).is_err());
+        let between = dimensions(Class::Public, 85.0, Some(2.50)).unwrap();
+        assert!((between.depth - 5.25).abs() < 1e-9 && (between.aisle - 5.435).abs() < 1e-9 && between.remark.is_some());
+        for (class, angle, width, aisle) in [(Class::Intensive, 90.0, 2.45, 6.33), (Class::Public, 90.0, 2.42, 6.67), (Class::Public, 90.0, 2.60, 5.67), (Class::Public, 90.0, 2.20, 6.67), (Class::Public, 0.0, 1.7, 4.0)] {
+            let d = dimensions(class, angle, Some(width)).unwrap();
+            assert_eq!((d.width, d.aisle), (width, aisle));
+            assert!(d.remark.is_some(), "{class:?} {angle} {width} is outside the table");
+        }
+        assert!(dimensions(Class::Public, 90.0, Some(2.45)).unwrap().remark.is_none());
+        assert!(dimensions(Class::Public, 90.0, Some(26.0)).is_err());
         for (cls, angle, w, b1) in [(Class::Public, 30.0, 2.50, 7.99), (Class::Public, 70.0, 2.40, 9.89), (Class::NonPublic, 80.0, 2.30, 11.24), (Class::Storage, 90.0, 2.50, 10.42)] {
             let d = dimensions(cls, angle, Some(w)).unwrap();
             assert!((d.depth + d.aisle - b1).abs() < 0.011, "{cls:?} {angle} {w}: {}", d.depth + d.aisle);
