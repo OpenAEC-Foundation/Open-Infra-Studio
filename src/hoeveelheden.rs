@@ -649,6 +649,16 @@ struct Edge {
     area: f64,
 }
 
+impl Edge {
+    fn halfway_sides(&self) -> impl Iterator<Item = ([f64; 2], f64)> + '_ {
+        self.ring.iter().zip(self.ring.iter().cycle().skip(1)).map(|((a, bulge), (b, _))| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let halfway = [(a[0] + b[0] + dy * bulge) / 2.0, (a[1] + b[1] - dx * bulge) / 2.0];
+            (halfway, if *bulge == 0.0 { dx.hypot(dy) } else { 0.0 })
+        })
+    }
+}
+
 struct Filled {
     edge: Edge,
     islands: Vec<Edge>,
@@ -781,6 +791,7 @@ fn closed_ring(e: &EntityType) -> Option<Ring> {
 
 const ON_THE_OUTLINE_M: f64 = 0.002;
 const LOST_BETWEEN_CORNERS: f64 = 0.02;
+const CURVE_BESIDE_A_STRAIGHT_SIDE: f64 = 0.25;
 
 fn from_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2], bulge: f64) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -860,6 +871,7 @@ impl<'a> Drawn<'a> {
         (hatch.area - self.edge.area).abs() <= LOST_BETWEEN_CORNERS * self.edge.area
             && hatch.ring.iter().all(|(p, _)| self.within_reach(*p, slack))
             && hatch.ring.iter().all(|(p, _)| self.passes(*p, slack, &mut side))
+            && hatch.halfway_sides().all(|(p, straight)| self.passes(p, slack + CURVE_BESIDE_A_STRAIGHT_SIDE * straight, &mut side))
     }
 }
 
@@ -1635,6 +1647,54 @@ mod tests {
             }
             let q = compute(&doc, 1.0, None);
             assert!(q.rows.len() == 1 && q.rows[0].count == count && (q.rows[0].area - area).abs() < 1e-6, "{name}: {:?}", q.rows);
+        }
+    }
+
+    #[test]
+    fn both_parts_of_a_divided_area_count() {
+        type Bulging = Vec<(f64, f64, f64)>;
+        let outline = |ring: &Bulging| {
+            let mut p = LwPolyline::new();
+            ring.iter().for_each(|(x, y, bulge)| p.add_point_with_bulge(Vector2::new(*x, *y), *bulge));
+            p.is_closed = true;
+            p.common.layer = "Design path".into();
+            EntityType::LwPolyline(p)
+        };
+        let hatch = |rings: &[Bulging]| {
+            let corners: Vec<Vec<[f64; 2]>> = rings.iter().map(|ring| ring.iter().map(|(x, y, _)| [*x, *y]).collect()).collect();
+            let mut h = crate::plannen::hatch(&corners, true, 1.0);
+            for (path, ring) in h.paths.iter_mut().zip(rings) {
+                let Some(BoundaryEdge::Polyline(edge)) = path.edges.first_mut() else { panic!("no boundary") };
+                edge.vertices.iter_mut().zip(ring).for_each(|(corner, (_, _, bulge))| corner.z = *bulge);
+            }
+            h.common.layer = "Design path".into();
+            EntityType::Hatch(Box::new(h))
+        };
+        let turned = |ring: &Bulging| -> Bulging { ring.iter().map(|(x, y, bulge)| (-x, -y, *bulge)).collect() };
+        let half = vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 0.0)];
+        let half_ring = vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 0.0), (-2.0, 0.0, -1.0), (2.0, 0.0, 0.0)];
+        let (to_the_side, below) = (24.0_f64.sqrt(), 0.2_f64.acos());
+        let above_an_arc = vec![(to_the_side, -1.0, ((PI - below) / 2.0).tan()), (-to_the_side, -1.0, -0.3087)];
+        let under_it = vec![(-to_the_side, -1.0, (below / 2.0).tan()), (to_the_side, -1.0, 0.3087)];
+        let bed = vec![(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)];
+        let around_a_bed = vec![(0.0, 10.0, 0.0), (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (13.0, 10.0, 0.0), (13.0, -2.5, 0.0), (-3.0, -2.5, 0.0), (-3.0, 10.0, 0.0)];
+        let cases = [
+            ("two halves of a circle", vec![hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
+            ("two halves of a circle in one hatch", vec![hatch(&[half.clone(), turned(&half)])], 1, 25.0 * PI),
+            ("two halves of a ring", vec![hatch(&[half_ring.clone()]), hatch(&[turned(&half_ring)])], 2, 21.0 * PI),
+            ("a circle divided by an arc", vec![hatch(&[above_an_arc]), hatch(&[under_it])], 2, 25.0 * PI),
+            ("two halves with an outline each", vec![outline(&half), outline(&turned(&half)), hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
+            ("two halves, one with an outline", vec![outline(&half), hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
+            ("a bed within an outline around three sides of it", vec![outline(&around_a_bed), hatch(&[around_a_bed.clone()]), hatch(&[bed])], 2, 200.0),
+            ("a circle hatched by its arcs, then with straight sides", vec![hatch(&[vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 1.0)]]), hatch(&[(0..72).map(|i| f64::from(i) * PI / 36.0).map(|t| (5.0 * t.cos(), 5.0 * t.sin(), 0.0)).collect()])], 1, 25.0 * PI),
+        ];
+        for (name, drawn, count, area) in cases {
+            let mut doc = CadDocument::new();
+            for e in drawn {
+                let _ = doc.add_entity(e);
+            }
+            let q = compute(&doc, 1.0, None);
+            assert!(q.rows.len() == 1 && q.rows[0].count == count && (q.rows[0].area - area).abs() < 1e-3, "{name}: {:?}", q.rows);
         }
     }
 
