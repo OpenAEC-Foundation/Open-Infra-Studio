@@ -18,6 +18,7 @@ use crate::gis::site::Site;
 use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
+use crate::profielkader::kind_of_label;
 use crate::object_data::DrawingPoint;
 use crate::things::views::ifc::{self as things_ifc, Measure, Plan, Solid};
 use alignment::{HSeg, VKind, VSeg};
@@ -566,7 +567,8 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
             && !is_mesh
             && matches!(geo, Geo::Curve { .. })
             && ln.element == "G"
-            && ["verschuiving_m", "corridor", "label"].iter().all(|k| get(data, k).is_none()) =>
+            && ["verschuiving_m", "corridor"].iter().all(|k| get(data, k).is_none())
+            && kind_of_label(|key| get(data, key)).is_none() =>
         {
             Class { role: Role::Axis, ..class("IfcAlignment", None, ot) }
         }
@@ -1192,7 +1194,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 skip("tekenblad en profielkader");
                 continue;
             }
-            if opt.no_texts && get(&data, "label").is_some() && get(&data, "vingerafdruk").is_some() {
+            if opt.no_texts && kind_of_label(|key| get(&data, key)).is_some() {
                 skip("tekst");
                 continue;
             }
