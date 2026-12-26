@@ -539,6 +539,7 @@ struct Shared {
     unsettled: Option<u64>,
     changed: bool,
     told_of_scale: HashSet<PathBuf>,
+    told_that_the_sheet_stays: HashSet<usize>,
 }
 
 impl Shared {
@@ -903,6 +904,7 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 pub fn save_site(site: &Site) -> Result<Site, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let site = &keep_placed_objects_in_place(site)?;
+    let another_area = self::site().is_some_and(|before| before.drawing_rect(1.0) != site.drawing_rect(1.0));
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
@@ -952,6 +954,15 @@ pub fn save_site(site: &Site) -> Result<Site, String> {
                 "The project location is stored. GEODATA could not be updated; other CAD programs may read an old location or none. For an unknown coordinate system, choose an EPSG code."
             )
         )));
+    }
+    if another_area {
+        let sheets = sheets();
+        if !sheets.is_empty() && no_sheet_holds(&sheets, site.drawing_rect(target().map_or(t.unit_factor, |t| t.unit_factor))) {
+            push_info(crate::lang::tr(
+                "Het tekenblad blijft staan waar het stond en omvat dit gebied niet. GIS_SHEET maakt een blad om dit gebied.",
+                "The drawing sheet stays where it was and does not hold this area. GIS_SHEET makes one around this area.",
+            ));
+        }
     }
     Ok(site.clone())
 }
@@ -3766,6 +3777,8 @@ impl StepImports {
         if self.sources.is_empty() {
             return;
         }
+        let drew = |sheet: bool| self.sources.iter().any(|((source, _), write)| (source == SHEET_GROUP) == sheet && !write.drawn.is_empty());
+        let (new_sheet, new_data) = (drew(true), drew(false));
         let mut record = GroupRecord::read();
         let before = record.clone();
         let mut drawing = None;
@@ -3809,7 +3822,46 @@ impl StepImports {
                 )));
             }
         }
+        if new_sheet {
+            shared().lock().unwrap().told_that_the_sheet_stays.remove(&this_drawing());
+        } else if new_data {
+            tell_once_that_the_sheets_stay();
+        }
     }
+}
+
+pub(crate) const SHEET_GROUP: &str = "Tekenblad";
+
+fn this_drawing() -> usize {
+    target().as_ref().map_or(0, drawing_key)
+}
+
+fn sheets() -> Vec<EntityType> {
+    let handles = ImportRecord::all().iter().filter(|import| import.source == SHEET_GROUP).flat_map(ImportRecord::handles).collect::<Vec<_>>();
+    let elements: Vec<(Handle, usize)> = handles.into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
+    entities_bounded(&elements).unwrap_or_default().into_iter().flatten().collect()
+}
+
+fn no_sheet_holds(sheets: &[EntityType], area: [f64; 4]) -> bool {
+    let frames = sheets.iter().filter(|part| part.common().layer.contains("TEKENBLAD_DEELKADER")).map(|frame| frame.as_entity().bounding_box());
+    !frames.into_iter().any(|frame| frame.min.x <= area[0] && frame.min.y <= area[1] && frame.max.x >= area[2] && frame.max.y >= area[3])
+}
+
+fn tell_once_that_the_sheets_stay() {
+    if shared().lock().unwrap().told_that_the_sheet_stays.contains(&this_drawing()) {
+        return;
+    }
+    let standing = [("GIS_SHEET", !sheets().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
+    let commands: Vec<&str> = standing.into_iter().filter(|(_, stands)| *stands).map(|(command, _)| command).collect();
+    if commands.is_empty() {
+        return;
+    }
+    shared().lock().unwrap().told_that_the_sheet_stays.insert(this_drawing());
+    let again = commands.join(" / ");
+    push_info(&crate::lang::tr_format!(
+        "De tekenbladen gaan niet mee met wat nu in de tekening komt: hun legenda en bronnen blijven zoals ze waren. {again} maakt ze opnieuw.",
+        "The drawing sheets do not follow what comes into the drawing now: their legend and sources stay as they were. {again} makes them again."
+    ));
 }
 
 fn listings(handles: BTreeMap<String, Vec<Handle>>) -> BTreeMap<String, String> {
@@ -4812,6 +4864,7 @@ mod tests {
                         PluginResponse::Bool(!refused)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
@@ -4939,6 +4992,7 @@ mod tests {
                         PluginResponse::Bool(true)
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                    PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
@@ -5441,6 +5495,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                         (Some(layer), _) => doc.model_space_entities().filter(|e| e.common().layer == layer).cloned().collect(),
                         (None, Some("VIEWPORT")) => doc.entities().filter(|e| matches!(e, EntityType::Viewport(_))).cloned().collect(),
                         (None, Some("LEADER")) => doc.entities().filter(|e| matches!(e, EntityType::Leader(_))).cloned().collect(),
+                        (None, Some("POINT")) => doc.entities().filter(|e| matches!(e, EntityType::Point(_))).cloned().collect(),
                         _ => panic!("unexpected query: {query}"),
                     };
                     let entities = entities.into_iter().filter(|e| handles.as_ref().is_none_or(|h| h.contains(&e.common().handle))).collect::<Vec<_>>();
@@ -6111,6 +6166,31 @@ mod layer_group_tests {
             attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN", None).unwrap();
             assert_eq!(groups(drawing), [group("AHN", &["GIS-AHN5_PUNTENWOLK"])]);
             assert_eq!(ImportRecord::all().len(), 1);
+        });
+    }
+
+    #[test]
+    fn a_sheet_names_what_is_in_sight_and_says_once_that_it_does_not_follow() {
+        in_drawing(143_009, |drawing| {
+            for layer in ["GIS-MAP", "GIS-SURVEY", "GIS-KERBS", "GIS-TREES", "B-XX-AL-TEKENBLAD_KADER-G"] {
+                ensure_layer(layer, Color::from_index(7));
+            }
+            let imported = |credit: Option<&str>, group: &str, layer: &str| {
+                credited(group, credit.map(str::to_owned), || add_imported_entities(group, group, vec![on(layer)])).unwrap();
+            };
+            imported(Some("© Map makers"), "XYZ-Map", "GIS-MAP");
+            imported(None, "Bestand-survey.csv", "GIS-SURVEY");
+            append_entities("NLCS-tekenblad", Some(SHEET_GROUP), vec![on("B-XX-AL-TEKENBLAD_KADER-G")], &[]).unwrap();
+            let mut layers = drawing.doc.lock().unwrap().layers.clone();
+            assert_eq!(sources_in_sight(Some(&layers)), ["© Map makers", "survey.csv"]);
+            credited("again", ["© Map makers".to_owned()], || Ok(())).unwrap();
+            layers.get_mut("GIS-MAP").unwrap().turn_off();
+            assert_eq!(sources_in_sight(Some(&layers)), ["survey.csv"]);
+            let told = || drawing.info.lock().unwrap().iter().filter(|line| line.contains("GIS_SHEET")).count();
+            assert_eq!(told(), 0);
+            imported(None, "Bestand-kerbs.csv", "GIS-KERBS");
+            imported(None, "Bestand-trees.csv", "GIS-TREES");
+            assert_eq!(told(), 1);
         });
     }
 

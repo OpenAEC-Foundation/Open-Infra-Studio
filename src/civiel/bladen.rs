@@ -457,6 +457,10 @@ fn line_drawn_for(h: Handle) -> Option<Handle> {
     as_profiel::axis_meant(&CadDocument::new(), &e).ok().flatten().map(|(_, h, _)| h)
 }
 
+pub(crate) fn any() -> bool {
+    !sheets_read().is_empty()
+}
+
 fn sheets_read() -> Vec<Listed> {
     let path = vec!["OPENINFRA".to_string()];
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = bridge::request(PluginRequest::ReadXRecord { dictionary_path: path, name: SHEETS_RECORD.into() }) else {
