@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value as Json};
 
-use open_infra::gis::crs::{self, CrsInfo, Placement};
+use open_infra::gis::crs::{self, Accuracy, CrsInfo, Placement};
 use open_infra::gis::http::{self, Credential};
 use open_infra::gis::secret::Secret;
 use open_infra::gis::site::Site;
 use open_infra::sources::fetch::{self, Area, Delivery, Fault, Request};
 use open_infra::sources::image as picture;
 use open_infra::sources::form::{AxisOrder, Filter, Form, Key, KeyIn, Op};
+use open_infra::sources::rounded::Rounded;
 use open_infra::sources::series;
 use open_infra::things::kinds::Kinds;
 
@@ -800,4 +801,23 @@ fn a_server_that_refuses_is_asked_once() {
         }
         assert_eq!(asked.load(Ordering::SeqCst), 1, "{status}");
     }
+}
+
+#[test]
+fn a_place_with_fewer_decimals_than_its_neighbours_is_not_promised_their_accuracy() {
+    let at = |coordinates: Json| json!({"geometry": {"type": "", "coordinates": coordinates}});
+    let fine = |n: usize| at(json!([4.0 + (n * 7919 % 999983) as f64 / 1e6, 51.0 + (n * 104729 % 999983) as f64 / 1e6]));
+    let told = |objects: &[Json]| {
+        let delivered: Vec<&Json> = objects.iter().collect();
+        let rounded = Rounded::of(&delivered, "EPSG:4326", &|row| Some(format!("no. {row}")));
+        rounded.beside(String::new(), Accuracy::Within(rounded.metres))
+    };
+    let mut objects: Vec<Json> = (1..=300).map(fine).collect();
+    assert_eq!(told(&objects), "");
+    objects.push(at(json!([4.671, 51.820001])));
+    assert_eq!(told(&objects), "");
+    objects.push(at(json!([4.671000000000001, 51.82])));
+    objects.push(at(json!([[4.6711, 51.8202], [4.6713, 51.8204], [4.6715, 51.8206]])));
+    let told = told(&objects);
+    assert!(told.contains("65.4 m (no. 301)") && told.contains("6.5 m (no. 302)"), "{told}");
 }
