@@ -1246,22 +1246,31 @@ fn listed_and_exported_area(entities: &[EntityType]) -> (f64, f64) {
     (hoeveelheden::compute(&doc, 1.0, None).rows.iter().map(|r| r.area).sum(), exported.sum())
 }
 
-#[test]
-fn quantities_and_export_give_a_hole_to_the_same_area() {
-    let square = |from: [f64; 2], side: f64| {
-        let [x, y] = [104885.0 + from[0], 425330.0 + from[1]];
-        serde_json::json!([[x, y], [x + side, y], [x + side, y + side], [x, y + side], [x, y]])
-    };
-    let small_with_hole = serde_json::json!([square([-30.0, -30.0], 60.0), square([-10.0, -10.0], 20.0)]);
-    let large = serde_json::json!([square([-50.0, -50.0], 100.0)]);
-    let features = [small_with_hole, large].map(|rings| serde_json::json!({"type": "Feature", "properties": {"zone": "wonen"}, "geometry": {"type": "Polygon", "coordinates": rings}}));
+fn square(from: [f64; 2], side: f64) -> Vec<[f64; 2]> {
+    let [x, y] = [104885.0 + from[0], 425330.0 + from[1]];
+    vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
+}
+
+fn imported_areas(areas: &[(&str, Vec<Vec<[f64; 2]>>)], tab_id: u64) -> Vec<EntityType> {
+    let closed = |ring: &Vec<[f64; 2]>| ring.iter().chain(ring.first()).copied().collect::<Vec<_>>();
+    let features: Vec<_> = areas
+        .iter()
+        .map(|(zone, rings)| serde_json::json!({"type": "Feature", "properties": {"zone": zone}, "geometry": {"type": "Polygon", "coordinates": rings.iter().map(closed).collect::<Vec<_>>()}}))
+        .collect();
     let crs = serde_json::json!({"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::28992"}});
     let path = temp("zones.geojson");
     std::fs::write(&path, serde_json::json!({"type": "FeatureCollection", "crs": crs, "features": features}).to_string()).unwrap();
     let drawing = Arc::new(Drawing::default());
-    import(&path, &drawing, 195_200);
+    import(&path, &drawing, tab_id);
     let _ = std::fs::remove_file(&path);
     let all = drawing.entities.lock().unwrap().clone();
+    all
+}
+
+#[test]
+fn quantities_and_export_give_a_hole_to_the_same_area() {
+    let small_with_hole = vec![square([-30.0, -30.0], 60.0), square([-10.0, -10.0], 20.0)];
+    let all = imported_areas(&[("wonen", small_with_hole), ("wonen", vec![square([-50.0, -50.0], 100.0)])], 195_200);
     assert_eq!(all.len(), 3, "{all:#?}");
     let agree = |entities: &[EntityType], expected: f64| {
         let (listed, exported) = listed_and_exported_area(entities);
@@ -1272,6 +1281,23 @@ fn quantities_and_export_give_a_hole_to_the_same_area() {
     let mut left = all;
     left.remove(outline_of_small);
     agree(&left, 400.0 + 10000.0);
+}
+
+#[test]
+fn an_outline_shared_in_a_file_adds_its_area_once() {
+    let flat = square([0.0, 0.0], 10.0);
+    let from_another_corner = [&flat[2..], &flat[..2]].concat();
+    let the_other_way = flat.iter().rev().copied().collect();
+    let around = |hole| vec![square([20.0, 0.0], 10.0), hole];
+    let areas = [("1", vec![flat]), ("2", vec![from_another_corner]), ("3", vec![the_other_way]), ("4", around(square([21.0, 1.0], 2.0))), ("5", around(square([26.0, 6.0], 2.0)))];
+    let mut doc = CadDocument::new();
+    for e in imported_areas(&areas, 195_201) {
+        doc.add_entity(e).unwrap();
+    }
+    let listed = hoeveelheden::compute(&doc, 1.0, None);
+    let (count, area) = listed.rows.iter().fold((0, 0.0), |(count, area), r| (count + r.count, area + r.area));
+    assert_eq!((count, listed.on_another), (5, 2));
+    assert!(close(area, 100.0 + 96.0 + 96.0, 0.01), "{area}");
 }
 
 fn closed_square(corner: [f64; 2], side: f64, layer: &str, data: &[(&str, &str)]) -> EntityType {

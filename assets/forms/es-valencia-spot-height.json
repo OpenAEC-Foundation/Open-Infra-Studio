@@ -2,9 +2,9 @@
   "attribution": "Ajuntament de València (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west31",
-    "checked": "2026-12-22T20:30:03.451164852+01:00",
-    "digest": "bc8814eb6c208775",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:59:22.497422193+01:00",
+    "digest": "ffa67fd104c32477",
     "expect": {
       "values": [
         {
@@ -46,7 +46,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "es-valencia-spot-height",
   "label": {
@@ -554,7 +554,7 @@
       },
       "status": {
         "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-punt-de-cota-puntos-de-cota",
-        "says": "Contiene información sobre puntos de cota del término municipal de Valencia"
+        "says": "Es una combinación de restituciones fotogramétrica del vuelo de agosto 2018, vuelos de 2006 y mediciones GNSS."
       }
     },
     "identifier": [
@@ -583,7 +583,7 @@
     "es": "Puntos de cota de València"
   },
   "provider": "Ajuntament de València",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "arcgis_layer",
   "terms": {

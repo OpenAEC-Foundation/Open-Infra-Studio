@@ -19,6 +19,7 @@ const VIEW_RECORD: &str = "oi.record";
 const AT: &str = "oi.at";
 const OF: &str = "oi.of";
 const FACTS: &str = "oi.facts";
+const WORDS: &str = "oi.words";
 const HAND: &str = "oi.hand";
 const IFC_SOURCE: &str = "OPENAEC_IFC_SOURCE";
 const TERRAIN_ID: &str = "oi.terrain.v1.id";
@@ -178,14 +179,30 @@ pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-pub fn state_facts(e: &mut EntityType, facts: u64) {
+fn state(e: &mut EntityType, what: &str, print: u64) {
     let Some(mut r) = view_tie(e).cloned() else { return };
-    r.add_value(XDataValue::String(format!("{FACTS}={facts:016x}")));
+    r.add_value(XDataValue::String(format!("{what}={print:016x}")));
     e.common_mut().extended_data.upsert_record(r);
 }
 
+fn stated(e: &EntityType, what: &str) -> Option<u64> {
+    u64::from_str_radix(field(view_tie(e)?, what)?, 16).ok()
+}
+
+pub fn state_facts(e: &mut EntityType, facts: u64) {
+    state(e, FACTS, facts);
+}
+
 pub fn facts_of(e: &EntityType) -> Option<u64> {
-    u64::from_str_radix(field(view_tie(e)?, FACTS)?, 16).ok()
+    stated(e, FACTS)
+}
+
+pub fn state_words(e: &mut EntityType, words: u64) {
+    state(e, WORDS, words);
+}
+
+pub fn words_of(e: &EntityType) -> Option<u64> {
+    stated(e, WORDS)
 }
 
 pub fn mark_copied(e: &mut EntityType, from: Uuid) {
@@ -526,13 +543,11 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
     let mut keys: HashMap<String, usize> = HashMap::new();
     let mut objects: Vec<(Option<Uuid>, Described, Vec<usize>)> = Vec::new();
     let mut carried = Vec::new();
-    let mut first: Option<(usize, ExtendedDataRecord)> = None;
     for (i, e) in entities.iter().enumerate() {
         if let Some(record) = e.common().extended_data.get_record(APP) {
             if let Some((id, part)) = stored_in(record) {
                 carried.push((id, i, part));
             }
-            first.get_or_insert_with(|| (i, record.clone()));
             continue;
         }
         let Some(data) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { continue };
@@ -568,7 +583,7 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
         drop_at(&mut l.retired, pairs.iter().map(|p| p.1));
         ids.into_iter().collect()
     });
-    let mut stamped = Stamped { first, fresh: Vec::new(), continued: carried };
+    let mut stamped = Stamped { fresh: Vec::new(), continued: carried };
     for (o, (terrain, what, members)) in objects.into_iter().enumerate() {
         let (object, source) = match (terrain, continued.get(&o)) {
             (Some(t), _) => (t, None),
@@ -579,11 +594,8 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
         for (part, &i) in members.iter().enumerate() {
             let identity = Identity { object, part: part as u32, state: State::Stored };
             let record = identity.record_from(source);
-            entities[i].common_mut().extended_data.add_record(record.clone());
+            entities[i].common_mut().extended_data.add_record(record);
             parts.push((i, part as u32));
-            if stamped.first.as_ref().is_none_or(|(at, _)| i < *at) {
-                stamped.first = Some((i, record));
-            }
         }
         if terrain.is_some() || continued.contains_key(&o) {
             stamped.continued.extend(parts.into_iter().map(|(i, part)| (object, i, part)));
@@ -595,18 +607,12 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
 }
 
 pub struct Stamped {
-    first: Option<(usize, ExtendedDataRecord)>,
     fresh: Vec<(Described, Vec<(usize, u32)>)>,
     continued: Vec<(Uuid, usize, u32)>,
 }
 
 impl Stamped {
     pub fn written(self, handles: &[Handle]) {
-        if let Some((i, record)) = self.first {
-            if let Some(&h) = handles.get(i) {
-                register(h, record);
-            }
-        }
         LINEAGE.with(|l| {
             if let Some(l) = l.borrow_mut().as_mut() {
                 for (id, i, part) in self.continued {

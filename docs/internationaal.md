@@ -62,9 +62,12 @@ Commands: `GIS_FILE [path]` (window) and `GIS_FILE_IMPORT <path> [EPSG:code] [SU
 `GIS_Q_GWSW` fetches the GWSW collections from the PDOK OGC API (`beheer-stedelijk-watersystemen-gwsw`, CC0): pipes, connection pipes, manholes, structures, pumps and connection points.
 
 Each object goes on the most specific NLCS RI object, chosen in this order:
-1. the system (GWA, HWA, DWA, ITR, PERSLEIDING, DRAINAGE), from the GWSW type or the system type;
-2. the material;
-3. the diameter.
+1. what NLCS has for the object itself, such as a culvert, a casing pipe or a pressure main;
+2. the system (GWA, HWA, DWA, ITR, PERSLEIDING, DRAINAGE), from the GWSW type or the system type;
+3. the material;
+4. the diameter.
+
+An object whose system the source does not state goes on an `OVERIG` object, and its object data says "system not given". A manhole without a size is drawn as a 1.0 m circle and says "size not given".
 
 An example layer is `B-XX-RI-GWA_RIOOLLEIDING_BETON_600-G`.
 

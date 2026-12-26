@@ -83,12 +83,7 @@ fn when_sent_twice(req: &PluginRequest) -> SentTwice {
         | Q::TableOperation { .. } | Q::RunCommand { .. } => SentTwice::AnswerTellsItWasDone,
         Q::BeginUndoGroup { .. } => SentTwice::MovesTheUndoGroup { open: true },
         Q::EndUndoGroup => SentTwice::MovesTheUndoGroup { open: false },
-        Q::ExecuteCommand { .. } | Q::PushUndo { .. } | Q::StartInteractive { .. } | Q::ShowDialog { .. } | Q::TogglePanel { .. } | Q::OpInvoke { .. }
-        | Q::SolidOperation { .. } | Q::SetReferenceOnly { .. } | Q::GripDrag { .. } | Q::SetPluginGrips { .. } | Q::SetPluginGripsRef { .. }
-        | Q::SetPluginGripsBased { .. } | Q::CreateConstraint { .. } | Q::StageParametricChain { .. } | Q::RegisterPluginClass { .. }
-        | Q::StagePluginClassInstance { .. } | Q::RegisterQuadPanels { .. } | Q::UnregisterQuadPanels { .. } | Q::PanelSurfacePublish { .. }
-        | Q::PanelSurfacePatch { .. } | Q::PanelSurfacePage { .. } | Q::PanelSurfaceTablePatch { .. }
-        | Q::RegisterCommandName { .. } | Q::UnregisterCommandName { .. } => SentTwice::MayDoubleWork,
+        _ => SentTwice::MayDoubleWork,
     }
 }
 
@@ -152,6 +147,7 @@ impl Asking {
         }
         let sent_twice = when_sent_twice(&req);
         let passed_on = sent_twice == SentTwice::PassedOnTheFirstTime;
+        let patience = if matches!(req, PluginRequest::SetStatusText { .. }) { Duration::ZERO } else { DRAWING_ANSWERS_WITHIN };
         let once_more = bincode::serialize(&req).map_err(|e| PluginRequestError(e.to_string()))?;
         let mut first = Some(req);
         let mut out_of_time: fn() -> PluginRequestError = not_done;
@@ -178,7 +174,7 @@ impl Asking {
                     }
                 }
             }
-            if started.elapsed() >= DRAWING_ANSWERS_WITHIN {
+            if started.elapsed() >= patience {
                 return Err(out_of_time());
             }
             std::thread::sleep(ASK_AGAIN_AFTER);

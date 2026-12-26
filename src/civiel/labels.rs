@@ -743,24 +743,17 @@ fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, 
     let mut made: HashSet<String> = HashSet::new();
     let mut flat = Vec::new();
     let mut owner = Vec::new();
-    let mut first: Option<ExtendedDataRecord> = None;
     let keys: Vec<String> = groups.iter().map(|g| g.key.clone()).collect();
     for (gi, g) in groups.into_iter().enumerate() {
         for (spec, e) in g.ents {
             if made.insert(spec.name.clone()) {
                 bridge::ensure_nlcs_layer(&spec);
             }
-            if first.is_none() {
-                first = e.common().extended_data.get_record(bridge::XDATA_APP).cloned();
-            }
             flat.push(e);
             owner.push(gi);
         }
     }
     let handles = bridge::add_entities_handles(label, flat)?;
-    if let (Some(h), Some(r)) = (handles.first(), first) {
-        bridge::register_object_data(*h, r);
-    }
     let mut per: Vec<Vec<Handle>> = vec![Vec::new(); keys.len()];
     for (h, gi) in handles.iter().zip(owner) {
         if !h.is_null() {
@@ -784,12 +777,13 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let ctx = Ctx::new(opt)?;
     let painter = Painter { ctx: &ctx, style: &style };
     let doc = super::document(&["as", "lengteprofiel", "ontwerpprofiel", "tin", "punten"], &req.axis.into_iter().collect::<Vec<_>>())?;
-    let sel: HashSet<Handle> = bridge::selection().unwrap_or_default().into_iter().collect();
+    let sel: HashSet<Handle> = bridge::selection()?.into_iter().collect();
     let selected: Vec<&EntityType> = doc.model_space_entities().filter(|e| sel.contains(&e.common().handle)).collect();
-    let axis: Option<&EntityType> = match req.axis {
-        Some(h) => Some(doc.get_entity(h).ok_or_else(|| crate::lang::tr_format!("geen element met handle {}", "no entity with handle {}", hex(h)))?),
-        None => selected.iter().copied().find(|e| Alignment::from_entity(e).is_some() && data_value(e, "ontwerpprofiel").is_none() && data_value(e, "lengteprofiel").is_none() && !matches!(e, EntityType::Point(_))),
+    let axis: Option<Handle> = match req.axis {
+        Some(h) => Some(super::as_profiel::axis(&doc, Some(h))?.1),
+        None => selected.iter().filter(|e| data_value(e, "ontwerpprofiel").is_none()).find_map(|e| super::as_profiel::axis_meant(&doc, e).ok().flatten()).map(|(_, h, _)| h),
     };
+    let axis: Option<&EntityType> = axis.and_then(|h| doc.get_entity(h));
     let axis_name = axis.and_then(|e| data_value(e, "as")).unwrap_or_default();
     let design: Option<&EntityType> = selected.iter().copied().find(|e| data_value(e, "ontwerpprofiel").is_some()).or_else(|| axis.and_then(|a| design_line(&doc, a.common().handle, &axis_name)));
     let points: Vec<&EntityType> = {

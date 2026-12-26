@@ -2,9 +2,9 @@
   "attribution": "Geobasis NRW, dl-de/zero-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:29:28.014607574+01:00",
-    "digest": "a346daa7946a3aa1",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:17:47.550617944+01:00",
+    "digest": "7de1ec7514c7549a",
     "expect": {
       "values": [
         {
@@ -38,6 +38,9 @@
       "crs": "EPSG:25832"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       5.8,
@@ -46,11 +49,14 @@
       52.6
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-nw-alkis-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "ave:Flurstueck"
@@ -93,8 +99,8 @@
         "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
       },
       "status": {
-        "at": "page https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+        "at": "page https://www.bezreg-koeln.nrw.de/geobasis-nrw/produkte-und-dienste/liegenschaftskataster",
+        "says": "Im Geobasisinformationssystem Liegenschaftskataster werden für NRW alle Liegenschaften (Flurstücke und Gebäude) aktuell dargestellt und beschrieben."
       }
     },
     "identifier": [
@@ -118,17 +124,13 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
-  },
   "name": {
     "de": "Flurstücke (Nordrhein-Westfalen, ALKIS)",
     "en": "Cadastral parcels (North Rhine-Westphalia, ALKIS)"
   },
   "provider": "Geobasis NRW, Bezirksregierung Köln",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

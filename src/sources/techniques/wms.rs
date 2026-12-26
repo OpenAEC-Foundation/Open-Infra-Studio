@@ -5,7 +5,7 @@ use crate::gis::{http, raster};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::form::AxisOrder;
-use crate::sources::heights::{self, Coverage, Grids, Lattice, Raw};
+use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
 use crate::xmldoc;
 
@@ -80,6 +80,10 @@ impl Coverage for Grid {
 
     fn cell(&self) -> Option<f64> {
         self.cell
+    }
+
+    fn coarser(&self) -> Coarser {
+        Coarser::Picked
     }
 
     fn most(&self) -> usize {

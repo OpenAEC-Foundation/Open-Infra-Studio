@@ -15,6 +15,7 @@ pub(crate) enum Service {
 #[derive(Clone, Debug)]
 pub(crate) struct Delivery {
     pub(crate) service: Service,
+    pub(crate) once_named: Option<String>,
     pub(crate) asked: Vec<String>,
     pub(crate) only_labelled: Option<String>,
     pub(crate) complete: bool,
@@ -22,12 +23,13 @@ pub(crate) struct Delivery {
     pub(crate) area: Option<Rect>,
     pub(crate) clipped: bool,
     pub(crate) one_object_around: Option<Rect>,
+    pub(crate) drawn_as_a_whole: Option<Rect>,
     pub(crate) apart: fn(&EntityType) -> bool,
 }
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, apart: |_| false }
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false }
     }
 }
 
@@ -50,6 +52,10 @@ fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {
         XDataValue::String(pair) => pair.split_once('=').filter(|(key, value)| key == wanted && !value.is_empty()).map(|(_, value)| value.to_owned()),
         _ => None,
     }))
+}
+
+fn is_a_klic_area(entity: &EntityType) -> bool {
+    value_of(entity, &["bron"]).as_deref() == Some("KLIC") && value_of(entity, &["soort"]).is_some()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,7 +120,9 @@ impl Piece {
             shape: shape(entity).unwrap_or(print),
             form: std::mem::discriminant(entity),
             kind: value_of(entity, &KINDS),
-            id: value_of(entity, &IDS).or_else(|| matches!(entity, EntityType::Point(_)).then(|| value_of(entity, &["puntnummer"]))?),
+            id: value_of(entity, &IDS)
+                .or_else(|| matches!(entity, EntityType::Point(_)).then(|| value_of(entity, &["puntnummer"]))?)
+                .or_else(|| is_a_klic_area(entity).then(|| value_of(entity, &["id"]))?),
             text: match entity {
                 EntityType::Text(text) => Some(text.value.clone()),
                 EntityType::MText(text) => Some(text.value.clone()),
@@ -165,6 +173,7 @@ fn outline(entity: &EntityType) -> Option<Vec<[f64; 2]>> {
     let points = match entity {
         EntityType::Line(line) => vec![[line.start.x, line.start.y], [line.end.x, line.end.y]],
         EntityType::LwPolyline(line) => line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
+        EntityType::Polyline3D(line) => line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect(),
         EntityType::Circle(circle) => vec![[circle.center.x, circle.center.y]],
         EntityType::Text(text) => {
             let at = crate::emit::text_anchor(text);
@@ -199,7 +208,7 @@ pub(crate) fn extent(entity: &EntityType) -> Option<Rect> {
     outline(entity)?.iter().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union)
 }
 
-pub(super) fn union(a: Rect, b: Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
@@ -385,6 +394,7 @@ fn claim_older_looks(earlier: &mut [Earlier], arriving: &[Piece], delivery: &Del
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Relation {
     Same,
+    SamePerObject,
     Unknown,
     Other,
 }
@@ -407,13 +417,17 @@ fn centre(rect: Rect) -> [f64; 2] {
     [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
 }
 
+pub(super) fn are_around_each_other(one: Rect, other: Rect) -> bool {
+    inside(centre(one), other) && inside(centre(other), one)
+}
+
 fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect) -> Relations {
     let mut of_record = vec![Relation::Same; imports.len()];
     let mut whole = vec![false; imports.len()];
     for (at, import) in imports.iter().enumerate() {
         match import.service.as_deref().and_then(corners_read) {
             Some(before) => {
-                whole[at] = inside(centre(before), around) && inside(centre(around), before);
+                whole[at] = are_around_each_other(before, around);
                 of_record[at] = if whole[at] { Relation::Same } else { Relation::Other };
             }
             None => {
@@ -428,11 +442,27 @@ fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect)
     Relations { of_record, whole, service: Some(corners(around)) }
 }
 
+fn one_cell(entity: &EntityType) -> Option<f64> {
+    let EntityType::Mesh(mesh) = entity else { return None };
+    let corners = mesh.faces.first()?.vertices.iter().filter_map(|&at| mesh.vertices.get(at));
+    corners.map(|p| [p.x, p.y, p.x, p.y]).reduce(union).map(span)
+}
+
+fn lies_under<'a>(run: impl Iterator<Item = &'a Earlier>, drawn: Rect) -> bool {
+    let left_alone: Vec<&EntityType> = run.filter(|old| !old.mine).map(|old| &old.now).collect();
+    let cell = left_alone.iter().filter_map(|mesh| one_cell(mesh)).fold(0.0, f64::max);
+    let around = grown(drawn, cell);
+    left_alone.into_iter().filter_map(extent).reduce(union).is_some_and(|old| inside([old[0], old[1]], around) && inside([old[2], old[3]], around))
+}
+
 fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], delivery: &Delivery) -> Relations {
     if let Some(around) = delivery.one_object_around {
         return object_relations(imports, earlier, around);
     }
-    let whole = vec![false; imports.len()];
+    let whole = match delivery.drawn_as_a_whole {
+        Some(drawn) => (0..imports.len()).map(|record| lies_under(earlier.iter().filter(|old| old.record == record), drawn)).collect(),
+        None => vec![false; imports.len()],
+    };
     let service = match &delivery.service {
         Service::Only => return Relations {
             of_record: imports.iter().map(|import| if import.service().is_none() { Relation::Same } else { Relation::Other }).collect(),
@@ -444,6 +474,7 @@ fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], 
     };
     let of_record = imports.iter().map(|import| match import.service() {
         Some(known) if known == service => Relation::Same,
+        known if known.is_some() && known == delivery.once_named.as_ref() => Relation::SamePerObject,
         Some(_) => Relation::Other,
         None => Relation::Unknown,
     }).collect();
@@ -538,8 +569,14 @@ struct Rule<'a> {
 
 impl<'a> Rule<'a> {
     fn decide(earlier: &'a mut [Earlier], relations: &Relations, source: &'a str, entities: &'a [EntityType], arriving: &'a [Piece], delivery: &'a Delivery) -> Decision {
+        let delivered: HashSet<&str> = arriving.iter().filter_map(|piece| piece.id.as_deref()).collect();
+        let relation = |old: &Earlier| match relations.of_record[old.record] {
+            Relation::SamePerObject if old.piece.id.as_deref().is_some_and(|id| delivered.contains(id)) => Relation::Same,
+            Relation::SamePerObject => Relation::Other,
+            settled => settled,
+        };
         let mut rule = Rule {
-            relation: earlier.iter().map(|old| relations.of_record[old.record]).collect(),
+            relation: earlier.iter().map(relation).collect(),
             whole: earlier.iter().map(|old| relations.whole[old.record]).collect(),
             old: vec![Old::Open; earlier.len()],
             new: vec![New::Open; arriving.len()],
@@ -910,6 +947,8 @@ impl Refreshed {
                 0 => tr_format!("De onzekere staan op {names}.", "The uncertain ones are on {names}."),
                 more => tr_format!("De onzekere staan op {names} en nog {more} lagen.", "The uncertain ones are on {names} and {more} more layers."),
             });
+            told.push(' ');
+            told.push_str(tr("Staat zo'n laag op slot, ontgrendel hem dan voordat u er iets wist.", "If such a layer is locked, unlock it before you erase anything on it."));
         }
         if let Some(apart) = self.beside.map(|metres| crate::things::update::metres(metres)) {
             told.push(' ');
@@ -1028,7 +1067,9 @@ pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, d
 pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
     with_import_layers(label, Some(group), |layers| {
         let refreshed = layers.refresh_map_entities(entities, delivery)?;
-        image_to_back(&refreshed.drawn, layers)?;
+        let every_picture: HashSet<Handle> = query(serde_json::json!({"type": "RASTERIMAGE"}))?.iter().map(|picture| picture.common().handle).collect();
+        let pictures: Vec<Handle> = refreshed.drawn.iter().copied().filter(|drawn| every_picture.contains(drawn)).collect();
+        image_to_back(&pictures, layers)?;
         Ok(refreshed)
     })
 }
@@ -1039,7 +1080,7 @@ impl ImportLayers {
     }
 
     pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
-        let area = entities.iter().filter_map(extent).reduce(union);
+        let area = if matches!(delivery.service, Service::File) { None } else { entities.iter().filter_map(extent).reduce(union) };
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 

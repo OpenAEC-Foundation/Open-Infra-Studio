@@ -2,9 +2,9 @@
   "attribution": "Fuente: Instituto Geográfico Nacional de la República Argentina",
   "axis_order": "auto",
   "check": {
-    "by": "checker-latam2-argentina",
-    "checked": "2026-12-22T19:00:46.655567240+01:00",
-    "digest": "680fc36e88da0e25",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:37:33.777444614+01:00",
+    "digest": "7344f059b7a3f70d",
     "expect": {
       "count": [
         20,
@@ -37,7 +37,7 @@
         }
       ]
     },
-    "result": "24 objects, 5 pieces of evidence found",
+    "result": "24 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         1546564.0,
@@ -60,7 +60,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ar-ign-watercourse",
   "label": {
@@ -91,10 +91,6 @@
       "properties.water_type": {
         "at": "field gna",
         "says": "Arroyo"
-      },
-      "status": {
-        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
-        "says": "Flujo natural de agua continua que sigue los desniveles del terreno y desemboca en otra corriente de agua, en un espejo de agua o en el mar."
       }
     },
     "identifier": [
@@ -114,9 +110,6 @@
           "Río": "river"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -124,7 +117,7 @@
     "es": "Corrientes de agua perennes del IGN"
   },
   "provider": "Instituto Geográfico Nacional de la República Argentina",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

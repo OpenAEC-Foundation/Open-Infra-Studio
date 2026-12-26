@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment, Viewport};
-use ocs_plugin_api::host::codec::{tables::Layer, EntityType, Handle, Vector3};
+use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, EntityType, Handle, Vector3};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
@@ -399,7 +400,68 @@ impl Drop for BackToModel {
 
 const SHEETS_RECORD: &str = "BLADEN";
 
-fn sheets_read() -> Vec<(String, String, String)> {
+#[derive(Clone, Debug, PartialEq)]
+struct Listed {
+    name: String,
+    layout: String,
+    paper: String,
+    axis: Option<Handle>,
+}
+
+impl Listed {
+    fn read(line: &str) -> Option<Listed> {
+        let mut p = line.split('\t');
+        let listed = Listed { name: p.next()?.into(), layout: p.next()?.into(), paper: p.next().unwrap_or("A1").into(), axis: p.next().and_then(|h| api::parse_handle(h).ok()) };
+        (listed.name != "-" && listed.layout != "-").then_some(listed)
+    }
+
+    fn line(&self) -> String {
+        let axis = self.axis.map(|h| format!("\t{}", api::handle_text(h))).unwrap_or_default();
+        format!("{}\t{}\t{}{axis}", self.name, self.layout, self.paper)
+    }
+
+    fn is_set_of(&self, name: &str, paper: &str) -> bool {
+        self.paper == paper && same_name(&self.name, name)
+    }
+}
+
+fn or_unnamed(name: &str) -> &str {
+    if name.is_empty() { "As" } else { name }
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    let layout = |name: &str| layout_name(name, "", 1).to_lowercase();
+    layout(a) == layout(b)
+}
+
+fn own_name(base: &str, before: &str, paper: &str, axis: Handle, listed: &[Listed]) -> String {
+    let drawn_for = lines_drawn_for(listed);
+    let of_another = |name: &str, on_this_paper: bool| {
+        listed.iter().zip(&drawn_for).any(|(l, line)| line.is_some_and(|line| line != axis) && same_name(&l.name, name) && (!on_this_paper || l.paper == paper))
+    };
+    let numbered = |name: &str| name.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.strip_prefix(' ').is_some_and(|n| n.parse::<usize>().is_ok()));
+    let mut own: Vec<&Listed> = listed.iter().zip(&drawn_for).filter(|(l, line)| **line == Some(axis) && (numbered(&l.name) || l.name == before)).map(|(l, _)| l).collect();
+    own.sort_by_key(|l| l.paper != paper);
+    let kept = own.iter().map(|l| l.name.clone()).find(|name| !of_another(name, true));
+    let mut names = (1..=listed.len() + 1).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") });
+    kept.or_else(|| names.find(|name| !of_another(name, false))).unwrap_or_else(|| base.to_string())
+}
+
+fn lines_drawn_for(listed: &[Listed]) -> Vec<Option<Handle>> {
+    let mut known: HashMap<Handle, Option<Handle>> = HashMap::new();
+    listed.iter().map(|l| *known.entry(l.axis?).or_insert_with_key(|h| line_drawn_for(*h))).collect()
+}
+
+fn line_drawn_for(h: Handle) -> Option<Handle> {
+    let e = bridge::entities(&[h]).ok()?.into_iter().flatten().next()?;
+    as_profiel::axis_meant(&CadDocument::new(), &e).ok().flatten().map(|(_, h, _)| h)
+}
+
+pub(crate) fn any() -> bool {
+    !sheets_read().is_empty()
+}
+
+fn sheets_read() -> Vec<Listed> {
     let path = vec!["OPENINFRA".to_string()];
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = bridge::request(PluginRequest::ReadXRecord { dictionary_path: path, name: SHEETS_RECORD.into() }) else {
         return Vec::new();
@@ -407,18 +469,16 @@ fn sheets_read() -> Vec<(String, String, String)> {
     entries
         .into_iter()
         .filter_map(|e| match e.value {
-            XRecordValue::String(s) => {
-                let mut p = s.split('\t');
-                Some((p.next()?.to_string(), p.next()?.to_string(), p.next().unwrap_or("A1").to_string()))
-            }
+            XRecordValue::String(s) => Listed::read(&s),
             _ => None,
         })
+        .map(|l| Listed { axis: l.axis.or_else(|| afgeleid::axis_of(afgeleid::SHEETS, &indexed(&format!("{} {}", l.name, l.paper)))), ..l })
         .collect()
 }
 
-fn sheets_write(all: &[(String, String, String)]) {
+fn sheets_write(all: &[Listed]) {
     let path = vec!["OPENINFRA".to_string()];
-    let mut entries: Vec<XRecordEntry> = all.iter().map(|(a, l, p)| XRecordEntry::string(1, format!("{a}\t{l}\t{p}"))).collect();
+    let mut entries: Vec<XRecordEntry> = all.iter().map(|l| XRecordEntry::string(1, l.line())).collect();
     if entries.is_empty() {
         entries.push(XRecordEntry::string(1, "-\t-\t-".to_string()));
     }
@@ -561,7 +621,9 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["tin", "as", "ontwerpprofiel"], &req.axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, req.axis)?;
-    let name = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
+    let mut listed = sheets_read();
+    let before = doc.get_entity(axis).and_then(|e| super::data_value(e, "as")).unwrap_or_default();
+    let name = own_name(or_unnamed(&al.name), or_unnamed(&before), req.paper.name, axis, &listed);
     let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
@@ -673,20 +735,15 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
 
     progress(format!("{name}: {n} layouts …"));
-    let mut record_all = sheets_read();
-    let same = |a: &str, p: &str| a == name && p == req.paper.name;
-    for (_, l, _) in record_all.iter().filter(|(a, _, p)| same(a, p)) {
-        let _ = table(TableOperation::LayoutDelete { name: l.clone() });
+    for l in listed.iter().filter(|l| l.is_set_of(&name, req.paper.name)) {
+        let _ = table(TableOperation::LayoutDelete { name: l.layout.clone() });
     }
-    record_all.retain(|(a, _, p)| !same(a, p) && a != "-");
+    listed.retain(|l| !l.is_set_of(&name, req.paper.name));
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
     let legend = tekenblad::legend_layers(&windows, source.as_ref());
-    let sources = match bridge::sources() {
-        none if none.is_empty() => "—".to_string(),
-        some => some.join(" · "),
-    };
+    let sources = bridge::sources_in_sight(source.as_ref().map(|source| &source.layers)).join(" · ");
     let mut overflow: Option<(usize, usize)> = None;
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;
@@ -694,14 +751,14 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
             let lname = layout_name(&name, req.paper.name, i + 1);
             let _ = table(TableOperation::LayoutDelete { name: lname.clone() });
             table(TableOperation::LayoutCreate { name: lname.clone() }).map_err(|e| format!("layout {lname}: {e}"))?;
-            record_all.push((name.clone(), lname.clone(), req.paper.name.to_string()));
+            listed.push(Listed { name: name.clone(), layout: lname.clone(), paper: req.paper.name.to_string(), axis: Some(axis) });
             layouts.push(lname.clone());
             table(TableOperation::LayoutSetPage { name: lname.clone(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
                 .map_err(|e| format!("layout {lname}: {e}"))?;
             let info = SheetInfo {
                 project: req.project.clone().unwrap_or_default(),
                 subject: req.subject.clone().unwrap_or_else(|| crate::lang::tr_format!("{name} — situatie en lengteprofiel", "{name} — plan and profile")),
-                number: format!("{}-{:02}", req.number.clone().unwrap_or_else(|| "OI-BL".into()), i + 1),
+                number: req.number.as_ref().map_or_else(String::new, |number| format!("{number}-{:02}", i + 1)),
                 ..SheetInfo::default()
             };
             let mut paper = Sheets::new(&set);
@@ -713,7 +770,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         }
         Ok(())
     })();
-    sheets_write(&record_all);
+    sheets_write(&listed);
     made?;
 
     api::note("bladen", n);
@@ -747,6 +804,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
+    bridge::sheets_were_made_again();
     let was = if replaced.is_unknown() { &along } else { &replaced };
     msg.push_str(&was.other_ground(&ctx, &ground).unwrap_or_default());
     if vert.v < req.exaggeration - 1e-9 {
@@ -1029,8 +1087,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let col = lay.column;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
     let mut info = info.clone();
-    let max_chars = ((col.w() - 4.0) / 1.25) as usize;
-    info.sources = if sources.chars().count() > max_chars { format!("{}…", sources.chars().take(max_chars.saturating_sub(1)).collect::<String>()) } else { sources.to_owned() };
+    info.sources = sources.to_owned();
     parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, p.name, crs, place);
     let tb = col.y0 + tekenblad::Parts::TITLE_H;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
@@ -1075,11 +1132,11 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
         out.put(&part, crate::emit::polylines(&[(vec![[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], true)], &part.name, 1.0, None));
     }
     let vpl = ctx.layer("AL", "TEKENBLAD_VIEWPORT", Element::G)?;
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "situatie".into())]);
+    let d = record(&[("blad", format!("{} van {n}", i + 1)), ("aanzicht", "situatie".into())]);
     out.put(&vpl, [viewport(&pl, sp.centre, pl.h() * k, twist, &vpl.name, &d)]);
     let w_model = [pr.w() * k, pr.h() * k];
     let target = [view.org[0] - 2.0 * k + w_model[0] / 2.0, view.org[1] - 2.0 * k + w_model[1] / 2.0];
-    let d = record(&[("bladen", format!("{} {}", al.name, p.name)), ("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
+    let d = record(&[("blad", format!("{} van {n}", i + 1)), ("aanzicht", "lengteprofiel".into())]);
     out.put(&vpl, [viewport(&pr, target, pr.h() * k, 0.0, &vpl.name, &d)]);
     let refs = ctx.layer("AL", "BLADVERWIJZING_AS", Element::T)?;
     let to_paper = |q: XY| -> XY { add(pl.centre(), scaled(rotate([q[0] - sp.centre[0], q[1] - sp.centre[1]], twist), 1.0 / k)) };
@@ -1132,10 +1189,20 @@ fn written(path: &std::path::Path, limit: std::time::Duration) -> bool {
     false
 }
 
-pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let sheets: Vec<(String, String, String)> = sheets_read().into_iter().filter(|(a, l, _)| a != "-" && l != "-" && axis.as_ref().is_none_or(|x| x == a)).collect();
+pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let mut sheets = sheets_read();
+    let mut wanted = name;
+    if let (None, Some(h)) = (&wanted, axis) {
+        let (al, h, _) = as_profiel::axis(&super::document_without_selection(&[], &[h])?, Some(h))?;
+        let base = or_unnamed(&al.name);
+        let own = sheets.iter().zip(lines_drawn_for(&sheets)).filter(|(_, line)| *line == Some(h)).map(|(l, _)| l.clone()).collect::<Vec<_>>();
+        sheets = if own.is_empty() { sheets.into_iter().filter(|l| l.axis.is_none() && l.name == base).collect() } else { own };
+        wanted = Some(base.to_string());
+    } else if let Some(name) = &wanted {
+        sheets.retain(|l| l.name == *name);
+    }
     if sheets.is_empty() {
-        return Err(match axis {
+        return Err(match wanted {
             Some(a) => crate::lang::tr_format!("geen bladen van {a}: maak ze eerst met CIV_SHEETS", "no sheets of {a}: make them with CIV_SHEETS first"),
             None => tr("geen bladen in deze tekening: maak ze eerst met CIV_SHEETS", "no sheets in this drawing: make them first with CIV_SHEETS").into(),
         });
@@ -1151,7 +1218,7 @@ pub fn pdf(axis: Option<String>, dir: Option<std::path::PathBuf>, progress: &dyn
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut done = Vec::new();
-    for (i, (_, layout, paper)) in sheets.iter().enumerate() {
+    for (i, Listed { layout, paper, .. }) in sheets.iter().enumerate() {
         progress(format!("PDF {}/{}: {layout} …", i + 1, sheets.len()));
         let path = dir.join(format!("{layout}.pdf"));
         let _ = std::fs::remove_file(&path);
@@ -1476,7 +1543,7 @@ mod tests {
     }
 
     #[test]
-    fn an_a3_legend_keeps_the_status_of_a_shortened_label() {
+    fn an_a3_legend_holds_a_long_label_whole_with_its_status() {
         let col = sheet_layout(&Paper::parse("A3").unwrap()).column;
         let (x0, x1) = legend_x(&col);
         let kerb = crate::nlcs::object_by_name("VH", "KANTOPSLUITING_TROTTOIRBAND_180X200").unwrap();
@@ -1492,9 +1559,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        for status in ["(B)", "(N)"] {
-            let label = texts.iter().find(|t| t.starts_with("Kantopsluiting") && t.ends_with(status));
-            assert!(label.is_some_and(|l| l.contains('…')), "a shortened label with {status} in {texts:?}");
+        for label in ["Kantopsluiting trottoirband 180x200 (B)", "Kantopsluiting trottoirband 180x200 (N)"] {
+            assert!(texts.iter().any(|text| text == label), "{label} in {texts:?}");
         }
     }
 

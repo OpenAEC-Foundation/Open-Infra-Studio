@@ -2,9 +2,9 @@
   "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east22",
-    "checked": "2026-12-22T20:59:11.588842236+01:00",
-    "digest": "18c8b16ed55a8925",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:03:22.932736255+01:00",
+    "digest": "01c7ec659d628930",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "52 objects, 5 pieces of evidence found",
+    "result": "52 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         385621,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fi-helsinki-footway",
   "label": {
@@ -96,10 +96,6 @@
       "properties.surface": {
         "at": "field materiaali",
         "says": "Asfalttibetoni"
-      },
-      "status": {
-        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
-        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
       }
     },
     "identifier": [
@@ -158,9 +154,6 @@
           "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
         }
       ]
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -169,7 +162,7 @@
   },
   "provider": "Helsingin kaupunki",
   "request_crs": "EPSG:3067",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "wfs",
   "terms": {

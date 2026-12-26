@@ -137,7 +137,7 @@ def wanted(name, area, box):
 
 def check_values(name, thing, attributes):
     if name == "lyon-trees":
-        assert value(thing, "height") == {"type": "number", "value": float(attributes["hauteurtotale_m"])}, thing["record"]
+        assert value(thing, "height") == {"type": "number", "value": float(attributes["hauteurtotale_m"]), "unit": "m"}, thing["record"]
         assert value(thing, "species") == {"type": "text", "value": attributes["essence"]}, thing["record"]
     elif name == "invented-buildings":
         roof = value(thing, "roof_height")
@@ -733,9 +733,11 @@ def things_to_ifc_and_issue(root):
                 one = before["things"][0]
                 command(f"GIS_THINGS_EDIT THING={one['id']} PROPERTY={prop} VALUE={val} LAYER=corrected", "edit", part="things")
                 before = inspect_things(command, "before")
-                shapes = send("query")["entities"]
+                shapes, own = send("query")["entities"], saved.read_bytes()
                 issued = command("GIS_ISSUE RECIPIENT=Gemeente", "issue", part="issue", wait=120)
+                assert saved.read_bytes() == own, "issuing leaves the sender's own file as it was"
                 after = inspect_things(command, "after")
+                send("save", path=str(saved))
                 assert send("query")["entities"] == shapes, "issuing draws nothing in the sender's drawing"
                 for k in ("count", "checkpoint", "unchanged", "changes", "kinds"):
                     assert after[k] == before[k], (k, after[k], before[k])

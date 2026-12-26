@@ -313,9 +313,13 @@ impl Look<'_> {
         words.map(|word| as_sent(&word).unwrap_or(Json::String(word))).collect()
     }
 
+    fn from_a_series(&self, name: &str) -> bool {
+        self.form.meaning(self.layer).is_some_and(|meaning| meaning.series_of_property(name).is_some())
+    }
+
     fn of_property(&self, name: &str, source: &PropertySource, questions: &mut Vec<Question>) {
         let markers = || source.missing.iter().filter_map(|m| m.marker()).filter_map(|m| serde_json::to_value(m).ok());
-        if let Some(field) = &source.from {
+        if let Some(field) = source.from.as_ref().filter(|_| !self.from_a_series(name)) {
             let claim = format!("properties.{name}");
             if !source.map.is_empty() || !source.classes.is_empty() {
                 let becomes: BTreeMap<String, String> = source.map.clone().into_iter().chain(named(&source.classes)).collect();
@@ -536,7 +540,7 @@ impl Look<'_> {
 
     pub fn standing_for_nothing(&self, meaning: &Meaning) -> Vec<(String, Judged)> {
         let Some(kind) = self.kind else { return Vec::new() };
-        let read = meaning.properties.iter().filter(|(name, source)| source.map.is_empty() && kind.property(name).is_some());
+        let read = meaning.properties.iter().filter(|(name, source)| source.map.is_empty() && kind.property(name).is_some() && meaning.series_of_property(name).is_none());
         read.flat_map(|(name, source)| {
             let Some(field) = source.from.as_deref() else { return Vec::new() };
             let claim = format!("properties.{name} ({field})");
@@ -611,7 +615,7 @@ impl Look<'_> {
         if measured.rows.is_empty() {
             return None;
         }
-        let property = claim.strip_prefix("properties.").and_then(|claim| meaning.properties.get(claim.split('.').next()?));
+        let property = claim.strip_prefix("properties.").and_then(|claim| claim.split('.').next()).filter(|name| meaning.series_of_property(name).is_none()).and_then(|name| meaning.properties.get(name));
         let Some(field) = property.and_then(|source| source.from.as_deref()) else {
             return Some(Err(tr("alleen waarden die uit één veld komen worden teruggelezen", "only values that come from one field are read back").into()));
         };

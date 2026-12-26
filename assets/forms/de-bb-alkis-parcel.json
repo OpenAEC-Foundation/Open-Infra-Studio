@@ -2,9 +2,9 @@
   "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east4",
-    "checked": "2026-12-22T19:36:48.257732359+01:00",
-    "digest": "c956980ed9bc7766",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:57:16.054165204+01:00",
+    "digest": "b04337cf55804a76",
     "expect": {
       "values": [
         {
@@ -62,7 +62,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "de-bb-alkis-parcel",
   "label": {
@@ -111,7 +111,7 @@
       },
       "status": {
         "at": "page https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+        "says": "im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt. Der vorliegende Web Feature Service ermöglicht das gezielte Herunterladen von in ALKIS geführten Geo-Objekten"
       }
     },
     "identifier": [
@@ -142,7 +142,7 @@
   },
   "provider": "Landesvermessung und Geobasisinformation Brandenburg (LGB)",
   "request_crs": "EPSG:25833",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

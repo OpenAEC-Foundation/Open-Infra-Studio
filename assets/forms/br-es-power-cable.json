@@ -2,9 +2,9 @@
   "attribution": "EDP Brasil; GEOBASES, Governo do Estado do Espírito Santo",
   "axis_order": "auto",
   "check": {
-    "by": "checker-latam2-brazil-b",
-    "checked": "2026-12-22T20:19:46.843582187+01:00",
-    "digest": "4e3579e2dcc81e75",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:49:22.868612221+01:00",
+    "digest": "5d02edadacce01e8",
     "expect": {
       "count": [
         152,
@@ -37,7 +37,7 @@
         }
       ]
     },
-    "result": "189 objects, 5 pieces of evidence found",
+    "result": "189 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         364300.0,
@@ -60,7 +60,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "br-es-power-cable",
   "label": {
@@ -91,10 +91,6 @@
       "properties.voltage": {
         "at": "field TIPO_DISPO",
         "says": "Rede BT"
-      },
-      "status": {
-        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=67db8184-fa8e-11ef-9b01-ee26c657d500&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
-        "says": "Localização da rede de equipamentos subterrâneos da concessionária de energia elétrica EDP Brasil no Espírito Santo."
       }
     },
     "identifier": [
@@ -117,9 +113,6 @@
           "Rede MT": "medium"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -127,7 +120,7 @@
     "pt": "Rede subterrânea da EDP, Espírito Santo"
   },
   "provider": "EDP Brasil, via GEOBASES (Governo do Estado do Espírito Santo)",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {

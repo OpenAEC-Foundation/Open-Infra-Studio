@@ -10,7 +10,7 @@ neutral	*	existing	status	EXST
 neutral	*	planned	status	NEWW			0.5	
 neutral	*	under_construction	status	UNDER_CONSTRUCTION
 neutral	*	removed	status	DEMO				OI-DASHED
-neutral	*	unknown	status	UNKN				OI-DOTTED
+neutral	*	unknown	status	EXST
 neutral	*	disused	status	DISU				DISUSED
 neutral	*	temporary	status	TEMP
 nlcs	tree		shape	GR/BOOM_KROON
@@ -251,6 +251,8 @@ nlcs	boundary		shape	KG/GRENS
 nlcs	boundary		label	KG/GRENS	2.5
 nlcs	borehole		shape	MO/ONDERZOEK_BORING	
 nlcs	borehole		label	MO/ONDERZOEK_BORING	1.8
+nlcs	groundwater_tube		shape	MO/ONDERZOEK_PEILBUIS	
+nlcs	groundwater_tube		label	MO/ONDERZOEK_PEILBUIS	1.8
 nlcs	map_text	text_type=street_name	label	OG/BEBOUWING_STRAATNAAM	2.5
 nlcs	map_text	text_type=house_number	label	OG/BEBOUWING_HUISNUMMER	1.8
 nlcs	map_text		label	OG/BEBOUWING	1.8
@@ -375,6 +377,8 @@ neutral	boundary		shape	BOUNDARY		6	0.25	CONTINUOUS
 neutral	boundary		label	BOUNDARY	2.5	6	0.13	CONTINUOUS
 neutral	borehole		shape	BOREHOLE		1	0.25	CONTINUOUS
 neutral	borehole		label	BOREHOLE	1.8	1	0.13	CONTINUOUS
+neutral	groundwater_tube		shape	GROUNDWATER-TUBE		150	0.25	CONTINUOUS
+neutral	groundwater_tube		label	GROUNDWATER-TUBE	1.8	150	0.13	CONTINUOUS
 neutral	map_text	text_type=street_name	label	MAP-TEXT	2.5	8	0.13	CONTINUOUS
 neutral	map_text		label	MAP-TEXT	1.8	8	0.13	CONTINUOUS
 neutral	map_text		shape	MAP-TEXT		8	0.13	CONTINUOUS
