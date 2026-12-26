@@ -2232,6 +2232,7 @@ fn took_back(handles: &[Handle]) {
         drawn.remove(handle);
     }));
     step_imports(|imports| imports.take_back(handles));
+    crate::identity::taken_back(handles);
 }
 
 const CREDITS_RECORD: &str = "CREDITS";
@@ -4245,14 +4246,27 @@ pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<En
     })
 }
 
-pub(crate) fn append_in(label: &str, new: Vec<EntityType>, space: Handle, elsewhere: &str) -> Result<Vec<Handle>, String> {
+pub(crate) struct Placed {
+    pub handles: Vec<Handle>,
+    pub originals_removed: Result<(), String>,
+}
+
+pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle, String)], space: Handle, elsewhere: &str) -> Result<Placed, String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| {
-        let handles = layers.write_entities_inner(new, Some(label))?;
-        let Some(&first) = handles.first() else { return Ok(handles) };
-        match owner(first) {
-            Ok(owner) if owner == space => Ok(handles),
-            Ok(_) => Err(take_back(label, &handles, elsewhere.into())),
-            Err(error) => Err(take_back(label, &handles, error)),
+        let mut placed = None;
+        let replaced = layers.replace_originals(originals, |layers| {
+            let handles = layers.write_entities_inner(new, Some(label))?;
+            let owned = match handles.first() {
+                Some(&first) => owner(first).and_then(|owner| if owner == space { Ok(()) } else { Err(elsewhere.into()) }),
+                None => Ok(()),
+            };
+            owned.map_err(|error| take_back(label, &handles, error))?;
+            placed = Some(handles);
+            Ok(())
+        });
+        match placed {
+            Some(handles) => Ok(Placed { handles, originals_removed: replaced }),
+            None => Err(replaced.err().unwrap_or_default()),
         }
     })
 }
@@ -4271,10 +4285,6 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
             "OCS could not clean up all newly added copies. Use Undo.",
         )),
     }
-}
-
-pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
-    with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
 pub(crate) fn write_records(label: &str, records: &[(Handle, String, ExtendedDataRecord)]) -> Result<Vec<bool>, String> {
