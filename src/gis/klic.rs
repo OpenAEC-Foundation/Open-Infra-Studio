@@ -24,6 +24,11 @@ fn is_a_request_number(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
+fn is_as_the_kadaster_numbers(text: &str) -> bool {
+    const LETTER_AFTER_THE_YEAR: usize = 2;
+    text.is_ascii() && text.len() >= 8 && text.bytes().enumerate().all(|(at, c)| if at == LETTER_AFTER_THE_YEAR { c.is_ascii_alphabetic() } else { c.is_ascii_digit() })
+}
+
 fn notification_number(stem: &str) -> &str {
     match stem.strip_prefix("GI_gebiedsinformatielevering_") {
         Some(rest) => rest.split('_').next().unwrap_or(""),
@@ -225,6 +230,8 @@ pub enum View {
 
 #[derive(Default)]
 pub struct Drawn {
+    kinds_without_heights: BTreeMap<String, usize>,
+    ids_without_heights: Vec<String>,
     kinds: BTreeMap<String, usize>,
     conditions: BTreeMap<Condition, usize>,
     with_depth: usize,
@@ -259,6 +266,28 @@ impl Drawn {
 
     pub fn not_chosen(&mut self, kind: &str) {
         *self.not_chosen.entry(kind.to_string()).or_default() += 1;
+    }
+
+    pub fn without_heights(&mut self, f: &Feature) {
+        *self.kinds_without_heights.entry(kind(f).to_string()).or_default() += 1;
+        self.ids_without_heights.extend(attr(f, "gmlId").map(str::to_owned));
+    }
+
+    pub fn told_without_heights(&self, why: &str) -> String {
+        if self.kinds_without_heights.is_empty() {
+            return String::new();
+        }
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for (kind, n) in &self.kinds_without_heights {
+            *kinds.entry(told_as(kind)).or_default() += n;
+        }
+        let ids: Vec<&str> = self.ids_without_heights.iter().map(String::as_str).collect();
+        tr_format!(
+            " LET OP: NIET getekend, want de hoogten zijn niet opgehaald ({why}): {} ({}). Ze staan wel in de levering: ga hier niet uit van lege grond. Wat er al van stond, is niet gewijzigd. Importeer de levering later opnieuw, dan komen ze erbij; wis tot dan niets van deze levering.",
+            " NOTE: NOT drawn, because the heights were not fetched ({why}): {} ({}). They are in the delivery: do not take this for empty ground. What was already there of them was not changed. Import the delivery again later to add them; until then, erase nothing of this delivery.",
+            listed(&kinds),
+            named(&ids),
+        )
     }
 
     pub fn total(&self) -> usize {
@@ -343,7 +372,19 @@ impl Levering {
     }
 
     pub fn once_labelled(&self) -> Option<String> {
-        Some(format!("KLIC {}", notification_number(&self.file))).filter(|label| *label != self.import_label())
+        self.number_when_drawn_by_the_file_name().map(|number| format!("KLIC {number}"))
+    }
+
+    pub fn number_when_drawn_by_the_file_name(&self) -> Option<&str> {
+        Some(self.number_of_the_file()).filter(|number| *number != self.meldnummer && !is_as_the_kadaster_numbers(number))
+    }
+
+    pub fn other_delivery_in_the_file_name(&self) -> Option<&str> {
+        Some(self.number_of_the_file()).filter(|number| *number != self.meldnummer && is_as_the_kadaster_numbers(number))
+    }
+
+    fn number_of_the_file(&self) -> &str {
+        notification_number(&self.file)
     }
 
     pub fn with_a_place(&self) -> usize {
@@ -385,7 +426,7 @@ impl Levering {
         let mut outside: BTreeMap<&str, usize> = BTreeMap::new();
         for (kind, in_file) in contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)) {
             let explained = contents.left_out.iter().filter(|left| left.kind == *kind && left.why != Why::KindNotRead).count();
-            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + explained);
+            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + drawn.kinds_without_heights.get(kind).copied().unwrap_or(0) + explained);
             let marked = !imkl::is_on_the_network(kind);
             if left(Why::KindNotRead).any(|left| left.kind == *kind) || (view == View::Model && marked) {
                 if !imkl::is_depth(kind) {
@@ -570,10 +611,36 @@ pub fn label(f: &Feature) -> String {
     parts.join(" ")
 }
 
+fn drawn_as_other_before_records(thema: &str) -> bool {
+    matches!(abbreviation(thema), "WEES" | "OVERIG" | "?")
+}
+
+pub(crate) fn label_before_records(data: &std::collections::BTreeMap<String, String>) -> String {
+    let read = |key: &str| data.get(key).map_or("", String::as_str);
+    let thema = read("thema");
+    let named = Some(abbreviation(thema)).filter(|_| !drawn_as_other_before_records(thema)).unwrap_or_default();
+    let operator = distinctive_words(read("netbeheerder")).next().unwrap_or(read("netbeheerder"));
+    let made_of = Some(read("materiaal")).filter(|m| *m != "onbekend").map(material).unwrap_or_default();
+    [named, operator, read("diameter"), made_of].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn object_before_records(thema: &str, kind: &str) -> Option<&'static crate::nlcs::Object> {
+    match thema {
+        imkl::REQUEST_AREA_THEME => crate::nlcs::object_by_name("ZZ", "GRENS_WERK"),
+        _ if drawn_as_other_before_records(thema) => crate::nlcs::object_by_name("KL", if kind == "Appurtenance" { "DATA_HULPSTUK" } else { "DATA_ALGEMEEN" }),
+        "rioolVrijverval" | "rioolOnderOverOfOnderdruk" if imkl::is_container(kind) => crate::nlcs::klic_object(thema, ""),
+        _ => crate::nlcs::klic_object(thema, kind),
+    }
+}
+
+fn distinctive_words(name: &str) -> impl Iterator<Item = &str> {
+    const SKIPPED: [&str; 9] = ["B.V.", "BV", "N.V.", "NV", "Netbeheer", "Netherlands", "Nederland", "Infra", "Gebroeders"];
+    name.split(|c: char| c.is_whitespace() || c == '(').map(|w| w.trim_matches(')')).filter(|w| !w.is_empty() && !SKIPPED.contains(w))
+}
+
 fn short_operator(name: &str) -> String {
-    let skip = ["B.V.", "BV", "N.V.", "NV", "Netbeheer", "Netherlands", "Nederland", "Infra", "Gebroeders"];
     let sorts = ["Gemeente", "Waterschap", "Hoogheemraadschap", "Provincie", "Netbeheerder", "Beheerder"];
-    let mut words = name.split(|c: char| c.is_whitespace() || c == '(').map(|w| w.trim_matches(')')).filter(|w| !w.is_empty() && !skip.contains(w));
+    let mut words = distinctive_words(name);
     let first = words.next().unwrap_or(name);
     match words.next().filter(|_| sorts.contains(&first)) {
         Some(_) => name.to_string(),
