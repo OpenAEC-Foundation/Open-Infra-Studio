@@ -695,6 +695,75 @@ impl PropertySource {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RowFormat {
+    Csv,
+    Json,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rows {
+    pub format: RowFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<char>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Measurable {
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub below: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub above: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Series {
+    pub addresses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub rows: Rows,
+    pub time: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub use_only: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<Measurable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_objects: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_megabytes: Option<u64>,
+}
+
+pub fn fields_in(address: &str) -> BTreeSet<String> {
+    kinds::placeholders(address).unwrap_or_default().into_iter().map(|(field, _)| field).collect()
+}
+
+impl Series {
+    pub fn fields(&self) -> BTreeSet<String> {
+        self.addresses.iter().flat_map(|address| fields_in(address)).collect()
+    }
+
+    pub fn columns_read(&self) -> BTreeSet<&String> {
+        let limits = self.limits.iter().flat_map(|l| std::iter::once(&l.reason).chain(&l.value));
+        [&self.time, &self.value].into_iter().chain(&self.status).chain(self.use_only.iter().map(|f| &f.field)).chain(limits).collect()
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Meaning {
@@ -716,6 +785,8 @@ pub struct Meaning {
     pub start: Option<LineStart>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, PropertySource>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub series: BTreeMap<String, Series>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub relations: BTreeMap<String, Relation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -920,6 +991,13 @@ impl Evidence {
     }
 }
 
+pub fn series_claims(name: &str, series: &Series) -> Vec<String> {
+    let mut claims = vec![format!("series.{name}")];
+    claims.extend((!series.use_only.is_empty()).then(|| format!("series.{name}.use_only")));
+    claims.extend(series.limits.is_some().then(|| format!("series.{name}.limits")));
+    claims
+}
+
 impl Meaning {
     fn own_datums<'a>(&'a self, claim: &str) -> impl Iterator<Item = Datum> + 'a {
         let source = claim.strip_prefix("properties.").and_then(|rest| rest.strip_suffix(".datum")).and_then(|name| self.properties.get(name));
@@ -969,6 +1047,9 @@ impl Meaning {
                 claims.push(format!("properties.{name}.otherwise"));
             }
         }
+        for (name, series) in &self.series {
+            claims.extend(series_claims(name, series));
+        }
         claims.extend(self.relations.keys().map(|role| format!("relations.{role}")));
         for (name, _) in self.properties.iter().filter(|(_, s)| s.unit.is_some() && s.band.is_some()) {
             claims.push(format!("properties.{name}.unit"));
@@ -1014,8 +1095,19 @@ impl Meaning {
         for source in self.properties.values() {
             fields.extend(source.fields_asked());
         }
+        fields.retain(|field| self.series_behind(field).is_none());
+        fields.extend(self.series.values().flat_map(Series::fields));
         fields.remove(OWN_ID);
         fields
+    }
+
+    pub fn series_behind<'f>(&self, field: &'f str) -> Option<&'f str> {
+        let (name, _) = field.strip_prefix('@')?.split_once('.')?;
+        self.series.contains_key(name).then_some(name)
+    }
+
+    pub fn series_of_property(&self, property: &str) -> Option<&str> {
+        self.series_behind(self.properties.get(property)?.from.as_deref()?)
     }
 
     pub fn unproven(&self) -> BTreeSet<String> {
@@ -1048,7 +1140,8 @@ impl Meaning {
     }
 
     pub fn property_unproven(&self, unproven: &BTreeSet<String>, name: &str) -> bool {
-        ["", ".unit", ".datum"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}")))
+        let behind = self.series_of_property(name).and_then(|name| Some(series_claims(name, self.series.get(name)?)));
+        ["", ".unit", ".datum"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
     }
 }
 
@@ -1146,10 +1239,16 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<Expected>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
 }
 
 impl Expect {
+    pub fn last_day(&self) -> Option<chrono::NaiveDate> {
+        self.until.as_deref()?.parse().ok()
+    }
+
     pub fn values_apart(&self) -> bool {
         self.values.iter().any(|v| v.equals.is_none())
     }
@@ -1719,6 +1818,9 @@ impl Form {
                 p.add("check.sample", format!("{:?} {}", sample.area, sample.crs), tr("area [minx, miny, maxx, maxy] met min onder max, crs EPSG:nnnn", "area [minx, miny, maxx, maxy] with min below max, crs EPSG:nnnn"));
             }
         }
+        if check.expect.until.is_some() && check.expect.last_day().is_none() {
+            p.add("check.expect.until", format!("«{}»", check.expect.until.as_deref().unwrap_or_default()), tr("de laatste dag van een reeks die in deze controle meetelt, als jjjj-mm-dd", "the last day of a series that counts in this check, as yyyy-mm-dd"));
+        }
         if check.expect.count.is_some_and(|[lo, hi]| lo > hi) {
             p.add("check.expect.count", format!("{:?}", check.expect.count), "[min, max]");
         }
@@ -1876,6 +1978,18 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
         p.add(format!("{at}.identity"), tr("zonder identifier", "without identifier"), tr("een identifier, of identity weglaten", "an identifier, or leave identity out"));
     }
     check_claims(at, meaning, p);
+    for (name, series) in &meaning.series {
+        check_series(&format!("{at}.series.{name}"), name, series, p);
+        if !meaning.properties.keys().any(|property| meaning.series_of_property(property) == Some(name.as_str())) {
+            p.add(format!("{at}.series.{name}"), tr("geen eigenschap leest deze reeks", "no property reads this series"), format!("properties.<…>: {{\"from\": \"@{name}.last\"}}"));
+        }
+    }
+    for (property, source) in &meaning.properties {
+        let unknown = |field: &&String| meaning.series_behind(field).is_some_and(|name| !crate::sources::series::RESULTS.contains(&&field[name.len() + 2..]));
+        for field in source.fields().iter().filter(unknown) {
+            p.add(format!("{at}.properties.{property}.from"), format!("«{field}»"), format!("{} {}", tr("na de naam van de reeks één van", "after the name of the series one of"), crate::sources::series::RESULTS.join(", ")));
+        }
+    }
     if let Some(LineStart::Field(map)) = &meaning.start {
         if !named(&map.field) || map.map.is_empty() {
             p.add(format!("{at}.start"), tr("zonder veld of tabel", "without field or map"), tr("field en map: waarde → first_vertex of last_vertex", "field and map: value → first_vertex or last_vertex"));
@@ -1895,6 +2009,48 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
                 None => p.add(here, format!("{} {}", kind.id(), tr("kent deze eigenschap niet", "has no such property")), format!("{} {}", tr("één van", "one of"), kind.properties.keys().cloned().collect::<Vec<_>>().join(", "))),
             }
         }
+    }
+}
+
+fn check_series(at: &str, name: &str, series: &Series, p: &mut Problems) {
+    if !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') || name.is_empty() {
+        p.add(at, format!("«{name}»"), tr("een naam van kleine letters, cijfers en _", "a name of lowercase letters, digits and _"));
+    }
+    if series.addresses.is_empty() {
+        p.add(format!("{at}.addresses"), tr("leeg", "empty"), tr("minstens één adres, de beste reeks eerst", "at least one address, the best series first"));
+    }
+    if series.origin.as_deref().is_some_and(|origin| crate::gis::http::origin(origin).is_none()) {
+        p.add(format!("{at}.origin"), format!("«{}»", series.origin.as_deref().unwrap_or_default()), tr("de server van de reeksen, zoals https://dienst.voorbeeld", "the server of the series, such as https://service.example"));
+    }
+    for address in &series.addresses {
+        let fields = kinds::placeholders(address);
+        let written = fields.as_ref().is_ok_and(|f| !f.is_empty() && f.iter().all(|(field, unit)| named(field) && unit.is_none()));
+        let before = address.split('{').next().unwrap_or_default();
+        let placed = if before.is_empty() { series.origin.is_some() } else { before.split_once("://").is_some_and(|(_, rest)| rest.contains('/')) && crate::gis::http::origin(before).is_some() };
+        if !written || !placed {
+            p.add(format!("{at}.addresses"), format!("«{address}»"), tr("\"{veld}\" voor een veld met het hele adres, met origin erbij: de server waar die adressen heen mogen; of een adres met velden erin, zoals https://dienst.voorbeeld/{nummer}/metingen", "\"{field}\" for a field that holds the whole address, with origin beside it: the server those addresses may lead to; or an address with fields in it, such as https://service.example/{number}/readings"));
+        }
+    }
+    if series.rows.format == RowFormat::Csv && series.rows.path.is_some() || series.rows.format == RowFormat::Json && series.rows.separator.is_some() {
+        p.add(format!("{at}.rows"), tr("path bij csv, of separator bij json", "path with csv, or separator with json"), tr("path is de weg naar de rijen in JSON, separator het teken tussen kolommen in CSV", "path is the way to the rows in JSON, separator the character between columns in CSV"));
+    }
+    let columns: BTreeSet<&String> = series.rows.columns.iter().collect();
+    if columns.len() != series.rows.columns.len() {
+        p.add(format!("{at}.rows.columns"), series.rows.columns.join(", "), tr("elke naam één keer", "each name once"));
+    }
+    for column in series.columns_read() {
+        if !named(column) || !columns.is_empty() && !columns.contains(column) {
+            p.add(at, format!("«{column}»"), if columns.is_empty() { tr("een kolom uit de kop van de CSV of een veld van een rij", "a column from the CSV header or a field of a row").to_owned() } else { format!("{} {}", tr("één van rows.columns:", "one of rows.columns:"), series.rows.columns.join(", ")) });
+        }
+    }
+    for (index, filter) in series.use_only.iter().enumerate() {
+        check_filter(&format!("{at}.use_only[{index}]"), filter, p);
+    }
+    if series.limits.as_ref().is_some_and(|l| l.below.is_empty() && l.above.is_empty()) {
+        p.add(format!("{at}.limits"), tr("zonder below en above", "without below and above"), tr("de woorden in reason die zeggen dat de waarde onder of boven het meetbereik lag", "the words in reason that say the value lay below or above the measuring range"));
+    }
+    if series.most_objects == Some(0) || series.most_megabytes == Some(0) {
+        p.add(at, "0", tr("most_objects en most_megabytes boven 0", "most_objects and most_megabytes above 0"));
     }
 }
 

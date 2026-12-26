@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -298,6 +299,23 @@ fn heard(send: impl FnOnce() -> Result<Response, ureq::Error>) -> Result<Respons
     Ok(response)
 }
 
+struct Rationed<'a, R> {
+    from: R,
+    allowance: Option<&'a AtomicU64>,
+}
+
+impl<R: std::io::Read> std::io::Read for Rationed<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.from.read(buf)?;
+        let Some(allowance) = self.allowance else { return Ok(read) };
+        let taken = allowance.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(read as u64));
+        taken.map(|_| read).map_err(|_| {
+            allowance.store(0, Ordering::Relaxed);
+            std::io::Error::other(tr("de afgesproken hoeveelheid is op", "the agreed amount is used up"))
+        })
+    }
+}
+
 struct Listening<R> {
     from: R,
     heard: Instant,
@@ -469,7 +487,11 @@ impl Caller {
         Err(self.left_alone(&Asked::with(&response), Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) }))
     }
 
-    fn read(&self, mut response: Response, most: Option<u64>) -> Result<Fetched, Error> {
+    fn read(&self, response: Response, most: Option<u64>) -> Result<Fetched, Error> {
+        self.read_within(response, most, None)
+    }
+
+    fn read_within(&self, mut response: Response, most: Option<u64>, allowance: Option<&AtomicU64>) -> Result<Fetched, Error> {
         use std::io::Read;
         let asked = Asked::with(&response);
         let status = response.status().as_u16();
@@ -478,7 +500,7 @@ impl Caller {
         let reached = self.reached(&response);
         let body = response.body_mut().with_config();
         let from = body.limit(if most.is_some() { u64::MAX } else { MAX_BODY }).reader();
-        let mut listening = Listening { from, heard: Instant::now() };
+        let mut listening = Listening { from: Rationed { from, allowance }, heard: Instant::now() };
         let mut body = Vec::new();
         let read = listening.by_ref().take(most.unwrap_or(u64::MAX)).read_to_end(&mut body);
         read.map_err(|e| self.cleaned(Error { silence: listening.heard.elapsed(), ..Error::unanswered(&reached, e) }))?;
@@ -494,6 +516,10 @@ impl Caller {
 
     pub fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
         self.read(self.ask(url, headers)?, None)
+    }
+
+    pub fn get_within(&self, url: &str, headers: &[(&str, &str)], allowance: &AtomicU64) -> Result<Fetched, Error> {
+        self.read_within(self.ask(url, headers)?, None, Some(allowance))
     }
 
     pub fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<Fetched, Error> {
