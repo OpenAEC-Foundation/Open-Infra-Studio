@@ -592,7 +592,7 @@ fn layered(top_first: &[&Delivery], area: Option<[f64; 4]>) -> (Vec<[P3; 3]>, Ve
     let mut faces = Vec::new();
     let mut from = Vec::new();
     let area = area.map(|b| ([b[0], b[1]], [b[2], b[3]]));
-    let all: Vec<Above> = top_first.iter().map(|d| Above::new(&d.tin)).collect();
+    let all: Vec<Above> = top_first.iter().map(|d| Above::new(&d.tin)).map(|above| if area.is_none() { above.with_outline() } else { above }).collect();
     for (i, d) in top_first.iter().enumerate() {
         let e = all[i].extent;
         let above: Vec<&Above> = all[..i].iter().filter(|a| boxes_meet(a.extent, e)).collect();
@@ -660,6 +660,15 @@ impl<'a> Above<'a> {
 
     fn outline(&self) -> Option<&Outline> {
         self.outline.get_or_init(|| Outline::of(self.tin)).as_ref()
+    }
+
+    fn outline_at_hand(&self) -> Option<&Outline> {
+        self.outline.get()?.as_ref()
+    }
+
+    fn with_outline(self) -> Above<'a> {
+        self.outline();
+        self
     }
 }
 
@@ -743,15 +752,15 @@ fn cover(poly: Vec<XY>, above: &[&Above], tol: Tolerance, depth: u32, pieces: &m
         if !boxes_meet(a.extent, [lo[0], lo[1], hi[0], hi[1]]) {
             continue;
         }
-        if side > 4.0 * a.tin.cell() {
-            if a.outline().is_some_and(|o| !o.reaches(lo, hi)) {
-                if a.tin.height(area_centroid(&poly).1).is_some() {
-                    return true;
-                }
-                continue;
+        let large_here = side > 4.0 * a.tin.cell();
+        let outline = if large_here { a.outline() } else { a.outline_at_hand() };
+        if outline.is_some_and(|o| !o.reaches(lo, hi)) {
+            if a.tin.height(area_centroid(&poly).1).is_some() {
+                return true;
             }
-            large = true;
+            continue;
         }
+        large |= large_here;
         near.push(a);
     }
     if near.is_empty() {
@@ -1567,8 +1576,8 @@ impl Replacement {
             "{}; the old survey is on the V layers and no longer counts.",
             who.join("; ")
         );
-        let covers: Vec<Above> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.first == d.first)).map(|d| Above::new(&d.tin)).collect();
-        let earlier: Vec<Above> = olds.iter().map(|o| Above::new(&o.tin)).collect();
+        let covers: Vec<Above> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.first == d.first)).map(|d| Above::new(&d.tin).with_outline()).collect();
+        let earlier: Vec<Above> = olds.iter().map(|o| Above::new(&o.tin).with_outline()).collect();
         let mut bare = 0.0;
         for (i, d) in olds.iter().enumerate() {
             let e = earlier[i].extent;
