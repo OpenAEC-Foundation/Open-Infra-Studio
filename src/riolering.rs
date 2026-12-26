@@ -259,7 +259,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
     }
     let label = tr("GWSW-riolering", "GWSW sewers");
     let layers_used = entities.iter().map(|e| e.common().layer.as_str()).collect::<HashSet<_>>().len();
-    let (handles, completed) = bridge::credited(label, ["GWSW (Stichting RIONED / PDOK, CC0)".to_owned()], || {
+    let (written, completed) = bridge::credited(label, ["GWSW (Stichting RIONED / PDOK, CC0)".to_owned()], || {
         for spec in &layers {
             bridge::ensure_nlcs_layer(spec);
         }
@@ -268,16 +268,16 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         let kept: Vec<&std::ops::Range<usize>> = outgrown.iter().filter(|(old, _)| !old.iter().all(|(h, _)| removed.contains(h))).map(|(_, new)| new).collect();
         let completed = outgrown.len() - kept.len();
         let entities: Vec<EntityType> = entities.into_iter().enumerate().filter(|(i, _)| !kept.iter().any(|r| r.contains(i))).map(|(_, e)| e).collect();
-        let handles = bridge::add_imported_entities(label, "GWSW", entities)?;
-        if !handles.is_empty() {
+        let written = bridge::add_imported_entities(label, "GWSW", entities, crate::gis::crs::position("EPSG:28992", &site.crs))?;
+        if !written.drawn.is_empty() {
             bridge::note_as_shared(label, "GWSW", standing);
         }
-        Ok((handles, completed))
+        Ok((written, completed))
     })?;
     bridge::show_project_area();
     crate::civiel::api::note("aangevuld", completed);
     let parts: Vec<String> = counts.iter().filter(|(_, n)| *n > 0).map(|(t, n)| format!("{t}: {n}")).collect();
-    let mut msg = format!("GWSW — {} — {} {} {} {}.", parts.join(", "), handles.len(), tr("elementen op", "entities on"), layers_used, tr("NLCS-lagen", "NLCS layers"));
+    let mut msg = format!("GWSW — {} — {} {} {} {}.", parts.join(", "), written.in_drawing(), tr("elementen op", "entities on"), layers_used, tr("NLCS-lagen", "NLCS layers"));
     if without_status > 0 {
         msg.push_str(&t!(
             " {} objecten zeggen niet of ze bestaand of ontwerp zijn (GWSW StatusFunctioneren of WijzeVanInwinning): getekend als bestaand.",
@@ -304,7 +304,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         msg.push_str(&t!(" {} objecten stonden al in de tekening en zijn overgeslagen.", " {} objects were in the drawing already and were skipped.", skipped));
         msg.push_str(&combined_note);
     }
-    Ok(msg)
+    Ok(written.tell(msg))
 }
 
 #[cfg(test)]

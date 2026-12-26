@@ -60,7 +60,8 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let m = Model { name: name.clone(), line: line.clone(), start_station: al.start, columns, base, units, source: format!("BRO {} ({} {} m)", kinds.join(" + "), tr("binnen", "within"), num(req.radius, 0)) };
     progress(tr("Maaiveld langs de lijn…", "Ground along the line…").into());
     let was = crate::civiel::LaidOn::indexed("grondprofiel", &name)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(crate::civiel::graaf::laid_along(axis)?))?;
+    let terrains = crate::civiel::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &was.or(crate::civiel::graaf::laid_along(axis)?))?;
     let step = (opt.step.max(0.25)).min(len / 50.0).max(0.25);
     let n = ((len / step).ceil() as usize).clamp(2, 4000);
     let stations: Vec<f64> = (0..=n).map(|i| len * i as f64 / n as f64).collect();

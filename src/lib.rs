@@ -35,6 +35,7 @@ pub mod planning_commands;
 mod pointing;
 mod project;
 mod quantity_table;
+mod quick_hash;
 pub mod nlcs;
 mod object_data;
 pub mod nlcs_check;
@@ -1091,7 +1092,6 @@ fn words(cmd: &str) -> Vec<&str> {
 }
 
 fn adopt_geodata(host: &mut dyn HostApi) {
-    use ocs_plugin_api::host::codec::objects::ObjectType;
     if bridge::site().is_some() {
         return;
     }
@@ -1102,18 +1102,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     let Some(target) = bridge::target() else { return };
     std::thread::spawn(move || bridge::with_command_context(target, None, None, || {
         let Some(doc) = bridge::small_drawing() else { return };
-        let found = doc.objects.values().find_map(|o| match o {
-            ObjectType::GeoData(g) => Some(gis::geodata::GeoLocation {
-                coordinate_type: g.coordinate_type,
-                design_point: [g.design_point.x, g.design_point.y],
-                reference_point: [g.reference_point.x, g.reference_point.y],
-                definition: if g.coordinate_system_definition.is_empty() { g.coordinate_system_wkt.clone() } else { g.coordinate_system_definition.clone() },
-                unit_scale: g.horizontal_unit_scale,
-                north: [g.north_direction.x, g.north_direction.y],
-            }),
-            _ => None,
-        });
-        let Some(g) = found else { return };
+        let Some(g) = gis::geodata::GeoLocation::of_drawing(&doc) else { return };
         let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
         match gis::geodata::site_from(&g, unit).and_then(|mut site| {site.region=localisation::Region::at(site.lon,site.lat);bridge::adopt_site(&site).map(|stored| stored.then_some(site))}) {
             Ok(Some(site)) => {

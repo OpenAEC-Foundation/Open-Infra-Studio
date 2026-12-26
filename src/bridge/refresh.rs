@@ -29,6 +29,7 @@ pub(crate) struct Delivery {
     pub(crate) on_its_earlier_layer: fn(&EntityType, &EntityType) -> bool,
     pub(crate) left_out: HashMap<ObjectKey, LeftOut>,
     pub(crate) lies_at_no_height: fn(&EntityType) -> bool,
+    pub(crate) position: Position,
 }
 
 #[derive(Clone, Debug)]
@@ -53,13 +54,11 @@ pub(crate) enum LeftOut {
     HeightsNotFetched,
 }
 
-impl Default for Delivery {
-    fn default() -> Self {
-        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false, left_out: HashMap::new(), lies_at_no_height: |_| false, unrecorded: Vec::new(), on_its_earlier_layer: |_, _| false }
-    }
-}
-
 impl Delivery {
+    pub(crate) fn placed(position: Position) -> Self {
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false, left_out: HashMap::new(), lies_at_no_height: |_| false, unrecorded: Vec::new(), on_its_earlier_layer: |_, _| false, position }
+    }
+
     fn left_out_as_object(&self, entity: &EntityType) -> Option<LeftOut> {
         let key = object_key(entity.common().extended_data.get_record(XDATA_APP)?)?;
         self.left_out.get(&key).copied()
@@ -1072,6 +1071,7 @@ pub(crate) struct Refreshed {
     pub(crate) handed_over: usize,
     pub(crate) has_its_own_record: bool,
     pub(crate) without_contact_details: usize,
+    pub(crate) position: Position,
 }
 
 fn told_of_adding_nothing() -> &'static str {
@@ -1087,7 +1087,7 @@ impl Refreshed {
     }
 
     pub(crate) fn found_any(&self) -> bool {
-        !self.tell(String::new()).is_empty()
+        !self.tell_what_stood_here(String::new()).is_empty()
     }
 
     pub(crate) fn include(&mut self, other: Refreshed) {
@@ -1109,12 +1109,18 @@ impl Refreshed {
             *self.unrecorded.entry(removal).or_default() += count;
         }
         self.beside = self.beside.or(other.beside);
+        self.position.include(other.position);
         for (layer, count) in other.uncertain {
             *self.uncertain.entry(layer).or_default() += count;
         }
     }
 
     pub(crate) fn tell(&self, message: String) -> String {
+        let told = self.tell_what_stood_here(message);
+        if self.in_drawing() == 0 { told } else { self.position.follow(told) }
+    }
+
+    fn tell_what_stood_here(&self, message: String) -> String {
         use crate::lang::{tr, tr_format};
 
         let uncertain: usize = self.uncertain.values().sum();
@@ -1191,6 +1197,7 @@ struct Judged<'a> {
     relations: Relations,
     decision: Decision,
     beside: Option<f64>,
+    position: Position,
 }
 
 fn shifted_from(old: &Earlier, entity: &EntityType, piece: &Piece, per_metre: f64) -> Option<[f64; 2]> {
@@ -1256,7 +1263,7 @@ impl<'a> Judged<'a> {
             decision = decide(&mut earlier, &linked);
         }
         let beside = beside_the_new(&earlier, &decision.old, entities, &arriving);
-        Ok(Self { imports, unrecorded: &delivery.unrecorded, earlier, relations, decision, beside })
+        Ok(Self { imports, unrecorded: &delivery.unrecorded, earlier, relations, decision, beside, position: delivery.position.clone() })
     }
 
     fn standing(&self) -> impl Iterator<Item = (&EntityType, &Old)> {
@@ -1265,7 +1272,7 @@ impl<'a> Judged<'a> {
     }
 
     fn counted(&self) -> (Refreshed, Vec<(&EntityType, usize)>) {
-        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, beside: self.beside, ..Refreshed::default() };
+        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, beside: self.beside, position: self.position.clone(), ..Refreshed::default() };
         let mut updates = Vec::new();
         for (old, fate) in self.standing() {
             match fate {
