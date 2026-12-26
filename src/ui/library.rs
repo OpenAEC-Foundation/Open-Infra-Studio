@@ -195,10 +195,9 @@ impl LibraryPage {
                             View::Side => tr("Klik in de tekening waar de voorkant van het voertuig komt.", "Click where the front of the vehicle goes in the drawing."),
                         }.into()));
                     }
-                    if ui.button(tr("Veegpad", "Swept path")).on_hover_text(tr("Langs de lijn die in de tekening is gekozen, of langs een lijn die je aanwijst.", "Along the line selected in the drawing, or along a line you point out.")).clicked() {
-                        place::choose(v);
+                    if ui.button(tr("Veegpad", "Swept path")).on_hover_text(tr("Langs de lijn die in de tekening is gekozen, of langs een lijn die je aanklikt.", "Along the line selected in the drawing, or along a line you click.")).clicked() {
                         run(move || place::swept_by_hand(v));
-                        self.message = Some((true, tr("Is er geen lijn gekozen, wijs dan in de tekening de rijlijn aan. Met Enter is hij klaar.", "If no line is selected, point out the path in the drawing. Enter finishes it.").into()));
+                        self.message = Some((true, tr("Is er geen lijn gekozen, klik dan in de tekening op de lijn, boog of polylijn die het voertuig rijdt. Esc stopt.", "If no line is selected, click the line, arc or polyline the vehicle drives in the drawing. Esc stops.").into()));
                     }
                     let mut catalogue = |list: Vec<&'static Vehicle>| {
                         let view = self.view;

@@ -2011,7 +2011,7 @@ pub fn selection() -> Result<Vec<Handle>, String> {
     Err(crate::lang::tr("wat je geselecteerd had, staat niet meer in de tekening: selecteer het opnieuw", "what you had selected is no longer in the drawing: select it again").into())
 }
 
-fn selection_now() -> Result<Vec<Handle>, String> {
+pub fn selection_now() -> Result<Vec<Handle>, String> {
     match request(PluginRequest::GetSelection)? {
         PluginResponse::Selection(h) => Ok(h),
         other => Err(crate::lang::tr_format!("onverwacht antwoord op de selectie: {other:?}", "unexpected answer to the selection: {other:?}")),

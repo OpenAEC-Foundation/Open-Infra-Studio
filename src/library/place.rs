@@ -552,6 +552,10 @@ impl InteractiveCommand for SweptByHand {
         self.own_points.is_none()
     }
     fn on_object_pick(&mut self, line: Handle, _: [f64; 3]) -> CommandStep {
+        if !can_be_driven(line) {
+            bridge::info(not_a_road());
+            return CommandStep::NeedPoint;
+        }
         swept_along(line, self.options);
         CommandStep::Done
     }
@@ -572,17 +576,19 @@ impl InteractiveCommand for SweptByHand {
     }
 }
 
-pub fn swept_by_hand(v: &Vehicle) -> Result<(), String> {
-    let selected = bridge::selection()?;
-    let along = if selected.len() == 1 { selected_path(&selected).ok() } else { None };
-    let path = match along {
-        Some(path) => path,
-        None => match pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE", |drawn| points_along(drawn, Some(DRIVEN_ARC_STEP)))? {
-            Some(path) => path,
-            None => return Ok(()),
-        },
+fn not_a_road() -> &'static str {
+    tr("Daar kan geen voertuig langs rijden. Klik op een lijn, boog of polylijn.", "A vehicle cannot drive along that. Click a line, an arc or a polyline.")
+}
+
+pub fn swept_by_hand(v: &'static Vehicle) -> Result<(), String> {
+    choose(v);
+    let road = match bridge::selection()?.as_slice() {
+        [only] if can_be_driven(*only) => Some(*only),
+        _ => pointing::clicked_by_hand(can_be_driven, not_a_road())?,
     };
-    bridge::info(&swept_path(v, &path, &SweptOptions { every: SWEPT_EVERY, reverse: false, limit: None })?);
+    if let Some(road) = road {
+        bridge::info(&swept_path(v, &selected_path(&[road])?, &SweptOptions::default())?);
+    }
     Ok(())
 }
 
