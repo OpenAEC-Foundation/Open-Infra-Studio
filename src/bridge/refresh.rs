@@ -1063,7 +1063,8 @@ pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, d
 pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
     with_import_layers(label, Some(group), |layers| {
         let refreshed = layers.refresh_map_entities(entities, delivery)?;
-        let pictures: Vec<Handle> = super::entities(&refreshed.drawn)?.into_iter().flatten().filter(|drawn| matches!(drawn, EntityType::RasterImage(_))).map(|picture| picture.common().handle).collect();
+        let every_picture: HashSet<Handle> = query(serde_json::json!({"type": "RASTERIMAGE"}))?.iter().map(|picture| picture.common().handle).collect();
+        let pictures: Vec<Handle> = refreshed.drawn.iter().copied().filter(|drawn| every_picture.contains(drawn)).collect();
         image_to_back(&pictures, layers)?;
         Ok(refreshed)
     })
