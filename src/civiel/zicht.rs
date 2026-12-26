@@ -168,6 +168,10 @@ impl Available {
 }
 
 pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
+    sample_sight(sg, s, forward, sg.max)
+}
+
+fn sample_sight(sg: &Sight, s: f64, forward: bool, need: f64) -> Available {
     let len = sg.al.length() / sg.f;
     let dirn = if forward { 1.0 } else { -1.0 };
     let lane = sg.lane * dirn;
@@ -183,9 +187,14 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
     let mut steepest = f64::MIN;
     let sub = step.min(1.0);
     let mut sampled = 0.0;
-    let mut d = step;
+    let limit = sg.max.min(room);
+    let mut next = step;
     let mut reached = 0.0;
-    while d <= sg.max.min(room) + 1e-9 {
+    while reached < limit {
+        let d = if reached < need && need < next { need } else { next }.min(limit);
+        if d == next {
+            next += step;
+        }
         while sampled + sub <= d + 1e-9 {
             sampled += sub;
             steepest = steepest.max(((sg.road)(s + dirn * sampled) - z_eye) / sampled);
@@ -193,7 +202,7 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
         let t = s + dirn * d;
         let z_obj = (sg.road)(t) + sg.object;
         if profile.is_none() && steepest > (z_obj - z_eye) / d + 1e-9 {
-            profile = Some(d - step);
+            profile = Some(reached);
         }
         let obj_xy = plan_at(t);
         if terrain.is_none() {
@@ -210,20 +219,19 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
                     let Some((t, z)) = tin.at(p) else { continue };
                     sg.read.borrow_mut().insert(t);
                     if z / sg.f > line + 1e-6 {
-                        terrain = Some(d - step);
+                        terrain = Some(reached);
                         break;
                     }
                 }
             }
         }
         if plan.is_none() && sg.obstacles.blocked(eye_xy, obj_xy) {
-            plan = Some(d - step);
+            plan = Some(reached);
         }
         reached = d;
         if profile.is_some() && (terrain.is_some() || sg.tin.is_none()) && (plan.is_some() || sg.obstacles.is_empty()) {
             break;
         }
-        d += step;
     }
     let free = reached.max(0.0);
     let end = room <= sg.max + 1e-9 && profile.is_none() && terrain.is_none() && plan.is_none();
@@ -235,6 +243,34 @@ pub fn available(sg: &Sight, s: f64, forward: bool) -> Available {
         plan: (!sg.obstacles.is_empty()).then(|| plan.unwrap_or(free).max(0.0)),
         end,
     }
+}
+
+fn coverage(rows: &[Available], need: f64) -> (usize, String) {
+    let incomplete = rows.iter().filter(|r| r.end && r.min() < need - 1e-9).count();
+    let checked = rows.len() - incomplete;
+    let label = if incomplete == 0 {
+        tx(format!("{checked} getoetst"), format!("{checked} assessed"))
+    } else {
+        tx(
+            format!("{checked} getoetst, {incomplete} niet te beoordelen door het aseinde"),
+            format!("{checked} assessed, {incomplete} inconclusive at the alignment boundary"),
+        )
+    };
+    (checked, label)
+}
+
+fn clear_result(checked: usize, need: f64) -> String {
+    let distance = need.to_string().with_decimal_mark();
+    if checked == 0 {
+        return tx(
+            format!("nergens voldoende aslengte om {distance} m zicht te toetsen"),
+            format!("insufficient alignment length to assess {distance} m at any sampled station"),
+        );
+    }
+    tx(
+        format!("geen tekort vastgesteld bij de toetsing aan {distance} m"),
+        format!("no shortfall detected at assessed stations (required {distance} m)"),
+    )
 }
 
 pub fn deficits(rows: &[Available], need: f64) -> Vec<(f64, f64, f64, &'static str)> {
@@ -341,6 +377,23 @@ fn cause_text(c: &str) -> &'static str {
     }
 }
 
+fn search_limit(need: f64, requested: Option<f64>) -> Result<f64, String> {
+    if !need.is_finite() || need <= 0.0 {
+        return Err(crate::lang::tr("NODIG moet positief en eindig zijn", "NODIG must be positive and finite").into());
+    }
+    if requested.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+        return Err(crate::lang::tr("MAX moet positief en eindig zijn", "MAX must be positive and finite").into());
+    }
+    let limit = requested.unwrap_or((need * 1.5).max(100.0)).clamp(10.0, 1500.0);
+    if limit < need {
+        return Err(tx(
+            format!("De zoekafstand ({} m) is kleiner dan de vereiste zichtafstand ({} m). Controleer MAX en de ontwerpcriteria. De bovengrens is 1500 m.", limit.to_string().with_decimal_mark(), need.to_string().with_decimal_mark()),
+            format!("The search limit ({limit} m) is below the required sight distance ({need} m). Check MAX and the design criteria. The upper limit is 1500 m."),
+        ));
+    }
+    Ok(limit)
+}
+
 pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let doc = super::document(&["as", "ontwerpprofiel", "tin"], &req.axis.into_iter().collect::<Vec<_>>())?;
@@ -352,6 +405,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         .need
         .or_else(|| crit.as_ref().and_then(|(_, _, l)| l.stopzicht.as_ref().map(|v| v.v)))
         .ok_or_else(|| crate::lang::tr("geen stopzicht: kies ontwerpcriteria (CIV_DESIGN_CRITERIA of RICHTLIJN= CATEGORIE= V=) of geef NODIG=<m>", "no stopping sight distance: choose design criteria (CIV_DESIGN_CRITERIA or RICHTLIJN= CATEGORIE= V=) or give NODIG=<m>").to_string())?;
+    let max = search_limit(need, req.max)?;
     let pick = |given: Option<f64>, from: fn(&ontwerpcriteria::Guideline) -> &Option<ontwerpcriteria::Value>, default: f64| -> (f64, String) {
         match (given, crit.as_ref().and_then(|(g, _, _)| from(g).as_ref().map(|v| (v.v, g.cite(v))))) {
             (Some(v), _) => (v, crate::lang::tr("opgegeven", "given").to_string()),
@@ -401,7 +455,6 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let edges = obstacle_edges(&doc, &req.layers);
     let n_edges = edges.len();
     let grid = EdgeGrid::new(edges, 10.0 * f);
-    let max = req.max.unwrap_or((need * 1.5).max(100.0)).clamp(10.0, 1500.0);
     let b = al.bbox();
     let reach = max * f;
     let mut ground = super::levering::surface(&doc, 'B', super::levering::Scope::Area([b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]))?;
@@ -428,7 +481,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let mut rows: Vec<Vec<Available>> = Vec::new();
     for (wi, fw) in ways.iter().enumerate() {
         progress(format!("{} {}/{} …", crate::lang::tr("Zichtafstanden", "Sight distances"), wi + 1, ways.len()));
-        rows.push(stations.iter().map(|s| available(&sg, *s, *fw)).collect());
+        rows.push(stations.iter().map(|s| sample_sight(&sg, *s, *fw, need)).collect());
     }
     let read: Vec<usize> = sg.read.take().into_iter().collect();
     if let Some(c) = ground.as_mut() {
@@ -444,6 +497,8 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let mut runs: Vec<(String, Out)> = Vec::new();
     let asked = super::rerun::question((&req.choice, req.need, req.eye, req.object, req.lane, req.clear, &req.layers));
     let mut all_deficits = Vec::new();
+    let mut counts = Vec::new();
+    let mut assessed = 0;
     let graph_h = 50.0 * k;
     let row = 8.0 * k;
     let head = 34.0 * k;
@@ -490,7 +545,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             s += lstep;
         }
         out.put(&frame, pl(vec![[at[0], gy(need)], [x1, gy(need)]], &frame));
-        let t = ctx.text([x1 + 2.0 * k, gy(need)], &format!("{} {} m", crate::lang::tr("nodig", "required"), comma(need, 0)), 1.8, 0.0, &frame_t, None);
+        let t = ctx.text([x1 + 2.0 * k, gy(need)], &format!("{} {} m", crate::lang::tr("nodig", "required"), need.to_string().with_decimal_mark()), 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         let kinds: [(&str, fn(&Available) -> Option<f64>); 3] = [
             (crate::lang::tr("profiel", "profile"), |r| Some(r.profile)),
@@ -544,12 +599,20 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             }
         }
         let way = if *fw { crate::lang::tr("met de stationering mee", "along the stationing") } else { crate::lang::tr("tegen de stationering in", "against the stationing") };
+        let (checked, counts_here) = coverage(rs, need);
+        assessed += checked;
         let title = tx(format!("Zichtafstand {name} — {way}"), format!("Sight distance {name} — {way}"));
-        let t = ctx.text([x0, y1 + 9.0 * k], &title, 3.5, 0.0, &frame_t, None);
+        if checked < rs.len() {
+            let t = ctx.text([x0, y1 + 8.0 * k], &counts_here, 1.8, 0.0, &frame_t, None);
+            out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+        }
+        counts.push(format!("{way}: {counts_here}"));
+        let title_offset = if checked < rs.len() { 13.0 } else { 9.0 };
+        let t = ctx.text([x0, y1 + title_offset * k], &title, 3.5, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         let sub = tx(
-            format!("stopzicht {} m ({need_src}) · ooghoogte {} m · objecthoogte {} m · weg: {surface_label} · rijlijn {} m", comma(need, 0), comma(eye, 2), comma(object, 2), comma(req.lane, 2)),
-            format!("stopping sight {} m ({need_src}) · eye {} m · object {} m · road: {surface_label} · driver's line {} m", comma(need, 0), comma(eye, 2), comma(object, 2), comma(req.lane, 2)),
+            format!("stopzicht {} m ({need_src}) · ooghoogte {} m · objecthoogte {} m · weg: {surface_label} · rijlijn {} m", need.to_string().with_decimal_mark(), comma(eye, 2), comma(object, 2), comma(req.lane, 2)),
+            format!("stopping sight {} m ({need_src}) · eye {} m · object {} m · road: {surface_label} · driver's line {} m", need.to_string().with_decimal_mark(), comma(eye, 2), comma(object, 2), comma(req.lane, 2)),
         );
         let t = ctx.text([x0, y1 + 4.0 * k], &sub, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
@@ -588,16 +651,18 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             .collect::<Vec<_>>(),
     );
     let n = handles.len();
+    let counts = counts.join(" · ");
     if all_deficits.is_empty() {
+        let result = clear_result(assessed, need);
         return Ok(tx(
-            format!("{name}: overal minstens {} m zicht ({} stations; {}) — {n} elementen.", comma(need, 0), stations.len() * ways.len(), surface_label),
-            format!("{name}: at least {} m sight everywhere ({} stations; {}) — {n} entities.", comma(need, 0), stations.len() * ways.len(), surface_label),
+            format!("{name}: {result} ({counts}; {surface_label}) — {n} elementen."),
+            format!("{name}: {result} ({counts}; {surface_label}) — {n} entities."),
         ));
     }
     let list: Vec<String> = all_deficits.iter().take(6).map(|(_, (a, b, w, c))| format!("{}–{} {} m ({})", station(al.start + a), station(al.start + b), comma(*w, 0), cause_text(c))).collect();
     Ok(tx(
-        format!("{name}: {} tekort(en) aan zicht (nodig {} m): {} — {n} elementen.", all_deficits.len(), comma(need, 0), list.join("; ")),
-        format!("{name}: {} sight deficit(s) (required {} m): {} — {n} entities.", all_deficits.len(), comma(need, 0), list.join("; ")),
+        format!("{name}: {} tekort(en) aan zicht (nodig {} m): {} ({counts}) — {n} elementen.", all_deficits.len(), need.to_string().with_decimal_mark(), list.join("; ")),
+        format!("{name}: {} sight deficit(s) (required {} m): {} ({counts}) — {n} entities.", all_deficits.len(), need.to_string().with_decimal_mark(), list.join("; ")),
     ))
 }
 
