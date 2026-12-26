@@ -161,15 +161,19 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }
         let record = emit::feature_data(feat);
         out.extend(emit::polylines(&lines, &layer, 1.0, Some(&record)));
-        out.extend(emit::markers(&points, &layer, text_h * 0.25, Some(&record)));
+        out.extend(emit::markers(&points, &layer, text_h * emit::POINT_MARKER_RADIUS, Some(&record)));
         if let Some(text) = opt.label_field.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text) {
-            let anchor = points
-                .first()
-                .copied()
-                .or_else(|| lines.iter().find(|(_, stroke)| stroke.is_closed()).and_then(|(r, _)| vector::label_point(r)))
+            if let Some(point) = points.first() {
+                out.push(emit::text_beside_point(*point, &text, text_h, &layer, Some(&record)));
+                continue;
+            }
+            let anchor = lines
+                .iter()
+                .find(|(_, stroke)| stroke.is_closed())
+                .and_then(|(r, _)| vector::label_point(r))
                 .or_else(|| lines.first().and_then(|(l, _)| emit::label_spot(l).map(|(p, _)| p)));
             if let Some(at) = anchor {
-                let rot = if points.is_empty() && lines.iter().all(|(_, stroke)| !stroke.is_closed()) { lines.first().and_then(|(l, _)| emit::label_spot(l)).map(|(_, a)| emit::readable(a)).unwrap_or(0.0) } else { 0.0 };
+                let rot = if lines.iter().all(|(_, stroke)| !stroke.is_closed()) { lines.first().and_then(|(l, _)| emit::label_spot(l)).map(|(_, a)| emit::readable(a)).unwrap_or(0.0) } else { 0.0 };
                 out.push(emit::text(at, &text, text_h, rot, &layer, Some(&record)));
             }
         }

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use ocs_plugin_api::host::{
     codec::{Color, EntityType, Handle, LineWeight},
-    CommandRequest, CommandStep, ExtendedDataRecord, HostApi, HostNotification, HostSettingValue, InteractiveCommand, InteractiveInputKind, LayerConfig, ObjectPickRef, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
+    CommandRequest, CommandStep, DrawOrderPlacement, ExtendedDataRecord, HostApi, HostNotification, HostSettingValue, InteractiveCommand, InteractiveInputKind, LayerConfig, ObjectPickRef, PluginRequestError, PluginRequestSender, PreviewWire, TableOperation, XDataValue, XRecordEntry, XRecordValue,
 };
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
@@ -4390,82 +4390,24 @@ impl ImportLayers {
 }
 
 pub(crate) const COMMAND_ACTIVE: &str = "a command is already active; cancel it first";
-const SCRIPT_COMMANDS_OFF: &str = "running commands from a script is turned off (SCRIPTCOMMANDS = 0); turn it on at the command line with SCRIPTCOMMANDS 1";
-
-fn run_draw_order(handles: &[Handle], command: &str) -> Result<Option<&'static str>, String> {
-    let select = |handles| {
-        match request(PluginRequest::SetSelection { handles })? {
-            PluginResponse::SelectionResult(result) => result,
-            other => Err(format!("SetSelection: {other:?}")),
-        }
-    };
-    let previous = selection_now()?;
-    select(handles.to_vec())?;
-    let moved = run_on_target(command);
-    let restored = select(previous);
-    let notice = match moved {
-        Ok(()) => None,
-        Err(error) => Some(match error.as_str() {
-            "commands act on the active document; switch to it first" => crate::lang::tr(
-                "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat de tekening niet meer actief is.",
-                "Map images were placed. Draw order was skipped because the drawing is no longer active.",
-            ),
-            COMMAND_ACTIVE => crate::lang::tr(
-                "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat er al een tekenopdracht actief is.",
-                "Map images were placed. Draw order was skipped because another drawing command is active.",
-            ),
-            SCRIPT_COMMANDS_OFF => crate::lang::tr(
-                "Kaartbeelden geplaatst. De tekenvolgorde is overgeslagen omdat SCRIPTCOMMANDS uitstaat.",
-                "Map images were placed. Draw order was skipped because SCRIPTCOMMANDS is off.",
-            ),
-            _ => return Err(error),
-        }),
-    };
-    restored.map(|()| notice)
+fn set_draw_order(RasterMove { handles, under }: RasterMove) -> Result<(), String> {
+    let placement = under.map_or(DrawOrderPlacement::Back, |reference| DrawOrderPlacement::Under(vec![reference]));
+    match request(PluginRequest::SetDrawOrder { handles, placement })? {
+        PluginResponse::SetDrawOrderResult(result) => result,
+        other => Err(format!("SetDrawOrder: {other:?}")),
+    }
 }
 
-pub(crate) fn image_to_back(new: &[Handle], layers: &mut ImportLayers) -> Result<(), String> {
+pub(crate) fn image_to_back(new: &[Handle]) -> Result<(), String> {
     if new.is_empty() {
         return Ok(());
     }
     let rasters = query(serde_json::json!({"type": "RASTERIMAGE"}))?;
-    let imported: HashSet<Handle> = new.iter().copied().collect();
-    let owner = rasters.iter().find(|e| imported.contains(&e.common().handle))
-        .map(|e| e.common().owner_handle);
-    let Some(owner) = owner else {
-        return Err(crate::lang::tr("OCS gaf de geplaatste kaartbeelden niet terug", "OCS did not return the placed map images").into());
-    };
-    let older: Vec<_> = rasters.into_iter().filter_map(|e| {
-        let c = e.common();
-        (c.owner_handle == owner && !imported.contains(&c.handle))
-            .then(|| (c.handle, c.layer.clone()))
-    }).collect();
-    let current = effective_draw_order(owner);
-    let moves = raster_draw_order(older.iter().map(|(handle, _)| *handle), new, current.as_deref());
-    if moves.is_empty() {
-        return Ok(());
-    }
-    let moved_handles: HashSet<_> = moves.iter().flat_map(|step| step.handles.iter().copied()).collect();
-    layers.unlock(older.iter().filter(|(handle, _)| moved_handles.contains(handle)).map(|(_, name)| name.clone()))?;
-    let moved = (|| {
-        for step in moves {
-            let command = match step.under {
-                Some(reference) => format!("DRAWORDER UNDER {:X}", reference.value()),
-                None => "DRAWORDER_BACK".to_owned(),
-            };
-            if let Some(notice) = run_draw_order(&step.handles, &command)? {
-                return Ok::<_, String>(Some(notice));
-            }
-        }
-        Ok(None)
-    })();
-    if !layers.relock.is_empty() {
-        let scope = begin_layer_undo(crate::lang::tr("Kaartlagen vergrendelen", "Lock map layers"));
-        scope?;
-    }
-    if let Some(message) = moved? {
-        crate::civiel::api::note("tekenvolgorde_overgeslagen", message);
-        push_info(message);
+    let owner = rasters.iter().map(EntityType::common).find(|c| new.contains(&c.handle)).map(|c| c.owner_handle)
+        .ok_or(crate::lang::tr("OCS gaf de geplaatste kaartbeelden niet terug", "OCS did not return the placed map images"))?;
+    let older = rasters.iter().map(EntityType::common).filter(|c| c.owner_handle == owner && !new.contains(&c.handle)).map(|c| c.handle);
+    if let Err(why) = raster_draw_order(older, new, effective_draw_order(owner).as_deref()).into_iter().try_for_each(set_draw_order) {
+        push_info(&crate::lang::tr_format!("Kaartbeelden geplaatst, maar niet achter de lijnen gelegd: {why}", "Map images were placed, but not put behind the lines: {why}"));
     }
     Ok(())
 }
@@ -4707,6 +4649,29 @@ pub fn execute(command: &str) -> Result<(), String> {
 
 pub fn zoom_extents() {
     let _ = zoom_keeping_selection("ZOOMEXTENTS");
+}
+
+const A_SPECK_OF_THE_VIEW: f64 = 0.02;
+
+fn project_area() -> Option<[f64; 4]> {
+    site().zip(target()).map(|(site, target)| site.drawing_rect(target.unit_factor))
+}
+
+fn project_area_is_in_view() -> bool {
+    project_area().zip(view_rect()).is_some_and(|(area, view)| {
+        let overlaps = area[2] >= view[0] && area[0] <= view[2] && area[3] >= view[1] && area[1] <= view[3];
+        overlaps && (area[2] - area[0]).max(area[3] - area[1]) > A_SPECK_OF_THE_VIEW * (view[2] - view[0])
+    })
+}
+
+pub(crate) fn show_project_area() {
+    if project_area_is_in_view() {
+        return;
+    }
+    match project_area() {
+        Some([w, s, e, n]) => drop(zoom_window([w, s], [e, n])),
+        None => zoom_extents(),
+    }
 }
 
 pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
@@ -5147,55 +5112,6 @@ mod tests {
     }
 
     #[test]
-    fn draw_order_restores_selection_and_reports_refusals() {
-        use ocs_plugin_api::host::PluginRequestError;
-
-        struct Sender {
-            command: Result<(), &'static str>,
-            restore: Result<(), &'static str>,
-            selections: Mutex<Vec<Vec<Handle>>>,
-        }
-        impl PluginRequestSender for Sender {
-            fn request(&self, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
-                Ok(match req {
-                    PluginRequest::GetSelection => PluginResponse::Selection(vec![Handle::new(1)]),
-                    PluginRequest::SetSelection { handles } => {
-                        let mut selections = self.selections.lock().unwrap();
-                        selections.push(handles);
-                        let result = if selections.len() == 1 { Ok(()) } else { self.restore };
-                        PluginResponse::SelectionResult(result.map_err(str::to_string))
-                    }
-                    PluginRequest::RunCommand { request: CommandRequest::Run { line } } => {
-                        assert_eq!(line, "DRAWORDER_BACK");
-                        assert_eq!(*self.selections.lock().unwrap(), [vec![Handle::new(2)]]);
-                        PluginResponse::CommandResult(self.command.map(|()| ocs_plugin_api::host::CommandOutcome {
-                            status: "completed".into(),
-                            ..Default::default()
-                        }).map_err(str::to_string))
-                    }
-                    other => panic!("unexpected request: {other:?}"),
-                })
-            }
-        }
-
-        let run = |command, restore| {
-            let sender = Arc::new(Sender { command, restore, selections: Mutex::default() });
-            let target = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-            let result = with_command_context(target, None, None, || run_draw_order(&[Handle::new(2)], "DRAWORDER_BACK"));
-            assert_eq!(*sender.selections.lock().unwrap(), [vec![Handle::new(2)], vec![Handle::new(1)]]);
-            result
-        };
-        let inactive_tab = Err("commands act on the active document; switch to it first");
-        let active_command = Err("a command is already active; cancel it first");
-        assert_eq!(run(Ok(()), Ok(())), Ok(None));
-        assert!(run(inactive_tab, Ok(())).unwrap().is_some());
-        assert!(run(active_command, Ok(())).unwrap().is_some());
-        assert!(run(Err(SCRIPT_COMMANDS_OFF), Ok(())).unwrap().is_some());
-        assert_eq!(run(active_command, Err("restore failed")), Err("restore failed".into()));
-        assert_eq!(run(Err("DRAWORDER failed"), Ok(())), Err("DRAWORDER failed".into()));
-    }
-
-    #[test]
     fn entity_chunks_share_one_undo_group() {
         use ocs_plugin_api::host::codec::entities::Point;
         use ocs_plugin_api::host::PluginRequestError;
@@ -5548,6 +5464,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 }
                 Q::GetSystemVariable { name } if name == "CTAB" => A::SystemVariable(Some(HostSettingValue::Text(self.layout.lock().unwrap().clone()))),
                 Q::GetSystemVariable { name } if name == "CVPORT" => A::SystemVariable(Some(HostSettingValue::Number(if *self.layout.lock().unwrap() == "Model" { 2.0 } else { 1.0 }))),
+                Q::GetSystemVariable { name } if matches!(name.as_str(), "VIEWCTR" | "VIEWSIZE" | "SCREENSIZE") => A::SystemVariable(None),
                 Q::GetSystemVariable { name } if name == "CLAYER" => {
                     A::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Text(self.clayer.lock().unwrap().clone())))
                 }

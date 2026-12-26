@@ -1,6 +1,7 @@
 use super::*;
 use crate::gis::vector::{clip_area, clip_line};
 use crate::object_data::PART_APP;
+use ocs_plugin_api::host::codec::Vector3;
 use std::mem::Discriminant;
 
 #[derive(Clone, Debug, Default)]
@@ -122,6 +123,7 @@ impl Look {
 struct Piece {
     print: u64,
     shape: u64,
+    shape_on_its_point: Option<u64>,
     form: Discriminant<EntityType>,
     kind: Option<String>,
     id: Option<String>,
@@ -136,6 +138,7 @@ impl Piece {
         Self {
             print,
             shape: shape(entity).unwrap_or(print),
+            shape_on_its_point: shape_on_its_point(entity),
             form: std::mem::discriminant(entity),
             kind: value_of(entity, &KINDS),
             id: value_of(entity, &IDS)
@@ -149,6 +152,10 @@ impl Piece {
             layer: normalize_name(&entity.common().layer),
             look: Look::of(entity),
         }
+    }
+
+    fn shapes(&self) -> impl Iterator<Item = u64> {
+        std::iter::once(self.shape).chain(self.shape_on_its_point)
     }
 
     fn may_be(&self, other: &Piece) -> bool {
@@ -167,18 +174,31 @@ impl Piece {
     }
 }
 
+fn mm(at: f64) -> i64 {
+    (at * 1e3).round() as i64
+}
+
+fn text_shape(value: &str, at: Vector3) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hash = std::hash::DefaultHasher::new();
+    ("text", value, mm(at.x), mm(at.y)).hash(&mut hash);
+    hash.finish()
+}
+
+fn shape_on_its_point(entity: &EntityType) -> Option<u64> {
+    let EntityType::Text(text) = entity else { return None };
+    Some(text_shape(&text.value, crate::emit::point_beside_text(text)?))
+}
+
 fn shape(entity: &EntityType) -> Option<u64> {
     use std::hash::{Hash, Hasher};
 
-    let mm = |at: f64| (at * 1e3).round() as i64;
     let mut hash = std::hash::DefaultHasher::new();
     match entity {
         EntityType::Circle(circle) => ("circle", mm(circle.center.x), mm(circle.center.y)).hash(&mut hash),
-        EntityType::Text(text) => {
-            let at = crate::emit::text_anchor(text);
-            ("text", &text.value, mm(at.x), mm(at.y)).hash(&mut hash);
-        }
-        EntityType::MText(text) => ("text", &text.value, mm(text.insertion_point.x), mm(text.insertion_point.y)).hash(&mut hash),
+        EntityType::Text(text) => return Some(text_shape(&text.value, crate::emit::text_anchor(text))),
+        EntityType::MText(text) => return Some(text_shape(&text.value, text.insertion_point)),
         EntityType::RasterImage(image) => ("image", outline(entity)?.iter().map(|p| [mm(p[0]), mm(p[1])]).collect::<Vec<_>>(), image.insertion_point.z.to_bits()).hash(&mut hash),
         EntityType::Hatch(_) => {
             let rounded: Vec<[i64; 2]> = outline(entity)?.iter().map(|p| [mm(p[0]), mm(p[1])]).collect();
@@ -506,7 +526,7 @@ fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], 
 fn file_relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], delivery: &Delivery) -> Relations {
     let known = |import: &ImportRecord| import.service.clone().unwrap_or_else(|| import.id.clone());
     let prints: HashSet<u64> = arriving.iter().map(|piece| piece.print).collect();
-    let shapes: HashSet<u64> = arriving.iter().map(|piece| piece.shape).collect();
+    let shapes: HashSet<u64> = arriving.iter().flat_map(Piece::shapes).collect();
     let objects: HashSet<(&Option<String>, &str)> = arriving.iter().filter_map(|piece| Some((&piece.kind, piece.id.as_deref()?))).collect();
     let file = match &delivery.service {
         Service::OneOfFiles(name) => Some(name.as_str()),
@@ -760,6 +780,12 @@ impl<'a> Rule<'a> {
         found.first().copied()
     }
 
+    fn keep(&mut self, at: usize, new: usize) {
+        self.old[at] = if self.earlier[at].mine { Old::Yours } else { Old::Left };
+        self.new[new] = New::Stands;
+        self.stands[new] = Some(self.earlier[at].handle());
+    }
+
     fn settle(&mut self, at: usize, new: usize) {
         (self.old[at], self.new[new]) = match self.earlier[at].mine {
             true => (Old::Yours, New::Stands),
@@ -771,18 +797,23 @@ impl<'a> Rule<'a> {
     fn same_shape(&mut self) {
         let mut by_shape: HashMap<u64, Vec<usize>> = HashMap::new();
         for (at, piece) in self.arriving.iter().enumerate() {
-            by_shape.entry(piece.shape).or_default().push(at);
+            for shape in piece.shapes() {
+                by_shape.entry(shape).or_default().push(at);
+            }
         }
-        for at in self.open(Relation::Same).into_iter().chain(self.open(Relation::Unknown)) {
+        for at in [Relation::Same, Relation::Unknown, Relation::Other].into_iter().flat_map(|relation| self.open(relation)).collect::<Vec<_>>() {
             let old = &self.earlier[at];
             let same = self.relation[at] == Relation::Same;
+            let says_the_same = !same && old.piece.text.is_some();
             if !self.delivery.complete && matches!(old.now, EntityType::RasterImage(_)) {
                 continue;
             }
             let found = by_shape.get(&old.piece.shape).into_iter().flatten().copied()
-                .find(|&new| self.new[new] == New::Open && self.may_be(at, new) && (same || self.same_older_map(at, new)));
-            if let Some(new) = found {
-                self.settle(at, new);
+                .find(|&new| self.new[new] == New::Open && self.may_be(at, new) && (same || says_the_same || self.relation[at] == Relation::Unknown && self.same_older_map(at, new)));
+            match found {
+                Some(new) if says_the_same => self.keep(at, new),
+                Some(new) => self.settle(at, new),
+                None => {}
             }
         }
     }
@@ -1132,7 +1163,7 @@ pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, d
         let refreshed = layers.refresh_map_entities(entities, delivery)?;
         let every_picture: HashSet<Handle> = query(serde_json::json!({"type": "RASTERIMAGE"}))?.iter().map(|picture| picture.common().handle).collect();
         let pictures: Vec<Handle> = refreshed.drawn.iter().copied().filter(|drawn| every_picture.contains(drawn)).collect();
-        image_to_back(&pictures, layers)?;
+        image_to_back(&pictures)?;
         Ok(refreshed)
     })
 }

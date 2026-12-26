@@ -527,7 +527,11 @@ pub(crate) fn place_with_text(
     let delivery = bridge::Delivery { service, complete: data.skipped == 0, ..bridge::Delivery::default() };
     let refreshed = bridge::credited("IMRO-plangegevens", [source.to_owned()], || write_plan(&target, &rendered.layers, rendered.entities, group, &delivery))?;
     let count = refreshed.in_drawing();
-    bridge::zoom_extents();
+    if group == SERVICE_GROUP {
+        bridge::show_project_area();
+    } else {
+        bridge::zoom_extents();
+    }
     for warning in &data.warnings {
         progress(warning.clone());
     }
