@@ -384,7 +384,13 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
     }
 }
 
+pub(crate) const ARC_STEP: f64 = PI / 36.0;
+
 pub(crate) fn bulged(pts: &[([f64; 3], f64)], closed: bool) -> Vec<P3> {
+    bulged_in_steps(pts, closed, ARC_STEP)
+}
+
+fn bulged_in_steps(pts: &[([f64; 3], f64)], closed: bool, step: f64) -> Vec<P3> {
     let n = pts.len();
     let mut out = Vec::new();
     if n == 0 {
@@ -406,7 +412,7 @@ pub(crate) fn bulged(pts: &[([f64; 3], f64)], closed: bool) -> Vec<P3> {
                 let s = theta.signum();
                 let c = [mx - uy * d * s, my + ux * d * s];
                 let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
-                let steps = ((theta.abs() / (PI / 36.0)).ceil() as usize).max(2);
+                let steps = ((theta.abs() / step).ceil() as usize).max(2);
                 for k in 1..steps {
                     let t = a0 + theta * k as f64 / steps as f64;
                     let z = a[2] + (b[2] - a[2]) * k as f64 / steps as f64;
@@ -420,11 +426,15 @@ pub(crate) fn bulged(pts: &[([f64; 3], f64)], closed: bool) -> Vec<P3> {
 }
 
 pub(crate) fn arc_points(c: P3, r: f64, start: f64, end: f64) -> Vec<P3> {
+    arc_points_in_steps(c, r, start, end, ARC_STEP)
+}
+
+fn arc_points_in_steps(c: P3, r: f64, start: f64, end: f64, step: f64) -> Vec<P3> {
     let mut sweep = end - start;
     if sweep <= 0.0 {
         sweep += 2.0 * PI;
     }
-    let steps = ((sweep / (PI / 36.0)).ceil() as usize).max(2);
+    let steps = ((sweep / step).ceil() as usize).max(2);
     (0..=steps).map(|k| {
         let t = start + sweep * k as f64 / steps as f64;
         [c[0] + r * t.cos(), c[1] + r * t.sin(), c[2]]
@@ -599,7 +609,11 @@ fn plane(e: &EntityType) -> Vector3 {
 }
 
 pub(crate) fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
-    let drawn = geometry_in_plane(e, units_per_metre)?;
+    geometry_in_steps(e, units_per_metre, ARC_STEP)
+}
+
+pub(crate) fn geometry_in_steps(e: &EntityType, units_per_metre: f64, step: f64) -> Option<Geom> {
+    let drawn = geometry_in_plane(e, units_per_metre, step)?;
     let normal = plane(e);
     if normal == Vector3::UNIT_Z {
         return Some(drawn);
@@ -612,7 +626,7 @@ pub(crate) fn geometry(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
     })
 }
 
-fn geometry_in_plane(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
+fn geometry_in_plane(e: &EntityType, units_per_metre: f64, step: f64) -> Option<Geom> {
     let line_or_area = |pts: Vec<P3>, closed: bool| -> Option<Geom> {
         if pts.len() < 2 {
             return None;
@@ -635,11 +649,11 @@ fn geometry_in_plane(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
         EntityType::Line(l) => Some(Geom::Line(vec![[l.start.x, l.start.y, l.start.z], [l.end.x, l.end.y, l.end.z]])),
         EntityType::LwPolyline(p) => {
             let v: Vec<([f64; 3], f64)> = p.vertices.iter().map(|v| ([v.location.x, v.location.y, p.elevation], v.bulge)).collect();
-            line_or_area(bulged(&v, p.is_closed), p.is_closed)
+            line_or_area(bulged_in_steps(&v, p.is_closed, step), p.is_closed)
         }
         EntityType::Polyline2D(p) => {
             let v: Vec<([f64; 3], f64)> = p.vertices.iter().map(|v| ([v.location.x, v.location.y, v.location.z], v.bulge)).collect();
-            line_or_area(bulged(&v, p.flags.is_closed()), p.flags.is_closed())
+            line_or_area(bulged_in_steps(&v, p.flags.is_closed(), step), p.flags.is_closed())
         }
         EntityType::Polyline3D(p) => {
             let mut v: Vec<P3> = p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect();
@@ -648,8 +662,8 @@ fn geometry_in_plane(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
             }
             line_or_area(v, p.flags.closed)
         }
-        EntityType::Arc(a) => Some(Geom::Line(arc_points([a.center.x, a.center.y, a.center.z], a.radius, a.start_angle, a.end_angle))),
-        EntityType::Circle(c) => line_or_area(arc_points([c.center.x, c.center.y, c.center.z], c.radius, 0.0, 2.0 * PI), true),
+        EntityType::Arc(a) => Some(Geom::Line(arc_points_in_steps([a.center.x, a.center.y, a.center.z], a.radius, a.start_angle, a.end_angle, step))),
+        EntityType::Circle(c) => line_or_area(arc_points_in_steps([c.center.x, c.center.y, c.center.z], c.radius, 0.0, 2.0 * PI, step), true),
         EntityType::Ellipse(el) => {
             let (a, ratio) = (el.major_axis.x.hypot(el.major_axis.y), el.minor_axis_ratio);
             let rot = el.major_axis.y.atan2(el.major_axis.x);
@@ -657,7 +671,7 @@ fn geometry_in_plane(e: &EntityType, units_per_metre: f64) -> Option<Geom> {
             if sweep <= 0.0 {
                 sweep += 2.0 * PI;
             }
-            let steps = ((sweep / (PI / 36.0)).ceil() as usize).max(2);
+            let steps = ((sweep / step).ceil() as usize).max(2);
             let pts: Vec<P3> = (0..=steps).map(|k| {
                 let t = el.start_parameter + sweep * k as f64 / steps as f64;
                 let (x, y) = (a * t.cos(), a * ratio * t.sin());

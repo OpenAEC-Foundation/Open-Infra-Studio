@@ -1,16 +1,56 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::geoexport::{geometry, Geom};
 use crate::gis::vector::{label_point, point_in_ring, AreaId};
-use crate::hoeveelheden::ring_key;
+use crate::hoeveelheden::{millimetres, ring_key};
 use crate::identity::{self, Identities};
 use crate::object_data::{self, Part};
-use crate::things::shape::Ring;
+use crate::things::shape::{Geometry, Ring};
 
 const EDGE_SLACK_M: f64 = 0.002;
+
+pub fn outline(geometry: &Geometry, f: f64) -> u64 {
+    let Geometry::Areas(areas) = geometry else { return 0 };
+    areas.iter().flatten().fold(0, |sum, ring| {
+        let corners: Vec<[i64; 2]> = ring.iter().map(|p| p.map(|v| millimetres(v, f))).collect();
+        let edges = corners.iter().zip(corners.iter().cycle().skip(1)).filter(|(a, b)| a != b);
+        edges.fold(sum, |sum, (a, b)| sum.wrapping_add(hashed(&(a.min(b), a.max(b)))))
+    })
+}
+
+pub fn hashed(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub struct Counted<Row> {
+    outlines: HashMap<(Row, u64), Vec<f64>>,
+}
+
+impl<Row> Default for Counted<Row> {
+    fn default() -> Self {
+        Counted { outlines: HashMap::new() }
+    }
+}
+
+impl<Row: Eq + Hash> Counted<Row> {
+    pub fn before(&mut self, row: Row, outline: u64, area: f64) -> bool {
+        if area <= 0.0 {
+            return false;
+        }
+        let areas = self.outlines.entry((row, outline)).or_default();
+        let before = areas.iter().any(|a| (a - area).abs() <= 1e-3 * area);
+        if !before {
+            areas.push(area);
+        }
+        before
+    }
+}
 
 pub struct Hole {
     pub handle: Handle,

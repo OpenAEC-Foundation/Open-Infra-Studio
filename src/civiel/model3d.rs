@@ -487,6 +487,7 @@ struct PhotoGround {
     bron: super::Hoogtebron,
     foto: crate::gis::foto::Photo,
     grid: crate::gis::terrain::Grid,
+    gaps: String,
     photo: image::RgbaImage,
     px: f64,
 }
@@ -509,10 +510,11 @@ fn ground_to_fetch(ctx: &Ctx, cell: Option<f64>, photo: Option<&str>) -> Result<
 fn photo_ground(GroundToFetch { bron, foto, bbox, cell }: GroundToFetch, progress: &dyn Fn(String)) -> Result<PhotoGround, String> {
     progress(format!("{} {}…", bron.label(), crate::lang::tr("ophalen", "fetching")));
     let mut grid = bron.src.fetch(bbox, cell, progress)?;
+    let gaps = bron.src.gaps_said(&grid);
     fill_gaps(&mut grid.z, grid.w, grid.h);
-    let gb = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
+    let gb = grid.bbox();
     let (photo, px) = foto.image(&bron.src.crs, gb, (grid.cell / 4.0).max(0.25), progress)?;
-    Ok(PhotoGround { bron, foto, grid, photo, px })
+    Ok(PhotoGround { bron, foto, grid, gaps, photo, px })
 }
 
 pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -523,7 +525,7 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
 
 fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::lang::tr;
-    let PhotoGround { bron, foto, grid, photo, px } = ground;
+    let PhotoGround { bron, foto, grid, gaps, photo, px } = ground;
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     progress(tr("Terrein kleuren…", "Colouring the terrain…").into());
     let to_site = crate::gis::vector::data_to_site(&site, &bron.src.crs, &[])?;
@@ -567,7 +569,14 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: ctx.site.as_ref().map(|site| site.drawing_rect(ctx.f)), ..Delivery::default() };
+    let [west, south, east, north] = site.drawing_rect(f);
+    let edge = grid.cell * f;
+    let [x0, y0, x1, y1] = grid.bbox();
+    let drawn = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].into_iter()
+        .map(|corner| to_site(corner).map(|q| site.to_drawing(q, f)).map(|q| [q[0], q[1], q[0], q[1]]))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|corners| corners.into_iter().reduce(crate::bridge::union));
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::default() };
     let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
     let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
@@ -589,6 +598,7 @@ fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String))
         tr("elementen op", "elements on"),
         layer.name
     );
+    msg.push_str(&gaps);
     if let Some(note) = foto.licence_note() {
         msg.push(' ');
         msg.push_str(note);
@@ -601,7 +611,7 @@ fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::ter
     G.get_or_init(Default::default)
 }
 
-fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) -> Result<f64, String> {
+fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) -> Result<(f64, String), String> {
     let mut cache = water_ground().lock().unwrap();
     if cache.as_ref().is_none_or(|(bb, _)| *bb != b) {
         let bron = super::hoogtebron(ctx)?;
@@ -611,7 +621,7 @@ fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) ->
     }
     let grid = &cache.as_ref().unwrap().1;
     let wet = grid.z.iter().filter(|z| !z.is_finite() || (**z as f64) < level).count();
-    Ok(wet as f64 / grid.z.len().max(1) as f64)
+    Ok((wet as f64 / grid.z.len().max(1) as f64, grid.beside_said()))
 }
 
 pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -651,11 +661,11 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
         let handles = out.write_handles(crate::lang::tr("Waterpeil", "Water level"))?;
         crate::bridge::index_add("waterpeil", "vlak", &handles, true);
     }
-    let share = share_below(&ctx, b, level, progress)?;
+    let (share, beside) = share_below(&ctx, b, level, progress)?;
     super::api::note("peil_m_nap", level);
     super::api::note("aandeel_lager", (share * 1000.0).round() / 1000.0);
     Ok(crate::lang::tr_format!(
-        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.", "Water level {} m: {:.0} % of the project area lies lower (AHN ground){}.",
+        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.{beside}", "Water level {} m: {:.0} % of the project area lies lower (AHN ground){}.{beside}",
         nap(level, 2),
         share * 100.0,
         if moved > 0 { crate::lang::tr(" — vlak verschoven", " — surface moved") } else { crate::lang::tr(" — watervlak geplaatst op T-…-OG-WATER-G", " — water surface placed on T-…-OG-WATER-G") }
