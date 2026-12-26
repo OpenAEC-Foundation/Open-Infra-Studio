@@ -13,6 +13,7 @@
 
 **What to do in drawings you already have.** Opening a drawing moves nothing by itself.
 
+- **Typing a command with a space in it:** the space bar works as Enter in Open CAD Studio. Before you type one of the commands below, click the button with the space sign, left of the command line (**Literal spaces**). Click it again when you are done. Did you type `CIV_TIN …` without it? Then a second terrain came over the old one: one Ctrl+Z takes it out.
 - **KLIC, in this order:**
   1. **Import the delivery again.** Nothing is drawn twice. Did you last import it with v2026.52.2 or older? Then do it as described under 2026.52.3 below. With v2026.52.3 only the cut-off precaution areas change place; the answer names more objects as updated, because their object data is renewed.
   2. **Cross sections:** type `CIV_PROFILES_UPDATE`. Sections that cross KLIC are out of date once and are drawn again. Look at every section afterwards.
@@ -29,7 +30,7 @@
   1. Type `GIS_IMPORT_REMOVE LIST` and look for "BGT in 3D" and "Terrain with aerial photo" ("Terrein met luchtfoto" in Dutch).
   2. Type `GIS_IMPORT_REMOVE` with the id at the start of that line, for each old one. This also works on locked layers, and the flat BGT stays.
   3. Run the command again. Had you already run it? Then the list shows two lines: remove the one with the older date and run the command once more.
-- **Sewers from GWSW:** a sewer that v2026.52.3 or older took over keeps its pressure mains, and pipes without a stated system, as combined sewer. To correct it:
+- **Sewers from GWSW:** a sewer that v2026.52.3 or older took over keeps its pressure mains, and pipes without a stated system, as combined sewer. **Did you change that sewer yourself after taking it over**, such as a level or a size? The steps below take those changes away. Keep a copy of the drawing, write the changes down and make them again afterwards. To correct it:
   1. The import locked the layers, and `ERASE` skips what is locked. Type `-LAYER U *`, press Enter and then Esc; this also unlocks layers you locked yourself.
   2. Erase everything of that sewer from GWSW, also the manhole numbers, labels and connection points. Leave the sewers you drew yourself.
   3. Load the GWSW data again and type `CIV_SEWER_GWSW`. Does loading say that objects were in the drawing already? Then something of the old sewer was left: undo, and erase that too.
@@ -70,10 +71,12 @@
 - **The depths in a KLIC delivery are not used.** In 3D and in sections every depth is assumed. Planned and out-of-use objects lie on the same layers as what is in use; the status is in the object data, and on the label where there is one.
 - **A KLIC delivery of another place comes in without a word.** Compare the place of the delivery with your project before you place it.
 - **The sewer check can still pass a pipe that is too small when a pipe has settled.** `CIV_SEWER_GWSW` turns a gravity pipe round whose end lies more than 1 mm higher than its start. The text under 2026.52.3 below says how to see it and what to do.
+- **`CIV_SEWER_UPDATE` with `PUTNR=` and `BOB=` does nothing to a sewer from GWSW**, although the answer names the new invert. Pipes taken over keep their levels.
 - **The sewer check counts every pipe from GWSW as round**, with the width as diameter. A wide, low rectangular pipe that is too small can pass, and a GWSW export says round. Look at the shape before you take the sewer over, and work out those pipes yourself.
 - **Quantities count buildings too often when 3D buildings are in the drawing.** Count before you place them, or select one flat building, type `SELECTSIMILAR`, and tick **Selected entities only**.
 - **Quantities can still count a hatched area wrong in a few cases**, without a word:
   - **Two areas of the same size next to each other, where only one has a closed outline**, such as the two halves of a ring or a circle: they can count as one area. Give both a closed outline.
+  - **A closed 3D polyline with a hatch in it** still counts twice, as before. Select only the outline and tick **Selected entities only**.
   - **An area that you hatched twice.** Hatched first round an island and then whole, the island stays out of the area: erase the hatch round the island. A circle hatched once by picking a point and once by selecting it counts double after you erase the circle: erase one of the two hatches.
   - **A hatch on the layer of its outline, but with the layer name in lower case**, counts beside the outline. Select the hatch, type `CHPROP`, then `LA` and the name of the layer as the outline has it.
 - **In the centre of Utrecht most manholes from GWSW come in twice**, because the data of another municipality holds a copy of them. The text under 2026.52.3 below has a line that takes them out.
@@ -172,8 +175,9 @@ If you come from an older version, read the notes below as well. In the Plugin M
   - **What you can do now:** count before you place the 3D buildings. Did you just place them? Press Ctrl+Z, count, and press Ctrl+Y to get them back. In a finished drawing, type `SELECTSIMILAR`, click the outline of one flat building and press Enter; then open **Quantities** and tick **Selected entities only**.
 - **Known fault, repaired in 2026.52.4: quantities count an area twice when you drew a hatch in it.** A rectangle of 10 × 10 m with a hatch then gives 2 pieces and 200 m² instead of 1 piece and 100 m². No message says so. It happens on layers without an NLCS name, and with an ellipse also on NLCS layers. A circle with a hatch counts as 2 pieces, with the right area. It is in the window, the CSV file and the table in the drawing. Areas from the BGT and from the library of the Civiel tab count right.
   - **An island in the hatch is added instead of taken off**, on NLCS layers too: a hatch of 10 × 10 m with an island of 4 × 4 m gives 116 m² instead of 84 m². Work out such an area yourself.
-  - **What you can do now:** select only the outlines, not the hatches, open **Quantities**, tick **Selected entities only** and click **Calculate**. The figures are then right. This does not work for the table in the drawing: `GIS_QUANTITIES_TABLE` counts everything, also with a selection.
+  - **What you can do now:** select only the outlines, not the hatches, open **Quantities**, tick **Selected entities only** and click **Calculate**. The figures are then right, except for an area with an island. This does not work for the table in the drawing: `GIS_QUANTITIES_TABLE` counts everything, also with a selection.
   - **Or put the hatches on a layer of their own.** Outline and hatch then each get a row. Use the row of the outline and do not add the two up. The hatch of a circle shows 0 m² there.
+- **Known fault, not repaired yet: a new invert for a manhole of a sewer from GWSW is not used.** `CIV_SEWER_UPDATE PUTNR=K1 BOB=3.40` answers "manhole K1: invert +3.40", but the pipes you took over with `CIV_SEWER_GWSW` keep the levels they had. **Look at the invert in the drawing after such a change**, and do not go by the answer.
 - **Known fault, not repaired yet: in the centre of Utrecht most manholes come in twice.** The sewer data (GWSW) of "Barneveld" holds an old copy of that area, and `GIS_Q_GWSW` draws it on top of Utrecht's own. In a test area of 500 × 500 m that gave 983 points and 292 names too many, so manholes, gullies and pumps are counted far too high. The lengths of the pipes are right. We have only seen it there.
   - **How to see it:** click a manhole and look in the properties under the extended data. The first row, `OPENINFRA`, holds the name of the data set: `…dataset=Barneveld`, where Utrecht's own says `dataset=Utrecht` or `dataset=Utrecht_Aansluitingen`. Make the panel wider if the text is cut off.
   - **What you can do now:** save your drawing, paste this line on the command line and press Enter. It erases only what came from Barneveld and answers with the number of objects. In our test that was 1,275, and everything of Utrecht stayed. One Ctrl+Z brings it back. The sewer layers (`B-XX-RI-…`) are unlocked after it; lock them again if you want. Do this again after you fetch the sewers again.
