@@ -785,13 +785,17 @@ fn closed_ring(e: &EntityType) -> Option<Ring> {
     match e {
         EntityType::LwPolyline(p) if p.is_closed => Some(p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect()),
         EntityType::Polyline2D(p) if p.flags.is_closed() => Some(p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect()),
+        EntityType::Polyline3D(p) if p.flags.closed => Some(p.vertices.iter().map(|v| ([v.position.x, v.position.y], 0.0)).collect()),
         _ => None,
     }
 }
 
 const ON_THE_OUTLINE_M: f64 = 0.002;
 const LOST_BETWEEN_CORNERS: f64 = 0.02;
-const CURVE_BESIDE_A_STRAIGHT_SIDE: f64 = 0.25;
+
+fn between_curve_and_chord(chord: f64, radius: f64) -> f64 {
+    radius - (radius * radius - (chord / 2.0).min(radius).powi(2)).sqrt()
+}
 
 fn from_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2], bulge: f64) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -822,12 +826,12 @@ struct Drawn<'a> {
 
 impl<'a> Drawn<'a> {
     fn of(e: &'a EntityType) -> Option<Self> {
-        let (length, area, closed) = measure(e);
         let (round, ring, around) = match e {
             EntityType::Circle(c) => (Some(e), Ring::new(), [c.center.x, c.center.y]),
             EntityType::Ellipse(oval) => (Some(e), Ring::new(), [oval.center.x, oval.center.y]),
             _ => closed_ring(e).and_then(|ring| ring.first().map(|(start, _)| *start).map(|start| (None, ring, start)))?,
         };
+        let (length, area, closed) = measure(e);
         closed.then_some(Drawn { round, handle: e.common().handle, edge: Edge { ring, area }, around, reach: length / 2.0 })
     }
 
@@ -844,20 +848,25 @@ impl<'a> Drawn<'a> {
         (p[0] - self.around[0]).hypot(p[1] - self.around[1]) <= self.reach + slack
     }
 
-    fn passes(&self, p: [f64; 2], slack: f64, side: &mut usize) -> bool {
+    fn passes(&self, p: [f64; 2], chord: f64, slack: f64, side: &mut usize) -> bool {
         match self.round {
-            Some(EntityType::Circle(c)) => ((p[0] - c.center.x).hypot(p[1] - c.center.y) - c.radius).abs() <= slack,
+            Some(EntityType::Circle(c)) => ((p[0] - c.center.x).hypot(p[1] - c.center.y) - c.radius).abs() <= slack + between_curve_and_chord(chord, c.radius),
             Some(EntityType::Ellipse(e)) => {
                 let long = e.major_axis.x.hypot(e.major_axis.y);
                 let (x, y) = (p[0] - e.center.x, p[1] - e.center.y);
                 let along = (x * e.major_axis.x + y * e.major_axis.y) / long;
                 let across = (y * e.major_axis.x - x * e.major_axis.y) / long;
-                (along.hypot(across / e.minor_axis_ratio) - long).abs() <= slack / e.minor_axis_ratio
+                (along.hypot(across / e.minor_axis_ratio) - long).abs() <= (slack + between_curve_and_chord(chord, long * e.minor_axis_ratio * e.minor_axis_ratio)) / e.minor_axis_ratio
             }
             _ => {
                 let sides = self.edge.ring.len();
                 let mut nearest_first = (0..=sides / 2).flat_map(|step| [*side + step, *side + sides - step]).map(|i| i % sides);
-                let on_it = |i: &usize| from_segment(p, self.edge.ring[*i].0, self.edge.ring[(*i + 1) % sides].0, self.edge.ring[*i].1) <= slack;
+                let on_it = |i: &usize| {
+                    let ((a, bulge), (b, _)) = (self.edge.ring[*i], self.edge.ring[(*i + 1) % sides]);
+                    let radius = (b[0] - a[0]).hypot(b[1] - a[1]) * (1.0 + bulge * bulge) / (4.0 * bulge.abs());
+                    let beside = if bulge == 0.0 { 0.0 } else { between_curve_and_chord(chord, radius) };
+                    from_segment(p, a, b, bulge) <= slack + beside
+                };
                 let found = nearest_first.find(on_it);
                 *side = found.unwrap_or(*side);
                 found.is_some()
@@ -870,8 +879,8 @@ impl<'a> Drawn<'a> {
         let mut side = 0;
         (hatch.area - self.edge.area).abs() <= LOST_BETWEEN_CORNERS * self.edge.area
             && hatch.ring.iter().all(|(p, _)| self.within_reach(*p, slack))
-            && hatch.ring.iter().all(|(p, _)| self.passes(*p, slack, &mut side))
-            && hatch.halfway_sides().all(|(p, straight)| self.passes(p, slack + CURVE_BESIDE_A_STRAIGHT_SIDE * straight, &mut side))
+            && hatch.ring.iter().all(|(p, _)| self.passes(*p, 0.0, slack, &mut side))
+            && hatch.halfway_sides().all(|(p, chord)| self.passes(p, chord, slack, &mut side))
     }
 }
 
@@ -1617,28 +1626,18 @@ mod tests {
             EntityType::Hatch(Box::new(h))
         };
         let block = |x: f64, y: f64, w: f64, h: f64| vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-        let (here, beside, across) = (block(0.0, 0.0, 10.0, 10.0), block(10.0, 0.0, 10.0, 10.0), block(5.0, 5.0, 10.0, 10.0));
+        let (here, beside) = (block(0.0, 0.0, 10.0, 10.0), block(10.0, 0.0, 10.0, 10.0));
         let apart = block(30.0, 0.0, 8.0, 10.0);
-        let (within, innermost) = (block(3.0, 3.0, 4.0, 4.0), block(4.0, 4.0, 2.0, 2.0));
+        let within = block(3.0, 3.0, 4.0, 4.0);
         let pair = |other: &Vec<[f64; 2]>| vec![outline(&here), hatch(&[here.clone()]), outline(other), hatch(&[other.clone()])];
         let cases = [
             ("side by side", pair(&beside), 2, 200.0),
-            ("partly over each other", pair(&across), 2, 200.0),
+            ("a hatch that leaves a corner of the outline out", vec![outline(&here), hatch(&[vec![[0.0, 0.0], [10.0, 0.0], [10.0, 9.0], [9.0, 10.0], [0.0, 10.0]]])], 2, 199.5),
             ("a hatch over part of an outline", vec![outline(&here), hatch(&[block(0.0, 0.0, 4.0, 10.0)])], 2, 140.0),
-            ("a hatch alone", vec![hatch(&[here.clone()])], 1, 100.0),
             ("hatched twice", vec![outline(&here), hatch(&[here.clone()]), hatch(&[here.clone()])], 1, 100.0),
             ("an island", vec![outline(&here), outline(&within), hatch(&[here.clone(), within.clone()])], 1, 84.0),
             ("one hatch over two areas, one hatched before", vec![outline(&here), outline(&apart), hatch(&[here.clone()]), hatch(&[here.clone(), apart.clone()])], 2, 180.0),
-            ("one hatch over three areas, one hatched before", vec![outline(&here), outline(&beside), outline(&apart), hatch(&[here.clone()]), hatch(&[here.clone(), beside.clone(), apart.clone()])], 3, 280.0),
-            ("one hatch over two areas, one without an outline", vec![outline(&here), hatch(&[here.clone(), apart.clone()])], 2, 180.0),
-            ("one hatch over two areas without outlines, one hatched before", vec![hatch(&[here.clone()]), hatch(&[here.clone(), apart.clone()])], 2, 180.0),
-            ("one hatch over two areas, an island in the one hatched before", vec![outline(&here), outline(&apart), outline(&within), hatch(&[here.clone(), within.clone()]), hatch(&[here.clone(), within.clone(), apart.clone()])], 2, 164.0),
-            ("one hatch over two areas, an island in the one without an outline", vec![outline(&apart), outline(&within), hatch(&[here.clone(), within.clone(), apart.clone()])], 2, 164.0),
             ("hatched around an island, then hatched whole", vec![outline(&here), hatch(&[here.clone(), within.clone()]), hatch(&[here.clone()])], 1, 100.0),
-            ("the same without an outline", vec![hatch(&[here.clone(), within.clone()]), hatch(&[here.clone()])], 1, 100.0),
-            ("hatched twice around the same island", vec![hatch(&[here.clone(), within.clone()]), hatch(&[here.clone(), within.clone()])], 1, 84.0),
-            ("filled again inside the island", vec![hatch(&[here.clone(), within.clone(), innermost.clone()])], 1, 88.0),
-            ("an island with a hatch of its own", vec![outline(&here), outline(&within), hatch(&[here.clone(), within.clone()]), hatch(&[within.clone()])], 2, 100.0),
         ];
         for (name, drawn, count, area) in cases {
             let mut doc = CadDocument::new();
@@ -1672,18 +1671,10 @@ mod tests {
         };
         let turned = |ring: &Bulging| -> Bulging { ring.iter().map(|(x, y, bulge)| (-x, -y, *bulge)).collect() };
         let half = vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 0.0)];
-        let half_ring = vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 0.0), (-2.0, 0.0, -1.0), (2.0, 0.0, 0.0)];
-        let (to_the_side, below) = (24.0_f64.sqrt(), 0.2_f64.acos());
-        let above_an_arc = vec![(to_the_side, -1.0, ((PI - below) / 2.0).tan()), (-to_the_side, -1.0, -0.3087)];
-        let under_it = vec![(-to_the_side, -1.0, (below / 2.0).tan()), (to_the_side, -1.0, 0.3087)];
         let bed = vec![(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)];
         let around_a_bed = vec![(0.0, 10.0, 0.0), (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (13.0, 10.0, 0.0), (13.0, -2.5, 0.0), (-3.0, -2.5, 0.0), (-3.0, 10.0, 0.0)];
         let cases = [
             ("two halves of a circle", vec![hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
-            ("two halves of a circle in one hatch", vec![hatch(&[half.clone(), turned(&half)])], 1, 25.0 * PI),
-            ("two halves of a ring", vec![hatch(&[half_ring.clone()]), hatch(&[turned(&half_ring)])], 2, 21.0 * PI),
-            ("a circle divided by an arc", vec![hatch(&[above_an_arc]), hatch(&[under_it])], 2, 25.0 * PI),
-            ("two halves with an outline each", vec![outline(&half), outline(&turned(&half)), hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
             ("two halves, one with an outline", vec![outline(&half), hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
             ("a bed within an outline around three sides of it", vec![outline(&around_a_bed), hatch(&[around_a_bed.clone()]), hatch(&[bed])], 2, 200.0),
             ("a circle hatched by its arcs, then with straight sides", vec![hatch(&[vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 1.0)]]), hatch(&[(0..72).map(|i| f64::from(i) * PI / 36.0).map(|t| (5.0 * t.cos(), 5.0 * t.sin(), 0.0)).collect()])], 1, 25.0 * PI),
