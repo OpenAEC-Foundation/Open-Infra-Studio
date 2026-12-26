@@ -208,7 +208,7 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
     let _sheet = SheetKept::open();
-    crate::identity::in_command(|| crate::gis::crs::Placement::for_command(f))
+    crate::identity::in_command(|| crate::sources::heights::in_command(|| crate::gis::crs::Placement::for_command(f)))
 }
 
 fn selected_at_the_start() -> Option<Vec<Handle>> {

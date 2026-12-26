@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -318,6 +319,51 @@ fn never() -> bool {
     false
 }
 
+enum Heard {
+    Answer,
+    Silence(Fault),
+}
+
+thread_local! { static HEARD_IN_THIS_COMMAND: RefCell<Option<HashMap<String, Heard>>> = const { RefCell::new(None) }; }
+
+pub(crate) fn in_command<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<HashMap<String, Heard>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HEARD_IN_THIS_COMMAND.set(self.0.take());
+        }
+    }
+    let _restore = Restore(HEARD_IN_THIS_COMMAND.replace(Some(HashMap::new())));
+    f()
+}
+
+fn silence_of(source: &Form) -> Option<Fault> {
+    HEARD_IN_THIS_COMMAND.with_borrow(|heard| match heard.as_ref()?.get(&source.id)? {
+        Heard::Silence(fault) => Some(fault.clone()),
+        Heard::Answer => None,
+    })
+}
+
+fn unless_silent<T>(source: &Form, ask: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+    if let Some(fault) = silence_of(source) {
+        return Err(fault);
+    }
+    let answer = ask();
+    let heard = match &answer {
+        Ok(_) => Some(Heard::Answer),
+        Err(fault @ Fault::Unreachable(_)) => Some(Heard::Silence(fault.clone())),
+        Err(_) => None,
+    };
+    if let Some(heard) = heard {
+        HEARD_IN_THIS_COMMAND.with_borrow_mut(|command| {
+            if let Some(command) = command {
+                command.entry(source.id.clone()).or_insert(heard);
+            }
+        });
+    }
+    answer
+}
+
 impl Ground {
     pub fn open(form: &Form, layer: Option<&str>, key: Option<&str>) -> Result<Ground, String> {
         if form.delivery != Delivery::Heights {
@@ -328,7 +374,7 @@ impl Ground {
             None => form.layers.first().ok_or_else(|| tr("het formulier heeft geen laag", "the form has no layer").to_string())?,
         };
         let key = key.map(str::to_owned);
-        let coverage = Server::new(form, layer, key.as_deref(), &never).coverage()?;
+        let coverage = unless_silent(form, || Server::new(form, layer, key.as_deref(), &never).coverage())?;
         let crs = form.crs.clone().unwrap_or_else(|| coverage.crs());
         crs::ensure(&crs)?;
         let meaning = form.meaning(&layer.name);
@@ -392,6 +438,9 @@ impl Ground {
     }
 
     fn fetch_ahead(&mut self, wanted: &[Wanted], cell: f64) {
+        if silence_of(&self.form).is_some() {
+            return;
+        }
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
         let server = Server::new(&self.form, &layer, self.key.as_deref(), &never);
         let step = wanted.first().map_or(cell, |first| self.step(first.bbox, cell));
@@ -402,7 +451,7 @@ impl Ground {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
         let server = Server::new(&self.form, &layer, self.key.as_deref(), &never);
         let step = self.step(bbox, cell);
-        let pieces = server.heights_on(tiles, self.coverage.as_mut(), bbox, step)?;
+        let pieces = unless_silent(&self.form, || server.heights_on(tiles, self.coverage.as_mut(), bbox, step))?;
         Ok(self.in_metres(pieces))
     }
 
@@ -456,7 +505,7 @@ impl Ground {
         let mut left = READS;
         loop {
             left -= 1;
-            let pieces = server.heights(self.coverage.as_mut(), bbox, cell)?;
+            let pieces = unless_silent(&self.form, || server.heights(self.coverage.as_mut(), bbox, cell))?;
             let pieces = self.in_metres(pieces);
             let Some((_, wrong)) = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied()) else { return Ok(pieces) };
             if left == 0 {
