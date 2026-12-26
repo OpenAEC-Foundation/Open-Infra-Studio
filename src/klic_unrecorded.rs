@@ -8,7 +8,7 @@ use crate::emit;
 use crate::gis::klic::{self, Levering};
 use crate::gis::vector::Rect;
 use crate::lang::{tr, tr_format};
-use crate::nlcs;
+use crate::nlcs::{self, Element};
 use crate::object_data::{data, value};
 
 pub(crate) const IN_PLAN: &str = "KLIC";
@@ -32,23 +32,38 @@ pub(crate) struct Standing {
     pub(crate) told: String,
 }
 
-pub(crate) fn standing(source: &str, lev: &Levering, arriving: &HashSet<String>) -> Standing {
-    let of_the_file = lev.number_of_the_file();
-    let found = bridge::without_record(|entity| {
-        let number = value(entity, "meldnummer").unwrap_or("");
+pub(crate) fn standing(source: &str, lev: &Levering, arriving: &HashSet<String>) -> Result<Standing, String> {
+    let (once, other) = (lev.number_when_drawn_by_the_file_name(), lev.other_delivery_in_the_file_name());
+    let numbered = |entity: &EntityType, number: Option<&str>| number.is_some_and(|number| value(entity, "meldnummer").unwrap_or("") == number);
+    let found = bridge::elements_of_klic(|entity| {
         value(entity, "bron") == Some(source)
-            && (!number.is_empty() && number == lev.meldnummer || number == of_the_file && id(entity).is_some_and(|id| arriving.contains(id)))
+            && (!lev.meldnummer.is_empty() && numbered(entity, Some(&lev.meldnummer))
+                || (numbered(entity, once) || numbered(entity, other)) && id(entity).is_some_and(|id| arriving.contains(id)))
     });
-    match found {
-        Ok(entities) => Standing { entities, ..Standing::default() },
-        Err(why) => Standing {
+    let (others, own): (Vec<_>, Vec<_>) = match found {
+        Ok(found) => found.into_iter().partition(|entity| numbered(entity, other)),
+        Err(why) => return Ok(Standing {
             told: tr_format!(
                 " LET OP: Open Infra kon niet zoeken naar deze levering zoals v2026.49.0 of ouder hem tekende ({why}). Stond hij al in deze tekening, dan staat hij er nu dubbel.",
                 " NOTE: Open Infra could not look for this delivery as v2026.49.0 or older drew it ({why}). If it was already in this drawing, it is there twice now.",
             ),
             ..Standing::default()
-        },
-    }
+        }),
+    };
+    let told = match (other, others.len()) {
+        (Some(other), standing) if standing > 0 => tr_format!(
+            " LET OP: de bestandsnaam noemt meldnummer {other}, maar in de levering staat {}. Elementen van {other} in deze tekening, van objecten die ook in deze levering zitten: {standing}. Die blijven staan, want ze kunnen van een andere levering zijn. Horen ze bij deze levering, dan kunnen die objecten er nu dubbel staan. Haal ze dan weg met GIS_IMPORT_REMOVE; met LIST erachter ziet u welke imports er zijn.",
+            " NOTE: the file name says notification number {other}, but the delivery itself says {}. Elements of {other} in this drawing, of objects that are in this delivery too: {standing}. They stay, because they can be from another delivery. If they belong to this delivery, those objects may be there twice now. Then take them out with GIS_IMPORT_REMOVE; with LIST after it you see which imports there are.",
+            lev.meldnummer,
+        ),
+        _ => String::new(),
+    };
+    let entities = bridge::without_record(own).map_err(|why| tr_format!(
+        "{}: niets getekend. Zo is niet te zien of deze levering hier al staat. {why}",
+        "{}: nothing was drawn. It cannot be seen whether this delivery is already here. {why}",
+        lev.import_label(),
+    ))?;
+    Ok(Standing { entities, told })
 }
 
 pub(crate) fn ids(lev: &Levering) -> HashSet<String> {
@@ -165,9 +180,18 @@ fn status_and_discipline(entity: &EntityType) -> Option<String> {
     nlcs::parse_layer(&entity.common().layer).ok().map(|layer| format!("{}-{}", layer.status.code(), layer.discipline))
 }
 
+fn element_then(entity: &EntityType, data: &Data) -> Element {
+    match entity {
+        EntityType::Text(_) => Element::T,
+        EntityType::Hatch(_) => Element::A,
+        EntityType::Circle(_) if !data.contains_key("soort") => Element::S,
+        _ => Element::G,
+    }
+}
+
 fn on_the_layer_of(entity: &EntityType, data: &Data, usual: &Option<String>) -> bool {
     nlcs::parse_layer(&entity.common().layer).ok().zip(object_then(data))
-        .is_some_and(|(layer, object)| layer.group == object.group && layer.object.eq_ignore_ascii_case(&object.name))
+        .is_some_and(|(layer, object)| layer.group == object.group && layer.object.eq_ignore_ascii_case(&object.name) && layer.element.eq_ignore_ascii_case(element_then(entity, data).code()))
         && status_and_discipline(entity) == *usual
 }
 
@@ -249,7 +273,60 @@ pub(crate) fn in_plan(standing: Vec<EntityType>, arriving: &[EntityType], projec
     for (at, settled) in beside_their_line {
         found[at] = settled;
     }
+    for (at, label) in moved_labels(&standing, &found, &objects) {
+        found[at] = Found::Changed(vec![label]);
+    }
     standing.into_iter().zip(found).map(|(now, found)| Unrecorded { now, found }).collect()
+}
+
+struct Objects<'a> {
+    displaced: HashSet<&'a str>,
+    in_place: HashSet<&'a str>,
+}
+
+fn by_place<'a>(standing: impl Iterator<Item = (&'a EntityType, &'a Found)>) -> Objects<'a> {
+    let (mut displaced, mut in_place) = (HashSet::new(), HashSet::new());
+    for (now, found) in standing.filter(|(now, _)| !matches!(now, EntityType::Text(_))) {
+        if let Some(id) = id(now) {
+            if matches!(found, Found::Unclear) { &mut displaced } else { &mut in_place }.insert(id);
+        }
+    }
+    displaced.retain(|id| !in_place.contains(id));
+    Objects { displaced, in_place }
+}
+
+fn moved_labels(standing: &[EntityType], found: &[Found], objects: &HashMap<(String, Form), Vec<usize>>) -> Vec<(usize, usize)> {
+    let taken: HashSet<usize> = found.iter().flat_map(|found| match found {
+        Found::AsDrawn(new) | Found::WholeOfTheCut(new) | Found::Changed(new) => new.as_slice(),
+        Found::Unclear => &[],
+    }).copied().collect();
+    let with_their_object = by_place(standing.iter().zip(found)).displaced;
+    let mut astray: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (at, (now, found)) in standing.iter().zip(found).enumerate() {
+        if let (EntityType::Text(_), Found::Unclear, Some(id)) = (now, found, id(now)) {
+            astray.entry(id).or_default().push(at);
+        }
+    }
+    astray.into_iter().filter(|(id, _)| !with_their_object.contains(id)).flat_map(|(_, labels)| {
+        let free: Vec<usize> = delivered_as(&standing[labels[0]], objects).iter().copied().filter(|new| !taken.contains(new)).collect();
+        if labels.len() <= free.len() { labels.into_iter().zip(free).collect() } else { Vec::new() }
+    }).collect()
+}
+
+pub(crate) fn told_of_the_kept_labels(unrecorded: &[Unrecorded], arriving: &[EntityType]) -> String {
+    let differing: Vec<(&str, &str)> = unrecorded.iter().filter_map(|old| match (&old.now, &old.found) {
+        (EntityType::Text(now), Found::Changed(new)) => match arriving.get(*new.first()?) {
+            Some(EntityType::Text(new)) if new.value != now.value => Some((now.value.as_str(), new.value.as_str())),
+            _ => None,
+        },
+        _ => None,
+    }).collect();
+    let Some((now, new)) = differing.first() else { return String::new() };
+    tr_format!(
+        " LET OP: labels die u had verplaatst of veranderd en die blijven staan met een andere tekst dan de levering nu geeft: {}. Bijvoorbeeld \"{now}\"; nu zou er \"{new}\" staan.",
+        " NOTE: labels you had moved or changed, that stay with a different text from what the delivery gives now: {}. For example \"{now}\"; it would say \"{new}\" now.",
+        differing.len(),
+    )
 }
 
 fn labels_then<'a>(now: &'a EntityType, lines: &'a [&EntityType], height: f64) -> impl Iterator<Item = EntityType> + 'a {
@@ -288,34 +365,47 @@ fn same_tube(now: &EntityType, then: &EntityType, per_metre: f64) -> bool {
         && shifts.iter().all(|[x, y, z]| x.hypot(*y) <= SAME_TUBE_IN_PLAN_M && *z <= SAME_TUBE_IN_HEIGHT_M)
 }
 
-pub(crate) fn in_model<'a>(standing: Vec<EntityType>, drawn_then: &HashMap<String, Vec<EntityType>>, arriving: impl Iterator<Item = &'a EntityType>, per_metre: f64) -> Vec<Unrecorded> {
-    let arriving: Vec<&EntityType> = arriving.collect();
-    let same_place: Vec<Option<&EntityType>> = standing.iter()
-        .map(|now| drawn_then.get(id(now)?)?.iter().find(|then| same_tube(now, then, per_metre))).collect();
+pub(crate) fn in_model<'a>(standing: Vec<EntityType>, drawn_then: &HashMap<String, Vec<(usize, EntityType)>>, arriving: impl Iterator<Item = &'a EntityType>, per_metre: f64) -> Vec<Unrecorded> {
+    let mut parts_now: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, new) in arriving.enumerate() {
+        if let (EntityType::Mesh(_), Some(id)) = (new, id(new)) {
+            parts_now.entry(id).or_default().push(at);
+        }
+    }
+    let same_place: Vec<Option<(usize, &EntityType)>> = standing.iter()
+        .map(|now| drawn_then.get(id(now)?)?.iter().find(|(_, then)| same_tube(now, then, per_metre)).map(|(part, then)| (*part, then))).collect();
     let usual = most_frequent(standing.iter().zip(&same_place).filter(|(_, then)| then.is_some()).filter_map(|(now, _)| status_and_discipline(now)));
-    standing.iter().zip(same_place).map(|(now, then)| {
-        let Some(then) = then else { return Unrecorded { now: now.clone(), found: Found::Unclear } };
-        let places = arriving.iter().enumerate().filter(|(_, new)| id(new) == id(now) && matches!(new, EntityType::Mesh(_))).map(|(at, _)| at).collect();
+    let found: Vec<Found> = standing.iter().zip(same_place).map(|(now, then)| {
+        let Some((part, then)) = then else { return Found::Unclear };
+        let object = id(now).unwrap_or_default();
+        let parts = parts_now.get(object).map_or(&[][..], Vec::as_slice);
+        let as_many_then = drawn_then[object].iter().map(|(part, _)| part + 1).max() == Some(parts.len());
         let on_its_layer = on_the_layer_of(now, &data(now), &usual);
         let untouched = on_its_layer && bridge::same_pen(now, then) && apart_from_place_and_size(now) == apart_from_place_and_size(then);
-        Unrecorded { now: now.clone(), found: if untouched { Found::AsDrawn(places) } else { Found::Changed(places) } }
-    }).collect()
+        match (untouched, as_many_then) {
+            (true, true) => Found::AsDrawn(vec![parts[part]]),
+            (true, false) => Found::AsDrawn(parts.to_vec()),
+            (false, true) => Found::Changed(vec![parts[part]]),
+            (false, false) => Found::Unclear,
+        }
+    }).collect();
+    standing.into_iter().zip(found).map(|(now, found)| Unrecorded { now, found }).collect()
 }
 
 pub(crate) fn refuse_to_draw_twice<'a>(label: &str, unrecorded: &[Unrecorded], arriving: impl Iterator<Item = &'a EntityType>) -> Result<(), String> {
-    const TOO_FEW_TO_REFUSE: usize = 10;
     let drawn: HashSet<&str> = arriving.filter(|entity| !matches!(entity, EntityType::Text(_))).filter_map(id).collect();
-    let twice: HashSet<&str> = unrecorded.iter().filter(|old| matches!(old.found, Found::Unclear) && !matches!(old.now, EntityType::Text(_))).filter_map(|old| id(&old.now)).filter(|id| drawn.contains(id)).collect();
-    if twice.len() <= TOO_FEW_TO_REFUSE || 2 * twice.len() <= drawn.len() || bridge::is_recorded(label) {
+    let objects = by_place(unrecorded.iter().map(|old| (&old.now, &old.found)));
+    let (twice, in_place) = (objects.displaced.intersection(&drawn).count(), objects.in_place.intersection(&drawn).count());
+    if twice <= in_place || bridge::is_recorded(label) {
         return Ok(());
     }
-    let (standing, twice, removal) = (unrecorded.len(), twice.len(), bridge::ImportRecord::id_without_record(&unrecorded[0].now));
+    let (standing, both, removal) = (unrecorded.len(), twice + in_place, bridge::ImportRecord::id_without_record(&unrecorded[0].now));
     let cause = match value(&unrecorded[0].now, "bron") == Some(IN_MODEL) {
         true => tr("Dat gebeurt bijvoorbeeld als de projectlocatie, de gemeten maaiveldhoogte of VERGROOT nu anders is.", "This happens for example when the project location, the measured ground height or VERGROOT is different now."),
         false => tr("Dat gebeurt bijvoorbeeld als de projectlocatie nu anders is, of als alles samen is verplaatst.", "This happens for example when the project location is different now, or when everything was moved together."),
     };
     Err(tr_format!(
-        "{label}: niets getekend. In deze tekening staan al {standing} elementen van deze levering zonder vastgelegde import. Zo tekende v2026.49.0 of ouder ze. {twice} objecten liggen anders dan ze nu getekend zouden worden, dus Open Infra kan niet zien wat u zelf hebt veranderd, en opnieuw tekenen zou ze dubbel geven. {cause} Haal de oude elementen weg met GIS_IMPORT_REMOVE {removal} en importeer daarna opnieuw. Let op: dat wist ook wat u zelf aan deze elementen hebt veranderd en wat u ervan hebt gekopieerd. Wilt u de oude elementen houden, dan hoeft u niets te doen: er is niets gewijzigd.",
-        "{label}: nothing was drawn. This drawing already holds {standing} elements of this delivery without a recorded import. That is how v2026.49.0 or older drew them. {twice} objects lie differently from how they would be drawn now, so Open Infra cannot see what you changed yourself, and drawing again would double them. {cause} Take the old elements out with GIS_IMPORT_REMOVE {removal} and import again. Note: that also erases what you changed on these elements yourself and what you copied from them. To keep the old elements you need not do anything: nothing was changed.",
+        "{label}: niets getekend. Elementen van deze levering die al in deze tekening staan zonder vastgelegde import: {standing}. Zo tekende v2026.49.0 of ouder ze. Objecten die anders liggen dan ze nu getekend zouden worden: {twice} van de {both}. Open Infra kan dus niet zien wat u zelf hebt veranderd, en opnieuw tekenen zou ze dubbel geven. {cause} Haal de oude elementen weg met GIS_IMPORT_REMOVE {removal} en importeer daarna opnieuw. Let op: dat wist ook wat u zelf aan deze elementen hebt veranderd en wat u ervan hebt gekopieerd. Wilt u de oude elementen houden, dan hoeft u niets te doen: er is niets gewijzigd.",
+        "{label}: nothing was drawn. Elements of this delivery that are already in this drawing without a recorded import: {standing}. That is how v2026.49.0 or older drew them. Objects that lie differently from how they would be drawn now: {twice} of {both}. So Open Infra cannot see what you changed yourself, and drawing again would double them. {cause} Take the old elements out with GIS_IMPORT_REMOVE {removal} and import again. Note: that also erases what you changed on these elements yourself and what you copied from them. To keep the old elements you need not do anything: nothing was changed.",
     ))
 }

@@ -658,7 +658,7 @@ impl<'a> Rule<'a> {
         self.delivery.unrecorded.iter().map(|old| {
             let handle = old.now.common().handle;
             let area = self.delivery.area.filter(|_| self.delivery.clipped);
-            if area.is_some_and(|area| reach(&old.now, area) == Reach::Outside) || !self.is_compared(&old.now) {
+            if area.is_some_and(|area| reach(&old.now, area) == Reach::Outside) || self.is_a_silent_label(&old.now) {
                 return Old::Aside;
             }
             if self.delivery.left_out_as_object(&old.now) == Some(LeftOut::HeightsNotFetched) {
@@ -685,11 +685,8 @@ impl<'a> Rule<'a> {
         }).collect()
     }
 
-    fn is_compared(&self, entity: &EntityType) -> bool {
-        let piece = Piece::of(entity);
-        let silent = !self.delivery.labels && piece.text.is_some();
-        let asked = self.delivery.asked.iter().any(|topic| topic == EVERYTHING) || self.arriving.iter().any(|new| new.id.is_some() && new.id == piece.id);
-        !silent && asked
+    fn is_a_silent_label(&self, entity: &EntityType) -> bool {
+        !self.delivery.labels && matches!(entity, EntityType::Text(_) | EntityType::MText(_))
     }
 
     fn open(&self, relation: Relation) -> Vec<usize> {

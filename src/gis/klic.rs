@@ -24,6 +24,11 @@ fn is_a_request_number(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
+fn is_as_the_kadaster_numbers(text: &str) -> bool {
+    const LETTER_AFTER_THE_YEAR: usize = 2;
+    text.is_ascii() && text.len() >= 8 && text.bytes().enumerate().all(|(at, c)| if at == LETTER_AFTER_THE_YEAR { c.is_ascii_alphabetic() } else { c.is_ascii_digit() })
+}
+
 fn notification_number(stem: &str) -> &str {
     match stem.strip_prefix("GI_gebiedsinformatielevering_") {
         Some(rest) => rest.split('_').next().unwrap_or(""),
@@ -367,10 +372,18 @@ impl Levering {
     }
 
     pub fn once_labelled(&self) -> Option<String> {
-        Some(format!("KLIC {}", self.number_of_the_file())).filter(|label| *label != self.import_label())
+        self.number_when_drawn_by_the_file_name().map(|number| format!("KLIC {number}"))
     }
 
-    pub fn number_of_the_file(&self) -> &str {
+    pub fn number_when_drawn_by_the_file_name(&self) -> Option<&str> {
+        Some(self.number_of_the_file()).filter(|number| *number != self.meldnummer && !is_as_the_kadaster_numbers(number))
+    }
+
+    pub fn other_delivery_in_the_file_name(&self) -> Option<&str> {
+        Some(self.number_of_the_file()).filter(|number| *number != self.meldnummer && is_as_the_kadaster_numbers(number))
+    }
+
+    fn number_of_the_file(&self) -> &str {
         notification_number(&self.file)
     }
 

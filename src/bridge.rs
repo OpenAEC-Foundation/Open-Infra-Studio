@@ -1377,7 +1377,7 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
     Some((entities, layers, size))
 }
 
-pub(crate) fn without_record(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
+pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
         Some(payload) => {
@@ -1394,9 +1394,17 @@ pub(crate) fn without_record(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<E
     let mut first = in_model;
     first["limit"] = 1.into();
     let model = query_page(&first)?.entities.first().map(|entity| entity.common().owner_handle);
-    let recorded: HashSet<Handle> = ImportRecord::all().iter().flat_map(ImportRecord::handles).collect();
-    found.retain(|entity| Some(entity.common().owner_handle) == model && !recorded.contains(&entity.common().handle));
+    found.retain(|entity| Some(entity.common().owner_handle) == model);
     Ok(found)
+}
+
+pub(crate) fn without_record(mut elements: Vec<EntityType>) -> Result<Vec<EntityType>, String> {
+    if elements.is_empty() {
+        return Ok(elements);
+    }
+    let recorded: HashSet<Handle> = ImportRecord::all_readable()?.iter().flat_map(ImportRecord::handles).collect();
+    elements.retain(|entity| !recorded.contains(&entity.common().handle));
+    Ok(elements)
 }
 
 pub(crate) fn is_recorded(label: &str) -> bool {
@@ -1644,11 +1652,15 @@ fn index_lock() -> &'static Mutex<()> {
 }
 
 pub fn json_record_read(name: &str) -> Option<String> {
+    json_record_asked(name).ok().filter(|text| !text.is_empty())
+}
+
+fn json_record_asked(name: &str) -> Result<String, String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    let Ok(PluginResponse::XRecordEntries(Ok(entries))) = request(PluginRequest::ReadXRecord { dictionary_path: path, name: name.into() }) else {
-        return None;
-    };
-    Some(record_text(entries)).filter(|text| !text.is_empty())
+    match request(PluginRequest::ReadXRecord { dictionary_path: path, name: name.into() })? {
+        PluginResponse::XRecordEntries(entries) => entries.map(record_text),
+        other => Err(format!("ReadXRecord: {other:?}")),
+    }
 }
 
 fn record_text(entries: Vec<XRecordEntry>) -> String {
@@ -3338,13 +3350,13 @@ impl ImportRecord {
         }
     }
 
-    pub(crate) fn without_record() -> Vec<ImportRecord> {
+    pub(crate) fn without_record() -> Result<Vec<ImportRecord>, String> {
         let of_klic = |entity: &EntityType| [crate::klic_unrecorded::IN_PLAN, crate::klic_unrecorded::IN_MODEL].contains(&crate::object_data::value(entity, "bron").unwrap_or_default());
         let mut imports: BTreeMap<String, Vec<EntityType>> = BTreeMap::new();
-        for entity in without_record(of_klic).unwrap_or_default() {
+        for entity in without_record(elements_of_klic(of_klic)?)? {
             imports.entry(Self::id_without_record(&entity)).or_default().push(entity);
         }
-        imports.into_iter().map(|(id, entities)| {
+        Ok(imports.into_iter().map(|(id, entities)| {
             let mut import = ImportRecord {
                 source: KLIC_GROUP.to_owned(),
                 label: match id.strip_suffix("-3D") {
@@ -3361,22 +3373,34 @@ impl ImportRecord {
             }).collect();
             import.set_elements(&elements);
             import
-        }).collect()
+        }).collect())
     }
 
     pub(crate) fn all() -> Vec<ImportRecord> {
+        Self::each().unwrap_or_default().into_iter().flatten().collect()
+    }
+
+    fn all_readable() -> Result<Vec<ImportRecord>, String> {
+        Self::each()?.into_iter().collect()
+    }
+
+    fn each() -> Result<Vec<Result<ImportRecord, String>>, String> {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let Ok(PluginResponse::XRecordNames(Ok(names))) = request(PluginRequest::ListXRecords { dictionary_path: path }) else {
-            return Vec::new();
+        let names = match request(PluginRequest::ListXRecords { dictionary_path: path })? {
+            PluginResponse::XRecordNames(names) => names.unwrap_or_default(),
+            other => return Err(format!("ListXRecords: {other:?}")),
         };
-        let mut all: Vec<ImportRecord> = names.iter().filter_map(|name| {
-            let id = name.strip_prefix(IMPORT_RECORD)?;
-            let mut record: ImportRecord = serde_json::from_str(&json_record_read(name)?).ok()?;
-            record.id = id.to_owned();
-            Some(record)
-        }).collect();
-        all.sort_by_key(|record| u64::from_str_radix(&record.id, 16).unwrap_or(u64::MAX));
-        all
+        let mut ids: Vec<&str> = names.iter().filter_map(|name| name.strip_prefix(IMPORT_RECORD)).collect();
+        ids.sort_by_key(|id| u64::from_str_radix(id, 16).unwrap_or(u64::MAX));
+        Ok(ids.into_iter().map(Self::read).collect())
+    }
+
+    fn read(id: &str) -> Result<ImportRecord, String> {
+        let read: Result<ImportRecord, String> = json_record_asked(&format!("{IMPORT_RECORD}{id}")).and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()));
+        read.map(|record| ImportRecord { id: id.to_owned(), ..record }).map_err(|why| crate::lang::tr_format!(
+            "Open Infra kan niet lezen wat in deze tekening over import {id} is vastgelegd ({why}). Probeer het opnieuw, of open een eerdere versie van de tekening.",
+            "Open Infra cannot read what this drawing recorded about import {id} ({why}). Try again, or open an earlier version of the drawing.",
+        ))
     }
 }
 

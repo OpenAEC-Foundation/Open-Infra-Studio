@@ -1730,7 +1730,7 @@ struct PathOnTheGround {
 }
 
 impl PathOnTheGround {
-    fn drawn_before_records(&self, old: &EntityType, scale: f64, f: f64) -> Vec<EntityType> {
+    fn drawn_before_records(&self, old: &EntityType, scale: f64, f: f64) -> Vec<(usize, EntityType)> {
         let data = crate::object_data::data(old);
         let read = |key: &str| data.get(key).map_or("", String::as_str);
         let number = |key: &str| read(key).replace(',', ".").parse::<f64>().ok().filter(|n| *n > 0.0);
@@ -1751,7 +1751,7 @@ impl PathOnTheGround {
                 let ground = ground * measured;
                 column(&mut m, [p[0], p[1], (ground - depth - 0.3) * f], [p[0], p[1], (ground - 0.05) * f], 0.25 * scale * f);
             }
-            m.finish("", colour, None)
+            m.finish("", colour, None).into_iter().enumerate()
         }).collect()
     }
 }
@@ -1837,12 +1837,12 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     let mut left_out: HashMap<ObjectKey, LeftOut> = HashMap::new();
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
     let total = lev.features.len();
-    let klic_unrecorded::Standing { entities, told: told_of_the_search } = klic_unrecorded::standing(klic_unrecorded::IN_MODEL, &lev, &klic_unrecorded::ids(&lev));
+    let klic_unrecorded::Standing { entities, told: told_of_the_search } = klic_unrecorded::standing(klic_unrecorded::IN_MODEL, &lev, &klic_unrecorded::ids(&lev))?;
     let mut standing: std::collections::HashMap<String, Vec<EntityType>> = Default::default();
     for old in entities {
         standing.entry(klic_unrecorded::id(&old).unwrap_or_default().to_owned()).or_default().push(old);
     }
-    let mut drawn_then: std::collections::HashMap<String, Vec<EntityType>> = Default::default();
+    let mut drawn_then: std::collections::HashMap<String, Vec<(usize, EntityType)>> = Default::default();
     for (i, feat) in lev.features.iter().enumerate() {
         if i % 200 == 0 {
             progress(format!("KLIC in 3D: {}/{total}…", i + 1));
