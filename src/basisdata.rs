@@ -167,6 +167,12 @@ pub(crate) fn bgt_marker(opt: &NlcsOptions, unit_factor: f64) -> f64 {
     opt.paper(0.5, unit_factor)
 }
 
+const WIDTH_OF_A_LETTER: f64 = 0.6;
+
+fn leaves_a_name_between(same: &[[f64; 2]], at: [f64; 2], length: f64) -> bool {
+    same.iter().all(|other| (at[0] - other[0]).hypot(at[1] - other[1]) > 2.0 * length)
+}
+
 fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, within: &HashMap<BgtKey, Rect>) -> Result<BgtDrawn, String> {
     let t = target()?;
     let f = t.unit_factor;
@@ -176,6 +182,7 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
     let own_area = site.drawing_rect(f);
     let mut prepared = std::collections::HashSet::new();
     let mut unmapped = 0usize;
+    let mut named: HashMap<String, Vec<[f64; 2]>> = HashMap::new();
     for (collection, features) in data {
         for feat in features {
             let before = batch.entities.len();
@@ -195,11 +202,22 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                 }
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
-                let mm = if collection == "openbareruimtelabel" { 2.5 } else { 1.8 };
+                let street = collection == "openbareruimtelabel";
+                let mm = if street { 2.5 } else { 1.8 };
                 let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
                 pairs.push(("nlcs", obj.id.to_string()));
                 let d = record(opt.object_data, pairs);
-                let ents = pts.iter().map(|p| emit::text(*p, &text, opt.paper(mm, f), emit::readable(angle), &spec.name, d.as_ref())).collect();
+                let letters = opt.paper(mm, f);
+                let length = letters * WIDTH_OF_A_LETTER * text.chars().count() as f64;
+                let same = named.entry(text.clone()).or_default();
+                let mut ents = Vec::new();
+                for p in pts {
+                    if street && !leaves_a_name_between(same, p, length) {
+                        continue;
+                    }
+                    same.push(p);
+                    ents.push(emit::text(p, &text, letters, emit::readable(angle), &spec.name, d.as_ref()));
+                }
                 batch.push(&spec, ents);
                 if batch.entities.len() > before {
                     prepared.extend(key);
