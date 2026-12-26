@@ -2880,7 +2880,7 @@ impl App {
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.project).hint_text(site.label.as_str()).desired_width(240.0));
                     ui.end_row();
                     ui.label(tr("Onderwerp", "Subject"));
-                    ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.subject).desired_width(240.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.subject).hint_text(SheetInfo::usual_subject()).desired_width(240.0));
                     ui.end_row();
                     ui.label(tr("Tekeningnummer", "Drawing number"));
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.number).desired_width(240.0));
