@@ -38,14 +38,14 @@ pub(crate) struct MapDestination {
 }
 
 impl MapDestination {
-    fn xyz(server: &MapServer) -> Self {
+    fn xyz(server: &MapServer, position: crs::Position) -> Self {
         let (layer, former) = bridge::map_layer("GIS", &server.name);
-        Self { layer, former, group: format!("XYZ-{}", server.name), owner: None, delivery: Delivery::default(), credit: Some(server.credit()) }
+        Self { layer, former, group: format!("XYZ-{}", server.name), owner: None, delivery: Delivery::placed(position), credit: Some(server.credit()) }
     }
 
-    fn named(name: &str, group: String) -> Self {
+    fn named(name: &str, group: String, position: crs::Position) -> Self {
         let (layer, former) = bridge::map_layer("GIS", name);
-        Self { layer, former, group, owner: None, delivery: Delivery::default(), credit: None }
+        Self { layer, former, group, owner: None, delivery: Delivery::placed(position), credit: None }
     }
 
     fn reserve(&mut self) -> Result<(), String> {
@@ -62,21 +62,21 @@ fn asked_of(name: &str, narrowed: Option<String>) -> Vec<String> {
     vec![format!("{name}{}", narrowed.unwrap_or_default())]
 }
 
-fn wms_destination(server: &MapServer, layer: &WmsLayer, complete: bool) -> MapDestination {
-    let mut destination = wms_destination_of(server, layer);
+fn wms_destination(server: &MapServer, layer: &WmsLayer, complete: bool, position: crs::Position) -> MapDestination {
+    let mut destination = wms_destination_of(server, layer, position);
     destination.delivery.complete = complete;
     destination
 }
 
-fn wms_destination_of(server: &MapServer, layer: &WmsLayer) -> MapDestination {
+fn wms_destination_of(server: &MapServer, layer: &WmsLayer, position: crs::Position) -> MapDestination {
     if layer.name.contains(',') {
         let (name, owner) = combination(&server.url, layer);
         let group = name.trim_start_matches("GIS-").to_owned();
-        MapDestination { layer: name, former: None, group, owner: Some(owner), delivery: Delivery::default(), credit: Some(server.credit()) }
+        MapDestination { layer: name, former: None, group, owner: Some(owner), delivery: Delivery::placed(position), credit: Some(server.credit()) }
     } else {
         let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
         let (service, narrowed) = crate::gis::http::service_identity(&server.url);
-        let delivery = Delivery { service: Service::Named(service), asked: asked_of(&layer.name, narrowed), ..Delivery::default() };
+        let delivery = Delivery { service: Service::Named(service), asked: asked_of(&layer.name, narrowed), ..Delivery::placed(position) };
         MapDestination { layer: name, former, group: format!("WMS-{}", layer.title), owner: None, delivery, credit: Some(server.credit()) }
     }
 }
@@ -85,12 +85,11 @@ pub fn wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, op
     let t = target()?;
     let placement = crs::Placement::start();
     let result = raster::import_wms(&Caller::ANONYMOUS, &placement, site, caps, layer, opt, &bridge::image_dir(), progress).map_err(|e| format!("{}. {e}", server.name))?;
-    let destination = wms_destination(server, layer, result.missing.is_empty());
+    let destination = wms_destination(server, layer, result.missing.is_empty(), placement.position_of_a_map(&site.crs));
     let label = format!("GIS WMS {}", layer.title);
     let (layer_name, refreshed) = place_map(site, std::slice::from_ref(&result.image), destination, t.unit_factor, fade, &label)?;
-    bridge::zoom_extents();
-    let summary = refreshed.tell(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result)));
-    Ok(with_note(summary, &placement, site))
+    bridge::show_project_area();
+    Ok(refreshed.tell(map_summary(site, false, &result.image, &wms_summary(server, &layer_name, &result))))
 }
 
 fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &str) -> String {
@@ -126,9 +125,9 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
     let t = target()?;
     let placement = crs::Placement::start();
     let placed = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, server, opt, raster::MAX_TILES, &bridge::image_dir(), progress)?.images;
-    let (layer_name, refreshed) = place_map(site, &placed, MapDestination::xyz(server), t.unit_factor, fade, &format!("GIS {}", server.name))?;
-    bridge::zoom_extents();
-    Ok(with_note(refreshed.tell(xyz_summary(site, server, &layer_name, &placed)), &placement, site))
+    let (layer_name, refreshed) = place_map(site, &placed, MapDestination::xyz(server, placement.position_of_a_map(&site.crs)), t.unit_factor, fade, &format!("GIS {}", server.name))?;
+    bridge::show_project_area();
+    Ok(refreshed.tell(xyz_summary(site, server, &layer_name, &placed)))
 }
 
 const ROWS_BETWEEN_LEGENDS: u32 = 12;
@@ -149,7 +148,7 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
         top = bbox[1] - f64::from(ROWS_BETWEEN_LEGENDS) * legend_pixel;
         raster::PlacedImage { path: path.clone(), bbox, px: *px, blank: false }
     }).collect();
-    let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id));
+    let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id), placement.position_of_a_map(&site.crs));
     destination.delivery.complete = complete;
     let label = format!("GIS {name}");
     let text_m = (span[3] - span[1]) / 60.0;
@@ -166,16 +165,9 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
         let refreshed = bridge::refresh_map(&label, &destination.group, entities, &destination.delivery)?;
         Ok((destination.layer.clone(), refreshed))
     })?;
-    bridge::zoom_extents();
+    bridge::show_project_area();
     let rest = format!("{name} {} {layer} ({}).", crate::lang::tr("op laag", "on layer"), form.credit());
-    Ok(with_note(refreshed.tell(map_summary(site, false, first, &rest)), placement, site))
-}
-
-pub(crate) fn with_note(message: String, placement: &crs::Placement, site: &Site) -> String {
-    match placement.note(&site.crs) {
-        Some(note) => format!("{message} {note}"),
-        None => message,
-    }
+    Ok(refreshed.tell(map_summary(site, false, first, &rest)))
 }
 
 pub(crate) fn given_system<'a>(given: Option<&'a str>, site: Option<&Site>) -> Result<Option<&'a str>, String> {
@@ -261,17 +253,20 @@ fn place_features(placement: &crs::Placement, site: &Site, features: &[Feature],
         let data = with_data.then(|| emit::feature_data(feature));
         let data = data.as_ref();
         polylines.extend(lines.iter().map(|(pts, stroke)| emit::polyline(pts, *stroke, false, layer, 1.0, data)));
-        markers.extend(emit::markers(&points, layer, text_h * 0.25, data));
+        markers.extend(emit::markers(&points, layer, text_h * emit::POINT_MARKER_RADIUS, data));
         if let Some(text) = style.label_field.as_ref().and_then(|key| feature.props.get(key)).and_then(vector::prop_text) {
             let anchor = lines.first().into_iter().flat_map(|(pts, _)| pts).chain(&points);
             let (x, y, n) = anchor.fold((0.0, 0.0, 0usize), |(x, y, n), p| (x + p[0], y + p[1], n + 1));
             let at = [x / n as f64, y / n as f64];
-            labels.push(emit::text(at, &text, text_h, 0.0, layer, data));
+            labels.push(match lines.is_empty() {
+                true => emit::text_beside_point(at, &text, text_h, layer, data),
+                false => emit::text(at, &text, text_h, 0.0, layer, data),
+            });
         }
     }
     polylines.append(&mut markers);
     polylines.append(&mut labels);
-    let delivery = Delivery { area: Some(site.drawing_rect(t.unit_factor)), clipped: style.clip, labels: style.label_field.is_some(), ..delivery };
+    let delivery = Delivery { area: Some(site.drawing_rect(t.unit_factor)), clipped: style.clip, labels: style.label_field.is_some(), position: placement.position(data_crs, &site.crs), ..delivery };
     if polylines.is_empty() {
         return bridge::refresh_import(label, group, polylines, &delivery);
     }
@@ -287,7 +282,7 @@ pub fn wfs_fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progre
 
 pub fn wfs_place(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorStyle) -> Result<String, String> {
     let message = write_wfs(site, ft, result, style)?;
-    bridge::zoom_extents();
+    bridge::show_project_area();
     Ok(message)
 }
 
@@ -296,11 +291,11 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
     let (service, narrowed) = crate::gis::http::service_identity(&result.address);
-    let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: result.is_complete(), ..Delivery::default() };
+    let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: result.is_complete(), ..Delivery::placed(result.placement.position(&result.data_crs, &site.crs)) };
     let label = format!("GIS WFS {}", ft.title);
     let refreshed = bridge::credited(&label, result.credit.clone(), || place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &label, &group, style, true, delivery))?;
     let message = refreshed.tell(crate::lang::tr_format!("{} objecten van {} op laag {layer}.", "{} objects of {} on layer {layer}.", refreshed.in_drawing(), ft.title));
-    Ok(with_note(result.with_gaps(message), &result.placement, site))
+    Ok(result.with_gaps(message))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -374,13 +369,13 @@ pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels
         for (id, features) in theme_ids.iter().zip(&fetched.per_theme) {
             let Some(theme) = osm::THEMES.iter().find(|t| t.id == *id) else { continue };
             let style = VectorStyle { aci: theme.aci, label_field: labels.then(|| theme.label_tag.map(str::to_string)).flatten(), text_m, clip };
-            let refreshed = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false, Delivery { asked: vec![theme.id.to_owned()], ..Delivery::default() })?;
+            let refreshed = place_features(&placement, site, features, "EPSG:4326", theme.layer, &format!("GIS OSM {}", theme.label), "OSM", &style, false, Delivery { asked: vec![theme.id.to_owned()], ..Delivery::placed(placement.position("EPSG:4326", &site.crs)) })?;
             summary.push(format!("{}: {}", crate::lang::tr(theme.label, theme.label_en), refreshed.in_drawing()));
             placed.include(refreshed);
         }
         Ok((summary, placed))
     })?;
-    bridge::zoom_extents();
+    bridge::show_project_area();
     Ok(placed.tell(format!("OpenStreetMap — {} ({}).", summary.join(", "), fetched.attribution(crate::lang::current()))))
 }
 
@@ -507,8 +502,9 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             }
             if srv.kind == ServerKind::Xyz {
                 let opt = RasterOptions { resolution: raster::xyz_map_resolution(&Caller::ANONYMOUS, site, &srv)?, format: "image/png".into(), confirmed_large: false };
-                let images = raster::import_xyz(&Caller::ANONYMOUS, &crs::Placement::start(), site, &srv, &opt, raster::MAX_TILES, &bridge::image_dir(), progress)?.images;
-                let destination = MapDestination::xyz(&srv);
+                let placement = crs::Placement::start();
+                let images = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, &srv, &opt, raster::MAX_TILES, &bridge::image_dir(), progress)?.images;
+                let destination = MapDestination::xyz(&srv, placement.position_of_a_map(&site.crs));
                 let label = format!("GIS {}", srv.name);
                 let summary = xyz_summary(site, &srv, &destination.layer, &images);
                 return Ok(PreparedDataset::Map { images, destination, label, summary });
@@ -530,12 +526,13 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
 }
 
 fn prepare_wms(site: &Site, server: &MapServer, caps: &WmsCaps, layer: &WmsLayer, opt: &RasterOptions, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
-    let result = raster::import_wms(&Caller::ANONYMOUS, &crs::Placement::start(), site, caps, layer, opt, &bridge::image_dir(), progress)?;
-    Ok(prepared_wms(site, server, layer, result, false))
+    let placement = crs::Placement::start();
+    let result = raster::import_wms(&Caller::ANONYMOUS, &placement, site, caps, layer, opt, &bridge::image_dir(), progress)?;
+    Ok(prepared_wms(site, server, layer, result, false, placement.position_of_a_map(&site.crs)))
 }
 
-fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool) -> PreparedDataset {
-    let destination = wms_destination(server, layer, result.missing.is_empty());
+fn prepared_wms(site: &Site, server: &MapServer, layer: &WmsLayer, result: WmsImport, aerial: bool, position: crs::Position) -> PreparedDataset {
+    let destination = wms_destination(server, layer, result.missing.is_empty(), position);
     let label = format!("GIS WMS {}", layer.title);
     let summary = map_summary(site, aerial, &result.image, &wms_summary(server, &destination.layer, &result));
     PreparedDataset::Map { images: vec![result.image], destination, label, summary }
@@ -554,10 +551,10 @@ pub(crate) fn place_datasets(site: &Site, label: &str, origin_scale: Option<f64>
         if let Some(scale) = origin_scale {
             messages.push(geo_origin(site, scale)?);
         }
-        bridge::image_to_back(&rasters, layers)?;
+        bridge::image_to_back(&rasters)?;
         Ok(messages)
     })?;
-    bridge::zoom_extents();
+    bridge::show_project_area();
     Ok(messages)
 }
 
@@ -614,8 +611,9 @@ pub(crate) fn prepare_aerial(site: &Site, progress: &dyn Fn(String)) -> Result<P
 fn prepare_aerial_wms(site: &Site, srv: &MapServer, finest: f64, progress: &dyn Fn(String)) -> Result<PreparedDataset, String> {
     let caps = caps::fetch_wms(&srv.url)?;
     let layer = caps.resolve_layer(None, &srv.default_layer)?;
-    let result = raster::import_aerial_wms(&crs::Placement::start(), site, &caps, &layer, finest, &bridge::image_dir(), progress)?;
-    Ok(prepared_wms(site, srv, &layer, result, true))
+    let placement = crs::Placement::start();
+    let result = raster::import_aerial_wms(&placement, site, &caps, &layer, finest, &bridge::image_dir(), progress)?;
+    Ok(prepared_wms(site, srv, &layer, result, true, placement.position_of_a_map(&site.crs)))
 }
 
 #[cfg(test)]
@@ -682,7 +680,7 @@ mod import_layer_tests {
         let site = Site::default();
         let feature = Feature { points: vec![[site.lon, site.lat]], ..Default::default() };
         let style = VectorStyle { aci: 7, label_field: None, text_m: 1.0, clip: false };
-        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false, Delivery::default()).map(|placed| placed.in_drawing())
+        place_features(&crs::Placement::default(), &site, &[feature], "EPSG:4326", layer, "WFS", "WFS", &style, false, Delivery::placed(crs::Position::made_in_the_drawing())).map(|placed| placed.in_drawing())
     }
 
     #[test]
@@ -695,7 +693,7 @@ mod import_layer_tests {
                 let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
                 let map = PreparedDataset::Map {
                     images: vec![image],
-                    destination: MapDestination { layer: "GIS-WMS-LUCHTFOTO".into(), former: None, group: "Luchtfoto".into(), owner: None, credit: None, delivery: Delivery::default() },
+                    destination: MapDestination { layer: "GIS-WMS-LUCHTFOTO".into(), former: None, group: "Luchtfoto".into(), owner: None, credit: None, delivery: Delivery::placed(crs::Position::made_in_the_drawing()) },
                     label: "GIS WMS Luchtfoto".into(),
                     summary: String::new(),
                 };
@@ -737,7 +735,7 @@ mod import_layer_tests {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "Luchtfoto 2025".into(), crs: vec![], bbox: None };
                 let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
-                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false, crs::Position::made_in_the_drawing());
                 let summary = bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap();
                 assert!(summary.contains("GIS-WMS-LUCHTFOTO 2025 "), "{summary}");
             });
@@ -758,7 +756,7 @@ mod import_layer_tests {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "DTM 0,5m".into(), crs: vec![], bbox: None };
                 let image = raster::PlacedImage { path: "dtm.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
-                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false);
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false, crs::Position::made_in_the_drawing());
                 bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap()
             });
             (host, summary)
@@ -787,7 +785,7 @@ mod import_layer_tests {
             parts: 3,
             missing: vec![2],
         };
-        let prepared = bridge::with_workbench_document(None, None, || prepared_wms(&Site::default(), &server, &layer, result, true));
+        let prepared = bridge::with_workbench_document(None, None, || prepared_wms(&Site::default(), &server, &layer, result, true, crs::Position::made_in_the_drawing()));
         let PreparedDataset::Map { images, summary, destination, .. } = prepared else {
             panic!("an aerial import must prepare a map");
         };
@@ -852,7 +850,7 @@ mod import_layer_tests {
                 let image = raster::PlacedImage { path: "photo.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
                 let mut entities = emit::images(&Site::default(), &[image], layer, 1.0, 0);
                 entities.push(emit::text([0.0, -2.0], "attribution", 1.0, 0.0, layer, None));
-                bridge::with_import_layers("GIS photo", Some("FORM-photo"), |layers| layers.refresh_map_entities(entities, &Delivery::default())).unwrap();
+                bridge::with_import_layers("GIS photo", Some("FORM-photo"), |layers| layers.refresh_map_entities(entities, &Delivery::placed(crs::Position::made_in_the_drawing()))).unwrap();
                 let placed = checked();
                 assert_eq!((placed.entities, placed.pictures.as_slice(), placed.findings.len()), (0, &[layer.to_string()][..], 0), "{:?}", placed.findings);
                 let own = emit::text([5.0, 5.0], "own note", 1.25, 0.0, layer, None);

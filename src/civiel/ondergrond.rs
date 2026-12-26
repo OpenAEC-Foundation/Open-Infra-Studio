@@ -147,7 +147,7 @@ fn delivery(ctx: &Ctx, service: &str, kinds: &[Kind], complete: bool) -> Deliver
         asked: kinds.iter().map(|kind| registered_as(*kind).into()).collect(),
         complete,
         area: ctx.site.as_ref().map(|site| site.drawing_rect(ctx.f)),
-        ..Delivery::default()
+        ..Delivery::placed(ctx.position("EPSG:28992"))
     }
 }
 

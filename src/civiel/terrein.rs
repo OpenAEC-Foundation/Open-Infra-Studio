@@ -589,7 +589,7 @@ fn nothing_inside() -> String {
 struct Made {
     tin: Tin,
     source: String,
-    provider: Option<(String, String)>,
+    provider: Option<(String, String, crate::gis::crs::Position)>,
     vertical: HeightReference,
     max_edge: f64,
     form: Option<String>,
@@ -694,7 +694,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
         }
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let every = if detail.is_some() { crate::sources::detail::size(spacing) } else { format!("{spacing} m") };
-        (pts, bron.source().claim().after(format!("{} {} {every}", bron.label(), crate::lang::tr("om de", "every"))), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
+        (pts, bron.source().claim().after(format!("{} {} {every}", bron.label(), crate::lang::tr("om de", "every"))), Some((bron.source().short().to_owned(), bron.attribution().to_owned(), bron.position())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
         let points = points_from_in(&doc, &sel, ctx.f, &mut references);
@@ -780,18 +780,21 @@ fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Opti
     super::api::note("hoogte_max", ranges.iter().map(|r| r.1).fold(f64::NEG_INFINITY, f64::max) / ctx.f);
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let label = names.join(", ");
-    let credits: std::collections::BTreeSet<String> = all.iter().filter_map(|made| made.provider.as_ref()).map(|(_, attribution)| attribution.clone()).collect();
-    let (said, new, replaced) = crate::bridge::credited(&label, credits, || {
-        let (mut said, mut new) = (Vec::with_capacity(all.len()), Vec::new());
+    let credits: std::collections::BTreeSet<String> = all.iter().filter_map(|made| made.provider.as_ref()).map(|(_, attribution, _)| attribution.clone()).collect();
+    let (said, written, replaced) = crate::bridge::credited(&label, credits, || {
+        let (mut said, mut written) = (Vec::with_capacity(all.len()), crate::bridge::Refreshed::default());
         for (((made, name), (faces, meshes, out)), (zmin, zmax)) in all.iter().zip(&names).zip(drawings).zip(&ranges) {
             let handles = match &made.provider {
-                Some((group, _)) => out.write_from(name, group.as_str())?,
+                Some((group, _, position)) => {
+                    written.position.include(position.clone());
+                    out.write_from(name, group.as_str(), position.clone())?.drawn
+                }
                 None => out.write_handles(name)?,
             };
             let ground = &handles[..meshes.min(handles.len())];
             let status = faces.name.chars().next().unwrap_or('B').to_string();
             crate::bridge::index_add("tin", &status, ground, false);
-            new.extend_from_slice(ground);
+            written.drawn.extend_from_slice(ground);
             let datum = if crate::settings::things() && made.vertical.known() && made.vertical.datum != "NAP" { format!(" {}", made.vertical.datum) } else { String::new() };
             said.push(tr_format!(
                 "{name}: {} punten, {} driehoeken, {} tot {} m{datum} ({}) — {} elementen op {}.{}{}",
@@ -807,11 +810,11 @@ fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Opti
                 made.gaps,
             ));
         }
-        let replaced = placement.apply(&label, &new)?;
-        Ok((said, new, replaced))
+        let replaced = placement.apply(&label, &written.drawn)?;
+        Ok((said, written, replaced))
     })?;
     let whole = detail.iter().map(|d| d.says()).chain(claims.iter().map(|n| n.says())).map(|said| format!(" {said}")).collect::<String>();
-    Ok(format!("{}{}{whole}", said.join(" "), placement.report(replaced, &new)))
+    Ok(written.tell(format!("{}{}{whole}", said.join(" "), placement.report(replaced, &written.drawn))))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1319,7 +1322,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
     let compared = volume_surfaces(&doc, against, ground)?;
-    let sources = afgeleid::sources(&doc, &compared.sources());
+    let sources = afgeleid::sources(&super::levering::Terrains::of(&doc), &compared.sources());
     let (design_key, ground_key) = compared.keys();
     let run = super::rerun::key("grondverzet", &format!("{design_key} {ground_key}"));
     let Comparison { ground, design: picked, selected, order, said, .. } = compared;

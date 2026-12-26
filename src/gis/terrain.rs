@@ -306,6 +306,17 @@ impl Source {
         self.ground.lock().unwrap().reference()
     }
 
+    pub fn position(&self, site: &Site) -> crs::Position {
+        let delivered_in = self.ground.lock().unwrap().crs.clone();
+        let [from, through, to] = [&delivered_in, &self.crs, &site.crs].map(|code| crs::normalize(code));
+        if from == through || through == to {
+            return crs::position(&from, &to);
+        }
+        let mut position = crs::position(&from, &through);
+        position.include(crs::position(&through, &to));
+        position
+    }
+
     pub fn id(&self) -> String {
         self.ground.lock().unwrap().form().id.clone()
     }

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::record::{Record, Value};
+use super::record::{Layer, Record, Value};
 use crate::gis::crs::XY;
 use crate::lang::tr;
 
@@ -172,6 +172,8 @@ pub struct Property {
     pub at_least: Option<AtLeast>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -238,7 +240,8 @@ impl Property {
     }
 
     pub fn term_name(&self, term: &str, language: &str) -> String {
-        self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().unwrap_or_else(|| term.replace('_', " "))
+        let of_the_number = || Layer::told(term, language).filter(|_| self.of.is_some()).map(str::to_owned);
+        self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().or_else(of_the_number).unwrap_or_else(|| term.replace('_', " "))
     }
 
     pub fn called(&self, id: &str, language: &str) -> String {
@@ -392,8 +395,12 @@ pub struct Bore {
 impl Bore {
     const SHAPES: [&'static str; 5] = [ROUND, "egg", "box", "arch", "ellipse"];
 
+    pub fn new(shape: &str, width: f64, height: f64) -> Bore {
+        Bore { shape: shape.into(), width, height }
+    }
+
     fn round(diameter: f64) -> Bore {
-        Bore { shape: ROUND.into(), width: diameter, height: diameter }
+        Bore::new(ROUND, diameter, diameter)
     }
 
     pub fn is_round(&self) -> bool {
@@ -616,6 +623,8 @@ pub fn token(text: &str) -> bool {
         && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
         && text.as_bytes()[0].is_ascii_lowercase()
 }
+
+pub const DATUM: &str = "datum";
 
 pub fn placeholders(template: &str) -> Result<Vec<(String, Option<String>)>, String> {
     let mut found = Vec::new();
@@ -841,6 +850,11 @@ impl Kind {
                 return Err(at(tr("at_least: een lengte is minstens times × (een andere lengte)^power, met de grond ervoor in ground.", "at_least: a length is at least times × (another length)^power, with its ground in ground.")));
             }
         }
+        if let Some(of) = &property.of {
+            if !top || self.quantity(of).is_none() {
+                return Err(at(tr("of: een datum of een status hoort bij een getal van dit objecttype.", "of: a date or a status belongs to a number of this kind.")));
+            }
+        }
         if let Some((of, by)) = &property.times {
             let lengths = property.quantity == Some(Quantity::Length) && self.quantity(of) == Some(Quantity::Length);
             if of == name || !top || !lengths || !by.is_finite() || *by <= 0.0 {
@@ -859,7 +873,11 @@ impl Kind {
                 return Err(fail(&self.id(), format!("{{{name}}} · {}", tr("onbekende eigenschap", "unknown property"))));
             };
             if let Some(unit) = unit {
-                let fits = Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u));
+                let fits = if unit == DATUM {
+                    property.quantity == Some(Quantity::Elevation)
+                } else {
+                    Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u))
+                };
                 if !fits {
                     return Err(fail(&self.id(), format!("{{{name}:{unit}}} · {}", tr("eenheid past niet", "unit does not fit"))));
                 }

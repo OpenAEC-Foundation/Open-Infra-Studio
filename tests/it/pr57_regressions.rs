@@ -145,6 +145,11 @@ impl PluginRequestSender for Drawing {
                 stored.extend(entities);
                 PluginResponse::Handles(handles)
             }
+            PluginRequest::QueryEntities { .. } => {
+                let entities = self.0.lock().unwrap().clone();
+                let count = entities.len() as u64;
+                PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities, count, next_offset: None }))
+            }
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
             PluginRequest::UpdateXRecord { .. } => {
                 PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64)))

@@ -647,7 +647,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     ctx.opt.grond = ctx.opt.grond.or_else(|| super::graaf::ahn_asked_for_long_section(axis));
     let replaced = super::LaidOn::indexed("bladen", &set)?;
     let along = super::graaf::laid_along(axis)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &along.or(replaced.clone()))?;
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &along.or(replaced.clone()))?;
     let samples = sample(&al, &mut ground, opt.step.max(0.25) * f, f);
     if samples.z.iter().all(Option::is_none) {
         return Err(ground.error().unwrap_or_else(|| crate::lang::tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
@@ -669,7 +670,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     if ctx.opt.grond != Some(super::GivenGround::Ahn) {
         drawn_from.push(Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 });
     }
-    let sources = afgeleid::sources(&doc, &drawn_from);
+    let sources = afgeleid::sources(&terrains, &drawn_from);
     let mut out = Sheets::on_ground(&set, &ground);
     let frame = Frame { h: lay.plan.h() * k, ..frame };
     let grens = ctx.layer("AL", "TEKENBLADGRENS", Element::G)?;
@@ -1160,32 +1161,16 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     Ok(counts)
 }
 
-fn ends_as_pdf(path: &std::path::Path, size: u64) -> bool {
+fn is_whole_pdf(path: &std::path::Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     let mut tail = Vec::new();
     std::fs::File::open(path)
         .and_then(|mut file| {
+            let size = file.metadata()?.len();
             file.seek(SeekFrom::Start(size.saturating_sub(32)))?;
             file.read_to_end(&mut tail)
         })
         .is_ok_and(|_| tail.windows(5).any(|w| w == b"%%EOF"))
-}
-
-fn written(path: &std::path::Path, limit: std::time::Duration) -> bool {
-    use std::time::{Duration, Instant};
-    let start = Instant::now();
-    let (mut last, mut since) = (0, start);
-    while start.elapsed() <= limit {
-        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        if size != last {
-            (last, since) = (size, Instant::now());
-        }
-        if size > 0 && (ends_as_pdf(path, size) || since.elapsed() >= Duration::from_millis(400)) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
 }
 
 pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1220,12 +1205,22 @@ pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::Pa
     for (i, Listed { layout, paper, .. }) in sheets.iter().enumerate() {
         progress(format!("PDF {}/{}: {layout} …", i + 1, sheets.len()));
         let path = dir.join(format!("{layout}.pdf"));
-        let _ = std::fs::remove_file(&path);
-        let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center N Y N N N {} N Y", path.display());
+        let p = path.display();
+        if let Err(error) = std::fs::remove_file(&path) {
+            if path.exists() {
+                return Err(crate::lang::tr_format!(
+                    "{layout}: de vorige PDF kan niet worden vervangen ({p}: {error}). Staat hij open in een ander programma, of mag er in deze map niet worden geschreven?",
+                    "{layout}: the earlier PDF cannot be replaced ({p}: {error}). Is it open in another program, or is writing in this folder not allowed?"
+                ));
+            }
+        }
+        let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center N Y N N N {p} N Y");
         bridge::execute(&line)?;
-        if !written(&path, std::time::Duration::from_secs(90)) {
-            let p = path.display();
-            return Err(crate::lang::tr_format!("{layout}: Open CAD Studio schreef geen PDF ({p})", "{layout}: Open CAD Studio wrote no PDF ({p})"));
+        if !is_whole_pdf(&path) {
+            return Err(crate::lang::tr_format!(
+                "{layout}: Open CAD Studio schreef geen PDF ({p}). Mag er in deze map worden geschreven? De reden staat op de opdrachtregel.",
+                "{layout}: Open CAD Studio wrote no PDF ({p}). Is writing in this folder allowed? The command line gives the reason."
+            ));
         }
         done.push(path.display().to_string());
     }
