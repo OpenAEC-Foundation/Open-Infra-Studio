@@ -1,105 +1,6 @@
 {
   "attribution": "Stichting RIONED, Stedelijk Water (GWSW), via PDOK",
   "axis_order": "auto",
-  "check": {
-    "by": "checker-gap-109",
-    "checked": "2026-12-26T17:43:16.857122637+01:00",
-    "digest": "a0490721805f698d",
-    "expect": {
-      "values": [
-        {
-          "equals": "pressure",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "flow"
-        },
-        {
-          "equals": "foul",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "system"
-        },
-        {
-          "equals": 0.075,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "diameter"
-        },
-        {
-          "equals": "round",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "pipe_shape"
-        },
-        {
-          "equals": "pe",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "material"
-        },
-        {
-          "equals": "combined",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "system"
-        },
-        {
-          "equals": 0.3,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "diameter"
-        },
-        {
-          "datum": "EPSG:5709",
-          "equals": 0.33,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "invert_start"
-        },
-        {
-          "datum": "EPSG:5709",
-          "equals": 0.06,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "invert_end"
-        },
-        {
-          "equals": 0.3,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "width"
-        },
-        {
-          "equals": 0.45,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "height"
-        },
-        {
-          "equals": "storm",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "system"
-        },
-        {
-          "equals": "pressure",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/4d18981d5a55469287bfd047bece0c80",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "flow"
-        }
-      ]
-    },
-    "result": "145 objects, 29 pieces of evidence found",
-    "sample": {
-      "area": [
-        136000,
-        453200,
-        136400,
-        453600
-      ],
-      "crs": "EPSG:28992"
-    }
-  },
   "countries": [
     "NL"
   ],
@@ -112,7 +13,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "source-gap-lead",
+  "filled_by": "checker-gap-110",
   "form": 1,
   "id": "nl-gwsw-pipe",
   "label": {
@@ -5267,8 +5168,8 @@
     "nl": "Rioolleidingen (GWSW), zonder drains en duikers"
   },
   "note": {
-    "en": "An old sewer can be drawn as an ordinary one while a new one lies in the same place: the source gives no removal date. Ask the municipality before you connect to a sewer or add up lengths. Not every municipality delivers: nothing drawn does not mean that nothing is there. A pipe of unknown shape gets no diameter: it can be egg-shaped. A pipe that is not round gets no size at all if it is made of plastic or its material is unknown: the source may then give the outside size. A pipe whose system is unknown can be anything, a pressure main too. A level of exactly 0.00 can mean that nobody filled it in; a section then shows the pipe too high or too low. Left out: drains, culverts listed as such, casings, vent pipes, line drainage, settling chambers, pipes of an unknown owner and lines 10 mm wide.",
-    "nl": "Een oud riool kan als gewoon riool getekend zijn terwijl er een nieuw op dezelfde plek ligt: de bron geeft geen verwijderdatum. Vraag het de gemeente voordat je op een riool aansluit of lengtes optelt. Niet elke gemeente levert: niets getekend betekent niet dat er niets ligt. Een leiding met een onbekende vorm krijgt geen diameter: ze kan eivormig zijn. Een leiding die niet rond is, krijgt helemaal geen maat als ze van kunststof is of het materiaal onbekend is: de bron geeft dan misschien de buitenmaat. Een leiding met een onbekend stelsel kan van alles zijn, ook een persleiding. Een hoogte van precies 0,00 kan betekenen dat niemand die heeft ingevuld; een doorsnede toont de leiding dan te hoog of te laag. Weggelaten: drains, als duiker geregistreerde leidingen, mantelbuizen, ontluchtingsleidingen, lijnafwatering, bezinkcompartimenten, leidingen van een onbekende eigenaar en lijnen van 10 mm breed."
+    "en": "An old sewer can be drawn as an ordinary one while a new one lies in the same place: the source gives no removal date. Ask the municipality before you connect to a sewer or add up lengths. Not every municipality delivers: nothing drawn does not mean that nothing is there. A pipe of unknown shape can be egg-shaped, so it gets no diameter and no place in a section. Its label shows a question mark for the size, or nothing at all if the material is unknown too. In some municipalities that is a large part of the pipes, pressure mains too. If you update an older drawing, such pipes lose the diameter that they had there. The material epoxy is shown as unknown. A pipe that is not round gets no size at all if it is made of plastic or its material is unknown: the source may then give the outside size. A pipe whose system is unknown can be anything, a pressure main too. A level of exactly 0.00 can mean that nobody filled it in; a section then shows the pipe too high or too low. Left out: drains, culverts listed as such, casings, vent pipes, line drainage, settling chambers, pipes of an unknown owner and lines 10 mm wide.",
+    "nl": "Een oud riool kan als gewoon riool getekend zijn terwijl er een nieuw op dezelfde plek ligt: de bron geeft geen verwijderdatum. Vraag het de gemeente voordat je op een riool aansluit of lengtes optelt. Niet elke gemeente levert: niets getekend betekent niet dat er niets ligt. Een leiding met een onbekende vorm kan eivormig zijn. Ze krijgt daarom geen diameter en geen plek in een doorsnede. Het label toont een vraagteken als maat, of helemaal niets als ook het materiaal onbekend is. In sommige gemeenten is dat een groot deel van de leidingen, ook persleidingen. Werk je een oudere tekening bij, dan verliezen zulke leidingen de diameter die ze daar hadden. Het materiaal epoxy wordt als onbekend getoond. Een leiding die niet rond is, krijgt helemaal geen maat als ze van kunststof is of het materiaal onbekend is: de bron geeft dan misschien de buitenmaat. Een leiding met een onbekend stelsel kan van alles zijn, ook een persleiding. Een hoogte van precies 0,00 kan betekenen dat niemand die heeft ingevuld; een doorsnede toont de leiding dan te hoog of te laag. Weggelaten: drains, als duiker geregistreerde leidingen, mantelbuizen, ontluchtingsleidingen, lijnafwatering, bezinkcompartimenten, leidingen van een onbekende eigenaar en lijnen van 10 mm breed."
   },
   "request_crs": "EPSG:28992",
   "revision": 6,
@@ -5317,5 +5218,104 @@
       "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetCapabilities&service=WFS"
     ]
   },
-  "url": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0"
+  "url": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0",
+  "check": {
+    "by": "checker-gap-111",
+    "checked": "2026-12-26T20:14:55.568098639+01:00",
+    "digest": "5d2b2d4c281b09a7",
+    "expect": {
+      "values": [
+        {
+          "equals": "pressure",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "flow"
+        },
+        {
+          "equals": "foul",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "system"
+        },
+        {
+          "equals": 0.075,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "diameter"
+        },
+        {
+          "equals": "round",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "pipe_shape"
+        },
+        {
+          "equals": "pe",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "material"
+        },
+        {
+          "equals": "combined",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "system"
+        },
+        {
+          "equals": 0.3,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "diameter"
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 0.33,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "invert_start"
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 0.06,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "invert_end"
+        },
+        {
+          "equals": 0.3,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "width"
+        },
+        {
+          "equals": 0.45,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "height"
+        },
+        {
+          "equals": "storm",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "system"
+        },
+        {
+          "equals": "pressure",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/4d18981d5a55469287bfd047bece0c80",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "flow"
+        }
+      ]
+    },
+    "result": "145 objects, 29 pieces of evidence found",
+    "sample": {
+      "area": [
+        136000,
+        453200,
+        136400,
+        453600
+      ],
+      "crs": "EPSG:28992"
+    }
+  }
 }
