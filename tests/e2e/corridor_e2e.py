@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 import argparse
-import csv
 import json
 import os
 import subprocess
@@ -155,9 +154,8 @@ def main():
         lay = [layer(x) for x in ["-VH-KANTOPSLUITING_TROTTOIRBAND-G", "-GW-WATERGANG_SLOOT_BODEM-G", "-GW-CUNET_BODEM-G", "-VH-FUNDERING-G", "-VH-GESLOTENVERHARDING_ASFALT_ROOD-G", "-VH-OPENVERHARDING_TEGEL-G"]]
         checks.append(("lagen", all(lay), ", ".join(str(x) for x in lay)))
         checks.append(("onderkant en formatie", d["driehoeken_onderkant"] > 100 and d["driehoeken_formatie"] > 100, f"{d['driehoeken_onderkant']} / {d['driehoeken_formatie']} driehoeken"))
-        mcsv = Path(d.get("materialen_csv", ""))
-        rows = list(csv.reader(mcsv.open(), delimiter=";")) if mcsv.exists() else []
-        checks.append(("materialen.csv", len(rows) > 8, f"{len(rows)} regels in {mcsv.name}"))
+        rows = d["materialen"] + d["banden"] + d["oppervlakken"]
+        checks.append(("materialen", len(rows) > 7, f"{len(rows)} materialen, banden en oppervlakken"))
         xd = ocs.xdata(ocs.first(layer("-GW-CUNET_BODEM-G")))
         checks.append(("XDATA", any("corridor=Corridor Hoofdstraat" in str(x) for x in xd), str(xd[:2])))
         bad = [f"{n}: {v}" for n, ok, v in checks if not ok]

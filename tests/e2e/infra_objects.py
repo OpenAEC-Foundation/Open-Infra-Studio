@@ -1053,8 +1053,8 @@ def corridor_drawn_again(root):
         reopened = corridor_of(send, axis)
         reopened_ids = sorted(oi_ids(send, reopened).values())
         total = len(send("query")["entities"]) - len(hauled)
-        haul_reopened = command(f"CIV_MASS_HAUL AS={axis}", "haul_reopened", part=None)
-        haul_existing = command(f"CIV_MASS_HAUL AS={existing}", "haul_existing", part=None)
+        haul_reopened = command(f"CIV_MASS_HAUL AS={axis} LIJST=ja", "haul_reopened", part=None)
+        haul_existing = command(f"CIV_MASS_HAUL AS={existing} LIJST=ja", "haul_existing", part=None)
         strip = command("CIV_ALIGNMENT PI=5,20;55,20 NAAM=Strook", "strip", part=None)["as"]
         command(f"CIV_LONG_PROFILE AS={strip}", "strip_length", part=None)
         command(f"CIV_DESIGN_PROFILE AS={strip} PVI=0:10.5;50:10.5", "strip_design", part=None)
@@ -1087,7 +1087,7 @@ def corridor_drawn_again(root):
     print("corridor_drawn_again (before runs):", {"axis": old_axis_again, "corridor": {k: v for k, v in old_corridor_again.items() if k in ("vervangen", "niet_vervangen", "dwarsprofielen_niet_herkend")}})
     assert len(old_design) == 1 and len(new_design) == 1 and old_design != new_design and old_design_again.get("vervangen"), (old_design, new_design, old_design_again)
     assert all("CIV_CORRIDOR AS=" + old_axis in m and "BRON=TIN" in m for m in no_sections), no_sections
-    assert round(old_haul["ophogen_m3"], 1) == round(old_corridor_again["ophogen_m3"], 1), ("drawn again, the corridor gives the mass haul", old_haul.get("bron"))
+    assert round(old_haul["afgraven_m3"], 1) == round(old_corridor_again["afgraven_onderkant_m3"], 1), ("drawn again, the corridor gives the mass haul", old_haul.get("bron"))
     assert old_axes == {("Weg", "B"): [old_axis]} and old_axis_again.get("herzien") == old_axis and "niet_gevonden" not in old_axis_again, old_axis_again
     assert old_axis_again["verouderd"] == [], ("the same axis drawn again leaves nothing out of date", old_axis_again)
     assert old_corridor and not old_corridor & old_now and len(new_corridor) == len(old_corridor), (len(old_corridor), len(new_corridor))
@@ -1099,7 +1099,9 @@ def corridor_drawn_again(root):
     assert road_ids(second_ifc) == road_ids(first_ifc) and road_ids(first_ifc), (road_ids(first_ifc), road_ids(second_ifc))
     roads = [sorted(re.findall(r"IFCROAD\('([0-9A-Za-z_$]{22})',\$,'Corridor Weg'", ifc)) for ifc in (first_ifc, second_ifc)]
     assert len(roads[0]) == 2 and roads[1] == roads[0], ("each axis named Weg is its own road", roads)
-    fill = lambda d: round(d["ophogen_m3"], 1)
+    def fill(d):
+        to_underside = "_onderkant" if "ophogen_onderkant_m3" in d else ""
+        return tuple(round(d[f"{kind}{to_underside}_m3"], 1) for kind in ("afgraven", "ophogen"))
     print("corridor_drawn_again (mass haul):", {"first": fill(first_run), "again": fill(again), "undone": fill(haul_undone), "reopened": (fill(reopened_run), fill(haul_reopened)), "existing": (fill(existing_run), fill(haul_existing))})
     assert fill(first_run) != fill(again) and fill(haul_undone) == fill(first_run), ("the mass haul reads the corridor in the drawing", haul_undone.get("bron"))
     assert fill(haul_reopened) == fill(reopened_run) and fill(haul_existing) == fill(existing_run) != fill(reopened_run), (haul_reopened.get("bron"), haul_existing.get("bron"))

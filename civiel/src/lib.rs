@@ -571,15 +571,72 @@ impl InteractiveCommand for ReferenceDialog {
     }
 }
 
+struct SheetsDialog {
+    axis: ocs_plugin_api::host::codec::Handle,
+    scale: f64,
+}
+
+impl InteractiveCommand for SheetsDialog {
+    fn prompt(&self) -> String {
+        tr("Bladen maken", "Create sheets").into()
+    }
+
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep { CommandStep::Done }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let papers = civiel::bladen::PAPERS;
+        let tick = |id: &str, label: &str| DialogControl::Checkbox { id: id.into(), label: label.into(), default: true };
+        let field = |id: &str, label: &str| DialogControl::Text { id: id.into(), label: label.into(), default: String::new() };
+        Some(DialogDef::new(self.prompt()).width(470.0)
+            .with_control(DialogControl::Choice {
+                id: "paper".into(),
+                label: tr("Formaat", "Paper size").into(),
+                options: papers.iter().map(|p| p.name.to_string()).collect(),
+                default_index: papers.iter().position(|p| p.name == "A1").unwrap_or(0),
+            })
+            .with_control(DialogControl::Number { id: "scale".into(), label: tr("Schaal van de situatie 1:", "Scale of the plan 1:").into(), default: self.scale, min: Some(1.0), max: None, step: None })
+            .with_control(field("PROJECT", "Project"))
+            .with_control(field("ONDERWERP", tr("Onderwerp", "Subject")))
+            .with_control(field("NUMMER", tr("Tekeningnummer", "Drawing number")))
+            .with_control(tick("cross", tr("Dwarsprofielen", "Cross sections")))
+            .with_control(tick("sewer", tr("Lengteprofielen van het riool", "Long sections of the sewer")))
+            .submit_label(tr("Maken", "Create")).cancel_label(tr("Annuleren", "Cancel")))
+    }
+
+    fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(values) = response else { return CommandStep::Done };
+        let paper = match values.get("paper") {
+            Some(DialogValue::Choice { text, .. }) => text.clone(),
+            _ => "A1".into(),
+        };
+        let scale = match values.get("scale") {
+            Some(DialogValue::Number(scale)) => *scale,
+            _ => self.scale,
+        };
+        let answer = |id: &str| if values.get(id) == Some(&DialogValue::Bool(false)) { "nee" } else { "ja" };
+        let typed: String = ["PROJECT", "ONDERWERP", "NUMMER"]
+            .iter()
+            .filter_map(|id| match values.get(*id) {
+                Some(DialogValue::Text(text)) if !text.trim().is_empty() => Some(format!(" {id}={}", api::quoted(text.trim()))),
+                _ => None,
+            })
+            .collect();
+        CommandStep::Dispatch(format!(
+            "CIV_SHEETS AS={} FORMAAT={paper} SCHAAL={scale} DWARSPROFIELEN={} RIOOLPROFIELEN={}{typed}",
+            api::handle_text(self.axis), answer("cross"), answer("sewer")
+        ))
+    }
+}
+
 struct ImportDialog {
     tab: u64,
     file: String,
     opt: civiel::CivielOptions,
-    design: Vec<String>,
+    design: landxml::Design,
     candidates: Vec<landxml::Candidate>,
 }
 
-type Submitted = (u64, String, civiel::CivielOptions, civiel::levering::Choice, Vec<String>);
+type Submitted = (u64, String, civiel::CivielOptions, civiel::levering::Choice, landxml::Design);
 static SUBMITTED_IMPORT: Mutex<Option<Submitted>> = Mutex::new(None);
 
 impl ImportDialog {
@@ -640,7 +697,7 @@ impl InteractiveCommand for ImportDialog {
                 _ => preselect,
             };
             let Some((_, choice)) = answers.into_iter().nth(index) else { return CommandStep::Done };
-            *SUBMITTED_IMPORT.lock().unwrap() = Some((self.tab, std::mem::take(&mut self.file), self.opt.clone(), choice, std::mem::take(&mut self.design)));
+            *SUBMITTED_IMPORT.lock().unwrap() = Some((self.tab, std::mem::take(&mut self.file), self.opt.clone(), choice, self.design.clone()));
             return CommandStep::Dispatch("CIV_LANDXML APPLY".into());
         }
         CommandStep::Done
@@ -998,7 +1055,7 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
             job(host, tr("Grondverzet TIN", "Volume TIN"), id, move |p| grading::volume_tin(&o, req, p));
         }
         "CIV_MASS_HAUL" => {
-            let o = args.apply(&base, &["AS", "BRON", "CSV", "FACTOR", "HERGEBRUIK", "VRIJ", "BREEDTE", "PLAATS"])?;
+            let o = args.apply(&base, &["AS", "BRON", "CSV", "FACTOR", "HERGEBRUIK", "VRIJ", "BREEDTE", "PLAATS", "LIJST"])?;
             let from = match (args.str("CSV"), args.str("BRON").map(|s| s.to_ascii_uppercase())) {
                 (Some(p), _) => massa::VolumeSource::Csv(p.into()),
                 (None, Some(b)) if b == "CORRIDOR" => massa::VolumeSource::Corridor,
@@ -1020,12 +1077,13 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
                 every: o.corridor_every,
                 reach: args.f64("BREEDTE")?.unwrap_or(100.0).max(1.0),
                 at,
+                list: yes(args.str("LIJST")) == Some(true),
             };
             job(host, tr("Grondbalans", "Mass haul"), id, move |p| massa::mass_haul_diagram(&o, req, p));
         }
         "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GRADING") || w.eq_ignore_ascii_case("GRONDWERK")) => host.push_info(tr(
-            "[Open Infra — Grondwerk] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|O|Z|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (of CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
-            "[Open Infra — Grading] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|E|S|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (or CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
+            "[Open Infra — Grondwerk] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|O|Z|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (of CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y] [LIJST=ja].",
+            "[Open Infra — Grading] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|E|S|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (or CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y] [LIJST=ja].",
         )),
         _ => return Ok(false),
     }
@@ -1328,6 +1386,7 @@ fn corridor_request(o: &civiel::CivielOptions, args: &Args, redraw: corridor::Re
             None if o.corridor_views => Some([f64::NAN, f64::NAN]),
             _ => None,
         },
+        views_scale: args.f64("DWARSSCHAAL")?.filter(|scale| *scale > 0.0),
         from: args.f64("VAN")?,
         to: args.f64("TOT")?,
         targets: named_handles(args, "DOELEN")?,
@@ -1420,10 +1479,14 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             if verb == "CIV_LANDXML" {
                 let o = opt(&["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
                 let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
-                let design: Vec<String> = args.str("ONTWERP").map(|v| v.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+                let design = if args.str("STATUS").is_some() && o.nlcs.status == open_infra::nlcs::Status::N {
+                    landxml::Design::Everything
+                } else {
+                    landxml::Design::AsStated { also: args.str("ONTWERP").map(|v| v.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()).unwrap_or_default() }
+                };
                 let ribbon = args.str("VRAAG").is_some_and(|v| v.eq_ignore_ascii_case("JA")) && id.is_none();
                 let said = ["VERVANGT", "BOVEN", "ONDER"].iter().any(|k| args.str(k).is_some());
-                if ribbon && !said {
+                if ribbon && !said && !matches!(design, landxml::Design::Everything) {
                     let candidates = landxml::revision_candidates(std::path::Path::new(&file), &o);
                     if !candidates.is_empty() {
                         let tab = host.tab_id();
@@ -1591,7 +1654,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             }
         }
         "CIV_CORRIDOR" => {
-            let mut own = vec!["AS", "NIVEAU", "BOVEN", "DWARSPROFIELEN", "PROFIELTYPE", "VAN", "TOT", "DOELEN", "KLEUR"];
+            let mut own = vec!["AS", "NIVEAU", "BOVEN", "DWARSPROFIELEN", "DWARSSCHAAL", "PROFIELTYPE", "VAN", "TOT", "DOELEN", "KLEUR"];
             own.extend(corridor::Assembly::ARGS);
             let o = opt(&own)?;
             let given = args.clone();
@@ -1901,7 +1964,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         }
         "CIV_SHEETS" => {
             use open_infra::lang::tr;
-            let o = args.without(&["FORMAAT", "SCHAAL"]).apply(&base, &["AS", "VSCHAAL", "OVERLAP", "PROJECT", "ONDERWERP", "NUMMER"])?;
+            let o = args.without(&["FORMAAT", "SCHAAL"]).apply(&base, &["AS", "VSCHAAL", "OVERLAP", "PROJECT", "ONDERWERP", "NUMMER", "BUREAU", "GETEKEND", "DWARSPROFIELEN", "RIOOLPROFIELEN"])?;
             let paper = match args.str("FORMAAT") {
                 Some(p) => civiel::bladen::Paper::parse(p).ok_or(tr("FORMAAT: A0, A1, A2 of A3", "FORMAAT: A0, A1, A2 or A3"))?,
                 None => civiel::bladen::Paper::parse("A1").expect("A1"),
@@ -1919,6 +1982,10 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             if axis_h.is_none() && !scripted && selected_axis(host).is_none() {
                 return Err(tr("selecteer eerst één as, of geef AS=<handle>", "select one alignment first, or give AS=<handle>").into());
             }
+            if let (false, Some(Ok((_, axis)))) = (scripted, selected_axis(host)) {
+                bridge::start_interactive(host, Box::new(SheetsDialog { axis, scale }));
+                return Ok(());
+            }
             let req = civiel::bladen::Request {
                 axis: axis_h,
                 paper,
@@ -1928,6 +1995,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 project: args.str("PROJECT").map(str::to_string),
                 subject: args.str("ONDERWERP").map(str::to_string),
                 number: args.str("NUMMER").map(str::to_string),
+                office: args.str("BUREAU").map(str::to_string),
+                drawn_by: args.str("GETEKEND").map(str::to_string),
+                status_given: args.str("STATUS").is_some(),
+                cross_sections: yes(args.str("DWARSPROFIELEN")),
+                sewer_sections: yes(args.str("RIOOLPROFIELEN")),
             };
             job(host, tr("Bladen", "Sheets"), id, move |p| civiel::bladen::create(&o, req, p));
         }
@@ -2157,7 +2229,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y] [BRON=TIN|AHN|AUTO]; CIV_DESIGN_PROFILE AS= PVI=station:hoogte;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [BRON=TIN|AHN|AUTO] [OM=] [LINKS=] [RECHTS=]; \
              3D: CIV_BAG3D [LOD=1.2|1.3|2.2] [MAX=] [STIJL=mooi|maquette|realistisch|nlcs] [RAMEN=nee], CIV_AERIAL_TERRAIN [CEL=2|10] [FOTO=auto|pdok|usgs|sentinel2|sentinel2-<jaar>] (wereldwijd: AHN of Terrain Tiles met luchtfoto), CIV_BGT3D [GROEPEN=wegen;terrein;water;gebouwen;kunstwerken;scheidingen;spoor;inrichting;vegetatie] [PANDEN=nee], CIV_3DMODEL (alles), CIV_WATER_LEVEL PEIL=<m NAP>, CIV_CITYGML <pad> [EPSG:code] [STIJL=], CIV_KLIC3D [<levering>] [VERGROOT=], CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT], CIV_CPT3D [BRON=sonderingen|boringen|alles] [MAX=100] [STRAAL=0.4] [MINLAAG=0.2] [QC=nee] [LABELS=nee] (BRO: kolommen met grondsoorten); \
-             CIV_CORRIDOR AS= [PROFIELTYPE=<naam>|<pad.json>] [NIVEAU=|BOVEN=] [VAN=] [TOT=] [DOELEN=naam:handle;…] [RIJSTROOK=] [BERM=] [HELLING=] [TALUD=] [INGRAVING=] [KRUIN=] [VERKANTING=] [FREQUENTIE=] [DWARSPROFIELEN=ja|x,y] [KLEUR=nlcs]; \
+             CIV_CORRIDOR AS= [PROFIELTYPE=<naam>|<pad.json>] [NIVEAU=|BOVEN=] [VAN=] [TOT=] [DOELEN=naam:handle;…] [RIJSTROOK=] [BERM=] [HELLING=] [TALUD=] [INGRAVING=] [KRUIN=] [VERKANTING=] [FREQUENTIE=] [DWARSPROFIELEN=ja|x,y] [DWARSSCHAAL=100] [KLEUR=nlcs]; \
              CIV_ASSEMBLIES, CIV_ASSEMBLY NAAM= [KOPIE=] [PLAATS=x,y]; CIV_JUNCTION HOOFD= ZIJ= [R=8;…] [PROFIELTYPE=] [NIVEAU=]; \
              CIV_ROUNDABOUT ASSEN=h;h [MIDDEN=x,y] [TYPE=binnen|buiten] [D=] [RIJBAAN=] [OVERRIJDBAAR=] [IN=] [UIT=] [INBREEDTE=] [UITBREEDTE=] [MIDDENGELEIDER=] [LENGTE=] [HELLING=] [PROFIELTYPE=] [NIVEAU=]; CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee] (IFC 4x3); CIV_LANDXML_EXPORT [BESTAND=<pad>] [ALLES]; CIV_COMPARE MET=<pad.dwg|.dxf|GWSW .ttl> [TEKENEN=nee] | WISSEN=ja; CIV_INFO; \
              codes: CIV_POINTS_IMPORT <pad> CODES=JA [CODETABEL=], CIV_CODES_APPLY [CODETABEL=]; percelen: CIV_PARCELS KAVEL= [STRAAT=|RICHTING=graden] N=|OPP=|FRONT= [REST=laatste|apart|verdelen] [PREFIX=P] [START=1], CIV_PARCEL_INFO [PERCEEL=h;h] [STRAAT=]; \
@@ -2170,7 +2242,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y] [BRON=TIN|AHN|AUTO]; CIV_DESIGN_PROFILE AS= PVI=station:height;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [BRON=TIN|AHN|AUTO] [OM=] [LINKS=] [RECHTS=]; \
              3D: CIV_BAG3D [LOD=1.2|1.3|2.2] [MAX=] [STIJL=mooi|maquette|realistisch|nlcs] [RAMEN=nee], CIV_AERIAL_TERRAIN [CEL=2|10] [FOTO=auto|pdok|usgs|sentinel2|sentinel2-<year>] (worldwide: AHN or Terrain Tiles with aerial photo), CIV_BGT3D [GROEPEN=wegen;terrein;water;gebouwen;kunstwerken;scheidingen;spoor;inrichting;vegetatie] [PANDEN=nee], CIV_3DMODEL (everything), CIV_WATER_LEVEL PEIL=<m NAP>, CIV_CITYGML <path> [EPSG:code] [STIJL=], CIV_KLIC3D [<delivery>] [VERGROOT=], CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT], CIV_CPT3D [BRON=sonderingen|boringen|alles] [MAX=100] [STRAAL=0.4] [MINLAAG=0.2] [QC=nee] [LABELS=nee] (BRO: columns with soil types); \
-             CIV_CORRIDOR AS= [PROFIELTYPE=<name>|<path.json>] [NIVEAU=|BOVEN=] [VAN=] [TOT=] [DOELEN=name:handle;…] [RIJSTROOK=] [BERM=] [HELLING=] [TALUD=] [INGRAVING=] [KRUIN=] [VERKANTING=] [FREQUENTIE=] [DWARSPROFIELEN=ja|x,y] [KLEUR=nlcs]; \
+             CIV_CORRIDOR AS= [PROFIELTYPE=<name>|<path.json>] [NIVEAU=|BOVEN=] [VAN=] [TOT=] [DOELEN=name:handle;…] [RIJSTROOK=] [BERM=] [HELLING=] [TALUD=] [INGRAVING=] [KRUIN=] [VERKANTING=] [FREQUENTIE=] [DWARSPROFIELEN=ja|x,y] [DWARSSCHAAL=100] [KLEUR=nlcs]; \
              CIV_ASSEMBLIES, CIV_ASSEMBLY NAAM= [KOPIE=] [PLAATS=x,y]; CIV_JUNCTION HOOFD= ZIJ= [R=8;…] [PROFIELTYPE=] [NIVEAU=]; \
              CIV_ROUNDABOUT ASSEN=h;h [MIDDEN=x,y] [TYPE=binnen|buiten] [D=] [RIJBAAN=] [OVERRIJDBAAR=] [IN=] [UIT=] [INBREEDTE=] [UITBREEDTE=] [MIDDENGELEIDER=] [LENGTE=] [HELLING=] [PROFIELTYPE=] [NIVEAU=]; CIV_IFC [BESTAND=<path>] [SELECTIE] [TEKST=nee] (IFC 4x3); CIV_LANDXML_EXPORT [BESTAND=<path>] [ALLES]; CIV_COMPARE MET=<path.dwg|.dxf|GWSW .ttl> [TEKENEN=nee] | WISSEN=ja; CIV_INFO; \
              codes: CIV_POINTS_IMPORT <path> CODES=JA [CODETABEL=], CIV_CODES_APPLY [CODETABEL=]; parcels: CIV_PARCELS KAVEL= [STRAAT=|RICHTING=degrees] N=|OPP=|FRONT= [REST=laatste|apart|verdelen] [PREFIX=P] [START=1], CIV_PARCEL_INFO [PERCEEL=h;h] [STRAAT=]; \

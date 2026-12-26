@@ -515,11 +515,17 @@ fn klic(o: &str, ot: Option<String>, symbol: bool) -> Class {
     class("IfcPipeSegment", Some("NOTDEFINED"), ot)
 }
 
+const GULLY: &str = "slokop";
+
 fn library_class(fallback: Class, item: &Item) -> Class {
+    let name = Some(item.name().to_owned());
+    if fallback.ifc == "IfcDistributionChamberElement" && item.shape == "chamber" {
+        let predefined = if item.id == GULLY { Some("SUMP") } else { fallback.predefined };
+        return class(fallback.ifc, predefined, name);
+    }
     if fallback.ifc != "IfcPipeSegment" || item.kind == "line" {
         return fallback;
     }
-    let name = Some(item.name().to_owned());
     match item.shape.as_str() {
         "valve" => class("IfcValve", Some("ISOLATING"), name),
         "check" => class("IfcValve", Some("CHECK"), name),
@@ -1176,7 +1182,9 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
             let layer = e.common().layer.clone();
             let fields = crate::object_data::data(e);
-            let (ln, item) = match library_part(e, &fields) {
+            let part = library_part(e, &fields);
+            let from_library = part.is_some();
+            let (ln, item) = match part {
                 Some(part) => match part.primary {
                     Some(p) => (Some(p.role), Some(p.item)),
                     None => (None, None),
@@ -1235,7 +1243,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             };
             let sewer = matches!(cl.ifc, "IfcPipeSegment" | "IfcDistributionChamberElement");
             if elevations && !sewer {
-                if road_lines.designed(e) {
+                if road_lines.designed(e) || (from_library && !HeightReference::from_object(e).known()) {
                     heights.add(HeightReference::as_ground());
                 } else {
                     heights.include(e);
@@ -1323,7 +1331,11 @@ impl<'a, W: Write> Exporter<'a, W> {
                     && ["bob_beginpunt_leiding", "bob_eindpunt_leiding", "maaiveldhoogte"].iter().any(|k| get(&data, k).is_some());
                 if elevations || body.is_some() || gwsw || !sewer_props(&layer, &data).is_empty() {
                     let reference = HeightReference::from_object(e);
-                    heights.add(if !reference.known() && gwsw { HeightReference::nap() } else { reference });
+                    heights.add_for(e, match (reference.known(), gwsw, from_library) {
+                        (false, true, _) => HeightReference::nap(),
+                        (false, _, true) => HeightReference::as_ground(),
+                        _ => reference,
+                    });
                 }
                 if let Some(item) = body {
                     groups[gi].reps.entry(("Body", "SweptSolid")).or_default().push(item);

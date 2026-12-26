@@ -90,6 +90,10 @@ impl MeshBuilder {
         self.group += 1;
     }
 
+    pub fn group(&mut self, of: usize) {
+        self.group = of as i64;
+    }
+
     pub fn faces(&self) -> usize {
         self.faces.len() + self.done.iter().map(|m| m.faces.len()).sum::<usize>()
     }
@@ -1558,7 +1562,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let relief_source = format!("{kind} {file}");
     let relief = match super::terrein::Tin::from_faces(&relief_faces) {
-        Some(tin) if super::levering::Deliveries::read(&super::document(&["tin"], &[])?)?.holds(opt.nlcs.status, &relief_source, None, &tin) => None,
+        Some(tin) if super::levering::Deliveries::read(&super::document(&["tin"], &[])?)?.holds(opt.nlcs.status, Some(&relief_source), None, &tin) => None,
         Some(tin) => {
             use super::levering::{Origin, Placement};
             let placement = Placement::plan(&super::levering::Choice::Default, opt.nlcs.status, Origin::Model, &[(&tin, Default::default())])?;

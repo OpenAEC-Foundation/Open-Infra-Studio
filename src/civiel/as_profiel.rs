@@ -1,6 +1,8 @@
 use super::doorsnede::Label;
+use super::paving::{self, Measures};
+use super::riool::Pipe;
 use crate::lang::{tr, tr_format, DecimalMark};
-use crate::things::views::section::{Nearby, Strip};
+use crate::things::views::section::{Nearby, Strip, Traced};
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
@@ -11,6 +13,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LwPolyline, V
 use super::{nice_step, record, station, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
+use crate::profielkader;
 use crate::nlcs::{Element, LayerSpec};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -758,8 +761,8 @@ pub(super) fn axis_meant(doc: &CadDocument, line: &EntityType) -> Result<Option<
     }
     if belongs_to_a_view(line) {
         return Err(tr(
-            "de gekozen lijn is van een lengteprofiel, dwarsprofiel, diagram of blad en is geen as: kies de as zelf",
-            "the selected line belongs to a long profile, cross section, diagram or sheet and is not an alignment: select the alignment itself",
+            "de gekozen lijn is van een bijschrift, lengteprofiel, dwarsprofiel, diagram of blad en is geen as: kies de as zelf",
+            "the selected line belongs to a label, long profile, cross section, diagram or sheet and is not an alignment: select the alignment itself",
         )
         .into());
     }
@@ -777,7 +780,7 @@ pub(crate) fn stands_for_axis(line: &EntityType) -> bool {
 const VIEWS: [&str; 7] = ["lengteprofiel", "dwarsprofiel", "grondbalans", "verkantingsdiagram", "grondprofiel", "zichtafstand", "bladen"];
 
 fn belongs_to_a_view(line: &EntityType) -> bool {
-    has_any(line, &VIEWS) || super::data_value(line, "rol").is_some_and(|rol| rol == "profiel" || rol == "kader")
+    super::apart::is_leader(line) || has_any(line, &VIEWS) || super::data_value(line, "rol").is_some_and(|rol| rol == "profiel" || rol == "kader")
 }
 
 fn is_axis(e: &EntityType) -> bool {
@@ -1106,6 +1109,8 @@ pub(super) fn lay(
         return Ok(Laid { handles, axis: Some(revised.0), changed, unmatched });
     }
     let ((handles, axis), _, _) = super::rerun::replace(name, None, |_| Ok(Vec::new()), || {
+        let line = along.map(|h| crate::bridge::entities(&[h])).transpose()?.and_then(|mut found| found.pop().flatten());
+        out.keep_apart_beside(ctx, on.0, line, along.as_slice());
         let handles = out.write_handles(name)?;
         let axis = along.or(handles.first().copied());
         if let Some(h) = axis {
@@ -1122,7 +1127,7 @@ pub(super) fn axis_run(h: Handle) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (axis, axis_t): (&LayerSpec, &LayerSpec), (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
+pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (axis, axis_t): (&LayerSpec, &LayerSpec), (h, old_al): &(Handle, Alignment), old: Option<&EntityType>, update: Option<EntityType>, mut marks: Out, only_where_marked: bool) -> Result<(Vec<Handle>, usize), String> {
     let unmatched = std::cell::Cell::new(0);
     let marked = std::cell::Cell::new(!only_where_marked);
     let earlier = |mut earlier: Vec<Handle>| {
@@ -1139,7 +1144,12 @@ pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (axis, axis_t): (&LayerSpec
     };
     let updated = std::cell::Cell::new(false);
     let replaced = super::rerun::replace(name, Some(&axis_run(*h)), earlier, || {
-        let handles = if marked.get() { marks.write_handles(name)? } else { Vec::new() };
+        let handles = if marked.get() {
+            marks.keep_apart_beside(ctx, axis, update.as_ref().or(old).cloned(), &[*h]);
+            marks.write_handles(name)?
+        } else {
+            Vec::new()
+        };
         if let Some(e) = &update {
             crate::bridge::update_drawn(name, vec![e.clone()])?;
             updated.set(true);
@@ -1205,7 +1215,7 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
     Ok((axes.pop(), status, others))
 }
 
-fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
+pub(super) fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
     status_on(layer, "AS")
 }
 
@@ -1502,6 +1512,8 @@ fn levels_of_the_frame(axis: Handle, place: XY, v: f64, f: f64) -> Result<Option
     Ok(level_zero.filter(|_| same("x_nul", place[0]) && same("overhoging", v) && same("eenheid", f)))
 }
 
+const ROOM_FOR_DESIGN_LABELS_MM: f64 = 30.0;
+
 pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
@@ -1538,7 +1550,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
             ss[i - 1] + if part > 0.0 { (d - run[i - 1]) / part * (ss[i] - ss[i - 1]) } else { 0.0 }
         }
     };
-    let (mut traces, untraced) = things.trace(&pts, Nearby { any: Strip::both(f), levelled: strip, alongside: true });
+    let Traced { mut traces, untraced, surfaces } = things.trace(&pts, Nearby { any: Strip::both(f), levelled: strip, alongside: true });
     let from_sources = traces.len();
     let mut sewers = things.trace_sewers(&pts, Some(strip));
     traces.append(&mut sewers.traces);
@@ -1553,9 +1565,9 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     };
     let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name)).unwrap_or_default();
     let (low, high) = designed.iter().fold((low, high), |(a, b), pvi| (a.min(pvi.z), b.max(pvi.z)));
-    let hstep = nice_step(((high - low) / 6.0).max(0.1));
+    let hstep = nice_step(((high - low) / 6.0).max(0.1).max(profielkader::LEVELS_APART_MM * k / (v * f)));
     let base = (low / hstep).floor() * hstep - hstep;
-    let top = (high / hstep).ceil() * hstep + hstep;
+    let top = ((high + ROOM_FOR_DESIGN_LABELS_MM * k / (v * f)) / hstep).ceil() * hstep;
     let row = 14.0 * k;
     let bands = 3.0;
     let band = bands * row;
@@ -1604,12 +1616,10 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     while z <= top + 1e-9 {
         let y = gy(z);
         if z > base + 1e-9 && z < top - 1e-9 {
-            out.put(&frame, pl(vec![[at[0], y], [x1, y]], false, &frame));
+            out.put(&frame, profielkader::grid(pl(vec![[at[0], y], [x1, y]], false, &frame)));
         }
-        if z < top - 1e-9 {
-            let t = ctx.text([at[0] - 2.0 * k, y + 1.4 * k], &nap(z, 2), 1.8, 0.0, &frame_t, None);
-            out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
-        }
+        let t = ctx.text([at[0] - 2.0 * k, profielkader::level_label(y, gy(base), y1, k)], &nap(z, 2), 1.8, 0.0, &frame_t, None);
+        out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         z += hstep;
     }
     let label = nice_step(20.0 * opt.nlcs.scale / 1000.0).max(opt.step) * f;
@@ -1620,15 +1630,15 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     };
     for s in &cols {
         let x = gx(*s);
-        out.put(&frame, pl(vec![[x, y0 + row], [x, y0 + band]], false, &frame));
+        out.put(&frame, profielkader::grid(pl(vec![[x, y0 + row], [x, y0 + band]], false, &frame)));
         if *s > 1e-6 && *s < len - 1e-6 {
-            out.put(&frame, pl(vec![[x, gy(base)], [x, y1]], false, &frame));
+            out.put(&frame, profielkader::grid(pl(vec![[x, gy(base)], [x, y1]], false, &frame)));
         }
-        let rot = FRAC_PI_2;
+        let (rot, beside) = (FRAC_PI_2, profielkader::number_beside(x, k));
         let st = station(al.start + s / f);
-        out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + band - 0.5 * row], &st, 1.8, rot, &frame_t, None)]);
+        out.put(&frame_t, [ctx.text([beside, y0 + band - 0.5 * row], &st, 1.8, rot, &frame_t, None)]);
         if let Some(z) = height_at(*s) {
-            out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + band - 1.5 * row], &nap(z, 2), 1.8, rot, &frame_t, None)]);
+            out.put(&frame_t, [ctx.text([beside, y0 + band - 1.5 * row], &nap(z, 2), 1.8, rot, &frame_t, None)]);
         }
     }
     let mid = y0 + 0.5 * row;
@@ -1677,14 +1687,14 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
             Some(z) => run_pts.push([gx(*s), gy(*z)]),
             None => {
                 if run_pts.len() > 1 {
-                    out.put(&ground_l, pl(std::mem::take(&mut run_pts), false, &ground_l));
+                    out.put(&ground_l, profielkader::ground(pl(std::mem::take(&mut run_pts), false, &ground_l)));
                 }
                 run_pts.clear();
             }
         }
     }
     if run_pts.len() > 1 {
-        out.put(&ground_l, pl(run_pts, false, &ground_l));
+        out.put(&ground_l, profielkader::ground(pl(run_pts, false, &ground_l)));
     }
     for t in &traces {
         for line in &t.lines {
@@ -1710,7 +1720,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, place, frame, layers_of_things: traces.into_iter().map(|t| t.layer.name).collect(), name: al.name, title, summary, suffix: sewers.told() + &super::doorsnede::told(from_sources, &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, place, frame, layers_of_things: traces.into_iter().map(|t| t.layer.name).collect(), name: al.name, title, summary, suffix: sewers.told() + &super::doorsnede::told(from_sources, surfaces, &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1742,7 +1752,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
         }
         let zs: Vec<(f64, Option<f64>)> = offsets.iter().zip(points).map(|(d, q)| (*d, ground.height(*q, f))).collect();
         let axis_z = ground.height(*p, f);
-        views.push(SectionView { s: *s, ground: zs, design: Vec::new(), axis_z, cut: None, fill: None, plan: layout.line(&al, *s) });
+        views.push(SectionView { s: *s, ground: zs, design: Vec::new(), axis_z, cut: None, fill: None, plan: layout.line(&al, *s), measures: None, pipes: Vec::new() });
     }
     ground.confirm()?;
     if views.iter().all(|v| v.ground.iter().all(|p| p.1.is_none())) {
@@ -1754,10 +1764,11 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground, &views.iter().map(|v| vec![v.plan.0, v.plan.1]).collect::<Vec<_>>(), None)?;
     let mut untraced = Vec::new();
     let mut sewers = super::riool_in_profiel::Traced::default();
-    let mut traced = 0;
+    let (mut traced, mut without_height) = (0, 0);
     let mut texts = Vec::new();
     for ((v, outlines), cut_labels) in views.iter().zip(&mut outlines).zip(cut_labels) {
-        let (traces, missing) = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: Strip::both(f), levelled: Strip::both(f), alongside: false });
+        let Traced { traces, untraced: missing, surfaces: flat } = placed.trace(&[v.plan.0, v.plan.1], Nearby { any: Strip::both(f), levelled: Strip::both(f), alongside: false });
+        without_height += flat;
         traced += traces.len();
         let mut crossed = placed.trace_sewers(&[v.plan.0, v.plan.1], None);
         let crossed_sewers = std::mem::take(&mut crossed.traces);
@@ -1778,7 +1789,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     SECTION_TEXTS.with(|o| *o.borrow_mut() = texts);
     let mut out = Out::default();
     let label = ground.label();
-    let drawn = draw_section_views(&ctx, &al, &views, left, right, at, &format!("{label} · {}", placed.heights_said(&ground)), "", &mut out);
+    let drawn = draw_section_views(&ctx, &ctx, &al, axis_h, &views, left, right, at, &format!("{label} · {}", placed.heights_said(&ground)), "", &mut out);
     SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
     SECTION_TEXTS.with(|o| o.borrow_mut().clear());
     let (rows, at, foot) = drawn?;
@@ -1799,13 +1810,20 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     super::api::note("klic_maaiveld_uit_de_buurt", cut.on_ground_nearby);
     super::api::note("klic_zonder_maaiveld", cut.without_ground);
     super::api::note("meetpunten_in_profiel", cut.survey_points);
-    let cut = cut.told() + &sewers.told() + &super::doorsnede::told(traced, &missing);
+    let cut = cut.told() + &sewers.told() + &super::doorsnede::told(traced, without_height, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
     Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, place: at, frame: ctx.layer("AL", "PROFIELBALK", Element::G)?, layers_of_things, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
+const PLAN_WINDOW_REACH_MM: f64 = 220.0;
+
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
-    let b = al.bbox();
+    clear_of_plan(ctx, al.bbox())
+}
+
+pub(super) fn clear_of_plan(ctx: &Ctx, [x0, y0, x1, y1]: [f64; 4]) -> [f64; 4] {
+    let reach = PLAN_WINDOW_REACH_MM * ctx.k;
+    let b = [x0 - reach, y0 - reach, x1 + reach, y1 + reach];
     match &ctx.site {
         Some(s) => {
             let r = s.drawing_rect(ctx.f);
@@ -1823,6 +1841,17 @@ pub struct SectionView {
     pub cut: Option<f64>,
     pub fill: Option<f64>,
     pub plan: (XY, XY),
+    pub measures: Option<Measures>,
+    pub pipes: Vec<Pipe>,
+}
+
+impl SectionView {
+    fn ground_at(&self, d: f64) -> Option<f64> {
+        let i = self.ground.partition_point(|p| p.0 < d);
+        let (a, b) = (self.ground.get(i.saturating_sub(1))?, self.ground.get(i.min(self.ground.len().saturating_sub(1)))?);
+        let share = if b.0 > a.0 { ((d - a.0) / (b.0 - a.0)).clamp(0.0, 1.0) } else { 0.0 };
+        Some(a.1? + (b.1? - a.1?) * share)
+    }
 }
 
 pub type Outlines = Vec<Vec<(LayerSpec, Vec<(f64, f64)>)>>;
@@ -1832,8 +1861,25 @@ thread_local! {
     pub static SECTION_TEXTS: std::cell::RefCell<Vec<Vec<(f64, f64, String, bool)>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+const LOWEST_SECTION_MM: f64 = 12.0;
+const ROOM_BELOW_MM: f64 = 7.0;
+const ROOM_ABOVE_MM: f64 = 3.0;
+const LETTER_MM: f64 = 1.8;
+const LETTER_WIDTH: f64 = 0.85;
+const NUMBERS_APART_MM: f64 = 2.6;
+const PARTS_MM: [f64; 3] = [2.0, 5.0, 8.5];
+const PARTS_HIGH_MM: f64 = 10.5;
+const LEVELS_MM: [f64; 3] = [8.0, 17.0, 26.0];
+const LEVELS_HIGH_MM: f64 = 31.0;
+const LEVELS_REACH_MM: f64 = 3.0;
+const BUILD_UP_LINE_MM: f64 = 3.0;
+
+fn letters_in(mm: f64) -> usize {
+    (mm / (LETTER_MM * LETTER_WIDTH)) as usize
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left: f64, right: f64, at: Option<XY>, source: &str, what: &str, out: &mut Out) -> Result<(usize, XY, f64), String> {
+pub fn draw_section_views(ctx: &Ctx, in_plan: &Ctx, al: &Alignment, axis: Handle, views: &[SectionView], left: f64, right: f64, at: Option<XY>, source: &str, what: &str, out: &mut Out) -> Result<(usize, XY, f64), String> {
     let opt = &ctx.opt;
     let (f, k) = (ctx.f, ctx.k);
     let extra = |i: usize| -> Vec<f64> {
@@ -1841,7 +1887,7 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
         let texts: Vec<f64> = SECTION_TEXTS.with(|o| o.borrow().get(i).map(|v| v.iter().map(|t| t.1).collect()).unwrap_or_default());
         lines.into_iter().chain(texts).collect()
     };
-    let zs_of = |i: usize, v: &SectionView| -> Vec<f64> { v.ground.iter().filter_map(|p| p.1).chain(v.design.iter().map(|p| p.1)).chain(extra(i)).collect() };
+    let zs_of = |i: usize, v: &SectionView| -> Vec<f64> { v.ground.iter().filter_map(|p| p.1).chain(v.design.iter().map(|p| p.1)).chain(v.pipes.iter().flat_map(|p| [p.invert, p.invert + p.diameter])).chain(extra(i)).collect() };
     let vex = opt.section_exaggeration.max(1.0);
     let span = views
         .iter()
@@ -1851,56 +1897,126 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
             (!z.is_empty()).then(|| z.iter().cloned().fold(f64::MIN, f64::max) - z.iter().cloned().fold(f64::MAX, f64::min))
         })
         .fold(0.0, f64::max);
-    let hstep = nice_step((span / 3.0).max(0.1));
-    let rows_h = ((span / hstep).ceil() + 2.0) * hstep;
+    let paper = |metres: f64| metres * vex * f / k;
+    let measured = views.iter().any(|v| v.measures.is_some());
+    let hstep = nice_step(if measured { profielkader::LEVELS_APART_MM / paper(1.0) } else { span / 3.0 }.max(0.1));
+    let rows_h = if measured {
+        (span + (ROOM_BELOW_MM + ROOM_ABOVE_MM) / paper(1.0)).max(LOWEST_SECTION_MM / paper(1.0))
+    } else {
+        ((span / hstep).ceil() + 2.0).max((LOWEST_SECTION_MM / paper(hstep)).ceil()) * hstep
+    };
+    let labelled = nice_step(hstep.max(profielkader::LEVELS_APART_MM * hstep / paper(hstep)));
     let w = (left + right) * f;
     let gh = rows_h * vex * f;
-    let band = 7.0 * k;
-    let (cell_w, cell_h) = (w + 30.0 * k, gh + band + 22.0 * k);
+    let build_up: Vec<Vec<String>> = views
+        .iter()
+        .map(|v| v.measures.iter().flat_map(|m| &m.build_up).flat_map(|words| crate::emit::wrapped(words, letters_in(w / k))).collect())
+        .collect();
+    let (band, parts_high) = if measured { (LEVELS_HIGH_MM * k, PARTS_HIGH_MM * k) } else { (7.0 * k, 0.0) };
+    let foot = build_up.iter().map(|lines| lines.len() as f64 * BUILD_UP_LINE_MM * k).fold(0.0, f64::max);
+    let (cell_w, cell_h) = (w + 30.0 * k, gh + band + parts_high + foot + 22.0 * k);
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let design_l = ctx.layer("GW", "HOOGTE_AFWERKHOOGTE", Element::G)?;
     let axis_l = ctx.layer("AM", "AS", Element::G)?;
-    let sec = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::G)?;
-    let sec_t = ctx.layer("AL", "VERWIJZING_DOORSNEDE", Element::T)?;
+    let sec = in_plan.layer("AL", "VERWIJZING_DOORSNEDE", Element::G)?;
+    let sec_t = in_plan.layer("AL", "VERWIJZING_DOORSNEDE", Element::T)?;
     let tag = record(&[("rol", "profiel".into())]);
     let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, Some(&tag));
     let per_row = opt.per_row.max(1);
     let at = at.unwrap_or_else(|| {
         let size = [per_row.min(views.len()) as f64 * cell_w + 20.0 * k, views.len().div_ceil(per_row) as f64 * cell_h + 12.0 * k];
-        let spot = crate::bridge::layout_spot("rechts", size, clear_area(ctx, al), 40.0 * k);
+        let spot = crate::bridge::layout_spot("rechts", size, clear_area(in_plan, al), 40.0 * k);
         [spot[0], spot[1] - 12.0 * k]
     });
+    let (mut labels, mut plan) = (Out::default(), Out::default());
     for (i, sct) in views.iter().enumerate() {
         let (col, row) = (i % per_row, i / per_row);
         let ox = at[0] + 20.0 * k + col as f64 * cell_w;
-        let oy = at[1] - (row as f64 + 1.0) * cell_h + 10.0 * k;
+        let oy = at[1] - (row as f64 + 1.0) * cell_h + 10.0 * k + foot;
         let z = zs_of(i, sct);
         let st = station(al.start + sct.s / f);
         let zlo = if z.is_empty() { 0.0 } else { z.iter().cloned().fold(f64::MAX, f64::min) };
-        let base = (zlo / hstep).floor() * hstep - hstep;
+        let base = if measured { zlo - ROOM_BELOW_MM / paper(1.0) } else { (zlo / hstep).floor() * hstep - hstep };
         let gx = |d: f64| ox + (d + left) * f;
         let gy = |z: f64| oy + band + (z - base) * vex * f;
         let (x0, x1, y0, y1) = (ox, ox + w, oy, oy + band + gh);
-        out.put(&frame, pl(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], &frame));
+        let [scale, around] = profielkader::View::fields(opt.nlcs.scale, [12.5 * k, foot + 1.0 * k, 0.5 * k, parts_high + 9.0 * k]);
+        let here = record(&[("rol", "profiel".into()), ("doorsnede", st.clone()), ("as", al.name.clone()), ("as_handle", super::api::handle_text(axis)), ("overhoging", format!("{vex}")), scale, around]);
+        out.put(&frame, crate::emit::polylines(&[(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], false)], &frame.name, k, Some(&here)));
         out.put(&frame, pl(vec![[x0, y0 + band], [x1, y0 + band]], &frame));
-        let mut zz = base;
+        let mut zz = (base / hstep - 1e-6).ceil() * hstep;
         while zz <= base + rows_h + 1e-9 {
             let y = gy(zz);
             if zz > base + 1e-9 && zz < base + rows_h - 1e-9 {
                 out.put(&frame, pl(vec![[x0, y], [x0 + 1.5 * k, y]], &frame));
                 out.put(&frame, pl(vec![[x1 - 1.5 * k, y], [x1, y]], &frame));
-                let t = ctx.text([x0 - 1.5 * k, y], &nap(zz, 2), 1.8, 0.0, &frame_t, None);
-                out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
+                if ((zz / labelled).round() * labelled - zz).abs() < 1e-6 {
+                    let t = ctx.text([x0 - 1.5 * k, y], &nap(zz, 2), 1.8, 0.0, &frame_t, None);
+                    out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
+                }
             }
             zz += hstep;
         }
+        let write = |at: XY, words: &str, rotation: f64, side: TextHorizontalAlignment| aligned(ctx.text(at, words, LETTER_MM, rotation, &frame_t, None), side, TextVerticalAlignment::Middle);
+        if let Some(m) = &sct.measures {
+            let numbers: Vec<f64> = paving::spread(&m.levels.iter().map(|(d, _)| gx(*d)).collect::<Vec<_>>(), NUMBERS_APART_MM * k);
+            for (title, down) in [tr("Ontwerp", "Design"), tr("Maaiveld", "Ground"), tr("Afstand", "Offset")].into_iter().zip(LEVELS_MM) {
+                out.put(&frame_t, [write([x0 - 1.0 * k, y0 + band - down * k], title, 0.0, TextHorizontalAlignment::Right)]);
+            }
+            for down in [LEVELS_REACH_MM, (LEVELS_MM[0] + LEVELS_MM[1]) / 2.0, (LEVELS_MM[1] + LEVELS_MM[2]) / 2.0] {
+                out.put(&frame, profielkader::grid(pl(vec![[x0, y0 + band - down * k], [x1, y0 + band - down * k]], &frame)));
+            }
+            for ((d, z), x) in m.levels.iter().zip(numbers) {
+                out.put(&frame, profielkader::grid(pl(vec![[gx(*d), y0 + band], [x, y0 + band - LEVELS_REACH_MM * k]], &frame)));
+                let said = [Some(nap(*z, 2)), sct.ground_at(*d).map(|g| nap(g, 2)), Some(super::corridor::num(*d, 2))];
+                for (words, down) in said.into_iter().zip(LEVELS_MM) {
+                    out.put(&frame_t, words.map(|words| write([x, y0 + band - down * k], &words, FRAC_PI_2, TextHorizontalAlignment::Center)));
+                }
+            }
+            out.put(&frame, pl(vec![[x0, y1], [x0, y1 + parts_high], [x1, y1 + parts_high], [x1, y1]], &frame));
+            let surface = |d: f64| m.levels.iter().min_by(|a, b| (a.0 - d).abs().total_cmp(&(b.0 - d).abs())).map_or(y1, |(_, z)| gy(*z));
+            let mut edges: Vec<f64> = m.parts.iter().flat_map(|p| [p.from, p.to]).collect();
+            edges.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+            for d in edges {
+                out.put(&frame, profielkader::grid(pl(vec![[gx(d), y1 + parts_high], [gx(d), surface(d)]], &frame)));
+            }
+            for p in &m.parts {
+                let (middle, room) = (gx((p.from + p.to) / 2.0), letters_in((p.to - p.from) * f / k));
+                let rows = [Some(&p.name), Some(&p.width), p.crossfall.as_ref()];
+                for (words, down) in rows.into_iter().zip(PARTS_MM).filter_map(|(words, down)| Some((words?, down))) {
+                    if words.chars().count() <= room {
+                        out.put(&frame_t, [write([middle, y1 + parts_high - down * k], words, 0.0, TextHorizontalAlignment::Center)]);
+                    } else if words == &p.width {
+                        out.put(&frame_t, [write([middle, y1 + parts_high / 2.0], words, FRAC_PI_2, TextHorizontalAlignment::Center)]);
+                    }
+                }
+            }
+            for (n, words) in build_up[i].iter().enumerate() {
+                out.put(&frame_t, [write([x0, y0 - (n as f64 + 0.7) * BUILD_UP_LINE_MM * k], words, 0.0, TextHorizontalAlignment::Left)]);
+            }
+        }
+        for pipe in &sct.pipes {
+            let radius = pipe.diameter / 2.0;
+            let ring = (0..=24).map(|n| f64::from(n) / 24.0 * std::f64::consts::TAU).map(|a| [gx(pipe.at + radius * a.cos()), gy(pipe.invert + radius + radius * a.sin())]);
+            out.put(&pipe.layer, pl(ring.collect(), &pipe.layer));
+            let below = |mm: f64, words: &str| write([gx(pipe.at), gy(pipe.invert) - mm * k], words, 0.0, TextHorizontalAlignment::Center);
+            labels.put(&frame_t, [below(2.2, &pipe.label[0]), below(4.7, &pipe.label[1])]);
+        }
         let dstep = nice_step((left + right) / 8.0);
-        let mut d = -(left / dstep).floor() * dstep;
+        let mut d = if sct.measures.is_some() { f64::MAX } else { -(left / dstep).floor() * dstep };
         while d <= right + 1e-9 {
             out.put(&frame, pl(vec![[gx(d), y0 + band], [gx(d), y0 + band - 1.5 * k]], &frame));
-            out.put(&frame_t, [ctx.text([gx(d), y0 + band / 2.0], &format!("{d:.0}"), 1.8, 0.0, &frame_t, None)]);
+            let (x, side) = if gx(d) < x0 + 2.0 * k {
+                (x0 + 1.0 * k, TextHorizontalAlignment::Left)
+            } else if gx(d) > x1 - 2.0 * k {
+                (x1 - 1.0 * k, TextHorizontalAlignment::Right)
+            } else {
+                (gx(d), TextHorizontalAlignment::Center)
+            };
+            let t = ctx.text([x, y0 + band / 2.0], &format!("{d:.0}"), 1.8, 0.0, &frame_t, None);
+            out.put(&frame_t, [aligned(t, side, TextVerticalAlignment::Middle)]);
             d += dstep;
         }
         out.put(&axis_l, pl(vec![[gx(0.0), y0 + band], [gx(0.0), y1]], &axis_l));
@@ -1910,17 +2026,17 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
                 Some(z) => run.push([gx(*d), gy(*z)]),
                 None => {
                     if run.len() > 1 {
-                        out.put(&ground_l, pl(std::mem::take(&mut run), &ground_l));
+                        out.put(&ground_l, profielkader::ground(pl(std::mem::take(&mut run), &ground_l)));
                     }
                     run.clear();
                 }
             }
         }
         if run.len() > 1 {
-            out.put(&ground_l, pl(run, &ground_l));
+            out.put(&ground_l, profielkader::ground(pl(run, &ground_l)));
         }
         if sct.design.len() > 1 {
-            out.put(&design_l, pl(sct.design.iter().map(|(d, z)| [gx(*d), gy(*z)]).collect(), &design_l));
+            out.put(&design_l, profielkader::design(pl(sct.design.iter().map(|(d, z)| [gx(*d), gy(*z)]).collect(), &design_l)));
         }
         SECTION_OUTLINES.with(|o| {
             for (spec, line) in o.borrow().get(i).into_iter().flatten() {
@@ -1934,23 +2050,28 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
                 out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Center, v)]);
             }
         });
-        if let Some(zc) = sct.axis_z {
+        if let Some(zc) = sct.axis_z.filter(|_| sct.measures.is_none()) {
             let t = ctx.text([gx(0.0) + 1.0 * k, gy(zc) + 2.0 * k], &nap(zc, 2), 1.8, 0.0, &frame_t, None);
-            out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+            labels.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         }
-        let t = ctx.text([(x0 + x1) / 2.0, y1 + 4.0 * k], &tr_format!("Dwarsprofiel {st}", "Cross section {st}"), 2.5, 0.0, &frame_t, None);
+        let earthwork = sct.cut.zip(sct.fill);
+        let t = ctx.text([(x0 + x1) / 2.0, y1 + parts_high + if earthwork.is_some() { 6.5 } else { 4.0 } * k], &tr_format!("Dwarsprofiel {st}", "Cross section {st}"), 2.5, 0.0, &frame_t, None);
         out.put(&frame_t, [t]);
-        if let (Some(c), Some(fl)) = (sct.cut, sct.fill) {
-            let t = ctx.text([x0 + 2.0 * k, y1 - 3.0 * k], &tr_format!("afgraven {} m² · ophogen {} m²", "cut {} m² · fill {} m²", format!("{c:.2}").with_decimal_mark(), format!("{fl:.2}").with_decimal_mark()), 1.8, 0.0, &frame_t, None);
-            out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+        if let Some((c, fl)) = earthwork {
+            let t = ctx.text([(x0 + x1) / 2.0, y1 + parts_high + 2.5 * k], &tr_format!("afgraven {} m² · ophogen {} m²", "cut {} m² · fill {} m²", format!("{c:.2}").with_decimal_mark(), format!("{fl:.2}").with_decimal_mark()), 1.8, 0.0, &frame_t, None);
+            out.put(&frame_t, [t]);
         }
         let d = record(&[("dwarsprofiel", st.clone()), ("as", al.name.clone())]);
-        out.put(&sec, crate::emit::polylines(&[(vec![sct.plan.0, sct.plan.1], false)], &sec.name, k, Some(&d)));
+        plan.put(&sec, crate::emit::polylines(&[(vec![sct.plan.0, sct.plan.1], false)], &sec.name, in_plan.k, Some(&d)));
         let (a, b) = sct.plan;
         let ang = (b[1] - a[1]).atan2(b[0] - a[0]);
-        let t = ctx.text([a[0] - ang.cos() * 2.0 * k, a[1] - ang.sin() * 2.0 * k], &st, 1.8, crate::emit::readable(ang), &sec_t, None);
-        out.put(&sec_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
+        let t = in_plan.text([a[0] - ang.cos() * 2.0 * in_plan.k, a[1] - ang.sin() * 2.0 * in_plan.k], &st, 1.8, crate::emit::readable(ang), &sec_t, None);
+        plan.put(&sec_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
     }
+    labels.keep_apart(ctx, &[out], &[]);
+    out.take(labels);
+    plan.keep_apart(in_plan, &[], &[]);
+    out.take(plan);
     let rows = views.len().div_ceil(per_row);
     let title = tr_format!("Dwarsprofielen {}{what}", "Cross sections {}{what}", if al.name.is_empty() { tr("as", "alignment") } else { &al.name });
     let t = ctx.text([at[0], at[1] + 6.0 * k], &title, 3.5, 0.0, &frame_t, None);
@@ -2050,7 +2171,47 @@ fn data_f64(e: &EntityType, key: &str) -> Option<f64> {
     super::data_value(e, key).and_then(|v| v.parse().ok())
 }
 
+pub(crate) const SHAPE_IN_FILE: &str = "vorm_in_bestand";
+
+pub fn along(points: &[(f64, f64)], start: f64, length: f64) -> Vec<(f64, f64)> {
+    let mut points: Vec<(f64, f64)> = points.iter().map(|(station, z)| ((station - start).clamp(0.0, length), *z)).collect();
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    points.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
+    points
+}
+
+pub(super) struct DesignOnAxis {
+    pub(super) pvis: Vec<Pvi>,
+    pub(super) file_as_read: Option<String>,
+}
+
+impl DesignOnAxis {
+    pub(super) fn read(doc: &CadDocument, axis: Handle, name: &str) -> Option<DesignOnAxis> {
+        let pvis = super::corridor::profile_of(doc, axis, name)?;
+        let line = doc.model_space_entities().filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && made_for(e, axis, name)).last()?;
+        let as_read = super::data_value(line, SHAPE_IN_FILE).is_some_and(|shape| shape == shape_of(line));
+        Some(DesignOnAxis { pvis, file_as_read: super::data_value(line, super::riool::FILE_RECORD).filter(|_| as_read) })
+    }
+
+    pub(super) fn follows(&self, wanted: &[Pvi]) -> bool {
+        const ALIKE_M: f64 = 0.002;
+        self.pvis.len() == wanted.len() && self.pvis.iter().zip(wanted).all(|(a, b)| [a.s - b.s, a.z - b.z, a.l - b.l].iter().all(|off| off.abs() <= ALIKE_M))
+    }
+}
+
+pub(super) fn has_length_profile(doc: &CadDocument, axis: Handle, name: &str) -> bool {
+    doc.model_space_entities().any(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, name))
+}
+
+fn shape_of(e: &EntityType) -> String {
+    format!("{:016x}", crate::bridge::geometry_print(e))
+}
+
 pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, axis_h: Option<Handle>, pvi: Option<Vec<(f64, f64)>>) -> Result<String, String> {
+    design_profile_from(opt, drawn_line, axis_h, pvi, None)
+}
+
+pub(super) fn design_profile_from(opt: &super::CivielOptions, drawn_line: Option<Handle>, axis_h: Option<Handle>, pvi: Option<Vec<(f64, f64)>>, file: Option<&str>) -> Result<String, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &axis_h.into_iter().chain(drawn_line).collect::<Vec<_>>())?;
@@ -2097,13 +2258,11 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let (x_nul, y_basis, basis, v, f, start, length) = (get("x_nul")?, get("y_basis")?, get("basis")?, get("overhoging")?, get("eenheid")?, get("beginstation")?, get("lengte_m")?);
     let as_name = super::data_value(frame, "as").unwrap_or_default();
     let as_handle = super::data_value(frame, "as_handle");
-    let mut pts: Vec<(f64, f64)> = if pvi_mode {
-        drawn.iter().map(|(st, z)| ((st - start).clamp(0.0, length), *z)).collect()
+    let pts = if pvi_mode {
+        along(&drawn, start, length)
     } else {
-        drawn.iter().map(|(x, y)| (((x - x_nul) / f).clamp(0.0, length), basis + (y - y_basis) / (v * f))).collect()
+        along(&drawn.iter().map(|(x, y)| ((x - x_nul) / f, basis + (y - y_basis) / (v * f))).collect::<Vec<_>>(), 0.0, length)
     };
-    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
     if pts.len() < 2 {
         return Err(tr("de ontwerplijn heeft minstens twee punten op verschillende stations nodig", "the design line needs at least two points at different stations").into());
     }
@@ -2132,10 +2291,12 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
     pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
-    let data = record(&pairs);
+    let mut line = crate::emit::polylines(&[(curve, false)], &spec.name, k, None).remove(0);
+    pairs.extend(file.into_iter().flat_map(|file| [(super::riool::FILE_RECORD, file.to_owned()), (SHAPE_IN_FILE, shape_of(&line))]));
+    line.common_mut().extended_data.add_record(record(&pairs));
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
-    out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
+    out.put(&spec, profielkader::design([line]));
     for w in pvis.windows(2) {
         let g = grade(&w[0], &w[1]);
         let (a, b) = (w[0].s + w[0].l / 2.0, w[1].s - w[1].l / 2.0);
@@ -2149,17 +2310,21 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     for (j, p) in pvis.iter().enumerate() {
         let at = to(p.s, p.z);
         out.put(&spec, crate::emit::polylines(&[(vec![at, [at[0], at[1] + 6.0 * k]], false)], &spec.name, k, Some(&tag)));
-        let mut label = format!("{} {}", station(start + p.s), nap(p.z, 2));
+        let mut labels = vec![format!("{} {}", station(start + p.s), nap(p.z, 2))];
         if p.l > 0.0 {
             let (g1, g2) = (grade(&pvis[j - 1], p), grade(p, &pvis[j + 1]));
             let dg = (g2 - g1).abs();
             let kind = if g2 < g1 { tr("topboog", "crest curve") } else { tr("voetboog", "sag curve") };
             if dg > 1e-9 {
-                label.push_str(&format!(" · {kind} L {:.0} R {:.0}", p.l, p.l / dg));
+                labels.push(format!("{kind} L {:.0} R {:.0}", p.l, p.l / dg));
             }
         }
-        let t = ctx.text([at[0] - 1.0 * k, at[1] + 7.0 * k], &label, 1.8, FRAC_PI_2, &spec_t, Some(&tag));
-        out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+        let (before, after) = (profielkader::number_beside(at[0], k), 2.0 * at[0] - profielkader::number_beside(at[0], k));
+        let sides = if j == 0 { [after, before] } else { [before, after] };
+        for (x, label) in sides.into_iter().zip(labels) {
+            let t = ctx.text([x, at[1] + 2.0 * k], &label, 1.8, FRAC_PI_2, &spec_t, Some(&tag));
+            out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+        }
     }
     let key = as_handle.clone().unwrap_or_else(|| as_name.clone());
     let run = super::rerun::key("ontwerpprofiel", &key);
@@ -2179,6 +2344,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         Ok(earlier)
     };
     let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
+        out.keep_apart(&ctx, &[], &[]);
         let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;
         if let Some(h) = handles.first() {
             crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);

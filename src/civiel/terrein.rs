@@ -1133,7 +1133,11 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let sources = afgeleid::sources(&doc, &compared.sources());
     let (design_key, ground_key) = compared.keys();
     let run = super::rerun::key("grondverzet", &format!("{design_key} {ground_key}"));
-    let Comparison { ground, design: picked, selected, order, said, .. } = compared;
+    let Comparison { ground, design: picked, selected, order, said, design_faces, .. } = compared;
+    let below = match picked {
+        Some(_) => super::corridor::BelowTheSurface::of(&doc, design_faces.as_deref())?.lines(),
+        None => Vec::new(),
+    };
     let f = ctx.f;
     let level = opt.level * f;
     let what = if picked.is_some() {
@@ -1172,7 +1176,9 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
         let flush = |run: &mut Option<(i8, f64)>, x_end: f64, out: &mut Out| {
             if let Some((sign, x0)) = run.take() {
                 let l = if sign < 0 { &cut_l } else { &fill_l };
-                out.put(l, [solid([[x0, y], [x_end, y], [x_end, y + dcell], [x0, y + dcell]], &l.name)]);
+                let mut part = solid([[x0, y], [x_end, y], [x_end, y + dcell], [x0, y + dcell]], &l.name);
+                part.common_mut().extended_data.add_record(super::record(&[("grondverzet", what.clone())]));
+                out.put(l, [part]);
             }
         };
         while x < bbox[2] {
@@ -1193,12 +1199,13 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
         y += dcell;
     }
     let k = ctx.k;
-    let lines = [
+    let mut lines = vec![
         tr_format!("Grondverzet — {what}", "Earthwork — {what}"),
         tr_format!("Afgraven {} m³ over {} m²", "Cut {} m³ over {} m²", m3(w.cut), m3(w.cut_area)),
         tr_format!("Ophogen {} m³ over {} m²", "Fill {} m³ over {} m²", m3(w.fill), m3(w.fill_area)),
         tr_format!("Netto {} {} m³ · raster {} m", "Net {} {} m³ · grid {} m", if w.fill >= w.cut { tr("tekort", "shortage") } else { tr("overschot", "surplus") }, m3((w.fill - w.cut).abs()), opt.volume_cell),
     ];
+    lines.extend(below.iter().cloned());
     for (i, l) in lines.iter().enumerate() {
         let mut t = ctx.text([bbox[0], bbox[3] + (6.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, if i == 0 { 2.5 } else { 1.8 }, 0.0, &text_l, None);
         if let EntityType::Text(tx) = &mut t {
@@ -1217,7 +1224,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     super::api::note("afgraven_m2", w.cut_area);
     super::api::note("ophogen_m2", w.fill_area);
     super::api::note("vergelijking", what.clone());
-    Ok(tr_format!("{}: afgraven {} m³, ophogen {} m³ — {n} elementen.", "{}: cut {} m³, fill {} m³ — {n} elements.", lines[0], m3(w.cut), m3(w.fill)))
+    Ok(tr_format!("{}: afgraven {} m³, ophogen {} m³ — {n} elementen.", "{}: cut {} m³, fill {} m³ — {n} elements.", lines[0], m3(w.cut), m3(w.fill)) + &below.iter().map(|line| format!(" {line}.")).collect::<String>())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -12,7 +12,7 @@ use crate::nlcs::{self, LayerSpec};
 use crate::things::ground::{datum_of, Ground};
 use crate::things::kinds::Kinds;
 use crate::things::shape::Geometry;
-use crate::things::views::section::{Nearby, Strip, Trace, Tracer, Untraced};
+use crate::things::views::section::{self, Nearby, Strip, Tracer, Untraced};
 use crate::things::views::{Looks, Shown};
 
 pub struct Cuttable {
@@ -331,7 +331,7 @@ impl Things {
         self.sewers.trace(line, strip, &self.sewers_reference, self.looks.unit_factor)
     }
 
-    pub fn trace(&self, line: &[XY], near: Nearby) -> (Vec<Trace>, Vec<Untraced>) {
+    pub fn trace(&self, line: &[XY], near: Nearby) -> section::Traced {
         if self.shown.is_empty() {
             return Default::default();
         }
@@ -379,13 +379,14 @@ pub fn not_drawn(untraced: &[Untraced]) -> Vec<String> {
     out
 }
 
-pub fn told(traced: usize, not_drawn: &[String]) -> String {
+pub fn told(traced: usize, surfaces: usize, not_drawn: &[String]) -> String {
     let drawn = if traced > 0 { tr_format!(" {} objecten uit bronnen getekend.", " {} objects from sources drawn.", traced) } else { String::new() };
     let missing = match not_drawn {
         [] => String::new(),
         [head, rest @ ..] => format!(" {head} ({}{})", rest.iter().take(3).cloned().collect::<Vec<_>>().join("; "), if rest.len() > 3 { "; …" } else { "" }),
     };
-    format!("{drawn}{missing}")
+    let flat = if surfaces > 0 { tr_format!(" {surfaces} keer raakt het profiel een vlak zonder hoogte op het maaiveld (verharding, groen, perceel): dat staat er niet in.", " The profile meets a surface without a height on the ground (paving, green, parcel) {surfaces} times: those are not in it.") } else { String::new() };
+    format!("{drawn}{flat}{missing}")
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -569,7 +570,7 @@ mod tests {
     use super::*;
 
     fn view(plan: (XY, XY)) -> SectionView {
-        SectionView { s: 0.0, ground: (0..=20).map(|i| (-10.0 + i as f64, Some(2.0))).collect(), design: Vec::new(), axis_z: Some(2.0), cut: None, fill: None, plan }
+        SectionView { s: 0.0, ground: (0..=20).map(|i| (-10.0 + i as f64, Some(2.0))).collect(), design: Vec::new(), axis_z: Some(2.0), cut: None, fill: None, plan, measures: None, pipes: Vec::new() }
     }
 
     #[test]

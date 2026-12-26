@@ -6,7 +6,9 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use super::afgeleid::{self, Source};
 use super::api::{spelled, Args};
 use super::as_profiel::{self, Alignment, Pvi, Seg, SectionView};
+use super::materials;
 use super::model3d::MeshBuilder;
+use super::paving::{self, Strip};
 use super::terrein::{Tin, P3};
 use super::{record, station, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
@@ -43,59 +45,6 @@ pub fn nlcs_layer(ctx: &Ctx, id: NlcsId, el: Element) -> Result<LayerSpec, Strin
         Some(o) => Ok(nlcs::layer(o, ctx.opt.nlcs.status, &ctx.opt.nlcs.discipline, el)),
         None => ctx.layer("VH", "FUNDERING", el),
     }
-}
-
-pub fn material_nlcs(material: &str) -> NlcsId {
-    let m = material.to_lowercase();
-    let has = |k: &str| m.contains(k);
-    let asphalt = has("asfalt") || m.starts_with("ac ") || has(" ac ") || has("surf") || has(" bin") || has(" base");
-    let name = if has("zoab") {
-        "GESLOTENVERHARDING_ASFALT_ZOAB"
-    } else if has("granulaat") || has("agrac") {
-        "FUNDERING_GRANULAAT"
-    } else if has("zandcement") {
-        "FUNDERING_ZANDCEMENTSTABILISATIE"
-    } else if asphalt {
-        if has("rood") {
-            "GESLOTENVERHARDING_ASFALT_ROOD"
-        } else if has("deklaag") || has("surf") {
-            "GESLOTENVERHARDING_ASFALT_DEKLAAG"
-        } else if has("tussenlaag") || has(" bin") {
-            "GESLOTENVERHARDING_ASFALT_TUSSENLAAG"
-        } else if has("onderlaag") || has(" base") {
-            "GESLOTENVERHARDING_ASFALT_ONDERLAAG"
-        } else {
-            "GESLOTENVERHARDING_ASFALT"
-        }
-    } else if has("grasbeton") {
-        "HALFVERHARDING_GRASBETONSTEEN"
-    } else if has("betonstraatsteen") || has("klinker") || has("bss") {
-        "OPENVERHARDING_BETONSTRAATSTEEN"
-    } else if has("straatbaksteen") || has("gebakken") {
-        "OPENVERHARDING_STRAATBAKSTEEN"
-    } else if has("tegel") {
-        "OPENVERHARDING_TEGEL"
-    } else if has("natuursteen") {
-        "OPENVERHARDING_NATUURSTEEN"
-    } else if has("beton") {
-        "GESLOTENVERHARDING_BETON"
-    } else if has("grind") {
-        "HALFVERHARDING_GRIND"
-    } else if has("gras") {
-        return nlcs_id("GR", "GRAS_BERM");
-    } else if has("zand") || has("straatlaag") {
-        "FUNDERING_ZAND"
-    } else {
-        "FUNDERING"
-    };
-    nlcs_id("VH", name)
-}
-
-pub fn bound_default(material: &str) -> bool {
-    let m = material.to_lowercase();
-    let foundation = m.contains("granulaat") || m.contains("agrac") || m.contains("zandcement") || m.contains("fundering") || m.contains("zandbed") || m.contains("cunet");
-    let sand = m.contains("zand") && !m.contains("straat") && !m.contains("breker");
-    !(foundation || sand)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -221,7 +170,7 @@ pub struct Layer {
 
 impl Layer {
     pub fn new(material: &str, thickness: f64) -> Layer {
-        Layer { material: material.to_string(), thickness, bound: bound_default(material), nlcs: material_nlcs(material) }
+        Layer { material: material.to_string(), thickness, bound: materials::is_surfacing(material), nlcs: materials::layer_of(material).unwrap_or_else(|| nlcs_id("VH", "FUNDERING")) }
     }
 }
 
@@ -312,6 +261,7 @@ pub struct Assembly {
     pub name: String,
     pub description: String,
     pub sources: Vec<String>,
+    pub without_layer: Vec<String>,
     pub sides: [Vec<Part>; 2],
     pub fill: f64,
     pub cut: f64,
@@ -326,6 +276,7 @@ impl Assembly {
             name: name.to_string(),
             description: String::new(),
             sources: Vec::new(),
+            without_layer: Vec::new(),
             sides: [parts.clone(), parts],
             fill: 3.0,
             cut: 2.0,
@@ -333,6 +284,17 @@ impl Assembly {
             superelevation: 0.0,
             runoff: 30.0,
         }
+    }
+
+    pub fn unknown_materials(&self) -> Option<String> {
+        (!self.without_layer.is_empty()).then(|| {
+            super::api::note("onbekende_materialen", self.without_layer.clone());
+            trf!(
+                " Let op, onbekend materiaal: {}. Dat ligt op de algemene laag VH-FUNDERING; geef in het profieltype met \"nlcs\" de laag die erbij hoort.",
+                " Note, unknown material: {}. It is on the general layer VH-FUNDERING; give the layer it belongs on with \"nlcs\" in the assembly.",
+                self.without_layer.iter().map(|m| format!("'{m}'")).collect::<Vec<_>>().join(", ")
+            )
+        })
     }
 
     pub fn template(name: &str) -> Option<Assembly> {
@@ -452,13 +414,118 @@ struct RunSections {
     axis: String,
     whole: bool,
     first: String,
+    #[serde(default)]
+    built: Vec<Built>,
     rows: Vec<[f64; 3]>,
     #[serde(default)]
     drawn_with: BTreeMap<String, String>,
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+struct Built {
+    level: f64,
+    areas: [f64; 2],
+    to_underside: [f64; 2],
+}
+
 fn rounded(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
+}
+
+impl RunSections {
+    fn to_underside(&self) -> Option<Vec<[f64; 3]>> {
+        (!self.built.is_empty() && self.built.len() == self.rows.len()).then(|| self.rows.iter().zip(&self.built).map(|(row, b)| [row[0], b.to_underside[0], b.to_underside[1]]).collect())
+    }
+}
+
+pub struct Earthwork {
+    pub corridor: String,
+    pub drawn: Vec<Handle>,
+    pub to_underside: Option<[f64; 2]>,
+    pub has_build_up: bool,
+}
+
+pub fn earthworks(doc: &CadDocument) -> Result<Vec<Earthwork>, String> {
+    let sections = standing_sections()?;
+    let total = |rows: &[[f64; 3]]| rows.iter().fold([0.0, 0.0], |sum, row| [sum[0] + row[1], sum[1] + row[2]]);
+    Ok(standing_corridors(doc)?
+        .into_iter()
+        .map(|c| {
+            let run = sections.iter().find(|r| super::api::parse_handle(&r.first) == Ok(c.first));
+            let to_underside = run.and_then(RunSections::to_underside).map(|rows| total(&rows));
+            let has_build_up = run.zip(to_underside).is_none_or(|(r, under)| total(&r.rows) != under);
+            Earthwork { corridor: c.name, drawn: c.drawn, to_underside, has_build_up }
+        })
+        .collect())
+}
+
+#[derive(Default)]
+pub(super) struct BelowTheSurface {
+    pub names: Vec<String>,
+    pub cut: f64,
+    pub fill: f64,
+    pub drawn_before: Vec<String>,
+}
+
+impl BelowTheSurface {
+    pub(super) fn of(doc: &CadDocument, compared: Option<&[Handle]>) -> Result<BelowTheSurface, String> {
+        let mut below = BelowTheSurface::default();
+        for c in earthworks(doc)?.into_iter().filter(|c| c.has_build_up && compared.is_none_or(|faces| faces.iter().any(|h| c.drawn.contains(h)))) {
+            match c.to_underside {
+                Some([cut, fill]) => {
+                    below.names.push(c.corridor);
+                    below.cut += cut;
+                    below.fill += fill;
+                }
+                None => below.drawn_before.push(c.corridor),
+            }
+        }
+        if !below.names.is_empty() {
+            super::api::note("afgraven_onderkant_m3", below.cut);
+            super::api::note("ophogen_onderkant_m3", below.fill);
+        }
+        Ok(below)
+    }
+
+    pub(super) fn lines(&self) -> Vec<String> {
+        let m3 = super::terrein::m3;
+        let known = (!self.names.is_empty()).then(|| {
+            trf!(
+                "Dit is alleen het afgewerkte oppervlak. Tot de onderkant van de opbouw ({}): afgraven {} m³, ophogen {} m³",
+                "This is the finished surface only. To the underside of the build-up ({}): cut {} m³, fill {} m³",
+                self.names.join(", "),
+                m3(self.cut),
+                m3(self.fill)
+            )
+        });
+        let before = (!self.drawn_before.is_empty()).then(|| {
+            trf!(
+                "Dit is alleen het afgewerkte oppervlak. Voor het grondwerk tot de onderkant van de opbouw: teken {} opnieuw, een eerdere versie tekende hem",
+                "This is the finished surface only. For the earthwork to the underside of the build-up: draw {} again, an earlier version drew it",
+                self.drawn_before.join(", ")
+            )
+        });
+        known.into_iter().chain(before).collect()
+    }
+}
+
+pub fn station_list(doc: &CadDocument, wanted: &dyn Fn(Handle) -> bool) -> Result<String, String> {
+    let mut list = String::from(crate::lang::tr(
+        "Station;Afstand (m);Ontwerphoogte (m);Afgraven (m2);Ophogen (m2);Afgraven (m3);Ophogen (m3);Balans (m3);Afgraven tot onderkant (m3);Ophogen tot onderkant (m3);Corridor\n",
+        "Station;Distance (m);Design height (m);Cut (m2);Fill (m2);Cut (m3);Fill (m3);Balance (m3);Cut to subgrade (m3);Fill to subgrade (m3);Corridor\n",
+    ));
+    for r in standing_sections()?.iter().filter(|r| r.to_underside().is_some() && super::rerun::drawn(&r.run).into_iter().any(wanted)) {
+        let al = super::api::parse_handle(&r.axis).ok().and_then(|h| doc.get_entity(h)).and_then(Alignment::from_entity);
+        let name = stretch_name(&r.corridor, al.as_ref(), r.whole, r.span());
+        let start = al.map_or(0.0, |al| al.start);
+        let mut balance = 0.0;
+        for ([s, cut, fill], b) in r.rows.iter().zip(&r.built) {
+            balance += fill - cut;
+            let numbers = [(*s, 2), (b.level, 3), (b.areas[0], 2), (b.areas[1], 2), (*cut, 1), (*fill, 1), (balance, 1), (b.to_underside[0], 1), (b.to_underside[1], 1)];
+            list.push_str(&format!("{};{};{name}\n", station(start + s), numbers.map(|(v, decimals)| num(v, decimals)).join(";")));
+        }
+    }
+    Ok(list)
 }
 
 fn standing_sections() -> Result<Vec<RunSections>, String> {
@@ -538,7 +605,7 @@ const GRADE_ARGS: &[&str] = &["NIVEAU", "BOVEN"];
 const RANGE_ARGS: &[&str] = &["VAN", "TOT"];
 
 pub fn drawn_with(args: &Args, assembly: &str) -> BTreeMap<String, String> {
-    let mut kept = args.only(&[&["DOELEN", "KLEUR", "FREQUENTIE", "DWARSPROFIELEN"], GRADE_ARGS, RANGE_ARGS, &Assembly::ARGS].concat());
+    let mut kept = args.only(&[&["DOELEN", "KLEUR", "FREQUENTIE", "DWARSPROFIELEN", "DWARSSCHAAL"], GRADE_ARGS, RANGE_ARGS, &Assembly::ARGS].concat());
     kept.retain(|_, v| !v.trim().is_empty());
     kept.insert("PROFIELTYPE".into(), assembly.into());
     if let Some(views) = kept.get_mut("DWARSPROFIELEN").filter(|v| v.contains(',')) {
@@ -773,13 +840,18 @@ fn list_name(name: &str, axis: Option<&str>, range: Option<(f64, f64)>) -> Strin
     file
 }
 
-pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
+pub struct AxisSections {
+    pub corridor: String,
+    pub rows: Vec<[f64; 3]>,
+    pub finished_surface_only: bool,
+}
+
+pub fn sections_of(axis: Handle) -> Result<Option<AxisSections>, String> {
     let mut mine: Vec<RunSections> = standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect();
     if let Some(i) = mine.iter().position(|r| r.whole) {
-        let r = mine.swap_remove(i);
-        return Ok(Some((r.corridor, r.rows)));
+        mine = vec![mine.swap_remove(i)];
     }
-    let Some(name) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
+    let Some(corridor) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
     mine.sort_by(|a, b| a.rows[0][0].total_cmp(&b.rows[0][0]));
     let span = |r: &RunSections| (r.rows[0][0], r.rows[r.rows.len() - 1][0]);
     if let Some(pair) = mine.windows(2).find(|w| span(&w[1]).0 < span(&w[0]).1 - 1e-6) {
@@ -791,13 +863,15 @@ pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, Stri
             m(a0), m(a1), m(b0), m(b1), m(b0), m(a1.min(b1))
         ));
     }
+    let to_underside: Option<Vec<Vec<[f64; 3]>>> = mine.iter().map(RunSections::to_underside).collect();
+    let finished_surface_only = to_underside.is_none();
     let mut rows: Vec<[f64; 3]> = Vec::new();
-    for row in mine.iter().flat_map(|r| &r.rows) {
+    for row in to_underside.unwrap_or_else(|| mine.into_iter().map(|r| r.rows).collect()).concat() {
         if rows.last().is_none_or(|last| row[0] > last[0]) {
-            rows.push(*row);
+            rows.push(row);
         }
     }
-    Ok(Some((name, rows)))
+    Ok(Some(AxisSections { corridor, rows, finished_surface_only }))
 }
 
 pub fn without_sections(axis: Handle, axis_name: &str) -> Result<Option<String>, String> {
@@ -852,6 +926,7 @@ pub struct Section {
     pub formation: Vec<(usize, usize, Link)>,
     pub bodies: Vec<Body>,
     pub surfaces: Vec<(NlcsId, f64)>,
+    pub strips: Vec<Strip>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -976,6 +1051,7 @@ struct SideOut {
     formation: Vec<(usize, Link)>,
     bodies: Vec<Body>,
     surfaces: Vec<(NlcsId, f64)>,
+    strips: Vec<Strip>,
 }
 
 fn side(asm: &Assembly, si: usize, z0: f64, lane_slope: f64, ground: &mut dyn FnMut(f64) -> Option<f64>, targets: &Targets) -> SideOut {
@@ -1013,6 +1089,7 @@ fn side(asm: &Assembly, si: usize, z0: f64, lane_slope: f64, ground: &mut dyn Fn
                     out.bodies.push(Body { material: l.material.clone(), nlcs: l.nlcs, area: (o - o0) * l.thickness, poly, kerb: false, bound: l.bound, key: (si, pi, li) });
                     d += l.thickness;
                 }
+                out.strips.push(Strip { side: si, part: pi, from: (dir * o0, zs), to: (dir * o, z), surface: p.surface });
                 out.datum.push((o0, b0 - depth));
                 out.datum.push((o, b1 - depth));
             }
@@ -1085,6 +1162,7 @@ fn side(asm: &Assembly, si: usize, z0: f64, lane_slope: f64, ground: &mut dyn Fn
                     out.formation.push((pi, [(o0, zs - bound), (o, z - bound)]));
                 }
                 out.surfaces.push((p.surface, w));
+                out.strips.push(Strip { side: si, part: pi, from: (dir * o0, zs), to: (dir * o, z), surface: p.surface });
                 out.datum.push((o0, zs - depth));
                 out.datum.push((o, z - depth));
             }
@@ -1152,7 +1230,9 @@ pub fn section_with(asm: &Assembly, s: f64, z0: f64, curve: Option<f64>, ground:
     formation.extend(r.formation.iter().map(|(pi, ab)| (1, *pi, *ab)));
     let mut surfaces = l.surfaces;
     surfaces.extend(r.surfaces);
-    Section { s, z_axis: z0, pts, fill_side: [l.fill, r.fill], cut, fill, cut_datum, fill_datum, datum, formation, bodies, surfaces }
+    let mut strips = l.strips;
+    strips.extend(r.strips);
+    Section { s, z_axis: z0, pts, fill_side: [l.fill, r.fill], cut, fill, cut_datum, fill_datum, datum, formation, bodies, surfaces, strips }
 }
 
 pub fn volumes(sections: &[Section]) -> Vec<(f64, f64, f64)> {
@@ -1238,6 +1318,13 @@ pub fn stitch_by(a: &[(f64, P3, NlcsId)], b: &[(f64, P3, NlcsId)], emit: &mut dy
         return;
     }
     let part = |p: &(f64, P3, NlcsId), q: &(f64, P3, NlcsId)| if q.0 > 0.0 { q.2 } else { p.2 };
+    if a.len() == b.len() {
+        for (p, q) in a.windows(2).zip(b.windows(2)) {
+            emit([p[0].1, p[1].1, q[0].1], part(&p[0], &p[1]));
+            emit([p[1].1, q[1].1, q[0].1], part(&q[0], &q[1]));
+        }
+        return;
+    }
     let (mut i, mut j) = (0, 0);
     while i + 1 < a.len() || j + 1 < b.len() {
         let advance_a = if i + 1 >= a.len() {
@@ -1345,6 +1432,7 @@ pub struct Bodies {
 
 pub fn bodies(sections: &[Section], p3: &dyn Fn(&Section, f64, f64) -> P3) -> Bodies {
     let mut out = Bodies { solids: BTreeMap::new(), ditches: MeshBuilder::default() };
+    let mut order: Vec<(usize, usize, usize)> = Vec::new();
     let find = |s: &Section, key: (usize, usize, usize)| s.bodies.iter().find(|b| b.key == key).cloned();
     let cap = |m: &mut MeshBuilder, s: &Section, poly: &[(f64, f64)]| {
         let p: Vec<P3> = poly.iter().map(|q| p3(s, q.0, q.1)).collect();
@@ -1356,7 +1444,11 @@ pub fn bodies(sections: &[Section], p3: &dyn Fn(&Section, f64, f64) -> P3) -> Bo
         let next = sections.get(i + 1);
         for b in &sct.bodies {
             let m = out.solids.entry((b.material.clone(), b.nlcs, b.kerb, b.bound)).or_default();
-            m.new_group();
+            let of = order.iter().position(|key| *key == b.key).unwrap_or(order.len());
+            if of == order.len() {
+                order.push(b.key);
+            }
+            m.group(of);
             let starts = i == 0 || find(&sections[i - 1], b.key).is_none_or(|q| q.poly.len() != b.poly.len());
             if starts {
                 cap(m, sct, &b.poly);
@@ -1401,6 +1493,7 @@ pub struct Request {
     pub grade: Option<Grade>,
     pub every: f64,
     pub views: Option<XY>,
+    pub views_scale: Option<f64>,
     pub from: Option<f64>,
     pub to: Option<f64>,
     pub targets: Vec<(String, Handle)>,
@@ -1414,7 +1507,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     opt.nlcs.status = Status::N;
     let ctx = Ctx::new(&opt)?;
     let extra: Vec<Handle> = req.axis.into_iter().chain(req.targets.iter().map(|t| t.1)).collect();
-    let doc = super::document(&["tin", "ontwerpprofiel", "corridor"], &extra)?;
+    let doc = super::document(&["tin", "ontwerpprofiel", "corridor", "riool"], &extra)?;
     let (al, axis_h, _) = as_profiel::axis(&doc, req.axis)?;
     let (f, k) = (ctx.f, ctx.k);
     let len_m = al.length() / f;
@@ -1723,13 +1816,17 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             [earlier.clone()]
                 .into_iter()
                 .chain(replaced.iter().map(|r| super::rerun::drawn(&r.run)))
-                .find_map(|hs| earlier_views(&hs, k))
+                .find_map(|hs| earlier_views(&hs, &ctx))
                 .unwrap_or(at),
         ),
         other => other,
     };
+    let leaving: Vec<Handle> = earlier.into_iter().chain(replaced.iter().flat_map(|r| super::rerun::drawn(&r.run))).collect();
+    let mut views_reach = None;
     if let Some(at) = views_at {
         let (left, right) = view_span(&sections);
+        let sewers = super::riool::lees(&doc, &ctx);
+        views_reach = Some(left.max(right));
         let mut layer_lines = Vec::new();
         let views: Vec<SectionView> = sections
             .iter()
@@ -1756,15 +1853,19 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
                     cut: Some(sct.cut),
                     fill: Some(sct.fill),
                     plan: (plan_at(-left), plan_at(right)),
+                    measures: Some(paving::measures(&asm, sct)),
+                    pipes: super::riool::crossing(&sewers, &ctx, plan_at(-left), plan_at(right), -left),
                 }
             })
             .collect();
         let mut vopt = ctx.opt.clone();
         vopt.section_every = req.every;
-        let vctx = Ctx { opt: vopt, ..Ctx::new(&opt)? };
+        vopt.nlcs.scale = req.views_scale.unwrap_or(if left + right > WIDEST_AT_1_TO_100 { 200.0 } else { 100.0 });
+        let vctx = Ctx::new(&vopt)?;
         let place = (!at[0].is_nan()).then_some(at);
         as_profiel::SECTION_OUTLINES.with(|o| *o.borrow_mut() = layer_lines);
-        let (rows, at, _) = as_profiel::draw_section_views(&vctx, &al, &views, left, right, place, &trf!("ontwerp {} over {}", "design {} over {}", asm.name, ground.label()), " — corridor", &mut vout)?;
+        let source = trf!("ontwerp {} over {}", "design {} over {}", asm.name, ground.label());
+        let (rows, at, _) = super::rerun::with_going(&leaving, || as_profiel::draw_section_views(&vctx, &ctx, &al, axis_h, &views, left, right, place, &source, " — corridor", &mut vout))?;
         view_rows = rows;
         super::api::note("dwarsprofielen_plaats", serde_json::json!([at[0], at[1]]));
         as_profiel::SECTION_OUTLINES.with(|o| o.borrow_mut().clear());
@@ -1774,76 +1875,37 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if matches!(grade, Grade::Profile(_)) {
         sources.push(Source::Profile(axis_h));
     }
+    if let Some(reach) = views_reach {
+        sources.push(Source::Sewers { axis: axis_h, reach });
+    }
     let sources = afgeleid::sources(&doc, &sources);
-    let ((handles, body_count, view_count), _, left) = super::rerun::replace(&corridor, Some(&run), |last| {
-        let mut all = if last.is_empty() { earlier } else { last };
-        all.extend(replaced.iter().flat_map(|r| super::rerun::drawn(&r.run)));
-        Ok(all)
-    }, || {
+    let paving_data = record(&[("corridor", format!("Corridor {name}")), ("as", al.name.clone()), ("as_handle", axis_hex.clone()), ("rol", paving::SEEN_FROM_ABOVE.into())]);
+    let paved = super::rerun::with_going(&leaving, || paving::draw(&ctx, &al, &asm, &sections, &paving_data))?;
+    let ((handles, body_count, view_count), _, left) = super::rerun::replace(&corridor, Some(&run), |_| Ok(leaving), || {
         let handles = out.write_handles(&corridor)?;
         let body_count = if bout.is_empty() { 0 } else { bout.write(&trf!("Corridor {} in 3D", "Corridor {} in 3D", name))? };
+        if !paved.is_empty() {
+            paved.write(&trf!("Verharding corridor {}", "Paving corridor {}", name))?;
+        }
         let view_count = if vout.is_empty() { 0 } else { vout.write(&trf!("Dwarsprofielen corridor {}", "Cross sections corridor {}", name))? };
         let first_line = (mesh_count + other_meshes).min(handles.len());
         crate::bridge::index_add("tin", "N", &handles[..mesh_count.min(handles.len())], false);
         crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
+        let built = sections.iter().zip(&datum_vols).map(|(sct, v)| Built { level: rounded(sct.z_axis), areas: [rounded(sct.cut), rounded(sct.fill)], to_underside: [rounded(v.0), rounded(v.1)] }).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
-        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, drawn_with: req.drawn_with })?;
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, built, rows, drawn_with: req.drawn_with })?;
         afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&al), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok((handles, body_count, view_count))
     })?;
     super::api::note("lichamen", body_count);
-    let mut csv = String::from(crate::lang::tr(
-        "Station;Afstand (m);Ontwerphoogte (m);Afgraven (m2);Ophogen (m2);Afgraven (m3);Ophogen (m3);Balans (m3);Afgraven tot onderkant (m3);Ophogen tot onderkant (m3)\n",
-        "Station;Distance (m);Design height (m);Cut (m2);Fill (m2);Cut (m3);Fill (m3);Balance (m3);Cut to subgrade (m3);Fill to subgrade (m3)\n",
-    ));
-    let dec = num;
-    for ((sct, v), vd) in sections.iter().zip(&vols).zip(&datum_vols) {
-        csv.push_str(&format!(
-            "{};{};{};{};{};{};{};{};{};{}\n",
-            station(al.start + sct.s),
-            dec(sct.s, 2),
-            dec(sct.z_axis, 3),
-            dec(sct.cut, 2),
-            dec(sct.fill, 2),
-            dec(v.0, 1),
-            dec(v.1, 1),
-            dec(v.2, 1),
-            dec(vd.0, 1),
-            dec(vd.1, 1)
-        ));
-    }
     let file_of = |whole: bool, (from, to): (f64, f64)| {
         list_name(&name, namesakes.then_some(axis_hex.as_str()), (!whole).then_some((al.start + from, al.start + to)))
     };
-    let file = file_of(whole, (lo, hi));
-    let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
-    let csv_path = crate::output::write(&csv_path, csv);
     let layer_name = |id: NlcsId| nlcs_layer(&ctx, id, Element::G).map(|s| s.name).unwrap_or_default();
-    let mut mcsv = String::from(crate::lang::tr("Soort;Materiaal;NLCS-laag;Hoeveelheid;Eenheid\n", "Kind;Material;NLCS layer;Quantity;Unit\n"));
-    let (k_layer, k_kerb, k_surface) = (crate::lang::tr("laag", "layer"), crate::lang::tr("band", "kerb"), crate::lang::tr("oppervlak", "surface"));
-    let mut materials = Vec::new();
-    for (m, (id, v)) in &qty.layers {
-        mcsv.push_str(&format!("{k_layer};{m};{};{};m3\n", layer_name(*id), dec(*v, 2)));
-        materials.push(serde_json::json!({"materiaal": m, "laag": layer_name(*id), "volume_m3": v}));
-    }
-    let mut kerbs = Vec::new();
-    for (m, (id, l, v)) in &qty.kerbs {
-        mcsv.push_str(&format!("{k_kerb};{m};{};{};m\n", layer_name(*id), dec(*l, 1)));
-        mcsv.push_str(&format!("{k_kerb};{m};{};{};m3\n", layer_name(*id), dec(*v, 2)));
-        kerbs.push(serde_json::json!({"naam": m, "laag": layer_name(*id), "lengte_m": l, "volume_m3": v}));
-    }
-    let mut surfaces = Vec::new();
-    for (id, a) in &qty.surfaces {
-        mcsv.push_str(&format!("{k_surface};{};{};{};m2\n", nlcs::object(*id).map(|o| nlcs::humanize(&o.name)).unwrap_or_default(), layer_name(*id), dec(*a, 1)));
-        surfaces.push(serde_json::json!({"laag": layer_name(*id), "oppervlak_m2": a}));
-    }
-    let mcsv_path = crate::bridge::beside_drawing(&format!("corridor_{file}_materialen.csv"));
-    if !qty.layers.is_empty() || !qty.kerbs.is_empty() {
-        if let Ok(mcsv_path) = crate::output::write(&mcsv_path, mcsv) {
-            super::api::note("materialen_csv", mcsv_path.to_string_lossy().into_owned());
-        }
-    }
+    let materials: Vec<_> = qty.layers.iter().map(|(m, (id, v))| serde_json::json!({"materiaal": m, "laag": layer_name(*id), "volume_m3": v})).collect();
+    let kerbs: Vec<_> = qty.kerbs.iter().map(|(m, (id, l, v))| serde_json::json!({"naam": m, "laag": layer_name(*id), "lengte_m": l, "volume_m3": v})).collect();
+    let surfaces: Vec<_> = qty.surfaces.iter().map(|(id, a)| serde_json::json!({"laag": layer_name(*id), "oppervlak_m2": a})).collect();
     super::api::note("corridor", format!("Corridor {name}"));
     super::api::note("sjabloon", asm.name.clone());
     super::api::note("profieltype", asm.name.clone());
@@ -1863,9 +1925,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     super::api::note("materialen", materials);
     super::api::note("banden", kerbs);
     super::api::note("oppervlakken", surfaces);
-    if let Ok(csv_path) = &csv_path {
-        super::api::note("csv", csv_path.to_string_lossy().into_owned());
-    }
     super::api::note("eerste_handle", handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default());
     super::api::note(
         "profielen",
@@ -1886,6 +1945,11 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let skipped_t = if skipped > 0 { trf!(" ({} zonder ontwerphoogte)", " ({} without a design height)", skipped) } else { String::new() };
     let layers_t = if layer_total > 0.0 {
         trf!("; verharding en fundering {} m³ in {} lagen", "; pavement and foundation {} m³ in {} layers", super::terrein::m3(layer_total), qty.layers.len())
+    } else {
+        String::new()
+    };
+    let underside_t = if asm.has_layers() {
+        trf!("; tot de onderkant van de opbouw: afgraven {} m³, ophogen {} m³", "; to the underside of the build-up: cut {} m³, fill {} m³", super::terrein::m3(cut_d), super::terrein::m3(fill_d))
     } else {
         String::new()
     };
@@ -1911,10 +1975,25 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
                 open.join(crate::lang::tr(" en ", " and "))
             ));
         }
-        let old_list = crate::bridge::beside_drawing(&format!("corridor_{}.csv", file_of(r.whole, r.span())));
-        if old_list.exists() {
-            overlap_t.push_str(&trf!(" De lijst {} hoort bij de oude corridor.", " The list {} belongs to the old corridor.", old_list.display()));
-        }
+    }
+    let old_lists: Vec<String> = replaced
+        .iter()
+        .map(|r| (r.whole, r.span()))
+        .chain([(whole, (lo, hi))])
+        .flat_map(|(whole, span)| {
+            let file = file_of(whole, span);
+            [format!("corridor_{file}.csv"), format!("corridor_{file}_materialen.csv")]
+        })
+        .map(|file| crate::bridge::beside_drawing(&file))
+        .filter(|path| path.exists())
+        .filter_map(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    if !old_lists.is_empty() {
+        overlap_t.push_str(&trf!(
+            " Van een eerdere versie staat nog naast de tekening: {}. Dat hoort niet bij deze corridor.",
+            " Still beside the drawing from an earlier version: {}. That does not belong to this corridor.",
+            old_lists.join(", ")
+        ));
     }
     for r in &touching {
         overlap_t.push_str(&trf!(
@@ -1959,8 +2038,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         None => String::new(),
     };
     Ok(trf!(
-        "Corridor {} ({}, {:.0} m) op {}: {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}; {} driehoeken, {} kantlijnen{} — {} elementen. Lijst: {}{}",
-        "Corridor {} ({}, {:.0} m) on {}: {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}; {} triangles, {} feature lines{} — {} entities. List: {}{}",
+        "Corridor {} ({}, {:.0} m) op {}: {} dwarsprofielen{}, ontwerp {} tot {} m; afgraven {} m³, ophogen {} m³ (balans {} m³){}{}; {} driehoeken, {} kantlijnen{} — {} elementen. GIS_QUANTITIES_CSV schrijft de hoeveelheden en de dwarsprofielen naast de tekening.{}",
+        "Corridor {} ({}, {:.0} m) on {}: {} cross sections{}, design {} to {} m; cut {} m³, fill {} m³ (balance {} m³){}{}; {} triangles, {} feature lines{} — {} entities. GIS_QUANTITIES_CSV writes the quantities and the cross sections beside the drawing.{}",
         name,
         asm.name,
         sections[sections.len() - 1].s - sections[0].s,
@@ -1972,27 +2051,31 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         super::terrein::m3(cut),
         super::terrein::m3(fill),
         balance,
+        underside_t,
         layers_t,
         face_count,
         lines_n,
         views_t,
         handles.len() + body_count + view_count,
-        match &csv_path {
-            Ok(p) => p.display().to_string(),
-            Err(e) => trf!("niet geschreven ({})", "not written ({})", e),
-        },
         unknown_t + &overlap_t
-    ) + &was.other_ground(&ctx, &ground).unwrap_or_default()
+    ) + &asm.unknown_materials().unwrap_or_default()
+        + &was.other_ground(&ctx, &ground).unwrap_or_default()
         + &left.beside_the_kerb)
 }
 
-fn earlier_views(earlier: &[Handle], k: f64) -> Option<XY> {
+const WIDEST_AT_1_TO_100: f64 = 50.0;
+
+fn earlier_views(earlier: &[Handle], ctx: &Ctx) -> Option<XY> {
     if earlier.is_empty() {
         return None;
     }
     let mut corner: Option<XY> = None;
+    let mut k = ctx.k;
     for e in crate::bridge::entities(earlier).ok()?.into_iter().flatten() {
         let EntityType::LwPolyline(p) = &e else { continue };
+        if let Some(view) = crate::profielkader::View::of(&e) {
+            k = view.scale * ctx.k / ctx.opt.nlcs.scale;
+        }
         if !nlcs::parse_layer(&e.common().layer).is_ok_and(|l| l.group == "AL" && l.object == "PROFIELBALK") {
             continue;
         }
@@ -2067,6 +2150,7 @@ mod tests {
             formation: vec![],
             bodies: vec![],
             surfaces: vec![],
+            strips: vec![],
         };
         let v = volumes(&[mk(0.0, 0.0, 10.0), mk(20.0, 4.0, 6.0), mk(40.0, 8.0, 0.0)]);
         assert_eq!(v[1], (40.0, 160.0, 120.0));
@@ -2193,9 +2277,9 @@ mod tests {
         assert!((len - 20.0).abs() < 1e-9, "two kerbs over 10 m: {len}");
         let tiles = q.surfaces[&nlcs_id("VH", "OPENVERHARDING_TEGEL")];
         assert!((tiles - 2.0 * 2.0 * 10.0).abs() < 1e-9);
-        assert!(material_nlcs("AC 8 surf rood") == nlcs_id("VH", "GESLOTENVERHARDING_ASFALT_ROOD"));
-        assert!(material_nlcs("menggranulaat") == nlcs_id("VH", "FUNDERING_GRANULAAT"));
-        assert!(bound_default("straatlaag (brekerzand)") && !bound_default("zand (zandbed)"));
+        assert!(materials::layer_of("AC 8 surf rood") == Some(nlcs_id("VH", "GESLOTENVERHARDING_ASFALT_ROOD")));
+        assert!(materials::layer_of("menggranulaat") == Some(nlcs_id("VH", "FUNDERING_GRANULAAT")));
+        assert!(materials::is_surfacing("straatlaag (brekerzand)") && !materials::is_surfacing("zand (zandbed)"));
     }
 
     #[test]

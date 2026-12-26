@@ -506,7 +506,7 @@ def height_references(root, ahn=False):
         run("CIV_SEWER_GWSW NAAM=existing", "adopt")
         run("CIV_SEWER_UPDATE RIOOL=existing PUTNR=P101 MAAIVELD=10.4", "override")
         run(f"CIV_SEWER_EXPORT RIOOL=existing FORMAAT=CSV PAD={root / 'override.csv'}", "partial")
-        assert "NAP" not in (root / "override_putten.csv").read_text()
+        assert "NAP" in (root / "override_putten.csv").read_text(), "a typed level is on the reference of the ground around it"
         assert not send("save", path=str(root / "fixed.dwg")).get("dropped_on_save")
     with drawing(root, root / "fixed.dwg") as (send, run):
         run("CIV_SEWER_UPDATE RIOOL=existing PUTNR=P101 MAAIVELD=AUTO", "restore")

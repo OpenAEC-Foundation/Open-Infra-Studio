@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 use ocs_plugin_api::host::XDataValue;
@@ -61,6 +61,14 @@ impl HeightReference {
 
     pub(crate) fn as_ground() -> Self {
         Self { as_ground: true, ..Self::default() }
+    }
+
+    pub(super) fn or_as_ground(&self) -> Self {
+        if self.known() { self.clone() } else { Self::as_ground() }
+    }
+
+    fn is_lacking(&self) -> bool {
+        self.partial || (!self.known() && !self.as_ground)
     }
 
     pub fn known(&self) -> bool {
@@ -144,7 +152,7 @@ impl HeightReference {
     }
 
     pub(super) fn check_against(&self, other: &Self) -> Result<(), String> {
-        HeightReferences(BTreeSet::from([self.clone(), other.clone()])).for_calculation().map(|_| ())
+        HeightReferences { stated: BTreeSet::from([self.clone(), other.clone()]), ..Default::default() }.for_calculation().map(|_| ())
     }
 
     pub(super) fn permits_fill(&self, source: &Self) -> bool {
@@ -306,46 +314,57 @@ impl HeightSelection {
     }
 }
 
+const NAMED_LAYERS: usize = 3;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HeightReferences(BTreeSet<HeightReference>);
+pub struct HeightReferences {
+    stated: BTreeSet<HeightReference>,
+    lacking: BTreeMap<String, usize>,
+}
 
 impl From<HeightReference> for HeightReferences {
     fn from(reference: HeightReference) -> Self {
-        Self(BTreeSet::from([reference]))
+        Self { stated: BTreeSet::from([reference]), ..Self::default() }
     }
 }
 
 impl HeightReferences {
     pub(crate) fn include(&mut self, e: &EntityType) {
-        self.0.insert(HeightReference::from_object(e));
+        self.add_for(e, HeightReference::from_object(e));
+    }
+
+    pub(crate) fn add_for(&mut self, e: &EntityType, reference: HeightReference) {
+        if reference.is_lacking() {
+            *self.lacking.entry(e.common().layer.clone()).or_default() += 1;
+        }
+        self.add(reference);
     }
 
     pub(crate) fn add(&mut self, reference: HeightReference) {
-        self.0.insert(reference);
+        self.stated.insert(reference);
     }
 
     pub(super) fn permit_fill(&self, source: &HeightReference) -> bool {
-        self.0.iter().all(|r| r.permits_fill(source))
+        self.stated.iter().all(|r| r.permits_fill(source))
     }
 
     pub(super) fn extend(&mut self, other: &Self) {
-        self.0.extend(other.0.iter().cloned());
-    }
-
-    pub(crate) fn unspecified(&mut self) {
-        self.add(HeightReference::default());
+        self.stated.extend(other.stated.iter().cloned());
+        for (layer, n) in &other.lacking {
+            *self.lacking.entry(layer.clone()).or_default() += n;
+        }
     }
 
     pub(super) fn resolve(&self) -> Result<HeightReference, String> {
-        let known = self.0.iter().filter(|r| r.known());
+        let known = self.stated.iter().filter(|r| r.known());
         let Some(first) = known.clone().max_by_key(|r| (!r.datum.is_empty(), !r.system.is_empty())) else {
-            let only_designs = !self.0.is_empty() && self.0.iter().all(|r| r.as_ground);
+            let only_designs = !self.stated.is_empty() && self.stated.iter().all(|r| r.as_ground);
             return Ok(if only_designs { HeightReference::as_ground() } else { HeightReference::default() });
         };
         let mut result = first.clone();
         for r in known {
             let linked = r.datum.is_empty() && !first.datum.is_empty()
-                && self.0.iter().any(|d| !d.datum.is_empty() && d.agrees(r));
+                && self.stated.iter().any(|d| !d.datum.is_empty() && d.agrees(r));
             if !first.agrees(r) && !linked {
                 return Err(format!("{} ({}, {})", tr("verschillende hoogtereferenties", "different height references"), first.label(), r.label()));
             }
@@ -353,18 +372,28 @@ impl HeightReferences {
                 result.system.clear();
             }
         }
-        result.partial = self.0.iter().any(|r| (!r.known() && !r.as_ground) || r.partial);
+        result.partial = self.stated.iter().any(HeightReference::is_lacking);
         Ok(result)
     }
 
-    fn missing() -> &'static str {
-        tr("Voor een deel van de hoogtes is de hoogtereferentie onbekend.", "Some heights have no declared reference.")
+    fn missing(&self) -> String {
+        let said = tr("Voor een deel van de hoogtes is de hoogtereferentie onbekend", "Some heights have no declared reference");
+        if self.lacking.is_empty() {
+            return format!("{said}.");
+        }
+        let mut layers: Vec<(&String, &usize)> = self.lacking.iter().collect();
+        layers.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+        let mut named: Vec<String> = layers.iter().take(NAMED_LAYERS).map(|(layer, n)| format!("{n}× {layer}")).collect();
+        if layers.len() > NAMED_LAYERS {
+            named.push(crate::lang::tr_format!("en {} andere lagen", "and {} other layers", layers.len() - NAMED_LAYERS));
+        }
+        format!("{said}: {}.", named.join(", "))
     }
 
     pub(crate) fn for_calculation(&self) -> Result<HeightReference, String> {
         let reference = self.resolve()?;
         if reference.partial {
-            super::api::note("hoogtereferentie_melding", Self::missing());
+            super::api::note("hoogtereferentie_melding", self.missing());
         }
         Ok(reference)
     }
@@ -372,7 +401,7 @@ impl HeightReferences {
     pub fn common(&self) -> Result<HeightReference, String> {
         let reference = self.resolve()?;
         if reference.partial {
-            return Err(Self::missing().into());
+            return Err(self.missing());
         }
         Ok(reference)
     }

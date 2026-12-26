@@ -115,7 +115,7 @@ report and markers stay in place until the ground or design is corrected.
 KLIC is Dutch data. A KLIC delivery (IMKL 2.0) rarely carries depths, and `GIS_KLIC_IMPORT` draws it in plan, so most crossings come out as warnings. A level is taken from a 3D line (a vertex off zero) or from object data `diepte`, `diepte_m`, `diepteTovMaaiveld`, `dekking` (below ground) or `diepte_nap`, `hoogte_nap` (absolute). The same check works on any cable or pipe on an NLCS `KL` layer, Dutch or not.
 
 Results:
-- markers in the drawing: a circle with a short text on `OI-RIOOLTOETS` (errors, red) or `OI-RIOOLTOETS-LET-OP` (warnings, orange), with the finding as object data;
+- markers in the drawing: a circle with a short text on `OI-RIOOLTOETS` (errors, red) or `OI-RIOOLTOETS-LET-OP` (warnings, orange), with the finding as object data. They are a working tool: these layers do not print;
 - a CSV report beside the drawing, `riooltoets_<name>.csv`;
 - with `ID=`, the JSON: findings, the hydraulics per pipe (inner diameter, roughness, slope, full-pipe velocity and capacity, design flow, filling ratio, smallest cover) and every crossing with its clearance.
 

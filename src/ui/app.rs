@@ -1546,6 +1546,20 @@ mod qgis_preview_tests {
     }
 }
 
+fn office_fields(ui: &mut egui::Ui, info: &mut SheetInfo) {
+    let mut changed = false;
+    for (label, value) in [(tr("Bureau (titelblok)", "Office (title block)"), &mut info.office), (tr("Getekend", "Drawn by"), &mut info.drawn_by)] {
+        ui.label(label);
+        changed |= ui.add(egui::TextEdit::singleline(value).desired_width(240.0)).changed();
+        ui.end_row();
+    }
+    if changed {
+        if let Err(e) = info.save_office() {
+            crate::bridge::error(&e);
+        }
+    }
+}
+
 impl App {
     pub(super) fn reset_window(&mut self) {
         self.map.reset_window();
@@ -2324,7 +2338,7 @@ impl App {
                     self.wfs.label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).map(|h| h.to_string()).unwrap_or_default();
                     let color = aci_color(self.wfs.aci);
                     self.wfs.preview = lines.into_iter().map(|l| (l, color)).collect();
-                    self.message = Some((true, res.with_gaps(tr_format!("{} objecten opgehaald{} — zie de kaart.", "{} features fetched{} — see the map.", res.features.len(), if res.truncated { tr(" (limiet bereikt)", " (limit reached)") } else { "" }))));
+                    self.message = Some((true, res.with_gaps(tr_format!("{} objecten opgehaald — zie de kaart.", "{} features fetched — see the map.", res.features.len()))));
                     self.wfs.result = Some(res);
                 }
                 Err(e) => self.err(e),
@@ -2894,8 +2908,9 @@ impl App {
             });
             group(&mut cols[1], tr("Tekenblad", "Drawing sheet"), |ui| {
                 ui.checkbox(&mut self.nlcs.sheet, tr("Kader, titelblok, legenda, noordpijl, schaalbalk en RD-kruisen", "Border, title block, legend, north arrow, scale bar and RD grid crosses"));
-                let (paper, _, _) = tekenblad::paper_for(&site, self.nlcs.scale);
-                ui.label(RichText::new(tr_format!("Formaat bij 1:{}: {paper} liggend", "Paper at 1:{}: {paper} landscape", self.nlcs.scale)).small().weak());
+                let page = tekenblad::Page::at_scale(&site, self.nlcs.scale);
+                let paper = tr_format!("Formaat bij 1:{}: {} liggend.", "Paper at 1:{}: {} landscape.", page.scale(), page.paper());
+                ui.label(RichText::new([Some(paper), page.leaves_out(&site)].into_iter().flatten().collect::<Vec<_>>().join(" ")).small().weak());
                 egui::Grid::new("sheet").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     ui.label("Project");
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.project).hint_text(site.label.as_str()).desired_width(240.0));
@@ -2906,9 +2921,7 @@ impl App {
                     ui.label(tr("Tekeningnummer", "Drawing number"));
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.number).desired_width(240.0));
                     ui.end_row();
-                    ui.label(tr("Getekend", "Drawn by"));
-                    ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.drawn_by).desired_width(240.0));
-                    ui.end_row();
+                    office_fields(ui, &mut self.nlcs.info);
                 });
             });
         });
@@ -3053,7 +3066,7 @@ impl App {
                         }
                         if sheet {
                             p(tr("Tekenblad…", "Drawing sheet…").into());
-                            done.push(tekenblad::draw(&s, &opt, &info, source.as_ref())?);
+                            done.push(tekenblad::lay_out(&s, tekenblad::Page::at_scale(&s, opt.scale), &opt, &info, source.as_ref())?);
                         }
                         Ok(done)
                     })?;
@@ -3620,9 +3633,10 @@ impl App {
         let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
-                egui::Grid::new("q").num_columns(7).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
+                egui::Grid::new("q").num_columns(8).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
                     let (length, area) = (format!("{} ({})", tr("Lengte", "Length"), Counted::Length.unit(&looks)), format!("{} ({})", tr("Opp.", "Area"), Counted::Area.unit(&looks)));
-                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), &length, &area, tr("Hoofdmaat", "Main dimension")] {
+                    let volume = format!("{} ({})", tr("Inhoud", "Volume"), hoeveelheden::volume_unit(&looks));
+                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), &length, &area, &volume, tr("Hoofdmaat", "Main dimension")] {
                         ui.label(RichText::new(h).small().strong().color(ACCENT));
                     }
                     ui.end_row();
@@ -3631,9 +3645,10 @@ impl App {
                         ui.label(r.object_label());
                         ui.label(RichText::new(hoeveelheden::status_label(&r.status)).small());
                         ui.label(RichText::new(&r.layer).monospace().small().weak());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(r.count.to_string()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(hoeveelheden::shown_count(r)));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { shown(Counted::Length, r.length) } else { "–".into() }));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Counted::Area, r.area) } else { "–".into() }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(r.volume.map_or("–".into(), |v| hoeveelheden::shown_volume(&looks, v, 2))));
                         ui.label(RichText::new(r.told(&looks)).strong());
                         ui.end_row();
                     }
@@ -3675,10 +3690,9 @@ impl App {
             }
             if ui.add_enabled(self.hoev.result.is_some(), egui::Button::new(tr("CSV opslaan", "Save CSV"))).on_hover_text(tr("Puntkomma's en decimale komma's, voor Excel en LibreOffice", "Commas between columns and decimal points, for Excel and LibreOffice")).clicked() {
                 if let Some(q) = &self.hoev.result {
-                    let path = bridge::beside_drawing(tr("hoeveelheden.csv", "quantities.csv"));
-                    match std::fs::write(&path, hoeveelheden::csv(q)) {
-                        Ok(()) => self.ok(tr_format!("Hoeveelheden opgeslagen: {}", "Quantities saved: {}", path.display())),
-                        Err(e) => self.err(format!("{}: {e}", path.display())),
+                    match hoeveelheden::save(q) {
+                        Ok(saved) => self.ok(tr_format!("Hoeveelheden opgeslagen: {}", "Quantities saved: {}", saved.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(tr(" en ", " and ")))),
+                        Err(e) => self.err(e),
                     }
                 }
             }
@@ -3722,6 +3736,7 @@ impl App {
             if !open {
                 ui.label(tr("De schaal en de tekenstatus horen bij een tekening. Open eerst een tekening om ze te kiezen.", "The scale and the drawing status belong to a drawing. Open a drawing first to choose them."));
             }
+            egui::Grid::new("civ_office").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| office_fields(ui, &mut self.nlcs.info));
             ui.label(RichText::new(tr("Alles op NLCS-lagen: OG-HOOGTEPUNT, OG-TRIANGULATIE, OG-HOOGTELIJN, AM-AS, AM-KILOMETRERING, AM-TANGENTPUNT, AL-PROFIELBALK, GW-MAAIVELD.", "All features use NLCS layers: OG-HOOGTEPUNT, OG-TRIANGULATIE, OG-HOOGTELIJN, AM-AS, AM-KILOMETRERING, AM-TANGENTPUNT, AL-PROFIELBALK, GW-MAAIVELD.")).small().weak());
         });
         ui.columns(2, |cols| {
@@ -3784,7 +3799,7 @@ impl App {
             });
             group(&mut cols[1], tr("Profielen", "Profiles"), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(tr("Lengteprofiel: stap", "Longitudinal profile: step"));
+                    ui.label(tr("Lengteprofiel: maaiveld om de", "Long profile: ground level every"));
                     num(ui, &mut o.step, 0.1, 50.0, 0.1, " m");
                     ui.label(tr("overhoging", "vertical exaggeration"));
                     num(ui, &mut o.exaggeration, 1.0, 50.0, 0.5, "×");

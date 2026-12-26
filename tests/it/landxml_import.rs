@@ -33,7 +33,7 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     };
     let progress = std::cell::RefCell::new(Vec::new());
     let result = bridge::with_command_context(target, None, None, || {
-        landxml::import(&path, &options, &Choice::Default, &[], &|message| progress.borrow_mut().push(message))
+        landxml::import(&path, &options, &Choice::Default, &Default::default(), &|message| progress.borrow_mut().push(message))
     });
 
     assert!(drawing.unexpected.lock().unwrap().is_empty(), "{:?}", drawing.unexpected.lock().unwrap());
@@ -50,7 +50,10 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
     assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
-    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen.", "partial.xml: 1 points — 3 entities."));
+    assert_eq!(result.unwrap(), open_infra::lang::tr(
+        "partial.xml: 1 punten — 3 elementen. LandXML: CgPoint bad overgeslagen: LandXML: ongeldig getal 'bad'.",
+        "partial.xml: 1 points — 3 entities. LandXML: CgPoint bad skipped: LandXML: invalid number 'bad'.",
+    ));
 }
 
 #[test]
@@ -65,7 +68,7 @@ fn a_landxml_in_another_system_lands_where_proj_puts_it() {
         let drawing = Arc::new(Drawing::default());
         let target = bridge::Target { sender: drawing.clone(), tab_id: 73008, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let options = CivielOptions { point_labels: false, ..Default::default() };
-        let said = bridge::with_command_context(target, Some(site), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+        let said = bridge::with_command_context(target, Some(site), None, || landxml::import(&path, &options, &Choice::Default, &Default::default(), &|_| {})).unwrap();
         assert!(said.contains("EPSG:26918 → EPSG:2263"), "{said}");
         let near = |drawn: [f64; 2], proj_feet: [f64; 2]| {
             let proj = proj_feet.map(|feet| feet * metres_per_foot);
@@ -93,7 +96,7 @@ fn a_landxml_that_states_the_wrong_system_is_read_in_the_one_the_user_gives() {
         let drawing = Arc::new(Drawing::default());
         let target = bridge::Target { sender: drawing.clone(), tab_id: 73009, unit_factor: 1.0, doc_path: None, writes: Default::default() };
         let options = Args::parse(typed).apply(&base, &[]).unwrap();
-        let said = bridge::with_command_context(target, Some(site.clone()), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+        let said = bridge::with_command_context(target, Some(site.clone()), None, || landxml::import(&path, &options, &Choice::Default, &Default::default(), &|_| {})).unwrap();
         let entities = drawing.entities.lock().unwrap();
         let at = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some([p.location.x, p.location.y]) } else { None }).unwrap();
         (at, said)
@@ -151,7 +154,7 @@ fn an_unnumbered_xy_observation_does_not_make_a_hole_in_the_terrain_after_reopen
 #[test]
 fn a_survey_in_feet_keeps_unknown_and_zero_heights_distinct_on_a_renamed_layer() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/survey-feet.xml");
-    check_survey(|options| { landxml::import(&path, options, &Choice::Default, &[], &|_| {}).unwrap(); });
+    check_survey(|options| { landxml::import(&path, options, &Choice::Default, &Default::default(), &|_| {}).unwrap(); });
 
     for (profile, number, field) in [
         ("ri-ninigret-2018", "ID", "Elevation_m"),
@@ -336,7 +339,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
             sender: drawing.clone(), tab_id: 73008 + i as u64, unit_factor: 1000.,
             doc_path: None, writes: Default::default(),
         };
-        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &Choice::Default, &Default::default(), &|_| {})).unwrap();
         std::fs::remove_file(path).unwrap();
         for e in drawing.entities.lock().unwrap().drain(..) {
             let handle = doc.add_entity(e).unwrap();
@@ -421,13 +424,13 @@ fn the_import_dialog_says_where_each_overlapping_surface_will_lie() {
     let target = bridge::Target { sender: drawing.clone(), tab_id: 73011, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     let options = CivielOptions::default();
     let candidates = bridge::with_command_context(target.clone(), None, None, || {
-        landxml::import(&first, &options, &Choice::Default, &[], &|_| {}).unwrap();
+        landxml::import(&first, &options, &Choice::Default, &Default::default(), &|_| {}).unwrap();
         landxml::revision_candidates(&second, &options)
     });
     let [c] = candidates.as_slice() else { panic!("{candidates:?}") };
     assert!(c.label.contains("Meting 2024"), "{c:?}");
     assert_eq!(c.incoming, vec![("Oud 2023".to_owned(), false)], "{c:?}");
-    bridge::with_command_context(target, None, None, || landxml::import(&second, &options, &Choice::Default, &[], &|_| {})).unwrap();
+    bridge::with_command_context(target, None, None, || landxml::import(&second, &options, &Choice::Default, &Default::default(), &|_| {})).unwrap();
     let order = |name: &str| -> f64 {
         let entities = drawing.entities.lock().unwrap();
         let data = |e: &EntityType| -> Vec<String> {
@@ -441,4 +444,24 @@ fn the_import_dialog_says_where_each_overlapping_surface_will_lie() {
     };
     assert!(order("Oud 2023") < order("Meting 2024"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn existing_ground_stays_existing_with_the_status_on_new_unless_the_command_says_new() {
+    let path = std::env::temp_dir().join(format!("ois-landxml-state-{}.xml", std::process::id()));
+    std::fs::write(&path, r#"<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2"><Units><Metric linearUnit="meter"/></Units>
+        <Surfaces><Surface name="Ground" state="existing"><Definition surfType="TIN"><Pnts><P id="1">0 0 1</P><P id="2">0 20 1</P><P id="3">20 0 1</P></Pnts>
+        <Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces></LandXML>"#).unwrap();
+    let mut options = CivielOptions::default();
+    options.nlcs.status = open_infra::nlcs::Status::N;
+    let layer = |design: landxml::Design| {
+        let drawing = Arc::new(Drawing::default());
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 73012, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        bridge::with_command_context(target, None, None, || landxml::import(&path, &options, &Choice::Default, &design, &|_| {})).unwrap();
+        let entities = drawing.entities.lock().unwrap();
+        entities.iter().find(|e| matches!(e, EntityType::Mesh(_))).unwrap().common().layer.clone()
+    };
+    assert_eq!(layer(landxml::Design::default()), "B-XX-OG-TRIANGULATIE-G");
+    assert_eq!(layer(landxml::Design::Everything), "N-XX-OG-TRIANGULATIE-G");
+    std::fs::remove_file(path).unwrap();
 }

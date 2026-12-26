@@ -106,6 +106,23 @@ pub fn is_sheet_layer(name: &str) -> bool {
     matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && !boundary)
 }
 
+pub fn is_analysis_layer(name: &str) -> bool {
+    let axis_marks = matches!(name.split('-').collect::<Vec<_>>()[..], [_, _, "AM", "KILOMETRERING" | "TANGENTPUNT", ..]);
+    axis_marks || is_check_or_analysis_layer(name)
+}
+
+pub fn is_check_or_analysis_layer(name: &str) -> bool {
+    const OWN_TOOLS: [&str; 12] = ["ANALYSE", "COMPARE", "GRONDBALANS", "GRONDVERZET", "PLAS", "RIOOLTOETS", "STROOMGEBIED", "SWEPT", "VEEGPAD", "VERGELIJKING", "WATERDRUPPEL", "ZETTING"];
+    let mut parts = name.split('-');
+    parts.next() == Some("OI") && parts.next().is_some_and(|tool| OWN_TOOLS.contains(&tool))
+}
+
+const MODEL_SURFACES: [(&str, &str); 3] = [("OG", "TRIANGULATIE"), ("OG", "GRENS"), ("GW", "CUNET_BODEM")];
+
+pub fn is_kept_off_sheets(name: &str) -> bool {
+    is_check_or_analysis_layer(name) || parse_layer(name).is_ok_and(|l| MODEL_SURFACES.contains(&(l.group.as_str(), l.object.as_str())))
+}
+
 fn is_label(parts: &[&str]) -> bool {
     parts.len() >= 5 && ANNOTATION_ELEMENTS.contains(&parts[parts.len() - 1])
 }

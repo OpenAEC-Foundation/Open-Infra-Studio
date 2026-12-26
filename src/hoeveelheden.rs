@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
+use std::path::PathBuf;
 
 use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType, Insert, Mesh};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
@@ -11,9 +12,12 @@ use crate::lang::tr;
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
 use crate::things::record::{self, Read, Status};
+use crate::things::shape::Geometry;
 use crate::things::views::quantity::{rules, Rule};
 use crate::things::views::{fixed, Looks};
-use crate::{areas, identity, library::infra::host, nlcs};
+use crate::{areas, geoexport, identity, library::infra::host, nlcs, profielkader};
+
+mod werk;
 
 #[derive(Clone, Debug, Default)]
 pub struct Row {
@@ -50,7 +54,7 @@ impl Row {
         self.quantity_unit.is_empty() && matches!(self.element.as_str(), "T" | "M" | "L")
     }
     pub fn annotation(&self) -> bool {
-        !self.klic_detail && !self.is_thing() && nlcs::is_sheet_layer(&self.layer)
+        !self.klic_detail && !self.is_thing() && (nlcs::is_sheet_layer(&self.layer) || nlcs::is_analysis_layer(&self.layer))
     }
     pub fn is_quantity(&self) -> bool {
         !self.annotation() && !self.words()
@@ -69,6 +73,7 @@ impl Row {
         match self.quantity_unit.as_str() {
             "m" => return (self.length, "m"),
             "m2" => return (self.area, "m²"),
+            "m3" => return (self.volume.unwrap_or_default(), "m³"),
             "st" => return (self.count as f64, "st"),
             _ => {}
         }
@@ -97,11 +102,20 @@ impl Row {
             return self.rules.iter().map(|r| amount(*r)).collect::<Vec<_>>().join(", ");
         }
         amount(match self.main().1 {
+            "m³" => return format!("{} {}", shown_volume(looks, self.volume.unwrap_or_default(), 1), volume_unit(looks)),
             "m" => Rule::Length,
             "m²" => Rule::Area,
             _ => Rule::Count,
         })
     }
+}
+
+pub fn volume_unit(looks: &Looks) -> &'static str {
+    if looks.feet() { "ft³" } else { "m³" }
+}
+
+pub fn shown_volume(looks: &Looks, cubic_metres: f64, decimals: usize) -> String {
+    fixed(Rule::Area.converted(looks, looks.from_metres(cubic_metres)), decimals, looks.language)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -114,6 +128,8 @@ pub struct Quantities {
     pub on_another: usize,
     pub overlapping_junctions: Vec<(String, String)>,
     pub also_in_3d: usize,
+    pub about_the_work: Vec<String>,
+    pub cross_sections: String,
 }
 
 impl Quantities {
@@ -154,7 +170,7 @@ impl Quantities {
                 a, b
             )
         });
-        let notes: Vec<String> = self.duplicates_note().into_iter().chain(on_another_note(self.on_another, &self.looks())).chain(past_edge).chain(also_in_3d).chain(overlaps).collect();
+        let notes: Vec<String> = self.duplicates_note().into_iter().chain(on_another_note(self.on_another, &self.looks())).chain(past_edge).chain(also_in_3d).chain(overlaps).chain(self.about_the_work.iter().cloned()).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
     }
 
@@ -325,6 +341,7 @@ fn body(m: &Mesh) -> Body {
         down: f64,
         along: f64,
         sides: usize,
+        in_caps: usize,
     }
     let six_volumes = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
         a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
@@ -342,6 +359,8 @@ fn body(m: &Mesh) -> Body {
             let along = |i: usize, j: usize| (at(j)[0] - at(i)[0]).hypot(at(j)[1] - at(i)[1]);
             piece.along += (along(b, c) + along(d, a)) / 2.0;
             piece.sides += 1;
+        } else {
+            piece.in_caps += f.len() - 2;
         }
     }
     for ((a, b), n) in &open {
@@ -349,8 +368,9 @@ fn body(m: &Mesh) -> Body {
         let volume = six_volumes(at(*b), at(*a), apex) / 6.0;
         pieces.entry(root(&mut parent, *a)).or_default().volume += volume * f64::from(*n);
     }
+    let sides_around = |p: &Piece| if p.in_caps > 0 { p.in_caps / 2 + 2 } else { p.sides.max(1) };
     pieces.into_values().fold(Body::default(), |sum, p| Body {
-        length: sum.length + if p.sides > 0 { p.along / p.sides as f64 } else { 0.0 },
+        length: sum.length + p.along / sides_around(&p) as f64,
         area: sum.area + if p.volume < 0.0 { p.down } else { p.up },
         volume: sum.volume + p.volume.abs(),
     })
@@ -764,11 +784,28 @@ fn area_of(filled: &[Filled]) -> f64 {
     filled.iter().map(|part| without(part.islands.iter().map(|island| island.area), part.edge.area)).sum()
 }
 
+fn flat(ring: &Ring, hole: bool) -> werk::Outline {
+    werk::Outline { ring: Enclosed::by(ring).corners, hole }
+}
+
+fn as_drawn(e: &EntityType, f: f64) -> Vec<werk::Outline> {
+    match (e, geoexport::geometry(e, f)) {
+        (EntityType::Hatch(h), _) => filled_by(h).iter().flat_map(|Filled { edge, islands }| std::iter::once(flat(&edge.ring, false)).chain(islands.iter().map(|island| flat(&island.ring, true)))).collect(),
+        (_, Some(geoexport::Geom::Polygon(rings))) => rings.into_iter().map(|ring| werk::Outline { ring: ring.into_iter().map(|p| [p[0], p[1]]).collect(), hole: false }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn on_existing_paving_layer(row: &Row) -> bool {
+    nlcs::parse_layer(&row.layer).is_ok_and(|role| role.status == nlcs::Status::B && role.group == "VH")
+}
+
 struct Things {
     rows: Vec<Row>,
     past_edge: usize,
     on_another: usize,
     drawn: HashSet<Handle>,
+    existing: Vec<(Row, Vec<werk::Outline>)>,
 }
 
 fn known_record(e: &EntityType, kinds: &Kinds) -> bool {
@@ -779,7 +816,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     let mut drawn: HashSet<Handle> = doc.model_space_entities().filter(|e| identity::view_of(e).is_some()).map(|e| e.common().handle).collect();
     let recorded: Vec<&EntityType> = doc.model_space_entities().filter(|e| !drawn.contains(&e.common().handle) && record::carried_by(e)).collect();
     if recorded.is_empty() {
-        return Things { rows: Vec::new(), past_edge: 0, on_another: 0, drawn };
+        return Things { rows: Vec::new(), past_edge: 0, on_another: 0, drawn, existing: Vec::new() };
     }
     let kinds = crate::things::copies::kinds_or_shipped();
     let ids = identity::Identities::read(doc, Uuid::nil());
@@ -795,6 +832,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     let area = crate::bridge::site().map(|s| s.drawing_rect(f));
     let (mut past_edge, mut on_another) = (0, 0);
     let mut counted = areas::Counted::default();
+    let mut existing = Vec::new();
     for s in crate::things::views::things(doc) {
         let (Some(kind), Some(layer)) = (kinds.get(&s.record.kind), layers.get(&s.id)) else { continue };
         let role = nlcs::parse_layer(layer).ok();
@@ -832,10 +870,14 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
                 on_another += 1;
             } else {
                 row.area += s.area / (f * f);
+                if let (true, Geometry::Areas(areas)) = (on_existing_paving_layer(row), &s.geometry) {
+                    let rings = areas.iter().flat_map(|area| area.iter().enumerate().map(|(i, ring)| werk::Outline { ring: ring.clone(), hole: i > 0 }));
+                    existing.push((row.clone(), rings.collect()));
+                }
             }
         }
     }
-    Things { rows: rows.into_values().collect(), past_edge, on_another, drawn }
+    Things { rows: rows.into_values().collect(), past_edge, on_another, drawn, existing }
 }
 
 type Ring = Vec<([f64; 2], f64)>;
@@ -964,6 +1006,8 @@ fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a Enti
         if !filled.contains(&hole.outline) {
             let ring = doc.get_entity(hole.handle).and_then(closed_ring).unwrap_or_default();
             found.leave_out(hole.outline, &ring, f);
+            let open = doc.get_entity(hole.handle).map(|e| as_drawn(e, f)).unwrap_or_default();
+            found.taken_off.entry(hole.outline).or_default().extend(open.into_iter().map(werk::Outline::taken_off));
             *found.net.entry(hole.outline).or_insert_with(|| area(hole.outline)) -= area(hole.handle);
         }
         found.holes.insert(hole.handle);
@@ -980,6 +1024,10 @@ struct Area<'a> {
 impl Area<'_> {
     fn filled(&self) -> f64 {
         without(self.islands.iter().map(|island| island.edge.area), self.edge.edge.area)
+    }
+
+    fn outlines(&self) -> impl Iterator<Item = werk::Outline> + '_ {
+        std::iter::once(flat(&self.edge.edge.ring, false)).chain(self.islands.iter().map(|island| flat(&island.edge.ring, true)))
     }
 }
 
@@ -1027,7 +1075,7 @@ fn touch(a: [f64; 4], b: [f64; 4], slack: f64) -> bool {
     (0..2).all(|axis| a[axis] <= b[axis + 2] + slack && b[axis] <= a[axis + 2] + slack)
 }
 
-fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> HashMap<Handle, f64> {
+fn hatched_within<'p, 'a>(parts: &'p [Area<'p>], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> HashMap<Handle, Vec<&'p Area<'p>>> {
     let mut by_object: HashMap<[String; 4], Vec<&EntityType>> = parts.iter().map(|part| (part.object.clone(), Vec::new())).collect();
     for e in entities {
         if let Some(drawn) = by_object.get_mut(&object_drawn_by(e)) {
@@ -1043,7 +1091,7 @@ fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityT
             (!open.is_empty()).then_some((object, [open, hatched]))
         })
         .collect();
-    let mut within = HashMap::new();
+    let mut within: HashMap<Handle, Vec<&Area>> = HashMap::new();
     for part in parts {
         let Some([open, hatched]) = around.get(part.object) else { continue };
         let area = part.edge.edge.area;
@@ -1054,7 +1102,7 @@ fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityT
         };
         let Some((outline, size)) = nearest(open) else { continue };
         if nearest(hatched).is_none_or(|(_, nearer)| nearer >= size) {
-            *within.entry(outline).or_default() += part.filled();
+            within.entry(outline).or_default().push(part);
         }
     }
     within
@@ -1067,12 +1115,21 @@ struct Fills {
     holes: HashSet<Handle>,
     hatched_within: HashMap<Handle, f64>,
     hatched: HashMap<Handle, f64>,
+    filled: HashMap<Handle, Vec<werk::Outline>>,
+    taken_off: HashMap<Handle, Vec<werk::Outline>>,
 }
 
 impl Fills {
     fn leave_out(&mut self, outline: Handle, hole: &Ring, f: f64) {
         let holes = self.left_out.entry(outline).or_default();
         *holes = holes.wrapping_add(areas::hashed(&ring_key(hole, f)));
+    }
+
+    fn outlines(&self, e: &EntityType, f: f64) -> Vec<werk::Outline> {
+        let handle = &e.common().handle;
+        let mut outlines = self.filled.get(handle).cloned().unwrap_or_else(|| as_drawn(e, f));
+        outlines.extend(self.taken_off.get(handle).into_iter().flatten().cloned());
+        outlines
     }
 }
 
@@ -1103,7 +1160,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
             by_object.entry(object_drawn_by(e)).or_default().push(drawn);
         }
     }
-    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new() };
+    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new(), filled: HashMap::new(), taken_off: HashMap::new() };
     let mut parts: Vec<Area> = Vec::new();
     let mut outlined: HashMap<Handle, usize> = HashMap::new();
     let mut without_outline: HashMap<_, Vec<([f64; 4], usize)>> = HashMap::new();
@@ -1165,6 +1222,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
         }
     }
     for part in &parts {
+        found.filled.entry(part.counted_by).or_default().extend(part.outlines());
         let has_outline = outlined.contains_key(&part.counted_by);
         if has_outline || partly.contains(&part.counted_by) {
             *found.net.entry(part.counted_by).or_default() += part.filled();
@@ -1175,7 +1233,10 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
     }
     parts.retain(|part| !symbols.contains(&part.counted_by));
     let areas = entities.filter(|e| !symbols.contains(&e.common().handle));
-    found.hatched_within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
+    for (outline, within) in hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f) {
+        found.hatched_within.insert(outline, within.iter().map(|part| part.filled()).sum());
+        found.taken_off.entry(outline).or_default().extend(within.iter().flat_map(|part| part.outlines()).map(werk::Outline::taken_off));
+    }
     let mut taken: HashSet<Handle> = outlined.into_keys().collect();
     for on in inner {
         if let Some((h, _)) = on.into_iter().find(|(h, _)| !taken.contains(h)) {
@@ -1281,6 +1342,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             && !things.drawn.contains(&e.common().handle)
             && selection.is_none_or(|s| s.contains(&e.common().handle))
             && !crate::profielkader::is_profile_graphics(e)
+            && !crate::civiel::paving::is_seen_from_above(e)
             && !crate::compare::is_overlay(e)
             && !crate::civiel::landmeten::is_cross(e)
             && crate::object_data::value(e, "profieltype").is_none_or(|name| !section_types.contains(name))
@@ -1300,6 +1362,10 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let mut counted_areas = areas::Counted::default();
     let mut on_another = things.on_another;
     let mut symbols = Symbols::default();
+    let bounds = |e: &EntityType| geoexport::geometry(e, f).map(|g| g.bounds());
+    let frames = profielkader::Frames::new(doc.model_space_entities(), bounds);
+    let mut in_a_long_section: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut work = werk::Drawn { undersides: Vec::new(), existing: things.existing, pipes: Vec::new() };
     let mut bodies = Bodies::of(loose.iter().copied());
     for e in loose.iter().copied() {
         let c = e.common();
@@ -1308,7 +1374,13 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         let fields = crate::object_data::data(e);
         let part = road(e, &fields);
-        if explains_a_sewer(e, &fields) || matches!(part, Some(Road::Underside)) || lines.drawn_elsewhere(e, &fields) {
+        if let (Some(Road::Underside), EntityType::Mesh(m), true) = (&part, e, nlcs::parse_layer(&c.layer).is_ok_and(|p| p.object == "CUNET_BODEM")) {
+            work.undersides.push((c.handle, crate::civiel::terrein::Tin::of_mesh(m)));
+        }
+        if fields.is_empty() && nlcs::parse_layer(&c.layer).is_err() && !nlcs::is_analysis_layer(&c.layer) && bounds(e).is_some_and(|b| frames.unmarked_in_frame(e, &b)) {
+            *in_a_long_section.entry(&c.layer).or_default() += 1;
+        }
+        if explains_a_sewer(e, &fields) || fields.contains_key("grondverzet") || matches!(part, Some(Road::Underside)) || lines.drawn_elsewhere(e, &fields) {
             continue;
         }
         let primary = match library_part(e, &fields) {
@@ -1412,6 +1484,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.symbols += pieces;
             continue;
         }
+        work.pipes.extend(werk::Pipe::new(&fields, crate::civiel::riool::vertices(e).into_iter().map(|(p, _)| p).collect()));
         row.length += len / f;
         if fills.holes.contains(&c.handle) {
             continue;
@@ -1424,21 +1497,39 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             on_another += 1;
         } else {
             row.area += (area - fills.hatched_within.get(&c.handle).unwrap_or(&0.0)).max(0.0) / (f * f);
+            if closed && on_existing_paving_layer(row) {
+                work.existing.push((row.clone(), fills.outlines(e, f)));
+            }
         }
     }
+    let chosen = |h: Handle| selection.is_none_or(|s| s.contains(&h));
+    let (to_do, about_the_work) = werk::rows(doc, work, f, &chosen);
+    q.about_the_work = about_the_work;
+    q.cross_sections = crate::civiel::corridor::station_list(doc, &chosen).unwrap_or_default();
+    q.about_the_work.extend(in_a_long_section.into_iter().map(|(layer, objects)| {
+        crate::lang::tr_format!(
+            "los tekenwerk in een lengteprofiel telt mee, trek het af als het bij het profiel hoort: {} op laag {}",
+            "loose linework inside a long section counts, subtract it if it belongs to the section: {} on layer {}",
+            objects, layer
+        )
+    }));
     q.past_edge = things.past_edge;
     q.also_in_3d = bodies.also_flat.len();
     q.on_another = on_another;
-    q.rows = rows.into_values().chain(things.rows).collect();
-    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.material, &a.unstated).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.material, &b.unstated)));
+    q.rows = rows.into_values().chain(things.rows).chain(to_do).collect();
+    q.rows.sort_by(|a, b| (!a.nlcs(), work_first(&a.status), &a.group, &a.object, &a.status, &a.element, &a.material, &a.unstated).cmp(&(!b.nlcs(), work_first(&b.status), &b.group, &b.object, &b.status, &b.element, &b.material, &b.unstated)));
     q
+}
+
+fn work_first(status: &str) -> usize {
+    ["N", "T", "V"].iter().position(|s| *s == status).unwrap_or(3)
 }
 
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
     for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && r.is_quantity()) {
-        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
-            layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
+        let e = m.entry((!r.nlcs(), work_first(&r.status), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
+            layer: if r.is_thing() || r.layer.is_empty() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
             rules: r.rules.clone(),
             status: r.status.clone(),
@@ -1474,6 +1565,18 @@ fn without_material(r: &Row) -> String {
 pub fn measured_together(rows: &[Row]) -> bool {
     let kind = |r: &Row| (r.object_label(), r.status.clone());
     rows.windows(2).all(|pair| kind(&pair[0]) == kind(&pair[1]))
+}
+
+pub fn save(q: &Quantities) -> Result<Vec<PathBuf>, String> {
+    let beside = crate::bridge::beside_drawing;
+    let mut saved = vec![crate::output::write(&beside(tr("hoeveelheden.csv", "quantities.csv")), csv(q))?];
+    let cross_sections = beside(tr("dwarsprofielen.csv", "cross-sections.csv"));
+    if q.cross_sections.lines().count() > 1 {
+        saved.push(crate::output::write(&cross_sections, &q.cross_sections)?);
+    } else if cross_sections.exists() {
+        crate::output::write(&cross_sections, &q.cross_sections)?;
+    }
+    Ok(saved)
 }
 
 pub fn csv(q: &Quantities) -> String {
@@ -1534,8 +1637,8 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0];
-    let width = 214.0;
+    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0, 214.0];
+    let width = 240.0;
     let row_h = 6.0;
     let mut g = Vec::new();
     let mut t = Vec::new();
@@ -1561,6 +1664,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         tr("aantal", "count").into(),
         format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)),
         format!("{} ({})", tr("opp.", "area"), Rule::Area.unit(looks)),
+        format!("{} ({})", tr("inhoud", "volume"), volume_unit(looks)),
     ];
     for (i, h) in header.iter().enumerate() {
         let right = i >= 3;
@@ -1576,9 +1680,10 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         }
         text(cols[1] + 2.0, y, &label, TEXT_MM, false);
         text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
-        text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
+        text(cols[4] - 2.0, y, &shown_count(row), TEXT_MM, true);
         text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
-        text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
+        text(cols[6] - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
+        text(width - 2.0, y, &row.volume.map_or("–".into(), |v| shown_volume(looks, v, 2)), TEXT_MM, true);
     }
     let bottom = (rows.len() as f64 + 1.0) * row_h;
     let mut line = |x0: f64, y0: f64, x1: f64, y1: f64| {
@@ -1593,6 +1698,10 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         line(*x, 0.0, *x, bottom);
     }
     vec![(lines, g), (texts, t)]
+}
+
+pub fn shown_count(row: &Row) -> String {
+    if row.count > 0 { row.count.to_string() } else { "–".into() }
 }
 
 pub fn status_label(status: &str) -> &str {

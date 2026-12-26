@@ -134,6 +134,16 @@ pub fn named(mut found: BTreeMap<String, Present>, kinds: &Kinds) -> Result<Vec<
     Ok(out)
 }
 
+pub fn credits(is_hidden: impl Fn(&String) -> bool) -> Result<Vec<String>, String> {
+    if delivery_list()?.is_empty() {
+        return Ok(Vec::new());
+    }
+    let d = super::change::Drawing::read_with(None, false)?;
+    let in_sight = |handle: &Handle| d.doc().get_entity(*handle).is_none_or(|part| !is_hidden(&part.common().layer));
+    let drawn: Vec<Each> = d.things().iter().filter_map(|t| each_of(t, d.doc(), d.kinds())).filter(|each| each.handles.iter().any(in_sight)).collect();
+    Ok(named(grouped(drawn.iter()), d.kinds())?.into_iter().map(|present| present.attribution).filter(|credit| !credit.is_empty()).collect())
+}
+
 pub fn zoom(present: &Present) -> Result<(), String> {
     zoom_to(present.bbox.ok_or_else(|| tr("geen vorm om op in te zoomen", "no shape to zoom to").to_string())?)
 }

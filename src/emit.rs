@@ -203,6 +203,17 @@ pub fn text_on_its_point(text: &Text) -> Option<Text> {
     Some(Text { horizontal_alignment: TextHorizontalAlignment::Center, insertion_point: point, alignment_point: Some(point), ..text.clone() })
 }
 
+pub fn wrapped(words: &str, letters: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for part in words.split(" · ") {
+        match lines.last_mut().filter(|line| line.chars().count() + part.chars().count() + 3 <= letters) {
+            Some(line) => *line = format!("{line} · {part}"),
+            None => lines.push(part.to_string()),
+        }
+    }
+    lines
+}
+
 pub fn text_anchor(text: &Text) -> Vector3 {
     use TextHorizontalAlignment::{Aligned, Fit, Left};
     match (text.horizontal_alignment, text.vertical_alignment) {

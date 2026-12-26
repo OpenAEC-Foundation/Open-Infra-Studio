@@ -427,7 +427,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             let class = mm.and_then(nlcs::text_class);
             let pen_ok = |col: &Color, lw: &LineWeight| class.is_some_and(|(cc, cl)| color_index(col) == Some(cc) && lineweight_value(lw).is_none_or(|v| v == cl));
             let mut bad = false;
-            let sample = legend && crate::tekenblad::is_legend_sample(e);
+            let sample = (legend && crate::tekenblad::is_legend_sample(e)) || crate::profielkader::has_profile_pen(&parsed.object, e);
             if !sample && !matches!(c.color, Color::ByLayer) && !pen_ok(&c.color, &c.line_weight) {
                 colour.push(c.handle);
                 bad = true;

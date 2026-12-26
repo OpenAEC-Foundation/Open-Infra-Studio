@@ -125,7 +125,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
     let extent = if data_crs == site.crs { site.bbox() } else { super::site::envelope(site.bbox(), &placement.transformer(&site.crs, &data_crs)?)? };
     let bbox = bbox_in(extent, &identifier);
     let mut formats = answer_formats(&caps.output_formats);
-    let page = limit.min(1000);
+    let page_size = limit.min(1000);
     let mut features = Vec::new();
     let mut truncated = false;
     let mut unread = Vec::new();
@@ -134,7 +134,6 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
     let mut start = 0;
     let mut received = 0;
     while start < limit {
-        let want = page.min(limit - start);
         let mut params: Vec<(&str, String)> = vec![
             ("SERVICE", "WFS".into()),
             ("VERSION", if v2 { "2.0.0" } else { "1.1.0" }.into()),
@@ -142,7 +141,7 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
             (if v2 { "TYPENAMES" } else { "TYPENAME" }, ft.name.clone()),
             ("SRSNAME", identifier.clone()),
             ("BBOX", bbox.clone()),
-            (if v2 { "COUNT" } else { "MAXFEATURES" }, want.to_string()),
+            (if v2 { "COUNT" } else { "MAXFEATURES" }, page_size.to_string()),
         ];
         if start > 0 {
             params.push(("STARTINDEX", start.to_string()));
@@ -175,11 +174,18 @@ pub fn fetch(site: &Site, caps: &WfsCaps, ft: &WfsType, limit: usize, progress: 
         features.extend(page.features);
         received += n;
         unread.extend(page.unread);
-        truncated = n >= want || page.more;
+        truncated = n >= page_size || page.more;
         if !v2 || n == 0 || !truncated {
             break;
         }
         start = received;
+    }
+    if features.len() > limit {
+        features.truncate(limit);
+        truncated = true;
+    }
+    if truncated {
+        gaps.push(crate::lang::tr_format!("Gestopt na {} objecten; er kunnen er meer zijn.", "Stopped after {} objects; there may be more.", features.len()));
     }
     if let Some(why) = unread.first() {
         if features.is_empty() {
