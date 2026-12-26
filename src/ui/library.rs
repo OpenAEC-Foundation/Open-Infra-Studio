@@ -142,6 +142,7 @@ impl LibraryPage {
                             let text = RichText::new(format!("{}\n{}", v.name(), v.dimensions())).size(12.5);
                             if ui.selectable_label(sel, text).clicked() {
                                 self.selected = Some(v.id.clone());
+                                place::choose(v);
                             }
                         }
                     });
@@ -193,6 +194,10 @@ impl LibraryPage {
                             View::Top => tr("Klik in de tekening waar de voorkant komt en daarna de rijrichting. Met Enter blijft de rijrichting naar rechts.", "Click where the front goes in the drawing, then the driving direction. Enter keeps it driving to the right."),
                             View::Side => tr("Klik in de tekening waar de voorkant van het voertuig komt.", "Click where the front of the vehicle goes in the drawing."),
                         }.into()));
+                    }
+                    if ui.button(tr("Veegpad", "Swept path")).on_hover_text(tr("Langs de lijn die in de tekening is gekozen, of langs een lijn die je aanklikt.", "Along the line selected in the drawing, or along a line you click.")).clicked() {
+                        run(move || place::swept_by_hand(v));
+                        self.message = Some((true, tr("Is er geen lijn gekozen, klik dan in de tekening op de lijn, boog of polylijn die het voertuig rijdt. Esc stopt.", "If no line is selected, click the line, arc or polyline the vehicle drives in the drawing. Esc stops.").into()));
                     }
                     let mut catalogue = |list: Vec<&'static Vehicle>| {
                         let view = self.view;

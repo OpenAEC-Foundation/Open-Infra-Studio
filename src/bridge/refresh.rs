@@ -23,12 +23,13 @@ pub(crate) struct Delivery {
     pub(crate) area: Option<Rect>,
     pub(crate) clipped: bool,
     pub(crate) one_object_around: Option<Rect>,
+    pub(crate) drawn_as_a_whole: Option<Rect>,
     pub(crate) apart: fn(&EntityType) -> bool,
 }
 
 impl Default for Delivery {
     fn default() -> Self {
-        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, apart: |_| false }
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false }
     }
 }
 
@@ -207,7 +208,7 @@ pub(crate) fn extent(entity: &EntityType) -> Option<Rect> {
     outline(entity)?.iter().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union)
 }
 
-pub(super) fn union(a: Rect, b: Rect) -> Rect {
+pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
@@ -416,13 +417,17 @@ fn centre(rect: Rect) -> [f64; 2] {
     [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
 }
 
+pub(super) fn are_around_each_other(one: Rect, other: Rect) -> bool {
+    inside(centre(one), other) && inside(centre(other), one)
+}
+
 fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect) -> Relations {
     let mut of_record = vec![Relation::Same; imports.len()];
     let mut whole = vec![false; imports.len()];
     for (at, import) in imports.iter().enumerate() {
         match import.service.as_deref().and_then(corners_read) {
             Some(before) => {
-                whole[at] = inside(centre(before), around) && inside(centre(around), before);
+                whole[at] = are_around_each_other(before, around);
                 of_record[at] = if whole[at] { Relation::Same } else { Relation::Other };
             }
             None => {
@@ -437,11 +442,27 @@ fn object_relations(imports: &[ImportRecord], earlier: &[Earlier], around: Rect)
     Relations { of_record, whole, service: Some(corners(around)) }
 }
 
+fn one_cell(entity: &EntityType) -> Option<f64> {
+    let EntityType::Mesh(mesh) = entity else { return None };
+    let corners = mesh.faces.first()?.vertices.iter().filter_map(|&at| mesh.vertices.get(at));
+    corners.map(|p| [p.x, p.y, p.x, p.y]).reduce(union).map(span)
+}
+
+fn lies_under<'a>(run: impl Iterator<Item = &'a Earlier>, drawn: Rect) -> bool {
+    let left_alone: Vec<&EntityType> = run.filter(|old| !old.mine).map(|old| &old.now).collect();
+    let cell = left_alone.iter().filter_map(|mesh| one_cell(mesh)).fold(0.0, f64::max);
+    let around = grown(drawn, cell);
+    left_alone.into_iter().filter_map(extent).reduce(union).is_some_and(|old| inside([old[0], old[1]], around) && inside([old[2], old[3]], around))
+}
+
 fn relations(imports: &[ImportRecord], earlier: &[Earlier], arriving: &[Piece], delivery: &Delivery) -> Relations {
     if let Some(around) = delivery.one_object_around {
         return object_relations(imports, earlier, around);
     }
-    let whole = vec![false; imports.len()];
+    let whole = match delivery.drawn_as_a_whole {
+        Some(drawn) => (0..imports.len()).map(|record| lies_under(earlier.iter().filter(|old| old.record == record), drawn)).collect(),
+        None => vec![false; imports.len()],
+    };
     let service = match &delivery.service {
         Service::Only => return Relations {
             of_record: imports.iter().map(|import| if import.service().is_none() { Relation::Same } else { Relation::Other }).collect(),
@@ -1046,7 +1067,9 @@ pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, d
 pub(crate) fn refresh_map(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
     with_import_layers(label, Some(group), |layers| {
         let refreshed = layers.refresh_map_entities(entities, delivery)?;
-        image_to_back(&refreshed.drawn, layers)?;
+        let every_picture: HashSet<Handle> = query(serde_json::json!({"type": "RASTERIMAGE"}))?.iter().map(|picture| picture.common().handle).collect();
+        let pictures: Vec<Handle> = refreshed.drawn.iter().copied().filter(|drawn| every_picture.contains(drawn)).collect();
+        image_to_back(&pictures, layers)?;
         Ok(refreshed)
     })
 }
@@ -1057,7 +1080,7 @@ impl ImportLayers {
     }
 
     pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
-        let area = entities.iter().filter_map(extent).reduce(union);
+        let area = if matches!(delivery.service, Service::File) { None } else { entities.iter().filter_map(extent).reduce(union) };
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 

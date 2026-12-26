@@ -433,9 +433,10 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
 }
 
-fn default_file(drawing: &Path, n: u32) -> PathBuf {
+fn unused_file(drawing: &Path, n: u32) -> PathBuf {
     let stem = drawing.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")))
+    let numbered = |n: u32| drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")));
+    (n..).map(numbered).find(|copy| !copy.exists()).unwrap_or_else(|| numbered(n))
 }
 
 fn chosen_file(ch: &Choices, drawing: &Path) -> Result<Option<PathBuf>, String> {
@@ -460,14 +461,17 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let chosen = chosen_file(ch, &drawing)?;
     let not_issued = |e: String| format!("{}: {e}", tr("Niet uitgegeven", "Not issued"));
     let current = super::follow::up_to_date().map_err(not_issued)?;
-    let revised = ch.revision.then(|| revise(&current)).transpose().map_err(not_issued)?;
-    project::save(&drawing)?;
+    let mut doc = project::on_screen().map_err(not_issued)?;
+    let mut revised = None;
+    if ch.revision {
+        revised = Some(revise(&current).map_err(not_issued)?);
+        doc = project::on_screen().map_err(not_issued)?;
+    }
     drop(current);
-    let mut doc = project::read(&drawing)?;
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
-    let file = chosen.unwrap_or_else(|| default_file(&drawing, n));
+    let file = chosen.unwrap_or_else(|| unused_file(&drawing, n));
     let watch = watch(&doc, &c, ch, &drawing);
     let sent = prepare(&mut doc, &c, ch)?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -516,7 +520,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         bridge::xrecords_write(&owned(PATH), record(n, &time, &c, ch, &sent, &files))?;
         if c.views.is_empty() { Ok(()) } else { views::set_frozen(c.views.clone(), true) }
     })?;
-    let unsaved = project::save(&drawing).err();
     let deliveries: Vec<Json> = c
         .deliveries
         .iter()
@@ -540,7 +543,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
         "shown": shown.json(),
         "revision": revised,
-        "unsaved": unsaved,
     });
     let in_sight = if shown.is_empty() { String::new() } else { format!(" {} {}.", tr("Zichtbaar meegegaan:", "Sent along in plain sight:"), shown.says()) };
     let says = format!(
@@ -555,13 +557,11 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         ),
         frozen_says(c.views.len()),
     );
-    let says = [says].into_iter().chain(still_to_do(&report)).collect::<Vec<_>>().join(" ");
-    Ok((report, says))
+    Ok((report, format!("{says} {}", save_to_remember())))
 }
 
-fn still_to_do(report: &Json) -> Option<String> {
-    let says = tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:");
-    Some(format!("{says} {}", report["unsaved"].as_str()?))
+fn save_to_remember() -> &'static str {
+    tr("Je eigen bestand is niet veranderd. Sla je tekening op om te bewaren dat je dit hebt uitgegeven.", "Your own file was not changed. Save your drawing to keep the record of this issue.")
 }
 
 fn frozen_says(n: usize) -> String {
@@ -695,7 +695,7 @@ fn now_in_drawing(ch: &Choices) -> Result<Now, String> {
 fn preview(ch: &Choices) -> Result<(Json, String), String> {
     let now = now_in_drawing(ch)?;
     let c = &now.contents;
-    let file = ch.file.clone().or_else(|| now.drawing.as_ref().ok().map(|d| default_file(d, c.number())));
+    let file = ch.file.clone().or_else(|| now.drawing.as_ref().ok().map(|d| unused_file(d, c.number())));
     let deliveries: Vec<Json> = c.deliveries.iter().map(|d| json!({"id": d.id, "name": d.name, "originals": c.sends(d, ch), "why": d.allowed.as_ref().err()})).collect();
     let in_sight = if now.shown.is_empty() { String::new() } else { format!(". {} {}", tr("Zichtbaar, en dat gaat mee:", "In plain sight, and sent along:"), now.shown.says()) };
     Ok((
@@ -724,10 +724,7 @@ fn issued(outcome: Result<(Json, String), String>) {
             let name = |p: &Json| p.as_str().map(Path::new).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             let files: Vec<String> = [name(&v["file"]), name(&v["ifc"]["file"])].into_iter().flatten().collect();
             let done = format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and"))));
-            match still_to_do(v) {
-                None => (TextStyle::Success, done),
-                Some(left) => (TextStyle::Warning, format!("{done}. {left}")),
-            }
+            (TextStyle::Success, format!("{done}. {}", save_to_remember()))
         }
         Err(e) => (TextStyle::Danger, e.clone()),
     };
@@ -776,7 +773,7 @@ pub fn command(host: &mut dyn HostApi, a: &Args, target: Target, site: Option<Si
     }
     bridge::with_command_context(target, site, None, || match now_in_drawing(&ch).and_then(|now| now.drawing.clone().map(|d| (d, now))) {
         Ok((drawing, now)) => {
-            let file = ch.file.clone().unwrap_or_else(|| default_file(&drawing, now.contents.number()));
+            let file = ch.file.clone().unwrap_or_else(|| unused_file(&drawing, now.contents.number()));
             let recipient = if ch.recipient.is_empty() { now.contents.issues.iter().max_by_key(|i| i.n).map(|i| i.recipient.clone()).unwrap_or_default() } else { ch.recipient.clone() };
             bridge::start_interactive(host, Box::new(Dialog { choices: Choices { recipient, file: Some(file), ..ch }, now }));
         }
@@ -883,8 +880,8 @@ impl Dialog {
         }
         d.with_control(styled(
             tr(
-                "Je tekening wordt eerst opgeslagen. De kopie wordt nagekeken op mappen, sleutels en verborgen namen van deze computer; de labels erin blijven staan tot een volgende uitgifte met een nieuwe revisie.",
-                "Your drawing is saved first. The copy is checked for folders, keys and hidden names of this computer; its labels stay as they are until a next issue with a new revision.",
+                "De kopie krijgt wat nu op het scherm staat; je eigen bestand blijft zoals het is. Ze wordt nagekeken op mappen, sleutels en verborgen namen van deze computer; de labels erin blijven staan tot een volgende uitgifte met een nieuwe revisie.",
+                "The copy gets what is on the screen now; your own file stays as it is. The copy is checked for folders, keys and hidden names of this computer; its labels stay as they are until a next issue with a new revision.",
             )
             .into(),
             TextStyle::Muted,
