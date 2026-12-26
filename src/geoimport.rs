@@ -27,7 +27,7 @@ pub struct Export {
     pub version: u32,
     pub features: Vec<GeoFeature>,
     pub shape_crs: Option<String>,
-    pub system: Option<String>,
+    pub position: crs::Position,
     pub frame: Option<Frame>,
     pub layers: Layers,
     pub linetypes: BTreeMap<String, LinetypeDef>,
@@ -241,7 +241,6 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
     let mut survey = SurveyShifts::default();
     for (table, geom_col, srs) in &tables {
         let from = files::gpkg_crs(&db, *srs);
-        out.system = out.system.take().or_else(|| from.clone());
         let survey_crs = files::gpkg_epsg(&db, *srs);
         let shift = Shift::new(from.as_deref().unwrap_or(crs), crs)?;
         let renamed = marker.as_ref().and_then(|m| m["kolommen"][table.as_str()].as_object().cloned()).unwrap_or_default();
@@ -297,19 +296,51 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
                 None => out.warnings.push(format!("{where_} {}: {}", tr("overgeslagen", "skipped"), tr("geen geometrie", "no geometry"))),
             }
         }
-        read.push((shift, table_rows));
+        read.push((from, shift, table_rows));
     }
     let survey = survey.build(crs)?;
-    for (shift, rows) in read {
+    let mut origins = Origins::default();
+    for (from, shift, rows) in &read {
         for (where_, survey_from, f) in rows {
-            let to_drawing = survey_from.map_or(&shift, |from| &survey[&from]);
-            out.features.push(GeoFeature { geom: to_drawing.geom(f.geom).map_err(|e| format!("{where_}: {e}"))?, props: f.props });
+            let (from, to_drawing) = survey_from.as_ref().map_or((from.as_deref(), shift), |from| (Some(from.as_str()), &survey[from]));
+            origins.add(from, to_drawing);
+            out.features.push(GeoFeature { geom: to_drawing.geom(f.geom.clone()).map_err(|e| format!("{where_}: {e}"))?, props: f.props.clone() });
         }
     }
+    out.position = origins.position(crs);
     Ok(checked(out, fits, marker.as_ref()))
 }
 
 struct Shift(Option<Transformer>);
+
+#[derive(Default)]
+struct Origins<'a>(Vec<(Option<&'a str>, Vec<&'a Shift>, usize)>);
+
+impl<'a> Origins<'a> {
+    fn add(&mut self, from: Option<&'a str>, shift: &'a Shift) {
+        let known = self.0.iter().position(|(system, ..)| *system == from);
+        let at = known.unwrap_or_else(|| {
+            self.0.push((from, Vec::new(), 0));
+            self.0.len() - 1
+        });
+        let (_, shifts, objects) = &mut self.0[at];
+        *objects += 1;
+        if !shifts.iter().any(|known| std::ptr::eq(*known, shift)) {
+            shifts.push(shift);
+        }
+    }
+
+    fn position(self, to: &str) -> crs::Position {
+        let several = self.0.len() > 1;
+        let mut position = crs::Position::default();
+        for (from, shifts, objects) in self.0 {
+            let conversions: Vec<&Transformer> = shifts.into_iter().filter_map(|shift| shift.0.as_ref()).collect();
+            let own = crs::Position::after(from, to, &conversions);
+            position.include(if several { own.of_objects(objects) } else { own });
+        }
+        position
+    }
+}
 
 impl Shift {
     fn new(from: &str, to: &str) -> Result<Shift, String> {
@@ -425,7 +456,6 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
         ..Default::default()
     };
     let precise_from = out.shape_crs.clone().filter(|_| out.version >= 1);
-    out.system = precise_from.clone().or_else(|| Some("EPSG:4326".into()));
     let precise = match &precise_from {
         Some(from) => Some(Shift::new(from, crs)?),
         None => None,
@@ -460,17 +490,21 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
     }
     let survey = survey.build(crs)?;
     let mut all_precise = true;
-    for (i, (f, props, surveyed)) in read.into_iter().enumerate() {
+    let mut origins = Origins::default();
+    for (i, (f, props, surveyed)) in read.iter().enumerate() {
         let z = height.as_ref().map(|h| &f["properties"][h]).unwrap_or(&Value::Null);
         let geoms = match surveyed {
             Some((from, exact)) => {
                 all_precise &= exact.is_some();
-                let geoms = geojson_geom(exact.as_ref().unwrap_or(&f["geometry"]), z, &survey[&from]);
+                origins.add(Some(from), &survey[from]);
+                let geoms = geojson_geom(exact.as_ref().unwrap_or(&f["geometry"]), z, &survey[from]);
                 Ok(geoms.map_err(|e| format!("GeoJSON: {} {}: {e}", tr("object", "feature"), i + 1))?)
             }
             None => {
-                let exact = precise.as_ref().and_then(|to_drawing| precise_geometry(f, &props).and_then(|g| geojson_geom(&g, z, to_drawing).ok()));
+                let exact = precise.as_ref().and_then(|to_drawing| precise_geometry(f, props).and_then(|g| geojson_geom(&g, z, to_drawing).ok()));
                 all_precise &= exact.is_some();
+                let (from, used) = precise.as_ref().filter(|_| exact.is_some()).map_or((Some("EPSG:4326"), &shift), |precise| (precise_from.as_deref(), precise));
+                origins.add(from, used);
                 exact.map(Ok).unwrap_or_else(|| geojson_geom(&f["geometry"], z, &shift))
             }
         };
@@ -483,6 +517,7 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
     if !all_precise {
         out.rounding_m = GEOJSON_ROUNDING_M;
     }
+    out.position = origins.position(crs);
     let fits = out.features.iter().all(|f| legacy_fits(f, false));
     Ok(checked(out, fits, marker.as_ref()))
 }

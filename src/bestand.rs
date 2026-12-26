@@ -434,8 +434,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                 r.apply(c);
             }
         }
-        let position = crate::gis::crs::Placement::current().position_of_a_file(export.system.is_some(), export.system.as_deref().unwrap_or(&site.crs), &site.crs);
-        let refreshed = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities), position)?;
+        let refreshed = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities), export.position.clone())?;
         Ok((refreshed, layers.len(), notes))
     })?;
     bridge::zoom_extents();
@@ -482,7 +481,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     let mut warnings = notes;
     warnings.extend(export.warnings.iter().cloned());
     warnings.extend(rebuilt.warnings.iter().cloned());
-    Ok(report(message, &warnings))
+    Ok(report(refreshed.tell(message), &warnings))
 }
 
 fn commons(e: &EntityType) -> Vec<&EntityCommon> {

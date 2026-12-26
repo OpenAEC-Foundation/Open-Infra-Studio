@@ -373,7 +373,8 @@ impl Description {
                 tr("Het dichtstbijzijnde punt ligt ver buiten het projectgebied. Controleer X/Y, het bronstelsel en het gebied.",
                     "The closest point is far outside the project area. Check X/Y order, source CRS and project area.")));
         }
-        let plan = Plan { id: self.id.clone(), source, source_crs, project_crs: site.crs.clone(), reference, rows, heights };
+        let position = crs::Position::after(Some(&source_crs), &site.crs, &[&transform]);
+        let plan = Plan { id: self.id.clone(), source, source_crs, project_crs: site.crs.clone(), position, reference, rows, heights };
         plan.unrecorded()?;
         Ok(plan)
     }
@@ -385,10 +386,9 @@ impl Description {
         let mut out = Out::default();
         let count = landmeten::draw_observations(&ctx, plan.rows.iter().map(|(p, f)| (p, f.as_slice())), &plan.source, &plan.reference, &mut out)?;
         let label = format!("{} {}", tr("Meetpunten", "Survey points"), plan.source);
-        let position = crs::position(&plan.source_crs, &site.crs);
         let refreshed = bridge::with_import_undo(&label, || {
             plan.unrecorded()?;
-            let refreshed = out.write_import(&label, "Landmeten", position)?;
+            let refreshed = out.write_import(&label, "Landmeten", plan.position.clone())?;
             landmeten::index_points(&refreshed.drawn, count);
             Ok(refreshed)
         })?;
@@ -407,6 +407,7 @@ pub(crate) struct Plan {
     source: String,
     pub source_crs: String,
     pub project_crs: String,
+    position: crs::Position,
     reference: HeightReference,
     rows: Vec<(SurveyPoint, Vec<(String, String)>)>,
     pub heights: Heights,

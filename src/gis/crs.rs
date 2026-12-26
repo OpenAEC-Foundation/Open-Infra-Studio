@@ -1618,8 +1618,12 @@ impl Placement {
 
     fn told(&self, from: &str, site_crs: &str) -> Option<Told> {
         let (from, to) = (normalize(from), normalize(site_crs));
+        let ends = [&from, &to].map(|code| without_height(code));
         let tallies: Vec<Arc<Tally>> = self.0.tallies.lock().unwrap().iter()
-            .filter(|t| (t.from == from && t.to == to) || (t.from == to && t.to == from))
+            .filter(|t| {
+                let [a, b] = [&t.from, &t.to].map(|code| without_height(code));
+                [&a, &b] == [&ends[0], &ends[1]] || [&b, &a] == [&ends[0], &ends[1]]
+            })
             .cloned()
             .collect();
         let objects = self.0.in_objects.load(Ordering::Relaxed);
@@ -1726,6 +1730,16 @@ pub struct Position(Option<String>);
 impl Position {
     pub fn made_in_the_drawing() -> Self {
         Self(None)
+    }
+
+    pub fn after(from: Option<&str>, to: &str, conversions: &[&Transformer]) -> Self {
+        let tallies = Mutex::new(conversions.iter().map(|conversion| conversion.tally.clone()).collect());
+        Placement(Arc::new(Decisions { tallies, ..Decisions::default() }), None).position_of_a_file(from.is_some(), from.unwrap_or(to), to)
+    }
+
+    pub fn of_objects(self, count: usize) -> Self {
+        let objects = if count == 1 { tr("1 object", "1 object").to_owned() } else { format!("{count} {}", tr("objecten", "objects")) };
+        Self(self.0.map(|said| format!("{objects}: {said}")))
     }
 
     pub fn not_known() -> Self {
