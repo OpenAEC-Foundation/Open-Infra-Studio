@@ -59,6 +59,13 @@ impl Default for Delivery {
     }
 }
 
+impl Delivery {
+    fn left_out_as_object(&self, entity: &EntityType) -> Option<LeftOut> {
+        let key = object_key(entity.common().extended_data.get_record(XDATA_APP)?)?;
+        self.left_out.get(&key).copied()
+    }
+}
+
 pub(crate) const EVERYTHING: &str = "*";
 const ASKED_SEPARATOR: &str = "|";
 
@@ -654,6 +661,9 @@ impl<'a> Rule<'a> {
             if area.is_some_and(|area| reach(&old.now, area) == Reach::Outside) || !self.is_compared(&old.now) {
                 return Old::Aside;
             }
+            if self.delivery.left_out_as_object(&old.now) == Some(LeftOut::HeightsNotFetched) {
+                return Old::WithoutNewHeight;
+            }
             let (fate, stands_for) = match &old.found {
                 Found::Unclear => return Old::Uncertain,
                 Found::AsDrawn(new) if !self.linked.contains(&handle) => {
@@ -718,7 +728,11 @@ impl<'a> Rule<'a> {
     fn left_out(&mut self) {
         let delivered: HashSet<ObjectKey> = self.arriving.iter().filter_map(Piece::key).collect();
         let mut objects: HashMap<ObjectKey, Vec<usize>> = HashMap::new();
+        let area = self.delivery.area.filter(|_| self.delivery.clipped);
         for at in self.open(Relation::Same) {
+            if area.is_some_and(|area| reach(&self.earlier[at].now, area) == Reach::Outside) {
+                continue;
+            }
             if let Some(key) = self.earlier[at].piece.key().filter(|key| self.delivery.left_out.contains_key(key) && !delivered.contains(key)) {
                 objects.entry(key).or_default().push(at);
             }

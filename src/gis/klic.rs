@@ -225,6 +225,8 @@ pub enum View {
 
 #[derive(Default)]
 pub struct Drawn {
+    kinds_without_heights: BTreeMap<String, usize>,
+    ids_without_heights: Vec<String>,
     kinds: BTreeMap<String, usize>,
     conditions: BTreeMap<Condition, usize>,
     with_depth: usize,
@@ -259,6 +261,28 @@ impl Drawn {
 
     pub fn not_chosen(&mut self, kind: &str) {
         *self.not_chosen.entry(kind.to_string()).or_default() += 1;
+    }
+
+    pub fn without_heights(&mut self, f: &Feature) {
+        *self.kinds_without_heights.entry(kind(f).to_string()).or_default() += 1;
+        self.ids_without_heights.extend(attr(f, "gmlId").map(str::to_owned));
+    }
+
+    pub fn told_without_heights(&self, why: &str) -> String {
+        if self.kinds_without_heights.is_empty() {
+            return String::new();
+        }
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for (kind, n) in &self.kinds_without_heights {
+            *kinds.entry(told_as(kind)).or_default() += n;
+        }
+        let ids: Vec<&str> = self.ids_without_heights.iter().map(String::as_str).collect();
+        tr_format!(
+            " LET OP: NIET getekend, want de hoogten zijn niet opgehaald ({why}): {} ({}). Ze staan wel in de levering: ga hier niet uit van lege grond. Wat er al van stond, is niet gewijzigd. Importeer de levering later opnieuw, dan komen ze erbij; wis tot dan niets van deze levering.",
+            " NOTE: NOT drawn, because the heights were not fetched ({why}): {} ({}). They are in the delivery: do not take this for empty ground. What was already there of them was not changed. Import the delivery again later to add them; until then, erase nothing of this delivery.",
+            listed(&kinds),
+            named(&ids),
+        )
     }
 
     pub fn total(&self) -> usize {
@@ -389,7 +413,7 @@ impl Levering {
         let mut outside: BTreeMap<&str, usize> = BTreeMap::new();
         for (kind, in_file) in contents.in_file.iter().filter(|(kind, _)| !Contents::is_data(kind)) {
             let explained = contents.left_out.iter().filter(|left| left.kind == *kind && left.why != Why::KindNotRead).count();
-            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + explained);
+            let missing = in_file.saturating_sub(drawn.kinds.get(kind).copied().unwrap_or(0) + drawn.kinds_without_heights.get(kind).copied().unwrap_or(0) + explained);
             let marked = !imkl::is_on_the_network(kind);
             if left(Why::KindNotRead).any(|left| left.kind == *kind) || (view == View::Model && marked) {
                 if !imkl::is_depth(kind) {
