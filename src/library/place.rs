@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use ocs_plugin_api::host::codec::{
     entities::{Insert, TextHorizontalAlignment, TextVerticalAlignment},
     Circle, Color, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3,
@@ -8,6 +10,7 @@ use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use super::draw::{self, Shape, View};
 use super::Vehicle;
 use crate::bridge;
+use crate::geoexport::Geom;
 use crate::lang::tr;
 use crate::pointing;
 
@@ -323,7 +326,7 @@ pub struct SweptOptions {
 
 impl Default for SweptOptions {
     fn default() -> Self {
-        SweptOptions { every: 10.0, reverse: false, limit: None }
+        Self { every: SWEPT_EVERY, reverse: false, limit: None }
     }
 }
 
@@ -387,6 +390,29 @@ fn swept_data(v: &Vehicle, s: &super::swept::Swept) -> ocs_plugin_api::host::Ext
     ])
 }
 
+fn swept_cautions(v: &Vehicle, s: &super::swept::Swept, o: &SweptOptions) -> Vec<String> {
+    let mut cautions = Vec::new();
+    let (limit, why) = articulation_limit(v, o);
+    if v.units.len() > 1 && (s.reverse || o.limit.is_some()) && s.max_articulation_deg > limit {
+        cautions.push(if s.reverse {
+            t!("SCHAREN: knikhoek boven {:.0}° ({why}), achteruit niet te houden", "JACKKNIFE: articulation above {:.0}° ({why}), not controllable in reverse", limit)
+        } else {
+            t!("Knikhoek boven {:.0}° ({why})", "Articulation above {:.0}° ({why})", limit)
+        });
+    }
+    if let Some(design) = v.turning_radius_outer.filter(|design| !s.reverse && s.min_outer_radius.is_some_and(|r| r < design - 0.05)) {
+        cautions.push(t!(
+            "Niet te rijden: de rijlijn draait krapper dan dit voertuig kan (draaicirkel {:.1} m). Teken de bochten als ruimere bogen",
+            "Not drivable: the path turns tighter than this vehicle can (turning radius {:.1} m). Draw the bends as wider arcs",
+            design
+        ));
+    }
+    if s.max_steer_deg > 45.0 {
+        cautions.push(tr("Stuurhoek boven 45°: controleer de rijlijn", "Steering angle above 45°: check the path").into());
+    }
+    cautions
+}
+
 pub fn swept_message(v: &Vehicle, s: &super::swept::Swept, o: &SweptOptions) -> String {
     let mut msg = if s.reverse {
         t!("Veegpad (achteruit) van {} — {:.1} m, grootste stuurhoek {:.1}°", "Swept path (reversing) of {} — {:.1} m, largest steering angle {:.1}°", v.name(), s.length, s.max_steer_deg)
@@ -398,24 +424,8 @@ pub fn swept_message(v: &Vehicle, s: &super::swept::Swept, o: &SweptOptions) -> 
     }
     if v.units.len() > 1 {
         msg.push_str(&t!(", grootste knikhoek {:.1}° (na {:.0} m)", ", largest articulation {:.1}° (after {:.0} m)", s.max_articulation_deg, s.articulation_at));
-        let (limit, why) = articulation_limit(v, o);
-        if (s.reverse || o.limit.is_some()) && s.max_articulation_deg > limit {
-            msg.push_str(&if s.reverse {
-                t!(" — SCHAREN: knikhoek boven {:.0}° ({why}), achteruit niet te houden", " — JACKKNIFE: articulation above {:.0}° ({why}), not controllable in reverse", limit)
-            } else {
-                t!(" — knikhoek boven {:.0}° ({why})", " — articulation above {:.0}° ({why})", limit)
-            });
-        }
     }
-    if let Some(design) = v.turning_radius_outer {
-        if !s.reverse && s.min_outer_radius.is_some_and(|r| r < design - 0.05) {
-            msg.push_str(&format!(" — {} {:.1} m: {}", tr("krapper dan de ontwerpdraaicirkel van", "tighter than the design turning radius of"), design, tr("niet haalbaar", "not drivable")));
-        }
-    }
-    if s.max_steer_deg > 45.0 {
-        msg.push_str(&format!(" — {}", tr("stuurhoek boven 45°: controleer de rijlijn", "steering angle above 45°: check the path")));
-    }
-    msg + "."
+    swept_cautions(v, s, o).into_iter().chain([msg]).map(|said| said + ".").collect::<Vec<_>>().join(" ")
 }
 
 pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<String, String> {
@@ -436,6 +446,9 @@ pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<St
     crate::civiel::api::note("elementen", handles.len());
     Ok(swept_message(v, &s, o))
 }
+
+const SWEPT_EVERY: f64 = 10.0;
+const USUAL_FOR_A_PATH: &str = "eu_tractor_semitrailer_16_5";
 
 pub struct SweptCmd {
     pub vehicle: &'static Vehicle,
@@ -464,8 +477,8 @@ impl SweptCmd {
 impl InteractiveCommand for SweptCmd {
     fn prompt(&self) -> String {
         match (self.path.len(), self.reverse) {
-            (0, false) => tr("Veegpad: beginpunt van de rijlijn (vooras)", "Swept path: start of the path (front axle)").into(),
-            (0, true) => tr("Veegpad achteruit: beginpunt van de rijlijn (achteras van de laatste eenheid)", "Swept path in reverse: start of the path (rear axle of the last unit)").into(),
+            (0, false) => t!("Veegpad van {}: beginpunt van de rijlijn (vooras)", "Swept path of {}: start of the path (front axle)", self.vehicle.name()),
+            (0, true) => t!("Veegpad achteruit van {}: beginpunt van de rijlijn (achteras van de laatste eenheid)", "Swept path in reverse of {}: start of the path (rear axle of the last unit)", self.vehicle.name()),
             (1, _) => tr("Veegpad: volgend punt", "Swept path: next point").into(),
             _ => tr("Veegpad: volgend punt [Enter = klaar]", "Swept path: next point [Enter = done]").into(),
         }
@@ -495,19 +508,113 @@ pub fn swept_now(cmd: &SweptCmd) {
     let _ = cmd.run();
 }
 
-pub fn selected_line(handles: &[ocs_plugin_api::host::codec::Handle]) -> Result<Vec<[f64; 2]>, String> {
-    let e = bridge::entities(handles)?.into_iter().flatten().next().ok_or_else(|| tr("de selectie is leeg", "the selection is empty").to_string())?;
-    match e {
-        EntityType::LwPolyline(l) if l.vertices.len() >= 2 => {
-            let mut pts: Vec<[f64; 2]> = l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
-            if l.is_closed {
-                pts.push(pts[0]);
-            }
-            Ok(pts)
+static CHOSEN: Mutex<Option<&'static Vehicle>> = Mutex::new(None);
+
+pub fn choose(v: &'static Vehicle) {
+    *CHOSEN.lock().unwrap() = Some(v);
+}
+
+pub fn chosen() -> &'static Vehicle {
+    CHOSEN.lock().unwrap().or_else(|| super::find(USUAL_FOR_A_PATH)).unwrap_or(&super::vehicles()[0])
+}
+
+fn swept_along(line: Handle, options: SweptOptions) {
+    let v = chosen();
+    bridge::spawn_command(move || match selected_path(&[line]).and_then(|path| swept_path(v, &path, &options)) {
+        Ok(m) => bridge::info(&m),
+        Err(e) => bridge::error(&format!("{}: {e}", tr("Veegpad", "Swept path"))),
+    });
+}
+
+pub struct SweptByHand {
+    options: SweptOptions,
+    own_points: Option<SweptCmd>,
+}
+
+impl SweptByHand {
+    pub fn new(options: SweptOptions) -> Self {
+        Self { options, own_points: None }
+    }
+}
+
+impl InteractiveCommand for SweptByHand {
+    fn prompt(&self) -> String {
+        match &self.own_points {
+            Some(points) => points.prompt(),
+            None => tr(
+                "Veegpad: klik op de lijn of boog die het gekozen voertuig rijdt [Enter = zelf punten aanwijzen]. Een ander voertuig kies je in de bibliotheek.",
+                "Swept path: click the line or arc the chosen vehicle drives [Enter = point out the path yourself]. Choose another vehicle in the library.",
+            )
+            .into(),
         }
-        EntityType::Polyline3D(p) if p.vertices.len() >= 2 => Ok(p.vertices.iter().map(|v| [v.position.x, v.position.y]).collect()),
-        EntityType::Line(l) => Ok(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
-        _ => Err(tr("selecteer een lijn of polylijn", "select a line or polyline").into()),
+    }
+    fn needs_object_pick(&self) -> bool {
+        self.own_points.is_none()
+    }
+    fn on_object_pick(&mut self, line: Handle, _: [f64; 3]) -> CommandStep {
+        swept_along(line, self.options);
+        CommandStep::Done
+    }
+    fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
+        self.own_points.as_mut().map_or(CommandStep::NeedPoint, |points| points.on_point(pt))
+    }
+    fn on_enter(&mut self) -> CommandStep {
+        if let Some(points) = &mut self.own_points {
+            return points.on_enter();
+        }
+        let SweptOptions { every, reverse, limit } = self.options;
+        let unit = bridge::target().map_or(1.0, |t| t.unit_factor);
+        self.own_points = Some(SweptCmd { vehicle: chosen(), every, path: Vec::new(), unit, reverse, limit });
+        CommandStep::NeedPoint
+    }
+    fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> {
+        self.own_points.as_mut().map_or(Vec::new(), |points| points.on_cursor_move(pt))
+    }
+}
+
+pub fn swept_by_hand(v: &Vehicle) -> Result<(), String> {
+    let selected = bridge::selection()?;
+    let along = if selected.len() == 1 { selected_path(&selected).ok() } else { None };
+    let path = match along {
+        Some(path) => path,
+        None => match pointing::drawn_by_hand("PLINE", &[], "LWPOLYLINE", |drawn| points_along(drawn, Some(DRIVEN_ARC_STEP)))? {
+            Some(path) => path,
+            None => return Ok(()),
+        },
+    };
+    bridge::info(&swept_path(v, &path, &SweptOptions { every: SWEPT_EVERY, reverse: false, limit: None })?);
+    Ok(())
+}
+
+pub fn selected_line(handles: &[Handle]) -> Result<Vec<[f64; 2]>, String> {
+    points_along(&first_of(handles)?, None)
+}
+
+pub fn can_be_driven(line: Handle) -> bool {
+    selected_path(&[line]).is_ok()
+}
+
+fn selected_path(handles: &[Handle]) -> Result<Vec<[f64; 2]>, String> {
+    points_along(&first_of(handles)?, Some(DRIVEN_ARC_STEP))
+}
+
+fn first_of(handles: &[Handle]) -> Result<EntityType, String> {
+    bridge::entities(handles)?.into_iter().flatten().next().ok_or_else(|| tr("de selectie is leeg", "the selection is empty").to_string())
+}
+
+const DRIVEN_ARC_STEP: f64 = std::f64::consts::PI / 1800.0;
+
+pub(crate) fn points_along(line: &EntityType, arc_step: Option<f64>) -> Result<Vec<[f64; 2]>, String> {
+    let flat = |points: Vec<[f64; 3]>| points.into_iter().map(|p| [p[0], p[1]]).collect();
+    if let (EntityType::LwPolyline(l), None) = (line, arc_step) {
+        let corners: Vec<([f64; 3], f64)> = l.vertices.iter().map(|v| ([v.location.x, v.location.y, 0.0], 0.0)).collect();
+        return Ok(flat(crate::geoexport::bulged(&corners, l.is_closed)));
+    }
+    let a_line = matches!(line, EntityType::Line(_) | EntityType::Arc(_) | EntityType::Circle(_) | EntityType::Ellipse(_) | EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Polyline3D(_));
+    match crate::geoexport::geometry_in_steps(line, 1.0, arc_step.unwrap_or(crate::geoexport::ARC_STEP)).filter(|_| a_line) {
+        Some(Geom::Line(points)) if points.len() >= 2 => Ok(flat(points)),
+        Some(Geom::Polygon(mut rings)) if !rings.is_empty() => Ok(flat(rings.swap_remove(0))),
+        _ => Err(tr("kies een lijn, boog of polylijn", "choose a line, an arc or a polyline").into()),
     }
 }
 
@@ -527,7 +634,7 @@ pub fn project_points(text: &str) -> Result<Vec<[f64; 2]>, String> {
 pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
     let words: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let mut id = None;
-    let mut every = 10.0;
+    let mut every = SWEPT_EVERY;
     let mut reverse = false;
     let mut limit = None;
     let mut path_arg = None;
@@ -559,9 +666,10 @@ pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
         bridge::reply(false, &e);
         return;
     }
-    let Some(v) = id.and_then(super::find) else {
-        host.push_error(&format!("[Open Infra] {}", usage()));
-        bridge::reply(false, &usage());
+    let Some(v) = id.map_or_else(|| Some(chosen()), super::find) else {
+        let missing = t!("er is geen voertuig '{}'", "there is no vehicle '{}'", id.unwrap_or_default());
+        host.push_info(&format!("[Open Infra] {}: {missing}; {}", tr("Veegpad", "Swept path"), tr("kies er een in de bibliotheek en klik daar op Veegpad", "choose one in the library and click Swept path there")));
+        bridge::reply(false, &format!("{missing}; {}", usage()));
         let _ = crate::ui::open(crate::ui::Tab::Library);
         return;
     };
@@ -585,13 +693,39 @@ pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
         return;
     }
     let sel = host.selection();
-    if sel.len() == 1 {
-        host.push_info(&format!("[Open Infra] {}", tr("Veegpad langs de geselecteerde lijn.", "Swept path along the selected line.")));
-        bridge::spawn_command(move || match selected_line(&sel).and_then(|p| swept_path(sc.vehicle, &p, &sc.options())) {
+    if sel.len() == 1 && (id.is_some() || can_be_driven(sel[0])) {
+        let other = if id.is_none() { tr(" Een ander voertuig kies je in de bibliotheek.", " Choose another vehicle in the library.") } else { "" };
+        host.push_info(&format!("[Open Infra] {}{other}", t!("Veegpad van {} langs de geselecteerde lijn.", "Swept path of {} along the selected line.", v.name())));
+        bridge::spawn_command(move || match selected_path(&sel).and_then(|p| swept_path(sc.vehicle, &p, &sc.options())) {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{}: {e}", tr("Veegpad", "Swept path"))),
         });
         return;
     }
-    bridge::start_interactive(host, Box::new(sc));
+    match id {
+        Some(_) => bridge::start_interactive(host, Box::new(sc)),
+        None => bridge::start_interactive(host, Box::new(SweptByHand::new(sc.options()))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vehicle_follows_the_arcs_of_a_polyline() {
+        let quarter = (std::f64::consts::PI / 8.0).tan();
+        let mut axis = LwPolyline::new();
+        for (x, y, bulge) in [(0.0, 0.0, 0.0), (40.0, 0.0, quarter), (70.0, 30.0, 0.0), (70.0, 70.0, 0.0)] {
+            axis.add_point_with_bulge(Vector2::new(x, y), bulge);
+        }
+        let line = points_along(&EntityType::LwPolyline(axis), Some(DRIVEN_ARC_STEP)).unwrap();
+        let length: f64 = line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+        assert!((length - (80.0 + 15.0 * std::f64::consts::PI)).abs() < 0.001, "{length}");
+        let truck = super::super::find("eu_tractor_semitrailer_16_5").unwrap();
+        let options = SweptOptions::default();
+        assert!(swept_cautions(truck, &simulate(truck, &line, &options).unwrap(), &options).is_empty());
+        let corner = [[0.0, 0.0], [40.0, 0.0], [40.0, 40.0]];
+        assert!(!swept_cautions(truck, &simulate(truck, &corner, &options).unwrap(), &options).is_empty());
+    }
 }
