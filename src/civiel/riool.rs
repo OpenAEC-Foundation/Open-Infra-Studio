@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::api::{self, handle_text};
 use super::heights::{HeightReference, HeightReferences};
+use super::levering::Terrains;
 use super::{data_value, nice_step, record, Ctx, Hoogtebron, Out, SAME_GROUND_M};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -1165,8 +1166,8 @@ impl Referentie {
 }
 
 impl Grond {
-    pub fn new(ctx: &Ctx, doc: &CadDocument, g: &Gelezen) -> Result<Grond, String> {
-        let mut tins = super::levering::Ground::read(doc, g.referentie.statuses())?;
+    pub fn new(ctx: &Ctx, terrains: &Terrains, g: &Gelezen) -> Result<Grond, String> {
+        let mut tins = terrains.ground(g.referentie.statuses())?;
         let bron = match g.referentie {
             Referentie::Ahn if g.choose_anew => super::hoogtebron_ahn_recorded(ctx).map_err(NoSource::NotRead),
             Referentie::Ahn => Self::ahn_again(ctx, &g.laid_on(ctx, &mut tins)).map_err(NoSource::NotRead),
@@ -1174,7 +1175,7 @@ impl Grond {
             Referentie::Auto | Referentie::Ontwerp => Self::source_again(ctx, g, &mut tins),
         };
         tins.reset();
-        let design = (g.referentie == Referentie::Auto).then(|| super::levering::Ground::read(doc, &['N'])).transpose()?;
+        let design = (g.referentie == Referentie::Auto).then(|| terrains.ground(&['N'])).transpose()?;
         Ok(Grond { tins, design, bron, gaps: false, referentie: g.referentie, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
@@ -1425,10 +1426,10 @@ impl Grond {
         }
     }
 
-    fn for_joined(ctx: &Ctx, doc: &CadDocument, sewers: &[&Gelezen]) -> Result<Grond, String> {
+    fn for_joined(ctx: &Ctx, terrains: &Terrains, sewers: &[&Gelezen]) -> Result<Grond, String> {
         let mut joined: Option<(Grond, &str)> = None;
         for g in sewers {
-            let mut own = Grond::new(ctx, doc, g)?;
+            let mut own = Grond::new(ctx, terrains, g)?;
             if !own.fetches_for(&g.laid) {
                 continue;
             }
@@ -1447,7 +1448,7 @@ impl Grond {
                 ground.reset();
                 Ok(ground)
             }
-            None => Grond::new(ctx, doc, sewers[0]),
+            None => Grond::new(ctx, terrains, sewers[0]),
         }
     }
 
@@ -1622,18 +1623,17 @@ fn moved_data<'a>(sewer: &'a str, moved: &'a [Moved]) -> impl Iterator<Item = Va
     moved.iter().map(move |m| json!({"riool": sewer, "leiding": m.pipe, "bob_van_was": m.from.0, "bob_naar_was": m.from.1, "bob_van": m.to.0, "bob_naar": m.to.1}))
 }
 
-pub(super) fn outdated(ctx: &Ctx, doc: &CadDocument, designs: &[(String, Vec<super::terrein::Tin>)]) -> Vec<(String, Vec<String>)> {
-    let mut grounds: HashMap<Referentie, Result<super::levering::Ground, String>> = HashMap::new();
+pub(super) fn outdated(ctx: &Ctx, terrains: &Terrains, designs: &[(String, Vec<super::terrein::Tin>)]) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
-    for g in lees(doc, ctx) {
+    for g in lees(terrains.doc, ctx) {
         let mut why: Vec<String> = Vec::new();
         if !g.changes.is_empty() {
             why.push(tr("putten of strengen verplaatst of verwijderd", "manholes or pipes moved or deleted").into());
         }
-        let ground = match grounds.entry(g.referentie).or_insert_with(|| super::levering::Ground::read(doc, g.referentie.statuses())) {
+        let mut ground = match terrains.ground(g.referentie.statuses()) {
             Ok(ground) => ground,
             Err(e) => {
-                why.push(e.clone());
+                why.push(e);
                 out.push((g.net.naam, why));
                 continue;
             }
@@ -1665,7 +1665,7 @@ pub(super) fn outdated(ctx: &Ctx, doc: &CadDocument, designs: &[(String, Vec<sup
             why.extend(now.kept_with_too_little_cover());
         }
         if why.is_empty() {
-            match Grond::new(ctx, doc, &g) {
+            match Grond::new(ctx, terrains, &g) {
                 Ok(mut ground) => why.extend(ground.next_update(&g, super::settings().step.max(0.5))),
                 Err(e) => why.push(e),
             }
@@ -2517,7 +2517,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         g.verhang_auto.push(o.verhang.is_none());
     }
     progress(t!("Maaiveld langs {} …", "Ground level along {} …", g.net.naam));
-    let mut ground = Grond::new(&ctx, &doc, &g)?;
+    let mut ground = Grond::new(&ctx, &Terrains::of(&doc), &g)?;
     let step = opt.step.max(0.5);
     let mut warnings = ground.recalculate(&mut g.net, step)?;
     match ground.unread_for(&g.net) {
@@ -2811,11 +2811,12 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let mut all_moved = Vec::new();
     let mut views = sewer_views(&doc);
     let mut ready = Vec::new();
+    let terrains = Terrains::of(&doc);
     for mut g in chosen {
         progress(t!("{} bijwerken …", "Updating {} …", g.net.naam));
         let mut changes = std::mem::take(&mut g.changes);
         changes.extend(apply(&ctx, &mut g, &w)?);
-        let mut ground = Grond::new(&ctx, &doc, &g)?;
+        let mut ground = Grond::new(&ctx, &terrains, &g)?;
         let mut warnings = match ground.lay_again(&mut g, opt.step.max(0.5)) {
             Ok(warnings) => warnings,
             Err(why) => {
@@ -3169,7 +3170,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     progress(t!("Lengteprofiel {} …", "Length profile {} …", g.net.naam));
     let (old, place) = old_profile(&doc, &g.net.naam);
     let at = at.or(place.map(|p| p.at));
-    let mut ground = Grond::new(&ctx, &doc, &g)?;
+    let mut ground = Grond::new(&ctx, &Terrains::of(&doc), &g)?;
     let mut out = Out::default();
     let (at, len, _) = draw_profile(&ctx, &g.net, &path, &mut ground, None, at, &mut out)?;
     let originals = original_layers(&doc, old)?;
@@ -3451,10 +3452,11 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     let mut crossings = Vec::new();
     let mut checked = Vec::new();
     let mut splits: Vec<String> = Vec::new();
+    let terrains = Terrains::of(&doc);
     for g in all.iter().filter(|g| names.contains(&g.net.naam)) {
         progress(t!("{} toetsen …", "Checking {} …", g.net.naam));
         let mut net = g.net.clone();
-        let mut ground = Grond::new(&ctx, &doc, g)?;
+        let mut ground = Grond::new(&ctx, &terrains, g)?;
         let next = ground.next_update(g, opt.step.max(0.5));
         let ground_findings = ground.sample(&mut net, opt.step.max(0.5));
         let others = other_sewers(&doc, &ctx, &all, &net.naam, &gwsw);
@@ -4852,6 +4854,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     let ctx_n = Ctx::new(&opt_n)?;
     let several = nets.len() > 1;
     let mut new_ground = None;
+    let terrains = Terrains::of(&doc);
     let mut prepared = Vec::new();
     let mut sources = BTreeSet::<String>::new();
     let mut names: Vec<String> = existing.iter().map(|g| g.net.naam.clone()).collect();
@@ -4892,11 +4895,11 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let joined: Vec<&Gelezen> = earlier.iter().map(|&n| &existing[n]).collect();
         let ground = match (joined.first(), &mut new_ground) {
             (Some(_), _) => {
-                joined_ground = Grond::for_joined(&ctx, &doc, &joined)?;
+                joined_ground = Grond::for_joined(&ctx, &terrains, &joined)?;
                 &mut joined_ground
             }
             (None, Some(ground)) => ground,
-            (None, none) => none.insert(Grond::new(&ctx, &doc, &Gelezen::new(Net::default(), referentie, Vec::new()))?),
+            (None, none) => none.insert(Grond::new(&ctx, &terrains, &Gelezen::new(Net::default(), referentie, Vec::new()))?),
         };
         net.naam = name;
         let unknown_system = net.leidingen.iter().filter(|l| !l.stelsel.is_given()).count();
@@ -5135,7 +5138,7 @@ mod tests {
             let mut plan = Uit::default();
             draw_plan(&ctx, &g.net, &g, true, &mut plan).unwrap();
             let mut profile = Out::default();
-            let mut ground = Grond::new(&ctx, &CadDocument::new(), &g).unwrap();
+            let mut ground = Grond::new(&ctx, &Terrains::of(&CadDocument::new()), &g).unwrap();
             let at = [100.0, -100.0];
             draw_profile(&ctx, &g.net, &[0], &mut ground, None, Some(at), &mut profile).unwrap();
             let pipe_layer = plan.out.layers[0].0.name.clone();

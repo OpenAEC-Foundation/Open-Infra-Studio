@@ -202,14 +202,14 @@ fn value_of(record: &Record, kind: Option<&Kind>, name: &str) -> Value {
 
 fn said_by(record: &Record, kind: Option<&Kind>, name: &str) -> String {
     let own = record.effective(name).is_some_and(|v| !matches!(v, Value::Unknown(_)));
-    let by = match record.layer_of(name).filter(|_| own) {
+    let by = match kind.and_then(|k| record.number_replaced_in(k, name)).or_else(|| record.layer_of(name).filter(|_| own)) {
         Some(Layer::Supplied) if record.measured(name).is_some() => "supplied, meaning measured",
-        Some(layer) => things_ifc::layer_word(layer),
+        Some(layer) => layer.word(),
         None => "computed",
     };
     match value_of(record, kind, name) {
         Value::Elevation(e) => match e.datum() {
-            Some(epsg) => format!("{by}, EPSG:{epsg}"),
+            Some(datum) => format!("{by}, {datum}"),
             None => format!("{by}, datum unknown"),
         },
         _ => by.to_owned(),

@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
 
-use crate::{cores, lang::tr};
+use crate::{cores, lang::tr, quick_hash::QuickHash};
 
 pub type P3 = [f64; 3];
 
@@ -12,28 +11,9 @@ struct Cell<T> {
     low: (P3, T),
 }
 
-#[derive(Default)]
-struct CellHasher(u64);
-
-impl Hasher for CellHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|byte| self.write_i64(i64::from(*byte)));
-    }
-
-    fn write_i64(&mut self, number: i64) {
-        self.0 = (self.0.rotate_left(23) ^ number as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-}
-
-type CellHash = BuildHasherDefault<CellHasher>;
-
 pub struct CellGrid<T> {
     cell: f64,
-    cells: HashMap<(i64, i64), Cell<T>, CellHash>,
+    cells: HashMap<(i64, i64), Cell<T>, QuickHash>,
     max_cells: usize,
     track_low: bool,
 }
@@ -160,7 +140,7 @@ fn hull(pts: &[P3]) -> Vec<usize> {
 struct Occupancy {
     cell: f64,
     reach: f64,
-    set: HashSet<(i64, i64), CellHash>,
+    set: HashSet<(i64, i64), QuickHash>,
 }
 
 impl Occupancy {
@@ -276,7 +256,7 @@ fn over_gap(o: &Occupancy, a: P3, b: P3, c: P3) -> bool {
     false
 }
 
-fn triangulate(pts: &[P3], chosen: &[usize], centre: [f64; 2], occ: Option<&Occupancy>) -> (Vec<[usize; 3]>, Vec<bool>) {
+fn triangulate(pts: &[P3], chosen: &[usize], centre: [f64; 2]) -> Vec<[usize; 3]> {
     let d: Vec<delaunator::Point> = chosen.iter().map(|&i| delaunator::Point { x: pts[i][0] - centre[0], y: pts[i][1] - centre[1] }).collect();
     let tri = delaunator::triangulate(&d);
     let mut tris: Vec<[usize; 3]> = tri.triangles.as_chunks::<3>().0.iter().map(|t| t.map(|i| chosen[i])).collect();
@@ -284,11 +264,7 @@ fn triangulate(pts: &[P3], chosen: &[usize], centre: [f64; 2], occ: Option<&Occu
         let [a, b, c] = t.map(|i| pts[i]);
         area2(a, b, c).abs() >= 1e-12
     });
-    let holes = cores::map(tris.len(), |t| {
-        let [a, b, c] = tris[t].map(|i| pts[i]);
-        occ.is_some_and(|o| over_gap(o, a, b, c))
-    });
-    (tris, holes)
+    tris
 }
 
 pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Result<Greedy, String> {
@@ -331,16 +307,27 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
     let mut capped = false;
     let margin = 1e-8 * (bbox[2] - bbox[0]).hypot(bbox[3] - bbox[1]);
     let mut former: Vec<[usize; 3]> = Vec::new();
+    let mut holes: Vec<bool> = Vec::new();
     let mut places: Vec<Option<Place>> = vec![None; pts.len()];
     loop {
         passes += 1;
-        let (tris, holes) = triangulate(pts, &chosen, centre, occ.as_ref());
+        let tris = triangulate(pts, &chosen, centre);
         if tris.is_empty() {
             return Err(tr("geen driehoeken: liggen de punten op één lijn?", "no triangles: do the points lie on one line?").into());
         }
         let loc = Locator::new(pts, &tris, bbox);
-        let now: HashMap<[usize; 3], u32> = tris.iter().copied().zip(0..).collect();
+        let now: HashMap<[usize; 3], u32, QuickHash> = tris.iter().copied().zip(0..).collect();
         let kept: Vec<Option<u32>> = former.iter().map(|t| now.get(t).copied()).collect();
+        let mut hole_known: Vec<Option<bool>> = vec![None; tris.len()];
+        for (t, hole) in kept.iter().zip(&holes) {
+            if let Some(t) = t {
+                hole_known[*t as usize] = Some(*hole);
+            }
+        }
+        holes = cores::map(tris.len(), |t| {
+            let [a, b, c] = tris[t].map(|i| pts[i]);
+            hole_known[t].unwrap_or_else(|| occ.as_ref().is_some_and(|o| over_gap(o, a, b, c)))
+        });
         places = cores::map(pts.len(), |i| {
             if in_set[i] {
                 return None;

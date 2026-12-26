@@ -6,7 +6,7 @@ use ocs_plugin_api::host::codec::{entities::TextHorizontalAlignment, CadDocument
 
 use super::heights::{HeightReference, HeightReferences};
 use super::{data_value, record, v3, Ctx, Maaiveld, Out};
-use crate::gis::crs::{HeightUnit, XY};
+use crate::gis::crs::{self, HeightUnit, XY};
 use crate::hoogte::nap;
 use crate::lang::{tr, tr_format};
 use crate::nlcs::Element;
@@ -295,8 +295,8 @@ pub(crate) fn draw_observations<'a>(
     Ok(count)
 }
 
-pub(super) fn from_a_file(name: &str, complete: bool, labels: bool) -> crate::bridge::Delivery {
-    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles(name.to_owned()), complete, labels, ..Default::default() }
+pub(super) fn from_a_file(name: &str, complete: bool, labels: bool, position: crs::Position) -> crate::bridge::Delivery {
+    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles(name.to_owned()), complete, labels, ..crate::bridge::Delivery::placed(position) }
 }
 
 fn from_codes(e: &EntityType) -> bool {
@@ -342,7 +342,7 @@ pub fn import_referenced(
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
     let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
     let (refreshed, coded) = crate::bridge::with_import_undo(&label, || {
-        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(&name, parsed.every_line_read, ctx.opt.point_labels) };
+        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(&name, parsed.every_line_read, ctx.opt.point_labels, ctx.position_of_unstated_numbers()) };
         let refreshed = out.refresh(&label, "Landmeten", &delivery)?;
         let points = index_points(&refreshed.placed, n);
         let coded = match &table {
@@ -1144,11 +1144,11 @@ fn apply_codes_from(
                 let label = format!("Codes {source}");
                 index.extend(match before {
                     Before::Compared { complete } => {
-                        let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(&source, complete, true) };
+                        let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(&source, complete, true, crs::Position::made_in_the_drawing()) };
                         crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?.placed
                     }
                     Before::Replaced(_) if out.is_empty() => Vec::new(),
-                    Before::Replaced(_) => out.write_from(&label, "Landmeten")?,
+                    Before::Replaced(_) => out.write_from(&label, "Landmeten", crs::Position::made_in_the_drawing())?.drawn,
                 });
             }
             Ok::<_, String>(index)

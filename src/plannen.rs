@@ -523,13 +523,13 @@ pub(crate) fn place_with_text(
     if rendered.entities.is_empty() {
         return Err(crate::lang::tr("Geen tekenbare IMRO-objecten gevonden", "No drawable IMRO objects found").into());
     }
-    let placed = rendered.entities.iter().filter_map(bridge::extent).reduce(bridge::union);
+    let sight = bridge::Sight::of_placed(&rendered.entities);
     let service = if group == SERVICE_GROUP { bridge::Service::Named(source.to_owned()) } else { bridge::Service::File };
-    let delivery = bridge::Delivery { service, complete: data.skipped == 0, ..bridge::Delivery::default() };
+    let delivery = bridge::Delivery { service, complete: data.skipped == 0, ..bridge::Delivery::placed(crate::gis::crs::position(&data.crs, &site.crs)) };
     let refreshed = bridge::credited("IMRO-plangegevens", [source.to_owned()], || write_plan(&target, &rendered.layers, rendered.entities, group, &delivery))?;
     let count = refreshed.in_drawing();
     if group == SERVICE_GROUP {
-        bridge::show_placed(placed);
+        bridge::show(&sight);
     } else {
         bridge::zoom_extents();
     }
