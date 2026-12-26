@@ -32,6 +32,7 @@ pub struct Tiled {
     pub pixel: f64,
     pub covered: f64,
     pub lacking: bool,
+    pub broke: Option<String>,
 }
 
 struct Range {
@@ -154,6 +155,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
     let mut i = fitting;
     let mut best: Option<(f64, Tiled)> = None;
     let mut first = f64::INFINITY;
+    let mut broke = None;
     loop {
         let level = &levels[i];
         let sparse = best.as_ref().is_some_and(|(share, _)| *share < SPARSE);
@@ -182,6 +184,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
                     image::imageops::overlay(&mut canvas, &tile, x * level.tile[0] as i64, y * level.tile[1] as i64);
                 }
                 Err(e) if e.is_refused() => return Err(Stop::Refused(e)),
+                Err(e) if !e.is_missing() => broke = Some(e.to_string()),
                 _ => {}
             }
             Ok(Vec::new())
@@ -196,7 +199,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
             true => canvas.get_pixel(x, y)[3] > 0,
             false => delivered[(y / level.tile[1] * nx + x / level.tile[0]) as usize],
         });
-        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, lacking: i < fitting };
+        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, lacking: i < fitting, broke: broke.clone() };
         if covered >= 1.0 {
             return Ok(tiled);
         }
@@ -215,7 +218,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
         i -= 1;
     }
     match best {
-        Some((_, result)) => Ok(result),
+        Some((_, result)) => Ok(Tiled { broke, ..result }),
         None => Err(tr("De tegeldienst heeft geen tegels voor dit gebied.", "The tile service has no tiles for this area.").into()),
     }
 }

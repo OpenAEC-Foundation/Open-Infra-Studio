@@ -48,6 +48,7 @@ pub struct OwnCells {
     pub step: [f64; 2],
     pub step_in_metres: [f64; 2],
     pub coarser: Option<Note>,
+    pub stretch: f64,
 }
 
 impl OwnCells {
@@ -699,6 +700,8 @@ impl Ground {
             [crs::metres_per_unit(&self.crs).unwrap_or(1.0); 2]
         };
         out.step_in_metres = [out.step[0] * metres[0], out.step[1] * metres[1]];
+        let expected = cell * f64::from(reading.every) * metres[0].min(metres[1]);
+        out.stretch = (out.step_in_metres[0].max(out.step_in_metres[1]) / expected).max(1.0);
         let own = self.cell_in_crs();
         let combined = (widest > own * 1.01).then(|| Note::Coarser { native: own * metres[1], used: widest * metres[1] });
         out.coarser = self.beside.map(|metres| Note::Beside { metres }).or(combined);
@@ -1044,12 +1047,14 @@ impl Wish {
 
 pub fn lay(site: &crate::gis::site::Site, wish: Wish, choice: &crate::civiel::levering::Choice) -> Result<String, String> {
     use crate::civiel::terrein;
-    let [w, s, e, n] = wish.area.within(&site.crs)?;
+    let bbox = wish.area.within(&site.crs)?;
+    let [w, s, e, n] = bbox;
+    let of = Area { crs: site.crs.clone(), bbox };
     let detail = wish.detail(site)?.confirmed(wish.large)?;
     let side = (detail.parts as f64).sqrt();
     let columns = strips(w, e, (e - w) / side);
     let pieces = strips(s, n, (n - s) / side).into_iter().flat_map(|[bottom, top]| columns.iter().map(move |[left, right]| [*left, bottom, *right, top]));
-    let pieces = pieces.map(|piece| terrein::Heights { area: Some(piece), form: wish.form.clone(), layer: wish.layer.clone(), resolution: wish.resolution }).collect();
+    let pieces = pieces.map(|piece| terrein::Heights { area: Some(piece), of: Some(of.clone()), form: wish.form.clone(), layer: wish.layer.clone(), resolution: wish.resolution }).collect();
     terrein::create_adjoining(&crate::civiel::CivielOptions::default(), pieces, detail, choice, &|m| crate::bridge::post_info(&m))
 }
 

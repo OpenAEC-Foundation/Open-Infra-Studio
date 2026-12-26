@@ -470,6 +470,59 @@ fn aligned_request(tile: &WmsTile, [sx, sy]: [f64; 2]) -> ([f64; 4], u32, u32) {
     ([west * sx, south * sy, east * sx, north * sy], (east - west) as u32, (north - south) as u32)
 }
 
+struct WmsRequests {
+    source_bbox: [f64; 4],
+    source_px: [u32; 2],
+    limit: [u32; 2],
+    tile_size: [u32; 2],
+    pdok_orthophoto: bool,
+    aligned_step: Option<[f64; 2]>,
+}
+
+struct WmsRequest {
+    bbox: [f64; 4],
+    size: [u32; 2],
+    extra_samples: bool,
+}
+
+impl WmsRequests {
+    fn new(grid: &WmsGrid, image: [u32; 2], caps: &WmsCaps, layer: &WmsLayer) -> WmsRequests {
+        let (source_bbox, source_px) = (grid.source_bbox, grid.size(image).source);
+        let limit = request_sides(caps);
+        let mut tile_size = limit;
+        let pitch = [(source_bbox[2] - source_bbox[0]) / f64::from(source_px[0]), (source_bbox[3] - source_bbox[1]) / f64::from(source_px[1])];
+        let pdok_orthophoto = is_pdok_orthophoto(caps, layer);
+        let aligned_step = (pdok_orthophoto && grid.direct() && grid.crs == "EPSG:28992" && tile_size.iter().all(|&n| n > 2))
+            .then(|| pdok_request_step(pitch));
+        if let Some(step) = aligned_step {
+            for axis in 0..2 {
+                tile_size[axis] = (f64::from(tile_size[axis] - 2) * step[axis] / pitch[axis]).floor().max(1.0) as u32;
+            }
+        }
+        WmsRequests { source_bbox, source_px, limit, tile_size, pdok_orthophoto, aligned_step }
+    }
+
+    fn tiles(&self) -> impl ExactSizeIterator<Item = WmsTile> {
+        wms_tiles(self.source_bbox, self.source_px, self.tile_size)
+    }
+
+    fn of(&self, tile: &WmsTile) -> WmsRequest {
+        let (bbox, width, height) = self.aligned_step.map_or((tile.bbox, tile.width, tile.height), |step| aligned_request(tile, step));
+        let extra_samples = self.pdok_orthophoto && width == 1 && height == 1;
+        WmsRequest { bbox, size: if extra_samples { self.limit.map(|n| n.min(2)) } else { [width, height] }, extra_samples }
+    }
+}
+
+pub fn wms_requests(site: &Site, caps: &WmsCaps, layer: &WmsLayer, resolution: f64) -> Result<Vec<[u32; 2]>, String> {
+    let grid = WmsGrid::new(site, request_crs(layer, &site.crs), &Placement::default())?;
+    let requests = WmsRequests::new(&grid, raster_size(grid.span, resolution), caps, layer);
+    Ok(requests.tiles().map(|tile| requests.of(&tile).size).collect())
+}
+
+pub fn requests_within(image: [u32; 2], most: [u32; 2]) -> impl Iterator<Item = [u32; 2]> {
+    wms_tiles([0.0, 0.0, 1.0, 1.0], image, most).map(|tile| [tile.width, tile.height])
+}
+
 fn exact_pixel_edge(index: f64) -> f64 {
     let edge = index.round();
     if (index - edge).abs() <= 4.0 * f64::EPSILON * index.abs().max(1.0) { edge } else { index }
@@ -577,36 +630,18 @@ fn import_wms_mosaic(
             "The WMS image or its source is too large for this resolution. Choose coarser pixels or a smaller area.",
         ).into());
     }
-    let source_px = grid.size(px).source;
-    let request_limit = request_sides(caps);
-    let mut tile_size = request_limit;
-    let pitch = [(source_bbox[2] - source_bbox[0]) / f64::from(source_px[0]), (source_bbox[3] - source_bbox[1]) / f64::from(source_px[1])];
-    let pdok_orthophoto = is_pdok_orthophoto(caps, layer);
-    let aligned_step = (pdok_orthophoto && direct && crs == "EPSG:28992" && tile_size.iter().all(|&n| n > 2))
-        .then(|| pdok_request_step(pitch));
-    if let Some(step) = aligned_step {
-        for axis in 0..2 {
-            tile_size[axis] = (f64::from(tile_size[axis] - 2) * step[axis] / pitch[axis]).floor().max(1.0) as u32;
-        }
-    }
-    let tiles: Vec<(u32, WmsTile)> = (1..).zip(wms_tiles(source_bbox, source_px, tile_size)).collect();
+    let requests = WmsRequests::new(&grid, px, caps, layer);
+    let source_px = requests.source_px;
+    let tiles: Vec<(u32, WmsTile)> = (1..).zip(requests.tiles()).collect();
     let parts = tiles.len() as u32;
     let mut missing = Vec::new();
     let mut last_error = None;
     let mut mosaic = RgbaImage::new(source_px[0], source_px[1]);
     let mut done = 0;
-    let request = |tile: &WmsTile| {
-        let (request_bbox, width, height) = aligned_step
-            .map(|step| aligned_request(tile, step))
-            .unwrap_or((tile.bbox, tile.width, tile.height));
-        let extra_samples = pdok_orthophoto && width == 1 && height == 1;
-        let [width, height] = if extra_samples { request_limit.map(|n| n.min(2)) } else { [width, height] };
-        (request_bbox, width, height, extra_samples)
-    };
     side_by_side(CONNECTIONS, tiles, |(_, tile)| {
-        let (request_bbox, width, height, _) = request(tile);
+        let WmsRequest { bbox: request_bbox, size: [width, height], .. } = requests.of(tile);
         let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
-        let fetch = || fetch_wms_tile(caller, &url, width, height, photo || pdok_orthophoto);
+        let fetch = || fetch_wms_tile(caller, &url, width, height, photo || requests.pdok_orthophoto);
         fetch().or_else(|_| fetch())
     }, |(part, tile), raster| {
         if crate::things::stopping() {
@@ -616,8 +651,8 @@ fn import_wms_mosaic(
         progress(format!("{} {done}/{parts}…", tr("Kaartdeel ophalen", "Fetching map part")));
         match raster {
             Ok(img) => {
-                let (request_bbox, _, _, extra_samples) = request(&tile);
-                paste_wms_tile(&mut mosaic, &img, &tile, request_bbox, source_bbox, aligned_step.filter(|_| !extra_samples));
+                let asked = requests.of(&tile);
+                paste_wms_tile(&mut mosaic, &img, &tile, asked.bbox, source_bbox, requests.aligned_step.filter(|_| !asked.extra_samples));
             }
             Err(err) => {
                 missing.push(part);
@@ -1417,20 +1452,21 @@ pub struct Laid {
     pub images: Vec<PlacedImage>,
     pub covered: f64,
     pub lacking: bool,
+    pub broke: Option<String>,
 }
 
 pub fn import_tiles(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid, opt: &Options, most_tiles: u32, name: &str, out_dir: &Path, progress: &dyn Fn(String)) -> Result<Laid, Error> {
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
-    let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, lacking } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, most_tiles, progress)?;
+    let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, lacking, broke } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, most_tiles, progress)?;
     if crate::settings::things() && super::crs::normalize(&crs) == super::crs::normalize(&site.crs) && pixel * 1.001 >= opt.resolution {
         let (img, bbox) = crop_on_pixels(&canvas, src_bbox, bbox);
-        return Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, lacking });
+        return Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, lacking, broke });
     }
     progress(format!("{} {}…", reprojecting(), site.crs));
     let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
     let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
-    Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, lacking })
+    Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, lacking, broke })
 }
 
 fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaImage, [f64; 4]) {
@@ -1475,7 +1511,7 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
     progress(format!("{} {}…", reprojecting(), site.crs));
     let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
     let path = save_unless_there(&img, out_dir, &format!("{}_z{z}", slug(&server.id)), false)?;
-    Ok(Laid { images: vec![PlacedImage::of(&img, path, bbox)], covered: 1.0, lacking: z < deepest })
+    Ok(Laid { images: vec![PlacedImage::of(&img, path, bbox)], covered: 1.0, lacking: z < deepest, broke: None })
 }
 
 #[cfg(test)]

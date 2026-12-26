@@ -6,7 +6,7 @@ use crate::gis::http::Caller;
 use crate::gis::raster::{self, Laid, PlacedImage};
 use crate::gis::site::{envelope, Site};
 use crate::gis::tilegrid::{self, TileGrid};
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::sources::detail::{finest_named, strips, Detail, Placed, Unit, Why};
 use crate::sources::fetch::{Area, Fault, Server};
 use crate::sources::form::{Delivery, Form, Subject};
@@ -50,10 +50,15 @@ pub struct Pictured {
 }
 
 impl Pictured {
+    fn part_missing(&self) -> Option<&Note> {
+        self.notes.iter().find(|note| matches!(note, Note::PartMissing { .. }))
+    }
+
     pub fn add(&mut self, laid: Laid) {
         self.images.extend(laid.images);
         let gaps = (laid.covered < 1.0).then(|| Note::Gaps { share: 1.0 - laid.covered });
-        for note in gaps.into_iter().chain(laid.lacking.then_some(Note::TilesMissing)) {
+        let broke = laid.broke.map(|why| Note::PartMissing { why });
+        for note in gaps.into_iter().chain(laid.lacking.then_some(Note::TilesMissing)).chain(broke) {
             if !self.notes.contains(&note) {
                 self.notes.push(note);
             }
@@ -81,6 +86,10 @@ pub trait Pictures: Sync {
     }
     fn request_side(&self, _server: &Server) -> Result<u32, Fault> {
         Ok(raster::MAX_TILE_PX)
+    }
+    fn requests(&self, server: &Server, parts: &[Site], resolution: f64) -> Result<Vec<[u32; 2]>, Fault> {
+        let side = self.request_side(server)?;
+        Ok(parts.iter().flat_map(|part| raster::requests_within(raster::raster_size([part.width, part.height], resolution), [side; 2])).collect())
     }
     fn suited(&self, _server: &Server, site: &Site) -> Result<f64, Fault> {
         Ok(raster::map_resolution(site.size_in_metres(), DRAWN_MAP_METRES_PER_PIXEL))
@@ -140,6 +149,7 @@ pub const MOST_PIXELS: f64 = 640e6;
 const MOST_MEGABYTES_KEPT: f64 = 320.0;
 const IMAGE_SIDE_PX: f64 = 8000.0;
 const MOST_REQUESTS: u32 = 3000;
+const COUNTED_ONE_BY_ONE: f64 = 100.0;
 const BYTES_PER_PIXEL: f64 = 0.25;
 const BYTES_PER_PIXEL_KEPT: f64 = 2.0;
 
@@ -189,11 +199,17 @@ fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, S
     }
     let sides = span.map(|side| side / used);
     let pixels = sides[0] * sides[1];
-    let drawn_requests = || sides.iter().map(|&length| strips(0.0, length, IMAGE_SIDE_PX).iter().map(|[from, to]| ((to - from) / side - 1e-6).ceil() as u64).sum::<u64>()).product::<u64>();
     let pieces = |most: f64| sides.iter().map(|side| (side / most - 1e-6).ceil().max(1.0) as u64).product::<u64>();
     let tiled = grids.iter().map(|grid| grid.plan(site, used / unit, u32::MAX)).collect::<Result<Vec<_>, _>>()?;
     let (requests, fetched) = match tiled.as_slice() {
-        [] => (drawn_requests(), pixels),
+        [] => {
+            let resolution = used / unit;
+            let images = pieces(IMAGE_SIDE_PX) as f64;
+            let counted = if images <= COUNTED_ONE_BY_ONE { parts(site, resolution)? } else { vec![middle(site, IMAGE_SIDE_PX * resolution)?] };
+            let each = images / counted.len() as f64;
+            let requests = pictures.requests(server, &counted, resolution).map_err(Fault::message)?;
+            ((requests.len() as f64 * each).round() as u64, requests.iter().map(|[w, h]| f64::from(*w) * f64::from(*h)).sum::<f64>() * each)
+        }
         plans => (plans.iter().map(|p| p.tiles).sum(), plans.iter().map(|p| p.pixels).sum::<u64>() as f64),
     };
     let why = match asked {
@@ -220,6 +236,12 @@ fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, S
         None => None,
     };
     Ok(Detail { finest, asked, used, why, finest_up_to, unit: Unit::Pixels, count: pixels as u64, parts: pieces(IMAGE_SIDE_PX), requests, megabytes: fetched * BYTES_PER_PIXEL / 1e6, megabytes_kept: pixels * kept / 1e6, lighter })
+}
+
+fn middle(site: &Site, side: f64) -> Result<Site, String> {
+    let [west, south, east, north] = site.bbox();
+    let [x, y] = [(west + east) / 2.0, (south + north) / 2.0];
+    site.cut_to([x - side / 2.0, y - side / 2.0, x + side / 2.0, y + side / 2.0])
 }
 
 fn parts(site: &Site, resolution: f64) -> Result<Vec<Site>, String> {
@@ -255,7 +277,7 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
         };
         let legend = (crate::things::yes(a, "LEGEND") || crate::things::yes(a, "LEGENDA")) && form.subject != Some(Subject::Aerial);
         let alternative = a.str("ALTERNATIVE").or(a.str("VARIANT")).map(str::to_owned);
-        Ok(Wish { form, alternative, area: crate::things::area(a, &site)?, resolution: resolution(a)?, fade, legend, large: large(a) })
+        Ok(Wish { form, alternative, area: crate::things::area(a, &site)?, resolution: resolution(a)?, fade, legend, large: large(a), whole: false })
     })();
     let wish = match asked {
         Ok(asked) => asked,
@@ -285,6 +307,7 @@ pub struct Wish {
     pub fade: u8,
     pub legend: bool,
     pub large: bool,
+    pub whole: bool,
 }
 
 impl Wish {
@@ -325,6 +348,9 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
     crate::civiel::api::note("detail", serde_json::json!(detail));
     let resolution = site.metres_to_crs(detail.used);
     let pictured = fetch_parts(&server, &placement, &parts(&within, resolution)?, resolution, &out_dir, progress)?;
+    if let Some(missing) = pictured.part_missing().filter(|_| wish.whole) {
+        return Err(tr_format!("{}: {} Het beeld in de tekening blijft zoals het is.", "{}: {} The image in the drawing stays as it is.", form.called(crate::sources::draft::language()), missing.says()));
+    }
     let coarsest = pictured.images.iter().map(|i| (i.bbox[2] - i.bbox[0]) / f64::from(i.px[0])).fold(0.0, f64::max) * site.crs_unit_in_metres();
     if pictured.notes.contains(&Note::TilesMissing) && coarsest > detail.used * 1.01 {
         (detail.used, detail.why) = (coarsest, Why::FinerIsMissing);
@@ -341,7 +367,7 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
         fade: wish.fade,
         legend: wish.legend,
     };
-    let says = crate::import::form_map(site, &form, &pictured.images, &legends, &placed, &placement)?;
+    let says = crate::import::form_map(site, &form, &pictured.images, &legends, pictured.part_missing().is_none(), &placed, &placement)?;
     crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
     let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));
     let says = std::iter::once(says).chain(doubt).chain([detail.says()]).chain(form.reading_note().map(str::to_owned)).chain(pictured.notes.iter().map(Note::says)).collect::<Vec<_>>().join(" ");

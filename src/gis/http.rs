@@ -620,6 +620,7 @@ impl Caller {
     pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool, wanted: &dyn Fn(u64) -> bool) -> Result<Downloaded, Error> {
         use std::io::{Read, Write};
         const RESUMES: usize = 5;
+        const ASKED_PER_UNTOLD: u64 = 101_000_000;
         let asked = |range: Option<String>| {
             self.call(url, Asking::File, |at| {
                 let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
@@ -643,6 +644,10 @@ impl Caller {
         if got.unchanged {
             return Ok(got);
         }
+        let mut told_at = match resp.body().content_length() {
+            Some(_) => u64::MAX,
+            None => ASKED_PER_UNTOLD,
+        };
         got.held_back = resp.body().content_length().filter(|size| !wanted(*size));
         if got.held_back.is_some() {
             return Ok(got);
@@ -662,6 +667,13 @@ impl Caller {
                     Ok(n) => {
                         file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
                         got.size += n as u64;
+                        if got.size >= told_at {
+                            told_at += ASKED_PER_UNTOLD;
+                            if !wanted(got.size) {
+                                got.held_back = Some(got.size);
+                                return Ok(got);
+                            }
+                        }
                     }
                     Err(e) => break Some(self.cleaned(Error::unanswered(url, e))),
                 }

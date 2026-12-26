@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use super::crs::{self, Transformer, XY};
 use super::ground_claim::GroundClaim;
@@ -67,14 +67,24 @@ fn probed() -> &'static Mutex<HashMap<(String, [i64; 4]), bool>> {
     PROBED.get_or_init(Default::default)
 }
 
+static OPENED: LazyLock<Mutex<HashMap<String, Arc<Mutex<Ground>>>>> = LazyLock::new(Default::default);
+
+fn opened_as(form: &crate::sources::form::Form, layer: &str) -> String {
+    format!("{}@{}#{layer}", form.id, form.revision)
+}
+
+pub fn forget_heights(form: &crate::sources::form::Form) {
+    let of_form = opened_as(form, "");
+    OPENED.lock().unwrap().retain(|key, _| !key.starts_with(&of_form));
+}
+
 fn opened(form: &crate::sources::form::Form, layer: &str) -> Result<Arc<Mutex<Ground>>, String> {
-    static OPENED: OnceLock<Mutex<HashMap<String, Arc<Mutex<Ground>>>>> = OnceLock::new();
-    let key = format!("{}@{}#{layer}", form.id, form.revision);
-    if let Some(ground) = OPENED.get_or_init(Default::default).lock().unwrap().get(&key) {
+    let key = opened_as(form, layer);
+    if let Some(ground) = OPENED.lock().unwrap().get(&key) {
         return Ok(ground.clone());
     }
     let ground = Arc::new(Mutex::new(Ground::open(form, Some(layer), None)?));
-    OPENED.get_or_init(Default::default).lock().unwrap().insert(key, ground.clone());
+    OPENED.lock().unwrap().insert(key, ground.clone());
     Ok(ground)
 }
 

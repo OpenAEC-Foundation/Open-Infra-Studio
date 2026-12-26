@@ -168,6 +168,12 @@ impl Pictures for Reader {
         Ok(raster::drawn_side(&caps, &layer))
     }
 
+    fn requests(&self, server: &Server, parts: &[Site], resolution: f64) -> Result<Vec<[u32; 2]>, Fault> {
+        let (_, caps, layer) = drawn(server)?;
+        let each: Vec<Vec<[u32; 2]>> = parts.iter().map(|part| raster::wms_requests(part, &caps, &layer, resolution)).collect::<Result<_, _>>().map_err(Fault::Failed)?;
+        Ok(each.concat())
+    }
+
     fn suited(&self, server: &Server, site: &Site) -> Result<f64, Fault> {
         let (_, caps, layer) = drawn(server)?;
         raster::wms_map_resolution(site, &caps, &layer).map(|r| r * site.crs_unit_in_metres()).map_err(Fault::Failed)
@@ -177,12 +183,13 @@ impl Pictures for Reader {
         let (xml, caps, layer) = drawn(server)?;
         let names: Vec<&str> = server.form.layers.iter().map(|l| l.name.as_str()).collect();
         let format = server.form.tiles.as_ref().and_then(|t| t.format.clone()).unwrap_or_else(|| raster::default_format(&caps, &layer.name));
-        let opt = raster::Options { resolution: asked.resolution, format, confirmed_large: false };
+        let opt = raster::Options { resolution: asked.resolution, format, confirmed_large: true };
         let import = if server.form.subject == Some(Subject::Aerial) { raster::import_wms_photo } else { raster::import_wms };
         let result = import(server.caller(), asked.placement, asked.site, &caps, &layer, &opt, asked.out_dir, asked.progress).map_err(|e| e.told(|says| format!("{}. {says}", heights::form_name(server.form))))?;
         let gaps = (!result.missing.is_empty()).then(|| Note::Gaps { share: result.missing.len() as f64 / f64::from(result.parts) });
         let partial = layer.bbox.filter(|b| beyond(*b, "EPSG:4326", asked.site)).map(|_| Note::Partial);
-        let notes = gaps.into_iter().chain(partial).collect();
+        let missing = (!result.missing.is_empty()).then(|| Note::PartMissing { why: tr("de leverancier antwoordde twee keer niet goed.", "the supplier failed to answer properly twice.").into() });
+        let notes = gaps.into_iter().chain(partial).chain(missing).collect();
         Ok(Pictured { images: vec![result.image], legends: names.iter().filter_map(|n| legend(&xml, n, &caps)).collect(), notes })
     }
 }

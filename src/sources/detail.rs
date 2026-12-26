@@ -84,7 +84,7 @@ impl Detail {
     pub fn confirmed(self, large: bool) -> Result<Detail, String> {
         match self.lighter.filter(|_| !large) {
             None => Ok(self),
-            Some(lighter) => Err(tr_format!("{} Dat is veel; er is nog niets opgehaald. Alles op {} ophalen: LARGE=yes. Lichter: RESOLUTION={} ({}).", "{} That is a lot; nothing has been fetched yet. To fetch all of it at {}: LARGE=yes. Lighter: RESOLUTION={} ({}).", self.says(), size(self.used), lighter, size(lighter))),
+            Some(lighter) => Err(tr_format!("{} Dat is veel, en het is nog niet opgehaald. Alles op {} ophalen: LARGE=yes. Lichter: RESOLUTION={} ({}).", "{} That is a lot, and it has not been fetched yet. To fetch all of it at {}: LARGE=yes. Lighter: RESOLUTION={} ({}).", self.says(), size(self.used), lighter, size(lighter))),
         }
     }
 
@@ -218,20 +218,24 @@ fn placed_maps() -> Result<Vec<Placed>, String> {
 }
 
 struct Standing {
-    ground: Vec<(Handle, Placed)>,
+    ground: Vec<(Vec<Handle>, Placed)>,
     images: Vec<Placed>,
 }
 
 impl Standing {
     fn read() -> Result<Standing, String> {
         let doc = crate::civiel::document_without_selection(&["tin"], &[])?;
-        let mut ground: Vec<(Handle, Placed)> = Vec::new();
+        let mut ground: Vec<(Vec<Handle>, Placed)> = Vec::new();
         for e in doc.model_space_entities().filter(|e| crate::civiel::terrein::terrain_status(e) == Some('B')) {
             let Some(placed) = Placed::read(e) else { continue };
             let id = crate::object_data::value(e, crate::civiel::terrein::TERRAIN_ID);
             let known = |h: &Handle| doc.get_entity(*h).is_some_and(|k| crate::object_data::value(k, crate::civiel::terrein::TERRAIN_ID) == id);
-            if !ground.iter().any(|(h, _)| known(h)) {
-                ground.push((e.common().handle, placed));
+            if ground.iter().flat_map(|(pieces, _)| pieces).any(known) {
+                continue;
+            }
+            match ground.iter_mut().find(|(_, of)| *of == placed) {
+                Some((pieces, _)) => pieces.push(e.common().handle),
+                None => ground.push((vec![e.common().handle], placed)),
             }
         }
         Ok(Standing { ground, images: placed_maps()? })
@@ -299,7 +303,7 @@ impl Again {
 }
 
 enum Wish {
-    Ground { replaces: Handle, wish: heights::Wish },
+    Ground { replaces: Vec<Handle>, wish: heights::Wish },
     Image(image::Wish),
 }
 
@@ -313,7 +317,11 @@ impl Wish {
 
     fn lay(self, site: &Site) -> Result<String, String> {
         match self {
-            Wish::Ground { replaces, wish } => heights::lay(site, wish, &crate::civiel::levering::Choice::Replaces(crate::civiel::api::handle_text(replaces))),
+            Wish::Ground { replaces, wish } => {
+                crate::gis::terrain::forget_heights(&wish.form);
+                let pieces: Vec<String> = replaces.into_iter().map(crate::civiel::api::handle_text).collect();
+                heights::lay(site, wish, &crate::civiel::levering::Choice::Replaces(pieces.join(";")))
+            }
             Wish::Image(wish) => image::lay(site, wish, &|m| bridge::post_info(&m)),
         }
     }
@@ -331,7 +339,7 @@ fn again(site: &Site, name: &str, asked: &Again) -> Result<String, String> {
         wishes.extend(standing.images.into_iter().filter(|p| p.id() == form.id).map(|placed| {
             let agreed = asked.agreed(&placed);
             let resolution = asked.resolution.or(placed.resolution).or(Some(placed.used));
-            (agreed, Wish::Image(image::Wish { form: form.clone(), alternative: placed.alternative, area: placed.area, resolution, fade: placed.fade, legend: placed.legend, large: true }))
+            (agreed, Wish::Image(image::Wish { form: form.clone(), alternative: placed.alternative, area: placed.area, resolution, fade: placed.fade, legend: placed.legend, large: true, whole: true }))
         }));
     }
     if wishes.is_empty() {

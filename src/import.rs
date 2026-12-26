@@ -133,7 +133,7 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
 
 const ROWS_BETWEEN_LEGENDS: u32 = 12;
 
-pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], placed: &crate::sources::detail::Placed, placement: &crs::Placement) -> Result<String, String> {
+pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], complete: bool, placed: &crate::sources::detail::Placed, placement: &crs::Placement) -> Result<String, String> {
     let t = target()?;
     let first = images.first().ok_or_else(|| crate::lang::tr("geen beeld", "no image").to_string())?;
     let name = form.lasting_name().to_owned();
@@ -150,6 +150,7 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
         raster::PlacedImage { path: path.clone(), bbox, px: *px, blank: false }
     }).collect();
     let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id));
+    destination.delivery.complete = complete;
     let label = format!("GIS {name}");
     let text_m = (span[3] - span[1]) / 60.0;
     let (layer, refreshed) = bridge::credited(&label, [form.credit()], || {

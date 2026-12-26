@@ -468,6 +468,7 @@ pub struct Heights {
     pub form: crate::sources::form::Form,
     pub layer: Option<String>,
     pub area: Option<[f64; 4]>,
+    pub of: Option<crate::sources::fetch::Area>,
     pub resolution: Option<f64>,
 }
 
@@ -477,11 +478,11 @@ const CHOSEN_TRIANGLES: usize = MAX_TRIANGLES / 12 * 11;
 const CLOSE_ENOUGH_M: f64 = 0.01;
 const BRIDGED_CELLS: f64 = 3.0;
 
-fn cells_as_tin(points: &[P3], spacing: f64, f: f64) -> Result<(Tin, Option<crate::sources::heights::Note>), String> {
+fn cells_as_tin(points: &[P3], widest: f64, f: f64) -> Result<(Tin, Option<crate::sources::heights::Note>), String> {
     if points.len() <= CHOSEN_TRIANGLES / 2 {
-        return Ok((Tin::build(points, spacing * BRIDGED_CELLS * f)?, None));
+        return Ok((Tin::build(points, widest * BRIDGED_CELLS * f)?, None));
     }
-    let chosen = super::puntenwolk::dunnen::greedy_tin(points, CLOSE_ENOUGH_M * f, CHOSEN_TRIANGLES, spacing * BRIDGED_CELLS / 2.0 * f)?;
+    let chosen = super::puntenwolk::dunnen::greedy_tin(points, CLOSE_ENOUGH_M * f, CHOSEN_TRIANGLES, widest * BRIDGED_CELLS / 2.0 * f)?;
     let faces: Vec<[P3; 3]> = chosen.triangles.iter().map(|t| t.map(|i| chosen.points[i])).collect();
     let tin = Tin::from_faces(&faces).ok_or_else(|| crate::lang::tr("geen driehoeken", "no triangles").to_owned())?;
     let note = crate::sources::heights::Note::Kept { of: points.len(), points: tin.points.len(), usual: chosen.usual_error / f, most: chosen.max_error / f, at: chosen.worst_at.map_or([0.0, 0.0], |p| [p[0], p[1]]) };
@@ -501,7 +502,6 @@ fn bridged(points: &[P3], own: &crate::sources::heights::OwnCells, tin: &Tin, re
         Height,
         Counted,
     }
-    let around = BRIDGED_CELLS as i64 + 1;
     let first = own.heights.iter().fold([f64::MAX; 2], |b, h| [b[0].min(h[0]), b[1].min(h[1])]);
     let cell_of = |h: &[f64; 3]| [0, 1].map(|axis| ((h[axis] - first[axis]) / own.step[axis]).round() as i64);
     let [columns, rows] = own.heights.iter().map(cell_of).fold([0, 0], |most, at| [most[0].max(at[0] + 1), most[1].max(at[1] + 1)]);
@@ -517,6 +517,7 @@ fn bridged(points: &[P3], own: &crate::sources::heights::OwnCells, tin: &Tin, re
         }
     }
     let [wide, high] = own.step_in_metres;
+    let [columns_around, rows_around] = own.step_in_metres.map(|step| (BRIDGED_CELLS * wide.max(high) / step).ceil() as i64 + 1);
     let mut found = Bridged::default();
     for t in 0..tin.triangles.len() {
         let drawn = tin.corners(t);
@@ -542,14 +543,14 @@ fn bridged(points: &[P3], own: &crate::sources::heights::OwnCells, tin: &Tin, re
                     continue;
                 }
                 cells[index(column, row)] = Cell::Counted;
-                let nearest = (-around..=around)
-                    .flat_map(|down| (-around..=around).map(move |right| (right, down)))
+                let nearest = (-rows_around..=rows_around)
+                    .flat_map(|down| (-columns_around..=columns_around).map(move |right| (right, down)))
                     .filter(|(right, down)| (0..columns).contains(&(column + right)) && (0..rows).contains(&(row + down)))
                     .filter(|(right, down)| cells[index(column + right, row + down)] == Cell::Height)
                     .map(|(right, down)| (right as f64 * wide).hypot(down as f64 * high))
                     .fold(f64::INFINITY, f64::min);
                 found.square_metres += wide * high;
-                found.farthest_metres = found.farthest_metres.max(nearest.min(around as f64 * wide.max(high)));
+                found.farthest_metres = found.farthest_metres.max(nearest.min((BRIDGED_CELLS + 1.0) * wide.max(high)));
             }
         }
     }
@@ -660,7 +661,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
                     form: bron.source().reference(),
                     layer: h.layer.clone(),
                     alternative: None,
-                    area: crate::sources::fetch::Area { crs: site.crs.clone(), bbox: area },
+                    area: h.of.clone().unwrap_or_else(|| crate::sources::fetch::Area { crs: site.crs.clone(), bbox: area }),
                     resolution: h.resolution,
                     used: seen.used,
                     fade: 0,
@@ -704,8 +705,9 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
     };
     progress(tr_format!("Driehoeken maken van {} punten…", "Making triangles from {} points…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;
+    let widest = spacing * own.as_ref().map_or(1.0, |cells| cells.stretch);
     let tin = if detail.is_some() {
-        let (tin, kept) = cells_as_tin(&points, spacing, ctx.f)?;
+        let (tin, kept) = cells_as_tin(&points, widest, ctx.f)?;
         notes.extend(kept);
         tin
     } else {
@@ -723,7 +725,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
         let covered: f64 = (0..tin.triangles.len()).map(|t| area_centroid(&xy3(tin.corners(t))).0.abs()).sum();
         let empty = ((rect[2] - rect[0]) * (rect[3] - rect[1]) - covered) / (ctx.f * ctx.f);
         if empty >= 1.0 {
-            notes.push(crate::sources::heights::Note::Open { square_metres: empty, wider_than: spacing * BRIDGED_CELLS });
+            notes.push(crate::sources::heights::Note::Open { square_metres: empty, wider_than: widest * BRIDGED_CELLS });
         }
     }
     if let Some(filled) = filled.filter(|filled| filled.square_metres > 0.0) {
