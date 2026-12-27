@@ -45,6 +45,13 @@ pub struct MapServer {
     pub builtin: bool,
 }
 
+impl MapServer {
+    pub fn credit(&self) -> String {
+        let credit = if self.attribution.is_empty() { &self.name } else { &self.attribution };
+        crate::lang::tr(credit, &credit.replace("OpenStreetMap-bijdragers", "OpenStreetMap contributors")).to_string()
+    }
+}
+
 fn preset(id: &str, kind: ServerKind, region: &str, name: &str, url: &str, layer: &str, attribution: &str) -> MapServer {
     MapServer {
         id: id.into(),
@@ -235,6 +242,20 @@ pub fn all() -> Vec<MapServer> {
     v
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Credits(Vec<(String, String)>);
+
+impl Credits {
+    pub fn of(url: &str, kind: ServerKind) -> Credits {
+        let (service, _) = super::http::service_identity(url);
+        Credits(all().iter().filter(|server| server.kind == kind && super::http::service_identity(&server.url).0 == service).map(|server| (server.default_layer.clone(), server.credit())).collect())
+    }
+
+    pub fn for_layer(&self, layer: &str) -> Option<String> {
+        self.0.iter().find(|(own, _)| own.eq_ignore_ascii_case(layer)).or(self.0.first()).map(|(_, credit)| credit.clone())
+    }
+}
+
 pub fn find(id: &str) -> Option<MapServer> {
     if let Some(year) = id.strip_prefix("topotijdreis-").and_then(|y| y.parse().ok()) {
         return Some(tijdreis(year));
@@ -255,4 +276,19 @@ pub fn tijdreis(year: u32) -> MapServer {
     );
     s.max_zoom = None;
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_at_one_address_keep_their_own_credit() {
+        let of = |id: &str| find(id).unwrap();
+        let (parcels, railways) = (of("w-ca-bc-databc-parcelmapbc-3005"), of("w-ca-bc-databc-railwaytracks-3005"));
+        let credits = Credits::of(&parcels.url, ServerKind::Wfs);
+        assert_ne!(parcels.credit(), railways.credit());
+        assert_eq!([&parcels, &railways].map(|server| credits.for_layer(&server.default_layer)), [&parcels, &railways].map(|server| Some(server.credit())));
+        assert_eq!(Credits::of(&parcels.url, ServerKind::Wms).for_layer(&parcels.default_layer), None);
+    }
 }

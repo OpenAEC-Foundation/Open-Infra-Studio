@@ -138,9 +138,10 @@ impl Cut {
                 let raw = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (len * len);
                 let t = raw.clamp(0.0, 1.0);
                 let foot = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                (start + t * len, distance(p, foot), (i == 0 && raw < 0.0) || (i == last && raw > 1.0))
+                let to_the_right = (p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0]);
+                (start + t * len, distance(p, foot).copysign(to_the_right), (i == 0 && raw < 0.0) || (i == last && raw > 1.0))
             })
-            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .min_by(|x, y| x.1.abs().total_cmp(&y.1.abs()))
             .filter(|(.., beyond)| !beyond)
             .map(|(d, off, _)| (d, off))
     }
@@ -186,7 +187,7 @@ impl Cut {
         Self::joined(spans.collect())
     }
 
-    fn vertical(&self, at: XY, footprint: Option<Footprint>, scale: f64, band: f64) -> Option<Vertical> {
+    fn vertical(&self, at: XY, footprint: Option<Footprint>, scale: f64, strip: Strip) -> Option<Vertical> {
         let spans = match footprint {
             Some(Footprint::Round { diameter }) => self.circle(at, diameter * scale / 2.0),
             Some(rectangle) => self.intervals(&[rectangle.corners(at, scale)?]),
@@ -195,9 +196,9 @@ impl Cut {
         if let Some(&(lo, hi)) = spans.iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))) {
             return Some(Vertical { d: (lo + hi) / 2.0, spans, projected: false });
         }
-        let (d, off) = self.project(at).filter(|(_, off)| *off <= band + 1e-9)?;
+        let (d, off) = self.project(at).filter(|(_, off)| strip.holds(*off))?;
         let Some(shape) = footprint else {
-            return Some(Vertical { d, spans, projected: off > 1e-9 });
+            return Some(Vertical { d, spans, projected: off.abs() > 1e-9 });
         };
         let half = match shape.corners(at, scale) {
             Some(corners) => {
@@ -675,11 +676,14 @@ impl Pen<'_> {
             t.horizontal_alignment = align.0;
             t.vertical_alignment = align.1;
         }
-        crate::tekenblad::text_pen(&mut e, mm);
+        if mm < TITLE {
+            crate::tekenblad::text_pen(&mut e, mm);
+        }
         self.put(&look.layer, e, thing, what);
     }
 }
 
+const TITLE: f64 = 3.5;
 const LEFT: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Left, TextVerticalAlignment::Middle);
 const CENTRE: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Center, TextVerticalAlignment::Middle);
 const RIGHT: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Right, TextVerticalAlignment::Middle);
@@ -743,19 +747,19 @@ fn plan_parts(lines: &[Vec<[f64; 3]>]) -> Vec<Vec<XY>> {
     lines.iter().map(|l| l.iter().map(|p| [p[0], p[1]]).collect()).collect()
 }
 
-fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, unit: f64, wanted: &dyn Fn(&Kind) -> bool, band: &dyn Fn(&Shown, &Kind) -> f64) -> Vec<Hit<'a>> {
+fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, unit: f64, wanted: &dyn Fn(&Kind) -> bool, strip: &dyn Fn(&Shown, &Kind) -> Strip) -> Vec<Hit<'a>> {
     let crossing = |lines: &[Vec<[f64; 3]>]| -> Vec<Crossing> { line.crossings(&plan_parts(lines)).into_iter().map(|(d, along)| Crossing { d, along, at: line.at(d) }).collect() };
     let mut out = Vec::new();
     for s in shown {
         let Some(kind) = kinds.get(&s.record.kind) else { continue };
         let Some(section) = kind.section.as_ref().filter(|_| wanted(kind)) else { continue };
-        let band = band(s, kind);
+        let strip = strip(s, kind);
         let mut hit = |reached: Reached| out.push(Hit { shown: s, kind, section, reached });
         match (&s.geometry, section) {
             (Geometry::Point(p), Section::PointVertical { crown, .. }) => {
                 let radius = crown.as_ref().and_then(|c| length_of(&s.record, kind, c)).map_or(0.0, |c| c * unit / 2.0);
                 let body = kind.footprint(&|n| s.record.value(kind, n));
-                if let Some(cut) = line.vertical([p[0], p[1]], body, unit, band.max(radius)) {
+                if let Some(cut) = line.vertical([p[0], p[1]], body, unit, strip.at_least(radius)) {
                     hit(Reached::Point(cut));
                 }
             }
@@ -767,7 +771,7 @@ fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a K
             }
             (Geometry::Lines(lines), Section::LineCircle { .. } | Section::LineBox { .. }) => crossing(lines).into_iter().for_each(|c| hit(Reached::Crossing(c))),
             (Geometry::Point(p), Section::Mark { .. }) if !kind.is_a_boundary() => {
-                if let Some((d, _)) = line.project([p[0], p[1]]).filter(|(_, off)| *off <= band + 1e-9) {
+                if let Some((d, _)) = line.project([p[0], p[1]]).filter(|(_, off)| strip.holds(*off)) {
                     hit(Reached::Mark(Reach::Point(d, [p[0], p[1]])));
                 }
             }
@@ -787,7 +791,7 @@ fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a K
 
 fn cut_hits<'a>(spec: &Spec, line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, unit: f64) -> Vec<Hit<'a>> {
     let wanted = |k: &Kind| spec.kinds.is_empty() || spec.kinds.iter().any(|w| w.split('@').next() == Some(k.kind.as_str()));
-    hits(line, shown, kinds, unit, &wanted, &|_, _| spec.width / 2.0)
+    hits(line, shown, kinds, unit, &wanted, &|_, _| Strip::both(spec.width / 2.0))
 }
 
 fn facts(hits: &[Hit], ground: u64) -> u64 {
@@ -908,19 +912,46 @@ pub struct Tracer<'a> {
 }
 
 #[derive(Clone, Copy)]
+pub struct Strip {
+    pub left: f64,
+    pub right: f64,
+}
+
+impl Strip {
+    pub fn both(width: f64) -> Strip {
+        Strip { left: width, right: width }
+    }
+
+    fn at_least(self, width: f64) -> Strip {
+        Strip { left: self.left.max(width), right: self.right.max(width) }
+    }
+
+    fn holds(&self, to_the_right: f64) -> bool {
+        (-self.left - 1e-9..=self.right + 1e-9).contains(&to_the_right)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Nearby {
-    pub any: f64,
-    pub levelled: f64,
+    pub any: Strip,
+    pub levelled: Strip,
     pub alongside: bool,
 }
 
-struct Run {
-    points: Vec<(f64, f64, XY)>,
+pub(crate) struct Run {
+    pub(crate) points: Vec<(f64, f64, XY)>,
+}
+
+impl Run {
+    pub(crate) fn follows(&self, along: f64) -> bool {
+        let (Some(first), Some(last)) = (self.points.first(), self.points.last()) else { return false };
+        (first.1 - 1e-9..=last.1 + 1e-9).contains(&along)
+    }
 }
 
 const ALONGSIDE: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
-fn runs(line: &Cut, parts: &[Vec<XY>], strip: f64, step: f64) -> Vec<Run> {
+pub(crate) fn runs(line: &Cut, parts: &[Vec<XY>], strip: Strip, step: f64) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     for (part, at) in parts.iter().zip(super::fractions(parts)) {
         let mut open = false;
@@ -930,7 +961,7 @@ fn runs(line: &Cut, parts: &[Vec<XY>], strip: f64, step: f64) -> Vec<Run> {
             let spot = |i: usize| {
                 let t = i as f64 / steps as f64;
                 let p = [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t];
-                line.project(p).filter(|(_, off)| *off <= strip).map(|(d, _)| (d, f[0] + (f[1] - f[0]) * t, p))
+                line.project(p).filter(|(_, off)| strip.holds(*off)).map(|(d, _)| (d, f[0] + (f[1] - f[0]) * t, p))
             };
             for i in 0..steps {
                 match (spot(i), spot(i + 1)) {
@@ -949,7 +980,7 @@ fn runs(line: &Cut, parts: &[Vec<XY>], strip: f64, step: f64) -> Vec<Run> {
     out
 }
 
-fn straightened(points: Vec<XY>) -> Vec<XY> {
+pub(crate) fn straightened(points: Vec<XY>) -> Vec<XY> {
     let mut out: Vec<XY> = Vec::new();
     for p in points {
         if let [.., a, b] = out[..] {
@@ -1042,7 +1073,7 @@ impl Tracer<'_> {
         let frame = Frame { datum: self.datum, looks: self.looks };
         let open = self.looks.paper(12.0) / u;
         let (mut traces, mut untraced) = (Vec::new(), Vec::new());
-        let mut followed = std::collections::HashSet::new();
+        let mut followed: Vec<(Uuid, Run)> = Vec::new();
         if near.alongside {
             for s in self.shown {
                 let (Geometry::Lines(lines), Some(kind)) = (&s.geometry, self.kinds.get(&s.record.kind)) else { continue };
@@ -1052,13 +1083,17 @@ impl Tracer<'_> {
                         Some(Err(why)) => untraced.push(why),
                         None => continue,
                     }
-                    followed.insert(s.id);
+                    followed.push((s.id, run));
                 }
             }
         }
         for hit in hits(&line, self.shown, self.kinds, u, &|_| true, &|s, k| if matches!(k.section, Some(Section::PointVertical { .. })) && self.levelled(s, k) { near.levelled } else { near.any }) {
             let (shown, kind) = (hit.shown, hit.kind);
-            if followed.contains(&shown.id) {
+            let is_followed = |run: &Run| match &hit.reached {
+                Reached::Crossing(c) | Reached::Mark(Reach::Crossing(c)) => run.follows(c.along),
+                _ => true,
+            };
+            if followed.iter().any(|(id, run)| *id == shown.id && is_followed(run)) {
                 continue;
             }
             if self.datum.is_none() {
@@ -1212,8 +1247,8 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         pen.text(&cut_text, pen.raw([*d, top_y]), letter, cut_text.paper, 0.0, CENTRE, view, "section-frame");
     }
     let mut y = base_y - looks.paper(9.0);
-    let title = format!("{} {}-{}'   {} 1:{}", looks.words("DOORSNEDE", "SECTION"), spec.name, spec.name, looks.words("schaal", "scale"), number(spec.scale, "en"));
-    pen.text(&frame_text, pen.raw([left, y]), &title, 3.5, 0.0, LEFT, view, "section-frame");
+    let title = format!("{} {}-{}'   {}", looks.words("DOORSNEDE", "SECTION"), spec.name, spec.name, looks.words("lengte en hoogte op dezelfde schaal", "length and height at the same scale"));
+    pen.text(&frame_text, pen.raw([left, y]), &title, TITLE, 0.0, LEFT, view, "section-frame");
     y -= looks.paper(5.0);
     let unit = looks.length_unit();
     let reference = match frame.datum {
@@ -1278,7 +1313,9 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         let arrow = crate::emit::polyline(&[end, tip, barb(1.0), barb(-1.0), tip], false, false, &cut_line.layer.name, 1.0, None);
         pen.out.push((cut_line.layer.clone(), tag(arrow, view, "section-cut", view)));
         let mut t = crate::emit::text([end[0] + out[0] * offset, end[1] + out[1] * offset], letter, looks.paper(cut_text.paper), 0.0, &cut_text.layer.name, None);
-        crate::tekenblad::text_pen(&mut t, cut_text.paper);
+        if cut_text.paper < TITLE {
+            crate::tekenblad::text_pen(&mut t, cut_text.paper);
+        }
         pen.out.push((cut_text.layer.clone(), tag(t, view, "section-cut", view)));
     }
     let report = json!({

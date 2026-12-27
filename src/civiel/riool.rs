@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::api::{self, handle_text};
 use super::heights::{HeightReference, HeightReferences};
+use super::levering::Terrains;
 use super::{data_value, nice_step, record, Ctx, Hoogtebron, Out, SAME_GROUND_M};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -340,6 +341,7 @@ pub struct Leiding {
     pub van: usize,
     pub naar: usize,
     pub dn: f64,
+    pub vorm: Option<Vorm>,
     pub materiaal: Materiaal,
     pub stelsel: Stelsel,
     pub soort: Option<String>,
@@ -356,8 +358,67 @@ pub struct Leiding {
     pub stelsel_iri: Option<String>,
     pub bob_geschat: [bool; 2],
     pub bob_gegeven: [Option<f64>; 2],
+    pub turned: bool,
+    end_was_measured: bool,
     pub drawn: Option<Drawn>,
     ground_names: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vorm {
+    pub soort: String,
+    pub hoogte: Option<f64>,
+}
+
+impl Vorm {
+    const KNOWN: [(&str, &str, &str, &str); 9] = [
+        ("eivormig", "eivormig", "egg-shaped", "EIV"),
+        ("eivormigomgekeerd", "omgekeerd eivormig", "inverted egg", "EIG"),
+        ("rechthoekig", "rechthoekig", "rectangular", "RHK"),
+        ("heul", "heul", "arch-shaped", "HEU"),
+        ("muil", "muil", "mouth-shaped", "MVR"),
+        ("ovaal", "ovaal", "oval", "OVA"),
+        ("trapezium", "trapezium", "trapezoidal", "TPZ"),
+        ("uvorm", "U-vorm", "U-shaped", "UVR"),
+        ("anders", "andere vorm", "other shape", ""),
+    ];
+
+    fn unless_round(soort: &str, breedte: f64, hoogte: Option<f64>) -> Option<Vorm> {
+        let soort: String = gwsw::term_of(soort).chars().filter(|c| c.is_alphanumeric() || *c == '-').collect();
+        let hoogte = hoogte.filter(|h| *h > 0.0);
+        let round = if soort.is_empty() { hoogte.is_none_or(|h| (h - breedte).abs() < 0.5) } else { soort.eq_ignore_ascii_case("rond") };
+        (!round).then_some(Vorm { soort, hoogte })
+    }
+
+    fn of_entity(e: &EntityType, breedte: f64, key: &str) -> Option<Vorm> {
+        Vorm::unless_round(&data_value(e, key).unwrap_or_default(), breedte, num(e, "hoogte_leiding"))
+    }
+
+    fn known(&self) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
+        let word = self.soort.to_ascii_lowercase().replace('-', "");
+        Vorm::KNOWN.iter().find(|(known, ..)| *known == word)
+    }
+
+    pub fn told(&self) -> &str {
+        match self.known() {
+            Some((_, nl, en, _)) => tr(nl, en),
+            None if self.soort.is_empty() => tr("vorm niet opgegeven", "shape not given"),
+            None => &self.soort,
+        }
+    }
+
+    pub fn hydx(&self) -> &'static str {
+        self.known().map_or("", |(.., code)| code)
+    }
+
+    fn area_and_perimeter(&self, breedte: f64) -> Option<(f64, f64)> {
+        let hoogte = self.hoogte?;
+        match self.hydx() {
+            "RHK" => Some((breedte * hoogte, 2.0 * (breedte + hoogte))),
+            "EIV" | "EIG" if (hoogte / breedte - 1.5).abs() < 0.03 => Some((0.7657 * breedte * hoogte, 2.6433 * hoogte)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -389,11 +450,33 @@ impl Leiding {
     }
 
     pub fn nlcs_object(&self) -> String {
-        leiding_object(self.gwsw_soort(), self.stelsel, self.materiaal, self.dn)
+        leiding_object(self.gwsw_soort(), self.stelsel, self.materiaal, self.dn, self.vorm.as_ref())
     }
 
     fn keep_source_kind(&mut self, kind: &str) {
         self.soort = Some(kind).filter(|k| !k.is_empty() && *k != self.stelsel.gwsw_leiding()).map(str::to_string);
+    }
+
+    fn turn(&mut self) {
+        std::mem::swap(&mut self.van, &mut self.naar);
+        std::mem::swap(&mut self.bob_van, &mut self.bob_naar);
+        self.bob_geschat.reverse();
+        self.turned = !self.turned;
+    }
+
+    fn as_in_the_source(mut self) -> Leiding {
+        if self.turned {
+            self.turn();
+        }
+        self
+    }
+
+    fn rises(&self) -> bool {
+        !self.stelsel.flows_under_pressure() && self.bobs().is_some_and(|(van, naar)| naar > van + 1e-3)
+    }
+
+    fn rises_above_its_own_top(&self) -> bool {
+        self.bobs().is_some_and(|(van, naar)| naar > van + self.d())
     }
 
     fn give_system(&mut self, s: Stelsel) {
@@ -402,11 +485,20 @@ impl Leiding {
     }
 
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], drawn: None, ground_names: BTreeSet::new() }
+        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, end_was_measured: false, drawn: None, ground_names: BTreeSet::new() }
     }
 
     pub fn d(&self) -> f64 {
-        self.materiaal.binnen(self.dn) / 1000.0
+        self.vorm.as_ref().map_or(self.materiaal.binnen(self.dn), |v| v.hoogte.unwrap_or(self.dn)) / 1000.0
+    }
+
+    fn full_flow(&self, slope: f64, k: f64) -> Option<(f64, f64)> {
+        let (area, perimeter) = match &self.vorm {
+            Some(vorm) => vorm.area_and_perimeter(self.dn).map(|(area, perimeter)| (area / 1e6, perimeter / 1e3))?,
+            None => (std::f64::consts::PI * self.d() * self.d() / 4.0, std::f64::consts::PI * self.d()),
+        };
+        let velocity = snelheid_vol(4.0 * area / perimeter, slope, k);
+        Some((velocity, velocity * area * 1000.0))
     }
 
     pub fn t(&self) -> f64 {
@@ -431,7 +523,10 @@ impl Leiding {
     }
 
     pub fn label(&self) -> String {
-        format!("{} Ø{:.0}", self.materiaal.label(), self.dn)
+        match &self.vorm {
+            Some(vorm) => format!("{} {:.0}×{} {}", self.materiaal.label(), self.dn, vorm.hoogte.map_or("?".into(), |h| format!("{h:.0}")), vorm.told()),
+            None => format!("{} Ø{:.0}", self.materiaal.label(), self.dn),
+        }
     }
 }
 
@@ -716,7 +811,12 @@ impl Net {
 
     fn lacks_ground(&self) -> bool {
         self.putten.iter().any(|p| p.direct_ground().is_none())
-            || self.leidingen.iter().any(|l| !l.keeps_its_inverts() && l.grond_onvolledig && l.bob_gegeven.iter().any(Option::is_none))
+            || self.leidingen.iter().enumerate().any(|(i, l)| !l.keeps_its_inverts() && l.grond_onvolledig && self.given_levels(i).iter().any(Option::is_none))
+    }
+
+    fn given_levels(&self, i: usize) -> [Option<f64>; 2] {
+        let l = &self.leidingen[i];
+        if l.end_was_measured { [self.putten[l.van].bob_vast, l.bob_naar] } else { l.bob_gegeven }
     }
 
     fn supply(&self, i: usize) -> Option<f64> {
@@ -801,7 +901,8 @@ impl Net {
             let start = lim0.or_else(|| [van, naar].iter().filter_map(|&p| self.putten[p].maaiveld)
                 .reduce(f64::min).map(|z| z - l.dekking_min - h));
             let slope = l.verhang_min.max(0.0);
-            let [given_start, given_end] = if self.stays_as_drawn(i) { [l.bob_van, l.bob_naar] } else { l.bob_gegeven };
+            let stays = self.stays_as_drawn(i);
+            let [given_start, mut given_end] = if stays { [l.bob_van, l.bob_naar] } else { self.given_levels(i) };
             let fixed = self.putten[van].bob_vast.filter(|v| given_start.is_none_or(|z| same(Some(z), Some(*v), SAME_LEVEL_M)));
             if let Some(v) = fixed {
                 if let Some(c) = from_in {
@@ -809,31 +910,43 @@ impl Net {
                         warn.push(t!("BOB {} in put {} ligt hoger dan de inkomende leiding ({})", "invert {} in manhole {} is above the incoming pipe ({})", nap(v, 2), self.putten[van].naam, nap(c, 2)));
                     }
                 }
-                if let Some(a) = lim0 {
-                    if v > a + 1e-4 {
-                        warn.push(t!("BOB {} in put {} geeft {} m te weinig dekking", "invert {} in manhole {} leaves {} m too little cover", nap(v, 2), self.putten[van].naam, dec(v - a, 2)));
-                    }
-                }
             }
-            let mut slope = slope;
-            let b = if let Some(v) = given_start {
-                v
-            } else if let Some(w) = given_end {
-                w + slope * len
-            } else if let Some(v) = fixed {
-                v
-            } else {
-                let highest = start.into_iter().chain(from_in).reduce(f64::min).ok_or_else(|| t!("geen maaiveld langs leiding {}: geef de put een maaiveld (MAAIVELD=) of een BOB", "no ground level along pipe {}: give the manhole a ground level (MAAIVELD=) or an invert level (BOB)", name))?;
-                let (start, along) = laid_under(highest, &lim, slope);
-                slope = along;
-                start
+            let led_to_measured_end = from_in.filter(|_| l.end_was_measured && given_start.or(fixed).is_none());
+            if let Some((c, end)) = led_to_measured_end.zip(given_end).filter(|(c, end)| c <= end) {
+                warn.push(t!(
+                    "leiding {} kan van de binnenkomende leiding ({}) niet aflopen naar haar gemeten eind ({}): dat eind is opnieuw bepaald",
+                    "pipe {} cannot fall from the incoming pipe ({}) to its measured end ({}): that end was laid again",
+                    name,
+                    nap(c, 2),
+                    nap(end, 2)
+                ));
+                given_end = None;
+            }
+            let laid_freely = start.into_iter().chain(from_in).reduce(f64::min).map(|highest| laid_under(highest, &lim, slope)).map(|(start, slope)| (start, start - slope * len));
+            let (b, arrive) = match (given_start.or(fixed), given_end) {
+                (Some(start), Some(end)) => (start, end),
+                (None, Some(end)) => (led_to_measured_end.into_iter().fold(end + slope * len, f64::min), end),
+                (Some(start), None) => {
+                    let covered = lim.iter().filter(|(x, _)| *x > 1e-6).map(|(x, v)| (start - v) / x).fold(slope, f64::max);
+                    let deep_enough = laid_freely.map_or(f64::INFINITY, |(_, end)| end).min(start - slope * len);
+                    (start, deep_enough.max(start - covered * len))
+                }
+                (None, None) => laid_freely.ok_or_else(|| t!("geen maaiveld langs leiding {}: geef de put een maaiveld (MAAIVELD=) of een BOB", "no ground level along pipe {}: give the manhole a ground level (MAAIVELD=) or an invert level (BOB)", name))?,
             };
             let l = &mut self.leidingen[i];
-            let arrive = given_end.unwrap_or_else(|| {
-                let s = lim.into_iter().filter(|(x, _)| *x > 1e-6).map(|(x, v)| (b - v) / x).fold(slope, f64::max);
-                b - s * len
-            });
             (l.bob_van, l.bob_naar) = (Some(b), Some(arrive));
+            l.end_was_measured &= given_end.is_some();
+            let short_of_cover = lim.iter().map(|(x, v)| b + (arrive - b) * x / len - v).fold(0.0, f64::max);
+            if let Some(v) = fixed.or(given_start.filter(|_| !stays)).filter(|_| short_of_cover > 1e-3) {
+                warn.push(t!(
+                    "met BOB {} in put {} krijgt leiding {} tot {} m te weinig dekking",
+                    "with invert {} in manhole {}, pipe {} gets up to {} m too little cover",
+                    nap(v, 2),
+                    self.putten[van].naam,
+                    name,
+                    dec(short_of_cover, 2)
+                ));
+            }
             let onward: Vec<Option<f64>> = self.outgoing(naar).map(|k| &self.leidingen[k]).filter(|o| o.bestaand && !o.stelsel.flows_under_pressure()).map(|o| o.bob_van).collect();
             let arriving: Vec<Option<f64>> = self.incoming_by_gravity(naar).map(|k| &self.leidingen[k]).filter(|o| o.bestaand).map(|o| o.bob_naar).collect();
             let existing = match (onward.is_empty(), self.outgoing(naar).next()) {
@@ -869,6 +982,51 @@ impl Net {
         let len = self.lengte(i);
         let l = &self.leidingen[i];
         ground.iter().filter_map(|(x, g)| Some((*x, g - (l.bob_at(*x, len)? + l.hoogte())))).collect()
+    }
+
+    fn on_a_route(&self, rising: &BTreeSet<usize>, system: Stelsel) -> BTreeSet<usize> {
+        let meets = |other: Stelsel| !system.is_given() || !other.is_given() || other.flows_under_pressure() || system.receives(other) || other.receives(system);
+        let (mut arrives, mut leaves, mut pipes_at) = (vec![false; self.putten.len()], vec![false; self.putten.len()], vec![0; self.putten.len()]);
+        for (i, l) in self.leidingen.iter().enumerate().filter(|(_, l)| meets(l.stelsel)) {
+            pipes_at[l.van] += 1;
+            pipes_at[l.naar] += 1;
+            if !rising.contains(&i) {
+                leaves[l.van] = true;
+                arrives[l.naar] = true;
+            }
+        }
+        let spread = |mut reached: Vec<bool>, ends: &dyn Fn(&Leiding) -> (usize, usize)| {
+            let mut found = BTreeSet::new();
+            loop {
+                let next: Vec<(usize, usize)> = rising.iter().filter(|i| !found.contains(*i) && meets(self.leidingen[**i].stelsel)).map(|i| (*i, ends(&self.leidingen[*i]))).filter(|(_, (from, _))| reached[*from]).map(|(i, (_, to))| (i, to)).collect();
+                if next.is_empty() {
+                    break;
+                }
+                for (i, to) in next {
+                    found.insert(i);
+                    reached[to] |= !leaves[to];
+                }
+            }
+            found
+        };
+        let stuck: Vec<bool> = arrives.iter().zip(&leaves).map(|(arrives, leaves)| *arrives && !leaves).collect();
+        let from_above = spread(stuck.clone(), &|l| (l.van, l.naar));
+        let to_below = spread(leaves.clone(), &|l| (l.naar, l.van));
+        from_above.into_iter().filter(|i| to_below.contains(i) || (stuck[self.leidingen[*i].van] && pipes_at[self.leidingen[*i].naar] == 1)).collect()
+    }
+
+    fn turn_downhill(&mut self, rising: &BTreeSet<usize>) {
+        let mut undecided = rising.clone();
+        loop {
+            let systems: BTreeSet<Stelsel> = undecided.iter().map(|i| self.leidingen[*i].stelsel).collect();
+            let needed: BTreeSet<usize> = systems.into_iter().flat_map(|s| self.on_a_route(&undecided, s).into_iter().filter(|i| self.leidingen[*i].stelsel == s).collect::<Vec<_>>()).collect();
+            let (kept, turned): (BTreeSet<usize>, BTreeSet<usize>) = undecided.iter().partition(|i| needed.contains(i) && !self.leidingen[**i].rises_above_its_own_top());
+            if turned.is_empty() {
+                break;
+            }
+            turned.iter().for_each(|i| self.leidingen[*i].turn());
+            undecided = kept;
+        }
     }
 
     fn inflow_length(&self, i: usize) -> f64 {
@@ -1012,10 +1170,6 @@ pub fn snelheid_vol(d: f64, slope: f64, k: f64) -> f64 {
     }
     let r = (2.0 * G * d * slope).sqrt();
     -2.0 * (k / (3.71 * d) + 2.51 * NU / (d * r)).log10() * r
-}
-
-pub fn capaciteit_vol(d: f64, slope: f64, k: f64) -> f64 {
-    snelheid_vol(d, slope, k) * std::f64::consts::PI * d * d / 4.0
 }
 
 pub fn parse_verhang(s: &str) -> Result<f64, String> {
@@ -1165,8 +1319,8 @@ impl Referentie {
 }
 
 impl Grond {
-    pub fn new(ctx: &Ctx, doc: &CadDocument, g: &Gelezen) -> Result<Grond, String> {
-        let mut tins = super::levering::Ground::read(doc, g.referentie.statuses())?;
+    pub fn new(ctx: &Ctx, terrains: &Terrains, g: &Gelezen) -> Result<Grond, String> {
+        let mut tins = terrains.ground(g.referentie.statuses())?;
         let bron = match g.referentie {
             Referentie::Ahn if g.choose_anew => super::hoogtebron_ahn_recorded(ctx).map_err(NoSource::NotRead),
             Referentie::Ahn => Self::ahn_again(ctx, &g.laid_on(ctx, &mut tins)).map_err(NoSource::NotRead),
@@ -1174,7 +1328,7 @@ impl Grond {
             Referentie::Auto | Referentie::Ontwerp => Self::source_again(ctx, g, &mut tins),
         };
         tins.reset();
-        let design = (g.referentie == Referentie::Auto).then(|| super::levering::Ground::read(doc, &['N'])).transpose()?;
+        let design = (g.referentie == Referentie::Auto).then(|| terrains.ground(&['N'])).transpose()?;
         Ok(Grond { tins, design, bron, gaps: false, referentie: g.referentie, fill: None, used: BTreeSet::new(), references: HeightReferences::default(), f: ctx.f, site: ctx.site.clone() })
     }
 
@@ -1425,10 +1579,10 @@ impl Grond {
         }
     }
 
-    fn for_joined(ctx: &Ctx, doc: &CadDocument, sewers: &[&Gelezen]) -> Result<Grond, String> {
+    fn for_joined(ctx: &Ctx, terrains: &Terrains, sewers: &[&Gelezen]) -> Result<Grond, String> {
         let mut joined: Option<(Grond, &str)> = None;
         for g in sewers {
-            let mut own = Grond::new(ctx, doc, g)?;
+            let mut own = Grond::new(ctx, terrains, g)?;
             if !own.fetches_for(&g.laid) {
                 continue;
             }
@@ -1447,7 +1601,7 @@ impl Grond {
                 ground.reset();
                 Ok(ground)
             }
-            None => Grond::new(ctx, doc, sewers[0]),
+            None => Grond::new(ctx, terrains, sewers[0]),
         }
     }
 
@@ -1503,11 +1657,11 @@ impl Grond {
     }
 }
 
-fn num(e: &EntityType, key: &str) -> Option<f64> {
+pub(super) fn num(e: &EntityType, key: &str) -> Option<f64> {
     data_value(e, key).and_then(|s| s.trim().replace(',', ".").parse().ok()).filter(|v: &f64| v.is_finite())
 }
 
-fn yes(e: &EntityType, key: &str) -> bool {
+pub(super) fn yes(e: &EntityType, key: &str) -> bool {
     matches!(data_value(e, key).as_deref(), Some("ja" | "1" | "true"))
 }
 
@@ -1522,7 +1676,7 @@ fn centre(e: &EntityType) -> Option<XY> {
     }
 }
 
-fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
+pub(super) fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
     match e {
         EntityType::Line(l) => vec![([l.start.x, l.start.y], Some(l.start.z)), ([l.end.x, l.end.y], Some(l.end.z))],
         EntityType::LwPolyline(p) => {
@@ -1622,18 +1776,17 @@ fn moved_data<'a>(sewer: &'a str, moved: &'a [Moved]) -> impl Iterator<Item = Va
     moved.iter().map(move |m| json!({"riool": sewer, "leiding": m.pipe, "bob_van_was": m.from.0, "bob_naar_was": m.from.1, "bob_van": m.to.0, "bob_naar": m.to.1}))
 }
 
-pub(super) fn outdated(ctx: &Ctx, doc: &CadDocument, designs: &[(String, Vec<super::terrein::Tin>)]) -> Vec<(String, Vec<String>)> {
-    let mut grounds: HashMap<Referentie, Result<super::levering::Ground, String>> = HashMap::new();
+pub(super) fn outdated(ctx: &Ctx, terrains: &Terrains, designs: &[(String, Vec<super::terrein::Tin>)]) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
-    for g in lees(doc, ctx) {
+    for g in lees(terrains.doc, ctx) {
         let mut why: Vec<String> = Vec::new();
         if !g.changes.is_empty() {
             why.push(tr("putten of strengen verplaatst of verwijderd", "manholes or pipes moved or deleted").into());
         }
-        let ground = match grounds.entry(g.referentie).or_insert_with(|| super::levering::Ground::read(doc, g.referentie.statuses())) {
+        let mut ground = match terrains.ground(g.referentie.statuses()) {
             Ok(ground) => ground,
             Err(e) => {
-                why.push(e.clone());
+                why.push(e);
                 out.push((g.net.naam, why));
                 continue;
             }
@@ -1665,7 +1818,7 @@ pub(super) fn outdated(ctx: &Ctx, doc: &CadDocument, designs: &[(String, Vec<sup
             why.extend(now.kept_with_too_little_cover());
         }
         if why.is_empty() {
-            match Grond::new(ctx, doc, &g) {
+            match Grond::new(ctx, terrains, &g) {
                 Ok(mut ground) => why.extend(ground.next_update(&g, super::settings().step.max(0.5))),
                 Err(e) => why.push(e),
             }
@@ -1743,6 +1896,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         let stelsel = data_value(e, "stelsel").and_then(|s| Stelsel::parse(&s)).unwrap_or(Stelsel::Dwa);
         let mut l = Leiding::new(0, 0, dn, mat, stelsel);
         l.keep_source_kind(&data_value(e, "type").unwrap_or_default());
+        l.vorm = Vorm::of_entity(e, dn, "vorm");
         l.bob_van = num(e, "bob_van");
         l.bob_naar = num(e, "bob_naar");
         l.dekking_min = num(e, "dekking_min").unwrap_or(DEKKING);
@@ -1751,6 +1905,8 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.bestaand = yes(e, "bestaand");
         l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
         l.stelsel_iri = data_value(e, "stelsel_uri");
+        l.turned = yes(e, "omgedraaid");
+        l.end_was_measured = yes(e, "bob_naar_gemeten");
         l.bob_referentie = HeightReference::fixed(e);
         l.ground_names = recorded_ground_names(e);
         let when_laid = data_value(e, "dekking_gelegd").and_then(|text| read_cover_when_laid(&text));
@@ -1774,10 +1930,12 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
             up.1 = down.1.clone();
             if down.2.dn > up.2.dn {
                 up.2.dn = down.2.dn;
+                up.2.vorm = down.2.vorm.clone();
                 up.2.materiaal = down.2.materiaal;
             }
             up.2.bob_naar = down.2.bob_naar;
             up.2.bob_geschat[1] = down.2.bob_geschat[1];
+            up.2.end_was_measured = down.2.end_was_measured;
             up.2.ground_names.extend(down.2.ground_names.iter().cloned());
             up.3 = match (up.3, down.3) {
                 (Some(u), Some(d)) => Some((u.0, d.1)),
@@ -1831,12 +1989,16 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     Gelezen { net, handles, put_handles, leiding_handles, changes, referentie, verhang_auto, laid, choose_anew: false }
 }
 
-pub fn leiding_object(kind: &str, s: Stelsel, mat: Materiaal, dn: f64) -> String {
+pub fn leiding_object(kind: &str, s: Stelsel, mat: Materiaal, dn: f64, vorm: Option<&Vorm>) -> String {
     let mut f = Feature::default();
     f.props.insert("type".into(), Value::String(kind.into()));
     f.props.insert("stelseltype".into(), Value::String(s.gwsw_stelsel().into()));
     f.props.insert("materiaal_leiding".into(), Value::String(mat.code().into()));
     f.props.insert("breedte_leiding".into(), json!(dn.round()));
+    if let Some(vorm) = vorm {
+        f.props.insert("vorm_leiding".into(), Value::String(vorm.soort.clone()));
+        f.props.insert("hoogte_leiding".into(), json!(vorm.hoogte));
+    }
     gwsw::nlcs_object("beheerleiding", &f).map_or_else(|| format!("{}_RIOOLLEIDING", s.code()), |o| o.name.clone())
 }
 
@@ -1972,7 +2134,7 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
         ("diameter", format!("{:.0}", l.dn)),
         ("materiaal", l.materiaal.code().into()),
         ("wanddikte", format!("{:.1}", l.materiaal.wand(l.dn))),
-        ("binnendiameter", format!("{:.1}", l.materiaal.binnen(l.dn))),
+        ("binnendiameter", if l.vorm.is_none() { format!("{:.1}", l.materiaal.binnen(l.dn)) } else { String::new() }),
         ("bob_van", l.bob_van.map(|z| format!("{z:.4}")).unwrap_or_default()),
         ("bob_naar", l.bob_naar.map(|z| format!("{z:.4}")).unwrap_or_default()),
         ("lengte", m(len)),
@@ -1989,6 +2151,16 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
     ];
     if let Some(iri) = &l.stelsel_iri {
         data.push(("stelsel_uri", iri.clone()));
+    }
+    if let Some(vorm) = &l.vorm {
+        data.push(("vorm", vorm.soort.clone()));
+        data.push(("hoogte_leiding", vorm.hoogte.map(|h| format!("{h:.0}")).unwrap_or_default()));
+    }
+    if l.turned {
+        data.push(("omgedraaid", "ja".into()));
+    }
+    if l.end_was_measured {
+        data.push(("bob_naar_gemeten", "ja".into()));
     }
     if l.bestaand {
         for (k, geschat) in [("bob_van_geschat", l.bob_geschat[0]), ("bob_naar_geschat", l.bob_geschat[1])] {
@@ -2174,7 +2346,7 @@ fn note_net(ctx: &Ctx, net: &Net, puts: &[Option<Handle>], pipes: &[Option<Handl
             json!({
                 "maaiveld_laagst": low.map(|g| g.1), "maaiveld_laagst_op": low.map(|g| g.0),
                 "naam": net.naam_leiding(i), "van": net.putten[l.van].naam, "naar": net.putten[l.naar].naam,
-                "stelsel": l.stelsel.told(), "soort": l.gwsw_soort(), "diameter": l.dn, "materiaal": l.materiaal.code(), "binnendiameter": l.materiaal.binnen(l.dn),
+                "stelsel": l.stelsel.told(), "soort": l.gwsw_soort(), "diameter": l.dn, "vorm": l.vorm.as_ref().map(Vorm::told), "hoogte": l.vorm.as_ref().and_then(|v| v.hoogte), "materiaal": l.materiaal.code(), "binnendiameter": l.vorm.is_none().then(|| l.materiaal.binnen(l.dn)),
                 "wanddikte": l.materiaal.wand(l.dn), "lengte": net.lengte(i), "verhang": net.verhang(i), "verhang_tekst": net.verhang_told(i),
                 "bob_van": l.bob_van, "bob_naar": l.bob_naar, "dekking_min": min_cover, "dekking_eis": l.dekking_min, "verhang_eis": l.verhang_min,
                 "bestaand": l.bestaand, "handle": h(&pipes.get(i).copied().flatten()),
@@ -2517,7 +2689,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         g.verhang_auto.push(o.verhang.is_none());
     }
     progress(t!("Maaiveld langs {} …", "Ground level along {} …", g.net.naam));
-    let mut ground = Grond::new(&ctx, &doc, &g)?;
+    let mut ground = Grond::new(&ctx, &Terrains::of(&doc), &g)?;
     let step = opt.step.max(0.5);
     let mut warnings = ground.recalculate(&mut g.net, step)?;
     match ground.unread_for(&g.net) {
@@ -2605,6 +2777,47 @@ impl Wijziging {
     }
 }
 
+fn keeps_its_levels(net: &Net, i: usize) -> String {
+    let why = if net.leidingen[i].bestaand { tr("bestaand", "existing") } else { tr("leiding onder druk", "pipe under pressure") };
+    t!("leiding {} houdt haar BOB ({})", "pipe {} keeps its inverts ({})", net.naam_leiding(i), why)
+}
+
+fn fix_invert(net: &mut Net, put: usize, level: Option<f64>) -> Result<Vec<String>, String> {
+    let name = net.putten[put].naam.clone();
+    let (pressed, by_gravity): (Vec<usize>, Vec<usize>) = net.outgoing(put).partition(|i| net.leidingen[*i].stelsel.flows_under_pressure());
+    if level.is_some() && by_gravity.is_empty() {
+        return Err(t!(
+            "BOB= legt de leiding die onder vrij verval bij een put begint, en bij put {} begint er geen: geef de put waar de leiding begint",
+            "BOB= lays the gravity pipe that starts at a manhole, and none starts at manhole {}: give the manhole where the pipe starts",
+            name
+        ));
+    }
+    let was = std::mem::replace(&mut net.putten[put].bob_vast, level);
+    let mut kept = pressed;
+    for i in by_gravity {
+        let meets_an_existing_pipe = net.outgoing(net.leidingen[i].naar).map(|k| &net.leidingen[k]).any(|onward| onward.bestaand && onward.bob_van.is_some() && same(onward.bob_van, net.leidingen[i].bob_naar, SAME_LEVEL_M));
+        let l = &mut net.leidingen[i];
+        match level {
+            Some(z) if l.bestaand && !same(l.bob_van, level, SAME_LEVEL_M) => {
+                l.bestaand = false;
+                l.end_was_measured = l.bob_naar.is_some_and(|end| end < z);
+            }
+            Some(z) if l.end_was_measured => l.end_was_measured = l.bob_naar.is_some_and(|end| end < z),
+            None if l.end_was_measured => l.end_was_measured = false,
+            Some(z) if !l.bestaand && meets_an_existing_pipe => l.bob_gegeven = [level, l.bob_naar.filter(|end| *end < z)],
+            None if l.bestaand => kept.push(i),
+            _ if was.is_none_or(|z| level.map(m) == Some(m(z))) => continue,
+            _ => {}
+        }
+        if let Some(drawn) = &mut l.drawn {
+            drawn.lay_again = true;
+        }
+    }
+    let mut done = vec![t!("put {}: BOB {}", "manhole {}: invert {}", name, level.map(|v| nap(v, 2)).unwrap_or_else(|| tr("automatisch", "automatic").into()))];
+    done.extend(kept.into_iter().map(|i| keeps_its_levels(net, i)));
+    Ok(done)
+}
+
 fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     let net = &mut g.net;
@@ -2643,10 +2856,10 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let between = l.bob_at(t * len, len);
         let part = |van, naar, bob_van, bob_naar, length, supply| {
             let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, ..Drawn::new(bobs, length) });
-            Leiding { van, naar, bob_van, bob_naar, bestaand: false, drawn, ..l.clone() }
+            Leiding { van, naar, bob_van, bob_naar, bestaand: false, end_was_measured: false, drawn, ..l.clone() }
         };
         net.leidingen[i] = part(l.van, new, l.bob_van, between, t * len, net.supply(i));
-        net.leidingen.push(part(new, l.naar, between, l.bob_naar, (1.0 - t) * len, between));
+        net.leidingen.push(Leiding { end_was_measured: l.end_was_measured, ..part(new, l.naar, between, l.bob_naar, (1.0 - t) * len, between) });
         g.leiding_handles.push(None);
         let auto = g.verhang_auto.get(i).copied().unwrap_or(true);
         g.verhang_auto.push(auto);
@@ -2672,6 +2885,8 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         None if put.is_none() => (0..net.leidingen.len()).filter(|i| !net.leidingen[*i].bestaand).collect(),
         None => Vec::new(),
     };
+    let existing: Vec<usize> = (0..net.leidingen.len()).filter(|i| net.leidingen[*i].bestaand).collect();
+    let sets_a_pipe = w.dn.is_some() || w.materiaal.is_some() || w.stelsel.is_some() || w.dekking.is_some() || w.verhang.is_some();
     for &i in &pipes {
         if let Some(s) = w.stelsel {
             for k in [net.leidingen[i].van, net.leidingen[i].naar] {
@@ -2682,10 +2897,11 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             }
         }
         let l = &mut net.leidingen[i];
-        let laid_by = |l: &Leiding| (l.dn, l.materiaal, m(l.dekking_min), format!("{:.6}", l.verhang_min));
+        let laid_by = |l: &Leiding| (l.dn, l.vorm.clone(), l.materiaal, m(l.dekking_min), format!("{:.6}", l.verhang_min));
         let before = laid_by(l);
         if let Some(d) = w.dn {
             l.dn = d;
+            l.vorm = None;
             if g.verhang_auto.get(i).copied().unwrap_or(true) && w.verhang.is_none() {
                 l.verhang_min = min_verhang(d);
             }
@@ -2710,23 +2926,30 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             l.bestaand = false;
         }
         let changed = laid_by(l) != before;
+        l.end_was_measured &= !changed;
         if let Some(drawn) = &mut l.drawn {
             (drawn.named, drawn.lay_again) = (w.leiding.is_some(), changed);
         }
     }
-    if !pipes.is_empty() && (w.dn.is_some() || w.materiaal.is_some() || w.stelsel.is_some() || w.dekking.is_some() || w.verhang.is_some()) {
+    if !pipes.is_empty() && sets_a_pipe {
         done.push(t!("{} leiding(en) aangepast", "{} pipe(s) changed", pipes.len()));
+    }
+    if sets_a_pipe && put.is_none() && w.leiding.is_none() && !existing.is_empty() {
+        done.push(t!(
+            "{} bestaande leiding(en) niet aangepast: noem er een met LEIDING= om die te wijzigen",
+            "{} existing pipe(s) not changed: name one with LEIDING= to change it",
+            existing.len()
+        ));
+    }
+    if w.leiding.is_some() && !sets_a_pipe && w.bob.is_none() {
+        done.extend(pipes.iter().filter(|i| existing.contains(i)).map(|&i| keeps_its_levels(net, i)));
     }
     match put {
         Some(p) => {
-            let pt = &mut net.putten[p];
             if let Some(b) = w.bob {
-                let was = std::mem::replace(&mut pt.bob_vast, b);
-                if was.is_some_and(|z| b.map(m) != Some(m(z))) {
-                    net.leidingen.iter_mut().filter(|l| l.van == p).filter_map(|l| l.drawn.as_mut()).for_each(|d| d.lay_again = true);
-                }
-                done.push(t!("put {}: BOB {}", "manhole {}: invert {}", pt.naam, b.map(|v| nap(v, 2)).unwrap_or_else(|| tr("automatisch", "automatic").into())));
+                done.extend(fix_invert(net, p, b)?);
             }
+            let pt = &mut net.putten[p];
             if let Some(z) = w.maaiveld {
                 pt.maaiveld_vast = z.is_some();
                 pt.maaiveld_referentie = HeightReference::default();
@@ -2748,10 +2971,18 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 return Err(tr("BOB= en MAAIVELD= horen bij één put: geef PUTNR=<putnummer>", "BOB= and MAAIVELD= belong to one manhole: give PUTNR=<number>").into());
             }
             if let Some(mt) = w.maat {
-                for p in net.putten.iter_mut().filter(|p| !p.bestaand) {
-                    p.maat = Some(mt);
+                let (design, existing): (Vec<&mut Put>, Vec<&mut Put>) = net.putten.iter_mut().partition(|p| !p.bestaand);
+                if !design.is_empty() {
+                    done.push(t!("{} put(ten): afmeting {}", "{} manhole(s): size {}", design.len(), maat_text(mt)));
                 }
-                done.push(t!("putten: afmeting {}", "manholes: size {}", maat_text(mt)));
+                if !existing.is_empty() {
+                    done.push(t!(
+                        "{} bestaande put(ten) niet aangepast: noem er een met PUTNR= om die te wijzigen",
+                        "{} existing manhole(s) not changed: name one with PUTNR= to change it",
+                        existing.len()
+                    ));
+                }
+                design.into_iter().for_each(|p| p.maat = Some(mt));
             }
             if let Some(s) = w.stelsel {
                 for p in net.putten.iter_mut().filter(|p| !p.bestaand) {
@@ -2760,6 +2991,10 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             }
         }
     }
+    done.extend(existing.into_iter().filter(|i| !net.leidingen[*i].bestaand).map(|i| {
+        let measured = net.leidingen[i].bobs().map_or_else(|| tr("onbekend", "unknown").into(), |(van, naar)| format!("{} / {}", nap(van, 3), nap(naar, 3)));
+        t!("leiding {} is nu ontwerp in plaats van bestaand (gemeten BOB {})", "pipe {} is now design instead of existing (measured invert {})", net.naam_leiding(i), measured)
+    }));
     if let Some(r) = w.referentie {
         g.choose_anew = r != Referentie::Ontwerp || g.referentie == Referentie::Ahn;
         g.referentie = r;
@@ -2811,11 +3046,12 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let mut all_moved = Vec::new();
     let mut views = sewer_views(&doc);
     let mut ready = Vec::new();
+    let terrains = Terrains::of(&doc);
     for mut g in chosen {
         progress(t!("{} bijwerken …", "Updating {} …", g.net.naam));
         let mut changes = std::mem::take(&mut g.changes);
         changes.extend(apply(&ctx, &mut g, &w)?);
-        let mut ground = Grond::new(&ctx, &doc, &g)?;
+        let mut ground = Grond::new(&ctx, &terrains, &g)?;
         let mut warnings = match ground.lay_again(&mut g, opt.step.max(0.5)) {
             Ok(warnings) => warnings,
             Err(why) => {
@@ -3169,7 +3405,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     progress(t!("Lengteprofiel {} …", "Length profile {} …", g.net.naam));
     let (old, place) = old_profile(&doc, &g.net.naam);
     let at = at.or(place.map(|p| p.at));
-    let mut ground = Grond::new(&ctx, &doc, &g)?;
+    let mut ground = Grond::new(&ctx, &Terrains::of(&doc), &g)?;
     let mut out = Out::default();
     let (at, len, _) = draw_profile(&ctx, &g.net, &path, &mut ground, None, at, &mut out)?;
     let originals = original_layers(&doc, old)?;
@@ -3381,7 +3617,7 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
             let l = w[0].distance(w[1]);
             let between = |x: f64| begin.zip(end).map(|(b0, b1)| b0 + (b1 - b0) * (x / total));
             let from = if run == 0.0 { begin } else { between(run) };
-            out.push(AnderRiool { references: gwsw, label: format!("GWSW {}", data_value(e, "naam").unwrap_or_default()), stelsel, raw: true, a: w[0], b: w[1], bobs: [from, if run + l >= total - 1e-9 { end } else { between(run + l) }], d: mat.binnen(dn) / 1000.0, t: mat.wand(dn) / 1000.0 });
+            out.push(AnderRiool { references: gwsw, label: format!("GWSW {}", data_value(e, "naam").unwrap_or_default()), stelsel, raw: true, a: w[0], b: w[1], bobs: [from, if run + l >= total - 1e-9 { end } else { between(run + l) }], d: Vorm::of_entity(e, dn, "vorm_leiding").and_then(|v| v.hoogte).unwrap_or(mat.binnen(dn)) / 1000.0, t: mat.wand(dn) / 1000.0 });
             run += l;
         }
     }
@@ -3450,11 +3686,12 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     let mut hydraulics = Vec::new();
     let mut crossings = Vec::new();
     let mut checked = Vec::new();
-    let mut splits: Vec<String> = Vec::new();
+    let mut remarks: Vec<String> = Vec::new();
+    let terrains = Terrains::of(&doc);
     for g in all.iter().filter(|g| names.contains(&g.net.naam)) {
         progress(t!("{} toetsen …", "Checking {} …", g.net.naam));
         let mut net = g.net.clone();
-        let mut ground = Grond::new(&ctx, &doc, g)?;
+        let mut ground = Grond::new(&ctx, &terrains, g)?;
         let next = ground.next_update(g, opt.step.max(0.5));
         let ground_findings = ground.sample(&mut net, opt.step.max(0.5));
         let others = other_sewers(&doc, &ctx, &all, &net.naam, &gwsw);
@@ -3482,10 +3719,18 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         let share = net.aandeel();
         if flow.is_some() && !share.splits_at.is_empty() {
             let at: Vec<String> = share.splits_at.iter().map(|k| net.putten[*k].naam.clone()).collect();
-            splits.push(t!(
+            remarks.push(t!(
                 "{} splitst zich bij {}: elke tak daar is getoetst op alles wat van boven komt.",
                 "{} splits at {}: each branch there is checked on all that comes from above.",
                 net.naam, first_few(&at)
+            ));
+        }
+        let turned: Vec<String> = (0..net.leidingen.len()).filter(|i| net.leidingen[*i].turned).map(|i| net.naam_leiding(i)).collect();
+        if !turned.is_empty() {
+            remarks.push(t!(
+                "In {} is bij het overnemen omgedraaid, omdat het eind in de bron hoger lag dan het begin: {}. Loopt het water daar toch andersom, dan klopt het debiet niet.",
+                "In {} turned round when it was taken over, because the end lay higher than the start in the source: {}. If the water does run the other way there, the flow is wrong.",
+                net.naam, first_few(&turned)
             ));
         }
         for (i, share_i) in share.of_pipe.iter().copied().enumerate() {
@@ -3516,8 +3761,10 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                 add(Bevinding { soort: "putafstand", ernst: "fout", object: name.clone(), xy: middle, tekst: t!("leiding {}: putafstand {} m, meer dan {} m", "pipe {}: manhole spacing {} m, more than {} m", name, dec(len, 1), dec(max_len, 0)), kort: t!("putafstand {} > {} m", "spacing {} > {} m", dec(len, 0), dec(max_len, 0)) });
             }
             let kr = t.ruwheid.unwrap_or_else(|| l.materiaal.ruwheid()) / 1000.0;
-            let v = falls.map(|s| snelheid_vol(l.d(), s.max(0.0), kr));
-            let qv = falls.map(|s| capaciteit_vol(l.d(), s.max(0.0), kr) * 1000.0);
+            let (v, qv) = falls.and_then(|s| l.full_flow(s.max(0.0), kr)).unzip();
+            if let Some(vorm) = l.vorm.as_ref().filter(|_| falls.is_some() && v.is_none()) {
+                add(Bevinding { soort: "capaciteit", ernst: "waarschuwing", object: name.clone(), xy: middle, tekst: t!("leiding {}: {}, voor deze vorm of maat rekent de toets geen snelheid en capaciteit uit, dus die zijn niet getoetst", "pipe {}: {}, for this shape or size the check calculates no velocity and capacity, so they have not been checked", name, l.label()), kort: vorm.told().into() });
+            }
             let q = flow.as_ref().filter(|_| l.stelsel.flows_full_under_gravity()).map(|(q, _)| q * share_i);
             if flow.is_some() && q.is_none() {
                 let (why, kort) = if l.stelsel.is_given() {
@@ -3546,7 +3793,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
                 add(Bevinding { soort: "snelheid", ernst: "waarschuwing", object: name.clone(), xy: middle, tekst: t!("leiding {}: snelheid bij volle buis {} m/s, meer dan {} m/s", "pipe {}: full-pipe velocity {} m/s, more than {} m/s", name, dec(v, 2), dec(v_max(l.materiaal), 1)), kort: format!("v {} > {} m/s", dec(v, 2), dec(v_max(l.materiaal), 1)) });
             }
             hydraulics.push(json!({
-                "riool": net.naam, "leiding": name, "diameter": l.dn, "binnendiameter_mm": l.d() * 1000.0, "materiaal": l.materiaal.code(),
+                "riool": net.naam, "leiding": name, "diameter": l.dn, "vorm": l.vorm.as_ref().map(Vorm::told), "hoogte_mm": l.vorm.as_ref().and_then(|v| v.hoogte), "binnendiameter_mm": l.vorm.is_none().then(|| l.d() * 1000.0), "materiaal": l.materiaal.code(),
                 "ruwheid_mm": kr * 1000.0, "verhang": s, "lengte": len, "snelheid_vol": v, "capaciteit_vol": qv, "debiet": q,
                 "vullingsgraad": q.zip(qv).map(|(q, qv)| q / qv.max(1e-9)), "dekking_min": cover.iter().map(|c| c.1).reduce(f64::min),
             }));
@@ -3723,7 +3970,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         crossings.len(),
         cables.len(),
         flow.map(|f| format!("; {}", f.1)).unwrap_or_else(|| tr("; geen ontwerpdebiet (Q=, OPPERVLAK= of INWONERS=)", "; no design flow (Q=, OPPERVLAK= or INWONERS=)").into()),
-        splits.iter().map(|s| format!(" {s}")).collect::<String>(),
+        remarks.iter().map(|s| format!(" {s}")).collect::<String>(),
         csv_path.display()
     ))
 }
@@ -3867,6 +4114,8 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
                 naar: base + l.naar,
                 punten: vec![a, b],
                 breedte: l.dn,
+                hoogte: l.vorm.as_ref().map_or(Some(l.dn), |v| v.hoogte),
+                vorm: l.vorm.as_ref().map_or("Rond".into(), |v| v.soort.clone()),
                 materiaal: l.materiaal.gwsw().into(),
                 lengte: net.lengte(i),
                 bob_van: l.bob_van,
@@ -3912,8 +4161,8 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
         "Sewer;Manhole;System;X ({plane});Y ({plane});Ground level (m);Size (mm);Lowest invert (m);Depth (m);Existing;Height reference;Ground estimate distance (m)\n"
     );
     let mut pipes = String::from(tr(
-        "Riool;Leiding;Van;Naar;Stelsel;Materiaal;Diameter (mm);Binnendiameter (mm);Wanddikte (mm);Lengte (m);BOB van (m);BOB naar (m);Verhang;Verhang (1:n);Dekking min (m);Eis dekking (m);Eis verhang;Bestaand;Hoogtereferentie\n",
-        "Sewer;Pipe;From;To;System;Material;Diameter (mm);Inner diameter (mm);Wall (mm);Length (m);Invert from (m);Invert to (m);Slope;Slope (1:n);Smallest cover (m);Required cover (m);Required slope;Existing;Height reference\n",
+        "Riool;Leiding;Van;Naar;Stelsel;Materiaal;Diameter (mm);Binnendiameter (mm);Wanddikte (mm);Lengte (m);BOB van (m);BOB naar (m);Verhang;Verhang (1:n);Dekking min (m);Eis dekking (m);Eis verhang;Bestaand;Hoogtereferentie;Vorm;Breedte (mm);Hoogte (mm)\n",
+        "Sewer;Pipe;From;To;System;Material;Diameter (mm);Inner diameter (mm);Wall (mm);Length (m);Invert from (m);Invert to (m);Slope;Slope (1:n);Smallest cover (m);Required cover (m);Required slope;Existing;Height reference;Shape;Width (mm);Height (mm)\n",
     ));
     let opt_dec = |v: Option<f64>, n: usize| v.map(|v| dec(v, n)).unwrap_or_default();
     for net in nets {
@@ -3940,15 +4189,15 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
         for (i, l) in net.leidingen.iter().enumerate() {
             let cover = net.dekking(i).iter().map(|c| c.1).reduce(f64::min).or(l.opgeslagen_dekking);
             pipes.push_str(&format!(
-                "{};{};{};{};{};{};{:.0};{};{};{};{};{};{};{};{};{};{};{};{}\n",
+                "{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
                 csv_field(&net.naam),
                 csv_field(&net.naam_leiding(i)),
                 csv_field(&net.putten[l.van].naam),
                 csv_field(&net.putten[l.naar].naam),
                 l.stelsel.told(),
                 l.materiaal.label(),
-                l.dn,
-                dec(l.materiaal.binnen(l.dn), 1),
+                l.vorm.is_none().then(|| format!("{:.0}", l.dn)).unwrap_or_default(),
+                l.vorm.is_none().then(|| dec(l.materiaal.binnen(l.dn), 1)).unwrap_or_default(),
                 dec(l.materiaal.wand(l.dn), 1),
                 dec(net.lengte(i), 3),
                 opt_dec(l.bob_van, 3),
@@ -3959,7 +4208,8 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
                 dec(l.dekking_min, 2),
                 verhang_text(l.verhang_min),
                 if l.bestaand { tr("ja", "yes") } else { tr("nee", "no") },
-                reference
+                reference,
+                l.vorm.as_ref().map_or(tr("rond;;", "round;;").into(), |v| format!("{};{:.0};{}", csv_field(v.told()), l.dn, v.hoogte.map(|h| format!("{h:.0}")).unwrap_or_default()))
             ));
         }
     }
@@ -4119,7 +4369,7 @@ fn gwsw_naam<'a>(naam: &'a str, bron: Option<&'a str>) -> &'a str {
 
 pub const GWSW_CARRIES: crate::compare::Carried = &[
     ("riool/put", &["put", "stelsel", "maaiveld", "breedte_put", "lengte_put", "vorm", "bestaand"]),
-    ("riool/leiding", &["leiding", "van", "naar", "stelsel", "diameter", "materiaal", "bob_van", "bob_naar", "bestaand"]),
+    ("riool/leiding", &["leiding", "van", "naar", "stelsel", "diameter", "vorm", "hoogte_leiding", "materiaal", "bob_van", "bob_naar", "bestaand"]),
 ];
 
 pub fn as_written_to_gwsw(side: &mut crate::compare::Side) {
@@ -4216,6 +4466,10 @@ pub fn gwsw_side(path: &std::path::Path, ctx: &Ctx) -> Result<crate::compare::Si
                 }
                 if let Some(v) = number(f, "breedte_leiding") {
                     fields.insert("diameter".into(), format!("{v:.0}"));
+                    if let Some(vorm) = Vorm::unless_round(&prop(f, "vorm_leiding").unwrap_or_default(), v, number(f, "hoogte_leiding")) {
+                        fields.insert("vorm".into(), vorm.soort);
+                        fields.extend(vorm.hoogte.map(|h| ("hoogte_leiding".to_string(), format!("{h:.0}"))));
+                    }
                 }
                 if let Some(m) = prop(f, "materiaal_leiding").and_then(|m| Materiaal::parse(m.rsplit(['/', '#', ':']).next().unwrap_or(&m))) {
                     fields.insert("materiaal".into(), m.code().into());
@@ -4316,7 +4570,7 @@ fn turn_to_pipes(states: &mut [crate::compare::State]) {
 
 type Who = (uuid::Uuid, Option<String>);
 
-fn gwsw_entity(e: &EntityType) -> bool {
+pub(super) fn gwsw_entity(e: &EntityType) -> bool {
     data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-")
 }
 
@@ -4550,7 +4804,8 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         pipes: Vec<Option<Who>>,
         auto: Vec<bool>,
         given: Vec<usize>,
-        turned: Vec<usize>,
+        rising: BTreeSet<usize>,
+        turned_before: BTreeSet<usize>,
         earlier: Vec<usize>,
     }
     let existing = lees(&doc, &ctx);
@@ -4675,7 +4930,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let at = match nets.iter().position(|t| t.group == together) {
             Some(i) => i,
             None => {
-                let mut t = Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), at: HashMap::new(), puts: Vec::new(), pipes: Vec::new(), auto: Vec::new(), given: Vec::new(), turned: Vec::new(), earlier: Vec::new() };
+                let mut t = Taken { group: together, stelsel, labels: Vec::new(), net: Net::default(), at: HashMap::new(), puts: Vec::new(), pipes: Vec::new(), auto: Vec::new(), given: Vec::new(), rising: BTreeSet::new(), turned_before: BTreeSet::new(), earlier: Vec::new() };
                 let mut merged: Vec<usize> = Vec::new();
                 for (&n, &g) in &earlier_groups {
                     if root(&mut joined, g) == together {
@@ -4705,7 +4960,11 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                         let mut l = l.clone();
                         l.van += offset;
                         l.naar += offset;
-                        if !l.bestaand {
+                        if l.bestaand {
+                            t.turned_before.extend(l.turned.then(|| t.net.leidingen.len()));
+                            l = l.as_in_the_source();
+                            t.rising.extend(l.rises().then(|| t.net.leidingen.len()));
+                        } else {
                             t.given.push(t.net.leidingen.len());
                         }
                         t.net.leidingen.push(l);
@@ -4764,8 +5023,8 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             t.puts.push(put_who);
             t.net.putten.len() - 1
         };
-        let mut van = find(ends[0], taken);
-        let mut naar = find(ends[1], taken);
+        let van = find(ends[0], taken);
+        let naar = find(ends[1], taken);
         if van == naar {
             continue;
         }
@@ -4780,6 +5039,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             }
         }
         let mut l = Leiding::new(van, naar, dn, mat, stelsel);
+        l.vorm = Vorm::of_entity(e, dn, "vorm_leiding");
         l.keep_source_kind(&data_value(e, "type").unwrap_or_default());
         l.stelsel_iri = key.clone();
         l.bestaand = !design;
@@ -4788,17 +5048,6 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let geschat = if per_end { [estimated("wijze_inwinning_bob_begin"), estimated("wijze_inwinning_bob_eind")] } else { [estimated("wijze_van_inwinning"); 2] };
         match (num(e, "bob_beginpunt_leiding"), num(e, "bob_eindpunt_leiding")) {
             (Some(b0), Some(b1)) => {
-                let (mut b0, mut b1, mut geschat) = (b0, b1, geschat);
-                if b1 > b0 + 1e-3 && !stelsel.flows_under_pressure() {
-                    if !stelsel.is_given() {
-                        taken.turned.push(taken.net.leidingen.len());
-                    }
-                    std::mem::swap(&mut van, &mut naar);
-                    std::mem::swap(&mut b0, &mut b1);
-                    geschat.reverse();
-                }
-                l.van = van;
-                l.naar = naar;
                 l.bob_van = Some(b0);
                 l.bob_naar = Some(b1);
                 l.bob_referentie = HeightReference::nap();
@@ -4821,6 +5070,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                 l.bob_geschat = geschat;
             }
         }
+        taken.rising.extend(l.rises().then(|| taken.net.leidingen.len()));
         taken.net.leidingen.push(l);
         taken.auto.push(true);
         taken.pipes.push(Some(who(e)));
@@ -4852,11 +5102,12 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     let ctx_n = Ctx::new(&opt_n)?;
     let several = nets.len() > 1;
     let mut new_ground = None;
+    let terrains = Terrains::of(&doc);
     let mut prepared = Vec::new();
     let mut sources = BTreeSet::<String>::new();
     let mut names: Vec<String> = existing.iter().map(|g| g.net.naam.clone()).collect();
     let mut joined_to = 0;
-    for Taken { stelsel: s, mut labels, mut net, puts, pipes, auto, given, turned, earlier, at, .. } in nets {
+    for Taken { stelsel: s, mut labels, mut net, puts, pipes, auto, given, rising, turned_before, earlier, at, .. } in nets {
         let name = match earlier.first() {
             Some(&n) => existing[n].net.naam.clone(),
             None => {
@@ -4892,13 +5143,14 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let joined: Vec<&Gelezen> = earlier.iter().map(|&n| &existing[n]).collect();
         let ground = match (joined.first(), &mut new_ground) {
             (Some(_), _) => {
-                joined_ground = Grond::for_joined(&ctx, &doc, &joined)?;
+                joined_ground = Grond::for_joined(&ctx, &terrains, &joined)?;
                 &mut joined_ground
             }
             (None, Some(ground)) => ground,
-            (None, none) => none.insert(Grond::new(&ctx, &doc, &Gelezen::new(Net::default(), referentie, Vec::new()))?),
+            (None, none) => none.insert(Grond::new(&ctx, &terrains, &Gelezen::new(Net::default(), referentie, Vec::new()))?),
         };
         net.naam = name;
+        net.turn_downhill(&rising);
         let unknown_system = net.leidingen.iter().filter(|l| !l.stelsel.is_given()).count();
         let unknown_size = net.putten.iter().filter(|p| p.maat.is_none()).count();
         for &i in &given {
@@ -4913,12 +5165,22 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                 net.naam, unknown_system
             ));
         }
+        let (turned, kept): (Vec<usize>, Vec<usize>) = rising.iter().filter(|i| !(net.leidingen[**i].turned && turned_before.contains(i))).partition(|i| net.leidingen[**i].turned);
+        if !kept.is_empty() {
+            let names: Vec<String> = kept.iter().map(|i| net.naam_leiding(*i)).collect();
+            warnings.push(t!(
+                "{}: loopt op van begin naar eind en houdt de richting van de bron, omdat het water van boven anders niet verder kan: {}. Is zo'n leiding in de bron andersom getekend, dan klopt het debiet niet",
+                "{}: rises from start to end and keeps the direction of the source, because the water from above could not go on otherwise: {}. If the source drew such a pipe the wrong way round, the flow is wrong",
+                net.naam, first_few(&names)
+            ));
+        }
         if !turned.is_empty() {
             let names: Vec<String> = turned.iter().map(|i| net.naam_leiding(*i)).collect();
+            let no_system = if turned.iter().all(|i| net.leidingen[*i].stelsel.is_given()) { "" } else { tr(". Van niet elke leiding geeft de bron een stelsel; is het een persleiding, dan klopt de stroomrichting niet", ". The source does not give every one of them a system; if it is a pressure main, the flow direction is wrong") };
             warnings.push(t!(
-                "{}: omgedraaid omdat het eind in de bron hoger ligt dan het begin, alsof het water omlaag loopt: {}. De bron geeft geen stelsel; is het een persleiding, dan klopt de stroomrichting niet.",
-                "{}: turned round because the end lies higher than the start in the source, as if the water runs down: {}. The source gives no system; if it is a pressure main, the flow direction is wrong.",
-                net.naam, first_few(&names)
+                "{}: omgedraaid omdat het eind in de bron hoger ligt dan het begin, alsof het water omlaag loopt: {}{}",
+                "{}: turned round because the end lies higher than the start in the source, as if the water runs down: {}{}",
+                net.naam, first_few(&names), no_system
             ));
         }
         if unknown_size > 0 {
@@ -5135,7 +5397,7 @@ mod tests {
             let mut plan = Uit::default();
             draw_plan(&ctx, &g.net, &g, true, &mut plan).unwrap();
             let mut profile = Out::default();
-            let mut ground = Grond::new(&ctx, &CadDocument::new(), &g).unwrap();
+            let mut ground = Grond::new(&ctx, &Terrains::of(&CadDocument::new()), &g).unwrap();
             let at = [100.0, -100.0];
             draw_profile(&ctx, &g.net, &[0], &mut ground, None, Some(at), &mut profile).unwrap();
             let pipe_layer = plan.out.layers[0].0.name.clone();
@@ -5226,7 +5488,7 @@ mod tests {
             let ctx = Ctx::new(&opt).unwrap();
             let pipes = [("A", "B", "GemengdRiool", 2.0, 1.8), ("B", "C", "Drukleiding", 1.0, 3.0), ("C", "D", "GemengdRiool", 2.9, 2.7), ("D", "E", "VrijvervalRioolleiding", 2.4, 2.6)];
             for (i, (from, to, kind, start, end)) in pipes.into_iter().enumerate() {
-                let spec = ctx.layer("RI", &leiding_object(kind, Stelsel::from_gwsw(kind, ""), Materiaal::Beton, 300.0), Element::G).unwrap();
+                let spec = ctx.layer("RI", &leiding_object(kind, Stelsel::from_gwsw(kind, ""), Materiaal::Beton, 300.0, None), Element::G).unwrap();
                 let data = record(&[
                     ("naam", format!("{from}-{to}")), ("type", kind.into()), ("stelseltype", "Rioolstelsel".into()), ("stelsel", "Net".into()), ("ontwerp", "ja".into()),
                     ("beginpunt", from.into()), ("eindpunt", to.into()), ("bob_beginpunt_leiding", start.to_string()), ("bob_eindpunt_leiding", end.to_string()),
@@ -5245,13 +5507,40 @@ mod tests {
             };
             let said = van_gwsw(&opt, None, None, &|_| {}).unwrap();
             let (taken, net) = drawn();
-            let as_given = [("A-B", (2.0, 1.8)), ("B-C", (1.0, 3.0)), ("C-D", (2.9, 2.7)), ("E-D", (2.6, 2.4))].map(|(name, inverts)| (name.to_string(), Some(inverts)));
+            let as_given = [("A-B", (2.0, 1.8)), ("B-C", (1.0, 3.0)), ("C-D", (2.9, 2.7)), ("D-E", (2.4, 2.6))].map(|(name, inverts)| (name.to_string(), Some(inverts)));
             assert_eq!(taken, as_given, "{said}");
             let main = (0..4).find(|i| net.naam_leiding(*i) == "B-C").unwrap();
-            assert!(net.verhang_told(main).starts_with("1:25 ") && said.contains("E-D"), "{said}");
+            assert!(net.verhang_told(main).starts_with("1:25 ") && said.contains("D-E"), "{said}");
             let said = bijwerken(&opt, None, Wijziging { leiding: Some("B-C".into()), dekking: Some(2.0), ..Default::default() }, None, &|_| {}).unwrap();
             assert_eq!(drawn().0, as_given, "{said}");
         });
+    }
+
+    #[test]
+    fn a_pipe_that_rises_is_turned_unless_that_cuts_the_route() {
+        use Stelsel::{Druk, Dwa, Gwa, Hwa};
+        type Pipe = (usize, usize, Stelsel, f64);
+        let nets: [(&str, &[Pipe], &[usize]); 11] = [
+            ("a settled pipe halfway", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03), (2, 3, Gwa, -0.4)], &[]),
+            ("two settled pipes in a row", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03), (2, 3, Gwa, 0.03), (3, 4, Gwa, -0.4)], &[]),
+            ("a settled pipe before a pressure main", &[(0, 1, Dwa, -0.4), (1, 2, Dwa, 0.03), (2, 3, Druk, -0.4)], &[]),
+            ("a settled last pipe", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 0.03)], &[]),
+            ("a settled foul pipe beside a storm sewer", &[(0, 1, Dwa, -0.4), (1, 2, Dwa, 0.03), (2, 3, Dwa, -0.4), (1, 4, Hwa, -0.4)], &[]),
+            ("a sewer drawn from its outlet upwards", &[(0, 1, Gwa, 0.03), (1, 2, Gwa, 0.03), (0, 3, Gwa, 0.03)], &[0, 1, 2]),
+            ("a branched sewer drawn from its outlet upwards, one branch rising above its own top", &[(0, 1, Gwa, 0.2), (1, 2, Gwa, 0.2), (1, 3, Gwa, 0.35)], &[0, 1, 2]),
+            ("a sewer drawn from its outlet upwards that a sewer from elsewhere flows into", &[(0, 1, Gwa, 0.03), (1, 2, Gwa, 0.03), (3, 1, Gwa, -0.4)], &[0, 1]),
+            ("one pipe drawn against the others", &[(0, 1, Gwa, -0.4), (2, 1, Gwa, 0.03), (2, 3, Gwa, -0.4)], &[1]),
+            ("a pipe between two sewers that rises above its own top", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, 1.5), (2, 3, Gwa, -0.4)], &[1]),
+            ("a pipe drawn away from a manhole with a way out", &[(0, 1, Gwa, -0.4), (1, 2, Gwa, -0.4), (1, 3, Gwa, 0.03)], &[2]),
+        ];
+        for (what, pipes, expected) in nets {
+            let putten = (0..5).map(|k| Put::new(format!("K{k}"), Metric::from_metres([50.0 * k as f64, 0.0]), Gwa, None)).collect();
+            let leidingen = pipes.iter().map(|(van, naar, system, rise)| Leiding { bob_van: Some(0.0), bob_naar: Some(*rise), ..Leiding::new(*van, *naar, 300.0, Materiaal::Beton, *system) }).collect();
+            let mut net = Net { putten, leidingen, ..Net::default() };
+            net.turn_downhill(&(0..pipes.len()).filter(|i| net.leidingen[*i].rises()).collect());
+            let turned: Vec<usize> = (0..pipes.len()).filter(|i| net.leidingen[*i].turned).collect();
+            assert_eq!(turned, expected, "{what}");
+        }
     }
 
     #[test]
@@ -5267,6 +5556,19 @@ mod tests {
         let c = net.dekking(0);
         assert!((c[0].1 - 0.8).abs() < 1e-9 && c.last().unwrap().1 > 0.99);
         assert_eq!(net.bob_laagst(3), net.leidingen[2].bob_naar);
+    }
+
+    #[test]
+    fn a_fixed_invert_neither_makes_the_pipe_dive_nor_run_uphill() {
+        let ends = |fixed: Option<f64>| {
+            let mut net = run(2, 60.0, 250.0, Materiaal::Pvc, |_| 0.0);
+            net.putten[0].bob_vast = fixed;
+            net.bereken().unwrap();
+            net.leidingen[0].bobs().unwrap()
+        };
+        let (start, end) = ends(None);
+        assert!((ends(Some(start + 1.0)).1 - end).abs() < 1e-9);
+        assert!((ends(Some(start - 0.5)).1 - (end - 0.5)).abs() < 1e-9);
     }
 
     #[test]
@@ -5348,8 +5650,15 @@ mod tests {
     fn prandtl_colebrook_full_pipe() {
         let v = snelheid_vol(0.3, 0.004, 0.001);
         assert!((v - 0.9247).abs() < 0.001, "{v}");
-        let q = capaciteit_vol(0.3, 0.004, 0.001);
-        assert!((q - v * std::f64::consts::PI * 0.09 / 4.0).abs() < 1e-12);
+        for (width, shape, height, litres) in [(300.0, "Rond", 300.0, 65.4), (2000.0, "Rechthoekig", 1000.0, 2937.0), (1000.0, "Rechthoekig", 2000.0, 2937.0), (300.0, "Eivormig", 450.0, 63.2), (300.0, "EivormigOmgekeerd", 450.0, 63.2)] {
+            let pipe = Leiding { vorm: Vorm::unless_round(shape, width, Some(height)), ..Leiding::new(0, 1, width, Materiaal::Beton, Stelsel::Gwa) };
+            let (slope, k) = if width == height { (0.004, 0.001) } else { (0.002, 0.003) };
+            let (_, capacity) = pipe.full_flow(slope, k).unwrap();
+            assert!((capacity / litres - 1.0).abs() < 0.002, "{shape} {width}×{height}: {capacity}");
+        }
+        for (shape, height) in [("Muil", 600.0), ("Eivormig", 400.0), ("", 600.0)] {
+            assert!(Leiding { vorm: Vorm::unless_round(shape, 800.0, Some(height)), ..Leiding::new(0, 1, 800.0, Materiaal::Beton, Stelsel::Gwa) }.full_flow(0.002, 0.003).is_none());
+        }
         assert!(snelheid_vol(0.3, 0.004, 0.0004) > v && snelheid_vol(0.3, 0.008, 0.001) > v);
         assert_eq!(snelheid_vol(0.3, 0.0, 0.001), 0.0);
     }
@@ -5389,8 +5698,8 @@ mod tests {
 
     #[test]
     fn layers_follow_the_gwsw_import() {
-        assert_eq!(leiding_object("Vuilwaterriool", Stelsel::Dwa, Materiaal::Pvc, 250.0), "DWA_RIOOLLEIDING_PVC_250");
-        assert_eq!(leiding_object("Hemelwaterriool", Stelsel::Hwa, Materiaal::Beton, 600.0), "HWA_RIOOLLEIDING_BETON_600");
+        assert_eq!(leiding_object("Vuilwaterriool", Stelsel::Dwa, Materiaal::Pvc, 250.0, None), "DWA_RIOOLLEIDING_PVC_250");
+        assert_eq!(leiding_object("Hemelwaterriool", Stelsel::Hwa, Materiaal::Beton, 600.0, None), "HWA_RIOOLLEIDING_BETON_600");
         assert_eq!(put_object(Stelsel::Dwa), "DWA_RIOOLPUT_INSPECTIEPUT");
         for s in Stelsel::ALL {
             for what in ["PUTNUMMER", "PUTDEKSELNIVEAU", "BOB", "STROMINGSRICHTING"] {

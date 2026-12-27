@@ -159,6 +159,11 @@ borehole	en	boreholes;cpt;site investigation;soil survey
 borehole	fr	forages;sondages
 borehole	de	Bohrungen;Baugrund
 borehole	es	sondeos;perforaciones
+groundwater_tube	nl	peilbuizen;grondwater;grondwaterstand;grondwaterstanden
+groundwater_tube	en	groundwater;groundwater level;water table;monitoring wells;piezometers
+groundwater_tube	fr	piézomètres;nappe;eaux souterraines
+groundwater_tube	de	Grundwasser;Grundwasserstand;Messstellen
+groundwater_tube	es	piezómetros;aguas subterráneas;nivel freático
 contour	nl	hoogtelijnen;isolijnen
 contour	en	contours;contour lines
 contour	fr	courbes de niveau

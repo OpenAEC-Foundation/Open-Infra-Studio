@@ -15,6 +15,8 @@ pub struct Args {
     kv: HashMap<String, String>,
 }
 
+pub const CHOSEN_FILE: &str = "CHOSEN_FILE:";
+
 pub fn split(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -72,6 +74,7 @@ const SETTINGS: &[&str] = &[
 impl Args {
     pub fn keys(&self) -> impl Iterator<Item = &str> { self.kv.keys().map(String::as_str) }
     pub fn parse(s: &str) -> Args {
+        let (s, chosen) = s.split_once(CHOSEN_FILE).map_or((s, None), |(before, file)| (before, Some(file.trim_start())));
         let mut words = Vec::new();
         let mut kv = HashMap::new();
         for w in split(s) {
@@ -82,6 +85,7 @@ impl Args {
                 _ => words.push(w),
             }
         }
+        words.extend(chosen.filter(|file| !file.is_empty()).map(str::to_string));
         Args { words, kv }
     }
 

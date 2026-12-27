@@ -2,9 +2,9 @@
   "attribution": "Município de Lisboa",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:14:13.982517391+01:00",
-    "digest": "467cc0e18739222f",
+    "by": "checker-gap-75",
+    "checked": "2026-12-24T17:50:02.010508736+01:00",
+    "digest": "ba7a5252b26cd98a",
     "expect": {
       "count": [
         2,
@@ -831,10 +831,20 @@
   "name": {
     "en": "Freguesias-2012"
   },
-  "revision": 3,
+  "note": {
+    "en": "The city calls this layer a proposal of January 2011, but these are the parishes in force: on 24 December 2026 the 24 names were the same as on the national administrative map (CAOP), and on 22 December 2026 the borders were equal to it within 2 mm. The status is unknown because the city does not say it itself. For a legal border, use the national map. A parish (freguesia) is shown here as a district.",
+    "nl": "De stad noemt deze laag een voorstel van januari 2011, maar dit zijn de geldende freguesias: op 24 december 2026 waren de 24 namen gelijk aan die op de landelijke bestuurlijke kaart (CAOP), en op 22 december 2026 waren de grenzen er tot op 2 mm gelijk aan. De status is onbekend, omdat de stad het zelf niet zegt. Gebruik voor een juridische grens de landelijke kaart. Een freguesia heet hier wijk of stadsdeel."
+  },
+  "revision": 4,
   "subject": "admin",
   "technique": "arcgis_layer",
   "terms": {
+    "applies": [
+      {
+        "at": "page https://dados.gov.pt/api/1/datasets/freguesias-2012/",
+        "says": "cc-zero"
+      }
+    ],
     "automated": "yes",
     "commercial": "yes",
     "copies": "yes",
@@ -861,7 +871,8 @@
       "https://dados.gov.pt/pt/datasets/freguesias-2012",
       "https://dados.gov.pt/pt/termos-de-utilizacao",
       "https://www.arcgis.com/sharing/rest/content/items/7322f3fe2a574a97a9accfd4dcec81e0?f=json",
-      "https://creativecommons.org/publicdomain/zero/1.0/"
+      "https://creativecommons.org/publicdomain/zero/1.0/",
+      "https://dados.gov.pt/api/1/datasets/freguesias-2012/"
     ]
   },
   "url": "https://services.arcgis.com/1dSrzEWVQn5kHHyK/arcgis/rest/services/Limite_Cartografia/FeatureServer"

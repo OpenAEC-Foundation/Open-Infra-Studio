@@ -2,48 +2,94 @@
   "attribution": "Stichting RIONED, Stedelijk Water (GWSW), via PDOK",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nli",
-    "checked": "2026-12-22T12:41:00.450942351+01:00",
-    "digest": "47de56580036dfe7",
+    "by": "checker-gap-108",
+    "checked": "2026-12-26T17:39:11.817886015+01:00",
+    "digest": "1a3720d60aecea62",
     "expect": {
       "values": [
         {
-          "equals": 0.8,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Assen/knp8864",
+          "equals": "inspection",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp6482",
           "layer": "beheerstedelijkwater:BeheerPut",
-          "property": "diameter"
+          "property": "manhole_type"
+        },
+        {
+          "equals": 0.9,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp6482",
+          "layer": "beheerstedelijkwater:BeheerPut",
+          "property": "width"
         },
         {
           "equals": "concrete",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Assen/knp8864",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp6482",
           "layer": "beheerstedelijkwater:BeheerPut",
           "property": "material"
         },
         {
-          "equals": "16_108",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Assen/knp8864",
+          "equals": "WI78",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp6482",
           "layer": "beheerstedelijkwater:BeheerPut",
           "property": "number"
         },
         {
-          "equals": "inspection",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Assen/knp8864",
+          "equals": 0.6,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp6925",
+          "layer": "beheerstedelijkwater:BeheerPut",
+          "property": "diameter"
+        },
+        {
+          "equals": "foul",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp6516",
+          "layer": "beheerstedelijkwater:BeheerPut",
+          "property": "system"
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp20915",
           "layer": "beheerstedelijkwater:BeheerPut",
           "property": "manhole_type"
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp20915",
+          "layer": "beheerstedelijkwater:BeheerPut",
+          "property": "system"
+        },
+        {
+          "equals": {
+            "unknown": "out-of-range"
+          },
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp20915",
+          "layer": "beheerstedelijkwater:BeheerPut",
+          "property": "width"
+        },
+        {
+          "equals": "206970.304 470289.034",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Voorst/knp20915",
+          "layer": "beheerstedelijkwater:BeheerPut",
+          "property": "position",
+          "tolerance": 0.01
         }
       ]
     },
-    "result": "77 objects, 15 pieces of evidence found",
+    "result": "127 objects, 17 pieces of evidence found",
     "sample": {
       "area": [
-        233250,
-        559500,
-        233500,
-        559750
+        206960,
+        470280,
+        207060,
+        470380
       ],
       "crs": "EPSG:28992"
     }
   },
+  "countries": [
+    "NL"
+  ],
   "coverage": {
     "box": [
       3.2,
@@ -62,6 +108,13 @@
   },
   "layers": [
     {
+      "filter": [
+        {
+          "field": "dataset",
+          "op": "!=",
+          "value": "https://apps.gwsw.nl/item_config?dataset=Barneveld"
+        }
+      ],
       "name": "beheerstedelijkwater:BeheerPut"
     }
   ],
@@ -75,7 +128,7 @@
       },
       "kind": {
         "at": "page https://data.gwsw.nl/1.6/totaal/Einddatum",
-        "says": "Datum waarop het fysieke object is verwijderd uit het systeem (het is daarmee geen onderdeel meer van het fysieke systeem)."
+        "says": "Datum waarop het fysieke object is verwijderd uit het systeem (het is daarmee geen onderdeel meer van het fysieke systeem). Dus bijvoorbeeld niet de datum van slopen."
       },
       "properties.diameter": {
         "at": "page https://data.gwsw.nl/1.6/totaal/BreedtePut",
@@ -97,6 +150,10 @@
         "at": "page https://data.gwsw.nl/1.6/totaal/Inspectieput",
         "says": "Een rioolput die voor mens of apparatuur vanaf het maaiveld toegang biedt tot de aangesloten rioolleidingen."
       },
+      "properties.manhole_type.missing": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/Rioolput",
+        "says": "Heeft subtype Bijzondere putconstructie Doorspoelput Doorspuitput Inspectieput (INS) Kruisingsput"
+      },
       "properties.material": {
         "at": "page https://data.gwsw.nl/1.6/totaal/MateriaalPutColl",
         "says": "Glasvezel versterkte kunststof (AL, GVK) Gres (GRE, GRES) Grijs gietijzer (AN) HDPE (HDPE, HPE)"
@@ -117,6 +174,10 @@
         "at": "page https://data.gwsw.nl/1.6/totaal/Vuilwaterstelsel",
         "says": "Een vrijverval rioolstelsel bestemd voor de inzameling, het transport en de tijdelijke berging van vuilwater."
       },
+      "properties.system.missing": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/Rioolstelsel",
+        "says": "Heeft subtype Infiltratiestelsel Mechanisch rioolstelsel Terreinriolering Vrijverval rioolstelsel (AAP, CAP, GAP, JAP)"
+      },
       "properties.width": {
         "at": "page https://data.gwsw.nl/1.6/totaal/BreedtePut",
         "says": "De inwendige breedte (horizontaal, uit het bovenaanzicht)."
@@ -129,6 +190,13 @@
     "identifier": [
       "dataset",
       "uri"
+    ],
+    "keep": [
+      "type",
+      "stelseltype",
+      "begindatum",
+      "maaiveldhoogte",
+      "wijzeInwinningMaaiveld"
     ],
     "kind_from": {
       "field": "einddatum",
@@ -407,35 +475,53 @@
           "http://data.gwsw.nl/1.4/totaal/ExterneOverstortput": "overflow",
           "http://data.gwsw.nl/1.4/totaal/Inspectieput": "inspection",
           "http://data.gwsw.nl/1.4/totaal/InterneOverstortput": "overflow",
+          "http://data.gwsw.nl/1.4/totaal/Lozingsput": "discharge",
           "http://data.gwsw.nl/1.4/totaal/Noodoverstortput": "overflow",
           "http://data.gwsw.nl/1.4/totaal/Overstortput": "overflow",
           "http://data.gwsw.nl/1.4/totaal/Pompput": "pumping",
           "http://data.gwsw.nl/1.4/totaal/Pompunit": "pumping",
+          "http://data.gwsw.nl/1.4/totaal/Zinkerput": "siphon",
           "http://data.gwsw.nl/1.5/totaal/BlindePut": "blind",
           "http://data.gwsw.nl/1.5/totaal/ExterneOverstortput": "overflow",
           "http://data.gwsw.nl/1.5/totaal/Inspectieput": "inspection",
           "http://data.gwsw.nl/1.5/totaal/InterneOverstortput": "overflow",
+          "http://data.gwsw.nl/1.5/totaal/Lozingsput": "discharge",
           "http://data.gwsw.nl/1.5/totaal/Noodoverstortput": "overflow",
           "http://data.gwsw.nl/1.5/totaal/Overstortput": "overflow",
           "http://data.gwsw.nl/1.5/totaal/Pompput": "pumping",
           "http://data.gwsw.nl/1.5/totaal/Pompunit": "pumping",
+          "http://data.gwsw.nl/1.5/totaal/Zinkerput": "siphon",
           "http://data.gwsw.nl/1.6/totaal/BlindePut": "blind",
           "http://data.gwsw.nl/1.6/totaal/ExterneOverstortput": "overflow",
           "http://data.gwsw.nl/1.6/totaal/Inspectieput": "inspection",
           "http://data.gwsw.nl/1.6/totaal/InterneOverstortput": "overflow",
+          "http://data.gwsw.nl/1.6/totaal/Lozingsput": "discharge",
           "http://data.gwsw.nl/1.6/totaal/Noodoverstortput": "overflow",
           "http://data.gwsw.nl/1.6/totaal/Overstortput": "overflow",
           "http://data.gwsw.nl/1.6/totaal/Pompput": "pumping",
           "http://data.gwsw.nl/1.6/totaal/Pompunit": "pumping",
+          "http://data.gwsw.nl/1.6/totaal/Zinkerput": "siphon",
           "http://data.gwsw.nl/1.7/totaal/BlindePut": "blind",
           "http://data.gwsw.nl/1.7/totaal/ExterneOverstortput": "overflow",
           "http://data.gwsw.nl/1.7/totaal/Inspectieput": "inspection",
           "http://data.gwsw.nl/1.7/totaal/InterneOverstortput": "overflow",
+          "http://data.gwsw.nl/1.7/totaal/Lozingsput": "discharge",
           "http://data.gwsw.nl/1.7/totaal/Noodoverstortput": "overflow",
           "http://data.gwsw.nl/1.7/totaal/Overstortput": "overflow",
           "http://data.gwsw.nl/1.7/totaal/Pompput": "pumping",
-          "http://data.gwsw.nl/1.7/totaal/Pompunit": "pumping"
-        }
+          "http://data.gwsw.nl/1.7/totaal/Pompunit": "pumping",
+          "http://data.gwsw.nl/1.7/totaal/Zinkerput": "siphon"
+        },
+        "missing": [
+          "http://data.gwsw.nl/1.4/totaal/BijzonderePutconstructie",
+          "http://data.gwsw.nl/1.4/totaal/Rioolput",
+          "http://data.gwsw.nl/1.5/totaal/BijzonderePutconstructie",
+          "http://data.gwsw.nl/1.5/totaal/Rioolput",
+          "http://data.gwsw.nl/1.6/totaal/BijzonderePutconstructie",
+          "http://data.gwsw.nl/1.6/totaal/Rioolput",
+          "http://data.gwsw.nl/1.7/totaal/BijzonderePutconstructie",
+          "http://data.gwsw.nl/1.7/totaal/Rioolput"
+        ]
       },
       "material": {
         "from": "materiaalPut",
@@ -672,19 +758,29 @@
       "system": {
         "from": "stelseltype",
         "map": {
+          "http://data.gwsw.nl/1.4/totaal/Drukriolering": "foul",
           "http://data.gwsw.nl/1.4/totaal/GemengdStelsel": "combined",
           "http://data.gwsw.nl/1.4/totaal/Hemelwaterstelsel": "storm",
           "http://data.gwsw.nl/1.4/totaal/Vuilwaterstelsel": "foul",
+          "http://data.gwsw.nl/1.5/totaal/Drukriolering": "foul",
           "http://data.gwsw.nl/1.5/totaal/GemengdStelsel": "combined",
           "http://data.gwsw.nl/1.5/totaal/Hemelwaterstelsel": "storm",
           "http://data.gwsw.nl/1.5/totaal/Vuilwaterstelsel": "foul",
+          "http://data.gwsw.nl/1.6/totaal/Drukriolering": "foul",
           "http://data.gwsw.nl/1.6/totaal/GemengdStelsel": "combined",
           "http://data.gwsw.nl/1.6/totaal/Hemelwaterstelsel": "storm",
           "http://data.gwsw.nl/1.6/totaal/Vuilwaterstelsel": "foul",
+          "http://data.gwsw.nl/1.7/totaal/Drukriolering": "foul",
           "http://data.gwsw.nl/1.7/totaal/GemengdStelsel": "combined",
           "http://data.gwsw.nl/1.7/totaal/Hemelwaterstelsel": "storm",
           "http://data.gwsw.nl/1.7/totaal/Vuilwaterstelsel": "foul"
-        }
+        },
+        "missing": [
+          "http://data.gwsw.nl/1.4/totaal/Rioolstelsel",
+          "http://data.gwsw.nl/1.5/totaal/Rioolstelsel",
+          "http://data.gwsw.nl/1.6/totaal/Rioolstelsel",
+          "http://data.gwsw.nl/1.7/totaal/Rioolstelsel"
+        ]
       },
       "width": {
         "from": "breedtePut",
@@ -704,13 +800,16 @@
       ]
     }
   },
-  "countries": ["NL"],
   "name": {
     "en": "Manholes (GWSW beheerput)",
     "nl": "Rioolputten (GWSW)"
   },
+  "note": {
+    "en": "Not every point is a manhole. In the municipality of Voorst many are only ends of connection pipes. In West Betuwe points with BK, CVK or MK in their number are probably the electrical cabinets of pumps, not manholes. If the type is unknown, see whether a sewer ends there before you count it or design with it. A manhole in two systems, for example also in a drainage system, is drawn twice. Points in Utrecht that the source has under Barneveld are left out, and so are removed manholes; those can still be in the ground. Not every municipality delivers its manholes: those of the town of Barneveld itself are missing.",
+    "nl": "Niet elk punt is een put. In de gemeente Voorst zijn veel punten alleen uiteinden van aansluitleidingen. In West Betuwe zijn punten met BK, CVK of MK in het nummer waarschijnlijk schakelkasten van pompen en geen putten. Is de soort onbekend, kijk dan of er een riool op uitkomt voordat je de put telt of ermee ontwerpt. Een put in twee stelsels, bijvoorbeeld ook in een drainagestelsel, staat er twee keer. Punten in Utrecht die in de bron onder Barneveld staan, zijn weggelaten, en verwijderde putten ook; die kunnen nog in de grond zitten. Niet elke gemeente levert haar putten: die van Barneveld zelf ontbreken."
+  },
   "request_crs": "EPSG:28992",
-  "revision": 4,
+  "revision": 5,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {

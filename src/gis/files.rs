@@ -47,6 +47,14 @@ pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, Stri
 }
 
 impl FileData {
+    pub fn system_is_known(&self) -> bool {
+        match self.format {
+            "CSV" => false,
+            "GeoJSON" => self.crs.is_some() || self.source_crs.is_some(),
+            _ => self.crs.is_some(),
+        }
+    }
+
     pub fn report(&self, message: String) -> String {
         report(message, &self.warnings)
     }
@@ -485,8 +493,9 @@ fn gpkg_shapes_result(blob: &[u8]) -> Result<MeasuredShapes, GpkgGeometryError> 
 pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64)>, String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let mut st = db.prepare("SELECT c.table_name, g.column_name, g.srs_id FROM gpkg_contents c JOIN gpkg_geometry_columns g ON g.table_name = c.table_name WHERE c.data_type = 'features' ORDER BY c.table_name").map_err(err)?;
-    let tables = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.filter_map(Result::ok).collect();
-    Ok(tables)
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+    let readable = |row: &rusqlite::Result<_>| matches!(row, Ok(_) | Err(rusqlite::Error::SqliteFailure(..)));
+    rows.filter(readable).collect::<rusqlite::Result<_>>().map_err(err)
 }
 
 pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
@@ -976,7 +985,7 @@ fn csv_record(text: &str, sep: char, physical: bool) -> CsvRecord {
     out
 }
 
-fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
+pub(crate) fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
     let mut records = Vec::new();
     let (mut start, mut line) = (0usize, 1usize);
     while start < text.len() {

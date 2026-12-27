@@ -2,9 +2,9 @@
   "attribution": "GeoSN, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:18:40.666049461+01:00",
-    "digest": "cd770f8e77f32414",
+    "by": "checker-gap-103",
+    "checked": "2026-12-24T19:11:13.706694084+01:00",
+    "digest": "bd5d3fe30f6023c0",
     "expect": {
       "values": [
         {
@@ -20,7 +20,7 @@
           "tolerance": 0.01
         },
         {
-          "equals": "140208___00934012100",
+          "equals": "934/121",
           "id": "DESNALK06B5000itFL",
           "property": "number",
           "tolerance": 0
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "de-sn-alkis-parcel",
   "label": {
@@ -84,7 +84,7 @@
       },
       "properties.number": {
         "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
-        "says": "Flurstückskennzeichen NOTE Verbindung zum AAA-Objekt: AX_Flurstueck/flurstueckskennzeichen"
+        "says": "Flurstücksnummer - Zähler"
       },
       "properties.official_area": {
         "at": "page https://geodienste.sachsen.de/aaa-suite_schema/guest/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
@@ -107,13 +107,17 @@
       "oid"
     ],
     "identity": "unknown",
+    "keep": [
+      "flstkennz",
+      "abwrecht"
+    ],
     "kind": "parcel",
     "properties": {
       "district": {
         "from": "gemarkung"
       },
       "number": {
-        "from": "flstkennz"
+        "template": "{flstnrzae}[/{flstnrnen}]"
       },
       "official_area": {
         "from": "flaeche",
@@ -121,16 +125,24 @@
       }
     },
     "status": {
-      "all": "existing"
+      "field": "abwrecht",
+      "map": {
+        "Abweichender Rechtszustand": "unknown",
+        "Kein abweichender Rechtszustand": "existing"
+      }
     }
   },
   "name": {
     "de": "Flurstücke (Sachsen, ALKIS)",
     "en": "Cadastral parcels (Saxony, ALKIS)"
   },
+  "note": {
+    "en": "Do not take measurements from these boundaries and do not measure a distance to them: the supplier says its map is not suited for that. Ask the cadastral office or a surveyor. After a land reallocation (Flurbereinigung, Umlegung) the old parcels stay in the source until the register is corrected. Where the supplier marks them they get status \"unknown\": the reallocation plan counts there, not these boundaries. In a letter, name the district (Gemarkung) with the number. 604/c is the parcel with the letter c, not a fraction.",
+    "nl": "Neem geen maten van deze grenzen en meet er geen afstand tot: de leverancier zegt dat zijn kaart daar niet geschikt voor is. Vraag het kadaster of een landmeter. Na een herverkaveling (Flurbereinigung, Umlegung) blijven de oude percelen in de bron tot het register is bijgewerkt. Waar de leverancier ze markeert, krijgen ze de status \"onbekend\": daar geldt het herverkavelingsplan, niet deze grenzen. Noem in een brief de Gemarkung bij het nummer. 604/c is het perceel met de letter c, geen breuk."
+  },
   "provider": "Landesamt für Geobasisinformation Sachsen (GeoSN)",
   "request_crs": "EPSG:25833",
-  "revision": 2,
+  "revision": 3,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

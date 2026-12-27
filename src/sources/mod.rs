@@ -13,6 +13,7 @@ pub mod meaning;
 pub mod portals;
 pub mod propose;
 pub mod recognise;
+pub mod series;
 pub mod sheets;
 pub mod store;
 mod strict;

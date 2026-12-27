@@ -457,6 +457,10 @@ fn line_drawn_for(h: Handle) -> Option<Handle> {
     as_profiel::axis_meant(&CadDocument::new(), &e).ok().flatten().map(|(_, h, _)| h)
 }
 
+pub(crate) fn any() -> bool {
+    !sheets_read().is_empty()
+}
+
 fn sheets_read() -> Vec<Listed> {
     let path = vec!["OPENINFRA".to_string()];
     let Ok(PluginResponse::XRecordEntries(Ok(entries))) = bridge::request(PluginRequest::ReadXRecord { dictionary_path: path, name: SHEETS_RECORD.into() }) else {
@@ -551,14 +555,13 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
                 "OCS zette de bladen niet in de modelruimte, waar de as staat (wordt er een blok bewerkt?). Sluit de blokbewerker en probeer het opnieuw.",
                 "OCS did not put the sheets in model space, where the alignment is (is a block being edited?). Close the block editor and try again.",
             );
-            let handles = bridge::append_in(label, model.out.into_entities(), space, elsewhere)?;
-            let removed = bridge::remove_replaced(label, &originals);
-            let mut index = handles.clone();
-            if removed.is_err() {
+            let placed = bridge::replace_in(label, model.out.into_entities(), &originals, space, elsewhere)?;
+            let mut index = placed.handles.clone();
+            if placed.originals_removed.is_err() {
                 index.extend(originals.iter().map(|(h, _)| *h));
             }
             bridge::index_add("bladen", set, &index, true);
-            removed.map(|()| handles)
+            placed.originals_removed.map(|()| placed.handles)
         })
     })
 }
@@ -644,7 +647,8 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     ctx.opt.grond = ctx.opt.grond.or_else(|| super::graaf::ahn_asked_for_long_section(axis));
     let replaced = super::LaidOn::indexed("bladen", &set)?;
     let along = super::graaf::laid_along(axis)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &along.or(replaced.clone()))?;
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &along.or(replaced.clone()))?;
     let samples = sample(&al, &mut ground, opt.step.max(0.25) * f, f);
     if samples.z.iter().all(Option::is_none) {
         return Err(ground.error().unwrap_or_else(|| crate::lang::tr_format!("geen hoogtes langs de as ({})", "no heights along the alignment ({})", ground.label())));
@@ -666,7 +670,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     if ctx.opt.grond != Some(super::GivenGround::Ahn) {
         drawn_from.push(Source::Ground { axis, span: (0.0, al.length() / f), reach: 0.0 });
     }
-    let sources = afgeleid::sources(&doc, &drawn_from);
+    let sources = afgeleid::sources(&terrains, &drawn_from);
     let mut out = Sheets::on_ground(&set, &ground);
     let frame = Frame { h: lay.plan.h() * k, ..frame };
     let grens = ctx.layer("AL", "TEKENBLADGRENS", Element::G)?;
@@ -739,10 +743,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
     let mut layouts = Vec::new();
     let legend = tekenblad::legend_layers(&windows, source.as_ref());
-    let sources = match bridge::sources() {
-        none if none.is_empty() => "—".to_string(),
-        some => some.join(" · "),
-    };
+    let sources = bridge::sources_in_sight(source.as_ref().map(|source| &source.layers)).join(" · ");
     let mut overflow: Option<(usize, usize)> = None;
     let made = (|| -> Result<(), String> {
         let _back = BackToModel;
@@ -757,7 +758,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
             let info = SheetInfo {
                 project: req.project.clone().unwrap_or_default(),
                 subject: req.subject.clone().unwrap_or_else(|| crate::lang::tr_format!("{name} — situatie en lengteprofiel", "{name} — plan and profile")),
-                number: format!("{}-{:02}", req.number.clone().unwrap_or_else(|| "OI-BL".into()), i + 1),
+                number: req.number.as_ref().map_or_else(String::new, |number| format!("{number}-{:02}", i + 1)),
                 ..SheetInfo::default()
             };
             let mut paper = Sheets::new(&set);
@@ -803,6 +804,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
+    bridge::sheets_were_made_again();
     let was = if replaced.is_unknown() { &along } else { &replaced };
     msg.push_str(&was.other_ground(&ctx, &ground).unwrap_or_default());
     if vert.v < req.exaggeration - 1e-9 {
@@ -1085,8 +1087,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let col = lay.column;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
     let mut info = info.clone();
-    let max_chars = ((col.w() - 4.0) / 1.25) as usize;
-    info.sources = if sources.chars().count() > max_chars { format!("{}…", sources.chars().take(max_chars.saturating_sub(1)).collect::<String>()) } else { sources.to_owned() };
+    info.sources = sources.to_owned();
     parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, p.name, crs, place);
     let tb = col.y0 + tekenblad::Parts::TITLE_H;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
@@ -1160,32 +1161,16 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     Ok(counts)
 }
 
-fn ends_as_pdf(path: &std::path::Path, size: u64) -> bool {
+fn is_whole_pdf(path: &std::path::Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     let mut tail = Vec::new();
     std::fs::File::open(path)
         .and_then(|mut file| {
+            let size = file.metadata()?.len();
             file.seek(SeekFrom::Start(size.saturating_sub(32)))?;
             file.read_to_end(&mut tail)
         })
         .is_ok_and(|_| tail.windows(5).any(|w| w == b"%%EOF"))
-}
-
-fn written(path: &std::path::Path, limit: std::time::Duration) -> bool {
-    use std::time::{Duration, Instant};
-    let start = Instant::now();
-    let (mut last, mut since) = (0, start);
-    while start.elapsed() <= limit {
-        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        if size != last {
-            (last, since) = (size, Instant::now());
-        }
-        if size > 0 && (ends_as_pdf(path, size) || since.elapsed() >= Duration::from_millis(400)) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
 }
 
 pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::PathBuf>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1220,12 +1205,22 @@ pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::Pa
     for (i, Listed { layout, paper, .. }) in sheets.iter().enumerate() {
         progress(format!("PDF {}/{}: {layout} …", i + 1, sheets.len()));
         let path = dir.join(format!("{layout}.pdf"));
-        let _ = std::fs::remove_file(&path);
-        let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center N Y N N N {} N Y", path.display());
+        let p = path.display();
+        if let Err(error) = std::fs::remove_file(&path) {
+            if path.exists() {
+                return Err(crate::lang::tr_format!(
+                    "{layout}: de vorige PDF kan niet worden vervangen ({p}: {error}). Staat hij open in een ander programma, of mag er in deze map niet worden geschreven?",
+                    "{layout}: the earlier PDF cannot be replaced ({p}: {error}). Is it open in another program, or is writing in this folder not allowed?"
+                ));
+            }
+        }
+        let line = format!("-PLOT Y {layout} PDF {paper} Millimeters Landscape N Layout 1:1 Center N Y N N N {p} N Y");
         bridge::execute(&line)?;
-        if !written(&path, std::time::Duration::from_secs(90)) {
-            let p = path.display();
-            return Err(crate::lang::tr_format!("{layout}: Open CAD Studio schreef geen PDF ({p})", "{layout}: Open CAD Studio wrote no PDF ({p})"));
+        if !is_whole_pdf(&path) {
+            return Err(crate::lang::tr_format!(
+                "{layout}: Open CAD Studio schreef geen PDF ({p}). Mag er in deze map worden geschreven? De reden staat op de opdrachtregel.",
+                "{layout}: Open CAD Studio wrote no PDF ({p}). Is writing in this folder allowed? The command line gives the reason."
+            ));
         }
         done.push(path.display().to_string());
     }
@@ -1392,8 +1387,8 @@ mod tests {
     #[test]
     fn an_original_gone_already_counts_as_removed() {
         crate::settings::with_test_file(|| {
-            sheet_drawing(0, |_| {}, |_, _, _| {
-                bridge::remove_replaced("Bladen As 1", &[(Handle::new(0x4242), frame_layer().name)]).unwrap();
+            sheet_drawing(0, |_| {}, |_, _, axis| {
+                bridge::replace_in("Bladen As 1", Vec::new(), &[(Handle::new(0x4242), frame_layer().name)], axis, "").unwrap().originals_removed.unwrap();
             });
         });
     }
@@ -1542,7 +1537,7 @@ mod tests {
     }
 
     #[test]
-    fn an_a3_legend_keeps_the_status_of_a_shortened_label() {
+    fn an_a3_legend_holds_a_long_label_whole_with_its_status() {
         let col = sheet_layout(&Paper::parse("A3").unwrap()).column;
         let (x0, x1) = legend_x(&col);
         let kerb = crate::nlcs::object_by_name("VH", "KANTOPSLUITING_TROTTOIRBAND_180X200").unwrap();
@@ -1558,9 +1553,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        for status in ["(B)", "(N)"] {
-            let label = texts.iter().find(|t| t.starts_with("Kantopsluiting") && t.ends_with(status));
-            assert!(label.is_some_and(|l| l.contains('…')), "a shortened label with {status} in {texts:?}");
+        for label in ["Kantopsluiting trottoirband 180x200 (B)", "Kantopsluiting trottoirband 180x200 (N)"] {
+            assert!(texts.iter().any(|text| text == label), "{label} in {texts:?}");
         }
     }
 

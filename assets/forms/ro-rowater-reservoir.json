@@ -2,9 +2,9 @@
   "attribution": "Administrația Națională Apele Române, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:22:42.133654537+01:00",
-    "digest": "b8728d1a2b707e3a",
+    "by": "checker-gap-106",
+    "checked": "2026-12-26T17:10:02.104458539+01:00",
+    "digest": "809c643933afae4f",
     "expect": {
       "values": [
         {
@@ -45,7 +45,7 @@
   },
   "crs": "EPSG:3844",
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "repair-gap-11",
   "form": 1,
   "id": "ro-rowater-reservoir",
   "label": {
@@ -98,8 +98,12 @@
     "en": "Reservoirs (Romania)",
     "ro": "Lacuri de acumulare (România)"
   },
+  "note": {
+    "en": "Reservoirs that are not always full are missing, about one in eight; nearly all of them protect against floods. So a valley that is empty in the drawing can still be under water in a flood: ask the water authority (Apele Române). Reservoirs for which the supplier gives no type are missing too, about one in twenty. The outlines come from a map at 1:100,000: enough to see that there is a reservoir, not to design on. The status is unknown.",
+    "nl": "Stuwmeren die niet altijd vol staan, ontbreken, ongeveer een op de acht; bijna allemaal beschermen ze tegen hoogwater. Een dal dat in de tekening leeg is, kan bij hoogwater dus toch onder water staan: vraag het de waterbeheerder (Apele Române). Ook stuwmeren waarvan de leverancier geen type geeft, ontbreken, ongeveer een op de twintig. De omtrekken komen van een kaart op schaal 1:100.000: genoeg om te zien dat er een stuwmeer ligt, niet om op te ontwerpen. De status is onbekend."
+  },
   "provider": "Administrația Națională Apele Române",
-  "revision": 2,
+  "revision": 3,
   "subject": "water",
   "technique": "file",
   "terms": {

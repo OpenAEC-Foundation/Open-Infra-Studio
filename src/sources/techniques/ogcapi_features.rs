@@ -142,6 +142,22 @@ fn described(collection: &Json) -> Offered {
     }
 }
 
+fn queryables_at(server: &Server) -> String {
+    format!("{}/collections/{}/queryables", server.form.url.trim_end_matches('/'), server.layer.name)
+}
+
+fn queried(queryables: &Json) -> Vec<Field> {
+    queryables["properties"].as_object().into_iter().flatten().filter(|(_, p)| p["format"].as_str().is_none_or(|f| !f.starts_with("geometry")) && !p["$ref"].as_str().is_some_and(|r| r.contains("geometry"))).map(|(name, p)| Field {
+        name: name.clone(),
+        alias: p["title"].as_str().filter(|t| t != name && Some(*t) != p["type"].as_str()).map(str::to_owned),
+        description: p["description"].as_str().filter(|d| !d.is_empty()).map(str::to_owned),
+        number: matches!(p["type"].as_str(), Some("number" | "integer")),
+        date: matches!(p["format"].as_str(), Some("date" | "date-time")),
+        values: p["enum"].as_array().into_iter().flatten().filter_map(meaning::text).collect(),
+        labels: p["oneOf"].as_array().into_iter().flatten().filter_map(|o| Some((meaning::text(&o["const"])?, o["title"].as_str()?.to_owned()))).collect(),
+    }).collect()
+}
+
 impl Technique for Reader {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         if let Some(found) = split_at_collections(address) {
@@ -180,21 +196,20 @@ impl Technique for Reader {
         let at = format!("{}/collections/{}", server.form.url.trim_end_matches('/'), server.layer.name);
         let collection = server.json(&at)?;
         let mut offered = described(&collection);
-        let queryables = server.json(&format!("{at}/queryables")).unwrap_or_default();
+        let queryables = server.json(&queryables_at(server)).unwrap_or_default();
         offered.said = [crate::sources::fetch::said(&collection), crate::sources::fetch::said(&queryables)].join("\n");
         if let Some(properties) = queryables["properties"].as_object() {
             offered.identifier = properties.iter().find(|(_, p)| p["x-ogc-role"] == "id").map(|(name, _)| name.clone());
-            offered.fields = properties.iter().filter(|(_, p)| p["format"].as_str().is_none_or(|f| !f.starts_with("geometry")) && !p["$ref"].as_str().is_some_and(|r| r.contains("geometry"))).map(|(name, p)| Field {
-                name: name.clone(),
-                alias: p["title"].as_str().filter(|t| t != name && Some(*t) != p["type"].as_str()).map(str::to_owned),
-                description: p["description"].as_str().filter(|d| !d.is_empty()).map(str::to_owned),
-                number: matches!(p["type"].as_str(), Some("number" | "integer")),
-                date: matches!(p["format"].as_str(), Some("date" | "date-time")),
-                values: p["enum"].as_array().into_iter().flatten().filter_map(meaning::text).collect(),
-                labels: p["oneOf"].as_array().into_iter().flatten().filter_map(|o| Some((meaning::text(&o["const"])?, o["title"].as_str()?.to_owned()))).collect(),
-            }).collect();
         }
+        offered.fields = queried(&queryables);
         Ok(offered)
+    }
+
+    fn fields(&self, server: &Server) -> Result<Vec<Field>, Fault> {
+        match server.json(&queryables_at(server)) {
+            Err(Fault::Answered { status: 404 | 406 | 410 | 501, .. }) => Ok(Vec::new()),
+            answer => answer.map(|queryables| queried(&queryables)),
+        }
     }
 
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
@@ -246,7 +261,9 @@ impl Technique for Reader {
             let classes: Vec<&str> = conformance["conformsTo"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
             let can = |class: &str| classes.iter().any(|k| k.ends_with(class));
             let filters_there = can("/conf/features-filter") && can("/conf/cql2-text");
-            askable(&filters).into_iter().filter(|f| filters_there && (f.op != Op::StartsWith || can("/conf/advanced-comparison-operators"))).collect()
+            let queryables = if filters_there { server.json(&queryables_at(server)).unwrap_or_default() } else { Json::Null };
+            let queryable = |field: &str| queryables["properties"].as_object().is_none_or(|listed| listed.contains_key(field));
+            askable(&filters).into_iter().filter(|f| filters_there && queryable(&f.field) && (f.op != Op::StartsWith || can("/conf/advanced-comparison-operators"))).collect()
         };
         Ok(Box::new(Collection { server, items, answer, area, stored, filters, page: server.page(None) }))
     }

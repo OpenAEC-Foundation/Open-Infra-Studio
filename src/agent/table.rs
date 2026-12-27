@@ -483,7 +483,8 @@ pub static COMMANDS: &[Cmd] = &[
         args: &[
             k("form", "FORM", Ty::Text, "Only this source"),
             k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; default the area each source was placed in"),
-            k("take", "TAKE", Ty::Text, "all, new, changed, gone, shape, kind:<kind> or property:<name>, several with ;"),
+            k("to_the_site", "TO_THE_SITE", Ty::Bool, "true: also look in the project area as it is now; an object that was cut at the old edge grows along"),
+            k("take", "TAKE", Ty::Text, "all, new, changed, gone, measured (objects of which only the measured values are new), shape, kind:<kind> or property:<name>, several with ;"),
             k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
             k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),
             k("gone", "GONE", Ty::Choice(&["remove"]), "remove: also remove objects with own work that the supplier no longer has"),
@@ -771,7 +772,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_KLIC3D",
-        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), in IMKL colours. Without path the delivery imported last (not in managed mode).",
+        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), in IMKL colours. Without path the one delivery that is in this drawing (not in managed mode); with none or several in it, or its file gone, the answer asks for the path. Where no ground height is known within 80 m a cable is not drawn: a text stands there and the answer names it.",
         args: &[w("path", Ty::Path, "KLIC delivery: the Kadaster zip, or its extracted GI_gebiedsinformatielevering_*.xml"), k("scale", "VERGROOT", Ty::Num, "Thicken the tubes for overview pictures")],
     },
     Cmd {

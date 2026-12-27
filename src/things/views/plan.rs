@@ -6,7 +6,8 @@ use uuid::Uuid;
 use super::{status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
-use crate::things::kinds::{Footprint, Kind, Plan, Shape, Unit};
+use crate::sources::form::pieces;
+use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Shape, Unit, DATUM};
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
@@ -25,6 +26,9 @@ pub struct Drawn {
 }
 
 pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language: &str) -> String {
+    let unknown = |piece: &str| placeholders(piece).is_ok_and(|fields| fields.iter().any(|(name, _)| matches!(value(name), Value::Unknown(_))));
+    let shown: Option<String> = pieces(template).map(|pieces| pieces.into_iter().filter(|(piece, optional)| !(*optional && unknown(piece))).map(|(piece, _)| piece).collect());
+    let template = shown.as_deref().unwrap_or(template);
     let mut out = String::new();
     let mut rest = template;
     let (mut asked, mut known) = (0, 0);
@@ -32,11 +36,14 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         out.push_str(&rest[..open]);
         let Some(close) = rest[open..].find('}') else { break };
         let inner = &rest[open + 1..open + close];
-        let (name, unit) = match inner.split_once(':') {
-            Some((n, u)) => (n, Unit::parse(u)),
-            None => (inner, None),
-        };
+        rest = &rest[open + close + 1..];
+        let (name, unit) = inner.split_once(':').map_or((inner, None), |(name, unit)| (name, Some(unit)));
         let found = value(name);
+        if unit == Some(DATUM) {
+            out.push_str(&datum_words(&found, language));
+            continue;
+        }
+        let unit = unit.and_then(Unit::parse);
         asked += 1;
         let across = |metres: f64| super::number(metres / unit.map_or(1.0, Unit::to_si), language);
         let opening = kind.sizes_by(name).then(|| kind.bore(value).ok()).flatten().filter(|b| matches!(found, Value::Unknown(_)) || !b.is_round());
@@ -44,17 +51,23 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         out.push_str(&match found {
             _ if opening.is_some() => opening.map(|b| if b.is_round() { across(b.width) } else { format!("{}×{}", across(b.width), across(b.height)) }).unwrap_or_default(),
             Value::Number(n) => across(n),
-            Value::Elevation(e) => across(e.metres()),
+            Value::Elevation(e) => super::level(e.metres() / unit.map_or(1.0, Unit::to_si), language),
             Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });
-        rest = &rest[open + close + 1..];
     }
     if asked > 0 && known == 0 {
         return String::new();
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn datum_words(level: &Value, language: &str) -> String {
+    match level {
+        Value::Elevation(e) => e.datum().map_or_else(|| if language == "nl" { "(peil onbekend)" } else { "(datum unknown)" }.to_string(), |datum| datum.name()),
+        _ => String::new(),
+    }
 }
 
 pub fn label_text(kind: &Kind, language: &str, value: &dyn Fn(&str) -> Value) -> String {

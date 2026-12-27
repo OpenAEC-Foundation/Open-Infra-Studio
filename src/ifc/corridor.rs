@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::civiel::terrein::{overlay, Plane, Tin};
+use crate::quick_hash::QuickHash;
 
 pub type P3 = [f64; 3];
 
@@ -52,7 +53,7 @@ impl Edges {
 #[derive(Default)]
 struct Points {
     points: Vec<P3>,
-    index: HashMap<(i64, i64, i64), usize>,
+    index: HashMap<(i64, i64, i64), usize, QuickHash>,
 }
 
 impl Points {
@@ -85,7 +86,7 @@ pub struct Body {
 }
 
 fn finish(points: Vec<P3>, triangles: Vec<[usize; 3]>) -> Body {
-    let mut directed: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut directed: HashMap<(usize, usize), usize, QuickHash> = HashMap::with_capacity_and_hasher(triangles.len() * 3, QuickHash::default());
     for t in &triangles {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             *directed.entry((a, b)).or_default() += 1;
@@ -136,7 +137,12 @@ pub(super) fn earth_bodies(design: &Tin, ground: &Tin, fr: super::Frame) -> [Bod
             }
         }
     });
-    [true, false].map(|fill| earth_body(&pts.points, &under, &tris, fill))
+    let body = |fill| earth_body(&pts.points, &under, &tris, fill);
+    std::thread::scope(|scope| {
+        let fill = scope.spawn(|| body(true));
+        let cut = body(false);
+        [fill.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)), cut]
+    })
 }
 
 pub fn earth_body(points: &[P3], ground: &[Option<f64>], triangles: &[[usize; 3]], fill: bool) -> Body {
@@ -153,7 +159,7 @@ pub fn earth_body(points: &[P3], ground: &[Option<f64>], triangles: &[[usize; 3]
         let (top, bottom) = if fill { (p[2], g) } else { (g, p[2]) };
         ([p[0], p[1]], d, top, bottom)
     };
-    let mut uses: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut uses: HashMap<(usize, usize), usize, QuickHash> = HashMap::with_capacity_and_hasher(triangles.len() * 2, QuickHash::default());
     for t in triangles {
         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
             *uses.entry((a.min(b), a.max(b))).or_default() += 1;

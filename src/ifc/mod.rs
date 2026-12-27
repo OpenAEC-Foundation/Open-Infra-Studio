@@ -18,6 +18,7 @@ use crate::gis::site::Site;
 use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
+use crate::profielkader::kind_of_label;
 use crate::object_data::DrawingPoint;
 use crate::things::views::ifc::{self as things_ifc, Measure, Plan, Solid};
 use alignment::{HSeg, VKind, VSeg};
@@ -566,7 +567,8 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
             && !is_mesh
             && matches!(geo, Geo::Curve { .. })
             && ln.element == "G"
-            && ["verschuiving_m", "corridor", "ontwerpprofiel"].iter().all(|k| get(data, k).is_none()) =>
+            && ["verschuiving_m", "corridor"].iter().all(|k| get(data, k).is_none())
+            && kind_of_label(|key| get(data, key)).is_none() =>
         {
             Class { role: Role::Axis, ..class("IfcAlignment", None, ot) }
         }
@@ -1032,7 +1034,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let item = match (geo, e) {
             (Geo::Curve { pts, closed: false, .. }, _) if pts.len() >= 2 => {
                 let (Some(b0), Some(b1)) = (num("bob_van").or_else(|| num("bob_beginpunt_leiding")), num("bob_eindpunt_leiding").or_else(|| num("bob_naar"))) else { return Ok(None) };
-                let inner = num("binnendiameter").or_else(|| num("breedte_leiding")).filter(|d| *d > 10.0).map(|d| d / 1000.0);
+                let inner = num("binnendiameter").or_else(|| num("breedte_leiding")).or_else(|| num("diameter")).filter(|d| *d > 10.0).map(|d| d / 1000.0);
                 let Some(d) = inner else { return Ok(None) };
                 let t = num("wanddikte").unwrap_or(0.0).max(0.0) / 1000.0;
                 let (a, b) = (pts[0], pts[pts.len() - 1]);
@@ -1183,16 +1185,16 @@ impl<'a, W: Write> Exporter<'a, W> {
                 },
                 None => (nlcs::parse_layer(&layer).ok(), None),
             };
-            let data = attributes(fields);
-            if get(&data, "ontwerpprofiel").is_some() {
+            if crate::profielkader::is_profile_data(&fields) {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }
+            let data = attributes(fields);
             if get(&data, "bladen").is_some() {
                 skip("tekenblad en profielkader");
                 continue;
             }
-            if opt.no_texts && get(&data, "label").is_some() && get(&data, "vingerafdruk").is_some() {
+            if opt.no_texts && kind_of_label(|key| get(&data, key)).is_some() {
                 skip("tekst");
                 continue;
             }

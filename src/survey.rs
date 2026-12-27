@@ -107,9 +107,9 @@ pub(crate) fn stored_value(value: &Value) -> String {
     value.to_string()
 }
 
-fn visit_recorded(mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>) -> Result<(), String> {
+fn visit_recorded(in_sight: impl Fn(&String) -> bool, mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>) -> Result<(), String> {
     bridge::visit_query_pages(serde_json::json!({"type": "POINT", "xdata_app": bridge::XDATA_APP}), 5000, |e| {
-        if object_data::value(&e, KIND) != Some("survey") || !DrawingPoint::is_survey(&e) {
+        if object_data::value(&e, KIND) != Some("survey") || !DrawingPoint::is_survey(&e) || !in_sight(&e.common().layer) {
             return Ok(());
         }
         if let (Some(id), Some(number), Some(credit)) =
@@ -121,8 +121,8 @@ fn visit_recorded(mut visit: impl FnMut(&str, &str, &str) -> Result<(), String>)
     })
 }
 
-pub(crate) fn append_credits(credits: &mut Vec<String>) -> Result<(), String> {
-    visit_recorded(|_, _, credit| {
+pub(crate) fn append_credits(credits: &mut Vec<String>, in_sight: impl Fn(&String) -> bool) -> Result<(), String> {
+    visit_recorded(in_sight, |_, _, credit| {
         if !credits.iter().any(|c| c == credit) {
             credits.push(credit.to_owned());
         }
@@ -373,7 +373,8 @@ impl Description {
                 tr("Het dichtstbijzijnde punt ligt ver buiten het projectgebied. Controleer X/Y, het bronstelsel en het gebied.",
                     "The closest point is far outside the project area. Check X/Y order, source CRS and project area.")));
         }
-        let plan = Plan { id: self.id.clone(), source, source_crs, project_crs: site.crs.clone(), reference, rows, heights };
+        let position = crs::Position::after(Some(&source_crs), &site.crs, &[&transform]);
+        let plan = Plan { id: self.id.clone(), source, source_crs, project_crs: site.crs.clone(), position, reference, rows, heights };
         plan.unrecorded()?;
         Ok(plan)
     }
@@ -385,19 +386,19 @@ impl Description {
         let mut out = Out::default();
         let count = landmeten::draw_observations(&ctx, plan.rows.iter().map(|(p, f)| (p, f.as_slice())), &plan.source, &plan.reference, &mut out)?;
         let label = format!("{} {}", tr("Meetpunten", "Survey points"), plan.source);
-        bridge::with_import_undo(&label, || {
+        let refreshed = bridge::with_import_undo(&label, || {
             plan.unrecorded()?;
-            let handles = out.write_import(&label, "Landmeten")?;
-            landmeten::index_points(&handles, count);
-            Ok(())
+            let refreshed = out.write_import(&label, "Landmeten", plan.position.clone())?;
+            landmeten::index_points(&refreshed.drawn, count);
+            Ok(refreshed)
         })?;
         api::note("punten", count);
         api::note("met_hoogte", plan.heights.known);
         api::note("hoogtebereik_m", plan.heights.range);
         api::note("bron", self.id.clone());
         api::note("hoogtereferentie", plan.reference.datum.clone());
-        Ok(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
-            plan.heights.summary(count), self.height.datum, self.attribution))
+        Ok(refreshed.tell(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
+            plan.heights.summary(count), self.height.datum, self.attribution)))
     }
 }
 
@@ -406,6 +407,7 @@ pub(crate) struct Plan {
     source: String,
     pub source_crs: String,
     pub project_crs: String,
+    position: crs::Position,
     reference: HeightReference,
     rows: Vec<(SurveyPoint, Vec<(String, String)>)>,
     pub heights: Heights,
@@ -418,7 +420,7 @@ impl Plan {
 
     fn unrecorded(&self) -> Result<(), String> {
         let names: HashSet<&str> = self.rows.iter().map(|(p, _)| p.name.as_str()).collect();
-        visit_recorded(|id, number, _| {
+        visit_recorded(|_| true, |id, number, _| {
             if id == self.id && names.contains(number) {
                 return Err(format!("{id} · {number} · {}", tr("Dit meetpunt staat al in de tekening.", "This survey point is already in the drawing.")));
             }

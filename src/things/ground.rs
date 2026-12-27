@@ -4,7 +4,7 @@ use std::rc::Rc;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Vector3};
 
 use crate::civiel::heights::HeightReference;
-use crate::civiel::levering;
+use crate::civiel::levering::{self, Terrains};
 use crate::civiel::terrein::{clip_to_triangle, terrain_status, Plane};
 use crate::datum::Datum;
 use crate::gis::crs::XY;
@@ -82,13 +82,17 @@ pub struct Ground {
 
 impl Ground {
     pub fn read(doc: &CadDocument, unit: f64) -> Result<Option<Ground>, String> {
-        let surface = levering::Ground::read(doc, &[STATUS])?;
+        Ground::of(&Terrains::of(doc), unit)
+    }
+
+    pub fn of(terrains: &Terrains, unit: f64) -> Result<Option<Ground>, String> {
+        let surface = terrains.ground(&[STATUS])?;
         if surface.is_empty() {
             return Ok(None);
         }
         let datum = surface.reference().ok().as_ref().and_then(datum_of);
         let names = surface.names();
-        Ok(Some(Ground { surface: Rc::new(RefCell::new(surface)), unit, raise: None, datum, names, print: print(doc.entities()) }))
+        Ok(Some(Ground { surface: Rc::new(RefCell::new(surface)), unit, raise: None, datum, names, print: print(terrains.doc.entities()) }))
     }
 
     pub fn raised(&self, datum: Datum, raise: Raise) -> Ground {

@@ -2,9 +2,9 @@
   "attribution": "Datenquelle: Land Tirol - data.tirol.gv.at",
   "axis_order": "auto",
   "check": {
-    "by": "checker-ceuk-six",
-    "checked": "2026-12-22T20:25:35.124377121+01:00",
-    "digest": "948a72989e5d8b40",
+    "by": "checker-gap-78",
+    "checked": "2026-12-24T17:29:52.634968100+01:00",
+    "digest": "d30e0db35f2ea141",
     "expect": {
       "values": [
         {
@@ -14,7 +14,7 @@
           "tolerance": 0.05
         },
         {
-          "equals": 18.2,
+          "equals": 20.900000000000002,
           "id": "330931",
           "property": "roof_height",
           "tolerance": 0.01
@@ -26,7 +26,7 @@
           "tolerance": 0.05
         },
         {
-          "equals": 19.2,
+          "equals": 21.5,
           "id": "470299",
           "property": "roof_height",
           "tolerance": 0.01
@@ -38,8 +38,14 @@
           "tolerance": 0.05
         },
         {
-          "equals": 2.3000000000000003,
+          "equals": 6.8,
           "id": "17270",
+          "property": "roof_height",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 18.1,
+          "id": "17837",
           "property": "roof_height",
           "tolerance": 0.01
         }
@@ -92,12 +98,12 @@
         "says": "Gebäudebestand (Dachflächen als Polygon) manuell erfasst aus Fernerkundungsdaten"
       },
       "properties.roof_height": {
-        "at": "field GEB_HOEHE_MEDIAN",
-        "says": "GEB_HOEHE_MEDIAN"
+        "at": "field GEB_HOEHE_MAX",
+        "says": "GEB_HOEHE_MAX"
       },
       "properties.roof_height.missing": {
-        "at": "field GEB_HOEHE_MEDIAN",
-        "says": "GEB_HOEHE_MEDIAN"
+        "at": "field GEB_HOEHE_MAX",
+        "says": "GEB_HOEHE_MAX"
       },
       "properties.roof_height.unit": {
         "measured": {
@@ -110,774 +116,774 @@
               },
               "unit": "m"
             },
-            "by": "agent-ceuk",
+            "by": "repair-gap-10",
             "expect": [
               -5.0,
               5.0
             ],
             "objects": 152,
-            "on": "2026-12-22",
-            "result": "152 roofs in Innsbruck: DOM_MEDIAN minus the terrain in metres (Terrarium tiles, zoom 14) minus the value lies between -1.84 and 1.71 m read as metres (median -0.05 m); read as feet the median difference is 12.24 m.",
+            "on": "2026-12-24",
+            "result": "152 roofs in Innsbruck: DOM_MAX minus the terrain in metres (Terrarium tiles, zoom 14, as read on 2026-12-22 by agent-ceuk) minus GEB_HOEHE_MAX lies between -4.24 and 0.32 m read as metres (median -0.06 m); read as feet the median difference is 14.12 m.",
             "rows": [
               {
                 "id": "319075",
-                "reference": 19.86,
-                "value": 20
+                "reference": 21.16,
+                "value": 21.3
               },
               {
                 "id": "464362",
-                "reference": 20.36,
-                "value": 20.5
+                "reference": 21.26,
+                "value": 21.400000000000002
               },
               {
                 "id": "350141",
-                "reference": 18.9,
-                "value": 19
+                "reference": 20.4,
+                "value": 20.6
               },
               {
                 "id": "330931",
-                "reference": 18.19,
-                "value": 18.2
+                "reference": 20.79,
+                "value": 20.900000000000002
               },
               {
                 "id": "465166",
-                "reference": 7.45,
-                "value": 8.1
+                "reference": 9.05,
+                "value": 10
               },
               {
                 "id": "17671",
-                "reference": 26.74,
-                "value": 27
+                "reference": 27.74,
+                "value": 28
               },
               {
                 "id": "334499",
-                "reference": 6.56,
-                "value": 6.6000000000000005
+                "reference": 8.56,
+                "value": 8.700000000000001
               },
               {
                 "id": "328671",
-                "reference": 17.7,
-                "value": 17.8
+                "reference": 21.4,
+                "value": 21.5
               },
               {
                 "id": "470299",
-                "reference": 19.18,
-                "value": 19.2
-              },
-              {
-                "id": "350142",
-                "reference": 17.17,
-                "value": 17.3
-              },
-              {
-                "id": "17270",
-                "reference": 2.36,
-                "value": 2.3000000000000003
-              },
-              {
-                "id": "329140",
-                "reference": 17.32,
-                "value": 17.5
-              },
-              {
-                "id": "349352",
-                "reference": 17.53,
-                "value": 17.6
-              },
-              {
-                "id": "466801",
-                "reference": 17.49,
-                "value": 17.6
-              },
-              {
-                "id": "359594",
-                "reference": 22.11,
-                "value": 22.2
-              },
-              {
-                "id": "331668",
-                "reference": 9.17,
-                "value": 9.200000000000001
-              },
-              {
-                "id": "315515",
-                "reference": 18.11,
-                "value": 18.1
-              },
-              {
-                "id": "330955",
-                "reference": 17.6,
-                "value": 17.8
-              },
-              {
-                "id": "349393",
                 "reference": 21.48,
                 "value": 21.5
               },
               {
-                "id": "357820",
-                "reference": 0.81,
-                "value": 2.4
+                "id": "350142",
+                "reference": 19.87,
+                "value": 19.900000000000002
               },
               {
-                "id": "334505",
-                "reference": 17.59,
-                "value": 17.8
+                "id": "17270",
+                "reference": 6.86,
+                "value": 6.8
               },
               {
-                "id": "1948",
-                "reference": 15.86,
-                "value": 15.9
+                "id": "329140",
+                "reference": 19.62,
+                "value": 19.8
               },
               {
-                "id": "461011",
-                "reference": 17.98,
-                "value": 18.1
+                "id": "349352",
+                "reference": 20.23,
+                "value": 20.3
               },
               {
-                "id": "357808",
-                "reference": 17.53,
-                "value": 17.7
+                "id": "466801",
+                "reference": 19.69,
+                "value": 19.7
               },
               {
-                "id": "471860",
-                "reference": 4.78,
-                "value": 5.1000000000000005
+                "id": "359594",
+                "reference": 24.31,
+                "value": 24.6
               },
               {
-                "id": "315530",
-                "reference": 17.61,
-                "value": 17.7
-              },
-              {
-                "id": "322122",
-                "reference": 17.68,
-                "value": 17.7
-              },
-              {
-                "id": "465909",
-                "reference": 17.58,
-                "value": 17.5
-              },
-              {
-                "id": "321381",
-                "reference": 17.45,
-                "value": 17.6
-              },
-              {
-                "id": "330226",
-                "reference": 0.87,
-                "value": 2.6
-              },
-              {
-                "id": "1450",
-                "reference": 10.13,
-                "value": 9.8
-              },
-              {
-                "id": "311840",
-                "reference": 9.66,
-                "value": 11.5
-              },
-              {
-                "id": "323937",
-                "reference": 17.62,
-                "value": 17.900000000000002
-              },
-              {
-                "id": "329132",
-                "reference": 20.3,
-                "value": 20.1
-              },
-              {
-                "id": "466793",
-                "reference": 17.5,
-                "value": 17.6
-              },
-              {
-                "id": "330953",
-                "reference": 19.04,
+                "id": "331668",
+                "reference": 19.27,
                 "value": 19.1
               },
               {
-                "id": "317651",
-                "reference": 17.97,
-                "value": 18.1
+                "id": "315515",
+                "reference": 20.81,
+                "value": 20.900000000000002
               },
               {
-                "id": "330947",
-                "reference": 18.56,
-                "value": 18.6
+                "id": "330955",
+                "reference": 18.7,
+                "value": 18.900000000000002
               },
               {
-                "id": "358830",
-                "reference": 17.99,
-                "value": 18.1
+                "id": "349393",
+                "reference": 25.08,
+                "value": 25.1
               },
               {
-                "id": "360992",
-                "reference": 17.94,
-                "value": 17.900000000000002
+                "id": "357820",
+                "reference": 6.51,
+                "value": 7.7
               },
               {
-                "id": "463396",
-                "reference": 10.11,
-                "value": 10.200000000000001
+                "id": "334505",
+                "reference": 20.59,
+                "value": 20.7
               },
               {
-                "id": "358593",
-                "reference": 9.45,
-                "value": 9.3
+                "id": "1948",
+                "reference": 18.46,
+                "value": 18.5
               },
               {
-                "id": "329897",
-                "reference": 21.63,
-                "value": 21.3
+                "id": "461011",
+                "reference": 20.48,
+                "value": 20.6
               },
               {
-                "id": "329133",
-                "reference": 18.45,
-                "value": 18.400000000000002
+                "id": "357808",
+                "reference": 20.23,
+                "value": 20.3
               },
               {
-                "id": "360219",
-                "reference": 17.48,
-                "value": 17.5
+                "id": "471860",
+                "reference": 10.48,
+                "value": 11
               },
               {
-                "id": "349379",
-                "reference": 17.49,
-                "value": 17.6
+                "id": "315530",
+                "reference": 21.61,
+                "value": 21.8
               },
               {
-                "id": "330948",
-                "reference": 17.67,
-                "value": 17.900000000000002
+                "id": "322122",
+                "reference": 21.28,
+                "value": 21.400000000000002
               },
               {
-                "id": "329127",
-                "reference": 19.67,
-                "value": 19.6
+                "id": "465909",
+                "reference": 20.48,
+                "value": 20.6
               },
               {
-                "id": "492968",
-                "reference": 20.26,
+                "id": "321381",
+                "reference": 19.35,
+                "value": 19.400000000000002
+              },
+              {
+                "id": "330226",
+                "reference": 4.77,
+                "value": 6.4
+              },
+              {
+                "id": "1450",
+                "reference": 11.03,
+                "value": 13.700000000000001
+              },
+              {
+                "id": "311840",
+                "reference": 9.86,
+                "value": 14.1
+              },
+              {
+                "id": "323937",
+                "reference": 20.02,
+                "value": 20.3
+              },
+              {
+                "id": "329132",
+                "reference": 22.3,
+                "value": 22
+              },
+              {
+                "id": "466793",
+                "reference": 20.2,
                 "value": 20.2
               },
               {
-                "id": "468732",
-                "reference": 18.2,
-                "value": 18.1
+                "id": "330953",
+                "reference": 21.74,
+                "value": 21.8
               },
               {
-                "id": "1611",
-                "reference": 11.76,
-                "value": 11.8
+                "id": "317651",
+                "reference": 21.47,
+                "value": 21.5
               },
               {
-                "id": "471875",
-                "reference": 18.49,
-                "value": 18.6
+                "id": "330947",
+                "reference": 21.16,
+                "value": 21.2
               },
               {
-                "id": "311841",
-                "reference": 10.11,
-                "value": 11.6
+                "id": "358830",
+                "reference": 20.39,
+                "value": 20.5
               },
               {
-                "id": "463574",
-                "reference": 16.65,
-                "value": 16.6
+                "id": "360992",
+                "reference": 20.64,
+                "value": 20.400000000000002
               },
               {
-                "id": "360394",
-                "reference": 14.09,
-                "value": 14.200000000000001
+                "id": "463396",
+                "reference": 11.51,
+                "value": 14
               },
               {
-                "id": "328675",
-                "reference": 3.65,
-                "value": 3.6
+                "id": "358593",
+                "reference": 14.05,
+                "value": 14
               },
               {
-                "id": "331678",
-                "reference": 19.23,
-                "value": 19.3
+                "id": "329897",
+                "reference": 32.83,
+                "value": 32.8
               },
               {
-                "id": "18245",
-                "reference": 3.82,
-                "value": 3.8000000000000003
+                "id": "329133",
+                "reference": 19.95,
+                "value": 19.8
               },
               {
-                "id": "469496",
-                "reference": 17.94,
-                "value": 18.2
+                "id": "360219",
+                "reference": 20.98,
+                "value": 21
               },
               {
-                "id": "492410",
-                "reference": 17.61,
-                "value": 17.400000000000002
+                "id": "349379",
+                "reference": 19.59,
+                "value": 19.7
               },
               {
-                "id": "348363",
-                "reference": 17.18,
-                "value": 17.2
-              },
-              {
-                "id": "322114",
-                "reference": 18.36,
-                "value": 18.400000000000002
-              },
-              {
-                "id": "348369",
+                "id": "330948",
                 "reference": 19.27,
                 "value": 19.3
               },
               {
-                "id": "324490",
-                "reference": 18.75,
-                "value": 18.6
-              },
-              {
-                "id": "1780",
-                "reference": 10.61,
-                "value": 10.5
-              },
-              {
-                "id": "466674",
-                "reference": 17.83,
-                "value": 17.7
-              },
-              {
-                "id": "1883",
-                "reference": 18.67,
-                "value": 18.7
-              },
-              {
-                "id": "17767",
-                "reference": 17.02,
-                "value": 17.1
-              },
-              {
-                "id": "466691",
-                "reference": 18.85,
-                "value": 18.900000000000002
-              },
-              {
-                "id": "330206",
-                "reference": 6.6,
-                "value": 6.4
-              },
-              {
-                "id": "327893",
-                "reference": 19.24,
-                "value": 19.400000000000002
-              },
-              {
-                "id": "18055",
-                "reference": 9.08,
-                "value": 9
-              },
-              {
-                "id": "462059",
-                "reference": 20.27,
+                "id": "329127",
+                "reference": 20.47,
                 "value": 20.400000000000002
               },
               {
-                "id": "324243",
-                "reference": 18.15,
-                "value": 18.2
+                "id": "492968",
+                "reference": 21.06,
+                "value": 21.3
               },
               {
-                "id": "323745",
-                "reference": 17.01,
-                "value": 17.1
+                "id": "468732",
+                "reference": 20.2,
+                "value": 20.5
               },
               {
-                "id": "17869",
-                "reference": 16.27,
-                "value": 16.4
+                "id": "1611",
+                "reference": 15.76,
+                "value": 15.8
               },
               {
-                "id": "314760",
-                "reference": 17.57,
-                "value": 17.5
+                "id": "471875",
+                "reference": 22.19,
+                "value": 22.2
               },
               {
-                "id": "1642",
-                "reference": 19.09,
-                "value": 18.8
+                "id": "311841",
+                "reference": 10.71,
+                "value": 13.700000000000001
               },
               {
-                "id": "312513",
-                "reference": 16.83,
-                "value": 16.8
-              },
-              {
-                "id": "322151",
-                "reference": 6.39,
-                "value": 6.6000000000000005
-              },
-              {
-                "id": "311734",
-                "reference": 6.28,
-                "value": 6.2
-              },
-              {
-                "id": "314534",
-                "reference": 7.41,
-                "value": 7.4
-              },
-              {
-                "id": "360207",
-                "reference": 16.78,
-                "value": 16.8
-              },
-              {
-                "id": "360201",
-                "reference": 16.61,
-                "value": 16.7
-              },
-              {
-                "id": "358627",
-                "reference": 20.92,
-                "value": 21
-              },
-              {
-                "id": "315547",
-                "reference": 18.54,
-                "value": 18.5
-              },
-              {
-                "id": "471880",
-                "reference": 18.38,
-                "value": 18.400000000000002
-              },
-              {
-                "id": "461097",
-                "reference": 18.31,
-                "value": 18.400000000000002
-              },
-              {
-                "id": "322912",
-                "reference": 2.68,
-                "value": 2.8000000000000003
-              },
-              {
-                "id": "348915",
-                "reference": 4.19,
-                "value": 4.2
-              },
-              {
-                "id": "317525",
-                "reference": 19.37,
-                "value": 19.2
-              },
-              {
-                "id": "327930",
-                "reference": 18.78,
-                "value": 18.8
-              },
-              {
-                "id": "461114",
-                "reference": 20.43,
-                "value": 20.400000000000002
-              },
-              {
-                "id": "17365",
-                "reference": 26.81,
-                "value": 27
-              },
-              {
-                "id": "312512",
-                "reference": 19.43,
-                "value": 19.5
-              },
-              {
-                "id": "358824",
-                "reference": 4.3,
-                "value": 4.5
-              },
-              {
-                "id": "464397",
-                "reference": 13.32,
-                "value": 13.3
-              },
-              {
-                "id": "331708",
-                "reference": 6.14,
-                "value": 6.2
-              },
-              {
-                "id": "322897",
-                "reference": 13.48,
-                "value": 13.3
-              },
-              {
-                "id": "461042",
-                "reference": 17.65,
-                "value": 17.7
-              },
-              {
-                "id": "17837",
-                "reference": 6.93,
-                "value": 6.7
-              },
-              {
-                "id": "330211",
-                "reference": 1.34,
-                "value": 2.5
-              },
-              {
-                "id": "461025",
-                "reference": 17.26,
-                "value": 17.400000000000002
-              },
-              {
-                "id": "358592",
-                "reference": 6.05,
-                "value": 6.1000000000000005
-              },
-              {
-                "id": "323719",
-                "reference": 11.89,
-                "value": 11.700000000000001
-              },
-              {
-                "id": "313248",
-                "reference": 16.94,
-                "value": 17
-              },
-              {
-                "id": "321394",
-                "reference": 19.23,
-                "value": 19.3
-              },
-              {
-                "id": "332326",
-                "reference": 9.96,
-                "value": 11.8
-              },
-              {
-                "id": "357796",
-                "reference": 20.58,
-                "value": 20.7
-              },
-              {
-                "id": "327898",
-                "reference": 19.04,
-                "value": 19.1
-              },
-              {
-                "id": "321380",
-                "reference": 18.26,
-                "value": 18.2
-              },
-              {
-                "id": "314038",
-                "reference": 17.42,
-                "value": 17.3
-              },
-              {
-                "id": "322138",
-                "reference": 17.65,
-                "value": 17.7
-              },
-              {
-                "id": "315511",
-                "reference": 18.68,
+                "id": "463574",
+                "reference": 18.65,
                 "value": 18.6
               },
               {
-                "id": "329134",
-                "reference": 18.46,
-                "value": 18.400000000000002
-              },
-              {
-                "id": "465893",
+                "id": "360394",
                 "reference": 19.39,
                 "value": 19.400000000000002
               },
               {
+                "id": "328675",
+                "reference": 6.25,
+                "value": 6.4
+              },
+              {
+                "id": "331678",
+                "reference": 21.23,
+                "value": 21.3
+              },
+              {
+                "id": "18245",
+                "reference": 8.82,
+                "value": 8.9
+              },
+              {
+                "id": "469496",
+                "reference": 20.44,
+                "value": 20.6
+              },
+              {
+                "id": "492410",
+                "reference": 27.61,
+                "value": 27.900000000000002
+              },
+              {
+                "id": "348363",
+                "reference": 18.98,
+                "value": 19.1
+              },
+              {
+                "id": "322114",
+                "reference": 21.36,
+                "value": 21.400000000000002
+              },
+              {
+                "id": "348369",
+                "reference": 21.67,
+                "value": 21.7
+              },
+              {
+                "id": "324490",
+                "reference": 20.15,
+                "value": 20.1
+              },
+              {
+                "id": "1780",
+                "reference": 12.91,
+                "value": 12.8
+              },
+              {
+                "id": "466674",
+                "reference": 20.23,
+                "value": 20.400000000000002
+              },
+              {
+                "id": "1883",
+                "reference": 21.17,
+                "value": 21.3
+              },
+              {
+                "id": "17767",
+                "reference": 32.52,
+                "value": 32.7
+              },
+              {
+                "id": "466691",
+                "reference": 22.15,
+                "value": 22.2
+              },
+              {
+                "id": "330206",
+                "reference": 9.7,
+                "value": 10.9
+              },
+              {
+                "id": "327893",
+                "reference": 23.74,
+                "value": 23.8
+              },
+              {
+                "id": "18055",
+                "reference": 10.18,
+                "value": 11.3
+              },
+              {
+                "id": "462059",
+                "reference": 26.47,
+                "value": 26.5
+              },
+              {
+                "id": "324243",
+                "reference": 20.85,
+                "value": 20.900000000000002
+              },
+              {
+                "id": "323745",
+                "reference": 19.01,
+                "value": 19.2
+              },
+              {
+                "id": "17869",
+                "reference": 18.27,
+                "value": 18.1
+              },
+              {
+                "id": "314760",
+                "reference": 20.37,
+                "value": 20.3
+              },
+              {
+                "id": "1642",
+                "reference": 21.59,
+                "value": 21.6
+              },
+              {
+                "id": "312513",
+                "reference": 19.53,
+                "value": 19.6
+              },
+              {
+                "id": "322151",
+                "reference": 16.59,
+                "value": 16.9
+              },
+              {
+                "id": "311734",
+                "reference": 7.68,
+                "value": 7.6000000000000005
+              },
+              {
+                "id": "314534",
+                "reference": 8.71,
+                "value": 8.700000000000001
+              },
+              {
+                "id": "360207",
+                "reference": 19.88,
+                "value": 20
+              },
+              {
+                "id": "360201",
+                "reference": 19.61,
+                "value": 19.7
+              },
+              {
+                "id": "358627",
+                "reference": 22.42,
+                "value": 22.400000000000002
+              },
+              {
+                "id": "315547",
+                "reference": 20.94,
+                "value": 20.900000000000002
+              },
+              {
+                "id": "471880",
+                "reference": 20.88,
+                "value": 20.900000000000002
+              },
+              {
+                "id": "461097",
+                "reference": 20.91,
+                "value": 20.900000000000002
+              },
+              {
+                "id": "322912",
+                "reference": 2.98,
+                "value": 3.4
+              },
+              {
+                "id": "348915",
+                "reference": 6.19,
+                "value": 6.3
+              },
+              {
+                "id": "317525",
+                "reference": 21.87,
+                "value": 21.900000000000002
+              },
+              {
+                "id": "327930",
+                "reference": 20.38,
+                "value": 20.400000000000002
+              },
+              {
+                "id": "461114",
+                "reference": 28.23,
+                "value": 28
+              },
+              {
+                "id": "17365",
+                "reference": 28.61,
+                "value": 28.8
+              },
+              {
+                "id": "312512",
+                "reference": 21.63,
+                "value": 21.7
+              },
+              {
+                "id": "358824",
+                "reference": 12.0,
+                "value": 12.200000000000001
+              },
+              {
+                "id": "464397",
+                "reference": 16.42,
+                "value": 16.4
+              },
+              {
+                "id": "331708",
+                "reference": 8.54,
+                "value": 8.6
+              },
+              {
+                "id": "322897",
+                "reference": 16.48,
+                "value": 16.2
+              },
+              {
+                "id": "461042",
+                "reference": 20.55,
+                "value": 20.5
+              },
+              {
+                "id": "17837",
+                "reference": 18.03,
+                "value": 18.1
+              },
+              {
+                "id": "330211",
+                "reference": 4.74,
+                "value": 6.1000000000000005
+              },
+              {
+                "id": "461025",
+                "reference": 20.16,
+                "value": 20.2
+              },
+              {
+                "id": "358592",
+                "reference": 9.05,
+                "value": 9.200000000000001
+              },
+              {
+                "id": "323719",
+                "reference": 12.99,
+                "value": 13.1
+              },
+              {
+                "id": "313248",
+                "reference": 19.94,
+                "value": 19.900000000000002
+              },
+              {
+                "id": "321394",
+                "reference": 21.63,
+                "value": 21.7
+              },
+              {
+                "id": "332326",
+                "reference": 10.36,
+                "value": 13.700000000000001
+              },
+              {
+                "id": "357796",
+                "reference": 22.68,
+                "value": 22.900000000000002
+              },
+              {
+                "id": "327898",
+                "reference": 21.24,
+                "value": 21.3
+              },
+              {
+                "id": "321380",
+                "reference": 20.86,
+                "value": 20.900000000000002
+              },
+              {
+                "id": "314038",
+                "reference": 19.42,
+                "value": 19.1
+              },
+              {
+                "id": "322138",
+                "reference": 19.85,
+                "value": 19.900000000000002
+              },
+              {
+                "id": "315511",
+                "reference": 22.08,
+                "value": 22.1
+              },
+              {
+                "id": "329134",
+                "reference": 21.56,
+                "value": 21.400000000000002
+              },
+              {
+                "id": "465893",
+                "reference": 21.89,
+                "value": 21.900000000000002
+              },
+              {
                 "id": "357801",
-                "reference": 17.74,
-                "value": 17.900000000000002
-              },
-              {
-                "id": "349363",
-                "reference": 26.69,
-                "value": 26.7
-              },
-              {
-                "id": "360383",
-                "reference": 18.33,
-                "value": 18.400000000000002
-              },
-              {
-                "id": "350943",
-                "reference": 5.95,
-                "value": 6
-              },
-              {
-                "id": "335540",
-                "reference": 5.83,
-                "value": 5.9
-              },
-              {
-                "id": "348381",
-                "reference": 18.71,
-                "value": 18.7
-              },
-              {
-                "id": "314492",
                 "reference": 20.34,
                 "value": 20.400000000000002
               },
               {
-                "id": "491784",
-                "reference": 20.78,
-                "value": 20.8
+                "id": "349363",
+                "reference": 27.99,
+                "value": 28
               },
               {
-                "id": "334504",
-                "reference": 17.54,
-                "value": 17.6
+                "id": "360383",
+                "reference": 21.13,
+                "value": 21.2
               },
               {
-                "id": "468730",
-                "reference": 18.33,
-                "value": 18.5
+                "id": "350943",
+                "reference": 12.15,
+                "value": 12.3
               },
               {
-                "id": "463583",
-                "reference": 17.97,
-                "value": 18.1
-              },
-              {
-                "id": "471114",
-                "reference": 13.61,
-                "value": 13.700000000000001
-              },
-              {
-                "id": "463397",
-                "reference": 10.67,
-                "value": 9
-              },
-              {
-                "id": "319885",
-                "reference": 18.06,
-                "value": 18.1
-              },
-              {
-                "id": "466792",
-                "reference": 11.87,
+                "id": "335540",
+                "reference": 11.83,
                 "value": 11.9
               },
               {
+                "id": "348381",
+                "reference": 20.91,
+                "value": 20.900000000000002
+              },
+              {
+                "id": "314492",
+                "reference": 24.14,
+                "value": 24.2
+              },
+              {
+                "id": "491784",
+                "reference": 22.28,
+                "value": 22.2
+              },
+              {
+                "id": "334504",
+                "reference": 21.14,
+                "value": 21.3
+              },
+              {
+                "id": "468730",
+                "reference": 20.83,
+                "value": 21
+              },
+              {
+                "id": "463583",
+                "reference": 20.47,
+                "value": 20.5
+              },
+              {
+                "id": "471114",
+                "reference": 17.71,
+                "value": 18.1
+              },
+              {
+                "id": "463397",
+                "reference": 11.17,
+                "value": 13.200000000000001
+              },
+              {
+                "id": "319885",
+                "reference": 20.56,
+                "value": 20.6
+              },
+              {
+                "id": "466792",
+                "reference": 14.37,
+                "value": 14.3
+              },
+              {
                 "id": "331673",
-                "reference": 3.01,
-                "value": 3.1
+                "reference": 11.71,
+                "value": 11.700000000000001
               },
               {
                 "id": "463683",
-                "reference": 18.77,
-                "value": 18.7
+                "reference": 21.27,
+                "value": 21.3
               },
               {
                 "id": "330954",
-                "reference": 17.81,
-                "value": 17.900000000000002
+                "reference": 19.61,
+                "value": 19.6
               },
               {
                 "id": "350144",
-                "reference": 18.36,
-                "value": 18.400000000000002
+                "reference": 21.56,
+                "value": 21.5
               },
               {
                 "id": "358800",
-                "reference": 20.34,
-                "value": 20.5
+                "reference": 22.24,
+                "value": 22.6
               },
               {
                 "id": "464379",
-                "reference": 16.58,
-                "value": 16.7
-              },
-              {
-                "id": "349383",
-                "reference": 4.35,
-                "value": 4.4
-              },
-              {
-                "id": "470301",
-                "reference": 16.91,
-                "value": 17.3
-              },
-              {
-                "id": "359593",
-                "reference": 19.42,
-                "value": 19.400000000000002
-              },
-              {
-                "id": "17387",
-                "reference": 20.44,
-                "value": 20.5
-              },
-              {
-                "id": "357824",
-                "reference": 16.14,
-                "value": 16.2
-              },
-              {
-                "id": "313270",
-                "reference": 18.31,
-                "value": 18.400000000000002
-              },
-              {
-                "id": "17888",
-                "reference": 19.87,
-                "value": 20
-              },
-              {
-                "id": "314040",
-                "reference": 19.68,
+                "reference": 19.48,
                 "value": 19.7
               },
               {
+                "id": "349383",
+                "reference": 13.95,
+                "value": 14.200000000000001
+              },
+              {
+                "id": "470301",
+                "reference": 20.21,
+                "value": 20.7
+              },
+              {
+                "id": "359593",
+                "reference": 22.52,
+                "value": 22.400000000000002
+              },
+              {
+                "id": "17387",
+                "reference": 22.94,
+                "value": 23
+              },
+              {
+                "id": "357824",
+                "reference": 18.34,
+                "value": 18.400000000000002
+              },
+              {
+                "id": "313270",
+                "reference": 20.61,
+                "value": 20.6
+              },
+              {
+                "id": "17888",
+                "reference": 21.67,
+                "value": 21.900000000000002
+              },
+              {
+                "id": "314040",
+                "reference": 21.88,
+                "value": 21.900000000000002
+              },
+              {
                 "id": "465152",
-                "reference": 17.73,
-                "value": 17.7
+                "reference": 20.23,
+                "value": 20.1
               },
               {
                 "id": "465933",
-                "reference": 16.8,
-                "value": 16.8
+                "reference": 19.7,
+                "value": 19.7
               },
               {
                 "id": "328690",
-                "reference": 7.74,
-                "value": 7.9
+                "reference": 16.94,
+                "value": 16.9
               },
               {
                 "id": "372186",
-                "reference": 11.01,
-                "value": 9.3
+                "reference": 11.71,
+                "value": 13.5
               },
               {
                 "id": "443486",
-                "reference": 17.39,
-                "value": 17.400000000000002
+                "reference": 20.69,
+                "value": 20.8
               },
               {
                 "id": "2073",
-                "reference": 8.86,
-                "value": 9
+                "reference": 9.66,
+                "value": 9.8
               },
               {
                 "id": "392715",
-                "reference": 17.69,
-                "value": 17.7
+                "reference": 20.49,
+                "value": 20.6
               }
             ],
             "sample": {
@@ -899,1242 +905,932 @@
               },
               "unit": "m"
             },
-            "by": "checker-ceuk-six",
+            "by": "checker-gap-70",
             "expect": [
               -5.0,
               5.0
             ],
-            "objects": 244,
-            "on": "2026-12-22",
-            "result": "244 roofs in Kitzbühel: DOM_MEDIAN minus the terrain in metres (Terrarium tiles, zoom 14) minus the value lies between -2.18 and 3.54 m read as metres (median 0.00 m); read as feet the median difference is 6.73 m.",
+            "objects": 182,
+            "on": "2026-12-24",
+            "result": "All 182 roofs of more than 100 m2 in a square of 500 m in Kundl: DOM_MAX minus the terrain in metres (Terrarium tiles, zoom 14) under the middle of the roof minus GEB_HOEHE_MAX lies between -3.16 and 1.45 m read as metres (median 0.12 m); read as feet the median difference is 6.94 m.",
             "rows": [
               {
-                "id": "372351",
-                "reference": 9.94,
+                "id": "152678",
+                "reference": 10.95,
+                "value": 10.6
+              },
+              {
+                "id": "114782",
+                "reference": 7.14,
+                "value": 7
+              },
+              {
+                "id": "145917",
+                "reference": 10.55,
                 "value": 10.5
               },
               {
-                "id": "156330",
-                "reference": 11.31,
-                "value": 11.4
+                "id": "133585",
+                "reference": 25.68,
+                "value": 25
               },
               {
-                "id": "85422",
-                "reference": 7.98,
-                "value": 8
+                "id": "398531",
+                "reference": 11.33,
+                "value": 11.3
               },
               {
-                "id": "148195",
-                "reference": 8.77,
-                "value": 8.8
+                "id": "147485",
+                "reference": 12.58,
+                "value": 12.4
               },
               {
-                "id": "140630",
-                "reference": 3.09,
-                "value": 3
-              },
-              {
-                "id": "141294",
-                "reference": 4.59,
-                "value": 4.4
-              },
-              {
-                "id": "145376",
-                "reference": 15.13,
-                "value": 17.1
-              },
-              {
-                "id": "85585",
-                "reference": 4.8,
-                "value": 5.1000000000000005
-              },
-              {
-                "id": "346449",
-                "reference": 0.35,
-                "value": 0.1
-              },
-              {
-                "id": "145370",
-                "reference": 3.27,
-                "value": 2.7
-              },
-              {
-                "id": "150371",
-                "reference": 16.38,
-                "value": 16.2
-              },
-              {
-                "id": "138517",
-                "reference": 15.15,
-                "value": 14.8
-              },
-              {
-                "id": "144274",
-                "reference": 12.19,
-                "value": 12.1
-              },
-              {
-                "id": "137836",
-                "reference": 10.49,
-                "value": 10.1
-              },
-              {
-                "id": "137830",
-                "reference": 11.78,
+                "id": "148124",
+                "reference": 11.85,
                 "value": 11.9
               },
               {
-                "id": "60226",
-                "reference": 11.38,
-                "value": 11.5
+                "id": "148842",
+                "reference": 11.25,
+                "value": 11.4
               },
               {
-                "id": "144474",
-                "reference": 12.16,
-                "value": 11.700000000000001
-              },
-              {
-                "id": "32667",
-                "reference": 9.7,
-                "value": 9.5
-              },
-              {
-                "id": "157693",
-                "reference": 3.63,
-                "value": 3.6
-              },
-              {
-                "id": "159210",
-                "reference": 13.05,
-                "value": 13.1
-              },
-              {
-                "id": "140641",
-                "reference": 3.77,
-                "value": 3.8000000000000003
-              },
-              {
-                "id": "140618",
-                "reference": 12.57,
-                "value": 11.8
-              },
-              {
-                "id": "150368",
-                "reference": 11.42,
-                "value": 11
-              },
-              {
-                "id": "144440",
-                "reference": 13.95,
-                "value": 14.1
-              },
-              {
-                "id": "140624",
-                "reference": 6.94,
-                "value": 6.8
-              },
-              {
-                "id": "149850",
-                "reference": 11.37,
-                "value": 11.5
-              },
-              {
-                "id": "372354",
-                "reference": 12.26,
-                "value": 12.200000000000001
-              },
-              {
-                "id": "85579",
-                "reference": 8.76,
-                "value": 8.8
-              },
-              {
-                "id": "145350",
-                "reference": 3.64,
-                "value": 3.6
-              },
-              {
-                "id": "85588",
-                "reference": 9.18,
-                "value": 9
-              },
-              {
-                "id": "159058",
-                "reference": 11.66,
-                "value": 11.6
-              },
-              {
-                "id": "157684",
-                "reference": 9.8,
-                "value": 9.8
-              },
-              {
-                "id": "141291",
-                "reference": 2.3,
-                "value": 2.6
-              },
-              {
-                "id": "140627",
-                "reference": 10.37,
-                "value": 10.3
-              },
-              {
-                "id": "148198",
-                "reference": 16.34,
-                "value": 16.3
-              },
-              {
-                "id": "138526",
-                "reference": 13.62,
-                "value": 13.9
-              },
-              {
-                "id": "355305",
-                "reference": 5.35,
-                "value": 5.5
-              },
-              {
-                "id": "85605",
-                "reference": 9.78,
-                "value": 9.4
-              },
-              {
-                "id": "346366",
-                "reference": 14.32,
-                "value": 13.9
-              },
-              {
-                "id": "428587",
-                "reference": 13.59,
-                "value": 14.4
-              },
-              {
-                "id": "137839",
-                "reference": 14.41,
-                "value": 14.1
-              },
-              {
-                "id": "137833",
-                "reference": 10.09,
-                "value": 10.1
-              },
-              {
-                "id": "148207",
-                "reference": 3.31,
-                "value": 3.2
-              },
-              {
-                "id": "150365",
-                "reference": 12.6,
-                "value": 12.1
-              },
-              {
-                "id": "85433",
-                "reference": 10.73,
-                "value": 10.200000000000001
-              },
-              {
-                "id": "145576",
-                "reference": 12.22,
-                "value": 14.4
-              },
-              {
-                "id": "140644",
-                "reference": 7.29,
-                "value": 7.3
-              },
-              {
-                "id": "138529",
-                "reference": 15.25,
-                "value": 15.4
-              },
-              {
-                "id": "436842",
-                "reference": 13.09,
-                "value": 14.6
-              },
-              {
-                "id": "157739",
-                "reference": 9.04,
-                "value": 9.1
-              },
-              {
-                "id": "85582",
-                "reference": 2.58,
-                "value": 3
-              },
-              {
-                "id": "305965",
-                "reference": 2.71,
-                "value": 2.8000000000000003
-              },
-              {
-                "id": "159050",
-                "reference": 12.15,
-                "value": 12.3
-              },
-              {
-                "id": "159207",
-                "reference": 3.01,
-                "value": 3
-              },
-              {
-                "id": "148187",
-                "reference": 12.0,
-                "value": 12.1
-              },
-              {
-                "id": "148181",
-                "reference": 4.05,
-                "value": 4
-              },
-              {
-                "id": "33299",
-                "reference": 13.06,
-                "value": 13.6
-              },
-              {
-                "id": "85625",
-                "reference": 2.31,
-                "value": 2.4
-              },
-              {
-                "id": "150377",
-                "reference": 14.95,
-                "value": 15.4
-              },
-              {
-                "id": "159059",
-                "reference": 12.75,
-                "value": 12.8
-              },
-              {
-                "id": "157685",
-                "reference": 9.85,
-                "value": 9.8
-              },
-              {
-                "id": "355306",
-                "reference": 9.07,
-                "value": 9.200000000000001
-              },
-              {
-                "id": "137828",
-                "reference": 7.21,
-                "value": 7.1000000000000005
-              },
-              {
-                "id": "138515",
-                "reference": 10.87,
+                "id": "439816",
+                "reference": 10.69,
                 "value": 10.700000000000001
               },
               {
-                "id": "137834",
-                "reference": 2.99,
-                "value": 2.7
-              },
-              {
-                "id": "337856",
-                "reference": 9.32,
-                "value": 9.200000000000001
-              },
-              {
-                "id": "140636",
-                "reference": 9.77,
-                "value": 9.5
-              },
-              {
-                "id": "138532",
-                "reference": 10.24,
-                "value": 10.200000000000001
-              },
-              {
-                "id": "150366",
-                "reference": 9.38,
-                "value": 8.700000000000001
-              },
-              {
-                "id": "137868",
-                "reference": 7.75,
-                "value": 7.7
-              },
-              {
-                "id": "85434",
-                "reference": 6.45,
-                "value": 6.4
-              },
-              {
-                "id": "159259",
-                "reference": 8.45,
-                "value": 8.3
-              },
-              {
-                "id": "157691",
-                "reference": 7.77,
-                "value": 7.6000000000000005
-              },
-              {
-                "id": "140622",
-                "reference": 9.26,
-                "value": 9.3
-              },
-              {
-                "id": "140645",
+                "id": "148796",
                 "reference": 8.86,
                 "value": 8.8
               },
               {
-                "id": "148190",
-                "reference": 10.9,
-                "value": 11.1
+                "id": "404588",
+                "reference": 7.96,
+                "value": 7.7
               },
               {
-                "id": "145379",
-                "reference": 16.14,
-                "value": 16.8
-              },
-              {
-                "id": "85583",
-                "reference": 5.5,
-                "value": 5.2
-              },
-              {
-                "id": "159208",
-                "reference": 6.15,
-                "value": 6
-              },
-              {
-                "id": "91087",
-                "reference": 2.51,
-                "value": 2.6
-              },
-              {
-                "id": "159251",
-                "reference": 12.64,
-                "value": 11.8
-              },
-              {
-                "id": "146607",
-                "reference": 13.6,
-                "value": 13.700000000000001
-              },
-              {
-                "id": "148196",
-                "reference": 9.73,
-                "value": 9.5
-              },
-              {
-                "id": "157682",
-                "reference": 2.55,
-                "value": 2.6
-              },
-              {
-                "id": "136102",
-                "reference": 11.19,
-                "value": 11.4
-              },
-              {
-                "id": "372352",
-                "reference": 9.24,
-                "value": 9.5
-              },
-              {
-                "id": "135269",
-                "reference": 6.45,
-                "value": 6.3
-              },
-              {
-                "id": "355303",
-                "reference": 11.2,
-                "value": 11.200000000000001
-              },
-              {
-                "id": "145371",
-                "reference": 6.36,
-                "value": 7.2
-              },
-              {
-                "id": "140625",
-                "reference": 2.45,
-                "value": 2.5
-              },
-              {
-                "id": "342476",
-                "reference": 6.4,
-                "value": 6.4
-              },
-              {
-                "id": "148202",
-                "reference": 4.48,
-                "value": 4.3
-              },
-              {
-                "id": "299588",
-                "reference": 8.52,
+                "id": "133359",
+                "reference": 9.84,
                 "value": 9.3
               },
               {
-                "id": "136108",
-                "reference": 7.27,
-                "value": 6.9
+                "id": "115649",
+                "reference": 11.21,
+                "value": 10.9
               },
               {
-                "id": "137837",
-                "reference": 3.74,
-                "value": 4.2
+                "id": "135967",
+                "reference": 13.44,
+                "value": 13.3
               },
               {
-                "id": "9708",
-                "reference": 13.85,
-                "value": 14.1
+                "id": "95048",
+                "reference": 9.37,
+                "value": 9.6
               },
               {
-                "id": "305253",
-                "reference": 5.84,
+                "id": "111324",
+                "reference": 13.34,
+                "value": 13.200000000000001
+              },
+              {
+                "id": "431890",
+                "reference": 10.97,
+                "value": 10.700000000000001
+              },
+              {
+                "id": "114793",
+                "reference": 5.22,
+                "value": 5.2
+              },
+              {
+                "id": "94470",
+                "reference": 10.02,
+                "value": 9.8
+              },
+              {
+                "id": "278594",
+                "reference": 7.63,
+                "value": 7
+              },
+              {
+                "id": "144554",
+                "reference": 3.71,
+                "value": 3.8000000000000003
+              },
+              {
+                "id": "152692",
+                "reference": 10.5,
+                "value": 10.1
+              },
+              {
+                "id": "150932",
+                "reference": 11.78,
+                "value": 11.3
+              },
+              {
+                "id": "407811",
+                "reference": 13.04,
+                "value": 16.2
+              },
+              {
+                "id": "66979",
+                "reference": 3.01,
+                "value": 3
+              },
+              {
+                "id": "114785",
+                "reference": 9.95,
+                "value": 9.9
+              },
+              {
+                "id": "145928",
+                "reference": 12.19,
+                "value": 12.200000000000001
+              },
+              {
+                "id": "414750",
+                "reference": 9.68,
+                "value": 9.5
+              },
+              {
+                "id": "108791",
+                "reference": 8.96,
+                "value": 8.8
+              },
+              {
+                "id": "437735",
+                "reference": 8.16,
+                "value": 7.8
+              },
+              {
+                "id": "108945",
+                "reference": 6.8,
+                "value": 6.8
+              },
+              {
+                "id": "134158",
+                "reference": 38.12,
+                "value": 37.800000000000004
+              },
+              {
+                "id": "114779",
+                "reference": 12.49,
+                "value": 12.6
+              },
+              {
+                "id": "135386",
+                "reference": 9.78,
+                "value": 9.700000000000001
+              },
+              {
+                "id": "422607",
+                "reference": 13.55,
+                "value": 13.3
+              },
+              {
+                "id": "134089",
+                "reference": 8.03,
+                "value": 7.6000000000000005
+              },
+              {
+                "id": "98486",
+                "reference": 10.19,
+                "value": 10.200000000000001
+              },
+              {
+                "id": "133362",
+                "reference": 13.52,
+                "value": 13.4
+              },
+              {
+                "id": "88779",
+                "reference": 7.68,
+                "value": 7.7
+              },
+              {
+                "id": "275251",
+                "reference": 5.29,
+                "value": 5.3
+              },
+              {
+                "id": "152480",
+                "reference": 10.19,
+                "value": 11.200000000000001
+              },
+              {
+                "id": "148324",
+                "reference": 6.92,
+                "value": 6.4
+              },
+              {
+                "id": "144557",
+                "reference": 8.83,
+                "value": 9.6
+              },
+              {
+                "id": "108788",
+                "reference": 11.0,
+                "value": 10.9
+              },
+              {
+                "id": "144551",
+                "reference": 12.34,
+                "value": 12
+              },
+              {
+                "id": "136969",
+                "reference": 4.15,
+                "value": 4.3
+              },
+              {
+                "id": "148339",
+                "reference": 7.73,
+                "value": 7.5
+              },
+              {
+                "id": "397178",
+                "reference": 12.04,
+                "value": 11.9
+              },
+              {
+                "id": "134153",
+                "reference": 9.37,
+                "value": 9.4
+              },
+              {
+                "id": "114780",
+                "reference": 7.8,
+                "value": 7.5
+              },
+              {
+                "id": "399270",
+                "reference": 9.38,
+                "value": 9
+              },
+              {
+                "id": "152484",
+                "reference": 11.38,
+                "value": 11.200000000000001
+              },
+              {
+                "id": "111322",
+                "reference": 5.65,
                 "value": 5.9
               },
               {
-                "id": "138524",
-                "reference": 15.34,
-                "value": 15.200000000000001
+                "id": "148846",
+                "reference": 12.11,
+                "value": 11.9
               },
               {
-                "id": "60227",
-                "reference": 17.88,
-                "value": 20
+                "id": "145932",
+                "reference": 7.11,
+                "value": 7.2
               },
               {
-                "id": "140639",
-                "reference": 10.64,
-                "value": 10.6
+                "id": "114934",
+                "reference": 4.66,
+                "value": 4.6000000000000005
               },
               {
-                "id": "144475",
-                "reference": 14.02,
+                "id": "133363",
+                "reference": 11.87,
+                "value": 11.8
+              },
+              {
+                "id": "94468",
+                "reference": 10.59,
+                "value": 10.9
+              },
+              {
+                "id": "95229",
+                "reference": 14.17,
                 "value": 14.1
               },
               {
-                "id": "137831",
+                "id": "145926",
+                "reference": 10.63,
+                "value": 10.4
+              },
+              {
+                "id": "134161",
+                "reference": 9.92,
+                "value": 9.5
+              },
+              {
+                "id": "133583",
+                "reference": 10.26,
+                "value": 10.1
+              },
+              {
+                "id": "347623",
+                "reference": 9.93,
+                "value": 10.1
+              },
+              {
+                "id": "64770",
+                "reference": 4.87,
+                "value": 4.8
+              },
+              {
+                "id": "134167",
+                "reference": 12.77,
+                "value": 13.6
+              },
+              {
+                "id": "114791",
+                "reference": 11.4,
+                "value": 11.4
+              },
+              {
+                "id": "111319",
+                "reference": 7.91,
+                "value": 7.5
+              },
+              {
+                "id": "134087",
+                "reference": 7.1,
+                "value": 7.3
+              },
+              {
+                "id": "95049",
+                "reference": 8.65,
+                "value": 8.4
+              },
+              {
+                "id": "389186",
+                "reference": 10.93,
+                "value": 10.9
+              },
+              {
+                "id": "64764",
+                "reference": 10.86,
+                "value": 10.700000000000001
+              },
+              {
+                "id": "147486",
+                "reference": 9.6,
+                "value": 9.8
+              },
+              {
+                "id": "150927",
+                "reference": 11.7,
+                "value": 11.4
+              },
+              {
+                "id": "307251",
+                "reference": 6.99,
+                "value": 7
+              },
+              {
+                "id": "286959",
+                "reference": 41.01,
+                "value": 40.9
+              },
+              {
+                "id": "407786",
+                "reference": 35.85,
+                "value": 34.4
+              },
+              {
+                "id": "152481",
                 "reference": 13.76,
                 "value": 13.6
               },
               {
-                "id": "140619",
-                "reference": 9.81,
-                "value": 9.5
+                "id": "148843",
+                "reference": 11.79,
+                "value": 11.6
               },
               {
-                "id": "137679",
-                "reference": 3.54,
-                "value": 3.5
-              },
-              {
-                "id": "140642",
-                "reference": 9.72,
-                "value": 9.8
-              },
-              {
-                "id": "60061",
-                "reference": 4.6,
-                "value": 4.4
-              },
-              {
-                "id": "146599",
-                "reference": 2.98,
-                "value": 4.4
-              },
-              {
-                "id": "300292",
-                "reference": 13.24,
-                "value": 13.3
-              },
-              {
-                "id": "157688",
-                "reference": 15.66,
-                "value": 12.700000000000001
-              },
-              {
-                "id": "154181",
-                "reference": 12.54,
-                "value": 12.200000000000001
-              },
-              {
-                "id": "372206",
-                "reference": 13.76,
-                "value": 10.4
-              },
-              {
-                "id": "85431",
-                "reference": 13.29,
-                "value": 13.4
-              },
-              {
-                "id": "305963",
-                "reference": 3.28,
-                "value": 2.8000000000000003
-              },
-              {
-                "id": "85580",
-                "reference": 4.87,
-                "value": 4.9
-              },
-              {
-                "id": "159056",
-                "reference": 4.45,
-                "value": 5.8
-              },
-              {
-                "id": "145382",
-                "reference": 17.86,
-                "value": 16.3
-              },
-              {
-                "id": "159057",
-                "reference": 11.83,
-                "value": 11.8
-              },
-              {
-                "id": "136103",
-                "reference": 9.0,
-                "value": 7.4
-              },
-              {
-                "id": "157683",
-                "reference": 10.77,
-                "value": 10.4
-              },
-              {
-                "id": "140628",
-                "reference": 8.42,
-                "value": 9.3
-              },
-              {
-                "id": "355304",
-                "reference": 3.14,
-                "value": 3.3000000000000003
-              },
-              {
-                "id": "148197",
-                "reference": 0.96,
-                "value": 0.9
-              },
-              {
-                "id": "149233",
-                "reference": 13.81,
-                "value": 13.5
-              },
-              {
-                "id": "346367",
-                "reference": 14.24,
-                "value": 14.4
-              },
-              {
-                "id": "137840",
-                "reference": 7.89,
-                "value": 8.700000000000001
-              },
-              {
-                "id": "305254",
-                "reference": 10.9,
-                "value": 11
-              },
-              {
-                "id": "7653",
-                "reference": 9.24,
+                "id": "404589",
+                "reference": 8.87,
                 "value": 8.9
               },
               {
-                "id": "138527",
-                "reference": 14.6,
-                "value": 14.5
-              },
-              {
-                "id": "137826",
-                "reference": 6.6,
-                "value": 6.5
-              },
-              {
-                "id": "148205",
-                "reference": 5.42,
-                "value": 5.4
-              },
-              {
-                "id": "150369",
-                "reference": 11.74,
-                "value": 8.2
-              },
-              {
-                "id": "140634",
-                "reference": 11.3,
-                "value": 12.700000000000001
-              },
-              {
-                "id": "158487",
-                "reference": 13.03,
-                "value": 13.4
-              },
-              {
-                "id": "137832",
+                "id": "389541",
                 "reference": 10.8,
-                "value": 10.9
+                "value": 10.6
               },
               {
-                "id": "342477",
-                "reference": 11.74,
-                "value": 11.700000000000001
-              },
-              {
-                "id": "140643",
-                "reference": 5.86,
-                "value": 6.3
-              },
-              {
-                "id": "144438",
-                "reference": 13.9,
-                "value": 14.700000000000001
-              },
-              {
-                "id": "58519",
-                "reference": 2.89,
-                "value": 2.7
-              },
-              {
-                "id": "138530",
-                "reference": 11.93,
-                "value": 12
-              },
-              {
-                "id": "138536",
-                "reference": 6.65,
-                "value": 7.5
-              },
-              {
-                "id": "137823",
-                "reference": 2.49,
-                "value": 2.5
-              },
-              {
-                "id": "346447",
-                "reference": 8.09,
-                "value": 6.2
-              },
-              {
-                "id": "159206",
-                "reference": 9.54,
-                "value": 9.6
-              },
-              {
-                "id": "159051",
-                "reference": 8.45,
-                "value": 8.5
-              },
-              {
-                "id": "112190",
-                "reference": 8.16,
-                "value": 8
-              },
-              {
-                "id": "145377",
-                "reference": 12.96,
-                "value": 15.1
-              },
-              {
-                "id": "145383",
-                "reference": 5.0,
-                "value": 6.3
-              },
-              {
-                "id": "154182",
-                "reference": 11.78,
-                "value": 12.1
-              },
-              {
-                "id": "148188",
-                "reference": 14.18,
-                "value": 13.8
-              },
-              {
-                "id": "301979",
-                "reference": 5.41,
-                "value": 5.4
-              },
-              {
-                "id": "85432",
-                "reference": 6.1,
-                "value": 5.9
-              },
-              {
-                "id": "33298",
-                "reference": 6.79,
-                "value": 8.9
-              },
-              {
-                "id": "9345",
-                "reference": 2.85,
-                "value": 2.8000000000000003
-              },
-              {
-                "id": "150378",
-                "reference": 15.78,
-                "value": 15.8
-              },
-              {
-                "id": "140631",
-                "reference": 9.72,
-                "value": 7.6000000000000005
-              },
-              {
-                "id": "156329",
-                "reference": 11.38,
-                "value": 11
-              },
-              {
-                "id": "146605",
-                "reference": 6.51,
-                "value": 6.4
-              },
-              {
-                "id": "148194",
-                "reference": 3.96,
-                "value": 4
-              },
-              {
-                "id": "157686",
-                "reference": 9.63,
-                "value": 9.5
-              },
-              {
-                "id": "85586",
-                "reference": 8.25,
-                "value": 8.1
-              },
-              {
-                "id": "150372",
-                "reference": 12.42,
-                "value": 12.8
-              },
-              {
-                "id": "140637",
-                "reference": 6.3,
-                "value": 7.2
-              },
-              {
-                "id": "138516",
-                "reference": 14.86,
-                "value": 14.700000000000001
-              },
-              {
-                "id": "137829",
-                "reference": 7.74,
-                "value": 7.6000000000000005
-              },
-              {
-                "id": "342474",
-                "reference": 3.79,
-                "value": 3.9
-              },
-              {
-                "id": "144275",
-                "reference": 11.46,
-                "value": 9.8
-              },
-              {
-                "id": "60225",
-                "reference": 7.08,
-                "value": 7.3
-              },
-              {
-                "id": "157694",
-                "reference": 2.83,
-                "value": 2.8000000000000003
-              },
-              {
-                "id": "483393",
-                "reference": 13.09,
-                "value": 13.4
-              },
-              {
-                "id": "138533",
-                "reference": 11.33,
-                "value": 11.700000000000001
-              },
-              {
-                "id": "145380",
-                "reference": 13.49,
-                "value": 13.9
-              },
-              {
-                "id": "157723",
-                "reference": 5.79,
-                "value": 5.7
-              },
-              {
-                "id": "148191",
-                "reference": 12.02,
-                "value": 12
-              },
-              {
-                "id": "135393",
-                "reference": 5.54,
-                "value": 5.9
-              },
-              {
-                "id": "157531",
-                "reference": 3.19,
-                "value": 4
-              },
-              {
-                "id": "91088",
-                "reference": 12.54,
-                "value": 12.700000000000001
-              },
-              {
-                "id": "157680",
-                "reference": 4.87,
-                "value": 4.9
-              },
-              {
-                "id": "159054",
-                "reference": 2.5,
-                "value": 3
-              },
-              {
-                "id": "136101",
-                "reference": 8.25,
-                "value": 9.5
-              },
-              {
-                "id": "145349",
-                "reference": 4.03,
-                "value": 4.1
-              },
-              {
-                "id": "85424",
-                "reference": 8.37,
-                "value": 8.5
-              },
-              {
-                "id": "157681",
-                "reference": 8.61,
-                "value": 8.5
-              },
-              {
-                "id": "145372",
-                "reference": 9.64,
-                "value": 9.4
-              },
-              {
-                "id": "346451",
-                "reference": 11.08,
-                "value": 11.200000000000001
-              },
-              {
-                "id": "85587",
-                "reference": 7.64,
-                "value": 7.6000000000000005
-              },
-              {
-                "id": "428586",
-                "reference": 13.6,
-                "value": 13.3
-              },
-              {
-                "id": "346365",
-                "reference": 14.98,
-                "value": 15.1
-              },
-              {
-                "id": "140638",
-                "reference": 9.33,
-                "value": 9.3
-              },
-              {
-                "id": "138525",
-                "reference": 12.71,
-                "value": 12.200000000000001
-              },
-              {
-                "id": "253318",
-                "reference": 8.23,
-                "value": 8.5
-              },
-              {
-                "id": "135268",
-                "reference": 2.95,
-                "value": 3.3000000000000003
-              },
-              {
-                "id": "137838",
-                "reference": 11.08,
-                "value": 11
-              },
-              {
-                "id": "144476",
-                "reference": 9.21,
-                "value": 8.8
-              },
-              {
-                "id": "144276",
-                "reference": 6.44,
-                "value": 6.9
-              },
-              {
-                "id": "136109",
-                "reference": 6.37,
-                "value": 6.3
-              },
-              {
-                "id": "150373",
-                "reference": 13.12,
-                "value": 12.9
-              },
-              {
-                "id": "14100",
-                "reference": 2.87,
-                "value": 2.6
-              },
-              {
-                "id": "146600",
-                "reference": 5.32,
-                "value": 5.2
-              },
-              {
-                "id": "144436",
-                "reference": 15.34,
-                "value": 14.8
-              },
-              {
-                "id": "304496",
-                "reference": 2.34,
-                "value": 3.7
-              },
-              {
-                "id": "157689",
-                "reference": 6.84,
-                "value": 6.8
-              },
-              {
-                "id": "85581",
-                "reference": 4.31,
-                "value": 4.6000000000000005
-              },
-              {
-                "id": "305964",
-                "reference": 11.03,
-                "value": 11.1
-              },
-              {
-                "id": "159049",
-                "reference": 12.25,
-                "value": 12.200000000000001
-              },
-              {
-                "id": "159055",
-                "reference": 1.96,
-                "value": 2.9
-              },
-              {
-                "id": "157532",
-                "reference": 7.57,
-                "value": 7.5
-              },
-              {
-                "id": "372356",
-                "reference": 9.33,
-                "value": 9.700000000000001
-              },
-              {
-                "id": "151873",
-                "reference": 6.87,
-                "value": 6.4
-              },
-              {
-                "id": "145381",
-                "reference": 15.92,
-                "value": 16.9
-              },
-              {
-                "id": "144473",
-                "reference": 9.7,
-                "value": 9.9
-              },
-              {
-                "id": "141293",
-                "reference": 3.02,
-                "value": 3
-              },
-              {
-                "id": "85467",
-                "reference": 11.61,
-                "value": 11.8
-              },
-              {
-                "id": "148200",
-                "reference": 10.54,
-                "value": 10.4
-              },
-              {
-                "id": "338628",
-                "reference": 3.38,
-                "value": 3.5
-              },
-              {
-                "id": "137827",
-                "reference": 7.01,
-                "value": 7
-              },
-              {
-                "id": "138528",
-                "reference": 14.82,
-                "value": 14.6
-              },
-              {
-                "id": "346368",
-                "reference": 11.07,
-                "value": 11
-              },
-              {
-                "id": "148206",
-                "reference": 11.22,
-                "value": 11.3
-              },
-              {
-                "id": "150376",
-                "reference": 13.09,
-                "value": 13.200000000000001
-              },
-              {
-                "id": "150370",
-                "reference": 11.7,
-                "value": 13.1
-              },
-              {
-                "id": "137835",
-                "reference": 3.62,
-                "value": 3.5
-              },
-              {
-                "id": "259902",
-                "reference": 2.47,
-                "value": 2.4
-              },
-              {
-                "id": "342478",
-                "reference": 6.82,
-                "value": 6.8
-              },
-              {
-                "id": "140635",
-                "reference": 15.94,
-                "value": 15.5
-              },
-              {
-                "id": "300294",
-                "reference": 6.65,
+                "id": "133360",
+                "reference": 6.97,
                 "value": 6.6000000000000005
               },
               {
-                "id": "144439",
-                "reference": 13.37,
-                "value": 14
-              },
-              {
-                "id": "150367",
-                "reference": 17.21,
-                "value": 16.9
-              },
-              {
-                "id": "144625",
-                "reference": 14.44,
-                "value": 15.3
-              },
-              {
-                "id": "92789",
-                "reference": 1.87,
-                "value": 2.1
-              },
-              {
-                "id": "137824",
-                "reference": 3.65,
+                "id": "148797",
+                "reference": 4.92,
                 "value": 4.8
               },
               {
-                "id": "159209",
-                "reference": 7.1,
-                "value": 7.1000000000000005
+                "id": "149000",
+                "reference": 10.64,
+                "value": 12.1
               },
               {
-                "id": "137841",
-                "reference": 11.86,
-                "value": 12
+                "id": "28185",
+                "reference": 7.71,
+                "value": 7.6000000000000005
               },
               {
-                "id": "157692",
-                "reference": 6.04,
-                "value": 6
+                "id": "421002",
+                "reference": 16.46,
+                "value": 16.7
               },
               {
-                "id": "138531",
-                "reference": 12.29,
-                "value": 12.200000000000001
+                "id": "135973",
+                "reference": 10.88,
+                "value": 10.8
               },
               {
-                "id": "261734",
-                "reference": 9.35,
-                "value": 10.3
+                "id": "137012",
+                "reference": 13.33,
+                "value": 13.3
               },
               {
-                "id": "95843",
-                "reference": 11.51,
+                "id": "115100",
+                "reference": 9.88,
+                "value": 9.9
+              },
+              {
+                "id": "94465",
+                "reference": 7.4,
+                "value": 7.2
+              },
+              {
+                "id": "114788",
+                "reference": 10.03,
+                "value": 9.8
+              },
+              {
+                "id": "337198",
+                "reference": 14.74,
+                "value": 14.6
+              },
+              {
+                "id": "134164",
+                "reference": 6.13,
+                "value": 7.4
+              },
+              {
+                "id": "415535",
+                "reference": 9.22,
+                "value": 9.3
+              },
+              {
+                "id": "145923",
+                "reference": 6.46,
+                "value": 6.5
+              },
+              {
+                "id": "437734",
+                "reference": 6.81,
+                "value": 7
+              },
+              {
+                "id": "336042",
+                "reference": 2.24,
+                "value": 2.7
+              },
+              {
+                "id": "148792",
+                "reference": 12.53,
+                "value": 12.8
+              },
+              {
+                "id": "148838",
+                "reference": 35.59,
+                "value": 35.2
+              },
+              {
+                "id": "144564",
+                "reference": 7.08,
+                "value": 7.2
+              },
+              {
+                "id": "136157",
+                "reference": 11.16,
+                "value": 10.8
+              },
+              {
+                "id": "148995",
+                "reference": 11.27,
+                "value": 11
+              },
+              {
+                "id": "95044",
+                "reference": 9.56,
+                "value": 9.4
+              },
+              {
+                "id": "88778",
+                "reference": 9.95,
+                "value": 10.700000000000001
+              },
+              {
+                "id": "115648",
+                "reference": 11.38,
                 "value": 11.1
               },
               {
-                "id": "159052",
-                "reference": 12.24,
-                "value": 12.3
+                "id": "407795",
+                "reference": 6.69,
+                "value": 6.5
               },
               {
-                "id": "478281",
-                "reference": 10.05,
+                "id": "105045",
+                "reference": 11.01,
+                "value": 10.8
+              },
+              {
+                "id": "135974",
+                "reference": 9.24,
+                "value": 9
+              },
+              {
+                "id": "389527",
+                "reference": 12.22,
+                "value": 12.5
+              },
+              {
+                "id": "114932",
+                "reference": 11.22,
+                "value": 11.4
+              },
+              {
+                "id": "108944",
+                "reference": 9.17,
+                "value": 9.1
+              },
+              {
+                "id": "134165",
+                "reference": 12.51,
+                "value": 12.4
+              },
+              {
+                "id": "145924",
+                "reference": 10.59,
+                "value": 10.4
+              },
+              {
+                "id": "114789",
+                "reference": 11.28,
+                "value": 10.9
+              },
+              {
+                "id": "135390",
+                "reference": 11.06,
+                "value": 10.6
+              },
+              {
+                "id": "66877",
+                "reference": 4.5,
+                "value": 4
+              },
+              {
+                "id": "388004",
+                "reference": 9.57,
+                "value": 9.3
+              },
+              {
+                "id": "114783",
+                "reference": 6.38,
+                "value": 6.4
+              },
+              {
+                "id": "148079",
+                "reference": 10.17,
+                "value": 10.4
+              },
+              {
+                "id": "148340",
+                "reference": 12.6,
+                "value": 12.4
+              },
+              {
+                "id": "148835",
+                "reference": 29.16,
+                "value": 29
+              },
+              {
+                "id": "147484",
+                "reference": 23.67,
+                "value": 23.7
+              },
+              {
+                "id": "148795",
+                "reference": 12.19,
+                "value": 12
+              },
+              {
+                "id": "276632",
+                "reference": 7.55,
+                "value": 7.1000000000000005
+              },
+              {
+                "id": "114775",
+                "reference": 9.17,
+                "value": 9.3
+              },
+              {
+                "id": "280854",
+                "reference": 14.46,
+                "value": 15.200000000000001
+              },
+              {
+                "id": "387234",
+                "reference": 11.69,
+                "value": 11.700000000000001
+              },
+              {
+                "id": "152685",
+                "reference": 7.93,
+                "value": 7.8
+              },
+              {
+                "id": "135971",
+                "reference": 9.51,
+                "value": 9.3
+              },
+              {
+                "id": "136967",
+                "reference": 10.37,
                 "value": 10.1
               },
               {
-                "id": "85584",
-                "reference": 7.85,
+                "id": "94471",
+                "reference": 7.8,
+                "value": 7.7
+              },
+              {
+                "id": "145935",
+                "reference": 15.63,
+                "value": 15.8
+              },
+              {
+                "id": "336749",
+                "reference": 7.19,
+                "value": 6.9
+              },
+              {
+                "id": "114978",
+                "reference": 7.0,
+                "value": 6.9
+              },
+              {
+                "id": "417605",
+                "reference": 7.72,
+                "value": 7.6000000000000005
+              },
+              {
+                "id": "114786",
+                "reference": 9.68,
+                "value": 9.4
+              },
+              {
+                "id": "146519",
+                "reference": 15.21,
+                "value": 15.4
+              },
+              {
+                "id": "95210",
+                "reference": 9.02,
+                "value": 8.6
+              },
+              {
+                "id": "414751",
+                "reference": 12.27,
+                "value": 12.3
+              },
+              {
+                "id": "145921",
+                "reference": 10.0,
+                "value": 10.4
+              },
+              {
+                "id": "134168",
+                "reference": 9.34,
+                "value": 9.3
+              },
+              {
+                "id": "134157",
+                "reference": 11.91,
+                "value": 10.8
+              },
+              {
+                "id": "145919",
+                "reference": 16.49,
+                "value": 17.1
+              },
+              {
+                "id": "135391",
+                "reference": 9.9,
+                "value": 9.8
+              },
+              {
+                "id": "95050",
+                "reference": 14.6,
+                "value": 14.4
+              },
+              {
+                "id": "150928",
+                "reference": 3.5,
+                "value": 3.4
+              },
+              {
+                "id": "114778",
+                "reference": 6.74,
+                "value": 6.8
+              },
+              {
+                "id": "389187",
+                "reference": 11.46,
+                "value": 11
+              },
+              {
+                "id": "64608",
+                "reference": 8.51,
+                "value": 8.5
+              },
+              {
+                "id": "148999",
+                "reference": 11.86,
+                "value": 11.700000000000001
+              },
+              {
+                "id": "291867",
+                "reference": 7.99,
                 "value": 7.9
               },
               {
-                "id": "148189",
-                "reference": 12.9,
+                "id": "145930",
+                "reference": 11.8,
+                "value": 11.5
+              },
+              {
+                "id": "133361",
+                "reference": 9.49,
+                "value": 9.8
+              },
+              {
+                "id": "94472",
+                "reference": 12.17,
+                "value": 11.5
+              },
+              {
+                "id": "63904",
+                "reference": 10.01,
+                "value": 10.1
+              },
+              {
+                "id": "435490",
+                "reference": 9.58,
+                "value": 9.4
+              },
+              {
+                "id": "145936",
+                "reference": 14.2,
+                "value": 13.5
+              },
+              {
+                "id": "412917",
+                "reference": 13.39,
                 "value": 12.6
               },
               {
-                "id": "149849",
-                "reference": 13.14,
-                "value": 13.1
+                "id": "108942",
+                "reference": 7.9,
+                "value": 7.6000000000000005
               },
               {
-                "id": "95849",
-                "reference": 3.2,
-                "value": 3.7
+                "id": "114787",
+                "reference": 9.65,
+                "value": 9.5
               },
               {
-                "id": "145378",
-                "reference": 11.74,
-                "value": 13
+                "id": "146520",
+                "reference": 8.71,
+                "value": 8.5
               },
               {
-                "id": "159252",
-                "reference": 11.58,
-                "value": 11.6
+                "id": "94913",
+                "reference": 9.44,
+                "value": 10.6
+              },
+              {
+                "id": "88776",
+                "reference": 5.65,
+                "value": 5.4
+              },
+              {
+                "id": "108985",
+                "reference": 10.35,
+                "value": 9.9
+              },
+              {
+                "id": "145922",
+                "reference": 13.08,
+                "value": 12.6
+              },
+              {
+                "id": "97446",
+                "reference": 11.29,
+                "value": 11.1
+              },
+              {
+                "id": "114781",
+                "reference": 6.38,
+                "value": 6.3
+              },
+              {
+                "id": "133590",
+                "reference": 16.01,
+                "value": 15.8
+              },
+              {
+                "id": "148793",
+                "reference": 14.91,
+                "value": 14.700000000000001
+              },
+              {
+                "id": "66984",
+                "reference": 4.48,
+                "value": 4.4
+              },
+              {
+                "id": "98288",
+                "reference": 9.9,
+                "value": 9.4
+              },
+              {
+                "id": "94469",
+                "reference": 7.53,
+                "value": 9.6
+              },
+              {
+                "id": "144559",
+                "reference": 11.89,
+                "value": 11.9
+              },
+              {
+                "id": "145933",
+                "reference": 13.11,
+                "value": 13.200000000000001
+              },
+              {
+                "id": "67239",
+                "reference": 9.76,
+                "value": 9.1
+              },
+              {
+                "id": "389528",
+                "reference": 9.47,
+                "value": 9.3
+              },
+              {
+                "id": "134166",
+                "reference": 9.15,
+                "value": 9.1
+              },
+              {
+                "id": "114933",
+                "reference": 7.32,
+                "value": 7.2
+              },
+              {
+                "id": "108939",
+                "reference": 7.68,
+                "value": 7.5
+              },
+              {
+                "id": "424879",
+                "reference": 9.55,
+                "value": 9.6
+              },
+              {
+                "id": "114790",
+                "reference": 7.72,
+                "value": 7.6000000000000005
+              },
+              {
+                "id": "95216",
+                "reference": 8.63,
+                "value": 9.1
+              },
+              {
+                "id": "108790",
+                "reference": 9.37,
+                "value": 9.4
               }
             ],
             "sample": {
               "area": [
-                155100.0,
-                258200.0,
-                155400.0,
-                258500.0
+                124292.0,
+                259877.0,
+                124792.0,
+                260377.0
               ],
               "crs": "EPSG:31254"
             }
@@ -2150,10 +1846,13 @@
       "OBJECTID"
     ],
     "identity": "unknown",
+    "keep": [
+      "GEB_HOEHE_MEDIAN"
+    ],
     "kind": "building",
     "properties": {
       "roof_height": {
-        "from": "GEB_HOEHE_MEDIAN",
+        "from": "GEB_HOEHE_MAX",
         "missing": [
           0
         ],
@@ -2168,8 +1867,12 @@
     "de": "Gebäude Tirol",
     "en": "Buildings, roof outlines with height (Tyrol, Austria)"
   },
+  "note": {
+    "en": "The roof height is the highest point of the whole roof above the ground: the ridge, but also a tower, a chimney or a tree that hangs over it. So a low building with one high point is shown that high everywhere. Do not work out volumes with it. On half of the roofs the middle of all heights on the roof (GEB_HOEHE_MEDIAN at the supplier) lies more than 2 m lower; the drawing does not show that. It is not known how the province works out either height. For about 1 in 100 roofs no height is known, and as many are shown lower than 1 m: measure those. The outline is that of the roof, not of the walls.",
+    "nl": "De dakhoogte is het hoogste punt van het hele dak boven het maaiveld: de nok, maar ook een toren, een schoorsteen of een boom die erover hangt. Een laag gebouw met één hoog punt staat er dus overal zo hoog in. Reken er geen inhoud mee uit. Bij de helft van de daken ligt het midden van alle hoogten op het dak (bij de leverancier GEB_HOEHE_MEDIAN) meer dan 2 m lager; de tekening laat dat niet zien. Het is niet bekend hoe de deelstaat beide hoogten bepaalt. Van ongeveer 1 op de 100 daken is geen hoogte bekend, en evenveel staan er lager dan 1 m in: meet die na. De omtrek is die van het dak, niet die van de muren."
+  },
   "provider": "Amt der Tiroler Landesregierung (tiris)",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "arcgis_layer",
   "terms": {

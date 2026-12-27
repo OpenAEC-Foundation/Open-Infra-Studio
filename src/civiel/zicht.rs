@@ -376,7 +376,8 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             Box::new(move |s| as_profiel::design_z(&p, s))
         }
         None => {
-            let mut ground = Maaiveld::find_again(&ctx, &doc, &super::graaf::laid_along(h)?)?;
+            let terrains = super::levering::Terrains::of(&doc);
+            let mut ground = Maaiveld::find_again(&ctx, &terrains, &super::graaf::laid_along(h)?)?;
             progress(format!("{} ({}) …", crate::lang::tr("Hoogtes langs de as", "Heights along the axis"), ground.label()));
             let n = len.ceil() as usize;
             let raw: Vec<Option<f64>> = (0..=n).map(|i| ground.height(al.at((i as f64).min(len) * f).0, f)).collect();
