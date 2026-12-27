@@ -2,6 +2,7 @@ use ocs_plugin_api::host::codec::{EntityType, Handle};
 
 use crate::bridge;
 use crate::gis::crs::XY;
+use crate::identity::Retiring;
 use super::Out;
 
 const KIND: &str = "run";
@@ -42,10 +43,24 @@ pub fn replace<R>(
     earlier: impl FnOnce(Vec<Handle>) -> Result<Vec<Handle>, String>,
     draw: impl FnOnce() -> Result<R, String>,
 ) -> Result<(R, Vec<Handle>, Left), String> {
+    replace_announced(Retiring::announce_same_only, label, key, earlier, draw)
+}
+
+fn replace_in_one_write(label: &str, earlier: impl FnOnce(Vec<Handle>) -> Result<Vec<Handle>, String>, out: Out) -> Result<(Vec<Handle>, Left), String> {
+    replace_announced(Retiring::announce, label, None, earlier, || out.write_handles(label)).map(|(handles, _, left)| (handles, left))
+}
+
+fn replace_announced<R>(
+    announce: fn(&Retiring),
+    label: &str,
+    key: Option<&str>,
+    earlier: impl FnOnce(Vec<Handle>) -> Result<Vec<Handle>, String>,
+    draw: impl FnOnce() -> Result<R, String>,
+) -> Result<(R, Vec<Handle>, Left), String> {
     bridge::with_import_undo(label, || {
         let earlier = earlier(key.map(drawn).unwrap_or_default())?;
-        let leaving = crate::identity::Retiring::of(&standing(&earlier)?);
-        leaving.announce_same_only();
+        let leaving = Retiring::of(&standing(&earlier)?);
+        announce(&leaving);
         let replaced = replace_earlier(label, key, earlier, draw);
         if replaced.is_err() {
             leaving.done(None);
@@ -134,7 +149,7 @@ pub fn replace_each(label: &str, runs: Vec<(String, Out)>) -> Result<Vec<Handle>
         all.take(out);
     }
     bridge::with_import_undo(label, || {
-        let (handles, _, left) = replace(label, None, earlier, || all.write_handles(label))?;
+        let (handles, left) = replace_in_one_write(label, earlier, all)?;
         let mut drawn: std::collections::BTreeMap<&str, Vec<Handle>> = keys.iter().map(|key| (key.as_str(), Vec::new())).collect();
         for (run, handle) in owners.into_iter().flat_map(|(_, of)| of).zip(&handles) {
             drawn.entry(&keys[run]).or_default().push(*handle);

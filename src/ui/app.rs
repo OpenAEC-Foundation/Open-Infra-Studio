@@ -50,6 +50,14 @@ pub(super) const OK_GREEN: Color32 = Color32::from_rgb(152, 195, 121);
 pub(super) const ERR_RED: Color32 = Color32::from_rgb(224, 108, 117);
 pub(super) const WARN: Color32 = Color32::from_rgb(229, 192, 123);
 const MAP_H: f32 = 360.0;
+const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
+
+fn fonts_with_arrows() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let knows_arrows = fonts.families[&egui::FontFamily::Monospace][0].clone();
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().push(knows_arrows);
+    fonts
+}
 
 fn aci_color(aci: i16) -> Color32 {
     match aci {
@@ -876,6 +884,12 @@ pub(super) fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::BLACK);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum KlicPart {
+    Heading,
+    PlaceButton,
+}
+
 struct NlcsPage {
     status: Status,
     discipline: String,
@@ -886,6 +900,7 @@ struct NlcsPage {
     bgt_on: Vec<bool>,
     brk: bool,
     klic_path: String,
+    show_klic: Option<KlicPart>,
     klic_browse: super::browse::Browse,
     klic: Option<Arc<klic::Levering>>,
     klic_preview: Preview2,
@@ -913,6 +928,7 @@ impl Default for NlcsPage {
             bgt_on: bgt::GROUPS.iter().map(|g| g.default_on).collect(),
             brk: true,
             klic_path: String::new(),
+            show_klic: None,
             klic_browse: Default::default(),
             klic: None,
             klic_preview: Vec::new(),
@@ -1538,6 +1554,7 @@ impl App {
 
     pub(super) fn configure_window(ctx: &egui::Context) {
         egui_extras::install_image_loaders(ctx);
+        ctx.set_fonts(fonts_with_arrows());
         let mut visuals = egui::Visuals::dark();
         visuals.selection.bg_fill = ACCENT;
         visuals.hyperlink_color = ACCENT;
@@ -1673,8 +1690,11 @@ impl App {
             }
             UiMsg::Klic(path) => {
                 self.tab = Tab::Nlcs;
-                self.nlcs.klic_path = path.to_string_lossy().into_owned();
-                self.load_klic();
+                self.nlcs.show_klic = Some(KlicPart::Heading);
+                if let Some(path) = path {
+                    self.nlcs.klic_path = path.to_string_lossy().into_owned();
+                    self.load_klic();
+                }
             }
         }
     }
@@ -2789,6 +2809,7 @@ impl App {
                     self.nlcs.klic_on = lev.themes.iter().map(|(t, n)| (t.clone(), *n, true)).collect();
                     self.nlcs.klic = Some(Arc::new(lev));
                     self.nlcs.klic_preview = preview;
+                    self.nlcs.show_klic = Some(KlicPart::PlaceButton);
                 }
                 Err(e) => self.err(format!("KLIC: {e}")),
             }
@@ -2892,6 +2913,7 @@ impl App {
             });
         });
 
+        let top_of_klic = ui.next_widget_position();
         group(ui, tr("KLIC-levering (WIBON, IMKL 2.0)", "KLIC delivery (WIBON, IMKL 2.0)"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Bestand", "File"));
@@ -2960,9 +2982,8 @@ impl App {
                     egui::CollapsingHeader::new(tr_format!("Bijlagen ({})", "Attachments ({})", lev.extras.attachments.len())).id_salt("klic_bijlagen").show(ui, |ui| {
                         egui::Grid::new("klic_attachments").num_columns(3).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
                             for a in &lev.extras.attachments {
-                                let name = a.path.rsplit('/').next().unwrap_or(&a.path).to_string();
-                                ui.label(RichText::new(format!("{} · {}", a.operator, a.kind)).small().weak());
-                                ui.label(RichText::new(&name).small()).on_hover_text(&a.path);
+                                ui.label(RichText::new(a.whose_and_what()).small().weak()).on_hover_text(&a.explained);
+                                ui.label(RichText::new(a.file_name()).small()).on_hover_text(&a.path);
                                 if ui.small_button(tr("Openen", "Open")).clicked() {
                                     let (src, rel) = (lev.source.clone(), a.path.clone());
                                     let dir = crate::gis::servers::config_dir().join("klic-bijlagen").join(&lev.meldnummer);
@@ -2979,7 +3000,11 @@ impl App {
                     });
                 }
                 let ready = self.nlcs.klic_on.iter().any(|theme| theme.2) && self.nlcs.run.is_none() && self.nlcs.fetch.is_none();
-                if ui.add_enabled(ready, primary_button(tr("Levering in de tekening zetten", "Place delivery in the drawing"))).clicked() {
+                let place = ui.add_enabled(ready, primary_button(tr("Levering in de tekening zetten", "Place delivery in the drawing")));
+                if self.nlcs.show_klic.take_if(|part| *part == KlicPart::PlaceButton).is_some() {
+                    ui.scroll_to_rect_animation(place.rect, None, egui::style::ScrollAnimation::none());
+                }
+                if place.clicked() {
                     let (site, options) = (site.clone(), self.nlcs.klic_options());
                     self.nlcs.run = Some(Job::spawn(tr("KLIC tekenen…", "Drawing KLIC features…"), move |_| {
                         let done = basisdata::klic_place(&site, &lev, &options)?;
@@ -2989,6 +3014,10 @@ impl App {
                 }
             }
         });
+        if self.nlcs.show_klic.take().is_some() {
+            let klic = egui::Rect::from_min_max(top_of_klic, ui.min_rect().max);
+            ui.scroll_to_rect_animation(klic, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
     }
 
     fn nlcs_actions(&mut self, ui: &mut egui::Ui) {
@@ -2998,7 +3027,7 @@ impl App {
         let busy = self.nlcs.fetch.is_some() || self.nlcs.run.is_some();
         let anything = !collections.is_empty() || brk;
         button_bar(ui, |ui| {
-            if ui.add_enabled(anything && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
+            if ui.add_enabled(anything && !busy, primary_button(tr("BGT en kadaster importeren", "Import BGT and cadastre"))).clicked() {
                 let cached = self.nlcs.fetched.take().filter(|f| f.0 == collections && f.1 == brk);
                 let (opt, sheet, info) = (self.nlcs.options(), self.nlcs.sheet, self.nlcs.info.clone());
                 let (s, cols) = (site.clone(), collections.clone());
@@ -3028,7 +3057,7 @@ impl App {
                         }
                         Ok(done)
                     })?;
-                    bridge::zoom_extents();
+                    bridge::show_project_area();
                     Ok(done.join(" "))
                 }));
             }
@@ -4276,13 +4305,13 @@ impl App {
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match &self.message {
-                    Some((true, m)) => ui.label(RichText::new(m).color(OK_GREEN)),
-                    Some((false, m)) => ui.label(RichText::new(m).color(ERR_RED)),
-                    None => ui.label(RichText::new(tr("Klaar.", "Ready.")).weak()),
-                };
-            });
+            let said = match &self.message {
+                Some((true, m)) => RichText::new(m).color(OK_GREEN),
+                Some((false, m)) => RichText::new(m).color(ERR_RED),
+                None => RichText::new(tr("Klaar.", "Ready.")).weak(),
+            };
+            let highest = ui.ctx().content_rect().height() * MOST_OF_THE_WINDOW_FOR_AN_ANSWER;
+            egui::ScrollArea::vertical().id_salt(("said", said.text())).max_height(highest).min_scrolled_height(highest).auto_shrink([false, true]).show(ui, |ui| ui.add(egui::Label::new(said).wrap()));
         });
         egui::CentralPanel::default().show(ui, |ui| {
             let has_actions = matches!(self.tab, Tab::Location | Tab::Raster | Tab::Wfs | Tab::Osm | Tab::Pdok | Tab::Nlcs | Tab::Ahn | Tab::Controle | Tab::Hoeveelheden | Tab::Civiel | Tab::Services | Tab::Compare);

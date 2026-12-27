@@ -15,6 +15,7 @@ pub mod model3d;
 pub mod ondergrond;
 pub mod rerun;
 pub mod riool;
+pub mod riool_in_profiel;
 pub mod compare;
 pub mod terrein;
 pub mod bladen;
@@ -229,6 +230,14 @@ impl Ctx {
         crate::import::given_system(self.opt.source_crs.as_deref(), self.site.as_ref())
     }
 
+    pub(crate) fn position(&self, system: &str) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::position(system, &site.crs))
+    }
+
+    pub(crate) fn position_of_unstated_numbers(&self) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::Placement::current().position_of_a_file(false, &site.crs, &site.crs))
+    }
+
     pub fn to_drawing(&self, p: XY) -> XY {
         match &self.site {
             Some(s) => s.to_drawing(p, self.f),
@@ -386,7 +395,6 @@ pub struct Out {
 
 enum LayerWrite<'a> {
     Draw,
-    Import(&'a str),
     Append(Option<&'a str>, &'a [(ocs_plugin_api::host::codec::Handle, String)]),
 }
 
@@ -400,6 +408,18 @@ impl Out {
 
     pub fn is_empty(&self) -> bool {
         self.layers.iter().all(|(_, e)| e.is_empty())
+    }
+
+    pub(crate) fn draw_instead_on(&mut self, other: &LayerSpec, layer: &str) {
+        let (moved, kept) = std::mem::take(&mut self.layers).into_iter().partition(|(spec, _)| spec.name == layer);
+        self.layers = kept;
+        for (spec, mut entities) in moved {
+            for common in entities.iter_mut().map(EntityType::common_mut) {
+                common.layer = other.name.clone();
+                common.color = bridge::nlcs_color(&spec);
+            }
+            self.put(other, entities);
+        }
     }
 
     pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityType> {
@@ -438,12 +458,14 @@ impl Out {
         Ok(refreshed)
     }
 
-    pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Import(group))
+    pub(crate) fn write_import(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::add_imported_entities(label, group, self.into_entities(), position))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
     }
 
-    pub(crate) fn write_from(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Append(Some(group), &[]))
+    pub(crate) fn write_from(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        Ok(bridge::Refreshed { drawn: self.write_to(label, LayerWrite::Append(Some(group), &[]))?, position, ..bridge::Refreshed::default() })
     }
 
     fn append(self, label: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
@@ -455,7 +477,6 @@ impl Out {
             let all = self.into_entities();
             let handles = match mode {
                 LayerWrite::Draw => bridge::add_entities_handles(label, all)?,
-                LayerWrite::Import(group) => bridge::add_imported_entities(label, group, all)?,
                 LayerWrite::Append(group, originals) => bridge::append_entities(label, group, all, originals)?,
             };
             api::note("elementen", handles.len());
@@ -824,6 +845,10 @@ impl Hoogtebron {
         &self.src
     }
 
+    pub(crate) fn position(&self) -> crs::Position {
+        self.src.position(&self.site)
+    }
+
     fn id(&self) -> String {
         self.src.id()
     }
@@ -864,6 +889,14 @@ impl Hoogtebron {
         }
     }
 
+    pub(crate) fn could_not_read_ground(&self, p: XY) -> bool {
+        self.in_src(p).is_some_and(|q| self.ground.could_not_read(q[0], q[1]))
+    }
+
+    pub(crate) fn could_not_read_surface(&self, p: XY) -> bool {
+        self.in_src(p).is_some_and(|q| self.surface.as_ref().unwrap_or(&self.ground).could_not_read(q[0], q[1]))
+    }
+
     pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
         let points: Vec<XY> = points.into_iter().filter_map(|p| self.in_src(p)).collect();
         self.ground.load(points);
@@ -897,7 +930,7 @@ impl Hoogtebron {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.ground.error()
+        self.ground.error().or_else(|| self.surface.as_ref()?.error())
     }
 
     pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
@@ -1014,17 +1047,17 @@ impl Maaiveld {
     }
 
     pub fn find(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Maaiveld, String> {
-        Self::find_again(ctx, doc, &LaidOn::default())
+        Self::find_again(ctx, &levering::Terrains::of(doc), &LaidOn::default())
     }
 
-    fn find_again(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument, was: &LaidOn) -> Result<Maaiveld, String> {
+    fn find_again(ctx: &Ctx, terrains: &levering::Terrains, was: &LaidOn) -> Result<Maaiveld, String> {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
         if ctx.opt.grond == Some(GivenGround::Ahn) {
             return Ok(Maaiveld::Bron(hoogtebron_ahn(ctx)?));
         }
-        let ground = levering::Ground::read(doc, &['B'])?;
+        let ground = terrains.ground(&['B'])?;
         match ground.is_empty() {
             false => Ok(Maaiveld::Tin(ground)),
             true if ctx.opt.grond == Some(GivenGround::Tin) => {

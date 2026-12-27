@@ -264,7 +264,11 @@ pub struct Tiles {
     pub origin: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub areas: BTreeMap<String, [f64; 4]>,
 }
+
+pub const NEWEST: &str = "{newest}";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -527,7 +531,7 @@ pub struct DeclaredEmpty {
 impl DeclaredEmpty {
     pub fn holds(&self, flag: &Value) -> bool {
         match &self.values {
-            Some(values) => values.iter().any(|v| crate::sources::meaning::same(v, flag)),
+            Some(values) => values.iter().any(|v| crate::sources::meaning::same_or_both_empty(v, flag)),
             None => !crate::sources::meaning::blank(flag),
         }
     }
@@ -559,15 +563,12 @@ pub enum Where {
 pub type Wheres = BTreeMap<String, Where>;
 
 pub fn all_hold(wheres: &Wheres, mut field: impl FnMut(&str) -> Value) -> bool {
-    use crate::sources::meaning::{blank, same, written};
+    use crate::sources::meaning::{same_or_both_empty, written};
     wheres.iter().all(|(name, holds)| {
         let found = field(name);
         match holds {
             Where::Between([from, to]) => written(&found, None).is_some_and(|(v, _)| (*from..=*to).contains(&v)),
-            Where::OneOf(words) => words.iter().any(|w| match w {
-                Some(word) => same(&Value::String(word.clone()), &found),
-                None => blank(&found),
-            }),
+            Where::OneOf(words) => words.iter().any(|w| same_or_both_empty(&Value::from(w.clone()), &found)),
         }
     })
 }
@@ -762,6 +763,18 @@ impl Series {
         let limits = self.limits.iter().flat_map(|l| std::iter::once(&l.reason).chain(&l.value));
         [&self.time, &self.value].into_iter().chain(&self.status).chain(self.use_only.iter().map(|f| &f.field)).chain(limits).collect()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part<'m> {
+    Identifier,
+    Kind,
+    Quality,
+    Status,
+    Start,
+    Relation(&'m str),
+    Property(&'m str),
+    Series(&'m str),
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -1083,22 +1096,41 @@ impl Meaning {
     }
 
     pub fn fields_read(&self) -> BTreeSet<String> {
-        let mut fields: BTreeSet<String> = self.identifier.iter().chain(&self.version).chain(self.keep.iter().flatten()).chain(self.relations.values().flat_map(Relation::fields)).cloned().collect();
-        fields.extend(self.kind_from.iter().map(|k| k.field.clone()));
-        fields.extend(self.quality.iter().filter_map(|q| q.from.clone()));
-        if let Some(status) = &self.status {
-            fields.extend(status.rules().iter().map(|rule| rule.field.clone()));
-        }
-        if let Some(LineStart::Field(map)) = &self.start {
-            fields.insert(map.field.clone());
-        }
-        for source in self.properties.values() {
-            fields.extend(source.fields_asked());
-        }
-        fields.retain(|field| self.series_behind(field).is_none());
-        fields.extend(self.series.values().flat_map(Series::fields));
+        let mut fields: BTreeSet<String> = self.version.iter().chain(self.keep.iter().flatten()).cloned().collect();
+        fields.extend(self.fields_by_part().into_values().flatten().filter(|field| self.series_behind(field).is_none()));
         fields.remove(OWN_ID);
         fields
+    }
+
+    fn fields_by_part(&self) -> BTreeMap<Part<'_>, BTreeSet<String>> {
+        let start = self.start.iter().filter_map(|start| if let LineStart::Field(map) = start { Some(map.field.clone()) } else { None });
+        let mut parts = BTreeMap::from([
+            (Part::Identifier, self.identifier.iter().cloned().collect()),
+            (Part::Kind, self.kind_from.iter().map(|k| k.field.clone()).collect()),
+            (Part::Quality, self.quality.iter().filter_map(|q| q.from.clone()).collect()),
+            (Part::Status, self.status.iter().flat_map(|status| status.rules()).map(|rule| rule.field.clone()).collect()),
+            (Part::Start, start.collect()),
+        ]);
+        parts.extend(self.relations.iter().map(|(role, relation)| (Part::Relation(role), relation.fields().into_iter().cloned().collect())));
+        parts.extend(self.properties.iter().map(|(name, source)| (Part::Property(name), self.with_what_its_series_asks(source.fields_asked()))));
+        parts.extend(self.series.iter().map(|(name, series)| (Part::Series(name), series.fields())));
+        parts
+    }
+
+    fn with_what_its_series_asks(&self, mut fields: BTreeSet<String>) -> BTreeSet<String> {
+        let asked: BTreeSet<String> = fields.iter().filter_map(|field| self.series.get(self.series_behind(field)?)).flat_map(Series::fields).collect();
+        fields.extend(asked);
+        fields
+    }
+
+    pub fn fields_before(&self, earlier: &Meaning, field: &str) -> Vec<(Option<Part<'_>>, BTreeSet<String>)> {
+        let same_field = earlier.fields_read().take(field).map(|field| (None, BTreeSet::from([field])));
+        let mut read_earlier = earlier.fields_by_part();
+        let other_fields = self.fields_by_part().into_iter().filter(|(_, read)| read.contains(field)).filter_map(|(part, read)| {
+            let before = read_earlier.remove(&part)?.into_iter().filter(|earlier| !read.contains(earlier)).collect();
+            Some((Some(part), before))
+        });
+        same_field.into_iter().chain(other_fields).collect()
     }
 
     pub fn series_behind<'f>(&self, field: &'f str) -> Option<&'f str> {
@@ -1424,7 +1456,16 @@ pub fn subjects() -> Vec<Subject> {
 
 pub const WORLD: &str = "world";
 
+pub fn folder_and_file(url: &str) -> (&str, &str) {
+    let path = &url[..url.find(['?', '#']).unwrap_or(url.len())];
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
 impl Form {
+    pub fn names_come_from_a_list(&self) -> bool {
+        self.technique == "file" && ["*", NEWEST].iter().any(|mark| folder_and_file(&self.url).1.contains(mark))
+    }
+
     pub fn named_origins(&self) -> Vec<String> {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
     }
@@ -1611,6 +1652,19 @@ impl Form {
         if self.layers[index].meaning.is_some() { format!("layers[{index}].meaning") } else { "meaning".into() }
     }
 
+    pub fn only_what_is_read(&self, layer: &str, mut feature: Value) -> Value {
+        let Some(meaning) = self.meaning(layer) else { return feature };
+        let mut read = meaning.fields_read();
+        read.insert(OWN_ID.into());
+        if let Some(parts) = feature.as_object_mut() {
+            parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()));
+        }
+        if let Some(properties) = feature["properties"].as_object_mut() {
+            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some_and(|name| crate::sources::series::is_result(&field[name.len() + 2..])));
+        }
+        feature
+    }
+
     pub fn has_passing_ids(&self, layer: &str) -> bool {
         self.meaning(layer).is_some_and(Meaning::numbered_by_own_id) && crate::sources::techniques::find(&self.technique).is_ok_and(|t| !t.own_ids_last())
     }
@@ -1741,9 +1795,20 @@ impl Form {
                 p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
             }
         }
+        let (folder, file) = folder_and_file(&self.url);
+        if self.url.contains(NEWEST) && (self.technique != "file" || !file.contains(NEWEST) || folder.contains(NEWEST)) || self.technique == "file" && folder.contains('*') {
+            p.add("url", format!("«{}»", self.url), tr("{newest} alleen bij techniek file; {newest} en * staan in de bestandsnaam, achter de laatste /", "{newest} only with technique file; {newest} and * stand in the file name, after the last /"));
+        }
+        if self.names_come_from_a_list() && self.tiles.is_none() {
+            p.add("tiles.index", tr("leeg", "empty"), tr("het adres van de lijst waarin de bestandsnamen staan, zoals de map zelf", "the address of the list that names the files, such as the folder itself"));
+        }
         if let Some(tiles) = &self.tiles {
-            if tiles.index.is_some() != self.url.contains('*') || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
+            if tiles.index.is_some() != (self.url.contains('*') || self.url.contains(NEWEST)) || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
                 p.add("tiles.index", format!("{:?}", tiles.index), tr("het adres van een lijst met bestandsnamen, en een * in url op de plek die alleen de lijst kent", "the address of a list of file names, and a * in url at the place only the list knows"));
+            }
+            let boxes = |b: &[f64; 4]| (-180.0..=180.0).contains(&b[0]) && (-180.0..=180.0).contains(&b[2]) && (-90.0..=90.0).contains(&b[1]) && (-90.0..=90.0).contains(&b[3]) && b[0] < b[2] && b[1] < b[3];
+            if !tiles.areas.is_empty() && (self.technique != "file" || !self.url.contains('*') || !tiles.areas.values().all(boxes)) {
+                p.add("tiles.areas", format!("{:?}", tiles.areas), tr("bij techniek file: per tekst die op de plek van * in url staat, het gebied van dat bestand als [west, zuid, oost, noord] in graden", "with technique file: for each text that stands at the * in url, the area of that file as [west, south, east, north] in degrees"));
             }
             if tiles.origin.is_some_and(|o| self.technique != "cog" || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
                 p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog and {west} and {south} in url"));
@@ -1903,7 +1968,19 @@ pub fn possible_kinds<'a>(meaning: &Meaning, kinds: &'a Kinds) -> Result<Vec<&'a
     references.into_iter().map(|r| kinds.get(r).ok_or_else(|| format!("{r} · {}", tr("onbekende soort", "unknown kind")))).collect()
 }
 
-const GONE: [&str; 15] = ["removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
+const GONE: [&str; 30] = ["enlevé", "abattu", "disparu", "détruit", "détruite", "cancelado", "cancelada", "eliminado", "eliminada", "suprimido", "felled", "gekapt", "gerooid", "gefällt", "abgebrochen", "removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
+
+const YES: [&str; 11] = ["true", "1", "yes", "y", "t", "oui", "vrai", "ja", "si", "sí", "sim"];
+
+pub(crate) fn gone_words() -> impl Iterator<Item = &'static str> {
+    GONE.into_iter()
+}
+
+fn tells_gone(field: &str, term: &str) -> bool {
+    let [field, term] = [field, term].map(|word| word.trim().to_lowercase());
+    let gone = |word: &String| GONE.contains(&word.as_str());
+    gone(&term) || gone(&field) && YES.contains(&term.as_str())
+}
 
 fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
     if let Some(status) = &meaning.status {
@@ -1919,7 +1996,7 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
             if priority && rule.map.is_empty() {
                 p.add(format!("{path}.map"), tr("lege tabel", "empty map"), tr("minstens één veldwaarde met een status", "at least one field value with a status"));
             }
-            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && GONE.contains(&term.trim().to_lowercase().as_str())) {
+            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && tells_gone(&rule.field, term)) {
                 p.add(
                     format!("{path}.map.{term}"),
                     format!("«{term}» → removed"),

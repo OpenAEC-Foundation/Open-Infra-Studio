@@ -627,6 +627,7 @@ impl Ground {
 struct Block {
     tiles: BTreeSet<Tile>,
     whole: bool,
+    failed: bool,
     pieces: Vec<Raw>,
 }
 
@@ -704,19 +705,19 @@ impl Sampler {
     fn read_block(&mut self, ground: &mut Ground, bbox: [f64; 4], tiles: BTreeSet<Tile>) -> Block {
         let part = self.tiling.map(|_| ground.read_tiles(bbox, self.cell, &tiles));
         let read = match part {
-            Some(Ok(pieces)) if !pieces.iter().any(Raw::may_have_a_pit) => return Block { tiles, whole: false, pieces },
+            Some(Ok(pieces)) if !pieces.iter().any(Raw::may_have_a_pit) => return Block { tiles, whole: false, failed: false, pieces },
             Some(Err(e)) => Err(e),
             Some(Ok(_)) | None => ground.read(bbox, self.cell, &never),
         };
-        let pieces = match read {
-            Ok(pieces) => pieces,
-            Err(_) if ground.lies_outside(bbox) => Vec::new(),
+        let (failed, pieces) = match read {
+            Ok(pieces) => (false, pieces),
+            Err(_) if ground.lies_outside(bbox) => (false, Vec::new()),
             Err(e) => {
                 self.error.get_or_insert(e);
-                Vec::new()
+                (true, Vec::new())
             }
         };
-        Block { tiles, whole: true, pieces }
+        Block { tiles, whole: true, failed, pieces }
     }
 
     pub fn height(&mut self, x: f64, y: f64) -> Option<f64> {
@@ -725,6 +726,10 @@ impl Sampler {
             self.read_around(&[at]);
         }
         height_in(&self.blocks.get(&self.key(at))?.pieces, at[0], at[1], self.joined)
+    }
+
+    pub(crate) fn could_not_read(&self, x: f64, y: f64) -> bool {
+        self.in_native(x, y).is_some_and(|at| self.blocks.get(&self.key(at)).is_some_and(|block| block.failed))
     }
 
     fn cells_around(&self, [x, y]: XY) -> Result<Vec<Option<f64>>, String> {

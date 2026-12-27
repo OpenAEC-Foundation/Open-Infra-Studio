@@ -2,41 +2,74 @@
   "attribution": "City of Gold Coast (CC BY 3.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-pipes9",
-    "checked": "2026-12-22T19:07:15.353552955+01:00",
-    "digest": "68bfe1cf03fc4424",
+    "by": "checker-gap-107",
+    "checked": "2026-12-26T16:55:52.136852502+01:00",
+    "digest": "daaaadcf4d94e3a1",
     "expect": {
       "values": [
         {
-          "datum": "EPSG:5711",
-          "equals": 102.46,
-          "id": "000000004000034412",
-          "property": "invert_start",
-          "tolerance": 1e-6
+          "equals": "disused",
+          "id": "000000004000029008",
+          "property": "status"
+        },
+        {
+          "equals": "disused",
+          "id": "000000004000028917",
+          "property": "status"
+        },
+        {
+          "equals": "unknown",
+          "id": "000000004000035926",
+          "property": "status"
+        },
+        {
+          "equals": "unknown",
+          "id": "000000004000035999",
+          "property": "status"
         },
         {
           "datum": "EPSG:5711",
-          "equals": 99.95,
-          "id": "000000004000034412",
+          "equals": 4.2,
+          "id": "000000004000029008",
+          "property": "invert_start",
+          "tolerance": 1e-06
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 2.302,
+          "id": "000000004000029008",
           "property": "invert_end",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "datum": "EPSG:5711",
-          "equals": 99.83,
-          "id": "000000004000034422",
+          "equals": 3.3,
+          "id": "000000004000035926",
           "property": "invert_start",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 3.17,
+          "id": "000000004000035926",
+          "property": "invert_end",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": 0.3,
+          "id": "000000004000028917",
+          "property": "diameter",
+          "tolerance": 1e-06
         }
       ]
     },
-    "result": "74 objects, 15 pieces of evidence found",
+    "result": "95 objects, 16 pieces of evidence found",
     "sample": {
       "area": [
-        530790,
-        6909758,
-        531190,
-        6910158
+        542300,
+        6900650,
+        542550,
+        6900900
       ],
       "crs": "EPSG:28356"
     }
@@ -4886,12 +4919,19 @@
             }
           }
         }
+      },
+      "status": {
+        "at": "page https://services.arcgis.com/3vStCH7NDoBOZ5zn/arcgis/rest/services/Potable_Water_Pipe/FeatureServer/0/query?where=GIS_DESCRIPTION%3D%27Abandoned%20Pipe%27&outFields=GIS_DESCRIPTION,GIS_USER_STATUS&returnGeometry=false&returnDistinctValues=true&f=json",
+        "says": "GIS_DESCRIPTION Abandoned Pipe GIS_USER_STATUS OTSV;ASBS;ABND"
       }
     },
     "identifier": [
       "SAPOBJECTID"
     ],
     "identity": "unknown",
+    "keep": [
+      "GIS_USER_STATUS"
+    ],
     "kind": "sewer_pipe",
     "position": null,
     "properties": {
@@ -4942,13 +4982,25 @@
         "value": "storm"
       }
     },
-    "start": "first_vertex"
+    "start": "first_vertex",
+    "status": {
+      "field": "GIS_USER_STATUS",
+      "map": {
+        "OTSV;ABND": "disused",
+        "OTSV;ABND;NONM;INCO": "disused",
+        "OTSV;ASBS;ABND": "disused"
+      }
+    }
   },
   "name": {
     "en": "Stormwater pipes with invert levels, Gold Coast"
   },
+  "note": {
+    "en": "Pipes that are out of use lie among the others. About 300 that the city marks as abandoned (ABND) are shown as disused. The city does not explain its other codes, so the status of all other pipes is unknown. In the city's field GIS_USER_STATUS most pipes have INSV, about 2,900 SPLT, about 25 YTBC and about 15 OTSV without ABND; the drawing does not show which. Ask the city about a pipe before you connect to it or count on it. Box culverts are left out. At about 7,600 pipes the label has a question mark for the material: the city calls it fibre reinforced concrete (FRC), and the drawing has no word for that.",
+    "nl": "Tussen de leidingen liggen er ook die niet meer in gebruik zijn. Ongeveer 300 die de stad als verlaten aanmerkt (ABND), staan erin als buiten gebruik. De andere codes legt de stad niet uit, dus van alle andere leidingen is de status onbekend. In het veld GIS_USER_STATUS van de stad staat INSV bij de meeste, SPLT bij ongeveer 2.900, YTBC bij ongeveer 25 en OTSV zonder ABND bij ongeveer 15; de tekening laat niet zien bij welke. Vraag de stad naar een leiding voordat je erop aansluit of erop rekent. Rechthoekige duikers staan er niet bij. Bij ongeveer 7.600 leidingen staat een vraagteken als materiaal: de stad noemt het vezelversterkt beton (FRC), en daar heeft de tekening geen woord voor."
+  },
   "provider": "City of Gold Coast",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "arcgis_layer",
   "terms": {

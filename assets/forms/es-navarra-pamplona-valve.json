@@ -2,9 +2,9 @@
   "attribution": "Información geográfica propiedad de la Mancomunidad de la Comarca de Pamplona, CC BY 4.0",
   "axis_order": "east-north",
   "check": {
-    "by": "checker-west14",
-    "checked": "2026-12-22T14:17:31.085319309+01:00",
-    "digest": "eba0748f04dd954c",
+    "by": "checker-gap-74",
+    "checked": "2026-12-24T17:46:30.752304917+01:00",
+    "digest": "9c12f385ada22cb0",
     "expect": {
       "values": [
         {
@@ -33,7 +33,7 @@
         }
       ]
     },
-    "result": "5 objects, 8 pieces of evidence found",
+    "result": "5 objects, 9 pieces of evidence found",
     "sample": {
       "area": [
         613100,
@@ -1179,6 +1179,10 @@
         "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_ValvulaCo.xml",
         "says": "Red de abastecimiento de la MCP"
       },
+      "properties.position": {
+        "at": "field APERTURA",
+        "says": "APERTURA"
+      },
       "properties.valve_type": {
         "at": "field TIPO",
         "says": "De compuerta"
@@ -1206,6 +1210,13 @@
       "network": {
         "value": "water"
       },
+      "position": {
+        "from": "APERTURA",
+        "map": {
+          "No": "closed",
+          "Sí": "open"
+        }
+      },
       "valve_type": {
         "from": "TIPO",
         "map": {
@@ -1229,9 +1240,13 @@
     "en": "Water valves of Pamplona and around",
     "es": "Válvulas de corte de abastecimiento, Comarca de Pamplona"
   },
+  "note": {
+    "en": "Do not count on a valve being open or closed as drawn: this is what the water company has recorded, not a check on site. Ask the water company before you plan a shut-off. The company calls the positions of its network indicative and wants them marked on site before any work starts. A few valves belong to new work that the company has not yet accepted; their status is unknown.",
+    "nl": "Reken er niet op dat een afsluiter open of dicht staat zoals getekend: dit is wat het waterbedrijf heeft vastgelegd, geen controle ter plaatse. Vraag het waterbedrijf voordat je een afsluiting plant. Het bedrijf noemt de ligging van zijn net indicatief en wil dat die ter plaatse wordt gemarkeerd voordat werk begint. Enkele afsluiters horen bij nieuw werk dat het bedrijf nog niet heeft overgenomen; hun status is onbekend."
+  },
   "provider": "Mancomunidad de la Comarca de Pamplona (IDENA)",
   "request_crs": "EPSG:25830",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {

@@ -7,6 +7,7 @@ use crate::lang::tr;
 
 pub const THEME_EV: &str = "eisVoorzorgsmaatregel";
 pub const THEME_DETAIL: &str = "extraDetailinfo";
+const EV: &str = "eis_voorzorgsmaatregel";
 
 #[derive(Clone, Debug, Default)]
 pub struct Area {
@@ -14,6 +15,10 @@ pub struct Area {
     pub value: String,
     pub thema: String,
     pub operator: String,
+    pub owner: String,
+    pub explained: String,
+    pub contact: String,
+    pub about: String,
     pub polygons: Vec<Vec<Vec<XY>>>,
     pub lines: Vec<Vec<XY>>,
     pub points: Vec<XY>,
@@ -26,6 +31,10 @@ pub struct Attachment {
     pub kind: String,
     pub path: String,
     pub operator: String,
+    pub owner: String,
+    pub thema: String,
+    pub stated: String,
+    pub explained: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -162,6 +171,15 @@ pub fn parse(xml: &str) -> Result<Extras, String> {
 }
 
 pub(super) fn extras(doc: &roxmltree::Document) -> Extras {
+    let mut owners = std::collections::HashMap::new();
+    for n in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Beheerder") {
+        let name = n.descendants().find(|d| d.tag_name().name() == "naam").and_then(|d| d.text()).map(str::trim).filter(|name| !name.is_empty());
+        let code = child_text(n, "bronhoudercode").map_or_else(|| operator_of(&id_of(n)), str::to_string);
+        if let Some(name) = name {
+            owners.insert(code, name.to_string());
+        }
+    }
+    let owner = |code: &str| owners.get(code).cloned().unwrap_or_else(|| code.to_string());
     let mut themes = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Utiliteitsnet") {
         if let Some(t) = child_href(n, "thema") {
@@ -173,7 +191,8 @@ pub(super) fn extras(doc: &roxmltree::Document) -> Extras {
         let name = n.tag_name().name();
         if name == "Bijlage" {
             if let Some(path) = child_text(n, "bestandLocatie") {
-                x.attachments.push(Attachment { kind: child_href(n, "bijlageType").map(code).unwrap_or_default(), path: path.to_string(), operator: operator_of(&id_of(n)) });
+                let operator = operator_of(&id_of(n));
+                x.attachments.push(Attachment { kind: child_href(n, "bijlageType").map(code).unwrap_or_default(), path: path.to_string(), owner: owner(&operator), operator, ..Attachment::default() });
             }
             continue;
         }
@@ -191,12 +210,19 @@ pub(super) fn extras(doc: &roxmltree::Document) -> Extras {
                 let href = c.attributes().find(|a| a.name() == "href").map(|a| a.value())?;
                 (href.contains("EisVoorzorgsmaatregel") || href.contains("ExtraDetailInfoType") || href.contains("ExtraDetailinfoType")).then(|| code(href))
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| text(n, THEME_EV));
+        let operator = operator_of(&id);
+        let contact = n.children().find(|c| c.tag_name().name() == "contactVoorzorgsmaatregel").and_then(|c| c.children().find(|c| c.is_element()));
+        let contact = contact.map(|c| joined_text(["naam", "telefoon", "email"].map(|part| text(c, part)), ", ")).unwrap_or_default();
         let area = Area {
-            kind: if ev { "eis_voorzorgsmaatregel" } else { "extra_detailinfo" },
+            kind: if ev { EV } else { "extra_detailinfo" },
             value,
-            thema: themes.get(network).cloned().unwrap_or_default(),
-            operator: operator_of(&id),
+            thema: themes.get(network).cloned().or_else(|| child_href(n, "thema").map(code)).unwrap_or_default(),
+            owner: owner(&operator),
+            operator,
+            explained: text(n, "toelichting"),
+            contact,
+            about: joined_text(["netbeheerderNetOmschrijving", "netbeheerderNetAanduiding", "netbeheerderWerkAanduiding"].map(|part| text(n, part)), " · "),
             polygons: polygons(n),
             lines: lines(n),
             points: points(n),
@@ -204,13 +230,38 @@ pub(super) fn extras(doc: &roxmltree::Document) -> Extras {
             id,
         };
         if let Some(path) = &area.file {
-            x.attachments.push(Attachment { kind: if ev { THEME_EV } else { THEME_DETAIL }.into(), path: path.clone(), operator: area.operator.clone() });
+            x.attachments.push(Attachment {
+                kind: if ev { THEME_EV } else { THEME_DETAIL }.into(),
+                path: path.clone(),
+                operator: area.operator.clone(),
+                owner: area.owner.clone(),
+                thema: area.thema.clone(),
+                stated: area.value.clone(),
+                explained: area.explained.clone(),
+            });
         }
         if !area.polygons.is_empty() || !area.lines.is_empty() || !area.points.is_empty() {
             x.areas.push(area);
         }
     }
+    for area in x.areas.iter_mut().filter(|area| area.kind == EV && area.file.is_none() && !area.value.is_empty()) {
+        let mut says_the_same = x.attachments.iter().filter(|a| a.kind == THEME_EV && a.operator == area.operator && a.stated == area.value);
+        let of_this_theme = says_the_same.clone().find(|a| a.thema == area.thema);
+        let Some(document) = of_this_theme.or_else(|| says_the_same.find(|a| a.thema.is_empty())) else { continue };
+        area.file = Some(document.path.clone());
+        if area.explained.is_empty() {
+            area.explained = document.explained.clone();
+        }
+    }
     x
+}
+
+fn text(n: roxmltree::Node, name: &str) -> String {
+    child_text(n, name).unwrap_or_default().to_string()
+}
+
+fn joined_text<const N: usize>(parts: [String; N], between: &str) -> String {
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(between)
 }
 
 #[derive(Default)]
@@ -231,12 +282,13 @@ pub(super) fn gi_xml(path: &Path) -> Result<GiFile, String> {
         return Ok(GiFile { name: stem(&path.to_string_lossy()), xml, ..GiFile::default() });
     }
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
+    let not_a_delivery = || tr("dit is geen KLIC-levering; kies de zip die je van het Kadaster hebt gekregen", "this is not a KLIC delivery; choose the zip you received from the Kadaster").to_string();
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| not_a_delivery())?;
     let is_delivery = |n: &String| n.rsplit('/').next().is_some_and(|f| f.starts_with("GI_gebiedsinformatielevering") && f.to_ascii_lowercase().ends_with(".xml"));
     let mut names = (0..zip.len()).filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string())).filter(is_delivery).collect::<Vec<_>>().into_iter();
     let name = names
         .next()
-        .ok_or_else(|| tr("geen GI_gebiedsinformatielevering-xml in de zip", "no GI_gebiedsinformatielevering xml in the zip").to_string())?;
+        .ok_or_else(|| format!("{} ({})", not_a_delivery(), tr("in deze zip zit geen GI_gebiedsinformatielevering", "this zip holds no GI_gebiedsinformatielevering")))?;
     let mut s = String::new();
     zip.by_name(&name).map_err(|e| e.to_string())?.read_to_string(&mut s).map_err(|e| e.to_string())?;
     Ok(GiFile { name: stem(&name), xml: s, not_read: names.map(|n| stem(&n)).collect() })
@@ -325,7 +377,7 @@ pub fn attachment_file(delivery: &Path, rel: &str, out_dir: &Path) -> Result<Pat
     let name = (0..zip.len())
         .filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string()))
         .find(|n| n.ends_with(rel))
-        .ok_or_else(|| format!("{} {rel}", tr("bijlage niet in de zip:", "attachment not in the zip:")))?;
+        .ok_or_else(|| format!("{} {}", tr("deze bijlage zit niet in de zip:", "this attachment is not in the zip:"), rel.rsplit('/').next().unwrap_or(rel)))?;
     let mut bytes = Vec::new();
     zip.by_name(&name).map_err(|e| e.to_string())?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     let target = attachment_target(out_dir, &relative, rel, true)?;

@@ -3,8 +3,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ocs_plugin_api::host::codec::{xdata::XDataValue, EntityType};
-use open_infra::{basisdata::{self, KlicOptions}, bridge, gis::{klic, site::Site}, lang::tr};
+use ocs_plugin_api::host::{codec::{xdata::XDataValue, EntityType}, ExtendedDataRecord};
+use open_infra::{basisdata::{self, KlicOptions}, bridge, emit, gis::{klic, site::Site}, lang::tr};
 
 use crate::import_drawing::Drawing;
 
@@ -21,11 +21,15 @@ fn delivery() -> PathBuf {
 }
 
 fn imported(path: &Path) -> (String, Vec<(BTreeMap<String, String>, String, Vec<Vertex>)>) {
+    imported_into(Drawing::default(), path)
+}
+
+fn imported_into(drawing: Drawing, path: &Path) -> (String, Vec<(BTreeMap<String, String>, String, Vec<Vertex>)>) {
     let site = Site { crs: "EPSG:28992".into(), ..Site::default() };
-    let drawing = Arc::new(Drawing::default());
+    let drawing = Arc::new(drawing);
     let target = bridge::Target { sender: drawing.clone(), tab_id: 74201, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     let answer = bridge::with_command_context(target, Some(site.clone()), None, || basisdata::klic_place(&site, &klic::read(path).unwrap(), &KlicOptions::default())).unwrap();
-    let entities = drawing.entities.lock().unwrap();
+    let entities = drawing.standing();
     let lines = entities.iter().filter_map(|entity| match entity {
         EntityType::LwPolyline(line) => Some((object_data(entity), line.common.layer.clone(), line.vertices.iter().map(|v| (v.location.x.round() as i64, v.location.y.round() as i64)).collect())),
         _ => None,
@@ -77,4 +81,44 @@ fn a_delivery_as_the_zip_of_the_kadaster_gives_the_same_drawing() {
     std::fs::remove_dir_all(folder).unwrap();
     assert!(from_zip.0.contains("KLIC 99G0000001:"), "{}", from_zip.0);
     assert_eq!(from_zip, imported(&delivery));
+}
+
+fn drawn_by_v2026_49(number: &str, id: &str, layer: &str, line: [[f64; 2]; 2], more: &[(&str, &str)]) -> EntityType {
+    let mut data = ExtendedDataRecord::new("OPENINFRA");
+    let own = [("bron", "KLIC"), ("meldnummer", number), ("gmlId", id)];
+    data.values = own.iter().chain(more).map(|(key, value)| XDataValue::String(format!("{key}={value}"))).collect();
+    let mut drawn = emit::polylines(&[(line.to_vec(), false)], layer, 0.5, Some(&data));
+    drawn.remove(0)
+}
+
+#[test]
+fn a_klic_import_from_before_the_import_records_is_replaced_and_what_the_user_made_of_it_stays() {
+    const MAIN: &str = "WATER_TRANSPORTLEIDING-G";
+    const WATER: [(&str, &str); 2] = [("thema", "water"), ("type", "Waterleiding")];
+    const SEWER: [(&str, &str); 2] = [("thema", "rioolVrijverval"), ("type", "Rioolleiding")];
+    let (pipe, sewer) = ("nl.imkl-KL9999.waterleiding", "nl.imkl-GM9998.rioolleiding");
+    let water = |number, line| drawn_by_v2026_49(number, pipe, "B-OI-KL-WATER_TRANSPORTLEIDING-G", line, &WATER);
+    let old = vec![
+        water("99G0000001", [[203005.0, 503010.0], [203040.0, 503010.0]]),
+        water("99G0000001", [[203050.004, 503010.003], [203095.004, 503010.003]]),
+        drawn_by_v2026_49("99G0000001", pipe, "MIJN-LAAG", [[203050.004, 503010.003], [203095.004, 503010.003]], &WATER),
+        water("99G0000001", [[203005.0, 503015.0], [203040.0, 503015.0]]),
+        water("99G0000009", [[203005.0, 503010.0], [203040.0, 503010.0]]),
+        drawn_by_v2026_49("99G0000001", sewer, "MIJN-LAAG", [[203005.0, 503020.0], [203095.0, 503020.0]], &SEWER),
+    ];
+    let drawing = Drawing::default();
+    *drawing.entities.lock().unwrap() = old;
+    let (answer, lines) = imported_into(drawing, &delivery());
+
+    let mut water: Vec<(&str, &str, i64, i64)> = lines.iter().filter(|(data, _, _)| data["gmlId"] == pipe).map(|(data, layer, line)| (data["meldnummer"].as_str(), layer.trim_start_matches("B-OI-KL-"), line[0].0, line[0].1)).collect();
+    water.sort_unstable();
+    assert_eq!(water, [
+        ("99G0000001", "MIJN-LAAG", 203050, 503010),
+        ("99G0000001", MAIN, 203005, 503010), ("99G0000001", MAIN, 203005, 503015), ("99G0000001", MAIN, 203050, 503010),
+        ("99G0000009", MAIN, 203005, 503010),
+    ], "{answer}");
+    let sewers: Vec<&str> = lines.iter().filter(|(data, _, _)| data["gmlId"] == sewer).map(|(_, layer, _)| layer.as_str()).collect();
+    assert_eq!(sewers, ["MIJN-LAAG"], "{answer}");
+    let told = tr("2 vervangen, 2 van u behouden, 1 onzeker en blijven staan", "2 replaced, 2 of yours kept, 1 uncertain and left in place");
+    assert!(answer.contains(told), "{answer}");
 }

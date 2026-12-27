@@ -19,6 +19,7 @@ use crate::nlcs::{self, LayerSpec};
 #[derive(Clone, Debug)]
 pub struct FileOptions {
     pub crs: String,
+    pub crs_given: bool,
     pub layer: String,
     pub typed_layer: bool,
     pub split_by: Option<String>,
@@ -38,6 +39,7 @@ impl FileOptions {
                 None if data.format == "GeoJSON" => "EPSG:4326".into(),
                 None => site.crs.clone(),
             }),
+            crs_given: given.is_some(),
             layer: emit::layer_name("GIS", stem),
             typed_layer: false,
             split_by: None,
@@ -174,15 +176,19 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         }
         let record = emit::feature_data(feat);
         out.extend(emit::polylines(&lines, &layer, 1.0, Some(&record)));
-        out.extend(emit::markers(&points, &layer, text_h * 0.25, Some(&record)));
+        out.extend(emit::markers(&points, &layer, text_h * emit::POINT_MARKER_RADIUS, Some(&record)));
         if let Some(text) = opt.label_field.as_ref().and_then(|k| feat.props.get(k)).and_then(emit::attribute_text) {
-            let anchor = points
-                .first()
-                .copied()
-                .or_else(|| lines.iter().find(|(_, stroke)| stroke.is_closed()).and_then(|(r, _)| vector::label_point(r)))
+            if let Some(point) = points.first() {
+                out.push(emit::text_beside_point(*point, &text, text_h, &layer, Some(&record)));
+                continue;
+            }
+            let anchor = lines
+                .iter()
+                .find(|(_, stroke)| stroke.is_closed())
+                .and_then(|(r, _)| vector::label_point(r))
                 .or_else(|| lines.first().and_then(|(l, _)| emit::label_spot(l).map(|(p, _)| p)));
             if let Some(at) = anchor {
-                let rot = if points.is_empty() && lines.iter().all(|(_, stroke)| !stroke.is_closed()) { lines.first().and_then(|(l, _)| emit::label_spot(l)).map(|(_, a)| emit::readable(a)).unwrap_or(0.0) } else { 0.0 };
+                let rot = if lines.iter().all(|(_, stroke)| !stroke.is_closed()) { lines.first().and_then(|(l, _)| emit::label_spot(l)).map(|(_, a)| emit::readable(a)).unwrap_or(0.0) } else { 0.0 };
                 out.push(emit::text(at, &text, text_h, rot, &layer, Some(&record)));
             }
         }
@@ -206,7 +212,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
             labels: opt.label_field.is_some(),
             area: opt.clip.then(|| site.drawing_rect(f)),
             clipped: opt.clip,
-            ..bridge::Delivery::default()
+            ..bridge::Delivery::placed(placement.position_of_a_file(opt.crs_given || data.system_is_known(), &opt.crs, &site.crs))
         })
     })?;
     bridge::zoom_extents();
@@ -220,7 +226,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
     );
-    Ok(data.report(crate::import::with_note(refreshed.tell(summary), &placement, site)))
+    Ok(data.report(refreshed.tell(summary)))
 }
 
 fn value_of(feat: &vector::Feature, split_by: Option<&str>) -> Option<String> {
@@ -322,7 +328,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     }
     let label = format!("GIS {source}");
     let n = rebuilt.entities.len();
-    let (handles, n_layers, notes) = bridge::credited(&label, [source.to_owned()], || {
+    let (refreshed, n_layers, notes) = bridge::credited(&label, [source.to_owned()], || {
         let mut notes: Vec<String> = Vec::new();
         let mut made = HashSet::new();
         for b in &to_make {
@@ -441,8 +447,8 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
                 r.apply(c);
             }
         }
-        let handles = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities))?;
-        Ok((handles, layers.len(), notes))
+        let refreshed = bridge::add_imported_entities(&label, &bridge::file_source(Path::new(source)), std::mem::take(&mut rebuilt.entities), export.position.clone())?;
+        Ok((refreshed, layers.len(), notes))
     })?;
     bridge::zoom_extents();
     let mut message = format!(
@@ -450,7 +456,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         tr("Open Infra-export teruggezet", "Open Infra export restored"),
         tr("versie", "version"),
         export.version,
-        handles.len().min(n),
+        refreshed.in_drawing().min(n),
         tr("elementen op", "entities on"),
         n_layers,
         tr("lagen", "layers"),
@@ -488,7 +494,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
     let mut warnings = notes;
     warnings.extend(export.warnings.iter().cloned());
     warnings.extend(rebuilt.warnings.iter().cloned());
-    Ok(report(message, &warnings))
+    Ok(report(refreshed.tell(message), &warnings))
 }
 
 fn commons(e: &EntityType) -> Vec<&EntityCommon> {
@@ -754,7 +760,7 @@ mod tests {
         let line = doc.add_entity(by_hand("Ontwerp wegen")).unwrap();
         let drawing = Arc::new(Drawing::new(doc, false));
         let message = import(&drawing, 143_206, "metingen.csv", &one_feature(&[]), |opt| opt.layer = "Ontwerp wegen ".into());
-        assert!(message.ends_with("Ontwerp wegen."), "{message}");
+        assert!(message.contains(" Ontwerp wegen. "), "{message}");
         assert!(groups(&drawing).is_empty());
         let doc = drawing.doc.lock().unwrap();
         assert!(!doc.layers.contains("Ontwerp_wegen"));
@@ -841,7 +847,7 @@ mod tests {
         let line = doc.add_entity(by_hand("Ontwerp_wegen")).unwrap();
         let drawing = Arc::new(Drawing::new(doc, false));
         let message = import(&drawing, 143_203, "metingen.csv", &one_feature(&[]), |opt| opt.layer = "Ontwerp wegen".into());
-        assert!(message.ends_with("Ontwerp wegen."), "{message}");
+        assert!(message.contains(" Ontwerp wegen. "), "{message}");
         assert!(groups(&drawing).is_empty(), "{:?}", groups(&drawing));
         let doc = drawing.doc.lock().unwrap();
         assert_eq!(doc.model_space_entities().filter(|e| e.common().layer == "Ontwerp wegen").count(), 1);
@@ -912,7 +918,7 @@ mod tests {
     fn a_typed_layer_name_without_spaces_fills_the_group() {
         let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
         let message = import(&drawing, 143_209, "wegen.gpkg", &one_feature(&[]), |opt| opt.layer = "Ontwerp_wegen".into());
-        assert!(message.ends_with("Ontwerp_wegen."), "{message}");
+        assert!(message.contains(" Ontwerp_wegen. "), "{message}");
         assert_eq!(groups(&drawing), [group("Bestand-wegen.gpkg", &["Ontwerp_wegen"])]);
     }
 

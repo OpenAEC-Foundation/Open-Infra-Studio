@@ -113,6 +113,10 @@ pub fn path_of(id: &str) -> Result<PathBuf, String> {
     Err(format!("{id} · {}", tr("geen eigen bron met deze naam", "no own source with this name")))
 }
 
+pub(crate) fn in_this_program(id: &str) -> Option<&'static Form> {
+    SHIPPED.iter().map(|(form, _)| form).find(|form| form.id == id)
+}
+
 pub fn shipped() -> impl Iterator<Item = &'static Form> {
     let things = crate::settings::things();
     SHIPPED.iter().filter(move |(form, checked)| offered(&form.id) && (*checked || !things)).map(|(form, _)| form)

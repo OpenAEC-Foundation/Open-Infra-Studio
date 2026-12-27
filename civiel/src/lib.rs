@@ -8,6 +8,7 @@ use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, Ribb
 use open_infra::civiel::api::{self, Args};
 use open_infra::civiel::heights::HeightSelection;
 use open_infra::civiel::{self, as_profiel, corridor, landmeten, landxml, riool, terrein};
+use open_infra::klic_file::KlicFile;
 use open_infra::lang::tr;
 use open_infra::{bridge, ui};
 use open_infra::civiel::{grading, massa};
@@ -110,7 +111,7 @@ fn file_tool(id: &'static str, label: &'static str, icon: IconKind, title: &str,
         label,
         icon,
         event: ModuleEvent::PluginFileDialog {
-            command: open_infra::commands::canonical(id).into(),
+            command: format!("{} {}", open_infra::commands::canonical(id), api::CHOSEN_FILE),
             title: title.into(),
             filter_name: filter.into(),
             extensions: ext.iter().map(|e| e.to_string()).collect(),
@@ -122,7 +123,7 @@ fn file_tool(id: &'static str, label: &'static str, icon: IconKind, title: &str,
 fn asking(mut item: RibbonItem) -> RibbonItem {
     if let RibbonItem::LargeTool(t) | RibbonItem::LabeledTool(t) = &mut item {
         if let ModuleEvent::PluginFileDialog { command, .. } = &mut t.event {
-            command.push_str(" VRAAG=JA");
+            *command = command.replace(api::CHOSEN_FILE, &format!("VRAAG=JA {}", api::CHOSEN_FILE));
         }
     }
     item
@@ -1313,9 +1314,11 @@ fn place_arg(args: &Args) -> Result<Option<[f64; 2]>, String> {
 
 fn corridor_request(o: &civiel::CivielOptions, args: &Args, redraw: corridor::Redraw) -> Result<corridor::Request, String> {
     let assembly = args.str("PROFIELTYPE").unwrap_or(&o.assembly);
+    let found = corridor::type_for(o, args, assembly, &redraw)?;
     Ok(corridor::Request {
         axis: args.handle("AS")?,
-        assembly: civiel::profieltype::find(assembly)?.with_args(args)?,
+        assembly: found.assembly.clone().with_args(args)?,
+        found,
         grade: match (args.f64("NIVEAU")?, args.f64("BOVEN")?) {
             (Some(z), _) => Some(corridor::Grade::Level(z)),
             (None, Some(dz)) => Some(corridor::Grade::AboveGround(dz)),
@@ -1721,9 +1724,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Maaiveld doorzichtig", "See through ground"), id, move |_| civiel::model3d::see_through(pct, all));
         }
         "CIV_KLIC3D" => {
-            let file = path().map(std::path::PathBuf::from).or_else(open_infra::basisdata::last_klic);
-            let Some(file) = file else {
-                return Err(tr("geef een KLIC-levering: CIV_KLIC3D <zip of GI_…xml> [VERGROOT=1] (of importeer eerst de KLIC op het GIS-tabblad)", "give a KLIC delivery: CIV_KLIC3D <zip or GI_…xml> [VERGROOT=1] (or import the KLIC on the GIS tab first)").into());
+            let file = match path() {
+                Some(path) => KlicFile::from(std::path::PathBuf::from(path)),
+                None => KlicFile::of_the_drawing()?,
             };
             let o = opt(&["VERGROOT"])?;
             let scale = args.f64("VERGROOT")?.unwrap_or(1.0).clamp(0.2, 20.0);

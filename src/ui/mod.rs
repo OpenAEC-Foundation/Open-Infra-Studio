@@ -58,7 +58,7 @@ pub enum UiMsg {
     Show(Tab),
     Picked { point: [f64; 2], source_crs: String },
     DrawingClosed(u64),
-    Klic(std::path::PathBuf),
+    Klic(Option<std::path::PathBuf>),
     File(std::path::PathBuf, Option<String>),
     Run(Tab),
     Compare { path: std::path::PathBuf, draw: bool },

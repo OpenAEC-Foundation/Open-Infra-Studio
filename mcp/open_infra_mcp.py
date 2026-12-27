@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-VERSION = "2026.52.4"
+VERSION = "2026.52.5"
 PROTOCOL = "2025-06-18"
 
 
@@ -880,7 +880,7 @@ def t_server(a):
 
 
 @tool("civ_klic3d", "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), "
-      "in IMKL colours. Without path: the delivery imported last. scale thickens the tubes for overview pictures.",
+      "in IMKL colours. Without path: the one delivery that is in this drawing. Where no ground height is known within 80 m a cable is not drawn: a text stands there and the answer names it. scale thickens the tubes for overview pictures.",
       {"path": STR, "scale": NUM})
 def t_klic3d(a):
     if managed() and not (a.get("path") and os.path.exists(confine(a["path"]))):

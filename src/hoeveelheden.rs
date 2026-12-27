@@ -1,11 +1,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType, Insert, Mesh};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use uuid::Uuid;
 
+use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
 use crate::lang::tr;
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
@@ -377,17 +378,159 @@ pub(crate) struct RoadLines {
     corridor: HashSet<Handle>,
     junction_edges: Vec<Corner>,
     returns: HashSet<Handle>,
+    along_a_counted_axis: HashSet<Handle>,
     unit: f64,
+}
+
+struct Course {
+    sections: Vec<Station>,
+    slack: f64,
+}
+
+struct Station {
+    point: [f64; 2],
+    heading: Option<Heading>,
+}
+
+#[derive(Clone, Copy)]
+enum Heading {
+    Along(f64),
+    AlongOrBack(f64),
+}
+
+struct Pass {
+    station: f64,
+    runs_as_drawn: Option<bool>,
+}
+
+struct EdgeLine<'a> {
+    layer: &'a str,
+    points: Vec<[f64; 2]>,
+}
+
+impl Course {
+    fn of(line: &EntityType, lines_in_3d: &HashMap<u64, EdgeLine>) -> Option<Course> {
+        let drawn = Alignment::from_entity(line)?;
+        let slack = 1e-5 * drawn.length();
+        let points: Vec<[f64; 2]> = drawn.seg_starts().into_iter().chain([drawn.length()]).map(|s| drawn.at(s).0).collect();
+        let apart = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| distance(*p, *q) > slack);
+        let own = line.common().handle.value();
+        let before = (1..own).map_while(|n| lines_in_3d.get(&(own - n)));
+        let after = (1..u64::MAX - own).map_while(|n| lines_in_3d.get(&(own + n)));
+        let mut edges: Vec<&EdgeLine> = before.collect();
+        edges.reverse();
+        edges.extend(after);
+        edges.retain(|edge| apart(&edge.points, &points));
+        let left_and_right = edges.iter().enumerate().find_map(|(i, left)| edges[i + 1..].iter().find(|right| right.layer == left.layer && apart(&left.points, &right.points)).map(|right| (left, right)));
+        let square_to = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).atan2(b[0] - a[0]) + FRAC_PI_2;
+        let heading = |i: usize| match left_and_right {
+            Some((left, right)) => Some(Heading::Along(square_to(left.points[i], right.points[i]))),
+            None => edges.first().map(|edge| Heading::AlongOrBack(square_to(points[i], edge.points[i]))),
+        };
+        Some(Course { sections: points.iter().enumerate().map(|(i, point)| Station { point: *point, heading: heading(i) }).collect(), slack })
+    }
+
+    fn follows(&self, axis: &Alignment, unit: f64) -> bool {
+        (self.is_passed_in_order(axis, 1.0) || self.is_passed_in_order(axis, -1.0)) && self.has_a_section_at_every_change(axis, unit)
+    }
+
+    fn is_passed_in_order(&self, axis: &Alignment, way: f64) -> bool {
+        const STRAIGHT: f64 = 1.0;
+        const JUST_UNDER_HALF_A_TURN: f64 = 1.5;
+        let length = axis.length();
+        let closed = distance(axis.at(0.0).0, axis.at(length).0) <= self.slack;
+        let Some((first, rest)) = self.sections.split_first() else { return false };
+        self.passes(first, axis, way).into_iter().any(|start| {
+            let further = |s: f64| if closed && s - start.station <= self.slack { s - start.station + length } else { s - start.station };
+            let mut last = Pass { station: 0.0, ..start };
+            self.sections.iter().zip(rest).all(|(here, section)| {
+                let ahead = self.passes(section, axis, way).into_iter().map(|pass| Pass { station: further(pass.station), ..pass });
+                let Some(next) = ahead.filter(|pass| pass.station > last.station).min_by(|a, b| a.station.total_cmp(&b.station)) else { return false };
+                let longest_by_chord = match last.runs_as_drawn {
+                    Some(true) => f64::INFINITY,
+                    Some(false) => STRAIGHT,
+                    None => JUST_UNDER_HALF_A_TURN,
+                };
+                let goes_there = next.station - last.station <= longest_by_chord * distance(here.point, section.point) + self.slack;
+                last = next;
+                goes_there
+            })
+        })
+    }
+
+    fn passes(&self, section: &Station, axis: &Alignment, way: f64) -> Vec<Pass> {
+        const COSINE_OF_THE_SAME_HEADING: f64 = 1.0 - 5e-7;
+        let pass = |(start, seg): (f64, &Seg)| {
+            let (s, _, away) = seg.project(section.point);
+            let direction = seg.at(s).1 + if way < 0.0 { PI } else { 0.0 };
+            let turned = section.heading.map(|(Heading::Along(heading) | Heading::AlongOrBack(heading))| (direction - heading).cos());
+            let runs_as_drawn = turned.filter(|_| matches!(section.heading, Some(Heading::Along(_)))).map(|cosine| cosine > 0.0);
+            (away <= self.slack && turned.is_none_or(|cosine| cosine.abs() >= COSINE_OF_THE_SAME_HEADING)).then_some(Pass { station: way * (start + s), runs_as_drawn })
+        };
+        axis.seg_starts().into_iter().zip(&axis.segs).filter_map(pass).collect()
+    }
+
+    fn has_a_section_at_every_change(&self, axis: &Alignment, unit: f64) -> bool {
+        const SECTIONS_MERGE_WITHIN_M: f64 = 0.06;
+        const SECTIONS_MERGE_WITHIN_INTERVAL: f64 = 1e-3;
+        let interval = self.sections.windows(2).map(|pair| distance(pair[0].point, pair[1].point)).fold(0.0, f64::max);
+        let near = SECTIONS_MERGE_WITHIN_M * unit + SECTIONS_MERGE_WITHIN_INTERVAL * interval;
+        let stations: Vec<f64> = self.sections.iter().map(|section| axis.station_offset(section.point).0).collect();
+        let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
+        let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        axis.marks().iter().filter(|mark| first < mark.s && mark.s < last).all(|mark| {
+            let change = axis.at(mark.s).0;
+            self.sections.iter().any(|section| distance(section.point, change) <= near)
+        })
+    }
+}
+
+fn along_a_counted_axis(doc: &CadDocument, axes: &[(Handle, Alignment)], drawn_again: &[(&EntityType, Option<Handle>)], unit: f64) -> HashSet<Handle> {
+    let (of_a_counted_axis, others): (Vec<_>, Vec<_>) = drawn_again.iter().partition(|(_, made_for)| axes.iter().any(|(axis, _)| Some(*axis) == *made_for));
+    let lines_in_3d: HashMap<u64, EdgeLine> = if others.is_empty() || axes.is_empty() {
+        HashMap::new()
+    } else {
+        let beside = doc.model_space_entities().filter(|e| !on_the_axis_layer(e) && crate::object_data::data(e).is_empty());
+        beside.filter_map(|e| if let EntityType::Polyline3D(line) = e { Some((line.common.handle.value(), EdgeLine { layer: &line.common.layer, points: line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect() })) } else { None }).collect()
+    };
+    let along = others.into_iter().filter(|(line, _)| Course::of(line, &lines_in_3d).is_some_and(|course| axes.iter().any(|(_, axis)| course.follows(axis, unit))));
+    of_a_counted_axis.into_iter().chain(along).map(|(line, _)| line.common().handle).collect()
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn is_on_object(e: &EntityType, group: &str, object: &str) -> bool {
+    nlcs::parse_layer(&e.common().layer).is_ok_and(|layer| layer.group == group && layer.object == object)
+}
+
+fn on_the_axis_layer(e: &EntityType) -> bool {
+    is_on_object(e, "AM", "AS")
+}
+
+fn captioned_section_types(doc: &CadDocument) -> HashSet<&str> {
+    let captions = doc.model_space_entities().filter(|e| matches!(e, EntityType::Text(_)) && is_on_object(e, "AL", "PROFIELBALK"));
+    captions.filter_map(|e| crate::object_data::value(e, "profieltype")).collect()
 }
 
 impl RoadLines {
     pub(crate) fn of(doc: &CadDocument, unit: f64, counted: &dyn Fn(&EntityType) -> bool) -> RoadLines {
         let corridor = crate::bridge::index_read().into_iter().filter(|(kind, ..)| kind == "corridor").flat_map(|(_, _, hs)| hs).collect();
-        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), unit };
+        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), along_a_counted_axis: HashSet::new(), unit };
         let mut arcs = Vec::new();
         let mut loose = Vec::new();
+        let mut axes = Vec::new();
+        let mut drawn_again = Vec::new();
         for e in doc.model_space_entities().filter(|e| counted(e)) {
             let fields = crate::object_data::data(e);
+            if on_the_axis_layer(e) {
+                if stands_for_axis(e) {
+                    drawn_again.push((e, fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok())));
+                } else {
+                    axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+                }
+            }
             match road(e, &fields) {
                 Some(Road::Layer(_)) => {
                     lines.paved.insert(e.common().layer.clone());
@@ -409,6 +552,7 @@ impl RoadLines {
                 loose.push(e);
             }
         }
+        lines.along_a_counted_axis = along_a_counted_axis(doc, &axes, &drawn_again, unit);
         lines.returns = return_lines(&arcs, &loose, 0.001 * unit).drawn;
         lines
     }
@@ -422,6 +566,9 @@ impl RoadLines {
     }
 
     fn drawn_elsewhere(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
+        if self.along_a_counted_axis.contains(&e.common().handle) {
+            return true;
+        }
         let layer = &e.common().layer;
         if self.corridor.contains(&e.common().handle) {
             return self.paved.contains(layer) || self.kerbs.contains(layer);
@@ -1245,6 +1392,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let f = unit_factor.max(1e-9);
     let mut q = Quantities { from_selection: selection.is_some(), unit_factor: f, ..Default::default() };
     let things = things(doc, f, &q.looks(), selection);
+    let section_types = captioned_section_types(doc);
     let counted = |e: &EntityType| {
         !matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_))
             && !things.drawn.contains(&e.common().handle)
@@ -1252,6 +1400,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             && !crate::profielkader::is_profile_graphics(e)
             && !crate::compare::is_overlay(e)
             && !crate::civiel::landmeten::is_cross(e)
+            && crate::object_data::value(e, "profieltype").is_none_or(|name| !section_types.contains(name))
     };
     let lines = RoadLines::of(doc, f, &counted);
     let mut junctions: Vec<(String, crate::civiel::terrein::Tin)> = Vec::new();
@@ -1496,12 +1645,14 @@ pub fn csv(q: &Quantities) -> String {
 
 pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
     use ocs_plugin_api::host::codec::{Line, Text, Vector3};
+    const TEXT_MM: f64 = 2.5;
+    const TITLE_MM: f64 = 3.5;
     let obj = nlcs::object_by_name("AL", "TEKENBLAD_VERKLARING").or_else(|| nlcs::object_by_name("AL", "LEGENDA"));
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let cols = [0.0, 22.0, 102.0, 128.0, 150.0, 172.0];
-    let width = 190.0;
+    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0];
+    let width = 214.0;
     let row_h = 6.0;
     let mut g = Vec::new();
     let mut t = Vec::new();
@@ -1513,11 +1664,13 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
             tx.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
             tx.alignment_point = Some(p(x, y));
         }
-        crate::tekenblad::text_pen(&mut e, mm);
+        if mm < TITLE_MM {
+            crate::tekenblad::text_pen(&mut e, mm);
+        }
         e.common_mut().layer = texts.name.clone();
         t.push(e);
     };
-    text(0.0, -4.0, tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), 3.5, false);
+    text(0.0, -4.0, tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), TITLE_MM, false);
     let header = [
         "code".to_string(),
         "object".into(),
@@ -1528,21 +1681,21 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     ];
     for (i, h) in header.iter().enumerate() {
         let right = i >= 3;
-        text(if right { cols.get(i + 1).copied().unwrap_or(width) - 2.0 } else { cols[i] + 2.0 }, row_h / 2.0, h, 1.8, right);
+        text(if right { cols.get(i + 1).copied().unwrap_or(width) - 2.0 } else { cols[i] + 2.0 }, row_h / 2.0, h, TEXT_MM, right);
     }
     let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
     for (r, row) in rows.iter().enumerate() {
         let y = (r as f64 + 1.5) * row_h;
-        text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, 1.8, false);
+        text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, TEXT_MM, false);
         let mut label = row.object_label();
         if label.chars().count() > 42 {
             label = label.chars().take(41).collect::<String>() + "…";
         }
-        text(cols[1] + 2.0, y, &label, 1.8, false);
-        text(cols[2] + 2.0, y, status_label(&row.status), 1.8, false);
-        text(cols[4] - 2.0, y, &row.count.to_string(), 1.8, true);
-        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), 1.8, true);
-        text(width - 2.0, y, &n(Rule::Area, row.area), 1.8, true);
+        text(cols[1] + 2.0, y, &label, TEXT_MM, false);
+        text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
+        text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
+        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
+        text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
     }
     let bottom = (rows.len() as f64 + 1.0) * row_h;
     let mut line = |x0: f64, y0: f64, x1: f64, y1: f64| {
