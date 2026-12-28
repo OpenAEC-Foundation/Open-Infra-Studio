@@ -231,26 +231,24 @@ pub fn grid(caps: &Caps, layer_id: &str, asked_set: Option<&str>, asked_format: 
     })
 }
 
+fn layer_grid(caps: &Caps, server: &Server, layer: &str, site: &Site) -> Result<TileGrid, Fault> {
+    let tiles = server.form.tiles.as_ref();
+    grid(caps, layer, tiles.and_then(|t| t.matrix_set.as_deref()), tiles.and_then(|t| t.format.as_deref()), &site.crs).map_err(Fault::Failed)
+}
+
 impl Pictures for Reader {
-    fn finest(&self, server: &Server, site: &Site) -> Result<Option<f64>, Fault> {
+    fn grids(&self, server: &Server, site: &Site) -> Result<Vec<TileGrid>, Fault> {
         let caps = capabilities(server)?;
-        let tiles = server.form.tiles.as_ref();
-        let grid = grid(&caps, &server.layer.name, tiles.and_then(|t| t.matrix_set.as_deref()), tiles.and_then(|t| t.format.as_deref()), &site.crs).map_err(Fault::Failed)?;
-        raster::drawing_pitch(site, &grid.crs, grid.finest()).map(Some).map_err(Fault::Failed)
+        server.form.layers.iter().map(|layer| layer_grid(&caps, server, &layer.name, site)).collect()
     }
 
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
         let caps = capabilities(server)?;
-        let tiles = server.form.tiles.as_ref();
         let mut pictured = Pictured::default();
         for layer in &server.form.layers {
-            let grid = grid(&caps, &layer.name, tiles.and_then(|t| t.matrix_set.as_deref()), tiles.and_then(|t| t.format.as_deref()), &asked.site.crs).map_err(Fault::Failed)?;
-            let resolution = match asked.resolution {
-                Some(r) => r,
-                None => raster::map_resolution([asked.site.width, asked.site.height], raster::drawing_pitch(asked.site, &grid.crs, grid.finest()).map_err(Fault::Failed)?),
-            };
-            let opt = raster::Options { resolution, format: String::new(), confirmed_large: false };
-            pictured.add(raster::import_tiles(server.caller(), asked.placement, asked.site, grid, &opt, &layer.name, asked.out_dir, asked.progress)?);
+            let grid = layer_grid(&caps, server, &layer.name, asked.site)?;
+            let opt = raster::Options { resolution: asked.resolution, format: String::new(), confirmed_large: false };
+            pictured.add(raster::import_tiles(server.caller(), asked.placement, asked.site, grid, &opt, u32::MAX, &layer.name, asked.out_dir, asked.progress)?);
             pictured.legends.extend(caps.layers.iter().find(|l| l.id == layer.name).and_then(|l| l.legend.clone()));
         }
         Ok(pictured)

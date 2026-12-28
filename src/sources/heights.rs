@@ -9,7 +9,8 @@ use crate::gis::terrain::Grid;
 use crate::gis::crs::{self, Transformer, XY};
 use crate::gis::site::envelope;
 use crate::lang::{tr, tr_format};
-use crate::sources::fetch::{Fault, Heard, Server};
+use crate::sources::detail::{size, strips, Detail, Unit, Why};
+use crate::sources::fetch::{Area, Fault, Heard, Server};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning, Model};
 use crate::sources::{apart, store};
 
@@ -22,10 +23,51 @@ const PIT_WALL_METRES: f32 = 50.0;
 const PIT_WALL_STEEPNESS: f64 = 10.0;
 const DEEPEST_STREET: f32 = -50.0;
 const MOST_PIT_SHARE: f64 = 0.05;
+const MARKER_CELLS: usize = 4;
+const DOUBTFUL_ZERO_SHARE: f64 = 0.01;
+const CLOSE: f64 = 0.95;
+pub const MOST_CELLS: f64 = 4_500_000.0;
+const MANY_CELLS: f64 = 18_000_000.0;
+const MOST_CELLS_PICKED_FROM: f64 = 36_000_000.0;
+const BYTES_PER_HEIGHT: f64 = 4.0;
+const METRES_PER_DEGREE: f64 = 111_320.0;
 const PIXELS_BESIDE: f64 = 4.0;
+const UNTOLD_GAPS: f64 = 0.005;
 
 fn impossible(z: f32) -> bool {
     z.is_finite() && !(EARTH[0]..=EARTH[1]).contains(&z)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub read: u32,
+    pub every: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OwnCells {
+    pub heights: Vec<[f64; 3]>,
+    pub step: [f64; 2],
+    pub step_in_metres: [f64; 2],
+    pub coarser: Option<Note>,
+    pub stretch: f64,
+    pub origin: Option<XY>,
+}
+
+impl OwnCells {
+    pub fn gaps_within(&self, area: [f64; 4]) -> Option<Note> {
+        let first = self.heights.first()?;
+        let off_the_edge = self.step.map(|step| step * 1e-3);
+        let from = |axis: usize| area[axis] + off_the_edge[axis];
+        let to = |axis: usize| area[axis + 2] - off_the_edge[axis];
+        let places = |axis: usize| {
+            let steps = |at: f64| (at - first[axis]) / self.step[axis];
+            (steps(to(axis)).floor() - steps(from(axis)).ceil() + 1.0).max(0.0)
+        };
+        let inside = self.heights.iter().filter(|h| (0..2).all(|axis| h[axis] >= from(axis) && h[axis] <= to(axis))).count();
+        let share = 1.0 - inside as f64 / (places(0) * places(1)).max(1.0);
+        (share > UNTOLD_GAPS).then_some(Note::Gaps { share })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
@@ -48,9 +90,40 @@ impl Lattice {
 pub struct Raw {
     pub at: Lattice,
     pub z: Vec<f32>,
+    pub names_empty: bool,
 }
 
 impl Raw {
+    fn doubtful_zeros(&self) -> usize {
+        if self.names_empty { 0 } else { self.z.iter().filter(|z| **z == 0.0).count() }
+    }
+
+    fn times(mut self, factor: f64) -> Raw {
+        if factor != 1.0 {
+            self.z.iter_mut().for_each(|z| *z = (f64::from(*z) * factor) as f32);
+        }
+        self
+    }
+
+    pub(super) fn without_voids(mut self, metres_per_height: f64, metres_per_unit: f64) -> Raw {
+        let judged = self.clone().times(metres_per_height).without_unnamed_marker().without_voids_at_zero(metres_per_unit);
+        self.z.iter_mut().zip(&judged.z).filter(|(_, judged)| judged.is_nan()).for_each(|(z, _)| *z = f32::NAN);
+        Raw { names_empty: judged.names_empty, ..self }
+    }
+
+    fn without_unnamed_marker(mut self) -> Raw {
+        let mut seen: HashMap<u32, usize> = HashMap::new();
+        for z in self.z.iter().copied().filter(|z| impossible(*z)) {
+            *seen.entry(z.to_bits()).or_default() += 1;
+        }
+        let markers: Vec<u32> = seen.into_iter().filter(|(_, cells)| *cells >= MARKER_CELLS).map(|(bits, _)| bits).collect();
+        if !markers.is_empty() {
+            self.z.iter_mut().filter(|z| markers.contains(&z.to_bits())).for_each(|z| *z = f32::NAN);
+            self.names_empty = true;
+        }
+        self
+    }
+
     fn within(&self, [west, south, east, north]: [f64; 4]) -> (f64, f64) {
         let span = |from: f64, to: f64, most: usize| (from.max(0.0).floor() as usize)..(to.max(0.0).ceil() as usize).min(most);
         let share = |cell: usize, from: f64, to: f64| ((cell + 1) as f64).min(to) - (cell as f64).max(from);
@@ -83,6 +156,43 @@ impl Raw {
         (r.saturating_sub(1)..=(r + 1).min(at.h - 1)).flat_map(move |r| (c.saturating_sub(1)..=(c + 1).min(at.w - 1)).map(move |c| r * at.w + c))
     }
 
+    fn wall(&self, metres_per_unit: f64) -> f32 {
+        PIT_WALL_METRES.max((PIT_WALL_STEEPNESS * self.at.dx.max(self.at.dy) * metres_per_unit) as f32)
+    }
+
+    fn without_voids_at_zero(mut self, metres_per_unit: f64) -> Raw {
+        if self.names_empty {
+            return self;
+        }
+        let wall = self.wall(metres_per_unit);
+        let mut seen = vec![false; self.z.len()];
+        for start in 0..self.z.len() {
+            if seen[start] || self.z[start] != 0.0 {
+                continue;
+            }
+            seen[start] = true;
+            let mut region = vec![start];
+            let (mut at, mut walls, mut slopes) = (0, 0, 0);
+            while let Some(&cell) = region.get(at) {
+                at += 1;
+                for beside in Raw::beside(self.at, cell) {
+                    let z = self.z[beside];
+                    if z == 0.0 {
+                        if !std::mem::replace(&mut seen[beside], true) {
+                            region.push(beside);
+                        }
+                    } else if z.is_finite() {
+                        if z.abs() > wall { walls += 1 } else { slopes += 1 }
+                    }
+                }
+            }
+            if walls > slopes {
+                region.into_iter().for_each(|cell| self.z[cell] = f32::NAN);
+            }
+        }
+        self
+    }
+
     fn may_have_a_pit(&self) -> bool {
         let Lattice { w, h, .. } = self.at;
         let wall = |a: usize, b: usize| (self.z[a] - self.z[b]).abs() > PIT_WALL_METRES;
@@ -96,7 +206,7 @@ impl Raw {
     }
 
     fn pits(&self, metres_per_unit: f64) -> Vec<(usize, f32)> {
-        let wall = PIT_WALL_METRES.max((PIT_WALL_STEEPNESS * self.at.dx.max(self.at.dy) * metres_per_unit) as f32);
+        let wall = self.wall(metres_per_unit);
         let walled_in = |cell: usize, z: f32| z < DEEPEST_STREET && Raw::beside(self.at, cell).any(|beside| self.z[beside] - z > wall);
         self.z.iter().copied().enumerate().filter(|&(cell, z)| impossible(z) || walled_in(cell, z)).collect()
     }
@@ -246,8 +356,17 @@ pub trait Coverage: Send {
     }
 }
 
+pub fn stated_cell(form: &Form, crs: &str) -> Option<f64> {
+    let cell = form.cell.filter(|c| *c > 0.0)?;
+    Some(if crs::is_geographic(crs) { cell } else { cell / crs::metres_per_unit(crs).unwrap_or(1.0) })
+}
+
 pub fn band(form: &Form, layer: &Layer) -> u32 {
     form.meaning(&layer.name).and_then(|m| m.properties.get("height")).and_then(|p| p.band).unwrap_or(1)
+}
+
+pub fn metres_per_height(form: &Form, layer: &Layer) -> Option<f64> {
+    Some(form.meaning(&layer.name)?.properties.get("height")?.unit?.to_si())
 }
 
 pub fn nodata(form: &Form) -> Vec<f64> {
@@ -260,13 +379,18 @@ pub fn nodata(form: &Form) -> Vec<f64> {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "note", rename_all = "kebab-case")]
 pub enum Note {
-    Thinned { asked: f64, used: f64, points: u64, budget: u64 },
+    Kept { of: usize, points: usize, usual: f64, most: f64, at: [f64; 2] },
+    Open { square_metres: f64, wider_than: f64 },
+    Bridged { square_metres: f64, within: f64 },
     Gaps { share: f64 },
+    Zeros { share: f64 },
     Missing { tiles: usize },
     Beside { metres: f64 },
     Unproven { claims: Vec<String> },
     Measured { claims: Vec<String> },
     Coarser { native: f64, used: f64 },
+    Empty { pieces: usize, of: usize },
+    Beforehand { says: String },
 }
 
 pub fn percent(share: f64) -> String {
@@ -279,8 +403,11 @@ pub fn percent(share: f64) -> String {
 impl Note {
     pub fn says(&self) -> String {
         match self {
-            Note::Thinned { asked, used, points, budget } => format!("{} {asked} m {} {used} m: {points} {} {budget}.", tr("Uitgedund van", "Thinned out from"), tr("naar", "to"), tr("punten binnen de grens van", "points within the limit of")),
+            Note::Open { square_metres, wider_than } => tr_format!("Gaten breder dan {} blijven open; samen met wat buiten de dekking valt is {} m² leeg.", "Holes wider than {} stay open; with what lies outside the coverage, {} m² is empty.", size(*wider_than), square_metres.round()),
+            Note::Bridged { square_metres, within } => tr_format!("{} m² van het terrein heeft geen eigen hoogte in de bron en is ingevuld vanuit de hoogtes ernaast, hooguit {} daarvandaan.", "{} m² of the ground has no height of its own in the source and was filled in from the heights beside it, at most {} away.", square_metres.round(), size(*within)),
+            Note::Kept { of, points, usual, most, at } => tr_format!("Van {} hoogtes zijn er {} getekend, de meeste waar het terrein buigt; 95 % van de hoogtes ligt binnen {} van het oppervlak, de verste op {}, bij {:.1}, {:.1}.", "{} heights were read and {} are drawn, most of them where the ground bends; 95 % of the heights lie within {} of the surface, the farthest at {}, near {:.1}, {:.1}.", of, points, size(*usual), size(*most), at[0], at[1]),
             Note::Gaps { share } => format!("{} {}", percent(*share), tr("van het gebied zonder hoogte (water, gebouwen of buiten de dekking).", "of the area without a height (water, buildings or outside the coverage).")),
+            Note::Zeros { share } => tr_format!("{} van de hoogtes is precies 0 m, en de bron zegt niet of dat grond op 0 m is of een plek zonder gegevens. Controleer die plekken.", "{} of the heights are exactly 0 m, and the source does not say whether that is ground at 0 m or a place without data. Check those places.", percent(*share)),
             Note::Missing { tiles } => format!("{}: {tiles}.", tr("Tegels of bestanden die de leverancier niet heeft", "Tiles or files the supplier does not have")),
             Note::Beside { metres } => tr_format!(
                 "Voor een gebied van deze maat geeft de leverancier alleen grove cellen: het terrein kan tot {} m naast zijn plaats liggen. Een kleiner gebied ligt goed.",
@@ -289,7 +416,9 @@ impl Note {
             ),
             Note::Unproven { claims } => format!("{} {}", tr("Niet bewezen, dus onbekend:", "Not proven, so unknown:"), claims.join(", ")),
             Note::Measured { claims } => format!("{} {}", tr("Gemeten, niet door de leverancier gezegd:", "Measured, not stated by the supplier:"), claims.join(", ")),
-            Note::Coarser { native, used } => format!("{} {native} m, {} {used} m.", tr("De bron heeft cellen van", "The source has cells of"), tr("gelezen op", "read at")),
+            Note::Coarser { native, used } => tr_format!("De hoogtes zijn geen losse cellen van {}: de dienst heeft ze zelf samengenomen tot {}.", "The heights are not single cells of {}: the service combined them to {} itself.", size(*native), size(*used)),
+            Note::Beforehand { says } => says.clone(),
+            Note::Empty { pieces, of } => tr_format!("{} van de {} stukken hebben bij de leverancier geen hoogtes en zijn niet getekend.", "{} of the {} pieces have no heights at the supplier and are not drawn.", pieces, of),
         }
     }
 }
@@ -307,6 +436,8 @@ pub struct Ground {
     pub unproven: BTreeSet<String>,
     pub measured: BTreeSet<String>,
     between_cells: bool,
+    heights_read: usize,
+    doubtful_zeros: usize,
     beside: Option<f64>,
 }
 
@@ -342,8 +473,8 @@ impl Ground {
             return Err(format!("{} · {}", form.id, tr("levert geen hoogtes", "delivers no heights")));
         }
         let layer = match layer {
-            Some(name) => form.layer(name).ok_or_else(|| format!("{name} · {}", tr("geen laag van dit formulier", "not a layer of this form")))?,
-            None => form.layers.first().ok_or_else(|| tr("het formulier heeft geen laag", "the form has no layer").to_string())?,
+            Some(name) => form.layer(name).ok_or_else(|| format!("{name} · {}", tr("geen laag van deze bron", "not a layer of this source")))?,
+            None => form.layers.first().ok_or_else(|| tr("de bron heeft geen laag", "the source has no layer").to_string())?,
         };
         let key = key.map(str::to_owned);
         let coverage = Server::new(form, layer, key.as_deref(), &never).ending_at_silence(heard_in_this_command(form)).coverage()?;
@@ -354,14 +485,14 @@ impl Ground {
         let measured = meaning.map(|m| m.evidence.iter().filter(|(c, e)| e.measured.is_some() && !unproven.contains(*c)).map(|(c, _)| c.clone()).collect()).unwrap_or_default();
         let height = meaning.and_then(|m| m.properties.get("height"));
         let unit_known = !unproven.contains("properties.height.unit");
-        let factor = match height.and_then(|h| h.unit) {
-            Some(unit) if unit_known => unit.to_si(),
+        let factor = match metres_per_height(form, layer) {
+            Some(factor) if unit_known => factor,
             _ => return Err(format!("{} · {}", form.id, tr("de eenheid van de hoogtes is niet bewezen: geef properties.height.unit met het bewijs van de leverancier", "the unit of the heights is not proven: give properties.height.unit with the supplier's evidence"))),
         };
         let datum = height.and_then(|h| h.datum.as_deref()).and_then(form::epsg).filter(|_| !unproven.contains("properties.height.datum"));
         let model = meaning.and_then(|m| m.model).filter(|_| !unproven.contains("model"));
-        let native = form.cell.or(coverage.cell()).filter(|c| *c > 0.0).unwrap_or(1.0);
-        Ok(Ground { form: form.clone(), layer: layer.name.clone(), key, coverage, crs, native, factor, datum, model, unproven, measured, between_cells: any_form(), beside: None })
+        let native = coverage.cell().filter(|c| *c > 0.0).or_else(|| stated_cell(form, &crs)).unwrap_or(if crs::is_geographic(&crs) { 1.0 / METRES_PER_DEGREE } else { 1.0 });
+        Ok(Ground { form: form.clone(), layer: layer.name.clone(), key, coverage, crs, native, factor, datum, model, unproven, measured, between_cells: any_form(), beside: None, heights_read: 0, doubtful_zeros: 0 })
     }
 
     pub fn form(&self) -> &Form {
@@ -400,13 +531,8 @@ impl Ground {
         self.coverage.extent().is_some_and(|[w, s, e, n]| east <= w || west >= e || north <= s || south >= n)
     }
 
-    fn in_metres(&self, mut pieces: Vec<Raw>) -> Vec<Raw> {
-        if self.factor != 1.0 {
-            for piece in &mut pieces {
-                piece.z.iter_mut().for_each(|v| *v = (f64::from(*v) * self.factor) as f32);
-            }
-        }
-        pieces
+    fn in_metres(&self, pieces: Vec<Raw>) -> Vec<Raw> {
+        pieces.into_iter().map(|piece| piece.times(self.factor).without_unnamed_marker()).collect()
     }
 
     fn fetch_ahead(&mut self, wanted: &[Wanted], cell: f64) {
@@ -475,8 +601,14 @@ impl Ground {
         loop {
             left -= 1;
             let pieces = server.heights(self.coverage.as_mut(), bbox, cell)?;
-            let pieces = self.in_metres(pieces);
-            let Some((_, wrong)) = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied()) else { return Ok(pieces) };
+            let pieces: Vec<Raw> = self.in_metres(pieces).into_iter().map(|p| p.without_voids_at_zero(metres_per_unit)).collect();
+            let (known, zeros) = pieces.iter().fold((0, 0), |(known, zeros), p| (known + p.z.iter().filter(|z| z.is_finite()).count(), zeros + p.doubtful_zeros()));
+            let wrong = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied());
+            if wrong.is_none() || left == 0 {
+                self.heights_read += known;
+                self.doubtful_zeros += zeros;
+            }
+            let Some((_, wrong)) = wrong else { return Ok(pieces) };
             if left == 0 {
                 return pieces.into_iter().map(|p| p.without_pits(metres_per_unit)).collect::<Option<_>>().ok_or_else(|| {
                     format!("{} · {} {wrong} m", self.form.id, tr("de leverancier stuurde steeds een onmogelijke hoogte, zoals", "the supplier kept sending an impossible height, such as"))
@@ -488,7 +620,7 @@ impl Ground {
     fn cells_around(&mut self, place: XY) -> Result<Vec<Option<f64>>, String> {
         let cell = self.native_in_crs();
         if cell <= 0.0 {
-            return Err(tr("de dienst zegt niet hoe groot zijn cellen zijn; zet cell in het formulier", "the service does not say how large its cells are; set cell in the form").into());
+            return Err(tr("de dienst zegt niet hoe groot zijn cellen zijn; zet cell in de beschrijving van de bron", "the service does not say how large its cells are; set cell in the source's description").into());
         }
         let reach = (apart::AROUND + 2) as f64 * cell;
         let pieces = self.read(in_whole_cells([place[0] - reach, place[1] - reach, place[0] + reach, place[1] + reach], cell), cell, &never)?;
@@ -546,7 +678,120 @@ impl Ground {
         Ok(grid)
     }
 
+    pub fn cell_in_crs(&self) -> f64 {
+        self.native
+    }
+
+    fn side(&self) -> usize {
+        ((self.coverage.most() as f64).sqrt().floor() as usize).max(1)
+    }
+
+    pub fn own_cells(&mut self, bbox: [f64; 4], reading: Reading, counted_from: Option<XY>, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<OwnCells, String> {
+        (self.heights_read, self.doubtful_zeros, self.beside) = (0, 0, None);
+        let cell = self.cell_in_crs() * f64::from(reading.read);
+        let whole = [(bbox[0] / cell).floor() * cell, (bbox[1] / cell).floor() * cell, (bbox[2] / cell).ceil() * cell, (bbox[3] / cell).ceil() * cell];
+        let (whole, cell) = self.coverage.on_own_cells(whole, cell);
+        let step = self.side() as f64 * cell;
+        let parts = |from: f64, to: f64| ((to - from) / step - 1e-6).ceil().max(1.0) as usize;
+        let (nx, ny) = (parts(whole[0], whole[2]), parts(whole[1], whole[3]));
+        let name = self.name();
+        let mut out = OwnCells { step: [cell * f64::from(reading.every); 2], origin: counted_from, ..Default::default() };
+        let mut widest: f64 = 0.0;
+        for part in 0..nx * ny {
+            if cancelled() {
+                return Err(tr("Afgebroken.", "Cancelled.").into());
+            }
+            progress(format!("{name}: {} {}/{}…", tr("deel", "part"), part + 1, nx * ny));
+            let (tx, ty) = ((part % nx) as f64, (part / nx) as f64);
+            let b = [whole[0] + tx * step, whole[1] + ty * step, (whole[0] + (tx + 1.0) * step).min(whole[2]), (whole[1] + (ty + 1.0) * step).min(whole[3])];
+            let pieces = self.read(b, cell, cancelled)?;
+            for (i, piece) in pieces.iter().enumerate() {
+                let at = &piece.at;
+                widest = widest.max(at.dy);
+                let every = |pitch: f64| ((f64::from(reading.every) * cell / pitch).round() as i64).max(1);
+                let (across, down) = (every(at.dx), every(at.dy));
+                if out.heights.is_empty() {
+                    out.step = [across as f64 * at.dx, down as f64 * at.dy];
+                }
+                let origin = *out.origin.get_or_insert([at.x0, at.y1]);
+                let column = ((at.x0 - origin[0]) / at.dx).round() as i64;
+                let row = ((origin[1] - at.y1) / at.dy).round() as i64;
+                for r in (0..at.h).filter(|r| (row + *r as i64).rem_euclid(down) == down / 2) {
+                    for c in (0..at.w).filter(|c| (column + *c as i64).rem_euclid(across) == across / 2) {
+                        let (x, y) = (at.x0 + (c as f64 + 0.5) * at.dx, at.y1 - (r as f64 + 0.5) * at.dy);
+                        let Some(z) = piece.value(c as i64, r as i64) else { continue };
+                        if x >= b[0] && x < b[2] && y >= b[1] && y < b[3] && !pieces[..i].iter().any(|p| p.nearest(x, y).is_some()) {
+                            out.heights.push([x, y, z]);
+                        }
+                    }
+                }
+            }
+        }
+        let metres = if crs::is_geographic(&self.crs) {
+            [METRES_PER_DEGREE * ((whole[1] + whole[3]) / 2.0).to_radians().cos().abs(), METRES_PER_DEGREE]
+        } else {
+            [crs::metres_per_unit(&self.crs).unwrap_or(1.0); 2]
+        };
+        out.step_in_metres = [out.step[0] * metres[0], out.step[1] * metres[1]];
+        let expected = cell * f64::from(reading.every) * metres[0].min(metres[1]);
+        out.stretch = (out.step_in_metres[0].max(out.step_in_metres[1]) / expected).max(1.0);
+        let own = self.cell_in_crs();
+        let combined = (widest > own * 1.01).then(|| Note::Coarser { native: own * metres[1], used: widest * metres[1] });
+        out.coarser = self.beside.map(|metres| Note::Beside { metres }).or(combined);
+        Ok(out)
+    }
+
+    pub fn reading(&self, bbox: [f64; 4], native: f64, asked: Option<f64>) -> (Reading, Detail) {
+        let cell = self.cell_in_crs();
+        let [w, h] = [(bbox[2] - bbox[0]) / cell + 2.0, (bbox[3] - bbox[1]) / cell + 2.0];
+        let needed = (w * h / MOST_CELLS).sqrt().ceil().max(1.0);
+        let steps = |metres: f64| (metres / native * (1.0 + 1e-6)).floor().max(1.0);
+        let finest = self.form.finest.map_or(1.0, steps);
+        let wished = asked.map_or(finest, steps).max(finest);
+        let split = asked.is_some() && needed > wished;
+        let reading = match needed {
+            _ if split => Reading { read: 1, every: wished as u32 },
+            needed if needed <= finest => Reading { read: finest as u32, every: (wished / finest) as u32 },
+            _ if asked.is_some() => {
+                let coarse_enough = (w * h / MOST_CELLS_PICKED_FROM).sqrt().max(1.0);
+                let (finest, wished) = (finest as u32, wished as u32);
+                let read = (finest..=wished).find(|read| wished % read == 0 && f64::from(*read) >= coarse_enough).unwrap_or(wished);
+                Reading { read, every: wished / read }
+            }
+            _ => Reading { read: wished.max(needed) as u32, every: 1 },
+        };
+        let used = native * f64::from(reading.read * reading.every);
+        let why = match asked {
+            None if needed > wished => Why::LargeArea,
+            None if self.form.finest.is_some_and(|finest| used >= finest * 0.999) => Why::FinestOfSource,
+            None => Why::AsDelivered,
+            Some(a) if a < native * finest * CLOSE => Why::SourceHasNoFiner,
+            Some(_) => Why::Asked,
+        };
+        let read = cell * f64::from(reading.read);
+        let part = self.side() as f64 * read;
+        let fetched = self.step([0.0, 0.0, part.min(w * cell), part.min(h * cell)], read);
+        let side = if fetched < read { self.side().min(SIDE) } else { self.side() } as f64;
+        let [columns, rows] = [w, h].map(|n| (n * cell / fetched).ceil());
+        let detail = Detail {
+            finest: self.form.finest.map(|finest| finest.max(native)),
+            asked,
+            used,
+            why,
+            unit: Unit::Heights,
+            count: ((w / f64::from(reading.read * reading.every)).ceil() * (h / f64::from(reading.read * reading.every)).ceil()) as u64,
+            requests: ((columns / side).ceil() * (rows / side).ceil()) as u64,
+            megabytes: columns * rows * BYTES_PER_HEIGHT / 1e6,
+            megabytes_kept: 0.0,
+            parts: if split { ((needed / wished).ceil() as u64).pow(2) } else { 1 },
+            lighter: (split && w * h > MANY_CELLS).then_some(native * needed),
+            finest_up_to: None,
+        };
+        (reading, detail)
+    }
+
     pub fn grid_in(&mut self, target: &str, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Grid, String> {
+        (self.heights_read, self.doubtful_zeros) = (0, 0);
         if crs::normalize(target) == crs::normalize(&self.crs) {
             return self.grid(bbox, cell, cancelled, progress);
         }
@@ -621,7 +866,7 @@ impl Ground {
         let mut notes = Vec::new();
         notes.extend(grid.beside.map(|metres| Note::Beside { metres }));
         let gaps = 1.0 - grid.coverage();
-        if gaps > if self.between_cells { 0.0 } else { 0.005 } {
+        if gaps > if self.between_cells { 0.0 } else { UNTOLD_GAPS } {
             notes.push(Note::Gaps { share: gaps });
             if self.between_cells && self.coverage.missing() > 0 {
                 notes.push(Note::Missing { tiles: self.coverage.missing() });
@@ -632,12 +877,17 @@ impl Ground {
 
     pub fn claims_said(&self) -> Vec<Note> {
         let mut notes = Vec::new();
+        let share = self.doubtful_zeros as f64 / self.heights_read.max(1) as f64;
+        if share >= DOUBTFUL_ZERO_SHARE {
+            notes.push(Note::Zeros { share });
+        }
         if !self.unproven.is_empty() {
             notes.push(Note::Unproven { claims: self.unproven.iter().cloned().collect() });
         }
         if !self.measured.is_empty() {
             notes.push(Note::Measured { claims: self.measured.iter().cloned().collect() });
         }
+        notes.extend(self.form.reading_note().map(|note| Note::Beforehand { says: note.to_owned() }));
         notes
     }
 }
@@ -778,7 +1028,7 @@ pub fn delivers(name: &str) -> bool {
 }
 
 pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site::Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args) {
-    use crate::civiel::{levering::Choice, terrein};
+    use crate::civiel::levering::Choice;
     let Some(site) = site else {
         return crate::bridge::with_command_context(target, None, reply, || {
             crate::bridge::error(tr("Stel eerst de projectlocatie in (GIS_SITE): de hoogtes worden naar het stelsel van de tekening omgezet.", "Set the project location first (GIS_SITE): the heights are transformed to the drawing's CRS."))
@@ -788,23 +1038,23 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
         return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(tr("Er wordt al een bron geplaatst; GIS_SOURCE STOP breekt die af.", "A source is already being placed; GIS_SOURCE STOP cancels it.")));
     };
     let asked = (|| -> Result<_, String> {
-        let form = named(a.str("FORM").unwrap_or_default())?.ok_or_else(|| tr("geen hoogteformulier", "no heights form").to_string())?;
+        let form = named(a.str("FORM").unwrap_or_default())?.ok_or_else(|| tr("geen hoogtebron", "no height source").to_string())?;
         let area = crate::things::area(a, &site)?;
-        let area = if crs::normalize(&area.crs) == crs::normalize(&site.crs) { area.bbox } else { envelope(area.bbox, &Transformer::new(&area.crs, &site.crs)?)? };
         let choice = Choice::from_args(a.str("VERVANGT").or(a.str("REPLACES")), a.str("BOVEN").or(a.str("ABOVE")), a.str("ONDER").or(a.str("BELOW")))?;
         let resolution = crate::sources::image::resolution(a)?;
-        Ok((terrein::Heights { form, layer: a.str("LAYER").map(str::to_owned), area: Some(area), resolution }, choice))
+        Ok((Wish { form, layer: a.str("LAYER").map(str::to_owned), area, resolution, large: crate::sources::image::large(a) }, choice))
     })();
-    let (heights, choice) = match asked {
+    let (wish, choice) = match asked {
         Ok(asked) => asked,
         Err(e) => {
             drop(placing);
             return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(&e));
         }
     };
+    let estimate = crate::things::estimate(a);
     std::thread::spawn(move || {
-        crate::bridge::with_command_context(target, Some(site), reply, || {
-            let outcome = terrein::create(&crate::civiel::CivielOptions::default(), terrein::TinSource::Form(Box::new(heights)), &choice, &|m| crate::bridge::post_info(&m));
+        crate::bridge::with_command_context(target, Some(site.clone()), reply, || {
+            let outcome = if estimate { seen(&wish, &site) } else { lay(&site, wish, &choice) };
             drop(placing);
             match outcome {
                 Ok(says) => crate::bridge::info(&says),
@@ -814,11 +1064,46 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
     });
 }
 
-pub fn detail(form: &Form, site: &crate::gis::site::Site, area: &crate::sources::fetch::Area, asked: Option<f64>) -> Result<crate::sources::image::Detail, String> {
-    let source = crate::gis::terrain::Source::of_form(form, None, site)?;
-    let area = if crs::normalize(&area.crs) == crs::normalize(&source.crs) { area.bbox } else { envelope(area.bbox, &Transformer::new(&area.crs, &source.crs)?)? };
-    let (used, _) = source.thinned(area, asked.unwrap_or(0.0), crate::civiel::terrein::MOST_POINTS);
-    Ok(crate::sources::image::Detail { finest: source.native_cell(), used })
+fn seen(wish: &Wish, site: &crate::gis::site::Site) -> Result<String, String> {
+    let detail = wish.detail(site)?;
+    crate::civiel::api::note("detail", serde_json::json!(detail));
+    Ok(detail.says())
+}
+
+pub struct Wish {
+    pub form: Form,
+    pub layer: Option<String>,
+    pub area: Area,
+    pub resolution: Option<f64>,
+    pub large: bool,
+}
+
+impl Wish {
+    pub fn detail(&self, site: &crate::gis::site::Site) -> Result<Detail, String> {
+        detail(&self.form, self.layer.as_deref(), site, &self.area, self.resolution)
+    }
+}
+
+pub fn lay(site: &crate::gis::site::Site, wish: Wish, choice: &crate::civiel::levering::Choice) -> Result<String, String> {
+    lay_with(&crate::civiel::CivielOptions::default(), site, wish, choice, &|m| crate::bridge::post_info(&m))
+}
+
+pub(crate) fn lay_with(opt: &crate::civiel::CivielOptions, site: &crate::gis::site::Site, wish: Wish, choice: &crate::civiel::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
+    use crate::civiel::terrein;
+    let bbox = wish.area.within(&site.crs)?;
+    let [w, s, e, n] = bbox;
+    let of = Area { crs: site.crs.clone(), bbox };
+    let detail = wish.detail(site)?.confirmed(wish.large)?;
+    let side = (detail.parts as f64).sqrt();
+    let columns = strips(w, e, (e - w) / side);
+    let pieces = strips(s, n, (n - s) / side).into_iter().flat_map(|[bottom, top]| columns.iter().map(move |[left, right]| [*left, bottom, *right, top]));
+    let pieces = pieces.map(|piece| terrein::Heights { area: Some(piece), of: Some(of.clone()), form: wish.form.clone(), layer: wish.layer.clone(), resolution: wish.resolution }).collect();
+    terrein::create_adjoining(opt, pieces, detail, choice, progress)
+}
+
+pub fn detail(form: &Form, layer: Option<&str>, site: &crate::gis::site::Site, area: &Area, asked: Option<f64>) -> Result<Detail, String> {
+    let source = crate::gis::terrain::Source::of_form(form, layer, site)?;
+    Ok(source.reading(site, area.within(&site.crs)?, asked)?.1)
 }
 
 pub fn any_form() -> bool {
@@ -877,7 +1162,7 @@ pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
             }
             let datum = meaning.and_then(|m| m.properties.get("height")).and_then(|h| h.datum.clone());
             let name = form.called("en").to_owned();
-            let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * 111_320.0 * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c * form.crs.as_deref().and_then(crs::metres_per_unit).unwrap_or(1.0) });
+            let cell = form.cell.map(|c| if form.crs.as_deref().is_some_and(crs::is_geographic) { c * METRES_PER_DEGREE * ((lonlat[1] + lonlat[3]) / 2.0).to_radians().cos().abs() } else { c });
             found.push((form.clone(), Offer { form: form.id.clone(), layer: layer.name.clone(), name, cell, model: layer_model, datum, covers, own: own.contains(&form.id) }));
         }
     }
@@ -1035,3 +1320,19 @@ impl From<Verdict> for crate::sources::forms::Verdict {
 
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ground_at_0_m_stays_where_the_supplier_names_another_value_as_empty() {
+        let zero_between_hills = |names_empty| {
+            let mut z = vec![60.0; 25];
+            z[12] = 0.0;
+            Raw { at: Lattice { x0: 0.0, y1: 2.5, dx: 0.5, dy: 0.5, w: 5, h: 5 }, z, names_empty }.without_voids(1.0, 1.0)
+        };
+        assert_eq!(zero_between_hills(true).z[12], 0.0);
+        assert!(zero_between_hills(false).z[12].is_nan());
+    }
+}
