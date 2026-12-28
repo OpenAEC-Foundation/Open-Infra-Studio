@@ -16,6 +16,7 @@ mod ifc_dwg;
 mod ifc_earthworks;
 mod ifc_examples;
 mod infra;
+mod klic_delivery;
 mod landxml_import;
 mod landxml_spiral;
 mod locaties;

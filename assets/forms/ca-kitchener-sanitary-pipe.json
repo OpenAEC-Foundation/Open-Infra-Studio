@@ -2,82 +2,82 @@
   "attribution": "Contains information licensed under the Open Government Licence - The Corporation of the City of Kitchener.",
   "axis_order": "auto",
   "check": {
-    "by": "checker-sanitary",
-    "checked": "2026-12-22T12:32:02.613432509+01:00",
-    "digest": "de4d57335514427f",
+    "by": "checker-gap-106",
+    "checked": "2026-12-26T16:42:37.185365853+01:00",
+    "digest": "506615bde9eff8c9",
     "expect": {
       "values": [
         {
           "equals": 339.51,
           "id": "2135473",
           "property": "invert_start",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 338.90000000000003,
           "id": "2135473",
           "property": "invert_end",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.2,
           "id": "2135473",
           "property": "inside_diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 326.432,
           "id": "104550",
           "property": "invert_start",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 326.252,
           "id": "104550",
           "property": "invert_end",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.35,
           "id": "104550",
           "property": "inside_diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 328.368,
           "id": "104554",
           "property": "invert_start",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 327.373,
           "id": "104554",
           "property": "invert_end",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.25,
           "id": "104554",
           "property": "inside_diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.2,
           "id": "2135473",
           "property": "diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.35,
           "id": "104550",
           "property": "diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.25,
           "id": "104554",
           "property": "diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         }
       ]
     },
@@ -92,6 +92,9 @@
       "crs": "EPSG:4326"
     }
   },
+  "countries": [
+    "CA"
+  ],
   "coverage": {
     "box": [
       -80.59,
@@ -104,6 +107,10 @@
   "filled_by": "agent-north-america",
   "form": 1,
   "id": "ca-kitchener-sanitary-pipe",
+  "label": {
+    "en": "Foul sewers, round",
+    "nl": "Vuilwaterriolen, rond"
+  },
   "layers": [
     {
       "filter": [
@@ -328,17 +335,16 @@
     },
     "version": "UPDATE_DATE"
   },
-  "label": {
-    "en": "Foul sewers, round",
-    "nl": "Vuilwaterriolen, rond"
-  },
-  "countries": ["CA"],
   "name": {
     "en": "Round sanitary sewer pipes, Kitchener"
   },
+  "note": {
+    "en": "A pipe with status unknown can be an old one that is no longer there. The city's list also has the words historic and unknown, and does not explain historic; both become unknown here. On 24 December 2026 every pipe was active, so this only matters when the city starts to use those words. Pipes that are not round are missing: 2 oval ones out of more than 14,700. The city gives an accuracy of 1 m and says the data does not replace a survey.",
+    "nl": "Een leiding met status onbekend kan een oude zijn die er niet meer ligt. De lijst van de stad kent ook de woorden historic en unknown en legt historic niet uit; beide worden hier onbekend. Op 24 december 2026 was elke leiding in gebruik, dus dit speelt pas als de stad die woorden gaat gebruiken. Leidingen die niet rond zijn, ontbreken: 2 ovale op ruim 14.700. De stad geeft een nauwkeurigheid van 1 m en zegt dat de gegevens geen inmeting vervangen."
+  },
   "provider": "City of Kitchener",
   "request_crs": "EPSG:26917",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "arcgis_layer",
   "terms": {

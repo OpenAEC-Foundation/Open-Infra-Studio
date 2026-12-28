@@ -2,9 +2,9 @@
   "attribution": "Geoloogiline baaskaart, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east20",
-    "checked": "2026-12-22T20:34:43.264490021+01:00",
-    "digest": "b8c1dc9c601cf9b8",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:14:21.447602041+01:00",
+    "digest": "7a49ffc159e2498a",
     "expect": {
       "values": [
         {
@@ -33,7 +33,7 @@
         }
       ]
     },
-    "result": "35 objects, 6 pieces of evidence found",
+    "result": "35 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         661894,
@@ -56,7 +56,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ee-geology-well",
   "label": {
@@ -90,10 +90,6 @@
       "properties.depth.unit": {
         "at": "page https://geoportaal.maaruum.ee/docs/geoloogia/Geoloogilise_baaskaardi_levitusandmebaasi_kirjeldus.pdf",
         "says": "Andmepunkti sügavus täpsusega 0,01 m"
-      },
-      "status": {
-        "at": "field objekt_en",
-        "says": "Borewell"
       }
     },
     "identifier": [
@@ -107,9 +103,6 @@
         "from": "pa_d",
         "unit": "m"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -118,7 +111,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "subsurface",
   "technique": "wfs",
   "terms": {

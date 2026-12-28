@@ -2,52 +2,83 @@
   "attribution": "Natura 2000, Ministerie van LVVN / RVO, via PDOK",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nlc",
-    "checked": "2026-12-22T11:32:42.717247257+01:00",
-    "digest": "51349a700f2d7efc",
+    "by": "checker-gap-44",
+    "checked": "2026-12-24T15:43:13.704304664+01:00",
+    "digest": "55180ca7e34e1f69",
     "expect": {
+      "count": [
+        2,
+        2
+      ],
       "values": [
         {
-          "equals": "Norgerholt",
-          "id": "451",
+          "equals": "Zwin & Kievittepolder",
+          "id": "544",
           "property": "name",
           "tolerance": 0.0
         },
         {
-          "equals": "22",
-          "id": "451",
+          "equals": "123",
+          "id": "544",
           "property": "code",
           "tolerance": 0.0
         },
         {
           "equals": "protected",
-          "id": "451",
+          "id": "544",
           "property": "level",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "544",
+          "property": "status",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "Natura 2000-besluit mei 2013, wijzigingsbesluit jul 2014; Uitvoeringsbesluit EU 2015/2373 van 26 november 2015 (VR+HR)",
+          "id": "544",
+          "property": "use",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "unknown",
+          "id": "545",
+          "property": "status",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "Bijzonder nationaal natuurgebied ex artikel 2.11 WN, kaart van 18-12-2014; Uitvoeringsbesluit EU 2015/2373 van 26 november 2015 (HR)",
+          "id": "545",
+          "property": "use",
           "tolerance": 0.0
         }
       ]
     },
-    "result": "1 objects, 7 pieces of evidence found",
+    "result": "2 objects, 9 pieces of evidence found",
     "sample": {
       "area": [
-        226061,
-        563463,
-        226718,
-        564224
+        14350,
+        374900,
+        15350,
+        375900
       ],
       "crs": "EPSG:28992"
     }
   },
+  "countries": [
+    "NL"
+  ],
   "coverage": {
     "box": [
-      3.2,
-      50.75,
-      7.23,
-      53.6
+      2.6,
+      50.7,
+      7.33,
+      55.7
     ]
   },
   "delivery": "objects",
-  "filled_by": "forms-nl",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "nl-natura2000",
   "label": {
@@ -83,9 +114,13 @@
         "at": "field naam_n2k",
         "says": "naam_n2k"
       },
+      "properties.use": {
+        "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1/collections/natura2000?f=json",
+        "says": "Zie daarvoor de informatie in het attribuut STATUS."
+      },
       "status": {
-        "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
-        "says": "Grenswijzigingen zijn bijgewerkt tot de datum van uitgifte van dit bestand."
+        "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1/collections/natura2000?f=json",
+        "says": "In gebieden waar nog geen definitief Natura 2000-aanwijzingsbesluit van kracht is, is de grens van het ontwerpbesluit gehanteerd."
       }
     },
     "identifier": [
@@ -102,6 +137,9 @@
       },
       "name": {
         "from": "naam_n2k"
+      },
+      "use": {
+        "template": "{status}[ ({beschermin})]"
       }
     },
     "quality": {
@@ -109,21 +147,67 @@
         {
           "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1?f=json",
           "says": "In gebieden waar nog geen definitief Natura 2000-aanwijzingsbesluit van kracht is, is de grens van het ontwerpbesluit gehanteerd."
+        },
+        {
+          "at": "page https://api.pdok.nl/rvo/natura2000/ogc/v1/collections/natura2000?f=json",
+          "says": "Als er nog geen ontwerpbesluit is gepubliceerd, is de grens volgens de Europese ‘Communautaire Lijst' gehanteerd."
         }
       ]
     },
     "status": {
-      "all": "existing"
+      "field": "status",
+      "map": {
+        "Definitief besluit 25 november 2016": "existing",
+        "N2000-besluit 2009": "existing",
+        "N2000-besluit 2009, N2000-wijzigingsbesluit 30-3-2017": "existing",
+        "N2000-wijzigingsbesluit 30-3-2017": "existing",
+        "Natura 2000-besluit 06 jan2014, wijzigingsbesluit jan 2015": "existing",
+        "Natura 2000-besluit 06 januari 2014": "existing",
+        "Natura 2000-besluit 06 januari 2014, wijziging 23 maart 2017": "existing",
+        "Natura 2000-besluit 06 januari 2014, wijziging mei 2019": "existing",
+        "Natura 2000-besluit 15 juli 2015": "existing",
+        "Natura 2000-besluit 17 feb 2015": "existing",
+        "Natura 2000-besluit 2008": "existing",
+        "Natura 2000-besluit 2008, wijzigingsbesluit juli 2013": "existing",
+        "Natura 2000-besluit 2009": "existing",
+        "Natura 2000-besluit 2009, wijzigingsbesluit 2011": "existing",
+        "Natura 2000-besluit 2010": "existing",
+        "Natura 2000-besluit 2010, wijzigingsbesluit 17 april 2015": "existing",
+        "Natura 2000-besluit 2010, wijzigingsbesluit 2011": "existing",
+        "Natura 2000-besluit 2010, wijzigingsbesluit 2012": "existing",
+        "Natura 2000-besluit 2010, wijzigingsbesluit december 2022": "existing",
+        "Natura 2000-besluit 2011": "existing",
+        "Natura 2000-besluit 2011, wijzigingsbesluit 30 maart 2017": "existing",
+        "Natura 2000-besluit 2013, wijzigingsbesluit augustus 2018": "existing",
+        "Natura 2000-besluit 30 april 2014": "existing",
+        "Natura 2000-besluit 30 juni 2017": "existing",
+        "Natura 2000-besluit 4 juni 2013": "existing",
+        "Natura 2000-besluit 4 sep 2013, wijziging nov 2014": "existing",
+        "Natura 2000-besluit 4 sep 2013, wijzigingsbesluit feb 2015": "existing",
+        "Natura 2000-besluit 4 september 2013": "existing",
+        "Natura 2000-besluit 7 mei 2013": "existing",
+        "Natura 2000-besluit 7 mei 2013, wijzigingsbesluit juli 2014": "existing",
+        "Natura 2000-besluit 7 mei 2013, wijzigingsbesluit okt 2014": "existing",
+        "Natura 2000-besluit 9 december 2021": "existing",
+        "Natura 2000-besluit april 2014, wijzigingsbesluit 18 juni 2024": "existing",
+        "Natura 2000-besluit juni 2013, wijzigingsbesluit juni 2014": "existing",
+        "Natura 2000-besluit juni 2014, wijzigingsbesluit 29 sep 2016": "existing",
+        "Natura 2000-besluit mei 2013, wijzigingsbesluit jul 2014; Uitvoeringsbesluit EU 2015/2373 van 26 november 2015": "existing",
+        "Natura2000-besluit 16 juni 2016": "existing"
+      }
     }
   },
-  "countries": ["NL"],
   "name": {
     "en": "Natura 2000 areas",
     "nl": "Natura 2000-gebieden"
   },
+  "note": {
+    "en": "Not every boundary is final, and an area may apply below ground only. Look at Designated use: it holds the decision, with HR (Habitats Directive) or VR (Birds Directive). Where the status is unknown, treat the area as protected until the province says otherwise. The boundary then comes from a draft decision, or wholly or partly from a European list, there was a court case, or the source calls it a special national nature area. Where it says \"Ontwerp\" (draft), there can already be a final decision with another boundary: look at natura2000.nl. With \"HR groeve\" (South Limburg) only the underground limestone quarries are protected area, not the land above.",
+    "nl": "Niet elke grens ligt vast, en een vlak kan ook alleen onder de grond gelden. Kijk bij Bestemming: daar staat het besluit, met HR (Habitatrichtlijn) of VR (Vogelrichtlijn). Is de status onbekend, behandel het vlak dan als beschermd tot de provincie anders zegt. De grens komt dan uit een ontwerpbesluit of geheel of deels van een Europese lijst, er liep een rechtszaak, of de bron noemt het een bijzonder nationaal natuurgebied. Staat er \"Ontwerp\", dan kan er al een definitief besluit zijn met een andere grens: kijk op natura2000.nl. Bij \"HR groeve\" (Zuid-Limburg) zijn alleen de ondergrondse kalksteengroeven beschermd gebied, niet het terrein erboven."
+  },
   "provider": "RVO",
   "request_crs": "EPSG:28992",
-  "revision": 1,
+  "revision": 2,
   "subject": "admin",
   "technique": "ogcapi_features",
   "terms": {

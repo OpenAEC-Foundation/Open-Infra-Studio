@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
@@ -208,11 +208,12 @@ fn unique(name: &str, taken: &mut HashSet<String>) -> String {
 pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, String> {
     progress(tr("Tekening lezen…", "Reading the drawing…").into());
     let doc = super::document(&["tin", "as", "lengteprofiel", "ontwerpprofiel", "corridor", "punten"], &[])?;
-    let selection: HashSet<Handle> = if all { HashSet::new() } else { crate::bridge::selection().unwrap_or_default().into_iter().collect() };
+    let selection: HashSet<Handle> = if all { HashSet::new() } else { crate::bridge::selection()?.into_iter().collect() };
     let index = crate::bridge::index_read();
     let scope = Scope { all, selection };
     let mut ground_warning = None;
-    let mut ground = Ground::new(Box::new(|names| match names.clone().and_then(|names| Maaiveld::find_again(ctx, &doc, &super::LaidOn { names, ..super::LaidOn::default() })) {
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Ground::new(Box::new(|laid_on| match laid_on.clone().and_then(|was| Maaiveld::find_again(ctx, &terrains, &was)) {
         Ok(g) => Some(g),
         Err(why) => {
             ground_warning = Some(format!("{} ({why})", tr("Maaiveldprofiel weggelaten", "Ground profile omitted")));
@@ -228,11 +229,11 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
 
 pub struct Ground<'a> {
     make: Make<'a>,
-    made: Vec<(Names, Option<Maaiveld>)>,
+    made: Vec<(LaidAlong, Option<Maaiveld>)>,
 }
 
-type Names = Result<BTreeSet<String>, String>;
-type Make<'a> = Box<dyn FnMut(&Names) -> Option<Maaiveld> + 'a>;
+type LaidAlong = Result<super::LaidOn, String>;
+type Make<'a> = Box<dyn FnMut(&LaidAlong) -> Option<Maaiveld> + 'a>;
 
 impl<'a> Ground<'a> {
     pub fn new(make: Make<'a>) -> Ground<'a> {
@@ -240,10 +241,10 @@ impl<'a> Ground<'a> {
     }
 
     pub fn along(&mut self, axis: Handle) -> Option<&mut Maaiveld> {
-        let names = super::graaf::laid_along(axis).map(|was| was.names);
-        let known = self.made.iter().position(|(n, _)| *n == names).unwrap_or_else(|| {
-            let ground = (self.make)(&names);
-            self.made.push((names, ground));
+        let laid_on = super::graaf::laid_along(axis);
+        let known = self.made.iter().position(|(was, _)| *was == laid_on).unwrap_or_else(|| {
+            let ground = (self.make)(&laid_on);
+            self.made.push((laid_on, ground));
             self.made.len() - 1
         });
         self.made[known].1.as_mut()
@@ -324,7 +325,8 @@ pub fn gather_from(
             },
         });
         surface_handles.push(handles.clone());
-        surface_axes.push(data_value(first, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()));
+        let drawn_here = index.iter().any(|(_, _, drawn)| drawn.iter().any(|h| handles.contains(h)));
+        surface_axes.push(data_value(first, "as_handle").filter(|_| drawn_here).and_then(|h| super::api::parse_handle(&h).ok()));
     }
 
     let mut taken = HashSet::new();

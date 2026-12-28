@@ -180,7 +180,7 @@ A track axis on `AM-AS_SPOOR_TREIN`, with stationing, main points, radii and clo
 - **Applied cant** D: given per curve with `VERKANTING=`, or chosen: D_eq, at most the maximum cant, and with `VMIN=` at most the slow train's equilibrium cant plus the allowed excess; rounded to 5 mm.
 - **Cant deficiency** I = D_eq − D at V, and **cant excess** E = D − D_eq(VMIN).
 - **Cant ramps**, linear along the clothoids: from 0 at the straight to D at the curve (or between two curves' cants). Checked: the ramp gradient (mm/m), dD/dt = gradient · V/3.6 (mm/s); dI/dt is reported. A curve with cant and no clothoid towards a straight is reported (the cant has nowhere to ramp).
-- **Parallel tracks** with `SPOREN=n` at `SPOORAFSTAND=` (m; negative to the left).
+- **Parallel tracks** with `SPOREN=n` at `SPOORAFSTAND=` (m; negative to the left). A track made again without them keeps the parallel tracks it has; `SPOREN=1` takes them away.
 - **Cant diagram** below the project (frame `AL-PROFIELBALK`): the applied cant (`VH-VERKANTING`) and the equilibrium cant over the stationing, the main points and each curve's D, D_eq and I.
 
 The JSON result lists `bogen` (`r_m`, `deq_mm`, `d_mm`, `tekort_mm`, `overschot_mm`), `overgangen` (ramp gradient, dD/dt, dI/dt) and `overtredingen`.

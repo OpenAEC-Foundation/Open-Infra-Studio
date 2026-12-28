@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east17",
-    "checked": "2026-12-22T20:28:42.635163806+01:00",
-    "digest": "816204ff83f2cda9",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:26:08.979133170+01:00",
+    "digest": "8efed84841f460aa",
     "expect": {
       "values": [
         {
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "cz-zabaged-wall",
   "label": {
@@ -78,8 +78,8 @@
         "says": "noise barrier"
       },
       "status": {
-        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/1_Sidla/ft_al260.html",
-        "says": "A separate building made of solid material (concrete, brick, stone, etc.)"
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
+        "says": "periodic updates of confrontations with the content of the current Orthophoto of the Czech Republic, verified by field local inspection"
       }
     },
     "identifier": [
@@ -105,7 +105,7 @@
     "en": "Walls (Czechia, ZABAGED)"
   },
   "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
-  "revision": 1,
+  "revision": 2,
   "subject": "structures",
   "technique": "arcgis_layer",
   "terms": {

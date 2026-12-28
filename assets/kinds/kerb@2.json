@@ -1,0 +1,19 @@
+{
+  "kind": "kerb",
+  "revision": 2,
+  "name": {"en": "Kerb", "nl": "Band", "fr": "Bordure", "de": "Bordstein", "es": "Bordillo"},
+  "shape": "line",
+  "subject": "roads",
+  "properties": {
+    "kerb_type": {"type": "term", "terms": ["raised", "lowered", "flush", "mountable", "channel", "barrier"], "names": {"en": {"raised": "raised", "lowered": "lowered", "flush": "flush", "mountable": "mountable", "channel": "channel", "barrier": "barrier"}, "nl": {"raised": "verhoogde band", "lowered": "verlaagde band", "flush": "vlakke band", "mountable": "schuine band", "channel": "goot", "barrier": "geleideband"}}, "name": {"en": "Kerb type", "nl": "Soort band"}, "words": [["kerb", "curb", "band", "bordure", "bordstein", "bordillo", "type", "soort", "typ", "tipo", "style", "class"]], "against": ["material", "materiaal", "height", "hoogte"]},
+    "material": {"type": "term", "terms": ["concrete", "steel", "timber", "masonry", "natural_stone", "plastic", "aluminium", "cast_iron", "granite", "wire_mesh"], "names": {"en": {"concrete": "concrete", "steel": "steel", "timber": "timber", "masonry": "masonry", "natural_stone": "natural stone", "plastic": "plastic", "aluminium": "aluminium", "cast_iron": "cast iron", "granite": "granite", "wire_mesh": "wire mesh"}, "nl": {"concrete": "beton", "steel": "staal", "timber": "hout", "masonry": "metselwerk", "natural_stone": "natuursteen", "plastic": "kunststof", "aluminium": "aluminium", "cast_iron": "gietijzer", "granite": "graniet", "wire_mesh": "gaas"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale", "mat", "matl", "construction"]]},
+    "height": {"quantity": "length", "name": {"en": "Upstand", "nl": "Opstaande hoogte"}, "words": [["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "hgt", "ht", "upstand", "reveal", "face", "opstand", "vasistas"]], "defined": {"en": "Upstand of the kerb above the road surface"}},
+    "width": {"quantity": "length", "name": {"en": "Width", "nl": "Breedte"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "anchura", "larghezza", "largura", "wdth"]], "defined": {"en": "Width of the kerb stone"}}
+  },
+  "plan": [{"recipe": "label", "text": "{kerb_type}"}],
+  "section": {"recipe": "line_box", "height": "height", "width": "width", "base": "existing_ground"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["kerb_type", "material", "status"]}],
+  "ifc": {"class": "IfcKerb", "predefined": "NOTDEFINED", "body": "line_box"},
+  "geometry_defined": {"en": "The kerb's top front edge, on the road side"},
+  "cut_at_area": true
+}

@@ -2,9 +2,9 @@
   "attribution": "©GeoBasis-DE / LVermGeoRP, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east4",
-    "checked": "2026-12-22T19:37:04.044241286+01:00",
-    "digest": "776931a781c0db72",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:55:56.240629783+01:00",
+    "digest": "8232fde095dd7451",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "110 objects, 3 pieces of evidence found",
+    "result": "110 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         447000,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-rp-alkis-building",
   "label": {
@@ -79,10 +79,6 @@
       "kind": {
         "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
-      },
-      "status": {
-        "at": "page https://geo5.service24.rlp.de/wfs/alkis_rp.fcgi?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
       }
     },
     "identifier": [
@@ -90,10 +86,7 @@
     ],
     "identity": "unknown",
     "kind": "building",
-    "position": null,
-    "status": {
-      "all": "existing"
-    }
+    "position": null
   },
   "name": {
     "de": "Gebäude (Rheinland-Pfalz, ALKIS)",
@@ -101,7 +94,7 @@
   },
   "provider": "Vermessungs- und Katasterverwaltung Rheinland-Pfalz (LVermGeo)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "wfs",
   "terms": {

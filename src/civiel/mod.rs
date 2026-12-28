@@ -15,6 +15,7 @@ pub mod model3d;
 pub mod ondergrond;
 pub mod rerun;
 pub mod riool;
+pub mod riool_in_profiel;
 pub mod compare;
 pub mod terrein;
 pub mod bladen;
@@ -22,6 +23,7 @@ pub mod labels;
 pub mod kruispunt;
 pub mod profieltype;
 pub mod hydrologie;
+pub mod kerbs;
 pub mod hydx;
 pub mod percelen;
 pub mod mesh;
@@ -32,7 +34,7 @@ pub mod spoor;
 pub mod zicht;
 pub mod geotechnics;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 use ocs_plugin_api::host::codec::{EntityType, Handle, Vector3};
@@ -45,6 +47,7 @@ use crate::gis::terrain::{Model, NoSource, Source};
 use crate::gis::crs::{self, XY};
 use crate::gis::site::{Metric, Site};
 use crate::nlcs::{self, Element, LayerSpec};
+use crate::things::record;
 
 #[derive(Clone, Debug)]
 pub struct CivielOptions {
@@ -74,6 +77,7 @@ pub struct CivielOptions {
     pub corridor_views: bool,
     pub puntenwolk: Option<puntenwolk::Grondbron>,
     pub grond: Option<GivenGround>,
+    pub source_crs: Option<String>,
 }
 
 impl Default for CivielOptions {
@@ -105,16 +109,103 @@ impl Default for CivielOptions {
             corridor_views: false,
             puntenwolk: None,
             grond: None,
+            source_crs: None,
         }
     }
 }
 
 pub fn settings() -> CivielOptions {
-    store().lock().unwrap().clone()
+    let mut o = store().lock().unwrap().clone();
+    if let Some(style) = bridge::target().and_then(|t| style_of(t.tab_id)) {
+        style.put_on(&mut o);
+    }
+    o
 }
 
 pub fn set_settings(o: CivielOptions) {
-    *store().lock().unwrap() = o;
+    change_settings(&settings(), o);
+}
+
+pub fn change_settings(before: &CivielOptions, mut after: CivielOptions) {
+    let style = Style::of(&after);
+    if let Some(target) = bridge::target().filter(|_| style != Style::of(before)) {
+        keep_style(target.tab_id, style);
+    }
+    let mut shared = store().lock().unwrap();
+    Style::of(&shared).put_on(&mut after);
+    *shared = after;
+}
+
+pub(crate) const STYLE_RECORD: &str = "CIVIEL";
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Style {
+    scale: f64,
+    status: nlcs::Status,
+}
+
+impl Style {
+    fn of(o: &CivielOptions) -> Style {
+        Style { scale: o.nlcs.scale, status: o.nlcs.status }
+    }
+
+    fn put_on(self, o: &mut CivielOptions) {
+        (o.nlcs.scale, o.nlcs.status) = (self.scale, self.status);
+    }
+
+    fn from_record(text: &str) -> Option<Style> {
+        serde_json::from_str::<Style>(text).ok().filter(|s| (1.0..=1_000_000.0).contains(&s.scale))
+    }
+}
+
+struct DrawingStyle {
+    style: Style,
+    in_the_drawing: bool,
+}
+
+fn styles() -> &'static Mutex<HashMap<u64, DrawingStyle>> {
+    static S: OnceLock<Mutex<HashMap<u64, DrawingStyle>>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+fn style_of(tab: u64) -> Option<Style> {
+    styles().lock().unwrap().get(&tab).map(|kept| kept.style)
+}
+
+pub(crate) fn style_was_read(tab: u64, record: Option<String>) {
+    let mut styles = styles().lock().unwrap();
+    if styles.get(&tab).is_some_and(|kept| !kept.in_the_drawing) {
+        return;
+    }
+    match record.as_deref().and_then(Style::from_record) {
+        Some(style) => styles.insert(tab, DrawingStyle { style, in_the_drawing: true }),
+        None => styles.remove(&tab),
+    };
+}
+
+pub(crate) fn style_forgotten(tab: u64) {
+    styles().lock().unwrap().remove(&tab);
+}
+
+fn keep_style(tab: u64, style: Style) {
+    styles().lock().unwrap().insert(tab, DrawingStyle { style, in_the_drawing: false });
+    bridge::spawn_command(move || {
+        let label = tr("Schaal en status", "Scale and status");
+        if let Err(e) = bridge::as_one_step(label, || write_style(tab)) {
+            bridge::error(&format!("{label}: {e}"));
+        }
+    });
+}
+
+fn write_style(tab: u64) -> Result<(), String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(style) = styles().lock().unwrap().get(&tab).filter(|kept| !kept.in_the_drawing).map(|kept| kept.style) else { return Ok(()) };
+    bridge::json_record_write(STYLE_RECORD, &serde_json::to_string(&style).map_err(|e| e.to_string())?)?;
+    if let Some(kept) = styles().lock().unwrap().get_mut(&tab).filter(|kept| kept.style == style) {
+        kept.in_the_drawing = true;
+    }
+    Ok(())
 }
 
 fn store() -> &'static Mutex<CivielOptions> {
@@ -133,6 +224,18 @@ impl Ctx {
     pub fn new(opt: &CivielOptions) -> Result<Ctx, String> {
         let t = bridge::target().ok_or(tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no drawing is active — click a button on the GIS tab in Open CAD Studio"))?;
         Ok(Ctx { f: t.unit_factor, k: opt.nlcs.scale / 1000.0 * t.unit_factor, site: bridge::site(), opt: opt.clone() })
+    }
+
+    pub fn given_system(&self) -> Result<Option<&str>, String> {
+        crate::import::given_system(self.opt.source_crs.as_deref(), self.site.as_ref())
+    }
+
+    pub(crate) fn position(&self, system: &str) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::position(system, &site.crs))
+    }
+
+    pub(crate) fn position_of_unstated_numbers(&self) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::Placement::current().position_of_a_file(false, &site.crs, &site.crs))
     }
 
     pub fn to_drawing(&self, p: XY) -> XY {
@@ -182,21 +285,40 @@ impl Ctx {
 }
 
 pub fn document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    read_document(needs, extra, true)
+    drawing(needs, extra).map(|d| d.doc)
 }
 
 pub(crate) fn document_without_selection(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    read_document(needs, extra, false)
+    match bridge::view() {
+        Some(doc) => Ok(doc),
+        None => read_parts(needs, extra, false),
+    }
 }
 
-fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], selection: bool) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    if let Some(doc) = bridge::view() {
-        return Ok(doc);
+pub(crate) struct Drawing {
+    pub doc: ocs_plugin_api::host::codec::CadDocument,
+    complete: bool,
+}
+
+pub(crate) fn drawing(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle]) -> Result<Drawing, String> {
+    match bridge::view() {
+        Some(doc) => Ok(Drawing { doc, complete: true }),
+        None => read_parts(needs, extra, true).map(|doc| Drawing { doc, complete: false }),
     }
+}
+
+impl Drawing {
+    pub(crate) fn missing_in(&self, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+        if self.complete { Ok(ocs_plugin_api::host::codec::CadDocument::new()) } else { read_area(&self.doc, area) }
+    }
+}
+
+fn read_parts(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], selection: bool) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     let mut small: Vec<ocs_plugin_api::host::codec::Handle> = extra.to_vec();
     if selection {
         small.extend(bridge::selection().unwrap_or_default());
     }
+    let given = small.clone();
     let mut meshes = Vec::new();
     for (kind, _, hs) in bridge::index_read() {
         if needs.contains(&kind.as_str()) {
@@ -207,6 +329,12 @@ fn read_document(needs: &[&str], extra: &[ocs_plugin_api::host::codec::Handle], 
     small.retain(|h| seen.insert(*h));
     meshes.retain(|h| seen.insert(*h));
     let mut doc = bridge::partial_document(&small, 500)?;
+    let behind: Vec<EntityType> = given.iter().filter_map(|h| as_profiel::axis_behind(&doc, doc.get_entity(*h)?)).collect();
+    for axis in behind {
+        if seen.insert(axis.common().handle) {
+            bridge::adopt(&mut doc, axis);
+        }
+    }
     if needs.contains(&"tin") {
         if let Ok(found) = terrain_objects() {
             for e in found {
@@ -236,7 +364,7 @@ fn terrain_objects() -> Result<Vec<EntityType>, String> {
     Ok(out)
 }
 
-pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
+fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4]) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
     let mut out = ocs_plugin_api::host::codec::CadDocument::new();
     for kind in ["LWPOLYLINE", "POLYLINE2D", "POLYLINE3D", "LINE", "POINT"] {
         let query = serde_json::json!({"type": kind, "xdata_app": bridge::XDATA_APP, "bounds": area});
@@ -248,9 +376,11 @@ pub fn read_area(doc: &ocs_plugin_api::host::codec::CadDocument, area: [f64; 4])
     }
     if bridge::view().is_none() {
         for kind in ["LWPOLYLINE", "LINE", "POINT", "CIRCLE"] {
-            for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": crate::things::record::APP, "bounds": area}))? {
-                if [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
-                    bridge::adopt(&mut out, e);
+            for store in record::STORES {
+                for e in bridge::query(serde_json::json!({"type": kind, "xdata_app": store, "bounds": area}))? {
+                    if record::carried_by(&e) && [doc, &out].iter().all(|d| d.get_entity(e.common().handle).is_none()) {
+                        bridge::adopt(&mut out, e);
+                    }
                 }
             }
         }
@@ -265,7 +395,6 @@ pub struct Out {
 
 enum LayerWrite<'a> {
     Draw,
-    Import(&'a str),
     Append(Option<&'a str>, &'a [(ocs_plugin_api::host::codec::Handle, String)]),
 }
 
@@ -281,12 +410,28 @@ impl Out {
         self.layers.iter().all(|(_, e)| e.is_empty())
     }
 
+    pub(crate) fn draw_instead_on(&mut self, other: &LayerSpec, layer: &str) {
+        let (moved, kept) = std::mem::take(&mut self.layers).into_iter().partition(|(spec, _)| spec.name == layer);
+        self.layers = kept;
+        for (spec, mut entities) in moved {
+            for common in entities.iter_mut().map(EntityType::common_mut) {
+                common.layer = other.name.clone();
+                common.color = bridge::nlcs_color(&spec);
+            }
+            self.put(other, entities);
+        }
+    }
+
     pub(crate) fn entities(&self) -> impl Iterator<Item = &EntityType> {
         self.layers.iter().flat_map(|(_, e)| e)
     }
 
     pub(crate) fn entities_mut(&mut self) -> impl Iterator<Item = &mut EntityType> {
         self.layers.iter_mut().flat_map(|(_, e)| e.iter_mut())
+    }
+
+    pub(crate) fn counts(&self) -> Vec<(String, usize)> {
+        self.layers.iter().map(|(spec, e)| (spec.name.clone(), e.len())).collect()
     }
 
     pub(crate) fn take(&mut self, other: Out) {
@@ -303,16 +448,24 @@ impl Out {
         self.write_to(label, LayerWrite::Draw)
     }
 
-    pub(crate) fn write_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        bridge::credited(label, credits, || self.write_import(label, group))
+    pub(crate) fn refresh_credited(self, label: &str, group: &str, credits: impl IntoIterator<Item = String>, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        bridge::credited(label, credits, || self.refresh(label, group, delivery))
     }
 
-    pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Import(group))
+    pub(crate) fn refresh(self, label: &str, group: &str, delivery: &bridge::Delivery) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::refresh_import(label, group, self.into_entities(), delivery))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
     }
 
-    pub(crate) fn write_from(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Append(Some(group), &[]))
+    pub(crate) fn write_import(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::add_imported_entities(label, group, self.into_entities(), position))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
+    }
+
+    pub(crate) fn write_from(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        Ok(bridge::Refreshed { drawn: self.write_to(label, LayerWrite::Append(Some(group), &[]))?, position, ..bridge::Refreshed::default() })
     }
 
     fn append(self, label: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
@@ -322,19 +475,10 @@ impl Out {
     fn write_to(self, label: &str, mode: LayerWrite<'_>) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
         bridge::with_import_undo(label, || {
             let all = self.into_entities();
-            let first_data = if matches!(mode, LayerWrite::Draw) {
-                all.iter().find_map(|e| e.common().extended_data.get_record(bridge::XDATA_APP).cloned())
-            } else {
-                None
-            };
             let handles = match mode {
                 LayerWrite::Draw => bridge::add_entities_handles(label, all)?,
-                LayerWrite::Import(group) => bridge::add_imported_entities(label, group, all)?,
                 LayerWrite::Append(group, originals) => bridge::append_entities(label, group, all, originals)?,
             };
-            if let (Some(h), Some(r)) = (handles.first(), first_data) {
-                bridge::register_object_data(*h, r);
-            }
             api::note("elementen", handles.len());
             Ok(handles)
         })
@@ -350,6 +494,10 @@ impl Out {
             entities
         }).collect()
     }
+}
+
+pub(crate) fn exaggeration_said(v: f64) -> String {
+    ((v * 100.0).round() / 100.0).to_string()
 }
 
 pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
@@ -462,11 +610,38 @@ fn hoogtebron_ahn_recorded(ctx: &Ctx) -> Result<Hoogtebron, String> {
 const SAME_GROUND_M: f64 = 0.0055;
 const TIN: &str = "tin";
 pub(crate) const GROUND_RECORD: &str = "maaiveld_bron";
+pub(crate) const GROUND_PLACE_RECORD: &str = "maaiveld_plaats";
 const LABELS_BEFORE_NAMES: [(&str, &str); 2] = [("AHN4 maaiveld (DTM)", "ahn4"), ("Terrain Tiles (SRTM/NASA, USGS 3DEP)", "terrain-tiles")];
 
-#[derive(Clone, Debug, Default)]
-struct LaidOn {
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectArea([f64; 4]);
+
+impl ProjectArea {
+    fn of(site: &Site) -> Option<ProjectArea> {
+        site.bbox_lonlat().ok().map(ProjectArea)
+    }
+
+    fn recorded_on(e: &EntityType) -> Option<ProjectArea> {
+        let sides: Vec<f64> = data_value(e, GROUND_PLACE_RECORD)?.split(';').filter_map(|side| side.parse().ok()).collect();
+        sides.try_into().ok().map(ProjectArea)
+    }
+
+    fn overlaps(&self, other: &ProjectArea) -> bool {
+        let ([w, s, e, n], [west, south, east, north]) = (self.0, other.0);
+        w <= east && west <= e && s <= north && south <= n
+    }
+}
+
+impl std::fmt::Display for ProjectArea {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.map(|side| format!("{side:.6}")).join(";"))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaidOn {
     names: BTreeSet<String>,
+    areas: Vec<ProjectArea>,
     reference: heights::HeightReference,
     levels: Vec<(XY, f64)>,
     before_names: bool,
@@ -475,6 +650,7 @@ struct LaidOn {
 impl LaidOn {
     fn of<'a>(drawn: impl IntoIterator<Item = &'a EntityType>) -> LaidOn {
         let mut was = LaidOn::default();
+        let mut without_name = false;
         for e in drawn {
             let source = data_value(e, "bron");
             let text = match e {
@@ -483,19 +659,25 @@ impl LaidOn {
             };
             let name = data_value(e, GROUND_RECORD).filter(|name| !name.is_empty()).or_else(|| text.and_then(name_in_label).map(str::to_owned));
             if let Some(name) = name {
-                return LaidOn { names: [name].into(), ..LaidOn::default() };
+                return LaidOn { names: [name].into(), areas: ProjectArea::recorded_on(e).into_iter().collect(), ..LaidOn::default() };
             }
             was.before_names |= source.is_none();
+            without_name |= data_value(e, GROUND_RECORD).is_some();
         }
+        was.before_names &= !without_name;
         was
     }
 
     fn drawn(handles: &[Handle]) -> Result<LaidOn, String> {
-        let mut entities = Vec::with_capacity(handles.len());
+        let mut was = LaidOn::default();
         for part in handles.chunks(500) {
-            entities.extend(crate::bridge::entities(part)?.into_iter().flatten());
+            let here = Self::of(crate::bridge::entities(part)?.iter().flatten());
+            if !here.names.is_empty() {
+                return Ok(here);
+            }
+            was.before_names |= here.before_names;
         }
-        Ok(Self::of(&entities))
+        Ok(was)
     }
 
     fn indexed(kind: &str, name: &str) -> Result<LaidOn, String> {
@@ -503,15 +685,26 @@ impl LaidOn {
     }
 
     fn or(&self, other: LaidOn) -> LaidOn {
-        if self.is_unknown() { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
+        if self.is_unknown() || !self.names_the_ground_here(bridge::site().as_ref()) { LaidOn { before_names: self.before_names || other.before_names, ..other } } else { self.clone() }
     }
 
-    fn other_ground(&self, now: &Maaiveld) -> Option<String> {
+    fn other_ground(&self, ctx: &Ctx, now: &Maaiveld) -> Option<String> {
         let id = now.id()?;
+        if self.is_unknown() && !self.before_names {
+            return others_lie_elsewhere(ctx, now, &id);
+        }
         (!self.names.is_empty() && !self.names.contains(&id)).then(|| {
             let from: Vec<String> = self.names.iter().map(|name| ground_name(name)).collect();
             tr_format!(" Let op: het maaiveld kwam uit {} en komt nu uit {}.", " Note: the ground came from {} and now comes from {}.", from.join(" + "), now.label())
         })
+    }
+
+    fn names_the_ground_here(&self, site: Option<&Site>) -> bool {
+        let Some(site) = site else { return false };
+        match self.areas.is_empty() {
+            true => self.names.contains(TIN) || self.names.iter().any(|name| chosen_by_v2026_52(site, name)),
+            false => ProjectArea::of(site).is_some_and(|here| self.areas.iter().any(|area| area.overlaps(&here))),
+        }
     }
 
     fn is_unknown(&self) -> bool {
@@ -550,8 +743,7 @@ impl LaidOn {
     }
 
     fn chosen_before_names(&self, ctx: &Ctx, site: &Site, candidates: &[crate::gis::terrain::Candidate]) -> Result<Option<Hoogtebron>, NoSource> {
-        let ahn = crs::in_netherlands_of_v2026_52(site.lon, site.lat);
-        let Some(chosen) = candidates.iter().find(|c| if ahn { c.is_ahn() } else { c.id() == "terrain-tiles" }) else { return Ok(None) };
+        let Some(chosen) = candidates.iter().find(|c| chosen_by_v2026_52(site, c.id())) else { return Ok(None) };
         let mut bron = hoogtebron_of(ctx, site.clone(), chosen.open(site, Model::Ground)?).map_err(NoSource::NotRead)?;
         Ok(self.has_heights(&mut bron)?.then_some(bron))
     }
@@ -570,10 +762,10 @@ impl LaidOn {
             let src = candidate.open(&site, Model::Ground)?;
             hoogtebron_of(ctx, site.clone(), src).map_err(NoSource::NotRead)
         };
-        if let Some(named) = candidates.iter().find(|c| self.names.contains(c.id())) {
+        if let Some(named) = candidates.iter().find(|c| self.names.contains(c.id())).filter(|_| self.names_the_ground_here(Some(&site))) {
             return open(named).map(Some);
         }
-        if self.names.contains(TIN) {
+        if self.names.contains(TIN) || (!self.proves_a_reference() && self.levels.is_empty()) {
             return Ok(None);
         }
         let mut silent = None;
@@ -587,6 +779,26 @@ impl LaidOn {
         }
         silent.map_or(Ok(None), Err)
     }
+}
+
+fn others_lie_elsewhere(ctx: &Ctx, now: &Maaiveld, id: &str) -> Option<String> {
+    let index = crate::bridge::index_read().into_iter().filter(|(kind, _, _)| ["grading", "kantlijn", "corridor", "grondprofiel"].contains(&kind.as_str()));
+    let drawn = index.filter_map(|(_, _, handles)| LaidOn::drawn(&handles).ok());
+    let (named, nameless): (Vec<_>, Vec<_>) = drawn.chain(graaf::all_laid_on()).chain(riool::all_laid_on(ctx)).partition(|was| !was.names.is_empty());
+    let mut names: BTreeSet<String> = named.into_iter().filter(|was| !was.names.contains(id) && was.names_the_ground_here(ctx.site.as_ref())).flat_map(|was| was.names).collect();
+    if matches!(now, Maaiveld::Bron(_)) {
+        let (before_names, by_heights): (Vec<_>, Vec<_>) = nameless.into_iter().partition(|was| was.before_names);
+        let sources = before_names.first().into_iter().chain(&by_heights).filter_map(|was| was.source(ctx).ok().flatten());
+        names.extend(sources.map(|bron| bron.id()).filter(|other| other != id));
+    }
+    (!names.is_empty()).then(|| {
+        let on: Vec<String> = names.iter().map(|name| ground_name(name)).collect();
+        tr_format!(" Let op: andere civiele objecten in deze tekening liggen op {}.", " Note: other civil objects in this drawing lie on {}.", on.join(" + "))
+    })
+}
+
+fn chosen_by_v2026_52(site: &Site, source: &str) -> bool {
+    if crs::in_netherlands_of_v2026_52(site.lon, site.lat) { source.starts_with("ahn") } else { source == "terrain-tiles" }
 }
 
 fn name_in_label(text: &str) -> Option<&'static str> {
@@ -609,8 +821,7 @@ fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) 
 
 fn hoogtebron_of(ctx: &Ctx, site: Site, src: Source) -> Result<Hoogtebron, String> {
     let ground = src.sampler(1.0)?;
-    let surface = Source::surface_for(&site, &src).map(|s| s.sampler_in(&src.crs, 1.0)).transpose()?;
-    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface, site, f: ctx.f })
+    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
 }
 
 fn conversion(site: &Site, src: &Source) -> Result<Option<crs::Transformer>, String> {
@@ -625,8 +836,17 @@ impl Hoogtebron {
         Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
     }
 
+    pub(crate) fn with_surface(self) -> Result<Hoogtebron, String> {
+        let surface = Source::surface_for(&self.site, &self.src).map(|s| s.sampler_in(&self.src.crs, 1.0)).transpose()?;
+        Ok(Hoogtebron { surface, ..self })
+    }
+
     pub fn source(&self) -> &Source {
         &self.src
+    }
+
+    pub(crate) fn position(&self) -> crs::Position {
+        self.src.position(&self.site)
     }
 
     fn id(&self) -> String {
@@ -669,7 +889,20 @@ impl Hoogtebron {
         }
     }
 
-    pub(crate) fn load_small_project(&mut self, with_surface: bool) {
+    pub(crate) fn could_not_read_ground(&self, p: XY) -> bool {
+        self.in_src(p).is_some_and(|q| self.ground.could_not_read(q[0], q[1]))
+    }
+
+    pub(crate) fn could_not_read_surface(&self, p: XY) -> bool {
+        self.in_src(p).is_some_and(|q| self.surface.as_ref().unwrap_or(&self.ground).could_not_read(q[0], q[1]))
+    }
+
+    pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
+        let points: Vec<XY> = points.into_iter().filter_map(|p| self.in_src(p)).collect();
+        self.ground.load(points);
+    }
+
+    pub(crate) fn load_small_project(&mut self) {
         const SMALLEST_TILE: f64 = 500.0;
         const MOST_TILES: usize = 25;
         let Ok([west, south, east, north]) = self.in_source(self.site.bbox()) else { return };
@@ -683,16 +916,12 @@ impl Hoogtebron {
         if spots.len() > MOST_TILES {
             return;
         }
-        let load = &|heights: &mut crate::gis::terrain::Sampler| {
-            for [x, y] in &spots {
-                heights.height(*x, *y);
-            }
-        };
+        let spots = &spots;
         std::thread::scope(|threads| {
-            if let Some(surface) = self.surface.as_mut().filter(|_| with_surface) {
-                threads.spawn(move || load(surface));
+            if let Some(surface) = self.surface.as_mut() {
+                threads.spawn(move || surface.load(spots.iter().copied()));
             }
-            load(&mut self.ground);
+            self.ground.load(spots.iter().copied());
         });
     }
 
@@ -701,10 +930,10 @@ impl Hoogtebron {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.ground.error()
+        self.ground.error().or_else(|| self.surface.as_ref()?.error())
     }
 
-    pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
+    pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
         self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
     }
 
@@ -721,7 +950,7 @@ impl Hoogtebron {
         [p[0], p[1], q[0], q[1]]
     }
 
-    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<Vec<terrein::P3>, String> {
+    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
         let b = self.in_source(area)?;
         let b = if beyond { [b[0] - spacing, b[1] - spacing, b[2] + spacing, b[3] + spacing] } else { b };
         let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
@@ -745,7 +974,7 @@ impl Hoogtebron {
         if out.is_empty() {
             return Err(format!("{} {}", self.src.label(), crate::lang::tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")));
         }
-        Ok(out)
+        Ok((out, self.src.gaps_said(&grid)))
     }
 
     pub fn label(&self) -> String {
@@ -818,17 +1047,17 @@ impl Maaiveld {
     }
 
     pub fn find(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Maaiveld, String> {
-        Self::find_again(ctx, doc, &LaidOn::default())
+        Self::find_again(ctx, &levering::Terrains::of(doc), &LaidOn::default())
     }
 
-    fn find_again(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument, was: &LaidOn) -> Result<Maaiveld, String> {
+    fn find_again(ctx: &Ctx, terrains: &levering::Terrains, was: &LaidOn) -> Result<Maaiveld, String> {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
         if ctx.opt.grond == Some(GivenGround::Ahn) {
             return Ok(Maaiveld::Bron(hoogtebron_ahn(ctx)?));
         }
-        let ground = levering::Ground::read(doc, &['B'])?;
+        let ground = terrains.ground(&['B'])?;
         match ground.is_empty() {
             false => Ok(Maaiveld::Tin(ground)),
             true if ctx.opt.grond == Some(GivenGround::Tin) => {
@@ -842,8 +1071,12 @@ impl Maaiveld {
         }
     }
 
-    fn recorded(&self) -> (&'static str, String) {
-        (GROUND_RECORD, self.id().unwrap_or_default())
+    fn recorded(&self) -> [(&'static str, String); 2] {
+        let area = match self {
+            Maaiveld::Bron(b) => ProjectArea::of(&b.site),
+            Maaiveld::Tin(_) | Maaiveld::Puntenwolk(_) => None,
+        };
+        [(GROUND_RECORD, self.id().unwrap_or_default()), (GROUND_PLACE_RECORD, area.map(|area| area.to_string()).unwrap_or_default())]
     }
 
     fn id(&self) -> Option<String> {
@@ -859,6 +1092,12 @@ impl Maaiveld {
             Maaiveld::Tin(g) => g.sample(p).map(|(_, z)| z / f),
             Maaiveld::Bron(b) => b.height(p),
             Maaiveld::Puntenwolk(s) => s.height(p),
+        }
+    }
+
+    pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
+        if let Maaiveld::Bron(b) = self {
+            b.load(points);
         }
     }
 
@@ -890,6 +1129,7 @@ impl Maaiveld {
                 if let Some(a) = s.attribution() {
                     bridge::note_source(&a);
                 }
+                s.note_older_edition();
                 Ok(())
             }
         }

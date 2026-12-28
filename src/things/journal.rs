@@ -7,6 +7,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::record::{Layer, Value};
+use crate::datum::Datum;
 
 pub const PATH: &[&str] = &["OPENINFRA", "JOURNAL"];
 const ROW: usize = 21;
@@ -14,11 +15,12 @@ const PER_CHUNK: usize = 6;
 const CHUNK: usize = 127;
 
 pub type Named = (String, Vec<XRecordEntry>);
+pub type Listed = (u32, u16);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Checkpoint {
     pub kinds: Vec<String>,
-    pub things: HashMap<Uuid, (u32, u16)>,
+    pub things: HashMap<Uuid, Listed>,
 }
 
 impl Checkpoint {
@@ -91,8 +93,16 @@ fn bucket(id: &Uuid) -> u8 {
     id.as_bytes()[0] >> 4
 }
 
+fn bucket_name(bucket: u8) -> String {
+    format!("B{bucket:02X}")
+}
+
 pub fn bucket_of(id: &Uuid) -> String {
-    format!("B{:02X}", bucket(id))
+    bucket_name(bucket(id))
+}
+
+pub fn bucket_names() -> impl Iterator<Item = String> {
+    (0..16).map(bucket_name)
 }
 
 pub fn head(next: u32) -> Named {
@@ -105,7 +115,7 @@ pub fn kinds(cp: &Checkpoint) -> Named {
 
 pub fn buckets<'a>(cp: &Checkpoint, touched: impl IntoIterator<Item = &'a Uuid>) -> Vec<Named> {
     let wanted: std::collections::BTreeSet<u8> = touched.into_iter().map(bucket).collect();
-    let mut rows: BTreeMap<u8, Vec<(&Uuid, &(u32, u16))>> = wanted.iter().map(|b| (*b, Vec::new())).collect();
+    let mut rows: BTreeMap<u8, Vec<(&Uuid, &Listed)>> = wanted.iter().map(|b| (*b, Vec::new())).collect();
     for (id, v) in &cp.things {
         if let Some(r) = rows.get_mut(&bucket(id)) {
             r.push((id, v));
@@ -120,7 +130,7 @@ pub fn buckets<'a>(cp: &Checkpoint, touched: impl IntoIterator<Item = &'a Uuid>)
                 bytes.extend_from_slice(&rev.to_le_bytes());
                 bytes.push(*kind as u8);
             }
-            (format!("B{b:02X}"), bytes.chunks(ROW * PER_CHUNK).map(|c| XRecordEntry::new(310, XRecordValue::Chunk(c.to_vec()))).collect())
+            (bucket_name(b), bytes.chunks(ROW * PER_CHUNK).map(|c| XRecordEntry::new(310, XRecordValue::Chunk(c.to_vec()))).collect())
         })
         .collect()
 }
@@ -190,7 +200,6 @@ fn value_bytes(v: &Option<Value>, out: &mut Vec<u8>) -> Result<(), String> {
             out.extend_from_slice(&n.to_le_bytes());
         }
         Some(Value::Text(t)) => text(out, 2, t),
-        Some(Value::Term(t)) => text(out, 3, t),
         Some(Value::Table(rows)) => {
             let b = super::record::table_bytes(rows)?;
             out.push(4);
@@ -202,9 +211,18 @@ fn value_bytes(v: &Option<Value>, out: &mut Vec<u8>) -> Result<(), String> {
             out.push(r.code());
         }
         Some(Value::Elevation(e)) => {
-            out.push(6);
-            out.extend_from_slice(&e.metres().to_le_bytes());
-            out.extend_from_slice(&e.datum().unwrap_or(0).to_le_bytes());
+            let metres = e.metres().to_le_bytes();
+            match e.datum() {
+                Some(Datum::Named(name)) => {
+                    text(out, 7, name);
+                    out.extend_from_slice(&metres);
+                }
+                known => {
+                    out.push(6);
+                    out.extend_from_slice(&metres);
+                    out.extend_from_slice(&known.and_then(Datum::code).unwrap_or(0).to_le_bytes());
+                }
+            }
         }
     }
     Ok(())
@@ -238,8 +256,7 @@ impl<'a> Cursor<'a> {
         Ok(match self.u8()? {
             0 => None,
             1 => Some(Value::Number(f64::from_le_bytes(self.take(8)?.try_into().unwrap()))),
-            2 => Some(Value::Text(self.text()?)),
-            3 => Some(Value::Term(self.text()?)),
+            2 | 3 => Some(Value::Text(self.text()?)),
             4 => {
                 let n = self.u32()? as usize;
                 Some(Value::Table(super::record::table_from(self.take(n)?)?))
@@ -248,7 +265,12 @@ impl<'a> Cursor<'a> {
             6 => {
                 let metres = f64::from_le_bytes(self.take(8)?.try_into().unwrap());
                 let datum = self.u32()?;
-                Some(Value::Elevation(super::record::Elevation::new(metres, (datum != 0).then_some(datum))))
+                Some(Value::Elevation(super::record::Elevation::new(metres, (datum != 0).then(|| Datum::known(datum)))))
+            }
+            7 => {
+                let name = self.text()?;
+                let datum = Datum::named(&name).ok_or_else(|| format!("datum {name:?}"))?;
+                Some(Value::Elevation(super::record::Elevation::new(f64::from_le_bytes(self.take(8)?.try_into().unwrap()), Some(datum))))
             }
             t => return Err(format!("value tag {t}")),
         })

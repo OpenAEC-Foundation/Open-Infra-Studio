@@ -2,9 +2,9 @@
   "attribution": "© State of Queensland (Department of Natural Resources and Mines, Manufacturing, and Regional and Rural Development), CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-bo-eight",
-    "checked": "2026-12-22T20:41:02.648121436+01:00",
-    "digest": "e10084e8234d137d",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:10:52.793402695+01:00",
+    "digest": "bc46814728fb6b23",
     "expect": {
       "count": [
         45,
@@ -75,7 +75,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-asia-oceania",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "au-qld-building",
   "layers": [
@@ -1815,7 +1815,7 @@
       },
       "status": {
         "at": "layer",
-        "says": "Items marked as current in the status is the latest available data."
+        "says": "Outlines are derived from points assigned with the Building class in the point cloud (class 6)."
       }
     },
     "identifier": [
@@ -1863,7 +1863,7 @@
   "name": {
     "en": "Building outlines of Queensland from LiDAR (Queensland Government)"
   },
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "arcgis_layer",
   "terms": {

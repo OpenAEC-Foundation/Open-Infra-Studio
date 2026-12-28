@@ -2,9 +2,9 @@
   "attribution": "Administration du cadastre et de la topographie, Luxembourg (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-second",
-    "checked": "2026-12-22T19:20:58.122567300+01:00",
-    "digest": "8758486d2614ef32",
+    "by": "checker-gap-91",
+    "checked": "2026-12-24T18:13:13.703197100+01:00",
+    "digest": "8047fbc571a0014c",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lu-act-building",
   "label": {
@@ -69,7 +69,7 @@
       },
       "status": {
         "at": "page https://data.public.lu/api/1/datasets/base-de-donnees-nationale-des-batiments-3d-2023/",
-        "says": "contient les bâtiments en 3D et 2D sur le territoire national du Grand-Duché de Luxembourg en 2023"
+        "says": "Les bâtiments 3D ont été réalisés sur la base des prises de vue aériennes de l’été 2023"
       }
     },
     "identifier": [
@@ -86,8 +86,12 @@
     "en": "Buildings, roof outlines 2023 (Luxembourg)",
     "fr": "Bâtiments 2D 2023, emprises des toitures (Luxembourg)"
   },
+  "note": {
+    "en": "As of the summer of 2023. What was built later can be missing and what was demolished later can still be there. The supplier corrected the file in March 2026, but does not say that new buildings were added. The line is the edge of the roof, not the wall: an overhang is included. Most buildings of up to 20 m² are missing.",
+    "nl": "Stand van de zomer van 2023. Wat later is gebouwd kan ontbreken en wat later is gesloopt kan er nog in staan. De leverancier heeft het bestand in maart 2026 verbeterd, maar zegt niet dat er nieuwe gebouwen bij zijn gekomen. De lijn is de rand van het dak, niet de gevel: een overstek telt mee. De meeste gebouwen tot 20 m² ontbreken."
+  },
   "provider": "Administration du cadastre et de la topographie, Luxembourg",
-  "revision": 1,
+  "revision": 3,
   "subject": "buildings",
   "technique": "file",
   "terms": {

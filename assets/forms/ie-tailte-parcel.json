@@ -2,9 +2,9 @@
   "attribution": "© Tailte Éireann, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-second",
-    "checked": "2026-12-22T19:16:17.003787938+01:00",
-    "digest": "b5d63a96f7b519e8",
+    "by": "checker-gap-80",
+    "checked": "2026-12-24T17:59:48.552159671+01:00",
+    "digest": "774a73bff58b1a0b",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "10 objects, 3 pieces of evidence found",
+    "result": "10 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         715800,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ie-tailte-parcel",
   "label": {
@@ -66,10 +66,6 @@
       "kind": {
         "at": "layer",
         "says": "The dataset contains the boundaries of each individual title to land."
-      },
-      "status": {
-        "at": "layer",
-        "says": "The dataset contains the boundaries of each individual title to land."
       }
     },
     "identifier": [
@@ -77,16 +73,17 @@
     ],
     "identity": "unknown",
     "kind": "parcel",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "en": "Freehold land titles (Ireland)"
   },
+  "note": {
+    "en": "No parcel in the drawing does not mean that nobody owns the land. Only registered ownership without an end date (freehold) is included. Land that was never entered in the Irish register is missing. Leases for a fixed term (leasehold) are missing too: the supplier gives those separately, and only leases for more than 21 years can be registered. The boundaries may be simplified and are, according to the supplier, for reference only; do not use them as the legal boundary.",
+    "nl": "Geen perceel in de tekening betekent niet dat de grond van niemand is. Alleen geregistreerd eigendom voor onbepaalde tijd (freehold) staat erin. Grond die nog nooit in het Ierse register is ingeschreven, ontbreekt. Huurrechten voor een vaste termijn (leasehold) ontbreken ook: die geeft de leverancier apart, en alleen huur voor meer dan 21 jaar kan worden ingeschreven. De grenzen kunnen vereenvoudigd zijn en zijn volgens de leverancier alleen ter oriëntatie; gebruik ze niet als de juridische grens."
+  },
   "provider": "Tailte Éireann",
-  "revision": 1,
+  "revision": 3,
   "subject": "parcels",
   "technique": "arcgis_layer",
   "terms": {

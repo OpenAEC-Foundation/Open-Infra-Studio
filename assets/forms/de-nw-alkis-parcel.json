@@ -2,9 +2,9 @@
   "attribution": "Geobasis NRW, dl-de/zero-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:29:28.014607574+01:00",
-    "digest": "a346daa7946a3aa1",
+    "by": "checker-gap-103",
+    "checked": "2026-12-24T19:11:24.042260220+01:00",
+    "digest": "82b3b58b3ce62cd2",
     "expect": {
       "values": [
         {
@@ -14,7 +14,7 @@
           "tolerance": 0.01
         },
         {
-          "equals": "05495801901068______",
+          "equals": "1068",
           "id": "DENW37AL1000qn2sFL",
           "property": "number",
           "tolerance": 0
@@ -38,6 +38,9 @@
       "crs": "EPSG:25832"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       5.8,
@@ -46,11 +49,14 @@
       52.6
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "de-nw-alkis-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "ave:Flurstueck"
@@ -78,7 +84,7 @@
       },
       "properties.number": {
         "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
-        "says": "Flurstückskennzeichen NOTE Verbindung zum AAA-Objekt: AX_Flurstueck/flurstueckskennzeichen"
+        "says": "Flurstücksnummer - Zähler"
       },
       "properties.official_area": {
         "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
@@ -93,21 +99,25 @@
         "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
       },
       "status": {
-        "at": "page https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+        "at": "page https://www.bezreg-koeln.nrw.de/geobasis-nrw/produkte-und-dienste/liegenschaftskataster",
+        "says": "Im Geobasisinformationssystem Liegenschaftskataster werden für NRW alle Liegenschaften (Flurstücke und Gebäude) aktuell dargestellt und beschrieben."
       }
     },
     "identifier": [
       "oid"
     ],
     "identity": "unknown",
+    "keep": [
+      "flstkennz",
+      "abwrecht"
+    ],
     "kind": "parcel",
     "properties": {
       "district": {
-        "from": "gemarkung"
+        "template": "{gemarkung}[, Flur {flur}]"
       },
       "number": {
-        "from": "flstkennz"
+        "template": "{flstnrzae}[/{flstnrnen}]"
       },
       "official_area": {
         "from": "flaeche",
@@ -115,20 +125,24 @@
       }
     },
     "status": {
-      "all": "existing"
+      "field": "abwrecht",
+      "map": {
+        "Abweichender Rechtszustand": "unknown",
+        "Kein abweichender Rechtszustand": "existing"
+      }
     }
-  },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
   },
   "name": {
     "de": "Flurstücke (Nordrhein-Westfalen, ALKIS)",
     "en": "Cadastral parcels (North Rhine-Westphalia, ALKIS)"
   },
+  "note": {
+    "en": "Do not set out from these boundaries and do not measure a distance to them: part of them was digitised from old paper maps. Ask the cadastral office or a surveyor. After a land reallocation (Flurbereinigung, Umlegung) the old parcels stay in the source until the register is corrected. Where the supplier marks them they get status \"unknown\": the reallocation plan counts there, not these boundaries. The same number can stand in another \"Flur\" of the same district (Gemarkung). Click the parcel, and name district, Flur and number together in a letter.",
+    "nl": "Zet niet uit op deze grenzen en meet er geen afstand tot: een deel is overgenomen van oude papieren kaarten. Vraag het kadaster of een landmeter. Na een herverkaveling (Flurbereinigung, Umlegung) blijven de oude percelen in de bron tot het register is bijgewerkt. Waar de leverancier ze markeert, krijgen ze de status \"onbekend\": daar geldt het herverkavelingsplan, niet deze grenzen. Hetzelfde nummer kan ook in een andere \"Flur\" van dezelfde Gemarkung staan. Klik het perceel aan en noem in een brief Gemarkung, Flur en nummer samen."
+  },
   "provider": "Geobasis NRW, Bezirksregierung Köln",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 3,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

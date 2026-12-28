@@ -2,9 +2,9 @@
   "attribution": "Contains British Geological Survey materials © UKRI",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west6",
-    "checked": "2026-12-22T12:26:39.995013163+01:00",
-    "digest": "d66768a816558fd6",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:30:14.643884639+01:00",
+    "digest": "bc3120b216340857",
     "expect": {
       "values": [
         {
@@ -38,6 +38,9 @@
       "crs": "EPSG:27700"
     }
   },
+  "countries": [
+    "GB"
+  ],
   "coverage": {
     "box": [
       -8.7,
@@ -47,9 +50,13 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "uk-bgs-borehole",
+  "label": {
+    "en": "Boreholes with depth",
+    "nl": "Boringen met diepte"
+  },
   "layers": [
     {
       "name": "onshoreboreholeindex"
@@ -743,8 +750,8 @@
         "says": "ranging from one to several thousand metres deep"
       },
       "status": {
-        "at": "layer",
-        "says": "borehole"
+        "at": "page https://www.bgs.ac.uk/datasets/boreholes-index/",
+        "says": "The Single Onshore Borehole Index (SOBI) is an index of over one million records of boreholes, shafts and wells from all forms of drilling and site investigation work held by BGS."
       }
     },
     "identifier": [
@@ -772,16 +779,11 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Boreholes with depth",
-    "nl": "Boringen met diepte"
-  },
-  "countries": ["GB"],
   "name": {
     "en": "BGS onshore boreholes with their depth (Great Britain)"
   },
   "provider": "British Geological Survey",
-  "revision": 1,
+  "revision": 2,
   "subject": "subsurface",
   "technique": "ogcapi_features",
   "terms": {

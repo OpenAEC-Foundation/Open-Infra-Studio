@@ -288,14 +288,15 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         (None, VolumeSource::Csv(_)) => vec![Source::Axis(axis_h)],
         (None, _) => vec![Source::Axis(axis_h), Source::AllSurfaces('N'), Source::AllSurfaces('B')],
     };
-    let sources = afgeleid::sources(&doc, &sources);
+    let terrains = super::levering::Terrains::of(&doc);
+    let sources = afgeleid::sources(&terrains, &sources);
     let (rows, source) = match (corridor, &req.from) {
         (Some((c, rows)), _) => (rows.into_iter().map(|[s, cut, fill]| Row { s, cut, fill }).collect(), tf!("dwarsprofielen van {c}", "sections of {c}")),
         (None, VolumeSource::Csv(p)) => (read_corridor_csv(p)?, tf!("dwarsprofielen uit {}", "sections from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
         (None, _) => {
             progress(tr("Dwarsprofielen meten op het ontwerpoppervlak…", "Measuring sections on the design surface…").into());
             let design = Tin::design(&doc)?.ok_or(tr("geen corridor en geen ontwerpoppervlak (N) op de as: maak eerst een corridor", "no corridor and no design surface (N) on the axis: make a corridor first"))?;
-            let mut ground = Maaiveld::find_again(&ctx, &doc, &super::graaf::laid_along(axis_h)?)?;
+            let mut ground = Maaiveld::find_again(&ctx, &terrains, &super::graaf::laid_along(axis_h)?)?;
             let rows = rows_from_tin(&ctx, &al, &design, &mut ground, req.every, req.reach)?;
             ground.confirm()?;
             ground.reference().check_against(&design.reference)?;
@@ -312,20 +313,21 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     let row = 10.0 * k;
     let band = 2.0 * row;
     let head = 42.0 * k;
-    let at = req.at.unwrap_or_else(|| {
-        let size = [head + al.length() + 10.0 * k, band + graph_h + 30.0 * k];
-        let spot = bridge::layout_spot("onder", size, as_profiel::clear_area(&ctx, &al), 30.0 * k);
-        [spot[0] + head, spot[1]]
-    });
-    let gx = |s: f64| at[0] + (s - 0.0) * f;
-    let gy = |v: f64| at[1] + band + (v - base) * vs;
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
+    let run = super::rerun::key("grondbalans", &format!("{} {}", api::handle_text(axis_h), super::rerun::question((&req.from, req.factor, req.reuse, req.free))));
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let line_l = tool_layer("OI-GRONDBALANS-MASSALIJN", 30);
     let bal_l = tool_layer("OI-GRONDBALANS-BALANS", 3);
     let free_l = tool_layer("OI-GRONDBALANS-VRIJ", 5);
     let fwd_l = tool_layer("OI-GRONDBALANS-VOORUIT", 41);
     let back_l = tool_layer("OI-GRONDBALANS-TERUG", 151);
+    let at = req.at.or(super::rerun::place_of(&run, &frame.name, head)?).unwrap_or_else(|| {
+        let size = [head + al.length() + 10.0 * k, band + graph_h + 30.0 * k];
+        let spot = bridge::layout_spot("onder", size, as_profiel::clear_area(&ctx, &al), 30.0 * k);
+        [spot[0] + head, spot[1]]
+    });
+    let gx = |s: f64| at[0] + (s - 0.0) * f;
+    let gy = |v: f64| at[1] + band + (v - base) * vs;
     let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, None);
     let mut out = Out::default();
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
@@ -450,11 +452,14 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         let t = ctx.text([x0, y1 + (4.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let handles = out.write_handles(&title)?;
-    if let Some(first) = handles.first() {
-        bridge::index_add("grondbalans", &al.name, &[*first], false);
-    }
-    afgeleid::register(afgeleid::MASS_HAUL, &title, handles.first(), &[], sources)?;
+    let (handles, _, _) = super::rerun::replace(&title, Some(&run), Ok, || {
+        let handles = out.write_handles(&title)?;
+        if let Some(first) = handles.first() {
+            bridge::index_add("grondbalans", &al.name, &[*first], false);
+        }
+        afgeleid::register(afgeleid::MASS_HAUL, &title, handles.first(), &[], sources)?;
+        Ok(handles)
+    })?;
     let dcm = |v: f64, d: usize| format!("{v:.d$}").with_decimal_mark();
     let mut text = String::from(crate::lang::tr("Station;Afstand (m);Afgraven (m3);Ophogen (m3);Hergebruik (m3);Afvoer (m3);Massa (m3)\n", "Station;Distance (m);Cut (m3);Fill (m3);Reuse (m3);Haul away (m3);Mass (m3)\n"));
     for (i, r) in rows.iter().enumerate() {

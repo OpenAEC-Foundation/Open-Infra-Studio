@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::record::{Record, Value};
+use super::record::{Layer, Record, Value};
+use crate::gis::crs::XY;
 use crate::lang::tr;
 
 const SHIPPED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
@@ -24,6 +25,7 @@ pub enum Quantity {
     Elevation,
     Area,
     Angle,
+    Flow,
     Number,
 }
 
@@ -46,6 +48,8 @@ pub enum Unit {
     Millimetre,
     #[serde(rename = "km")]
     Kilometre,
+    #[serde(rename = "in")]
+    Inch,
     #[serde(rename = "ft")]
     Foot,
     #[serde(rename = "us-ft")]
@@ -56,29 +60,46 @@ pub enum Unit {
     Hectare,
     #[serde(rename = "ft2")]
     SquareFoot,
+    #[serde(rename = "acre")]
+    Acre,
     #[serde(rename = "deg")]
     Degree,
     #[serde(rename = "gon")]
     Gon,
     #[serde(rename = "rad")]
     Radian,
+    #[serde(rename = "m3/s")]
+    CubicMetrePerSecond,
+    #[serde(rename = "m3/h")]
+    CubicMetrePerHour,
+    #[serde(rename = "l/s")]
+    LitrePerSecond,
     #[serde(rename = "1")]
     One,
     #[serde(rename = "%")]
     Percent,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum PlainUnit {
+    #[serde(rename = "W")]
+    Watt,
+}
+
 impl Unit {
     pub fn to_si(self) -> f64 {
         match self {
-            Unit::Metre | Unit::SquareMetre | Unit::Radian | Unit::One => 1.0,
+            Unit::Metre | Unit::SquareMetre | Unit::Radian | Unit::CubicMetrePerSecond | Unit::One => 1.0,
             Unit::Centimetre | Unit::Percent => 0.01,
-            Unit::Millimetre => 0.001,
+            Unit::Millimetre | Unit::LitrePerSecond => 0.001,
+            Unit::CubicMetrePerHour => 1.0 / 3600.0,
             Unit::Kilometre => 1000.0,
+            Unit::Inch => 0.0254,
             Unit::Foot => 0.3048,
             Unit::UsSurveyFoot => 1200.0 / 3937.0,
             Unit::Hectare => 10_000.0,
             Unit::SquareFoot => 0.3048 * 0.3048,
+            Unit::Acre => 4046.8564224,
             Unit::Degree => std::f64::consts::PI / 180.0,
             Unit::Gon => std::f64::consts::PI / 200.0,
         }
@@ -91,16 +112,17 @@ impl Unit {
 
 impl Quantity {
     pub fn units(self) -> String {
-        const ALL: [Unit; 14] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Degree, Unit::Gon, Unit::Radian, Unit::One, Unit::Percent];
+        const ALL: [Unit; 19] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::Degree, Unit::Gon, Unit::Radian, Unit::CubicMetrePerSecond, Unit::CubicMetrePerHour, Unit::LitrePerSecond, Unit::One, Unit::Percent];
         ALL.iter().filter(|u| self.accepts(**u)).filter_map(|u| serde_json::to_value(u).ok()?.as_str().map(str::to_owned)).collect::<Vec<_>>().join(", ")
     }
 
     pub fn accepts(self, unit: Unit) -> bool {
         use Unit::*;
         match self {
-            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Foot | UsSurveyFoot),
-            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot),
+            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Inch | Foot | UsSurveyFoot),
+            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot | Acre),
             Quantity::Angle => matches!(unit, Degree | Gon | Radian),
+            Quantity::Flow => matches!(unit, CubicMetrePerSecond | CubicMetrePerHour | LitrePerSecond),
             Quantity::Number => matches!(unit, One | Percent),
         }
     }
@@ -118,6 +140,8 @@ pub enum LineEnd {
 pub struct Property {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity: Option<Quantity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<PlainUnit>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub value_type: Option<ValueType>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -146,6 +170,10 @@ pub struct Property {
     pub possible: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_least: Option<AtLeast>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -163,13 +191,57 @@ impl AtLeast {
     }
 }
 
+pub fn with_unit(number: &str, unit: &str) -> String {
+    match unit {
+        "" => number.to_owned(),
+        "°" => format!("{number}°"),
+        _ => format!("{number} {unit}"),
+    }
+}
+
 impl Property {
+    pub fn tells_a_date(&self) -> bool {
+        self.words.iter().flatten().any(|word| word == "date")
+    }
+
+    pub fn unit_for_people(&self) -> &'static str {
+        match (self.quantity, self.unit) {
+            (Some(Quantity::Length | Quantity::Elevation), _) => "m",
+            (Some(Quantity::Area), _) => "m²",
+            (Some(Quantity::Angle), _) => "°",
+            (Some(Quantity::Flow), _) => "m³/h",
+            (_, Some(PlainUnit::Watt)) => "W",
+            (Some(Quantity::Number) | None, None) => "",
+        }
+    }
+
+    pub fn for_people(&self, stored: f64) -> f64 {
+        match self.quantity {
+            Some(Quantity::Angle) => stored.to_degrees(),
+            Some(Quantity::Flow) => stored / Unit::CubicMetrePerHour.to_si(),
+            _ => stored,
+        }
+    }
+
+    pub fn from_people(&self, given: f64) -> f64 {
+        match self.quantity {
+            Some(Quantity::Angle) => given.to_radians().rem_euclid(std::f64::consts::TAU),
+            Some(Quantity::Flow) => given * Unit::CubicMetrePerHour.to_si(),
+            _ => given,
+        }
+    }
+
     pub fn value_type(&self) -> ValueType {
         self.value_type.unwrap_or(ValueType::Number)
     }
 
+    pub fn text_name(&self, text: &str, language: &str) -> String {
+        if self.value_type() == ValueType::Term { self.term_name(text, language) } else { text.to_string() }
+    }
+
     pub fn term_name(&self, term: &str, language: &str) -> String {
-        self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().unwrap_or_else(|| term.replace('_', " "))
+        let of_the_number = || Layer::told(term, language).filter(|_| self.of.is_some()).map(str::to_owned);
+        self.names.get(language).or_else(|| self.names.get("en")).and_then(|n| n.get(term)).cloned().or_else(of_the_number).unwrap_or_else(|| term.replace('_', " "))
     }
 
     pub fn called(&self, id: &str, language: &str) -> String {
@@ -313,6 +385,60 @@ impl Footprint {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bore {
+    shape: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Bore {
+    const SHAPES: [&'static str; 5] = [ROUND, "egg", "box", "arch", "ellipse"];
+
+    pub fn new(shape: &str, width: f64, height: f64) -> Bore {
+        Bore { shape: shape.into(), width, height }
+    }
+
+    fn round(diameter: f64) -> Bore {
+        Bore::new(ROUND, diameter, diameter)
+    }
+
+    pub fn is_round(&self) -> bool {
+        self.shape == ROUND
+    }
+
+    pub fn outline(&self) -> Vec<XY> {
+        let arc = |[x, y]: XY, [across, high]: XY, from: f64, to: f64| {
+            let steps = ((to - from).abs() / 7.5).ceil() as usize;
+            (0..=steps).map(move |i| (from + (to - from) * i as f64 / steps as f64).to_radians()).map(move |a| [x + across * a.cos(), y + high * a.sin()]).collect::<Vec<XY>>()
+        };
+        let half = self.width / 2.0;
+        let mut right: Vec<XY> = match self.shape.as_str() {
+            "box" => vec![[half, 0.0], [half, self.height]],
+            "arch" => {
+                let rise = half.min(self.height);
+                let mut wall = vec![[half, 0.0]];
+                wall.extend(arc([0.0, self.height - rise], [half, rise], 0.0, 90.0));
+                wall
+            }
+            "egg" => {
+                let side = 0.6_f64.asin().to_degrees();
+                let standard = [arc([0.0, 0.5], [0.5, 0.5], -90.0, -side), arc([-2.0, 2.0], [3.0, 3.0], -side, 0.0), arc([0.0, 2.0], [1.0, 1.0], 0.0, 90.0)];
+                standard.concat().into_iter().map(|[x, y]| [x * half, y * self.height / 3.0]).collect()
+            }
+            _ => arc([0.0, self.height / 2.0], [half, self.height / 2.0], -90.0, 90.0),
+        };
+        let left: Vec<XY> = right.iter().rev().map(|[x, y]| [-x, *y]).collect();
+        right.extend(left);
+        let apart = |p: &XY, q: &XY| (p[0] - q[0]).hypot(p[1] - q[1]) > 1e-9 * self.width;
+        right.dedup_by(|p, q| !apart(p, q));
+        while right.len() > 1 && !apart(&right[0], &right[right.len() - 1]) {
+            right.pop();
+        }
+        right
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(tag = "recipe", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Section {
@@ -348,6 +474,10 @@ pub enum Section {
         cover: Option<String>,
         size: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        inside: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opening: Option<Opening>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<Base>,
     },
     LineBox {
@@ -368,6 +498,14 @@ pub enum Section {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<Base>,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Opening {
+    pub shape: String,
+    pub width: String,
+    pub height: String,
 }
 
 impl Section {
@@ -466,6 +604,12 @@ pub struct Kind {
     pub text_only: bool,
 }
 
+impl Kind {
+    pub fn is_a_boundary(&self) -> bool {
+        self.shape == Shape::Area && self.subject == Some(crate::sources::form::Subject::Admin)
+    }
+}
+
 pub fn everyday(kind: &str, language: &str) -> impl Iterator<Item = &'static str> {
     let row = include_str!("../../assets/kinds/words.tsv").lines().skip(1).filter_map(|line| {
         let mut cells = line.split('\t');
@@ -479,6 +623,8 @@ pub fn token(text: &str) -> bool {
         && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
         && text.as_bytes()[0].is_ascii_lowercase()
 }
+
+pub const DATUM: &str = "datum";
 
 pub fn placeholders(template: &str) -> Result<Vec<(String, Option<String>)>, String> {
     let mut found = Vec::new();
@@ -529,7 +675,7 @@ impl Kind {
     pub fn holds(&self, name: &str, value: &Value) -> bool {
         match (self.property(name), value) {
             (_, Value::Unknown(_)) => true,
-            (Some(p), Value::Term(term)) => p.terms.contains(term),
+            (Some(p), Value::Text(term)) if p.value_type() == ValueType::Term => p.terms.contains(term),
             (p, _) => p.is_some(),
         }
     }
@@ -658,6 +804,9 @@ impl Kind {
         if property.quantity.is_some() != (value_type == ValueType::Number) {
             return Err(at(tr("Een getal heeft een soort (quantity); tekst, term en tabel niet.", "A number has a quantity; text, term and table do not.")));
         }
+        if property.unit.is_some() && property.quantity != Some(Quantity::Number) {
+            return Err(at(tr("unit hoort alleen bij quantity number; de andere hebben hun eigen eenheid.", "unit goes only with quantity number; the others have their own unit.")));
+        }
         if (value_type == ValueType::Term) != !property.terms.is_empty() {
             return Err(at(tr("Een term heeft een lijst terms; andere eigenschappen niet.", "A term has a list of terms; other properties do not.")));
         }
@@ -701,6 +850,11 @@ impl Kind {
                 return Err(at(tr("at_least: een lengte is minstens times × (een andere lengte)^power, met de grond ervoor in ground.", "at_least: a length is at least times × (another length)^power, with its ground in ground.")));
             }
         }
+        if let Some(of) = &property.of {
+            if !top || self.quantity(of).is_none() {
+                return Err(at(tr("of: een datum of een status hoort bij een getal van dit objecttype.", "of: a date or a status belongs to a number of this kind.")));
+            }
+        }
         if let Some((of, by)) = &property.times {
             let lengths = property.quantity == Some(Quantity::Length) && self.quantity(of) == Some(Quantity::Length);
             if of == name || !top || !lengths || !by.is_finite() || *by <= 0.0 {
@@ -719,7 +873,11 @@ impl Kind {
                 return Err(fail(&self.id(), format!("{{{name}}} · {}", tr("onbekende eigenschap", "unknown property"))));
             };
             if let Some(unit) = unit {
-                let fits = Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u));
+                let fits = if unit == DATUM {
+                    property.quantity == Some(Quantity::Elevation)
+                } else {
+                    Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u))
+                };
                 if !fits {
                     return Err(fail(&self.id(), format!("{{{name}:{unit}}} · {}", tr("eenheid past niet", "unit does not fit"))));
                 }
@@ -759,7 +917,7 @@ impl Kind {
                 }
                 Some(Shape::Area)
             }
-            Section::LineCircle { invert, cover, size, base } => {
+            Section::LineCircle { invert, cover, size, inside, opening, base } => {
                 match (invert, cover) {
                     (Some(pair), None) => {
                         self.along(pair)?;
@@ -767,7 +925,17 @@ impl Kind {
                     (None, Some(cover)) if *base == Some(Base::ExistingGround) => self.need(cover, &[Length])?,
                     _ => return Err(fail(&self.id(), tr("line_circle: invert, of cover met base existing_ground.", "line_circle: invert, or cover with base existing_ground."))),
                 }
-                self.need(size, &[Length])?;
+                for name in std::iter::once(size).chain(inside) {
+                    self.need(name, &[Length])?;
+                }
+                if let Some(Opening { shape, width, height }) = opening {
+                    let shapes = self.property(shape).filter(|p| p.value_type() == ValueType::Term).map(|p| &p.terms);
+                    if !shapes.is_some_and(|t| t.iter().all(|t| Bore::SHAPES.contains(&t.as_str()))) {
+                        return Err(fail(&self.id(), format!("opening · {} {}", tr("shape is een term uit", "shape is a term of"), Bore::SHAPES.join(", "))));
+                    }
+                    self.need(width, &[Length])?;
+                    self.need(height, &[Length])?;
+                }
                 Some(Shape::Line)
             }
             Section::LineBox { bottom, top, height, width, base } => {
@@ -844,7 +1012,7 @@ impl Kind {
         let along = rotation.as_deref().and_then(|r| value(r).number()).map(|(v, _)| v).filter(|v| v.is_finite());
         let metres = |n: &Option<String>| n.as_deref().and_then(|n| value(n).number()).map(|(v, _)| v).filter(|v| v.is_finite() && *v > 0.0);
         let shape = outline.as_deref().and_then(|o| match value(o) {
-            crate::things::record::Value::Term(t) => Some(t),
+            crate::things::record::Value::Text(t) => Some(t),
             _ => None,
         });
         match shape.as_deref() {
@@ -852,6 +1020,27 @@ impl Kind {
             Some(SQUARE) => metres(width).or(metres(length)).map(|side| Footprint::Rectangle { width: side, length: metres(length).unwrap_or(side), along }),
             Some(RECTANGULAR) => metres(width).zip(metres(length)).map(|(width, length)| Footprint::Rectangle { width, length, along }),
             _ => metres(size).map(|diameter| Footprint::Round { diameter }),
+        }
+    }
+
+    pub fn sizes_by(&self, name: &str) -> bool {
+        matches!(&self.section, Some(Section::LineCircle { size, .. }) if size == name)
+    }
+
+    pub fn bore(&self, value: &dyn Fn(&str) -> crate::things::record::Value) -> Result<Bore, String> {
+        let Some(Section::LineCircle { size, inside, opening, .. }) = &self.section else { return Err(String::new()) };
+        let metres = |n: &String| value(n).number().map(|(v, _)| v).filter(|v| v.is_finite() && *v > 0.0);
+        let round = || inside.as_ref().and_then(metres).or_else(|| metres(size)).map(Bore::round);
+        let Some(Opening { shape, width, height }) = opening else { return round().ok_or_else(|| size.clone()) };
+        let (across, high) = (metres(width), metres(height));
+        match value(shape) {
+            crate::things::record::Value::Text(t) if t == ROUND => round().or(across.map(Bore::round)).or(high.map(Bore::round)).ok_or_else(|| size.clone()),
+            crate::things::record::Value::Text(shape) => Ok(Bore { shape, width: across.ok_or_else(|| width.clone())?, height: high.ok_or_else(|| height.clone())? }),
+            _ => match (round(), across.or(high)) {
+                (Some(bore), _) => Ok(bore),
+                (None, Some(_)) => Err(shape.clone()),
+                (None, None) => Err(size.clone()),
+            },
         }
     }
 
@@ -871,7 +1060,7 @@ impl Kind {
         (sum - (a + b)).abs() <= SUM_TOLERANCE_M
     }
 
-    pub fn resolve(&self, name: &str, known: &dyn Fn(&str) -> Option<(f64, Option<u32>)>) -> Option<(f64, Option<u32>)> {
+    pub fn resolve(&self, name: &str, known: &dyn Fn(&str) -> Option<(f64, Option<crate::datum::Datum>)>) -> Option<(f64, Option<crate::datum::Datum>)> {
         if let Some(value) = known(name) {
             return Some(value);
         }

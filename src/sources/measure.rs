@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
+use crate::datum::{self, Asked, Datum, Refusal};
 use crate::gis::crs::{self, Placement};
 use crate::lang::tr;
-use crate::sources::form::{Direction, LineStart, Meaning, Measured, Measurement, Missing, Position, Row, StartAt, Zero};
+use crate::sources::form::{Direction, LineStart, Meaning, Measured, Measurement, Missing, Position, PropertySource, Row, StartAt, Zero};
 use crate::sources::meaning;
 use crate::things::kinds::{Kind, LineEnd, Quantity, Unit};
 
@@ -37,17 +38,38 @@ struct Fit {
     alike: Option<&'static str>,
 }
 
-fn same_datum(m: &Measurement, claimed_datum: Option<&str>) -> Result<(), String> {
-    match (m.against.datum.as_deref(), claimed_datum) {
-        (Some(theirs), Some(ours)) if theirs != ours => Err(format!("{} {theirs}, {} {ours}; {}", tr("vergeleken met", "compared with"), tr("de bewering zegt", "the claim says"), tr("de controle rekent geen peilen om", "the check does not convert datums"))),
-        _ => Ok(()),
+struct Compared {
+    rows: Vec<Row>,
+    from: Option<Datum>,
+}
+
+fn compared(m: &Measurement, claimed_datum: Option<&str>) -> Result<Compared, String> {
+    let written = |d: Option<&str>| d.and_then(Datum::written);
+    let (theirs, ours) = match (written(m.against.datum.as_deref()), written(claimed_datum)) {
+        (Some(theirs), Some(ours)) if theirs != ours => (theirs, ours),
+        _ => return Ok(Compared { rows: m.rows.clone(), from: None }),
+    };
+    let differ = |why: String| format!("{} {}, {} {}; {why}", tr("vergeleken met", "compared with"), theirs.name(), tr("de bewering zegt", "the claim says"), ours.name());
+    if !datum::conversions(theirs).contains(&ours) {
+        return Err(differ(Refusal::Unpublished.says()));
     }
+    let transformer = crs::Transformer::new(&m.sample.crs, "EPSG:4326")?;
+    let asked = Asked::now();
+    let converted = |row: &Row| {
+        let at = row.at.ok_or_else(|| differ(tr("geef elke rij at: [x, y] in het stelsel van sample, dan rekent de controle om", "give every row at: [x, y] in the CRS of sample, and the check converts").into()))?;
+        let shift = datum::shift(theirs, ours, Some(transformer.apply(at)?), asked).map_err(|why| differ(why.says()))?;
+        if let Some(why) = shift.better {
+            return Err(differ(why.says()));
+        }
+        Ok::<_, String>(Row { reference: row.reference + shift.metres, ..row.clone() })
+    };
+    Ok(Compared { rows: m.rows.iter().map(converted).collect::<Result<_, _>>()?, from: Some(theirs) })
 }
 
 fn fit_missing(m: &Measurement, factor: f64, claimed_datum: Option<&str>, missing: &dyn Fn(f64) -> bool) -> Result<Fit, String> {
-    same_datum(m, claimed_datum)?;
+    let compared = compared(m, claimed_datum)?;
     let [lo, hi] = m.expect.ok_or_else(|| tr("expect ontbreekt", "expect is missing").to_owned())?;
-    let (absent, present): (Vec<_>, Vec<_>) = m.rows.iter().partition(|r| missing(r.value));
+    let (absent, present): (Vec<_>, Vec<_>) = compared.rows.iter().partition(|r| missing(r.value));
     for (rows, which) in [(&absent, tr("met een ontbrekende waarde", "with a missing value")), (&present, tr("met een andere waarde", "with another value"))] {
         if rows.len() < 20 {
             return Err(format!("{} {} {which}; {}", rows.len(), tr("rijen", "rows"), tr("minstens 20 van elk", "at least 20 of each")));
@@ -74,21 +96,32 @@ fn fit_missing(m: &Measurement, factor: f64, claimed_datum: Option<&str>, missin
     Ok(Fit { share: 1.0 - sentinels, median: off[off.len() / 2], resolution: 0.0, alike: None })
 }
 
-fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result<Fit, String> {
-    same_datum(m, claimed_datum)?;
-    if m.rows.len() < 20 {
-        return Err(format!("{} {}; {}", m.rows.len(), tr("rijen", "rows"), tr("minstens 20 om iets uit te sluiten", "at least 20 to rule anything out")));
+fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>, stated_accuracy: Option<f64>) -> Result<Fit, String> {
+    let compared = compared(m, claimed_datum)?;
+    if compared.rows.len() < 20 {
+        return Err(format!("{} {}; {}", compared.rows.len(), tr("rijen", "rows"), tr("minstens 20 om iets uit te sluiten", "at least 20 to rule anything out")));
     }
     let [lo, hi] = m.expect.ok_or_else(|| tr("expect ontbreekt", "expect is missing").to_owned())?;
-    let share = |factor: f64, shift: f64| m.rows.iter().filter(|r| (lo..=hi).contains(&(r.reference - (r.value * factor + shift)))).count() as f64 / m.rows.len() as f64;
+    let share = |factor: f64, shift: f64| compared.rows.iter().filter(|r| (lo..=hi).contains(&(r.reference - (r.value * factor + shift)))).count() as f64 / compared.rows.len() as f64;
     let claimed = share(factor, 0.0);
     if claimed < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}]", tr("maar", "only"), percent(claimed), tr("van de rijen valt binnen", "of the rows fall within")));
     }
-    for unit in LENGTHS.into_iter().filter(|u| (u.to_si() - factor).abs() > 1e-12) {
+    let farthest = m.rows.iter().map(|r| r.value.abs()).fold(0.0, f64::max);
+    let makes_a_difference = |unit: &Unit| {
+        let apart = (unit.to_si() - factor).abs();
+        apart > 1e-12 && stated_accuracy.is_none_or(|accuracy| farthest * apart >= accuracy)
+    };
+    for unit in LENGTHS.into_iter().filter(makes_a_difference) {
         let other = share(unit.to_si(), 0.0);
         if other > claimed * RULED_OUT {
             return Err(format!("{} {} {} ({} {})", tr("de eenheid", "the unit"), unit_name(unit), tr("past ook", "fits too"), percent(other), tr("van de rijen", "of the rows")));
+        }
+    }
+    if let Some(theirs) = compared.from {
+        let other = m.rows.iter().filter(|r| (lo..=hi).contains(&(r.reference - r.value * factor))).count() as f64 / m.rows.len() as f64;
+        if other > claimed * RULED_OUT {
+            return Err(format!("{} {} ({} {})", theirs.name(), tr("past ook", "fits too"), percent(other), tr("van de rijen", "of the rows")));
         }
     }
     for alternative in &m.alternatives {
@@ -98,7 +131,7 @@ fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>) -> Result
         }
     }
     let resolution = (1..=10_000).map(|i| i as f64 * 0.01).find(|d| share(factor, *d) <= claimed * RULED_OUT && share(factor, -d) <= claimed * RULED_OUT).unwrap_or(f64::INFINITY);
-    let mut differences: Vec<f64> = m.rows.iter().map(|r| r.reference - r.value * factor).collect();
+    let mut differences: Vec<f64> = compared.rows.iter().map(|r| r.reference - r.value * factor).collect();
     differences.sort_by(f64::total_cmp);
     Ok(Fit { share: claimed, median: differences[differences.len() / 2], resolution, alike: None })
 }
@@ -294,7 +327,7 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
                     None => fit_missing(m, factor, datum, &|v| missing.contains(&v)),
                 },
                 (_, true, Some(convention)) => fit_angles(m, convention),
-                _ => fit_rows(m, factor, datum),
+                _ => fit_rows(m, factor, datum, measured.accuracy.filter(|_| part != "unit")),
             };
             match fit {
                 Ok(fit) if part == "missing" => said.push(format!("{which}: {} {}, {} {:.2} m", percent(fit.share), tr("van de als ontbrekend genomen waarden valt buiten de vergelijking met de verwijzing waar de andere binnen vallen", "of the values taken as missing fail the comparison with the reference that the others pass"), tr("mediaan ernaast", "median off"), fit.median)),
@@ -352,20 +385,20 @@ pub struct Own {
     pub says: String,
 }
 
-fn number(feature: &Json, field: &str, missing: &[Missing]) -> Option<f64> {
-    let raw = &feature["properties"][field];
-    if missing.iter().any(|m| matches!(m, Missing::Value(v) if meaning::same(v, raw))) {
+fn number(feature: &Json, source: &PropertySource) -> Option<f64> {
+    let raw = &feature["properties"][source.from.as_deref()?];
+    if source.missing.iter().any(|m| matches!(m, Missing::Value(v) if meaning::same(v, raw))) {
         return None;
     }
-    raw.as_f64().or_else(|| meaning::text(raw).and_then(|t| t.trim().parse().ok())).filter(|v: &f64| v.is_finite())
+    raw.as_f64().or_else(|| meaning::text(raw).and_then(|t| source.decimal.map_or(Some(t.clone()), |d| d.plain(&t))).and_then(|t| t.trim().parse().ok())).filter(|v: &f64| v.is_finite())
 }
 
 pub fn own(meaning: &Meaning, kind: &Kind, sample: &[Json]) -> Vec<Own> {
     let mut found = Vec::new();
     for (name, source) in &meaning.properties {
-        let (Some(property), Some(field), Some(unit)) = (kind.property(name), source.from.as_deref(), source.unit) else { continue };
+        let (Some(property), Some(unit)) = (kind.property(name), source.unit) else { continue };
         let Some([lo, hi]) = property.plausible else { continue };
-        let values: Vec<f64> = sample.iter().filter_map(|f| number(f, field, &source.missing)).filter(|v| *v != 0.0).collect();
+        let values: Vec<f64> = sample.iter().filter_map(|f| number(f, source)).filter(|v| *v != 0.0).collect();
         if values.len() < 5 {
             continue;
         }
@@ -416,13 +449,13 @@ fn ends(geometry: &Json) -> Option<([f64; 2], [f64; 2])> {
 fn joints(meaning: &Meaning, kind: &Kind, sample: &[Json]) -> Option<Joints> {
     let at = |end: LineEnd| kind.properties.iter().find(|(_, p)| p.end == Some(end) && p.quantity == Some(Quantity::Elevation)).map(|(n, _)| n.clone());
     let (start, end) = (at(LineEnd::Start)?, at(LineEnd::End)?);
-    let field = |name: &str| meaning.properties.get(name).and_then(|s| s.from.clone().map(|f| (f, s.missing.clone())));
-    let ((start_field, start_missing), (end_field, end_missing)) = (field(&start)?, field(&end)?);
+    let field = |name: &str| meaning.properties.get(name).filter(|s| s.from.is_some());
+    let (start, end) = (field(&start)?, field(&end)?);
     let key = |p: [f64; 2]| {
         let step = if p[0].abs() <= 360.0 && p[1].abs() <= 360.0 { 1e-7 } else { 0.01 };
         ((p[0] / step).round() as i64, (p[1] / step).round() as i64)
     };
-    let lines: Vec<(([f64; 2], [f64; 2]), f64, f64)> = sample.iter().filter_map(|f| Some((ends(&f["geometry"])?, number(f, &start_field, &start_missing)?, number(f, &end_field, &end_missing)?))).collect();
+    let lines: Vec<(([f64; 2], [f64; 2]), f64, f64)> = sample.iter().filter_map(|f| Some((ends(&f["geometry"])?, number(f, start)?, number(f, end)?))).collect();
     let mut by_first: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (i, ((first, _), _, _)) in lines.iter().enumerate() {
         by_first.entry(key(*first)).or_default().push(i);

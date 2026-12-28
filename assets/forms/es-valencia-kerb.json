@@ -2,9 +2,9 @@
   "attribution": "Ajuntament de València (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west32",
-    "checked": "2026-12-22T20:27:05.393991101+01:00",
-    "digest": "40b835abc5a0df8f",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:01:50.929606096+01:00",
+    "digest": "26092051b5432c58",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "19 objects, 3 pieces of evidence found",
+    "result": "19 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         726100,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "es-valencia-kerb",
   "label": {
@@ -67,10 +67,6 @@
       "kind": {
         "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-vorades-bordillos",
         "says": "Información geoespacial sobre bordillos"
-      },
-      "status": {
-        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=cartografia-base-vorades-bordillos",
-        "says": "Información geoespacial sobre bordillos"
       }
     },
     "identifier": [
@@ -79,10 +75,7 @@
     "identity": "unknown",
     "kind": "kerb",
     "position": null,
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "ca": "Vorades de València",
@@ -90,7 +83,7 @@
     "es": "Bordillos de València"
   },
   "provider": "Ajuntament de València",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "arcgis_layer",
   "terms": {

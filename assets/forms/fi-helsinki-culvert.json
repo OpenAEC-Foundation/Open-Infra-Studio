@@ -2,9 +2,9 @@
   "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east22",
-    "checked": "2026-12-22T21:00:24.090622326+01:00",
-    "digest": "edc81fba1e735d8f",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:01:55.714779605+01:00",
+    "digest": "e5fd14be8a6c8ed2",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "35 objects, 5 pieces of evidence found",
+    "result": "35 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         390730,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fi-helsinki-culvert",
   "label": {
@@ -90,10 +90,6 @@
       "properties.material": {
         "at": "field materiaali",
         "says": "Muovi"
-      },
-      "status": {
-        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
-        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
       }
     },
     "identifier": [
@@ -119,9 +115,6 @@
           "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
         }
       ]
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -130,7 +123,7 @@
   },
   "provider": "Helsingin kaupunki",
   "request_crs": "EPSG:3067",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

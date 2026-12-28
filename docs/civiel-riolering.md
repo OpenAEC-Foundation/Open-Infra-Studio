@@ -16,9 +16,9 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `CIV_SEWER_UPDATE` | Bijwerken (Update) | Reads the network back from the drawing, applies edits and recomputes it. |
 | `CIV_SEWER_PROFILE` | Lengteprofiel (Length profile) | The length profile of a run. |
 | `CIV_SEWER_CHECK` | Toetsen (Check) | Cover, slope, manhole spacing, capacity and velocity, crossings with KLIC and with other sewers. |
-| `CIV_SEWER_EXPORT` | Exporteren (Export) | GWSW-OroX (`FORMAAT=GWSW`, the default), HydX (`FORMAAT=HYDX`) or two CSV tables (`FORMAAT=CSV`). |
+| `CIV_SEWER_EXPORT` | Exporteren (Export) | GWSW-OroX (`FORMAAT=GWSW`, the default for a project in the Netherlands), HydX (`FORMAAT=HYDX`) or two CSV tables (`FORMAAT=CSV`, the default for a sewer and a project elsewhere). |
 | `CIV_SEWER_IMPORT <file.orox.ttl>` | GWSW-bestand (GWSW file), Dutch modules only | Reads a GWSW-OroX file and draws it the way `GIS_Q_GWSW` draws the PDOK service. |
-| `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. |
+| `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. A system or a manhole size that the source leaves out stays "not given", also in the exports, until `CIV_SEWER_UPDATE` gives it. |
 
 ### `CIV_SEWER` arguments
 
@@ -49,9 +49,10 @@ Without arguments it picks up what was changed in the drawing:
 - edited object data on a pipe or manhole (diameter, material, levels).
 
 Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
-- one manhole, `PUTNR=P103`: `BOB=` (fixed outgoing invert, `AUTO` frees it), `MAAIVELD=` (fixed ground level, `AUTO` frees it), `PUT=` (size);
+- one manhole, `PUTNR=P103`: `BOB=` (fixed invert of the pipe that starts there, `AUTO` frees it; refused at a manhole where no gravity pipe starts), `MAAIVELD=` (fixed ground level, `AUTO` frees it), `PUT=` (size);
 - one pipe, `LEIDING=P103-P104` (or its sequence number): `DIAMETER=`, `MATERIAAL=`, `VERHANG=`, `DEKKING=`, `STELSEL=`;
-- without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every manhole;
+- without `PUTNR=` or `LEIDING=`: the pipe properties for every design pipe of the network, `PUT=` for every design manhole; the answer counts the existing ones that were not changed;
+- an existing pipe that gets another property or another `BOB=` becomes a design pipe, and the answer names it with its measured inverts. After `BOB=` the other end keeps its measured level, or the level at which it meets an existing pipe, when the pipe still falls towards it, also after a next `BOB=`; otherwise the pipe is laid by the design rules;
 - `INVOEGEN=x,y`: a new manhole on the nearest pipe, which is split;
 - `REFERENTIE=AUTO|ONTWERP|AHN`: the ground source. A sewer that is already in the drawing keeps the source it was laid on, also when the centre of the project lies on the other side of the border; `REFERENTIE=AUTO` and `REFERENTIE=AHN` choose anew. `REFERENTIE=ONTWERP` adds the design and keeps the source where there is no design, unless the sewer was set to AHN. When the ground becomes another one the reply names both. When the height source cannot be read, no other source takes its place. A length profile is then not drawn, and a sewer is not updated when the ground is unknown at a manhole, along a design pipe or along a length profile that would be redrawn; the check goes on without that ground and says so.
 
@@ -91,18 +92,18 @@ The check uses the saved pipe levels. It flags estimated manhole levels and plac
 - `OPPERVLAK=` (connected paved area, m², or ha with `ha`) × `REGEN=` (l/s/ha, default 60); and/or
 - `INWONERS=` × 12 l/h (dry weather peak).
 
-The flow is spread over the pipes in proportion to the pipe length upstream of each pipe. Water runs on into a pipe of the same system or one that receives it: a combined sewer receives foul and storm water, an infiltration sewer storm water, and foul and storm water never mix. Systems that run into each other in a network share the flow over their outlets; a system that stands apart gets the whole flow, as a network of its own would. Pipes of two systems that cross are checked like pipes of two networks. Other arguments: `PUTAFSTAND=` (maximum spacing), `VRIJ=` (clearance), `RUWHEID=` (wall roughness in mm for every pipe).
+The flow is spread over the pipes in proportion to the pipe length upstream of each pipe. A pressure or vacuum main lets through what comes from above, also when an overflow leaves the same pump pit, and adds no length of its own. Water runs on into a pipe of the same system or one that receives it: a combined sewer receives foul and storm water, an infiltration sewer storm water, and foul and storm water never mix. Every pipe above counts once, also where branches come together again. Where a sewer splits, each branch is checked on all that comes from above, because how the water divides there is not known; the answer names the manholes. Systems that run into each other in a network share the flow over their outlets; a system that stands apart gets the whole flow, as a network of its own would. Pipes of two systems that cross are checked like pipes of two networks. Other arguments: `PUTAFSTAND=` (maximum spacing), `VRIJ=` (clearance), `RUWHEID=` (wall roughness in mm for every pipe).
 
 What it checks:
 
 | Check | Severity | How |
 |---|---|---|
 | Cover | error | ground minus the outside top of the pipe, along the whole pipe, against the pipe's minimum |
-| Slope | error | flatter than the pipe's minimum, or adverse |
+| Slope | error | flatter than the pipe's minimum, or adverse. Not for a pressure or vacuum main, which may rise and gets no full-pipe velocity or capacity either. |
 | Manhole spacing | error | pipe longer than the maximum |
-| Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook) |
+| Capacity | error | design flow above the full-pipe capacity (Prandtl-Colebrook). A rectangular pipe and an egg-shaped one of 2:3 are calculated with their own area and wetted perimeter. Any other shape gets a warning that its velocity and capacity have not been checked. A pipe taken over from GWSW whose system is not given, and one that does not flow by gravity, gets a warning that its design flow has not been checked. |
 | Velocity | warning | full-pipe velocity below 0.6 m/s (self-cleansing) or above 4 m/s (3 m/s for concrete) |
-| KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. |
+| KLIC | error or warning | a plan crossing with a cable or pipe of a KLIC delivery (object data `bron=KLIC`, or an NLCS `KL` layer). With a known level the vertical clearance is checked (error below 0.20 m); without one, a warning with the sewer's invert at the crossing. A cable or pipe above the sewer needs its `diameter` too (`110 mm`, `11 cm`, `110 PVC`); if it is missing or cannot be used, the crossing is a warning instead of passing. |
 | Other sewers | error or warning | a plan crossing with a pipe of another network or an imported GWSW pipe with its BOB. Error below 0.15 m clearance, outside to outside. |
 
 If the crossing utility uses a different vertical datum, the check marks
@@ -123,7 +124,7 @@ Results:
 
 `RIOOL=` (default: all networks), `FORMAAT=GWSW|HYDX|CSV`, `PAD=` (default beside the drawing).
 
-The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference stops the export before any files are written. A drawing with undeclared heights remains usable with a warning to check those levels. These exports transform horizontal coordinates to RD (EPSG:28992) when a project CRS is available.
+The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference stops the export before any files are written. A drawing with undeclared heights remains usable with a warning to check those levels. These exports transform horizontal coordinates to RD (EPSG:28992) when a project CRS is available. A sewer that lies outside the Netherlands is refused, as RD has no meaning there; `FORMAAT=CSV` gives its coordinates in the CRS of the project.
 
 - **GWSW-OroX** (`<name>.orox.ttl`): RDF Turtle on the GWSW ontology of Stichting RIONED, version **1.7** (namespace `http://data.gwsw.nl/1.7/totaal/`), after the official example dataset `GwswDataset__Voorbeeldstelsel_v1.7.orox.ttl` and the handbook *GWSW.orox Opbouw dataset* (apps.gwsw.nl/doc). It holds:
   - one `Vuilwaterstelsel` / `Hemelwaterstelsel` / `GemengdStelsel` / `Infiltratiestelsel` per network and system, with its `rdfs:label`;
@@ -138,7 +139,7 @@ The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference sto
 
   An OroX file written before this version named its subjects by position (`:Inspectieput_1`) under a namespace from the file name (`http://sparql.gwsw.nl/bim/<file>#`). Those IRIs are not linked to the drawing's objects: read back, such a file counts as another party's file, its objects keep those IRIs from then on, and the drawing they were exported from does not know them. Export again from that drawing to get subjects that follow its objects.
 - **GWSW-HydX** writes a directory of tables. It leaves `MVD_NIV` empty at a manhole with an estimated ground level. `STA_OBJ` says `ACT` for an existing object and `ONT` for a design (GWSW `StatusObjectColl`). HydX has no place for a persistent id: `UNI_IDE` is the file's own row number, ten characters at most, made from the names.
-- **CSV** writes `<name>_putten.csv` (manhole, system, X, Y, ground level, size, lowest BOB, depth) and `<name>_leidingen.csv` (pipe, from, to, system, material, nominal, inner diameter, wall, length, BOB from and to, slope, smallest cover, the design rules). Both tables use semicolons and a decimal comma. The added height reference column stays empty when no common reference is known for that network. The last manhole column gives the distance in metres to the ground used for an estimate. A blank distance means no estimate was used.
+- **CSV** writes `<name>_putten.csv` (manhole, system, X, Y, ground level, size, lowest BOB, depth) and `<name>_leidingen.csv` (pipe, from, to, system, material, nominal, inner diameter, wall, length, BOB from and to, slope, smallest cover, the design rules). X and Y are in RD, or in the project CRS for a sewer outside the Netherlands; the column names say which. Both tables use semicolons and a decimal comma. The added height reference column stays empty when no common reference is known for that network. The last manhole column gives the distance in metres to the ground used for an estimate. A blank distance means no estimate was used.
 
 The estimate distance runs to the ground sample itself, even when another
 manhole depends on the same sample. Estimates supply no evidence of pipe
@@ -167,7 +168,8 @@ Takes the GWSW pipes and manholes in the drawing (the selected ones, else all), 
 - a manhole taken over before counts too, so a street can be taken over today and the next one later: a pipe that ends in it joins that network, which keeps its name and its choice of ground levels. Its length profile is drawn again at the same place and vertical scale (`OVERHOGING=` changes the scale); when its run is gone, it shows the longest run and the command says so;
 - a pipe the import area cut off is skipped and reported: enlarge the area and import again to get the whole pipe;
 - a manhole keeps the system its file gave it, and so its layer; a manhole whose file names no system (PDOK) takes the system of its pipe;
-- a pipe that rises from begin to end is turned, so pipes point downstream;
+- a pipe that rises from begin to end is turned, so pipes point downstream. It keeps the direction of the source where the water from above would have no way out otherwise, as with a settled pipe: the check then reports its adverse slope. A pipe whose end lies above the top of its start is never taken for a settled one and is turned. When a later part of the sewer is taken over, the existing pipes that rise are judged again with it. The answer names both kinds. A turned pipe stays recorded (`omgedraaid=ja`) and the check names it. A pressure or vacuum main always keeps the direction of the source;
+- a pipe that is not round keeps its shape, width and height (`vorm`, `diameter`, `hoogte_leiding`), on the plan, in the check and in the exports;
 - each object stays what the import read (`ontwerp`): an existing one keeps its measured BOB and ground level (`bestaand=ja`, status B), never recomputed; an existing pipe without BOB stays existing and its BOB stays unknown (`?` on the plan, empty in the exports), and the message says how many there are;
 - an existing pipe with one BOB keeps it, and the other end stays unknown; a design pipe gets what is missing calculated by the design rules;
 - design pipes without a BOB get one by the design rules (reported);
@@ -180,7 +182,7 @@ A new run that ends in one of these manholes joins the network. It is computed f
 
 ## How the invert levels are computed
 
-The network is a graph of manholes and pipes pointing downstream. The design pipes are computed in flow order (each after the pipes that flow into its upstream manhole); existing pipes keep their levels. For each pipe:
+The network is a graph of manholes and pipes pointing downstream. The design pipes are computed in flow order (each after the pipes that flow into its upstream manhole); existing pipes, and pressure and vacuum mains with both levels, keep their levels. For each pipe:
 
 1. The ground is sampled every `STAP=` m (default 1 m) along the pipe, and at both manholes. A manhole where the source has no height takes the mean ground in a ring of 0.5–3 m around it, else the nearest sample along its pipes (reported as an estimate).
 2. The highest allowed start is the lowest of:
@@ -189,7 +191,7 @@ The network is a graph of manholes and pipes pointing downstream. The design pip
    - a fixed BOB at the manhole (`BOB=`), which overrides and is warned about when it is too shallow or above an incoming pipe.
 
    When an existing pipe flows in without a known BOB, the result names the pipe and the manhole: whether the water can flow on is then not checked.
-3. The pipe is laid with the least digging: the start and the slope for which the pipe lies closest to its minimum cover over its whole length, never above it at any sample, never above the highest allowed start and never flatter than the minimum slope. Depth counts squared, as a deeper trench is also wider. So where the ground falls steeply the pipe follows it at minimum cover; one low point close to the upstream manhole lowers the start, instead of making the whole pipe steep; and a small change in the ground gives a small change in the levels. With a fixed BOB the start stays where it is, and the slope is the smallest one that keeps the minimum cover at every sample.
+3. The pipe is laid with the least digging: the start and the slope for which the pipe lies closest to its minimum cover over its whole length, never above it at any sample, never above the highest allowed start and never flatter than the minimum slope. Depth counts squared, as a deeper trench is also wider. So where the ground falls steeply the pipe follows it at minimum cover; one low point close to the upstream manhole lowers the start, instead of making the whole pipe steep; and a small change in the ground gives a small change in the levels. With a fixed BOB the start stays where it is. The slope is then the smallest one that keeps the minimum cover at every sample, but it never takes the end below the level it would have without `BOB=`, unless the minimum slope alone does. Cover that is still missing is reported.
 4. The end level follows from the slope and the length.
 
 A loop of design pipes is refused.
@@ -210,7 +212,7 @@ The layers are those the GWSW import (`src/gis/gwsw.rs`) chooses, from the syste
 
 Every entity of a network carries the object data (XDATA `OPENINFRA`) `riool=<name>` and `rol=put|leiding|label`. Manholes and pipes carry the whole design, so later commands rebuild the network from the drawing alone:
 - manhole: `put`, `stelsel`, `x`, `y` (project coordinates), `maaiveld`, `maaiveld_vast`, `bob_vast`, `bob_laagst`, `diepte`, `afmeting`, `vorm`, `type`, `bestaand`, `referentie`, `bron_naam` (the number a GWSW file gave it, when the takeover added a suffix);
-- pipe: `leiding`, `van`, `naar`, `stelsel`, `type` (GWSW class), `diameter`, `materiaal`, `wanddikte`, `binnendiameter`, `bob_van`, `bob_naar`, `lengte`, `verhang`, `dekking_van`, `dekking_naar`, `dekking_min`, `verhang_min`, `verhang_auto`, `bestaand`, `bob_van_geschat`, `bob_naar_geschat`;
+- pipe: `leiding`, `van`, `naar`, `stelsel`, `type` (GWSW class), `diameter`, `materiaal`, `wanddikte`, `binnendiameter`, `bob_van`, `bob_naar`, `lengte`, `verhang`, `dekking_van`, `dekking_naar`, `dekking_min`, `verhang_min`, `verhang_auto`, `bestaand`, `bob_van_geschat`, `bob_naar_geschat`, `bob_naar_gemeten` (the end of a design pipe that keeps its measured level);
 - both, when taken over from GWSW: `stelsel_uri` (the source network's IRI, or `[delivery] label`).
 
 Each manhole and pipe is one object with its identity (XDATA `OPENINFRA_ID`, `oi.id`, and `oi.src` when a file named it); see [project-model.md](project-model.md).

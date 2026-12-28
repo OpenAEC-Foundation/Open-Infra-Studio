@@ -182,6 +182,27 @@ pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: 
     styled(EntityType::Text(t), layer, 1.0, data)
 }
 
+pub const POINT_MARKER_RADIUS: f64 = 0.25;
+const FROM_POINT_TO_ITS_TEXT: f64 = 0.55;
+
+pub fn text_beside_point(point: XY, value: &str, height: f64, layer: &str, data: Option<&ExtendedDataRecord>) -> EntityType {
+    let mut beside = text([point[0] + height * FROM_POINT_TO_ITS_TEXT, point[1]], value, height, 0.0, layer, data);
+    if let EntityType::Text(text) = &mut beside {
+        text.horizontal_alignment = TextHorizontalAlignment::Left;
+    }
+    beside
+}
+
+pub fn point_beside_text(text: &Text) -> Option<Vector3> {
+    let beside = (TextHorizontalAlignment::Left, TextVerticalAlignment::Middle);
+    ((text.horizontal_alignment, text.vertical_alignment) == beside).then(|| text_anchor(text) - Vector3::new(text.height * FROM_POINT_TO_ITS_TEXT, 0.0, 0.0))
+}
+
+pub fn text_on_its_point(text: &Text) -> Option<Text> {
+    let point = point_beside_text(text)?;
+    Some(Text { horizontal_alignment: TextHorizontalAlignment::Center, insertion_point: point, alignment_point: Some(point), ..text.clone() })
+}
+
 pub fn text_anchor(text: &Text) -> Vector3 {
     use TextHorizontalAlignment::{Aligned, Fit, Left};
     match (text.horizontal_alignment, text.vertical_alignment) {

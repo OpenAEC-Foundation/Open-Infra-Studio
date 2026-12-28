@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use ocs_plugin_api::host::codec::Handle;
@@ -7,12 +7,15 @@ use serde_json::{Map, Value};
 
 use super::landmeten::Format;
 use super::CivielOptions;
-use crate::gis::crs::XY;
+use crate::gis::crs::{self, XY};
 
+#[derive(Clone)]
 pub struct Args {
     pub words: Vec<String>,
     kv: HashMap<String, String>,
 }
+
+pub const CHOSEN_FILE: &str = "CHOSEN_FILE:";
 
 pub fn split(s: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -37,7 +40,19 @@ pub fn split(s: &str) -> Vec<String> {
     out
 }
 
-fn num(t: &str) -> Result<f64, String> {
+pub fn quoted(value: &str) -> String {
+    if value.is_empty() || value.contains(|c: char| c.is_whitespace() || c == '"') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+pub fn spelled(args: &BTreeMap<String, String>) -> String {
+    args.iter().map(|(k, v)| format!("{k}={}", quoted(v))).collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn num(t: &str) -> Result<f64, String> {
     let t = t.trim();
     t.parse::<f64>().or_else(|_| t.replace(',', ".").parse::<f64>()).map_err(|_| crate::lang::tr_format!("geen getal: '{t}'", "not a number: '{t}'"))
 }
@@ -59,6 +74,7 @@ const SETTINGS: &[&str] = &[
 impl Args {
     pub fn keys(&self) -> impl Iterator<Item = &str> { self.kv.keys().map(String::as_str) }
     pub fn parse(s: &str) -> Args {
+        let (s, chosen) = s.split_once(CHOSEN_FILE).map_or((s, None), |(before, file)| (before, Some(file.trim_start())));
         let mut words = Vec::new();
         let mut kv = HashMap::new();
         for w in split(s) {
@@ -69,6 +85,7 @@ impl Args {
                 _ => words.push(w),
             }
         }
+        words.extend(chosen.filter(|file| !file.is_empty()).map(str::to_string));
         Args { words, kv }
     }
 
@@ -82,6 +99,17 @@ impl Args {
 
     pub fn without(&self, keys: &[&str]) -> Args {
         Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect() }
+    }
+
+    pub fn or(mut self, earlier: &BTreeMap<String, String>) -> Args {
+        for (k, v) in earlier {
+            self.kv.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        self
+    }
+
+    pub fn only(&self, keys: &[&str]) -> BTreeMap<String, String> {
+        self.kv.iter().filter(|(k, _)| keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
     pub fn str(&self, k: &str) -> Option<&str> {
@@ -138,12 +166,21 @@ impl Args {
         self.words.iter().filter(|w| w.contains(',')).map(|w| point(w)).collect()
     }
 
+    pub fn source_crs(&self) -> Option<String> {
+        self.words.iter().rfind(|w| crs::is_code(w)).map(|code| crs::normalize(code))
+    }
+
+    pub fn loose_path(&self) -> Option<String> {
+        let path = self.words.iter().filter(|w| !crs::is_code(w)).map(String::as_str).collect::<Vec<_>>().join(" ");
+        (!path.trim().is_empty()).then_some(path)
+    }
+
     pub fn id(&self) -> Option<String> {
         self.str("ID").filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).map(str::to_string)
     }
 
     pub fn apply(&self, base: &CivielOptions, own: &[&str]) -> Result<CivielOptions, String> {
-        let mut o = base.clone();
+        let mut o = CivielOptions { source_crs: self.source_crs(), ..base.clone() };
         for (k, v) in &self.kv {
             let k = k.as_str();
             let f = || num(v).map_err(|e| format!("{k}: {e}"));
@@ -231,13 +268,14 @@ pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<S
         Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
     });
     let data = take();
-    (r.map(|message| with_height_notes(message, &data)), data)
+    (r.map(|message| with_notes_from(message, &data)), data)
 }
 
 const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";
+pub const OLDER_EDITION: &str = "ahn_editie_melding";
 
-fn with_height_notes(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT].iter().filter_map(|k| data.get(*k)?.as_str()) {
+fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
+    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, OLDER_EDITION].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
@@ -257,7 +295,7 @@ pub fn note_height_unit(unit: &crate::gis::crs::HeightUnit) {
 }
 
 pub fn with_notes(message: String) -> String {
-    DATA.with(|d| with_height_notes(message, &d.borrow()))
+    DATA.with(|d| with_notes_from(message, &d.borrow()))
 }
 
 pub fn result_dir() -> PathBuf {
@@ -305,5 +343,13 @@ mod tests {
         assert_eq!(Args::parse("PVI=0:1.5;100:2,5").pairs("PVI").unwrap().unwrap(), vec![(0.0, 1.5), (100.0, 2.5)]);
         assert!(Args::parse("ID=../x").id().is_none());
         assert_eq!(handle_text(Handle::from(0xE9E)), "E9E");
+    }
+
+    #[test]
+    fn a_name_written_in_a_command_is_read_back_as_it_was() {
+        for name in ["Weg", "Sewer 1", "Riool \"Oost\" 2", "\"Oost\"", "a\"b", "", " ", "x=1 y=2", "C:\\Mijn map\\punten.csv", "\""] {
+            let back = Args::parse(&format!("A=1 RIOOL={} REFERENTIE=ONTWERP", quoted(name)));
+            assert_eq!((back.str("RIOOL"), back.str("REFERENTIE"), back.words.len()), (Some(name), Some("ONTWERP"), 0), "{name}");
+        }
     }
 }

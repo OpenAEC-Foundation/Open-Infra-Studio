@@ -2,9 +2,9 @@
   "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-br-saopaulo-spot-height",
-    "checked": "2026-12-22T15:11:48.058629977+01:00",
-    "digest": "9bb8ae08a5d06e6d",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:56:44.813308342+01:00",
+    "digest": "34c9584ee79bb3cd",
     "expect": {
       "count": [
         65,
@@ -130,7 +130,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam-africa",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "br-saopaulo-spot-height",
   "label": {
@@ -784,7 +784,7 @@
       },
       "status": {
         "at": "page https://metadados.geosampa.prefeitura.sp.gov.br/geonetwork/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=ca754cb9-e386-475a-a0ce-4981c79277fd&elementSetName=full",
-        "says": "projeção ortogonal de um ponto do terreno plano"
+        "says": "A geocodificação é resultado do processo de restituição fotogramétrica por recobrimentos aéreo nas escalas 1:5.000 e 1:20.000."
       }
     },
     "identifier": [
@@ -812,7 +812,7 @@
     "pt": "Ponto Cotado, São Paulo"
   },
   "provider": "Prefeitura do Município de São Paulo, GeoSampa",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wfs",
   "terms": {

@@ -2,9 +2,9 @@
   "attribution": "© State of Queensland (Department of Resources), CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-bo-eight",
-    "checked": "2026-12-22T20:41:26.889966515+01:00",
-    "digest": "5315c527688368d2",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:14:55.563729267+01:00",
+    "digest": "21193d14c3ce62ee",
     "expect": {
       "count": [
         61,
@@ -87,7 +87,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-asia-oceania",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "au-qld-parcel",
   "layers": [
@@ -889,8 +889,8 @@
         "says": "Lot area (m²)"
       },
       "status": {
-        "at": "layer",
-        "says": "This layer shows only Base Parcels and is updated nightly"
+        "at": "page https://www.data.qld.gov.au/api/3/action/package_show?id=cadastral-data-queensland-series",
+        "says": "The Digital Cadastre is the spatial representation of every current parcel of land in Queensland, and its legal Lot on Plan description and relevant attributes."
       }
     },
     "identifier": [
@@ -933,7 +933,7 @@
   "name": {
     "en": "Lots of Queensland (Digital Cadastral Database)"
   },
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "arcgis_layer",
   "terms": {

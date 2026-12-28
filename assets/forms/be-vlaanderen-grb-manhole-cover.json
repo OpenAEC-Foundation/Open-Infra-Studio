@@ -2,9 +2,9 @@
   "attribution": "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west4",
-    "checked": "2026-12-22T12:12:49.548855716+01:00",
-    "digest": "f6d74a7ced1b68a3",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:12:31.680363372+01:00",
+    "digest": "8324105f54fd20e8",
     "expect": {
       "count": [
         20,
@@ -38,6 +38,9 @@
       "crs": "EPSG:31370"
     }
   },
+  "countries": [
+    "BE"
+  ],
   "coverage": {
     "box": [
       2.53,
@@ -47,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "be-vlaanderen-grb-manhole-cover",
   "label": {
@@ -762,8 +765,8 @@
         "says": "hoogteligging in m, precies tot op cm"
       },
       "status": {
-        "at": "layer",
-        "says": "Een putdeksel (wri) is een deksel of luik van ondergrondse leidingen en installaties."
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/basiskaart-vlaanderen-grb",
+        "says": "Deze objecten worden gedetailleerd en nauwkeurig opgemeten zodat de gegevens bruikbaar zijn in een grootschalige voorstelling met een schaalbereik tussen 1/250 en 1/5000."
       }
     },
     "identifier": [
@@ -787,14 +790,13 @@
       "all": "existing"
     }
   },
-  "countries": ["BE"],
   "name": {
     "en": "GRB manhole covers with their level (Flanders)",
     "nl": "GRB putdeksels met hoogte (Vlaanderen)"
   },
   "provider": "Digitaal Vlaanderen",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {

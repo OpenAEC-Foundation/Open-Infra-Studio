@@ -2,9 +2,9 @@
   "attribution": "© GeoBasis-DE/LGB, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-alkis",
-    "checked": "2026-12-22T11:29:33.997325396+01:00",
-    "digest": "fadfd039251d47c0",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:52:13.915541435+01:00",
+    "digest": "5e7a0a80115a4baf",
     "expect": {
       "values": [
         {
@@ -15,7 +15,7 @@
         }
       ]
     },
-    "result": "7 objects, 3 pieces of evidence found",
+    "result": "7 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         368000,
@@ -26,6 +26,9 @@
       "crs": "EPSG:25833"
     }
   },
+  "countries": [
+    "DE"
+  ],
   "coverage": {
     "box": [
       11.2,
@@ -34,11 +37,14 @@
       53.6
     ]
   },
-  "countries": ["DE"],
   "delivery": "objects",
-  "filled_by": "agent-central-north",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-bb-alkis-building",
+  "label": {
+    "en": "Buildings",
+    "nl": "Gebouwen"
+  },
   "layers": [
     {
       "filter": [
@@ -62,10 +68,6 @@
       "kind": {
         "at": "page https://isk.geobasis-bb.de/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
         "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
-      },
-      "status": {
-        "at": "page https://isk.geobasis-bb.de/ows/alkis_vereinf_wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
-        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
       }
     },
     "identifier": [
@@ -73,14 +75,7 @@
     ],
     "identity": "unknown",
     "kind": "building",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
-  },
-  "label": {
-    "en": "Buildings",
-    "nl": "Gebouwen"
+    "properties": {}
   },
   "name": {
     "de": "Gebäude (Brandenburg, ALKIS)",
@@ -88,7 +83,7 @@
   },
   "provider": "Landesvermessung und Geobasisinformation Brandenburg (LGB)",
   "request_crs": "EPSG:25833",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "wfs",
   "terms": {

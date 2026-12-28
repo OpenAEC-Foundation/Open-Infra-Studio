@@ -2,9 +2,9 @@
   "attribution": "Datenquelle: Land Tirol - data.tirol.gv.at; © BEV",
   "axis_order": "auto",
   "check": {
-    "by": "checker-ceuk-two",
-    "checked": "2026-12-22T20:00:31.112271599+01:00",
-    "digest": "201e782c258acfd4",
+    "by": "checker-gap-107",
+    "checked": "2026-12-26T16:52:31.892533867+01:00",
+    "digest": "ac467389f9d5a740",
     "expect": {
       "values": [
         {
@@ -45,7 +45,7 @@
         }
       ]
     },
-    "result": "55 objects, 5 pieces of evidence found",
+    "result": "55 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         80000,
@@ -68,7 +68,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-ceuk",
+  "filled_by": "repair-gap-11",
   "form": 1,
   "id": "at-tirol-parcel",
   "label": {
@@ -98,10 +98,6 @@
       "properties.number": {
         "at": "field GNR",
         "says": "Grundstücks-Nr."
-      },
-      "status": {
-        "at": "layer",
-        "says": "Grundstücke"
       }
     },
     "identifier": [
@@ -116,17 +112,18 @@
       "number": {
         "from": "GNR"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "de": "Grundstücke, Kataster Tirol",
     "en": "Cadastral parcels (Tyrol, Austria)"
   },
+  "note": {
+    "en": "This is the cadastre as it was on one day, the same day for all of Tyrol, and that day can be most of a year ago: in December 2026 it was almost nine months. A parcel divided, merged or renumbered since is still drawn the old way. The state gives the day in its own data, in the field STAND; the drawing does not tell it. Ask the surveying office (Vermessungsamt) for the present state before you buy or divide land. Some numbers start with a dot, and it counts: .4 and 4 can be two different parcels in the same cadastral district. The status is unknown, because the state does not say that these parcels are the valid ones.",
+    "nl": "Dit is het kadaster zoals het op één dag was, dezelfde dag voor heel Tirol, en die dag kan het grootste deel van een jaar geleden zijn: in december 2026 was dat bijna negen maanden. Een perceel dat daarna is gesplitst, samengevoegd of vernummerd, staat er nog op de oude manier in. De deelstaat geeft de dag in zijn eigen gegevens, in het veld STAND; de tekening vertelt hem niet. Vraag het Vermessungsamt naar de huidige stand voordat je grond koopt of splitst. Sommige nummers beginnen met een punt, en die telt mee: .4 en 4 kunnen twee verschillende percelen in dezelfde kadastrale gemeente zijn. De status is onbekend, omdat de deelstaat niet zegt dat dit de geldende percelen zijn."
+  },
   "provider": "Amt der Tiroler Landesregierung (tiris)",
-  "revision": 1,
+  "revision": 3,
   "subject": "parcels",
   "technique": "arcgis_layer",
   "terms": {

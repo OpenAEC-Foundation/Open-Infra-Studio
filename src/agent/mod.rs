@@ -16,7 +16,7 @@ pub struct Call {
 
 pub fn tools(prefix: &str) -> Vec<PluginTool> {
     let names: Vec<&str> = table::of(prefix).map(|c| c.name).collect();
-    let tab = if prefix == "CIV_" { "Civiel (civil design: terrain, alignments, profiles, corridors, grading, 3D model, geotechnics)" } else { "GIS (project location, map and data services, Dutch base registers, NLCS, infra library, exchange)" };
+    let tab = if prefix == "CIV_" { "Civil design (Dutch: Civiel; terrain, alignments, profiles, corridors, grading, 3D model, geotechnics)" } else { "GIS (project location, map and data services, Dutch base registers, NLCS, infra library, exchange)" };
     vec![
         PluginTool {
             name: "commands".into(),
@@ -243,7 +243,7 @@ pub fn command_line(cmd: &Cmd, args: &Map<String, Value>, mode: &Mode) -> Result
             .iter()
             .find(|(k, v)| !v.is_null() && arg(cmd, k).is_some_and(|x| std::ptr::eq(x, a)))
             .map(|(_, v)| v)
-            .filter(|v| !(matches!(a.ty, Ty::Path) && !a.required && v.as_str().is_some_and(|s| s.trim().is_empty())));
+            .filter(|v| !((matches!(a.ty, Ty::Path) || a.name == "crs") && !a.required && v.as_str().is_some_and(|s| s.trim().is_empty())));
         let Some(value) = value else {
             if let Some(token) = a.default {
                 out.push(token.to_string());
@@ -317,6 +317,9 @@ fn loose(cmd: &Cmd, a: &Arg, words: &[&str]) -> Result<(), String> {
     let refuse = |why: &str| Err(format!("{}: {}: {why}; the command would read it otherwise", cmd.name, a.name));
     if let Some(w) = words.iter().find(|w| w.split_once('=').is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))) {
         return refuse(&format!("'{w}' reads as a KEY=value argument"));
+    }
+    if a.name == "crs" && !matches!(words, [code] if crate::gis::crs::is_code(code)) {
+        return refuse(&format!("'{}' is not an EPSG:code", words.join(" ")));
     }
     if cmd.name == "GIS_SITE" && a.name == "name" {
         if words.iter().any(|w| w.is_empty()) {

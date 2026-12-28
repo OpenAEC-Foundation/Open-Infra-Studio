@@ -2,9 +2,9 @@
   "attribution": "Kanton Zürich, Amtliche Vermessung",
   "axis_order": "auto",
   "check": {
-    "by": "checker-ceuk-five",
-    "checked": "2026-12-22T20:16:11.785592786+01:00",
-    "digest": "d25629272cf26516",
+    "by": "checker-gap-91",
+    "checked": "2026-12-24T18:12:39.062667666+01:00",
+    "digest": "e5baf137465db04b",
     "expect": {
       "values": [
         {
@@ -28,6 +28,28 @@
         {
           "equals": "traffic_island",
           "id": "1089_101732",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "unmapped"
+          },
+          "id": "1089_79538",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "unmapped"
+          },
+          "id": "1089_34452",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": "carriageway",
+          "id": "1089_33690",
           "property": "function",
           "tolerance": 0
         }
@@ -90,8 +112,8 @@
         "says": "art"
       },
       "properties.function": {
-        "at": "field artzh",
-        "says": "artzh"
+        "at": "page https://www.zh.ch/content/dam/zhweb/bilder-dokumente/themen/planen-bauen/geoinformation/kataster/amtliche-vermessung/weisungen/av05_detaillierung_bb.pdf",
+        "says": "'Strasse_Weg.Strasse', für motorisierten Verkehr zur Erschliessung von Wohn- und Industriegebäuden."
       },
       "status": {
         "at": "page https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-bodenbedeckung",
@@ -107,6 +129,7 @@
       "function": {
         "from": "artzh",
         "map": {
+          "Strasse, Weg": "carriageway",
           "Verkehrsinsel befestigt": "traffic_island"
         }
       }
@@ -119,8 +142,12 @@
     "de": "Strassen und Wege, amtliche Vermessung Kanton Zürich",
     "en": "Road surfaces and traffic islands (Canton of Zurich, Switzerland)"
   },
+  "note": {
+    "en": "At a bridge only one level is drawn: the road on the bridge if it is lower than about 6 m, otherwise what lies under it. So the Hardbrücke in Zurich is missing, and so are roads in tunnels. Foot paths, cycle paths and squares («Veloweg, Fussweg») are drawn and counted as road surface: about half of the surfaces in the centre of Zurich. Their function is unknown, just as for farm roads («Landwirtschaftsstrasse») and forest roads («Waldstrasse»). Carriageway is every street for motor traffic, private access roads and parking bays included. So count by function. Pavements are a source of their own. Car parks, yards, drives to a single house and planted traffic islands are missing.",
+    "nl": "Bij een brug is maar één niveau getekend: de weg op de brug als die lager is dan ongeveer 6 m, anders wat eronder ligt. De Hardbrücke in Zürich ontbreekt dus, net als wegen in tunnels. Voetpaden, fietspaden en pleinen («Veloweg, Fussweg») worden getekend en geteld als wegvlak: ongeveer de helft van de vlakken in het centrum van Zürich. Hun functie is onbekend, net als bij landbouwwegen («Landwirtschaftsstrasse») en boswegen («Waldstrasse»). Rijbaan is elke straat voor gemotoriseerd verkeer, ook particuliere toegangswegen en de parkeervakken langs de straat. Tel dus per functie. Trottoirs zijn een eigen bron. Parkeerterreinen, erven, opritten naar één huis en begroeide verkeerseilanden ontbreken."
+  },
   "provider": "Kanton Zürich, Amt für Raumentwicklung, Abteilung Geoinformation",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "wfs",
   "terms": {

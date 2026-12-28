@@ -210,9 +210,9 @@ Use a smooth path for reversing (arcs): a sharp corner turns the last unit over 
 
 | Argument | Meaning |
 |---|---|
-| `HOEK=90\|80\|70\|65\|60\|45\|30\|LANGS` | parking angle; LANGS (0) is parallel parking. Default 90 |
+| `HOEK=<30 to 90>\|LANGS` | parking angle in degrees; LANGS (0) is parallel parking. Default 90 |
 | `KLASSE=openbaar\|intensief\|nietopenbaar\|stalling` | NEN 2443 facility class: table 4A (public), 4A with b ≥ 2.50 m (intensive public use), 4B (non-public), 4C (storage). Default openbaar |
-| `BREEDTE=<m>` | bay width: a column of the table (2.30 … 2.55). Default 2.50, parallel 2.00 |
+| `BREEDTE=<m>` | bay width, 1 to 10 m. Default 2.50, parallel 2.00. For angled bays with a width or an angle that is not in the table, depth and aisle are derived from the sizes next to it, and the answer says so |
 | `ZIJDE=beide\|links\|rechts` | rows on both sides (default) or one |
 | `LIJN=x,y;…` | the line in project coordinates; or select a line, or pick points |
 | `START=<n>` | first bay number |

@@ -8,6 +8,7 @@ use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, XRecordEntr
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
+use super::follow::UpToDate;
 use super::journal::{self, Change, Named};
 use super::kinds::{Kind, Plan};
 use super::record::Record;
@@ -145,13 +146,6 @@ fn strings(entries: &[XRecordEntry]) -> Vec<String> {
 
 fn frozen(entries: &[XRecordEntry]) -> bool {
     entries.get(1).and_then(|e| e.value.as_bool()).unwrap_or(false)
-}
-
-fn with_frozen((name, mut entries): Named, on: bool) -> Named {
-    if let Some(e) = entries.get_mut(1) {
-        e.value = XRecordValue::Bool(on);
-    }
-    (name, entries)
 }
 
 fn parts(path: &[String]) -> Vec<&str> {
@@ -331,7 +325,7 @@ pub fn prepare(doc: &mut CadDocument, c: &Contents, ch: &Choices) -> Result<Sent
         withheld.push(d.id);
     }
     remove(doc, &["OPENINFRA"], "ISSUE");
-    journal::put_in(doc, place::VIEW_PATH, c.views.iter().cloned().map(|v| with_frozen(v, true)).collect())?;
+    journal::put_in(doc, place::VIEW_PATH, c.views.iter().cloned().map(|v| views::with_frozen(v, true)).collect())?;
     for f in &mut doc.file_dependencies {
         f.file_name = file_name(&f.file_name);
         f.found_path.clear();
@@ -435,13 +429,14 @@ fn owned(path: &[&str]) -> Vec<String> {
     path.iter().map(|s| s.to_string()).collect()
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
 }
 
-fn default_file(drawing: &Path, n: u32) -> PathBuf {
+fn unused_file(drawing: &Path, n: u32) -> PathBuf {
     let stem = drawing.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")))
+    let numbered = |n: u32| drawing.with_file_name(format!("{stem}-{}-{n}.dwg", tr("uitgifte", "issue")));
+    (n..).map(numbered).find(|copy| !copy.exists()).unwrap_or_else(|| numbered(n))
 }
 
 fn chosen_file(ch: &Choices, drawing: &Path) -> Result<Option<PathBuf>, String> {
@@ -464,15 +459,19 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
     let drawing = project::file()?;
     let chosen = chosen_file(ch, &drawing)?;
-    project::save(&drawing)?;
-    let mut doc = project::read(&drawing)?;
+    let not_issued = |e: String| format!("{}: {e}", tr("Niet uitgegeven", "Not issued"));
+    let current = super::follow::up_to_date().map_err(not_issued)?;
+    let mut doc = project::on_screen().map_err(not_issued)?;
+    let mut revised = None;
     if ch.revision {
-        revise_copy(&mut doc)?;
+        revised = Some(revise(&current).map_err(not_issued)?);
+        doc = project::on_screen().map_err(not_issued)?;
     }
+    drop(current);
     let drawing_id = DrawingId::read().id;
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
-    let file = chosen.unwrap_or_else(|| default_file(&drawing, n));
+    let file = chosen.unwrap_or_else(|| unused_file(&drawing, n));
     let watch = watch(&doc, &c, ch, &drawing);
     let sent = prepare(&mut doc, &c, ch)?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -517,21 +516,10 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     }
     drop(back);
     let time = now();
-    let frozen_views: Vec<Named> = c.views.iter().cloned().map(|v| with_frozen(v, true)).collect();
-    let (revised, unrevised) = bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
-        let revised = match ch.revision.then(new_revision) {
-            Some(Ok((revised, _))) => (Some(revised), None),
-            Some(Err(why)) => (None, Some(why)),
-            None => (None, None),
-        };
+    bridge::as_one_step(tr("Open Infra: uitgeven", "Open Infra: issue"), || {
         bridge::xrecords_write(&owned(PATH), record(n, &time, &c, ch, &sent, &files))?;
-        if !frozen_views.is_empty() {
-            bridge::xrecords_write(&owned(place::VIEW_PATH), frozen_views)?;
-        }
-        Ok::<_, String>(revised)
+        if c.views.is_empty() { Ok(()) } else { views::set_frozen(c.views.clone(), true) }
     })?;
-    super::follow::forget_here();
-    let unsaved = project::save(&drawing).err();
     let deliveries: Vec<Json> = c
         .deliveries
         .iter()
@@ -555,8 +543,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
         "shown": shown.json(),
         "revision": revised,
-        "unrevised": unrevised,
-        "unsaved": unsaved,
     });
     let in_sight = if shown.is_empty() { String::new() } else { format!(" {} {}.", tr("Zichtbaar meegegaan:", "Sent along in plain sight:"), shown.says()) };
     let says = format!(
@@ -571,18 +557,11 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         ),
         frozen_says(c.views.len()),
     );
-    let says = [says].into_iter().chain(still_to_do(&report)).collect::<Vec<_>>().join(" ");
-    Ok((report, says))
+    Ok((report, format!("{says} {}", save_to_remember())))
 }
 
-fn still_to_do(report: &Json) -> Vec<String> {
-    [
-        ("unrevised", tr("De labels in de tekening zelf zijn niet bijgewerkt, in de kopie wel. Kies later opnieuw een nieuwe revisie:", "The labels in the drawing itself were not brought up to date, those in the copy were. Choose a new revision again later:")),
-        ("unsaved", tr("De tekening zelf is daarna niet opgeslagen. Sla die alsnog op, anders staat deze uitgifte er niet in:", "The drawing itself was not saved afterwards. Save it, or it will not remember this issue:")),
-    ]
-    .into_iter()
-    .filter_map(|(what, says)| Some(format!("{says} {}", report[what].as_str()?)))
-    .collect()
+fn save_to_remember() -> &'static str {
+    tr("Je eigen bestand is niet veranderd. Sla je tekening op om te bewaren dat je dit hebt uitgegeven.", "Your own file was not changed. Save your drawing to keep the record of this issue.")
 }
 
 fn frozen_says(n: usize) -> String {
@@ -630,7 +609,7 @@ fn stale(doc: &CadDocument) -> Result<Stale, String> {
         let Some(r) = records.get(&id) else { continue };
         let Some(kind) = kinds.get(&r.kind) else { continue };
         let Some(template) = label_template(kind) else { continue };
-        let words = views::plan::text(kind, &template, &|n| r.value(kind, n), language);
+        let words = views::plan::label_words(kind, &template, &|n| r.value(kind, n), place::status_of(r), language);
         if t.value != words {
             let mut t = t.clone();
             t.value = words;
@@ -648,22 +627,29 @@ fn labels(n: usize) -> String {
     }
 }
 
-fn revise_copy(doc: &mut CadDocument) -> Result<(), String> {
-    let updated = stale(doc)?.labels;
-    let layers: Vec<String> = updated.iter().map(|e| e.common().layer.clone()).collect();
-    bridge::refuse_locked(tr("Open Infra: nieuwe revisie", "Open Infra: new revision"), &layers)?;
-    for label in updated {
-        if let Some(e) = doc.get_entity_mut(label.common().handle) {
-            *e = label;
+fn stale_now() -> Result<Stale, String> {
+    stale(&bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?)
+}
+
+fn revise(current: &UpToDate) -> Result<Json, String> {
+    let Stale { views, labels, .. } = stale_now()?;
+    if !views.is_empty() {
+        let locked = bridge::hand_locked(&labels)?.locked;
+        if !locked.is_empty() {
+            return Err(bridge::unlock_and_repeat(&bridge::layer_names(&locked)));
         }
+        let label = tr("Open Infra: nieuwe revisie", "Open Infra: new revision");
+        bridge::as_one_step(label, || {
+            current.with_the_fixed_views()?;
+            let updated = stale_now()?.labels;
+            if updated.is_empty() { Ok(()) } else { bridge::update_drawn_in_place(label, updated).map(|_| ()) }
+        })?;
     }
-    Ok(())
+    Ok(json!({"views": views.len(), "labels": labels.len()}))
 }
 
 pub fn new_revision() -> Result<(Json, String), String> {
-    let doc = bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
-    let Stale { views, labels: updated, .. } = stale(&doc)?;
-    drop(doc);
+    let Stale { views, labels: updated, .. } = stale_now()?;
     if views.is_empty() {
         return Ok((json!({"views": 0, "labels": 0}), tr("Er staat geen weergave vast.", "No view is fixed.").into()));
     }
@@ -671,13 +657,11 @@ pub fn new_revision() -> Result<(Json, String), String> {
     let redrawn = updated.len();
     let label = tr("Open Infra: nieuwe revisie", "Open Infra: new revision");
     bridge::as_one_step(label, || {
-        bridge::xrecords_write(&owned(place::VIEW_PATH), views.into_iter().map(|v| with_frozen(v, false)).collect())?;
         if !updated.is_empty() {
             bridge::update_drawn_in_place(label, updated)?;
         }
-        Ok::<_, String>(())
+        views::set_frozen(views, false)
     })?;
-    super::follow::forget_here();
     Ok((
         json!({"views": count, "labels": redrawn}),
         format!("{}: {} {}.", tr("Nieuwe revisie", "New revision"), labels(redrawn), tr("bijgewerkt naar de gegevens van nu", "brought up to date")),
@@ -711,7 +695,7 @@ fn now_in_drawing(ch: &Choices) -> Result<Now, String> {
 fn preview(ch: &Choices) -> Result<(Json, String), String> {
     let now = now_in_drawing(ch)?;
     let c = &now.contents;
-    let file = ch.file.clone().or_else(|| now.drawing.as_ref().ok().map(|d| default_file(d, c.number())));
+    let file = ch.file.clone().or_else(|| now.drawing.as_ref().ok().map(|d| unused_file(d, c.number())));
     let deliveries: Vec<Json> = c.deliveries.iter().map(|d| json!({"id": d.id, "name": d.name, "originals": c.sends(d, ch), "why": d.allowed.as_ref().err()})).collect();
     let in_sight = if now.shown.is_empty() { String::new() } else { format!(". {} {}", tr("Zichtbaar, en dat gaat mee:", "In plain sight, and sent along:"), now.shown.says()) };
     Ok((
@@ -740,10 +724,7 @@ fn issued(outcome: Result<(Json, String), String>) {
             let name = |p: &Json| p.as_str().map(Path::new).and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
             let files: Vec<String> = [name(&v["file"]), name(&v["ifc"]["file"])].into_iter().flatten().collect();
             let done = format!("{} {}: {}", tr("Uitgifte", "Issue"), v["issue"], files.join(&format!(" {} ", tr("en", "and"))));
-            match still_to_do(v) {
-                left if left.is_empty() => (TextStyle::Success, done),
-                left => (TextStyle::Warning, format!("{done}. {}", left.join(" "))),
-            }
+            (TextStyle::Success, format!("{done}. {}", save_to_remember()))
         }
         Err(e) => (TextStyle::Danger, e.clone()),
     };
@@ -792,7 +773,7 @@ pub fn command(host: &mut dyn HostApi, a: &Args, target: Target, site: Option<Si
     }
     bridge::with_command_context(target, site, None, || match now_in_drawing(&ch).and_then(|now| now.drawing.clone().map(|d| (d, now))) {
         Ok((drawing, now)) => {
-            let file = ch.file.clone().unwrap_or_else(|| default_file(&drawing, now.contents.number()));
+            let file = ch.file.clone().unwrap_or_else(|| unused_file(&drawing, now.contents.number()));
             let recipient = if ch.recipient.is_empty() { now.contents.issues.iter().max_by_key(|i| i.n).map(|i| i.recipient.clone()).unwrap_or_default() } else { ch.recipient.clone() };
             bridge::start_interactive(host, Box::new(Dialog { choices: Choices { recipient, file: Some(file), ..ch }, now }));
         }
@@ -899,8 +880,8 @@ impl Dialog {
         }
         d.with_control(styled(
             tr(
-                "Je tekening wordt eerst opgeslagen. De kopie wordt nagekeken op mappen, sleutels en verborgen namen van deze computer; de labels erin blijven staan tot een volgende uitgifte met een nieuwe revisie.",
-                "Your drawing is saved first. The copy is checked for folders, keys and hidden names of this computer; its labels stay as they are until a next issue with a new revision.",
+                "De kopie krijgt wat nu op het scherm staat; je eigen bestand blijft zoals het is. Ze wordt nagekeken op mappen, sleutels en verborgen namen van deze computer; de labels erin blijven staan tot een volgende uitgifte met een nieuwe revisie.",
+                "The copy gets what is on the screen now; your own file stays as it is. The copy is checked for folders, keys and hidden names of this computer; its labels stay as they are until a next issue with a new revision.",
             )
             .into(),
             TextStyle::Muted,

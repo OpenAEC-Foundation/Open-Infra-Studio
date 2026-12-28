@@ -8,20 +8,22 @@ use uuid::Uuid;
 
 use super::journal::{self, Cause, Change, Named};
 use super::ground::Ground;
-use super::kinds::{without_revision, Kind, Kinds};
+use super::kinds::{without_revision, Kind, Kinds, Shape};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
 use super::views::{Look, Looks, View};
-use super::border::Border;
+use super::border::{Border, Borders};
 use super::{copies, levels, originals, reconcile};
 use crate::bridge;
+use crate::datum::Datum;
 use crate::gis::crs::{Placement, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area};
-use crate::sources::form::Form;
+use crate::sources::form::{Form, OWN_ID};
+use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
 
 pub const VIEW_PATH: &[&str] = &["OPENINFRA", "VIEW"];
@@ -32,16 +34,16 @@ pub struct Request {
     pub kinds: Kinds,
     pub layers: Vec<String>,
     pub area: Area,
-    pub key: Option<String>,
     pub incomplete: bool,
     pub again: bool,
+    pub other_revisions: Vec<Form>,
 }
 
 pub struct Setting {
     pub site: Site,
     pub unit_factor: f64,
     pub looks: Looks,
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
     pub plan_view: (Uuid, bool),
 }
 
@@ -53,6 +55,10 @@ struct Ready {
     shapes: Vec<EntityType>,
     views: Vec<EntityType>,
     original: String,
+    whole_row: u64,
+    place: u64,
+    in_other_revisions: Vec<InRevision>,
+    reach: Reach,
 }
 
 struct Delivered {
@@ -64,6 +70,7 @@ struct Delivered {
 
 pub struct Prepared {
     form: Form,
+    other_revisions: Vec<Form>,
     kinds: Vec<Kind>,
     layers: Vec<LayerSpec>,
     deliveries: Vec<Delivered>,
@@ -77,8 +84,8 @@ fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
-pub fn project_datum(site: &Site) -> Option<u32> {
-    crate::gis::crs::in_netherlands(site.lon, site.lat).then_some(5709)
+pub fn project_datum(site: &Site) -> Option<Datum> {
+    crate::gis::crs::in_netherlands(site.lon, site.lat).then_some(Datum::NAP)
 }
 
 pub fn plan_view() -> Result<(Uuid, bool), String> {
@@ -107,7 +114,7 @@ fn view_record(id: Uuid, looks: &Looks) -> Named {
     )
 }
 
-fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, border: Option<&Border>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
+fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, border: Option<&Border>, kind: &Kind) -> Result<(Geometry, Placed, Reach), String> {
     use meaning::Geometry as G;
     let placed = match parts.first().map(|p| &p.geometry) {
         Some(G::Point(v)) => Placed::Point { at: to(v.x, v.y)?, radius: 0.0 },
@@ -138,7 +145,7 @@ fn geometry(parts: &[Part], to: &dyn Fn(f64, f64) -> Result<[f64; 2], String>, b
         }
         None => return Err(tr("geen geometrie", "no geometry").into()),
     };
-    fitted(placed, border, cut)
+    fitted(placed, border, kind)
 }
 
 fn geometry_of(placed: &Placed) -> Geometry {
@@ -149,13 +156,16 @@ fn geometry_of(placed: &Placed) -> Geometry {
     }
 }
 
-pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Result<(Geometry, Placed, Reach), String> {
+pub(crate) fn fitted(placed: Placed, border: Option<&Border>, kind: &Kind) -> Result<(Geometry, Placed, Reach), String> {
     let Some(border) = border else { return Ok((geometry_of(&placed), placed, Reach::Inside)) };
     let reach = match border.holds(&placed)? {
         true => Reach::Inside,
-        false if cut => Reach::Cut,
+        false if kind.cut_at_area => Reach::Cut,
         false => Reach::Outside,
     };
+    if let (Reach::Cut, true, Placed::Areas(polygons)) = (reach, kind.is_a_boundary(), &placed) {
+        return boundary_within(polygons, border);
+    }
     let placed = match placed {
         Placed::Lines(lines) if reach == Reach::Cut => Placed::Lines(border.cut_lines(&lines)?),
         Placed::Areas(polygons) if reach == Reach::Cut => Placed::Areas(border.cut_areas(&polygons)?),
@@ -167,42 +177,222 @@ pub(crate) fn fitted(placed: Placed, border: Option<&Border>, cut: bool) -> Resu
         Placed::Areas(polygons) => polygons.is_empty(),
     };
     if nothing_left {
-        return Err(tr("ligt buiten het projectgebied", "lies outside the project area").into());
+        return Err(outside_the_area());
     }
     Ok((geometry_of(&placed), placed, reach))
+}
+
+fn boundary_within(polygons: &[Vec<Vec<[f64; 2]>>], border: &Border) -> Result<(Geometry, Placed, Reach), String> {
+    let within = Placed::Areas(border.cut_areas(polygons)?);
+    let Some(middle) = plan::anchor(&within) else { return Err(outside_the_area()) };
+    let lines = border.outline_within(polygons)?;
+    let (placed, reach) = if lines.is_empty() { (Placed::Point { at: middle, radius: 0.0 }, Reach::Around) } else { (Placed::Lines(lines), Reach::Cut) };
+    Ok((geometry_of(&placed), placed, reach))
+}
+
+fn outside_the_area() -> String {
+    tr("ligt buiten het projectgebied", "lies outside the project area").into()
 }
 
 fn source_of(thing: &Thing, feature: &Json) -> Option<String> {
     thing.identifier.clone().or_else(|| meaning::id(&feature["id"]))
 }
 
-fn content(text: &str) -> u64 {
+fn without_its_id(mut feature: Json) -> Json {
+    feature.as_object_mut().map(|f| f.remove("id"));
+    feature["properties"].as_object_mut().map(|p| p.remove(OWN_ID));
+    feature
+}
+
+pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
+    let supplied = without_results(feature.clone(), form.meaning(layer));
+    let text = if form.has_passing_ids(layer) { without_its_id(supplied) } else { supplied }.to_string();
+    hash_of(&text)
+}
+
+fn hash_of(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+fn content_both_read(one: &Form, other: &Form, layer: &str, row: &Json) -> u64 {
+    let mut row = without_its_id(other.only_what_is_read(layer, one.only_what_is_read(layer, row.clone())));
+    if let Some(properties) = row["properties"].as_object_mut() {
+        properties.retain(|field, _| ![one, other].iter().filter_map(|form| form.meaning(layer)).any(|m| m.identifier.contains(field)));
+    }
+    content(one, layer, &row)
+}
+
+type KindAndLayer = (String, String);
+
+fn without_heights(geometry: &Json) -> Json {
+    match geometry {
+        Json::Array(position) if position.first().is_some_and(Json::is_number) => position.iter().take(2).map(Json::as_f64).collect(),
+        Json::Array(parts) => parts.iter().map(without_heights).collect(),
+        Json::Object(fields) => fields.iter().map(|(name, value)| (name.clone(), without_heights(value))).collect(),
+        other => other.clone(),
+    }
+}
+
+fn place_of(feature: &Json) -> u64 {
+    hash_of(&without_heights(&feature["geometry"]).to_string())
+}
+
+fn revision_of(form: &Form) -> String {
+    format!("{}@{}", form.id, form.revision)
+}
+
+impl Ready {
+    fn kind_and_layer(&self) -> KindAndLayer {
+        (without_revision(&self.kind).to_string(), self.record.origin.as_ref().map(|o| o.layer.clone()).unwrap_or_default())
+    }
+
+    fn number(&self) -> Option<&str> {
+        self.record.origin.as_ref()?.source.as_deref()
+    }
+
+    fn has_another_number_than(&self, e: &Earlier) -> bool {
+        let differ = |a: Option<&str>, b: Option<&str>| a.zip(b).is_some_and(|(a, b)| a != b);
+        differ(self.number().filter(|_| self.stable), e.number_now.as_deref()) || self.in_other_revisions.iter().any(|r| r.form == e.form && differ(r.number.as_deref(), e.number.as_deref()))
+    }
+}
+
+struct InRevision {
+    form: String,
+    number: Option<String>,
+    content: u64,
+}
+
+impl InRevision {
+    fn of(other: &Form, now: &Form, layer: &str, delivered: &Json) -> InRevision {
+        let stable = other.meaning(layer).is_some_and(|m| m.proven_stable());
+        let number = meaning::identifier_of(other, layer, delivered).filter(|_| stable);
+        InRevision { form: revision_of(other), number, content: content_both_read(now, other, layer, delivered) }
+    }
+}
+
+type Saved = (Uuid, u32);
+
+struct Earlier {
+    form: String,
+    saved: Saved,
+    place: u64,
+    number: Option<String>,
+    number_now: Option<String>,
+    content: Option<u64>,
 }
 
 #[derive(Default)]
 struct Here {
-    ids: HashMap<(String, String, String), Uuid>,
-    contents: HashMap<(String, String, u64), Uuid>,
+    ids: HashMap<(String, String, String), Saved>,
+    contents: HashMap<(String, String, u64), Saved>,
+    of_other_revisions: HashMap<KindAndLayer, Vec<Earlier>>,
 }
 
 impl Here {
-    fn delivered(&self, t: &Ready) -> Option<Uuid> {
+    fn delivered(&self, coming: &[&Ready]) -> HashMap<Uuid, Saved> {
+        let mut found: HashMap<Uuid, Saved> = coming.iter().filter_map(|t| Some((t.id, self.of_this_revision(t)?))).collect();
+        let used: HashSet<Saved> = found.values().copied().collect();
+        let mut left: HashMap<KindAndLayer, Vec<&Ready>> = HashMap::new();
+        for t in coming.iter().filter(|t| !found.contains_key(&t.id)) {
+            left.entry(t.kind_and_layer()).or_default().push(t);
+        }
+        for (key, coming) in left {
+            let there = self.of_other_revisions.get(&key).into_iter().flatten().filter(|e| !used.contains(&e.saved)).collect();
+            found.extend(one_to_one(coming, there));
+        }
+        found
+    }
+
+    fn of_this_revision(&self, t: &Ready) -> Option<Saved> {
         let o = t.record.origin.as_ref()?;
-        let kind = without_revision(&t.kind).to_string();
-        match (&o.source, t.stable) {
-            (Some(source), true) => self.ids.get(&(kind, o.layer.clone(), source.clone())).copied(),
-            _ => self.contents.get(&(kind, o.layer.clone(), o.content)).copied(),
+        let (kind, layer) = t.kind_and_layer();
+        match &o.source {
+            Some(number) if t.stable => self.ids.get(&(kind, layer, number.clone())),
+            _ => [o.content, t.whole_row].into_iter().find_map(|content| self.contents.get(&(kind.clone(), layer.clone(), content))),
+        }
+        .copied()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Evidence {
+    NumberNow,
+    NumberThenInPlace,
+    NumberThen,
+    ContentInPlace,
+    NumberKeptInPlace,
+}
+
+type Clue<'a> = (&'a str, &'a str, u64, u64);
+
+impl Evidence {
+    const FROM_THE_SUREST_ON: [Evidence; 5] = [Evidence::NumberNow, Evidence::NumberThenInPlace, Evidence::NumberThen, Evidence::ContentInPlace, Evidence::NumberKeptInPlace];
+
+    fn in_the_drawing(self, e: &Earlier) -> Option<Clue<'_>> {
+        Some(match self {
+            Evidence::NumberNow => ("", e.number_now.as_deref()?, 0, 0),
+            Evidence::NumberThenInPlace => (&e.form, e.number.as_deref()?, e.place, 0),
+            Evidence::NumberThen => (&e.form, e.number.as_deref()?, 0, 0),
+            Evidence::ContentInPlace => (&e.form, "", e.place, e.content?),
+            Evidence::NumberKeptInPlace => ("", e.number.as_deref()?, e.place, 0),
+        })
+    }
+
+    fn coming(self, t: &Ready) -> Vec<Clue<'_>> {
+        let then = |place: u64| t.in_other_revisions.iter().filter_map(|r| Some((r.form.as_str(), r.number.as_deref()?, place, 0))).collect();
+        match self {
+            Evidence::NumberNow => t.number().map(|number| ("", number, 0, 0)).into_iter().collect(),
+            Evidence::NumberThenInPlace => then(t.place),
+            Evidence::NumberThen => then(0),
+            Evidence::ContentInPlace => t.in_other_revisions.iter().map(|r| (r.form.as_str(), "", t.place, r.content)).collect(),
+            Evidence::NumberKeptInPlace => t.number().filter(|_| t.stable).map(|number| ("", number, t.place, 0)).into_iter().collect(),
         }
     }
+
+    fn holds_between(self, t: &Ready, e: &Earlier) -> bool {
+        matches!(self, Evidence::NumberNow | Evidence::NumberThenInPlace | Evidence::NumberThen) || !t.has_another_number_than(e)
+    }
+}
+
+fn one_to_one(mut coming: Vec<&Ready>, there: Vec<&Earlier>) -> Vec<(Uuid, Saved)> {
+    let mut joined = Vec::new();
+    let mut used: HashSet<Saved> = HashSet::new();
+    for evidence in Evidence::FROM_THE_SUREST_ON {
+        let mut by_clue: HashMap<Clue, Vec<&Earlier>> = HashMap::new();
+        for (clue, e) in there.iter().filter_map(|e| Some((evidence.in_the_drawing(e)?, *e))) {
+            by_clue.entry(clue).or_default().push(e);
+        }
+        coming.retain(|t| {
+            let same = evidence.coming(t).iter().filter_map(|clue| by_clue.get(clue)).flatten().find(|e| !used.contains(&e.saved) && evidence.holds_between(t, e)).map(|e| e.saved);
+            used.extend(same);
+            joined.extend(same.map(|saved| (t.id, saved)));
+            same.is_none()
+        });
+    }
+    let mut left_in_place: HashMap<u64, (Vec<&Ready>, Vec<&Earlier>)> = HashMap::new();
+    for t in coming {
+        left_in_place.entry(t.place).or_default().0.push(t);
+    }
+    for e in there.into_iter().filter(|e| !used.contains(&e.saved)) {
+        left_in_place.entry(e.place).or_default().1.push(e);
+    }
+    for (coming, mut there) in left_in_place.into_values() {
+        if let [t] = coming[..] {
+            there.retain(|e| !t.has_another_number_than(e));
+            if let [e] = there[..] {
+                joined.push((t.id, e.saved));
+            }
+        }
+    }
+    joined
 }
 
 fn supplier(address: &str) -> String {
     address.trim_end_matches('/').to_ascii_lowercase()
 }
 
-pub(crate) fn datum_of(thing: &Thing) -> (Option<u32>, bool) {
-    let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
+    let mut count: BTreeMap<Datum, usize> = BTreeMap::new();
     let mut missing = false;
     for v in thing.properties.values() {
         if let Value::Elevation(e) = v {
@@ -218,7 +408,6 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<u32>, bool) {
 pub(crate) fn record_of(kind: &Kind, thing: &Thing, origin: Origin) -> Record {
     let mut r = Record::new(&kind.id());
     r.status.push((Layer::Supplied, thing.status));
-    r.datum = datum_of(thing).0;
     r.origin = Some(origin);
     for (name, v) in &thing.properties {
         r.set(name, Layer::Supplied, v.clone());
@@ -250,6 +439,26 @@ pub(crate) fn wear(e: &mut EntityType, look: &Look) {
     }
 }
 
+pub(crate) fn layer_of_the_user(kind: &Kind, before: Option<&Record>, looks: &Looks, e: &EntityType) -> Option<String> {
+    let layer = &e.common().layer;
+    let given = looks.gives(&kind.kind, &|p| before.and_then(|r| r.effective(p)).cloned(), layer);
+    (!given).then(|| layer.clone())
+}
+
+pub(crate) fn wear_again(e: &mut EntityType, kind: &Kind, before: Option<&Record>, look: &Look, looks: &Looks) -> bool {
+    if e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+        wear(e, look);
+        return false;
+    }
+    let own = layer_of_the_user(kind, before, looks, e);
+    wear(e, look);
+    let given = own.is_none();
+    if let Some(layer) = own {
+        e.common_mut().layer = layer;
+    }
+    given
+}
+
 pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, mut placed: Placed, looks: &Looks, unit_factor: f64) -> Result<Built, String> {
     let look = shape_look(kind, r, looks);
     let radius = match (&kind.bind, &geometry) {
@@ -257,7 +466,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             Value::Number(d) if d > 0.0 => d / 2.0 * unit_factor,
             _ => bind.radius.placeholder * unit_factor,
         }),
-        (None, Geometry::Point(_)) if !kind.text_only => Some(looks.paper(1.0)),
+        (None, Geometry::Point(_)) if !kind.text_only && kind.shape == Shape::Point => Some(looks.paper(1.0)),
         _ => None,
     };
     if let (Placed::Point { radius: at, .. }, Some(radius)) = (&mut placed, radius) {
@@ -265,7 +474,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
     }
     let parts = shape::parts(&geometry, &look.layer.name, radius);
     r.fp = shape::fingerprint(parts.iter().map(|p| &p.entity));
-    let data = r.encode()?;
+    let node = r.node(id, kind)?;
     let ltscale = looks.paper(1.0);
     let shapes = parts
         .into_iter()
@@ -275,16 +484,16 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             let c = e.common_mut();
             c.linetype_scale = ltscale;
             c.extended_data.add_record(crate::identity::thing_part(id, p.part, p.ring, p.path));
-            c.extended_data.add_record(data.clone());
-            (p.part, p.ring, e)
+            node.onto(&mut e)?;
+            Ok((p.part, p.ring, e))
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     Ok(Built { shapes, placed, layer: look.layer })
 }
 
-fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<(Ready, Reach), String> {
+fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<Ready, String> {
     let to = |x: f64, y: f64| -> Result<[f64; 2], String> { Ok(setting.site.to_drawing(transform.apply([x, y])?, setting.unit_factor)) };
-    let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind.cut_at_area)?;
+    let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind)?;
     let id = Uuid::new_v4();
     let mut r = record_of(kind, thing, origin);
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
@@ -300,13 +509,14 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
             })
             .collect()
     };
-    Ok((Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new() }, reach))
+    Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), whole_row: 0, place: 0, in_other_revisions: Vec::new(), reach })
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Reach {
     Inside,
     Cut,
+    Around,
     Outside,
 }
 
@@ -338,7 +548,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
-        let delivery = fetch::fetch(fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: request.key.as_deref(), most: None, cancelled })?;
+        let fetch_request = || fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, cancelled, progress };
+        let mut delivery = fetch::fetch(fetch_request())?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
             return Err(cancelled_text());
@@ -359,14 +570,20 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(nowhere) = delivery.without_position() {
             report["without_position"] = json!(nowhere);
         }
+        if let Some(both) = delivery.two_shapes() {
+            report["two_shapes"] = json!(both);
+        }
+        if let Some(earlier) = delivery.earlier_companion() {
+            report["earlier_companion"] = json!(earlier);
+        }
         if let Some(assumed) = delivery.code_page_assumed() {
             report["code_page_assumed"] = json!(assumed);
         }
-        if let Some(missing) = delivery.companions_refused() {
-            report["companions_refused"] = json!(missing);
-        }
         if let Some(why) = delivery.nothing_here() {
             report["nothing_here"] = json!(why);
+        }
+        if let Some(release) = delivery.notes.iter().find_map(|n| if let fetch::Note::ReadParts { release, .. } = n { release.as_ref() } else { None }) {
+            report["release"] = json!(release);
         }
         if left_out > 0 {
             report["left_out"] = json!(left_out);
@@ -380,15 +597,16 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
             continue;
         }
+        let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
         let outcome = meaning::objects(&request.form, layer, &request.kinds, &delivery.features)?;
+        report["measured_series"] = json!(measured.lines());
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
-        let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
         let mut seen = std::collections::BTreeMap::<&str, usize>::new();
         for identifier in outcome.things.iter().filter_map(|t| t.identifier.as_deref()) {
@@ -404,6 +622,14 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         let id = Uuid::new_v4();
         let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "reason": r.reason})).collect();
+        let mut causes: BTreeMap<String, (usize, HashMap<String, usize>)> = BTreeMap::new();
+        for r in &outcome.refused {
+            let (objects, words) = causes.entry(r.cause.clone()).or_default();
+            *objects += 1;
+            if let Some(word) = &r.word {
+                *words.entry(word.clone()).or_default() += 1;
+            }
+        }
         let mut features = delivery.features;
         let mut things = Vec::with_capacity(outcome.things.len());
         let mut datums: BTreeMap<String, usize> = BTreeMap::new();
@@ -415,22 +641,21 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                 return Err(cancelled_text());
             }
             let Some(kind) = request.kinds.get(&thing.kind) else { continue };
-            let feature = std::mem::take(&mut features[thing.row]);
+            let delivered = std::mem::take(&mut features[thing.row]);
+            let whole_row = content(&request.form, layer, &delivered);
+            let in_other_revisions = request.other_revisions.iter().map(|other| InRevision::of(other, &request.form, layer, &delivered)).collect();
+            let place = place_of(&delivered);
+            let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
-            let original = feature.to_string();
-            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content: content(&original), source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone() };
+            let content = content(&request.form, layer, &feature);
+            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: Default::default() };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
-                Ok((mut r, reach)) => {
-                    match reach {
-                        Reach::Cut => *reached.entry("cut_at_area").or_default() += 1,
-                        Reach::Outside => *reached.entry("reach_outside_area").or_default() += 1,
-                        Reach::Inside => {}
-                    }
+                Ok(mut r) => {
                     let (datum, without) = datum_of(thing);
                     if let Some(d) = datum {
-                        *datums.entry(format!("EPSG:{d}")).or_default() += 1;
+                        *datums.entry(d.to_string()).or_default() += 1;
                         if setting.datum.is_some_and(|p| p != d) {
                             differs += 1;
                         }
@@ -438,14 +663,20 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     if without {
                         missing += 1;
                     }
-                    r.original = original;
+                    r.original = feature.to_string();
+                    r.whole_row = whole_row;
+                    r.place = place;
+                    r.in_other_revisions = in_other_revisions;
                     used.entry(kind.id()).or_insert_with(|| kind.clone());
                     if let Some(why) = outcome.no_start.get(&thing.row) {
                         *no_start.entry(*why).or_default() += 1;
                     }
                     things.push(r);
                 }
-                Err(reason) => refused.push(json!({"row": thing.row, "source": source, "reason": reason})),
+                Err(reason) => {
+                    causes.entry(reason.clone()).or_default().0 += 1;
+                    refused.push(json!({"row": thing.row, "source": source, "reason": reason}));
+                }
             }
         }
         drop(features);
@@ -463,13 +694,15 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             routes_without_grid.extend(placement.routes());
         }
         *timings.entry("build_ms").or_default() += built.elapsed().as_millis() as u64;
-        for (what, n) in reached {
-            report[what] = json!(n);
-        }
         for (why, n) in no_start {
             report[why.field()] = json!(n);
         }
         report["refused"] = json!(refused.len());
+        report["refused_because"] = causes.into_iter().map(|(cause, (objects, words))| {
+            let others = words.len().saturating_sub(WORDS_NAMED);
+            let words: Vec<Json> = fetch::most_frequent(words, WORDS_NAMED).into_iter().map(|(word, objects)| json!({"word": word, "count": objects})).collect();
+            json!({"cause": cause, "count": objects, "words": words, "other_words": others})
+        }).collect();
         refused.truncate(50);
         report["refusals"] = Json::Array(refused);
         report["unknown"] = json!(unknowns(&things));
@@ -492,14 +725,20 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(answered) = request.form.answered_for() {
             report["use_answered_by"] = json!(answered);
         }
-        if request.form.meaning(layer).is_some_and(|m| m.status.is_none()) {
-            report["status_unstated"] = json!(tr("Het formulier zegt niets over de status; alles staat er met status onbekend.", "The form says nothing about status; everything was placed with status unknown."));
+        if things.iter().any(|t| status_of(&t.record) == Status::Unknown) {
+            report["status_unstated"] = json!(tr("Waar de leverancier geen status vermeldt, staat bij het object ‘niet vermeld’ en is het getekend als bestaand.", "Where the supplier states no status, the object says ‘not stated’ and is drawn like an existing one."));
         }
         let accuracy = request.form.accuracy(layer, transform.accuracy());
+        if let Some(caution) = request.form.meaning(layer).and_then(|m| m.quality.as_ref()).and_then(|q| q.statements().into_iter().next()).filter(|_| request.form.subject.is_some_and(crate::sources::form::Subject::draws_lines_of_law)) {
+            report["caution"] = json!(format!("{} «{caution}»", tr("de leverancier zegt:", "the supplier says:")));
+        }
+        if let Some(updated) = &delivery.updated {
+            report["updated"] = json!(updated);
+        }
         let position = placement.note(&setting.site.crs).unwrap_or_else(|| if transform.accuracy().metres() == 0.0 {
             tr("Geen omzetting nodig: de posities staan precies zoals de leverancier ze levert; hoe nauwkeurig ze zijn, zegt alleen de leverancier.", "No conversion needed: positions are exactly as the supplier delivers them; how accurate they are is the supplier's to say.").into()
         } else {
-            transform.accuracy().describe()
+            format!("{} {}", tr("omgerekend naar het stelsel van de tekening,", "converted to the drawing's coordinate system,"), transform.accuracy().describe())
         });
         let position = request.form.with_position_doubt(layer, position);
         report["position"] = json!({
@@ -507,19 +746,20 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "says": position,
         });
         report["datum"] = json!({
-            "project": setting.datum.map(|d| format!("EPSG:{d}")),
+            "project": setting.datum.map(|d| d.to_string()),
             "things": datums,
             "differs": differs,
             "missing": missing,
         });
+        let area = serde_json::to_string(&request.area).unwrap_or_default();
         let header = originals::Header {
             form: form_id.clone(),
             address: request.form.url.clone(),
-            area: serde_json::to_string(&request.area).unwrap_or_default(),
+            area: area.clone(),
             time: delivery.at.clone(),
             count: things.len() as u32,
             licence: request.form.licence_said(),
-            attribution: request.form.attribution.clone(),
+            attribution: request.form.credit_at(&delivery.at),
             complete: delivery.complete,
             fields: Vec::new(),
             crs: delivery.crs.clone(),
@@ -529,11 +769,12 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
+            project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
     timings.insert("prepare_ms", t0.elapsed().as_millis() as u64);
-    Ok(Prepared { form: request.form, kinds: used.into_values().collect(), layers: layers.into_values().collect(), deliveries, plan_view: setting.plan_view, looks: setting.looks, again: request.again, timings })
+    Ok(Prepared { form: request.form, other_revisions: request.other_revisions, kinds: used.into_values().collect(), layers: layers.into_values().collect(), deliveries, plan_view: setting.plan_view, looks: setting.looks, again: request.again, timings })
 }
 
 impl Prepared {
@@ -543,6 +784,29 @@ impl Prepared {
             short.into_iter().chain([d.report["without_grid"].clone()])
         }).filter_map(|s| s.as_str().map(str::to_owned)).collect()
     }
+}
+
+pub(crate) fn placed_in() -> Vec<Area> {
+    let mut areas: Vec<Area> = Vec::new();
+    for area in earlier_deliveries().unwrap_or_default().values().flat_map(|header| super::update::areas_of(&header.area)) {
+        if !areas.contains(&area) {
+            areas.push(area);
+        }
+    }
+    areas
+}
+
+pub(crate) fn runs_on(geometry: &Geometry, kind: &Kind, areas: &[Area], borders: &Borders) -> bool {
+    if !kind.cut_at_area {
+        return false;
+    }
+    let along = |border: &Border, a: [f64; 2], b: [f64; 2]| border.runs_through(a) && border.runs_through(b);
+    let cut_by = |border: &Border| match geometry {
+        Geometry::Point(_) => kind.is_a_boundary(),
+        Geometry::Lines(lines) => lines.iter().filter_map(|line| line.first().zip(line.last())).any(|(a, b)| [a, b].into_iter().any(|p| border.runs_through([p[0], p[1]]))),
+        Geometry::Areas(polygons) => polygons.iter().flatten().any(|ring| (0..ring.len()).any(|i| along(border, ring[i], ring[(i + 1) % ring.len()]))),
+    };
+    areas.iter().filter_map(|area| borders.of(area).ok()).any(|border| cut_by(&border))
 }
 
 pub fn cancelled_text() -> String {
@@ -563,23 +827,46 @@ fn earlier_deliveries() -> Result<HashMap<Uuid, originals::Header>, String> {
     Ok(out)
 }
 
-fn here(doc: &CadDocument, form: &Form, earlier: &HashMap<Uuid, originals::Header>) -> Here {
+fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &HashMap<Uuid, originals::Header>) -> Result<Here, String> {
     let ours = supplier(&form.url);
     let same = |o: &Origin| o.form.split('@').next() == Some(form.id.as_str()) || earlier.get(&o.delivery).is_some_and(|h| supplier(&h.address) == ours);
     let mut found = Here::default();
+    let mut by_another_revision: BTreeMap<Uuid, BTreeMap<(KindAndLayer, u32), String>> = BTreeMap::new();
     for e in doc.entities() {
-        let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
-        if let Read::Thing(r) = Record::decode(data) {
+        if let Some(Read::Thing(r)) = record::of(e) {
             let kind = without_revision(&r.kind).to_string();
             if let Some(o) = r.origin.filter(same) {
-                found.contents.insert((kind.clone(), o.layer.clone(), o.content), o.delivery);
-                if let Some(source) = o.source {
-                    found.ids.insert((kind, o.layer, source), o.delivery);
+                let saved = (o.delivery, o.row);
+                found.contents.insert((kind.clone(), o.layer.clone(), o.content), saved);
+                if another_revision(&o.form, form) {
+                    by_another_revision.entry(o.delivery).or_default().insert(((kind, o.layer), o.row), o.form);
+                } else if let Some(source) = o.source {
+                    found.ids.insert((kind, o.layer, source), saved);
                 }
             }
         }
     }
-    found
+    for (delivery, things) in by_another_revision {
+        for ((key, made_with, row), feature) in originals::features(&delivery, things.into_iter().map(|((key, row), made_with)| ((key, made_with, row), row)))? {
+            let feature: Json = serde_json::from_str(&feature).unwrap_or_default();
+            let (_, layer) = &key;
+            let other = other_revisions.iter().find(|other| revision_of(other) == made_with);
+            let one = Earlier {
+                saved: (delivery, row),
+                place: place_of(&feature),
+                number: other.and_then(|other| meaning::identifier_of(other, layer, &feature)),
+                number_now: meaning::identifier_of(form, layer, &feature),
+                content: other.map(|other| content_both_read(form, other, layer, &feature)),
+                form: made_with,
+            };
+            found.of_other_revisions.entry(key).or_default().push(one);
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn another_revision(used: &str, form: &Form) -> bool {
+    used.split_once('@').is_some_and(|(id, revision)| id == form.id && revision != form.revision.to_string())
 }
 
 fn already_from(found: BTreeMap<Uuid, usize>, earlier: &HashMap<Uuid, originals::Header>) -> Json {
@@ -598,17 +885,20 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let t0 = Instant::now();
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
-    let here = here(&doc, &p.form, &earlier);
+    let here = here(&doc, &p.form, &p.other_revisions, &earlier)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     drop(doc);
     let again = p.again;
+    let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>());
     let mut found: BTreeMap<Uuid, usize> = BTreeMap::new();
+    let mut asked_for_the_project: BTreeMap<Uuid, String> = BTreeMap::new();
     for d in &mut p.deliveries {
         let mut there = 0usize;
-        d.things.retain(|t| match here.delivered(t) {
-            Some(delivery) => {
+        d.things.retain(|t| match delivered.get(&t.id) {
+            Some(&(delivery, _)) => {
                 *found.entry(delivery).or_default() += 1;
+                asked_for_the_project.entry(delivery).or_insert_with(|| d.header.project_area.clone());
                 there += 1;
                 again
             }
@@ -616,6 +906,12 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         });
         d.report["already"] = json!(there);
         d.report["placed"] = json!(d.things.len());
+        for (what, reach) in [("cut_at_area", Reach::Cut), ("around_area", Reach::Around), ("reach_outside_area", Reach::Outside)] {
+            let reached = d.things.iter().filter(|t| t.reach == reach).count();
+            if reached > 0 {
+                d.report[what] = json!(reached);
+            }
+        }
         let anonymous = d.things.iter().filter(|t| t.record.origin.as_ref().is_some_and(|o| o.source.is_none())).count();
         if anonymous > 0 {
             d.report["without_identifier"] = json!(anonymous);
@@ -625,9 +921,10 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             if let Some(o) = t.record.origin.as_mut() {
                 if o.row != row as u32 {
                     o.row = row as u32;
-                    let data = t.record.encode()?;
+                    let kind = p.kinds.iter().find(|k| k.id() == t.record.kind).ok_or_else(|| t.record.kind.clone())?;
+                    let node = t.record.node(t.id, kind)?;
                     for e in &mut t.shapes {
-                        e.common_mut().extended_data.upsert_record(data.clone());
+                        node.onto(e)?;
                     }
                 }
             }
@@ -642,6 +939,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         "already": already,
         "already_from": already_from(found, &earlier),
         "again": again,
+        "earlier_revisions": earlier.values().map(|h| h.form.as_str()).filter(|used| another_revision(used, &p.form)).collect::<BTreeSet<_>>(),
         "elsewhere": elsewhere.iter().map(|(layer, metres)| json!({"layer": layer, "metres": metres})).collect::<Vec<_>>(),
         "refused": p.deliveries.iter().map(|d| d.report["refused"].as_u64().unwrap_or(0)).sum::<u64>(),
         "standard": p.looks.standard,
@@ -650,12 +948,20 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     if placed == 0 && p.deliveries.iter().any(|d| d.report["held_back"].is_string()) {
         return Err(says(&report));
     }
+    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
+    let mut puts: Vec<bridge::Put> = asked_for_the_project.into_iter().filter_map(|(delivery, project_area)| {
+        let header = earlier.get(&delivery).filter(|h| !project_area.is_empty() && h.project_area != project_area)?;
+        let (name, entries) = originals::header(&originals::Header { project_area, ..header.clone() });
+        Some((originals::path(&delivery), name, entries))
+    }).collect();
     if placed == 0 {
+        if !puts.is_empty() {
+            bridge::burst(bridge::Burst { updates: puts, ..burst })?;
+        }
         report["timings"] = json!(p.timings);
         return Ok((report, Vec::new()));
     }
     let built = Instant::now();
-    let mut burst = bridge::Burst { label: tr("Open Infra: bron plaatsen", "Open Infra: place source").into(), ..Default::default() };
     for spec in p.layers.iter().filter(|s| !layers_here.contains(&s.name.to_ascii_uppercase())) {
         let (linetype, config) = bridge::layer_to_add(spec);
         burst.linetypes.extend(linetype);
@@ -674,7 +980,6 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         }
     }
     let count = burst.entities.len();
-    let mut puts: Vec<bridge::Put> = Vec::new();
     let mut list: Vec<String> = bridge::xrecords_list(&path(DELIVERY_PATH))?
         .into_iter()
         .filter(|(n, _)| n.eq_ignore_ascii_case("LIST"))
@@ -728,6 +1033,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     records.push(journal::change_record(&change)?);
     records.push(journal::head(change.seq + 1));
     puts.extend(records.into_iter().map(|(name, entries)| (path(journal::PATH), name, entries)));
+    puts.extend(super::schema::missing()?.map(|(name, entries)| (path(super::schema::PATH), name, entries)));
     let before = bridge::xrecords_present(&puts.iter().map(|(p, n, _)| (p.clone(), n.clone())).collect::<Vec<_>>())?;
     let mut back = bridge::Burst { label: tr("Open Infra: bron teruggenomen", "Open Infra: source taken back").into(), ..Default::default() };
     for ((at, name, entries), old) in puts.into_iter().zip(before) {
@@ -849,7 +1155,56 @@ pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
 
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
-    distinct(["companions_refused", "code_page_assumed", "without_position"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
+    distinct(["earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
+}
+
+pub fn measured_series(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().flat_map(|l| l["measured_series"].as_array().into_iter().flatten()).filter_map(Json::as_str))
+}
+
+const WORDS_NAMED: usize = 3;
+
+pub fn refused(report: &Json) -> Option<String> {
+    const CAUSES_NAMED: usize = 3;
+    let mut causes: BTreeMap<&str, (u64, HashMap<String, usize>, bool)> = BTreeMap::new();
+    for because in report["layers"].as_array().into_iter().flatten().flat_map(|l| l["refused_because"].as_array().into_iter().flatten()) {
+        let (objects, words, others) = causes.entry(because["cause"].as_str().unwrap_or_default()).or_default();
+        *objects += because["count"].as_u64().unwrap_or(0);
+        *others |= because["other_words"].as_u64().is_some_and(|n| n > 0);
+        for named in because["words"].as_array().into_iter().flatten() {
+            *words.entry(named["word"].as_str().unwrap_or_default().to_owned()).or_default() += named["count"].as_u64().unwrap_or(0) as usize;
+        }
+    }
+    let mut causes: Vec<_> = causes.into_iter().collect();
+    causes.sort_by_key(|(_, (objects, ..))| std::cmp::Reverse(*objects));
+    let several = causes.len() > 1;
+    let further = causes.len() > CAUSES_NAMED;
+    let mut said: Vec<String> = causes.into_iter().take(CAUSES_NAMED).map(|(cause, (objects, words, others))| {
+        let more = others || words.len() > WORDS_NAMED;
+        let some: Vec<String> = fetch::most_frequent(words, WORDS_NAMED).into_iter().map(|(word, _)| if word.is_empty() { tr("leeg", "empty").to_owned() } else { word }).collect();
+        let words = match some.len() {
+            0 => String::new(),
+            _ => format!(" = {}{}", some.join(", "), if more { ", …" } else { "" }),
+        };
+        let times = if several { format!(" ({objects})") } else { String::new() };
+        format!("{cause}{words}{times}")
+    }).collect();
+    said.extend(further.then(|| "…".to_owned()));
+    report["refused"].as_u64().filter(|n| *n > 0).map(|n| format!("{n} {}: {}", tr("niet geplaatst", "not placed"), said.join("; ")))
+}
+
+pub fn beyond_the_area(report: &Json) -> Vec<String> {
+    let total = |key: &str| report["layers"].as_array().into_iter().flatten().filter_map(|l| l[key].as_u64()).sum::<u64>();
+    let said = [
+        ("cut_at_area", tr("afgesneden op de rand van het gebied; alleen het deel erbinnen is getekend", "cut at the edge of the area; only the part inside is drawn")),
+        ("around_area", tr("om het hele gebied heen: er loopt hier geen grens, alleen de naam is getekend", "around the whole area: no boundary runs here, only the name is drawn")),
+    ];
+    said.into_iter().filter(|(key, _)| total(key) > 0).map(|(key, what)| format!("{} {what}", total(key))).collect()
+}
+
+pub fn updated(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["updated"].as_str())).into_iter()
+        .map(|day| format!("{} {day}", tr("bijgewerkt door de leverancier op", "last updated by the supplier on"))).collect()
 }
 
 pub fn says(report: &Json) -> String {
@@ -869,18 +1224,24 @@ pub fn says(report: &Json) -> String {
         };
         parts.push(format!("{} {what} ({})", n("already"), from.join(", ")));
     }
-    if n("refused") > 0 {
-        parts.push(format!("{} {}", n("refused"), tr("geweigerd", "refused")));
+    let earlier: Vec<&str> = report["earlier_revisions"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
+    if !earlier.is_empty() {
+        parts.push(format!("{} {}", tr("in deze tekening staan ook objecten uit een andere uitgave van dit formulier:", "this drawing also holds objects from another revision of this form:"), earlier.join(", ")));
     }
     if let Some(late) = report["views_follow"].as_str() {
         parts.push(late.to_string());
     }
     parts.extend(nothing_here(report));
+    parts.extend(refused(report));
     parts.extend(left_out_for_being_empty(report));
     parts.extend(said_of_the_file(report));
+    parts.extend(measured_series(report));
+    parts.extend(beyond_the_area(report));
     let layers: Vec<&Json> = report["layers"].as_array().into_iter().flatten().collect();
     let total = |key: &str| layers.iter().filter_map(|l| l[key].as_u64()).sum::<u64>();
     let once = |key: &str| distinct(layers.iter().filter_map(|l| l[key].as_str()));
+    parts.extend(["reading", "caution"].into_iter().flat_map(once));
+    parts.extend(updated(report));
     for layer in &layers {
         if let Some(held) = layer["held_back"].as_str() {
             parts.push(format!("{}: {held}", layer["layer"].as_str().unwrap_or("")));
@@ -895,14 +1256,12 @@ pub fn says(report: &Json) -> String {
     let counted = |key: &str, what: &str| Some(total(key)).filter(|n| *n > 0).map(|n| format!("{n} {what}"));
     let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();
     parts.extend((untold > 0).then(|| format!("{untold} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter"))));
-    if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
-        parts.push(tr("het filter van het formulier liep bij de leverancier; hoeveel het uitsloot zegt hij niet", "the form's filter ran at the supplier, which does not say how many it excluded").to_string());
-    }
     parts.extend(counted("copies", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
     parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
-    parts.extend(["reading", "use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
+    parts.extend(once("release").into_iter().map(|release| format!("{} {release}", tr("gelezen uit uitgave", "read from release"))));
+    parts.extend(["use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));
@@ -920,5 +1279,5 @@ pub fn says(report: &Json) -> String {
 }
 
 pub fn status_of(r: &Record) -> Status {
-    r.status.iter().rev().map(|(_, s)| *s).next().unwrap_or(Status::Existing)
+    r.status.iter().max_by_key(|(layer, _)| *layer).map_or(Status::Unknown, |(_, status)| *status)
 }

@@ -16,6 +16,7 @@ pub struct Theme {
     pub query: &'static str,
     pub label_tag: Option<&'static str>,
     pub default_on: bool,
+    pub nlcs: Option<(&'static str, &'static str)>,
     matcher: fn(&serde_json::Map<String, Value>, &str) -> bool,
 }
 
@@ -25,36 +26,44 @@ impl Theme {
     }
 }
 
+pub fn theme_of(layer: &str, data: &std::collections::BTreeMap<String, String>) -> Option<&'static Theme> {
+    THEMES.iter().find(|t| t.layer.eq_ignore_ascii_case(layer)).or_else(|| {
+        let from_osm = ["osm_id", "osm_way_id", "osm_type"].iter().any(|k| data.contains_key(*k));
+        let tags = from_osm.then(|| data.iter().map(|(k, v)| (k.clone(), Value::from(v.as_str()))).collect())?;
+        THEMES.iter().find(|t| t.matches(&tags, ""))
+    })
+}
+
 fn tag<'a>(t: &'a serde_json::Map<String, Value>, k: &str) -> &'a str {
     t.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
 pub const THEMES: &[Theme] = &[
-    Theme { id: "gebouwen", label: "Gebouwen", label_en: "Buildings", layer: "OSM-GEBOUWEN", aci: 30, default_on: true, label_tag: None,
+    Theme { id: "gebouwen", label: "Gebouwen", label_en: "Buildings", layer: "OSM-GEBOUWEN", aci: 30, default_on: true, label_tag: None, nlcs: Some(("OG", "BEBOUWING")),
         query: r#"way["building"]({bbox});relation["building"]({bbox});"#,
         matcher: |t, _| !tag(t, "building").is_empty() },
-    Theme { id: "wegen", label: "Wegen en paden", label_en: "Roads and paths", layer: "OSM-WEGEN", aci: 2, default_on: true, label_tag: Some("name"),
+    Theme { id: "wegen", label: "Wegen en paden", label_en: "Roads and paths", layer: "OSM-WEGEN", aci: 2, default_on: true, label_tag: Some("name"), nlcs: Some(("OG", "WEG")),
         query: r#"way["highway"]({bbox});"#,
         matcher: |t, _| !tag(t, "highway").is_empty() },
-    Theme { id: "spoor", label: "Spoor, tram en metro", label_en: "Rail, tram and metro", layer: "OSM-SPOOR", aci: 6, default_on: true, label_tag: None,
+    Theme { id: "spoor", label: "Spoor, tram en metro", label_en: "Rail, tram and metro", layer: "OSM-SPOOR", aci: 6, default_on: true, label_tag: None, nlcs: Some(("AM", "AS_SPOOR")),
         query: r#"way["railway"~"^(rail|tram|light_rail|subway|narrow_gauge|monorail)$"]({bbox});"#,
         matcher: |t, _| matches!(tag(t, "railway"), "rail" | "tram" | "light_rail" | "subway" | "narrow_gauge" | "monorail") },
-    Theme { id: "water", label: "Water en waterlopen", label_en: "Water and waterways", layer: "OSM-WATER", aci: 5, default_on: true, label_tag: Some("name"),
+    Theme { id: "water", label: "Water en waterlopen", label_en: "Water and waterways", layer: "OSM-WATER", aci: 5, default_on: true, label_tag: Some("name"), nlcs: Some(("OG", "WATER")),
         query: r#"way["waterway"]({bbox});way["natural"="water"]({bbox});relation["natural"="water"]({bbox});"#,
         matcher: |t, _| !tag(t, "waterway").is_empty() || tag(t, "natural") == "water" },
-    Theme { id: "kunstwerken", label: "Kunstwerken (bruggen, tunnels, viaducten)", label_en: "Structures (bridges, tunnels, viaducts)", layer: "OSM-KUNSTWERKEN", aci: 1, default_on: false, label_tag: Some("name"),
+    Theme { id: "kunstwerken", label: "Kunstwerken (bruggen, tunnels, viaducten)", label_en: "Structures (bridges, tunnels, viaducts)", layer: "OSM-KUNSTWERKEN", aci: 1, default_on: false, label_tag: Some("name"), nlcs: Some(("KW", "KUNSTWERK")),
         query: r#"way["man_made"="bridge"]({bbox});way["bridge"]["bridge"!="no"]({bbox});way["tunnel"]["tunnel"!="no"]({bbox});"#,
         matcher: |t, _| tag(t, "man_made") == "bridge" || !matches!(tag(t, "bridge"), "" | "no") || !matches!(tag(t, "tunnel"), "" | "no") },
-    Theme { id: "landgebruik", label: "Landgebruik", label_en: "Land use", layer: "OSM-LANDGEBRUIK", aci: 3, default_on: false, label_tag: None,
+    Theme { id: "landgebruik", label: "Landgebruik", label_en: "Land use", layer: "OSM-LANDGEBRUIK", aci: 3, default_on: false, label_tag: None, nlcs: None,
         query: r#"way["landuse"]({bbox});relation["landuse"]({bbox});"#,
         matcher: |t, _| !tag(t, "landuse").is_empty() },
-    Theme { id: "leidingen", label: "Kabels en leidingen (hoogspanning, pijpleidingen)", label_en: "Cables and utilities (power lines, pipelines)", layer: "OSM-KABELS-LEIDINGEN", aci: 9, default_on: false, label_tag: None,
+    Theme { id: "leidingen", label: "Kabels en leidingen (hoogspanning, pijpleidingen)", label_en: "Cables and utilities (power lines, pipelines)", layer: "OSM-KABELS-LEIDINGEN", aci: 9, default_on: false, label_tag: None, nlcs: None,
         query: r#"way["power"~"^(line|minor_line|cable)$"]({bbox});way["man_made"="pipeline"]({bbox});node["power"="tower"]({bbox});"#,
         matcher: |t, _| matches!(tag(t, "power"), "line" | "minor_line" | "cable" | "tower") || tag(t, "man_made") == "pipeline" },
-    Theme { id: "grenzen", label: "Terreingrenzen, hekken en keerwanden", label_en: "Boundaries, fences and retaining walls", layer: "OSM-GRENZEN", aci: 4, default_on: false, label_tag: None,
+    Theme { id: "grenzen", label: "Terreingrenzen, hekken en keerwanden", label_en: "Boundaries, fences and retaining walls", layer: "OSM-GRENZEN", aci: 4, default_on: false, label_tag: None, nlcs: None,
         query: r#"way["barrier"~"^(fence|wall|hedge|retaining_wall|guard_rail)$"]({bbox});"#,
         matcher: |t, _| matches!(tag(t, "barrier"), "fence" | "wall" | "hedge" | "retaining_wall" | "guard_rail") },
-    Theme { id: "huisnummers", label: "Huisnummers", label_en: "House numbers", layer: "OSM-ADRESSEN", aci: 8, default_on: false, label_tag: Some("addr:housenumber"),
+    Theme { id: "huisnummers", label: "Huisnummers", label_en: "House numbers", layer: "OSM-ADRESSEN", aci: 8, default_on: false, label_tag: Some("addr:housenumber"), nlcs: Some(("OG", "BEBOUWING_HUISNUMMER")),
         query: r#"node["addr:housenumber"]({bbox});"#,
         matcher: |t, kind| kind == "node" && !tag(t, "addr:housenumber").is_empty() },
 ];

@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east17",
-    "checked": "2026-12-22T20:28:59.220983624+01:00",
-    "digest": "7f3a4dfd83ac03e0",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:00:08.122367201+01:00",
+    "digest": "2acea389e5758a0c",
     "expect": {
       "values": [
         {
@@ -54,7 +54,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "cz-zabaged-spot-height",
   "label": {
@@ -99,7 +99,7 @@
       },
       "status": {
         "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/7_Terenni_relief/ft_ca030.html",
-        "says": "A point with given elevation that relates to the height of the terrain"
+        "says": "Geometric data source: aerial survey photos, LLS"
       }
     },
     "identifier": [
@@ -126,7 +126,7 @@
     "en": "Terrain points with elevation (Czechia, ZABAGED)"
   },
   "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "arcgis_layer",
   "terms": {

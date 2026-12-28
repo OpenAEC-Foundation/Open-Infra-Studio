@@ -2,9 +2,9 @@
   "attribution": "Basisregistratie Ondergrond (BRO), TNO Geologische Dienst Nederland, via PDOK",
   "axis_order": "auto",
   "check": {
-    "by": "checker-datum",
-    "checked": "2026-12-22T15:11:46.217559804+01:00",
-    "digest": "321b3b50bd101723",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:16:20.173349509+01:00",
+    "digest": "b61d113ed17ac4cb",
     "expect": {
       "values": [
         {
@@ -74,7 +74,7 @@
         }
       ]
     },
-    "result": "24 objects, 10 pieces of evidence found",
+    "result": "24 objects, 9 pieces of evidence found",
     "sample": {
       "area": [
         85890,
@@ -97,7 +97,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "forms-nl",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "nl-bro-groundwater-well",
   "label": {
@@ -148,10 +148,6 @@
       "properties.purpose": {
         "at": "page https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1/collections/gm_gmw?f=json",
         "says": "Een grondwatermonitoringput is een werk dat in een geboord gat is gerealiseerd om gedurende langere tijd veranderingen in het grondwater in een specifiek deel van de ondergrond te kunnen registreren."
-      },
-      "status": {
-        "at": "page https://docs.geostandaarden.nl/bro/gmw/",
-        "says": "De datum waarop de grondwatermonitoringput geheel of gedeeltelijk uit de ondergrond is verwijderd."
       }
     },
     "identifier": [
@@ -194,9 +190,6 @@
       "purpose": {
         "value": "groundwater"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -205,7 +198,7 @@
   },
   "provider": "TNO Geologische Dienst Nederland",
   "request_crs": "EPSG:4258",
-  "revision": 2,
+  "revision": 3,
   "subject": "subsurface",
   "technique": "ogcapi_features",
   "terms": {

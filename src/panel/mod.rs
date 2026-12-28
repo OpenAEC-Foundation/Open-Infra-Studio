@@ -14,6 +14,7 @@ use ocs_plugin_api::ipc::protocol::PluginRequest;
 use crate::lang::tr;
 use crate::sources::store;
 use crate::things::change::Question;
+use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
 
 pub const ID: &str = "openaec.open-infra.sources";
@@ -49,11 +50,12 @@ pub struct Panel {
     find: String,
     subject: usize,
     covering: usize,
-    key_typed: String,
+    keys_typed: std::collections::BTreeMap<String, String>,
     view_known: bool,
     site: Option<[f64; 4]>,
     counted: Option<(TextStyle, String)>,
     detail: Option<crate::sources::image::Detail>,
+    legend: bool,
     resolution: Option<f64>,
     asking: Option<home::Asking>,
     outcome: Vec<(TextStyle, String)>,
@@ -157,6 +159,7 @@ where
     }
     redraw(host);
     std::thread::spawn(move || {
+        crate::things::this_thread_heeds(Some(cancel.clone()));
         let stop = cancel.clone();
         let cancelled = move || stop.load(Ordering::SeqCst);
         let apply = work(&cancelled);
@@ -357,23 +360,23 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("find", "change") => refilter(panel, |p| p.find = text_of(value)),
         ("subject", "change") => refilter(panel, |p| p.subject = index.unwrap_or(0)),
         ("where", "change") => refilter(panel, |p| p.covering = index.unwrap_or(0)),
-        ("key", "change") => {
-            panel.key_typed = text_of(value);
+        (other, "change") if other.starts_with("key:") => {
+            panel.keys_typed.insert(other[4..].to_owned(), text_of(value));
             Next::Nothing
         }
-        ("key_save", "click") => {
-            let Some(kept) = kept else { return Next::Nothing };
-            let typed = panel.key_typed.trim().to_owned();
-            if typed.is_empty() {
-                panel.message = Some((TextStyle::Warning, tr("Typ eerst de sleutel.", "Type the key first.").into()));
-                return Next::Redraw;
-            }
-            panel.message = Some(match store::open(&kept.id).and_then(|(form, _)| store::save_key(&form, &typed)) {
-                Ok(()) => (TextStyle::Success, tr("Sleutel bewaard op deze computer; hij staat niet in het formulier.", "Key kept on this computer; it is not in the form.").into()),
-                Err(e) => (TextStyle::Danger, e),
+        (other, "click") if other.starts_with("key_save:") => {
+            let form_or_address = &other[9..];
+            let typed = panel.keys_typed.remove(form_or_address).unwrap_or_default().trim().to_owned();
+            let for_address = form_or_address.contains("://");
+            panel.message = Some(match typed.as_str() {
+                "" => (TextStyle::Warning, tr("Typ eerst de sleutel.", "Type the key first.").into()),
+                key => match store::save_key(form_or_address, key) {
+                    Ok(()) if for_address => (TextStyle::Success, tr("Sleutel bewaard op deze computer. Zoek het adres nu opnieuw op.", "Key kept on this computer. Now look the address up again.").into()),
+                    Ok(()) => (TextStyle::Success, tr("Sleutel bewaard op deze computer; hij staat niet in het formulier.", "Key kept on this computer; it is not in the form.").into()),
+                    Err(e) => (TextStyle::Danger, e),
+                },
             });
-            panel.key_typed.clear();
-            Next::Count
+            if for_address { Next::Redraw } else { Next::Count }
         }
         ("cancel", "click") if !panel.writing => {
             panel.cancel.store(true, Ordering::SeqCst);
@@ -387,6 +390,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             panel.picked = index.unwrap_or(0).min(home::shown(panel).len());
             panel.detail = None;
             panel.resolution = None;
+            panel.legend = false;
             panel.asking = None;
             panel.outcome.clear();
             panel.message = None;
@@ -399,6 +403,10 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("resolution", "change") => {
             panel.resolution = index.and_then(|i| i.checked_sub(1)).and_then(|i| home::resolutions(panel).get(i).copied());
             Next::Count
+        }
+        ("legend", "change") => {
+            panel.legend = on(value);
+            Next::Nothing
         }
         ("place", "click") if kept.is_some() && !busy => Next::Place,
         ("delete", "click") if kept.is_some() && !busy => {
@@ -472,7 +480,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("rows", "select" | "activate") => {
             panel.row = index.map_or(0, |i| i + 1);
             if let Some(row) = chosen::row(panel).cloned() {
-                panel.typed = if row.raw.is_empty() { String::new() } else if row.unit.is_empty() { row.raw.clone() } else { format!("{} {}", row.raw, row.unit) };
+                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, row.unit) };
                 panel.term = row.terms.iter().position(|(code, _)| *code == row.raw).unwrap_or(0);
             }
             Next::Redraw

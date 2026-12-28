@@ -2,9 +2,9 @@
   "attribution": "Agenzia delle Entrate, cartografia catastale (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west2",
-    "checked": "2026-12-22T11:38:16.447605799+01:00",
-    "digest": "60c806ecabc7e105",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:59:19.977685695+01:00",
+    "digest": "81d86cd01d6ab3da",
     "expect": {
       "values": [
         {
@@ -32,6 +32,9 @@
       "crs": "EPSG:25832"
     }
   },
+  "countries": [
+    "IT"
+  ],
   "coverage": {
     "box": [
       6.6,
@@ -41,9 +44,13 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "it-catasto-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
   "layers": [
     {
       "name": "CP:CadastralParcel"
@@ -74,8 +81,8 @@
         "says": "LABEL"
       },
       "status": {
-        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
-        "says": "Areas defined by cadastral registers or equivalent."
+        "at": "page https://wfs.cartografia.agenziaentrate.gov.it/inspire/wfs/owfs01.php?service=WFS&request=GetCapabilities&language=ita",
+        "says": "Servizio di download della cartografia catastale WFS (particelle e mappe catastali). Le informazioni sono allineate con la banca dati cartografica del Catasto"
       }
     },
     "identifier": [
@@ -96,17 +103,12 @@
       "all": "existing"
     }
   },
-  "label": {
-    "en": "Cadastral parcels",
-    "nl": "Kadastrale percelen"
-  },
-  "countries": ["IT"],
   "name": {
     "en": "Cadastral parcels of Italy",
     "it": "Particelle catastali"
   },
   "provider": "Agenzia delle Entrate",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

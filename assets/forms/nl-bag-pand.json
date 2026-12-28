@@ -2,9 +2,9 @@
   "attribution": "Basisregistratie Adressen en Gebouwen (BAG), Kadaster (LV-BAG), via PDOK",
   "axis_order": "auto",
   "check": {
-    "by": "checker-last",
-    "checked": "2026-12-22T11:07:34.545931507+01:00",
-    "digest": "f991232dfbafe949",
+    "by": "checker-gap-100",
+    "checked": "2026-12-24T19:04:08.012436149+01:00",
+    "digest": "8ec272e4c3b269e0",
     "expect": {
       "values": [
         {
@@ -27,6 +27,9 @@
       "crs": "EPSG:28992"
     }
   },
+  "countries": [
+    "NL"
+  ],
   "coverage": {
     "box": [
       3.2,
@@ -35,9 +38,8 @@
       53.6
     ]
   },
-  "countries": ["NL"],
   "delivery": "objects",
-  "filled_by": "filler",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "nl-bag-pand",
   "label": {
@@ -91,6 +93,9 @@
       "identificatie"
     ],
     "identity": "unique_in_delivery",
+    "keep": [
+      "status"
+    ],
     "kind": "building",
     "quality": {
       "says": [
@@ -112,7 +117,7 @@
         "Pand buiten gebruik": "disused",
         "Pand in gebruik": "existing",
         "Pand in gebruik (niet ingemeten)": "existing",
-        "Sloopvergunning verleend": "removed",
+        "Sloopvergunning verleend": "existing",
         "Verbouwing pand": "existing"
       }
     }
@@ -121,8 +126,12 @@
     "en": "Buildings (BAG pand)",
     "nl": "Panden (BAG)"
   },
+  "note": {
+    "en": "Buildings by others that are being built, or only have a permit, are shown in the drawing and the quantities as new: keep them apart from your own design. An outline includes parts below ground and overhanging storeys; a parking cellar cannot be recognised. A building with a demolition permit is shown as existing until the register (BAG) says that it is demolished, and you cannot see which ones these are: ask the municipality. An outline should be right to a few decimetres, but for new buildings and conversions it is provisional until surveyed and can be metres off.",
+    "nl": "Panden van anderen die in aanbouw zijn of alleen een vergunning hebben, staan in de tekening en de hoeveelheden als nieuw: houd ze apart van je eigen ontwerp. Een contour omvat ook delen onder de grond en overstekende verdiepingen; een parkeerkelder is niet te herkennen. Een pand met een sloopvergunning staat er als bestaand tot de BAG meldt dat het gesloopt is, en je ziet niet welke panden dat zijn: vraag het na bij de gemeente. Een contour hoort op enkele decimeters te kloppen, maar is bij nieuwe panden en verbouwingen voorlopig tot de inmeting en kan dan meters afwijken."
+  },
   "request_crs": "EPSG:28992",
-  "revision": 3,
+  "revision": 4,
   "subject": "buildings",
   "technique": "ogcapi_features",
   "terms": {

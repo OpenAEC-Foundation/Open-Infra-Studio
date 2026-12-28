@@ -352,12 +352,11 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
     *store().lock().unwrap() = Some(choice.clone());
     super::api::note("criteria", limits_json(&g, &c, &l));
     let mut on_axis = String::new();
-    if let Some(h) = axis_h {
+    if let Some(given) = axis_h {
+        let doc = super::document_without_selection(&[], &[given])?;
+        let (_, h, _) = as_profiel::axis(&doc, Some(given))?;
         let ht = super::api::handle_text(h);
-        let e = crate::bridge::entities(&[h])?.into_iter().next().flatten().ok_or_else(|| crate::lang::tr_format!("geen element met handle {ht}", "no entity with handle {ht}"))?;
-        if Alignment::from_entity(&e).is_none() {
-            return Err(crate::lang::tr_format!("{ht} is geen as", "{ht} is not an alignment"));
-        }
+        let e = doc.get_entity(h).ok_or_else(|| crate::lang::tr_format!("geen element met handle {ht}", "no entity with handle {ht}"))?;
         let mut pairs: Vec<(String, String)> = e
             .common()
             .extended_data
@@ -376,7 +375,7 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
         pairs.push((KEY.to_string(), choice.text()));
         let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
         crate::bridge::register_object_data(h, record(&refs));
-        let axis_name = super::data_value(&e, "as").unwrap_or_else(|| ht.clone());
+        let axis_name = super::data_value(e, "as").unwrap_or_else(|| ht.clone());
         on_axis = crate::lang::tr_format!(" Vastgelegd op {axis_name}.", " Stored on {axis_name}.");
     }
     Ok(format!("{} — {} {} km/h: {}.{on_axis}", g.naam, c.naam, l.v, limits_text(&l)))
@@ -443,7 +442,9 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
             }
         }
     }
-    let written = if out.is_empty() { 0 } else { out.write(&crate::lang::tr_format!("Toets {name}", "Check {name}"))? };
+    let label = crate::lang::tr_format!("Toets {name}", "Check {name}");
+    let run = super::rerun::key("toets", &super::api::handle_text(h));
+    let (written, _, _) = super::rerun::replace(&label, Some(&run), Ok, || if out.is_empty() { Ok(0) } else { out.write(&label) })?;
     let errors = found.iter().filter(|f| f.severity == "fout").count();
     super::api::note("criteria", limits_json(&g, &c, &l));
     super::api::note("keuze", choice.text());

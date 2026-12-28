@@ -19,7 +19,7 @@ impl App {
         });
         let Some(site) = site.filter(|_| before != region) else { return };
         match bridge::save_site(&Site { region, region_chosen: true, ..site }) {
-            Ok(()) => {
+            Ok(_) => {
                 self.draft.region = region;
                 self.draft.region_chosen = true;
                 self.ok(tr(

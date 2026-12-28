@@ -9,6 +9,7 @@ use super::{chosen, redraw, spawn, Apply, Panel, PANEL};
 use crate::bridge;
 use crate::civiel::api::Args;
 use crate::lang::tr;
+use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
 use crate::things::{change, reconcile, update, views};
 
@@ -77,7 +78,7 @@ pub fn set(host: &mut dyn HostApi, layer: Layer) {
         PANEL.lock().unwrap().message = Some((TextStyle::Warning, tr("Typ eerst de nieuwe waarde.", "Type the new value first.").into()));
         return redraw(Some(host));
     }
-    let shown = row.terms.iter().find(|(code, _)| *code == raw).map_or_else(|| format!("{} {}", typed.trim().trim_end_matches(row.unit).trim(), row.unit).trim().to_string(), |(_, word)| word.clone());
+    let shown = row.terms.iter().find(|(code, _)| *code == raw).map_or_else(|| with_unit(typed.trim().trim_end_matches(row.unit).trim(), row.unit), |(_, word)| word.clone());
     let as_what = match layer {
         Layer::Designed => tr("als ontwerp", "as design"),
         _ => tr("als correctie", "as correction"),
@@ -143,7 +144,7 @@ pub fn look(host: &mut dyn HostApi) {
             }
             redraw(None);
         };
-        let looked = in_drawing(|| update::look(&Args::of(&[("FORM", form.clone())]), cancelled, &progress));
+        let looked = in_drawing(|| update::look(&Args::of(&[("FORM", form.clone()), (update::TO_THE_SITE, "1".into())]), cancelled, &progress));
         Box::new(move |panel: &mut Panel| match looked {
             Ok((json, _)) => {
                 let review = Review::of(&form, &name, &json);
@@ -168,8 +169,9 @@ pub fn take(host: &mut dyn HostApi) {
                 let n = |key: &str| json[key].as_u64().unwrap_or(0);
                 let failed: Vec<&str> = json["failed"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_str).collect();
                 let failed = if failed.is_empty() { String::new() } else { format!(" {}: {}", tr("Niet overgenomen", "Not taken over"), failed.join("; ")) };
+                let measured = if n("renewed") > 0 { format!(", {} {}", n("renewed"), tr("met nieuwe meetwaarden", "with new measured values")) } else { String::new() };
                 format!(
-                    "{}: {} {}, {} {}, {} {}. {}{failed}",
+                    "{}: {} {}, {} {}, {} {}{measured}. {}{failed}",
                     tr("Overgenomen", "Taken over"),
                     n("new"),
                     tr("nieuw", "new"),

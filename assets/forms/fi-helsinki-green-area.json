@@ -2,9 +2,9 @@
   "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east22",
-    "checked": "2026-12-22T20:59:45.282345075+01:00",
-    "digest": "f96d9df81203fc73",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:03:46.005391872+01:00",
+    "digest": "71287863f7d505aa",
     "expect": {
       "values": [
         {
@@ -27,7 +27,7 @@
         }
       ]
     },
-    "result": "47 objects, 5 pieces of evidence found",
+    "result": "47 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         385117,
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fi-helsinki-green-area",
   "label": {
@@ -102,10 +102,6 @@
       "properties.cover": {
         "at": "field alatyyppi",
         "says": "Nurmikko"
-      },
-      "status": {
-        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
-        "says": "Aineisto sisältää katu- ja viheralueiden kohteiden sijainnin ja luokittelun omaisuuseriin"
       }
     },
     "identifier": [
@@ -146,9 +142,6 @@
           "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
         }
       ]
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -157,7 +150,7 @@
   },
   "provider": "Helsingin kaupunki",
   "request_crs": "EPSG:3067",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "wfs",
   "terms": {

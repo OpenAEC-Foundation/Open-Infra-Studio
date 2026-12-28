@@ -2,9 +2,9 @@
   "attribution": "Ville de Paris, Direction de la Voirie et des Déplacements (ODbL)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west29",
-    "checked": "2026-12-22T20:23:42.774861951+01:00",
-    "digest": "1bd0978af6902a61",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:04:37.962138806+01:00",
+    "digest": "9d0ddcd28c7b4fa4",
     "expect": {
       "values": [
         {
@@ -23,7 +23,7 @@
         }
       ]
     },
-    "result": "630 objects, 8 pieces of evidence found",
+    "result": "630 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         2.3345,
@@ -46,7 +46,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-paris-spot-height",
   "label": {
@@ -832,10 +832,6 @@
       "properties.elevation.unit": {
         "at": "field altitude_en_metre",
         "says": "altitude_en_metre"
-      },
-      "status": {
-        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/plan-de-voirie-points-de-nivellement-etiquettes",
-        "says": "Point d'altitude au sol"
       }
     },
     "identifier": [
@@ -854,9 +850,6 @@
         ],
         "unit": "m"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -864,7 +857,7 @@
     "fr": "Plan de voirie de Paris, points de nivellement"
   },
   "provider": "Ville de Paris",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "opendatasoft",
   "terms": {

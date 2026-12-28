@@ -2,9 +2,9 @@
   "attribution": "UrbIS, Paradigm, Brussels-Capital Region (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west26",
-    "checked": "2026-12-22T20:15:22.785952530+01:00",
-    "digest": "007cf71a85f17116",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:10:32.783399869+01:00",
+    "digest": "02837966a21683a4",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "be-brussels-footway",
   "label": {
@@ -85,7 +85,7 @@
       },
       "status": {
         "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/LandCover_TechSpec_FR20240401.pdf",
-        "says": "située le long de l'alignement, destinée au cheminement des piétons"
+        "says": "Ce jeu de données est produit par Paradigm à partir de relevés topographiques et de photographies aériennes."
       }
     },
     "identifier": [
@@ -106,7 +106,7 @@
   },
   "provider": "Paradigm (UrbIS)",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "wfs",
   "terms": {
