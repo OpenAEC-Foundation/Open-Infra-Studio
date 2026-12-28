@@ -78,10 +78,14 @@ pub(super) struct Origin {
 
 const TOPICS: [&str; 4] = ["objecttype", "imro_type", "thema", "bron"];
 const KINDS: [&str; 2] = ["objecttype", "imro_type"];
-pub(crate) const IDS: [&str; 7] = ["lokaal_id", "identificatieLokaalID", "identificatie", "wvkId", "imro_id", "gmlId", "bro_id"];
+const IDS: [&str; 7] = ["lokaal_id", "identificatieLokaalID", "identificatie", "wvkId", "imro_id", "gmlId", "bro_id"];
 
 pub(crate) fn object_key(record: &ExtendedDataRecord) -> Option<ObjectKey> {
     Some((value_in(record, &KINDS), value_in(record, &IDS)?))
+}
+
+pub(crate) fn object_ids(record: &ExtendedDataRecord) -> Vec<(&'static str, String)> {
+    IDS.iter().filter_map(|key| Some((*key, value_in(record, &[key])?))).collect()
 }
 
 fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {

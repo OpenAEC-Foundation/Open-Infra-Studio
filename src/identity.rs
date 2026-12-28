@@ -298,35 +298,39 @@ impl Identities {
                 }
             }
         }
+        let imported = crate::bridge::drawn_by_an_import(doc);
         let mut of = HashMap::new();
         let mut instances: Vec<Vec<Handle>> = Vec::new();
         for (id, mut members) in by_id {
-            members.sort_by_key(|m| m.0.value());
+            members.sort_by_key(|m| (!imported.contains(&m.0), m.0.value()));
             let members: Vec<(Handle, u32, bool)> = members.iter().enumerate().map(|(rank, (h, part, own))| (*h, part.unwrap_or(rank as u32), *own)).collect();
+            let of_the_import = members.partition_point(|m| imported.contains(&m.0));
+            let copied = {
+                let (drawn, others) = members.split_at(of_the_import);
+                others.iter().any(|m| drawn.iter().any(|own| own.1 == m.1)).then_some(of_the_import)
+            };
             let mut runs: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
             let mut parts = std::collections::HashSet::new();
-            for m in members {
+            for (at, m) in members.into_iter().enumerate() {
                 match runs.last_mut() {
-                    Some(run) if parts.insert(m.1) => run.push(m),
+                    Some(run) if copied != Some(at) && parts.insert(m.1) => run.push(m),
                     _ => {
                         parts = std::collections::HashSet::from([m.1]);
                         runs.push(vec![m]);
                     }
                 }
             }
-            let mut later = Vec::new();
             let original: HashMap<u32, [f64; 3]> = runs.first().into_iter().flatten().filter_map(|m| Some((m.1, anchor(doc.get_entity(m.0)?)))).collect();
             let mut split = runs.drain(..1.min(runs.len())).collect::<Vec<_>>();
             for run in runs {
                 let mut copies: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
-                let (known, added): (Vec<_>, Vec<_>) = run.into_iter().partition(|m| original.contains_key(&m.1));
-                for m in known {
+                for m in run {
                     let at = |m: &(Handle, u32, bool)| Some((original.get(&m.1).copied()?, anchor(doc.get_entity(m.0)?)));
                     let fits = |copy: &Vec<(Handle, u32, bool)>| {
                         copy.iter().all(|c| match (at(&m), at(c)) {
                             (Some((p, q)), Some((pc, qc))) => {
                                 let (before, after) = (dist(p, pc), dist(q, qc));
-                                (before - after).abs() <= 1e-6 * before.max(1.0)
+                                (before - after).abs() <= 1e-6 * before.max(1.0) || touch(doc, m.0, c.0)
                             }
                             _ => true,
                         })
@@ -337,16 +341,6 @@ impl Identities {
                     }
                 }
                 split.extend(copies);
-                later.extend(added);
-            }
-            for m in later {
-                let to = doc.get_entity(m.0).map(anchor);
-                let away = |run: &Vec<(Handle, u32, bool)>| run.iter().filter_map(|o| Some(dist(to?, anchor(doc.get_entity(o.0)?)))).fold(f64::INFINITY, f64::min);
-                if let Some(nearest) = split.iter_mut().filter(|run| run.iter().all(|o| o.1 != m.1)).min_by(|a, b| away(a).total_cmp(&away(b))) {
-                    nearest.push(m);
-                } else {
-                    split.push(vec![m]);
-                }
             }
             for (n, run) in split.into_iter().enumerate() {
                 let first = n == 0;
@@ -445,6 +439,11 @@ fn anchor(e: &EntityType) -> [f64; 3] {
     }
     let b = e.as_entity().bounding_box();
     [(b.min.x + b.max.x) / 2.0, (b.min.y + b.max.y) / 2.0, (b.min.z + b.max.z) / 2.0]
+}
+
+fn touch(doc: &CadDocument, a: Handle, b: Handle) -> bool {
+    let bounds = |h: Handle| doc.get_entity(h).map(|e| e.as_entity().bounding_box());
+    bounds(a).zip(bounds(b)).is_some_and(|(a, b)| a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y)
 }
 
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -678,6 +677,9 @@ const NAMING: &[&str] = &["rol", "deel", "onderdeel", "oppervlak", "put", "van",
 struct Described {
     record: String,
     name: String,
+    naming: String,
+    key: Option<crate::bridge::ObjectKey>,
+    ids: Vec<(&'static str, String)>,
 }
 
 impl Described {
@@ -697,22 +699,24 @@ impl Described {
                 other => format!("{other:?}"),
             })
             .collect();
-        let name = values
-            .iter()
-            .enumerate()
-            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| (NAMING.contains(&k) || crate::bridge::refresh::IDS.contains(&k)) && (object, k) != ("grading", "naar")))
-            .map(|(i, v)| if i == 0 { without_detail(v) } else { v })
-            .collect::<Vec<_>>()
-            .join("\u{1f}");
-        Described { record: values.join("\u{1f}"), name }
+        let names = |v: &&String| v.split_once('=').is_some_and(|(k, _)| NAMING.contains(&k) && (object, k) != ("grading", "naar"));
+        let together = |told: Vec<&String>| told.into_iter().map(String::as_str).collect::<Vec<_>>().join("\u{1f}");
+        Described {
+            name: together(values.iter().take(1).chain(values.iter().skip(1).filter(names)).collect()),
+            naming: together(values.iter().filter(names).collect()),
+            record: values.join("\u{1f}"),
+            key: crate::bridge::object_key(data),
+            ids: crate::bridge::object_ids(data),
+        }
+    }
+
+    fn has_an_id_of(&self, other: &Described) -> bool {
+        self.ids.iter().find_map(|(key, id)| other.ids.iter().find(|(theirs, _)| theirs == key).map(|(_, theirs)| theirs == id)).unwrap_or(true)
     }
 }
 
-fn without_detail(value: &str) -> &str {
-    value.split_once(" LoD ").map_or(value, |(source, _)| source)
-}
-
 fn pair(old: &[Retired], new: &[&Described]) -> Vec<(usize, usize)> {
+    type Called<'a> = (Option<&'a crate::bridge::ObjectKey>, &'a str);
     let mut by_record: HashMap<&str, std::collections::VecDeque<usize>> = HashMap::new();
     for (o, r) in old.iter().enumerate() {
         by_record.entry(r.what.record.as_str()).or_default().push_back(o);
@@ -727,18 +731,24 @@ fn pair(old: &[Retired], new: &[&Described]) -> Vec<(usize, usize)> {
             out.push((n, o));
         }
     }
-    let mut olds: HashMap<&str, Vec<usize>> = HashMap::new();
-    for o in (0..old.len()).filter(|&o| old_free[o] && old[o].gone) {
-        olds.entry(old[o].what.name.as_str()).or_default().push(o);
-    }
-    let mut news: HashMap<&str, usize> = HashMap::new();
-    for n in (0..new.len()).filter(|&n| new_free[n]) {
-        *news.entry(new[n].name.as_str()).or_default() += 1;
-    }
-    for n in (0..new.len()).filter(|&n| new_free[n]) {
-        let name = new[n].name.as_str();
-        if let (Some([o]), Some(1)) = (olds.get(name).map(Vec::as_slice), news.get(name)) {
-            out.push((n, *o));
+    let by_the_source: fn(&Described) -> Option<Called> = |what| Some((Some(what.key.as_ref()?), ""));
+    let by_the_source_and_name: fn(&Described) -> Option<Called> = |what| Some((Some(what.key.as_ref()?), what.naming.as_str()));
+    let by_name: fn(&Described) -> Option<Called> = |what| Some((None, what.name.as_str()));
+    for called in [by_the_source, by_the_source_and_name, by_name] {
+        let mut olds: HashMap<Called, Vec<usize>> = HashMap::new();
+        for (name, o) in (0..old.len()).filter(|&o| old_free[o] && old[o].gone).filter_map(|o| Some((called(&old[o].what)?, o))) {
+            olds.entry(name).or_default().push(o);
+        }
+        let mut news: HashMap<Called, Vec<usize>> = HashMap::new();
+        for (name, n) in (0..new.len()).filter(|&n| new_free[n]).filter_map(|n| Some((called(new[n])?, n))) {
+            news.entry(name).or_default().push(n);
+        }
+        for (name, news) in news {
+            let ([n], Some([o])) = (news.as_slice(), olds.get(&name).map(Vec::as_slice)) else { continue };
+            if new[*n].has_an_id_of(&old[*o].what) {
+                (old_free[*o], new_free[*n]) = (false, false);
+                out.push((*n, *o));
+            }
         }
     }
     out
