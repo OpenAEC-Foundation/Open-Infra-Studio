@@ -1,0 +1,122 @@
+{
+  "attribution": "Auckland Council (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-world",
+    "checked": "2026-12-22T10:47:20.784870265+01:00",
+    "digest": "dc701c7b2fc94759",
+    "expect": {
+      "count": [
+        11,
+        11
+      ],
+      "values": [
+        {
+          "equals": "bin",
+          "id": "1000221586",
+          "property": "furniture_type",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "1757604.03 5920223.88",
+          "id": "1000221586",
+          "property": "position",
+          "tolerance": 0.1
+        }
+      ]
+    },
+    "result": "11 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        1757498.496,
+        5920209.139,
+        1757698.496,
+        5920409.139
+      ],
+      "crs": "EPSG:2193"
+    }
+  },
+  "coverage": {
+    "box": [
+      174.24385867927742,
+      -37.28889958784669,
+      175.5498484291855,
+      -36.1147758050911
+    ]
+  },
+  "countries": ["NZ"],
+  "delivery": "objects",
+  "filled_by": "agent-hongkong",
+  "form": 1,
+  "id": "akl-park-furniture",
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field SAPID",
+        "says": "SAP ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Park Fixture Furniture"
+      },
+      "properties.furniture_type": {
+        "at": "field AssetGroup",
+        "says": "Asset Group"
+      }
+    },
+    "identifier": [
+      "SAPID"
+    ],
+    "identity": "unknown",
+    "kind": "furniture",
+    "properties": {
+      "furniture_type": {
+        "from": "AssetGroup",
+        "map": {
+          "Barrier": "barrier",
+          "Bike Stand": "bicycle_rack",
+          "Bollard": "bollard",
+          "Drinking Fountain": "drinking_water",
+          "Fountain": "fountain",
+          "Playground Equipment": "play_equipment",
+          "Rubbish Bin": "bin",
+          "Seat": "bench"
+        }
+      }
+    }
+  },
+  "label": {
+    "en": "Park furniture",
+    "nl": "Parkmeubilair"
+  },
+  "name": {
+    "en": "Park furniture (Auckland Council)"
+  },
+  "revision": 1,
+  "subject": "roads",
+  "technique": "arcgis_layer",
+  "terms": {
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "unclear",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/6791310ce58c45649be085c94bd6364f?f=json",
+        "says": "may be used for personal and business purposes"
+      }
+    },
+    "public_sample": "unclear",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/6791310ce58c45649be085c94bd6364f?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services1.arcgis.com/n4yPwebTjJCmXB6W/arcgis/rest/services/Park_Fixture_Furniture/FeatureServer"
+}

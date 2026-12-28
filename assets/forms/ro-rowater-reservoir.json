@@ -1,0 +1,140 @@
+{
+  "attribution": "Administrația Națională Apele Române, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-106",
+    "checked": "2026-12-26T17:10:02.104458539+01:00",
+    "digest": "809c643933afae4f",
+    "expect": {
+      "values": [
+        {
+          "equals": "Fundeni 0",
+          "id": "b157592e-03d8-4e15-aa7a-35476dbd2ffd",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Pantelimon i",
+          "id": "0e08f4f1-ecd4-43af-bc53-d5b35fc19cf9",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "32 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        590000,
+        320000,
+        610000,
+        340000
+      ],
+      "crs": "EPSG:3844"
+    }
+  },
+  "countries": [
+    "RO"
+  ],
+  "coverage": {
+    "box": [
+      20.2,
+      43.5,
+      30.0,
+      48.3
+    ]
+  },
+  "crs": "EPSG:3844",
+  "delivery": "objects",
+  "filled_by": "repair-gap-11",
+  "form": 1,
+  "id": "ro-rowater-reservoir",
+  "label": {
+    "nl": "Stuwmeren (Roemenië)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "tip_acumul",
+          "op": "in",
+          "value": [
+            "P",
+            "p"
+          ]
+        }
+      ],
+      "name": "LacuriAcumulare.shp"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field cod_lac_in",
+        "says": "cod_lac_in"
+      },
+      "kind": {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Setul de date Lacuri de acumulare reprezintă formatul digital, de tip poligon, al lacurilor de acumulare din România"
+      },
+      "properties.name": {
+        "at": "field denumire",
+        "says": "denumire"
+      }
+    },
+    "identifier": [
+      "cod_lac_in"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "properties": {
+      "name": {
+        "from": "denumire"
+      }
+    }
+  },
+  "name": {
+    "en": "Reservoirs (Romania)",
+    "ro": "Lacuri de acumulare (România)"
+  },
+  "note": {
+    "en": "Reservoirs that are not always full are missing, about one in eight; nearly all of them protect against floods. So a valley that is empty in the drawing can still be under water in a flood: ask the water authority (Apele Române). Reservoirs for which the supplier gives no type are missing too, about one in twenty. The outlines come from a map at 1:100,000: enough to see that there is a reservoir, not to design on. The status is unknown.",
+    "nl": "Stuwmeren die niet altijd vol staan, ontbreken, ongeveer een op de acht; bijna allemaal beschermen ze tegen hoogwater. Een dal dat in de tekening leeg is, kan bij hoogwater dus toch onder water staan: vraag het de waterbeheerder (Apele Române). Ook stuwmeren waarvan de leverancier geen type geeft, ontbreken, ongeveer een op de twintig. De omtrekken komen van een kaart op schaal 1:100.000: genoeg om te zien dat er een stuwmeer ligt, niet om op te ontwerpen. De status is onbekend."
+  },
+  "provider": "Administrația Națională Apele Române",
+  "revision": 3,
+  "subject": "water",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.gov.ro/api/3/action/package_show?id=hidrografie",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.gov.ro/dataset/99886f1e-a89e-4d65-9a6c-2fd64a2d1713/resource/9e0a1517-2889-41f1-95b4-485ee234768d/download/lacuriacumulare.zip"
+}

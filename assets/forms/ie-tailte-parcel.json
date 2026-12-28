@@ -1,0 +1,120 @@
+{
+  "attribution": "© Tailte Éireann, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-80",
+    "checked": "2026-12-24T17:59:48.552159671+01:00",
+    "digest": "774a73bff58b1a0b",
+    "expect": {
+      "values": [
+        {
+          "equals": "715962.375 734199.955",
+          "id": "3069353",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "715901.023 734002.950999999",
+          "id": "5261911",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "10 objects, 2 pieces of evidence found",
+    "sample": {
+      "area": [
+        715800,
+        734000,
+        716000,
+        734200
+      ],
+      "crs": "EPSG:2157"
+    }
+  },
+  "countries": [
+    "IE"
+  ],
+  "coverage": {
+    "box": [
+      -10.7,
+      51.3,
+      -5.9,
+      55.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "existing-by-word",
+  "form": 1,
+  "id": "ie-tailte-parcel",
+  "label": {
+    "nl": "Eigendomspercelen, freehold (Ierland)"
+  },
+  "layers": [
+    {
+      "name": "12"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field SP_ID",
+        "says": "SP_ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "The dataset contains the boundaries of each individual title to land."
+      }
+    },
+    "identifier": [
+      "SP_ID"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {}
+  },
+  "name": {
+    "en": "Freehold land titles (Ireland)"
+  },
+  "note": {
+    "en": "No parcel in the drawing does not mean that nobody owns the land. Only registered ownership without an end date (freehold) is included. Land that was never entered in the Irish register is missing. Leases for a fixed term (leasehold) are missing too: the supplier gives those separately, and only leases for more than 21 years can be registered. The boundaries may be simplified and are, according to the supplier, for reference only; do not use them as the legal boundary.",
+    "nl": "Geen perceel in de tekening betekent niet dat de grond van niemand is. Alleen geregistreerd eigendom voor onbepaalde tijd (freehold) staat erin. Grond die nog nooit in het Ierse register is ingeschreven, ontbreekt. Huurrechten voor een vaste termijn (leasehold) ontbreken ook: die geeft de leverancier apart, en alleen huur voor meer dan 21 jaar kan worden ingeschreven. De grenzen kunnen vereenvoudigd zijn en zijn volgens de leverancier alleen ter oriëntatie; gebruik ze niet als de juridische grens."
+  },
+  "provider": "Tailte Éireann",
+  "revision": 3,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/4ed4c7d8775a4c80a3d4d5c73c9a1185?f=json",
+        "says": "Tailte Éireann content published as open data is licenced under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/4ed4c7d8775a4c80a3d4d5c73c9a1185?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Cadastral_Parcels_Freehold/FeatureServer"
+}

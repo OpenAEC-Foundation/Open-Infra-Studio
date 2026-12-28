@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::EntityType;
@@ -6,10 +6,11 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::bridge::{self, Target};
 use crate::emit;
-use crate::gis::crs::XY;
+use crate::gis::crs::{self, XY};
 use crate::gis::site::Site;
-use crate::gis::vector::{self, Feature};
-use crate::gis::{bgt, klic, ogcapi};
+use crate::gis::vector::{self, Feature, Rect};
+use crate::gis::{bgt, imkl, klic, ogcapi};
+use crate::klic_unrecorded;
 use crate::nlcs::{self, Element, LayerSpec, Status};
 
 #[derive(Clone, Debug)]
@@ -29,13 +30,17 @@ impl Default for NlcsOptions {
 }
 
 impl NlcsOptions {
-    fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
+    fn delivery(&self, area: Rect, asked: Vec<String>, position: crs::Position) -> bridge::Delivery {
+        bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::placed(position) }
+    }
+
+    pub(crate) fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
         mm * self.scale / 1000.0 * unit_factor
     }
 }
 
 fn target() -> Result<Target, String> {
-    bridge::target().ok_or_else(|| "geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad".into())
+    bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
 }
 
 pub(crate) struct Batch {
@@ -56,21 +61,28 @@ impl Batch {
         self.entities.extend(ents);
     }
 
-    pub(crate) fn write(self, label: &str, group: &str, credit: String) -> Result<(usize, usize), String> {
+    fn refresh(self, label: &str, group: &str, credit: String, delivery: &bridge::Delivery) -> Result<(bridge::Refreshed, usize), String> {
         if self.entities.is_empty() {
-            return Ok((0, 0));
+            return Ok((bridge::refresh_import(label, group, self.entities, delivery)?, 0));
         }
-        self.write_with(label, group, credit, |_| Ok(()))
+        let refreshed = bridge::credited(label, [credit], || bridge::with_import_undo(label, || {
+            for spec in self.layers.values() {
+                bridge::ensure_nlcs_layer(spec);
+            }
+            bridge::refresh_import(label, group, self.entities, delivery)
+        }))?;
+        Ok((refreshed, self.layers.len()))
     }
 
-    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
+    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, asked: Vec<String>, position: crs::Position, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(bridge::Refreshed, usize), String> {
         bridge::credited(label, [credit], || bridge::with_import_layers(label, Some(group), |layers| {
             for spec in self.layers.values() {
                 bridge::ensure_nlcs_layer(spec);
             }
-            let handles = layers.write_entities(self.entities)?;
+            layers.asks(&asked);
+            let written = layers.write_entities(self.entities, position)?;
             finish(layers)?;
-            Ok((handles.len(), self.layers.len()))
+            Ok((written, self.layers.len()))
         }))
     }
 }
@@ -79,8 +91,42 @@ fn record<'a>(on: bool, pairs: impl IntoIterator<Item = (&'a str, String)>) -> O
     on.then(|| bridge::object_data(pairs))
 }
 
+fn in_parts(text: &str) -> Vec<String> {
+    const LONGEST: usize = 230;
+    let mut parts: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match parts.last_mut() {
+            Some(part) if part.len() + word.len() < LONGEST => {
+                part.push(' ');
+                part.push_str(word);
+            }
+            _ => {
+                let mut rest = word;
+                while rest.len() > LONGEST {
+                    let (piece, after) = rest.split_at(rest.floor_char_boundary(LONGEST));
+                    parts.push(piece.to_string());
+                    rest = after;
+                }
+                parts.push(rest.to_string());
+            }
+        }
+    }
+    parts
+}
+
 fn klic_detail_tag(kind: &str) -> Option<ExtendedDataRecord> {
     (kind == "extra_detailinfo").then(|| bridge::object_data([("bron", "KLIC".to_string()), ("soort", kind.to_string())]))
+}
+
+fn without_object_data(entity: &mut EntityType) {
+    let tag = crate::object_data::value(entity, "soort").and_then(klic_detail_tag);
+    let data = &mut entity.common_mut().extended_data;
+    match tag {
+        Some(tag) => data.upsert_record(tag),
+        None => {
+            data.remove_record(bridge::XDATA_APP);
+        }
+    }
 }
 
 fn bgt_skip(key: &str) -> bool {
@@ -100,30 +146,106 @@ fn prop_string(v: &serde_json::Value) -> Option<String> {
 
 pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let data = bgt::fetch(site, collections, progress)?;
-    progress("BGT tekenen…".into());
+    progress(crate::lang::tr("BGT tekenen…", "Drawing the BGT…").into());
     bgt_place(site, &data, opt)
 }
 
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
-    bgt_place_with(site, data, opt, |_, _| Ok(()))
+    let drawn = bgt_draw(site, data, opt, &HashMap::new())?;
+    let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt), crs::position("EPSG:28992", &site.crs));
+    let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), &delivery)?;
+    Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped)))
+}
+
+fn bgt_asked(data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Vec<String> {
+    data.iter().map(|(collection, _)| collection.clone()).filter(|collection| opt.labels || !bgt::is_label(collection)).collect()
+}
+
+const BGT_LABEL: &str = "BGT (NLCS)";
+pub(crate) const BGT_GROUP: &str = "BGT";
+const BGT_CREDIT: &str = "BGT (PDOK, CC0)";
+
+fn bgt_summary(data: &[(String, Vec<Feature>)], elements: usize, layers: usize, unmapped: usize) -> String {
+    let total: usize = data.iter().map(|(_, v)| v.len()).sum();
+    let mut msg = crate::lang::tr_format!("BGT: {total} objecten → {elements} elementen op {layers} NLCS-lagen.", "BGT: {total} objects → {elements} entities on {layers} NLCS layers.");
+    if unmapped > 0 {
+        msg.push_str(&crate::lang::tr_format!(" {unmapped} zonder NLCS-object overgeslagen.", " {unmapped} without an NLCS object skipped."));
+    }
+    msg
+}
+
+pub(crate) type BgtKey = (String, String);
+
+struct BgtDrawn {
+    batch: Batch,
+    prepared: std::collections::HashSet<BgtKey>,
+    unmapped: usize,
 }
 
 pub(crate) fn bgt_place_with(
     site: &Site,
     data: &[(String, Vec<Feature>)],
     opt: &NlcsOptions,
-    finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<&str>) -> Result<(), String>,
+    within: &HashMap<BgtKey, Rect>,
+    finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<BgtKey>) -> Result<(), String>,
 ) -> Result<String, String> {
+    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt, within)?;
+    let (written, layers) = if batch.entities.is_empty() {
+        (bridge::Refreshed::default(), 0)
+    } else {
+        batch.write_with(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), bgt_asked(data, opt), crs::position("EPSG:28992", &site.crs), |layers| finish(layers, &prepared))?
+    };
+    Ok(written.tell(bgt_summary(data, written.in_drawing(), layers, unmapped)))
+}
+
+pub(crate) fn bgt_marker(opt: &NlcsOptions, unit_factor: f64) -> f64 {
+    opt.paper(0.5, unit_factor)
+}
+
+pub(crate) const STREET_NAMES: &str = "openbareruimtelabel";
+const STREET_NAME_MM: f64 = 2.5;
+const WIDTH_OF_A_LETTER: f64 = 0.6;
+
+pub(crate) struct StreetNames {
+    width_of_a_letter: f64,
+    standing: HashMap<String, Vec<[f64; 2]>>,
+}
+
+impl StreetNames {
+    pub(crate) fn none_yet(opt: &NlcsOptions, unit_factor: f64) -> Self {
+        Self { width_of_a_letter: opt.paper(STREET_NAME_MM, unit_factor) * WIDTH_OF_A_LETTER, standing: HashMap::new() }
+    }
+
+    pub(crate) fn stands(&mut self, name: &str, at: [f64; 2]) {
+        self.standing.entry(name.to_owned()).or_default().push(at);
+    }
+
+    pub(crate) fn finds_room(&mut self, name: &str, at: [f64; 2]) -> bool {
+        let length = self.width_of_a_letter * name.chars().count() as f64;
+        let leaves_a_name_between = |other: &[f64; 2]| (at[0] - other[0]).hypot(at[1] - other[1]) > 2.0 * length;
+        let room = self.standing.get(name).is_none_or(|same| same.iter().all(leaves_a_name_between));
+        if room {
+            self.stands(name, at);
+        }
+        room
+    }
+}
+
+fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, within: &HashMap<BgtKey, Rect>) -> Result<BgtDrawn, String> {
     let t = target()?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
     let ltscale = opt.scale / 1000.0 * f;
     let mut batch = Batch::new();
+    let own_area = site.drawing_rect(f);
     let mut prepared = std::collections::HashSet::new();
     let mut unmapped = 0usize;
+    let mut names = StreetNames::none_yet(opt, f);
     for (collection, features) in data {
         for feat in features {
             let before = batch.entities.len();
+            let key = feat.props.get("lokaal_id").and_then(|v| v.as_str()).map(|id| (collection.clone(), id.to_owned()));
+            let area = opt.clip.then(|| key.as_ref().and_then(|key| within.get(key).copied()).unwrap_or(own_area));
             let mut pairs: Vec<(&str, String)> = vec![("bron", "BGT".into()), ("objecttype", collection.clone())];
             for (k, v) in &feat.props {
                 if !bgt_skip(k) {
@@ -138,12 +260,20 @@ pub(crate) fn bgt_place_with(
                 }
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
-                let mm = if collection == "openbareruimtelabel" { 2.5 } else { 1.8 };
-                let (_, pts) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
+                let street = collection == STREET_NAMES;
+                let mm = if street { STREET_NAME_MM } else { 1.8 };
+                let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
                 pairs.push(("nlcs", obj.id.to_string()));
                 let d = record(opt.object_data, pairs);
-                let ents = pts.iter().map(|p| emit::text(*p, &text, opt.paper(mm, f), emit::readable(angle), &spec.name, d.as_ref())).collect();
+                let ents = pts
+                    .into_iter()
+                    .filter(|p| !street || names.finds_room(&text, *p))
+                    .map(|p| emit::text(p, &text, opt.paper(mm, f), emit::readable(angle), &spec.name, d.as_ref()))
+                    .collect();
                 batch.push(&spec, ents);
+                if batch.entities.len() > before {
+                    prepared.extend(key);
+                }
                 continue;
             }
             let id = nlcs::bgt_lookup(collection, &feat.props).map(|(id, _)| id).or_else(|| nlcs::bgt_default(collection));
@@ -153,33 +283,21 @@ pub(crate) fn bgt_place_with(
             };
             pairs.push(("nlcs", obj.id.to_string()));
             let d = record(opt.object_data, pairs);
-            let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
+            let (lines, points) = vector::feature_within(site, feat, &*to_site, f, area);
             if !lines.is_empty() {
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::G);
                 batch.push(&spec, emit::polylines(&lines, &spec.name, ltscale, d.as_ref()));
             }
             if !points.is_empty() {
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::S);
-                batch.push(&spec, emit::markers(&points, &spec.name, opt.paper(0.5, f), d.as_ref()));
+                batch.push(&spec, emit::markers(&points, &spec.name, bgt_marker(opt, f), d.as_ref()));
             }
             if batch.entities.len() > before {
-                if let Some(id) = feat.props.get("lokaal_id").and_then(|v| v.as_str()) {
-                    prepared.insert(id);
-                }
+                prepared.extend(key);
             }
         }
     }
-    let total: usize = data.iter().map(|(_, v)| v.len()).sum();
-    let (n, layers) = if batch.entities.is_empty() {
-        (0, 0)
-    } else {
-        batch.write_with("BGT (NLCS)", "BGT", "BGT (PDOK, CC0)".into(), |layers| finish(layers, &prepared))?
-    };
-    let mut msg = format!("BGT: {total} objecten → {n} elementen op {layers} NLCS-lagen.");
-    if unmapped > 0 {
-        msg.push_str(&format!(" {unmapped} zonder NLCS-object overgeslagen."));
-    }
-    Ok(msg)
+    Ok(BgtDrawn { batch, prepared, unmapped })
 }
 
 pub const BRK_API: &str = "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1";
@@ -214,7 +332,7 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
     let t = target()?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
-    let obj = nlcs::object_by_name("KG", "GRENS_PERCEEL").ok_or("NLCS-object KG GRENS_PERCEEL ontbreekt")?;
+    let obj = nlcs::object_by_name("KG", "GRENS_PERCEEL").ok_or(crate::lang::tr("NLCS-object KG GRENS_PERCEEL ontbreekt", "NLCS object KG GRENS_PERCEEL is missing"))?;
     let line_spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::G);
     let text_spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
     let ltscale = opt.scale / 1000.0 * f;
@@ -241,8 +359,9 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         let d = data_pairs(opt.object_data, &[("bron", "BRK".into()), ("objecttype", "perceel".into()), ("kadastrale_aanduiding", aanduiding), ("gemeente", get("kadastrale_gemeente_waarde")), ("grootte_m2", get("kadastrale_grootte_waarde")), ("lokaal_id", get("identificatie_lokaal_id"))]);
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
-    let (n, _) = batch.write("Kadastrale kaart (NLCS)", "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into())?;
-    Ok(format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({n} elementen) op {}.", data.boundaries.len(), data.parcels.len(), line_spec.name))
+    let asked = ["kadastralegrens", "perceel"].into_iter().take(if opt.labels { 2 } else { 1 }).map(str::to_owned).collect();
+    let (refreshed, _) = batch.refresh(crate::lang::tr("Kadastrale kaart (NLCS)", "Cadastral map (NLCS)"), "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked, crs::position("EPSG:28992", &site.crs)))?;
+    Ok(refreshed.tell(crate::lang::tr_format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", "Cadastral map: {} boundaries and {} parcel numbers ({} entities) on {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
 }
 
 fn data_pairs(on: bool, pairs: &[(&str, String)]) -> Option<ExtendedDataRecord> {
@@ -262,17 +381,8 @@ impl Default for KlicOptions {
     }
 }
 
-pub fn last_klic() -> Option<std::path::PathBuf> {
-    let p = std::fs::read_to_string(crate::gis::servers::config_dir().join("laatste-klic.txt")).ok()?;
-    let p = std::path::PathBuf::from(p.trim());
-    p.exists().then_some(p)
-}
-
 pub fn klic(site: &Site, path: &Path, opt: &KlicOptions) -> Result<String, String> {
-    let lev = klic::read(path)?;
-    let dir = crate::gis::servers::config_dir();
-    let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("laatste-klic.txt"), path.to_string_lossy().as_bytes()));
-    klic_place(site, &lev, opt)
+    klic_place(site, &klic::read(path)?, opt)
 }
 
 pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Result<String, String> {
@@ -282,18 +392,20 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
     let ltscale = o.scale / 1000.0 * f;
     let mut batch = Batch::new();
-    let mut drawn = 0usize;
-    let mut placed: Vec<(String, XY)> = Vec::new();
+    let mut drawn = klic::Drawn::default();
+    let mut placed: Vec<(String, &str, Option<&str>, XY)> = Vec::new();
     for feat in &lev.features {
         let thema = klic::thema(feat);
-        if !opt.themes.is_empty() && !opt.themes.iter().any(|t| t == thema) {
+        let kind = klic::kind(feat);
+        if !opt.themes.is_empty() && !opt.themes.iter().any(|t| klic::themes(feat).any(|of| of == t)) {
+            drawn.not_chosen(kind);
             continue;
         }
-        let kind = klic::kind(feat);
-        let obj = if thema == "graafpolygoon" { nlcs::object_by_name("ZZ", "GRENS_WERK") } else { nlcs::klic_object(thema, kind) };
+        let request_area = thema == imkl::REQUEST_AREA_THEME;
+        let obj = if request_area { nlcs::object_by_name("ZZ", "GRENS_WERK") } else { klic::object(feat) };
         let Some(obj) = obj else { continue };
         let paint = |mut spec: LayerSpec| {
-            if opt.imkl_colors && thema != "graafpolygoon" {
+            if opt.imkl_colors && !request_area {
                 spec.true_color = Some(nlcs::imkl_rgb(thema));
             }
             spec
@@ -301,28 +413,28 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         let mut pairs: Vec<(String, String)> = vec![("bron".into(), "KLIC".into()), ("meldnummer".into(), lev.meldnummer.clone())];
         pairs.extend(klic::attributes(feat));
         pairs.push(("nlcs".into(), obj.id.to_string()));
-        let d = record(o.object_data, pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
+        let d = record(true, pairs.iter().map(|(k, v)| (k.as_str(), v.clone())));
         let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, o.clip);
         if lines.is_empty() && points.is_empty() {
             continue;
         }
-        drawn += 1;
+        drawn.add(feat);
         if !lines.is_empty() {
             let spec = paint(nlcs::layer(obj, o.status, &o.discipline, Element::G));
             batch.push(&spec, emit::polylines(&lines, &spec.name, ltscale, d.as_ref()));
-            let casing = matches!(kind, "Mantelbuis" | "Kabelbed");
-            if o.labels && !casing && thema != "graafpolygoon" {
+            if o.labels && !imkl::is_container(kind) && !request_area {
                 let text = klic::label(feat);
-                if let Some((at, angle)) = lines.iter().max_by(|a, b| length(&a.0).total_cmp(&length(&b.0))).and_then(|(l, _)| emit::label_spot(l)) {
-                    if !text.is_empty() && length(&lines[0].0) > o.paper(12.0, f) {
+                let operator = klic::attr(feat, "netbeheerder");
+                if let Some((at, angle)) = lines.iter().max_by(|a, b| length(&a.0).total_cmp(&length(&b.0))).filter(|(l, _)| length(l) > o.paper(12.0, f)).and_then(|(l, _)| emit::label_spot(l)) {
+                    if !text.is_empty() {
                         let spec = paint(nlcs::layer(obj, o.status, &o.discipline, Element::T));
                         let h = o.paper(1.8, f);
                         let off = [-angle.sin() * h * 0.9, angle.cos() * h * 0.9];
                         let spot = [at[0] + off[0], at[1] + off[1]];
                         let near = o.paper(20.0, f);
-                        let duplicate = placed.iter().any(|(t, p): &(String, XY)| *t == text && (p[0] - spot[0]).hypot(p[1] - spot[1]) < near);
+                        let duplicate = placed.iter().any(|(t, of, by, p)| *t == text && *of == thema && *by == operator && (p[0] - spot[0]).hypot(p[1] - spot[1]) < near);
                         if !duplicate {
-                            placed.push((text.clone(), spot));
+                            placed.push((text.clone(), thema, operator, spot));
                             let ents = vec![emit::text(spot, &text, h, emit::readable(angle), &spec.name, d.as_ref())];
                             batch.push(&spec, ents);
                         }
@@ -331,58 +443,88 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
             }
         }
         if !points.is_empty() {
-            let spec = paint(nlcs::layer(obj, o.status, &o.discipline, Element::S));
+            let spec = paint(nlcs::layer(obj, o.status, &o.discipline, nlcs::element_for(obj, Element::S)));
             batch.push(&spec, emit::markers(&points, &spec.name, o.paper(0.6, f), d.as_ref()));
         }
     }
-    let (ev, details) = klic_extras(site, lev, opt, &*to_site, &mut batch);
-    drawn += ev + details;
-    let (n, layers) = batch.write(&format!("KLIC {}", lev.meldnummer), "KLIC", format!("KLIC-levering {} (Kadaster)", lev.meldnummer))?;
-    let mut extra = String::new();
-    if ev > 0 {
-        extra.push_str(&format!(" {ev} {}.", crate::lang::tr("gebieden met een eis voorzorgsmaatregel (gearceerd op ZZ-GRENS)", "areas with a precaution requirement (hatched on ZZ-GRENS)")));
+    let precautions = klic_extras(site, lev, opt, &*to_site, &mut batch, &mut drawn);
+    let label = lev.import_label();
+    let mut standing = klic_unrecorded::standing(klic_unrecorded::IN_PLAN, lev, &klic_unrecorded::ids(lev))?;
+    if !opt.themes.is_empty() {
+        let chosen: std::collections::HashSet<&str> = batch.entities.iter().filter_map(klic_unrecorded::id).collect();
+        standing.entities.retain(|old| klic_unrecorded::id(old).is_some_and(|id| chosen.contains(id)));
     }
+    let unrecorded = klic_unrecorded::in_plan(standing.entities, &batch.entities, site.drawing_rect(f), o.clip, bridge::is_recorded(&label), f);
+    klic_unrecorded::refuse_to_draw_twice(&label, &unrecorded, batch.entities.iter())?;
+    let kept_labels = klic_unrecorded::told_of_the_kept_labels(&unrecorded, &batch.entities);
+    if !o.object_data {
+        batch.entities.iter_mut().for_each(without_object_data);
+    }
+    let delivery = bridge::Delivery {
+        service: bridge::Service::Named(label.clone()),
+        once_named: lev.once_labelled(),
+        asked: if opt.themes.is_empty() { vec![bridge::EVERYTHING.to_owned()] } else { opt.themes.clone() },
+        complete: lev.contents.is_complete(),
+        labels: o.labels,
+        area: o.clip.then(|| site.drawing_rect(f)),
+        clipped: o.clip,
+        unrecorded,
+        on_its_earlier_layer: klic_unrecorded::on_its_earlier_layer,
+        ..bridge::Delivery::placed(crs::position("EPSG:28992", &site.crs))
+    };
+    let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
+    let mut extra = lev.lies_elsewhere(site)? + &klic::before_digging(&precautions, o.object_data) + &lev.told(&drawn, klic::View::Plan) + &standing.told + &kept_labels;
     if !lev.extras.attachments.is_empty() {
         extra.push_str(&format!(" {} {}.", lev.extras.attachments.len(), crate::lang::tr("bijlagen: open ze op de pagina BGT · Kadaster · KLIC", "attachments: open them on the BGT · Kadaster · KLIC page")));
     }
-    Ok(format!("KLIC {}: {drawn} objecten → {n} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", lev.meldnummer, lev.operators.len()))
+    crate::klic_file::remember(lev);
+    let (total, in_file) = (drawn.total(), lev.with_a_place());
+    Ok(refreshed.tell(crate::lang::tr_format!("KLIC {}: {total} van de {in_file} objecten getekend → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", "KLIC {}: {total} of the {in_file} objects drawn → {} entities on {layers} NLCS layers ({} network operators).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
 }
 
-fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch) -> (usize, usize) {
+fn klic_extras<'a>(site: &Site, lev: &'a klic::Levering, opt: &KlicOptions, to_site: &dyn Fn(XY) -> Option<XY>, batch: &mut Batch, drawn: &mut klic::Drawn) -> Vec<&'a crate::gis::klic_extra::Area> {
     use crate::gis::klic_extra::{THEME_DETAIL, THEME_EV};
-    let Ok(t) = target() else { return (0, 0) };
+    let Ok(t) = target() else { return Vec::new() };
     let f = t.unit_factor;
     let o = &opt.nlcs;
     let want = |theme: &str| opt.themes.is_empty() || opt.themes.iter().any(|x| x == theme);
-    let (mut ev, mut details) = (0, 0);
+    let mut precautions = Vec::new();
     for a in &lev.extras.areas {
         let is_ev = a.kind == "eis_voorzorgsmaatregel";
+        let kind = if is_ev { "AanduidingEisVoorzorgsmaatregel" } else { "ExtraDetailinfo" };
         if !want(if is_ev { THEME_EV } else { THEME_DETAIL }) {
+            drawn.not_chosen(kind);
             continue;
         }
         let Some(obj) = nlcs::object_by_name("ZZ", if is_ev { "GRENS" } else { "DETAIL1" }) else { continue };
         let file = a.file.as_deref().map(|p| p.rsplit('/').next().unwrap_or(p).to_string());
         let mut pairs: Vec<(&str, String)> = vec![("bron", "KLIC".into()), ("meldnummer", lev.meldnummer.clone()), ("soort", a.kind.into())];
-        for (k, v) in [(if is_ev { "eis" } else { "type" }, &a.value), ("thema", &a.thema), ("netbeheerder", &a.operator), ("id", &a.id)] {
+        if is_ev {
+            pairs.push(("voor_het_graven", a.before_digging()));
+        }
+        for (k, v) in [(if is_ev { "eis" } else { "type" }, &if is_ev { a.demand_in_words() } else { a.value.clone() }), ("contact", &a.contact), ("omschrijving", &a.about), ("thema", &a.thema), ("netbeheerder", &a.owner_in_words()), ("bronhoudercode", &a.operator), ("id", &a.id)] {
             if !v.is_empty() {
                 pairs.push((k, v.clone()));
             }
         }
+        let explained = in_parts(&a.explained);
+        let keys: Vec<String> = (1..=explained.len()).map(|n| if n == 1 { "toelichting".to_string() } else { format!("toelichting_{n}") }).collect();
+        pairs.extend(keys.iter().map(String::as_str).zip(explained));
         if let Some(p) = &a.file {
             pairs.push(("bijlage", p.clone()));
         }
-        let d = if o.object_data { record(true, pairs) } else { klic_detail_tag(a.kind) };
-        let rect = site.drawing_rect(f);
-        let has_area = rect[2] > rect[0] && rect[3] > rect[1];
+        let d = record(true, pairs);
         let mut areas = Feature::default();
         for p in &a.polygons {
             areas.push_area(p.iter().cloned());
         }
-        let polygons = vector::feature_polygons(site, &areas, to_site, f, has_area);
+        let polygons = vector::feature_polygons(site, &areas, to_site, f, o.clip);
         let rest = Feature { points: a.points.clone(), lines: a.lines.iter().map(|r| (r.clone(), false)).collect(), ..Default::default() };
         let (rest_lines, points) = vector::feature_to_drawing(site, &rest, to_site, f, o.clip);
-        let lines: Vec<(Vec<XY>, bool)> = polygons.iter().flatten().map(|r| (r.clone(), true)).chain(rest_lines).collect();
-        let points: Vec<XY> = if has_area { points.into_iter().filter(|p| vector::inside(*p, rect)).collect() } else { points };
+        let lines: vector::Drawn = polygons.iter().flat_map(|rings| {
+            let area = vector::AreaId::of(rings);
+            rings.iter().enumerate().map(move |(i, r)| (r.clone(), vector::Stroke::of_ring(area, i)))
+        }).chain(rest_lines).collect();
         if lines.is_empty() && points.is_empty() {
             continue;
         }
@@ -405,10 +547,9 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
                 h
             });
             batch.push(&fill, hatches.collect());
-            ev += 1;
-        } else {
-            details += 1;
+            precautions.push(a);
         }
+        drawn.add_kind(kind);
         if let (false, Some(name)) = (is_ev, &file) {
             let at = points.first().copied().or_else(|| lines.first().map(|(r, _)| [r.iter().map(|p| p[0]).sum::<f64>() / r.len() as f64, r.iter().map(|p| p[1]).sum::<f64>() / r.len() as f64]));
             if let Some(at) = at {
@@ -420,7 +561,7 @@ fn klic_extras(site: &Site, lev: &klic::Levering, opt: &KlicOptions, to_site: &d
             }
         }
     }
-    (ev, details)
+    precautions
 }
 
 fn length(pts: &[XY]) -> f64 {

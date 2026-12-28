@@ -1,0 +1,188 @@
+{
+  "attribution": "Geoportal Berlin, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east11",
+    "checked": "2026-12-22T20:06:52.241949073+01:00",
+    "digest": "476934443d6f0a10",
+    "expect": {
+      "values": [
+        {
+          "equals": "Aesculus hippocastanum",
+          "id": "00008100_0014f9d9",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 7.0,
+          "id": "00008100_0014f9d9",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.94,
+          "id": "00008100_0014f9d9",
+          "property": "trunk_circumference",
+          "tolerance": 0.0001
+        },
+        {
+          "equals": 8.0,
+          "id": "00008100_0014f9d9",
+          "property": "height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "391292.084 5819021.284",
+          "id": "00008100_0037051d",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "101 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        391000,
+        5819000,
+        391300,
+        5819300
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      13.07,
+      52.32,
+      13.78,
+      52.69
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-berlin-street-tree",
+  "label": {
+    "nl": "Straatbomen (Berlijn)"
+  },
+  "layers": [
+    {
+      "name": "baumbestand:strassenbaeume"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Technischer Schlüssel"
+      },
+      "kind": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Straßenbäume (Bäume im öffentlichen Straßenraum)"
+      },
+      "properties.crown_diameter": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Krone Durchmesser in m"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Krone Durchmesser in m"
+      },
+      "properties.height": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Baumhöhe in m"
+      },
+      "properties.height.unit": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Baumhöhe in m"
+      },
+      "properties.species": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Baumart (Botanisch)"
+      },
+      "properties.species.missing": {
+        "at": "page https://gdi.berlin.de/services/wfs/baumbestand?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=baumbestand:strassenbaeume&COUNT=1&outputFormat=application/json&CQL_FILTER=art_bot%3D%27Unbekannt%27",
+        "says": "Unbekannt"
+      },
+      "properties.trunk_circumference": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Stamm Umfang in cm"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Stamm Umfang in cm"
+      }
+    },
+    "identifier": [
+      "gisid"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "kronedurch",
+        "unit": "m"
+      },
+      "height": {
+        "from": "baumhoehe",
+        "unit": "m"
+      },
+      "species": {
+        "from": "art_bot",
+        "missing": [
+          "Unbekannt"
+        ]
+      },
+      "trunk_circumference": {
+        "from": "stammumfg",
+        "unit": "cm"
+      }
+    }
+  },
+  "name": {
+    "de": "Straßenbäume (Berlin)",
+    "en": "Street trees (Berlin)"
+  },
+  "provider": "Senatsverwaltung für Mobilität, Verkehr, Klimaschutz und Umwelt Berlin",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gdi.berlin.de/services/wfs/baumbestand?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Zero - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gdi.berlin.de/services/wfs/baumbestand?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://gdi.berlin.de/services/wfs/baumbestand"
+}

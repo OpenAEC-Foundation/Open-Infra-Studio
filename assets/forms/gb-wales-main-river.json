@@ -1,0 +1,148 @@
+{
+  "attribution": "Contains Natural Resources Wales information © Natural Resources Wales and Database Right. All rights Reserved. Contains Ordnance Survey Data. Ordnance Survey Licence number AC0000849444. Crown Copyright and Database Right.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-nine",
+    "checked": "2026-12-22T21:19:24.463625526+01:00",
+    "digest": "71f8532901b9925b",
+    "expect": {
+      "values": [
+        {
+          "equals": "184763.1578 228506.3299",
+          "id": "12408",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "TREFFYNNON",
+          "id": "12408",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "188164.6994 229714.7943",
+          "id": "12458",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "SOLVA",
+          "id": "12458",
+          "property": "name",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "10 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        184000,
+        228000,
+        188000,
+        232000
+      ],
+      "crs": "EPSG:27700"
+    }
+  },
+  "countries": [
+    "GB"
+  ],
+  "coverage": {
+    "box": [
+      -5.7,
+      51.3,
+      -2.6,
+      53.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "gb-wales-main-river",
+  "label": {
+    "nl": "Hoofdrivieren, 1:10.000 (Wales)"
+  },
+  "layers": [
+    {
+      "name": "inspire-nrw:NRW_MAIN_RIVERS"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECTID",
+        "says": "OBJECTID"
+      },
+      "kind": {
+        "at": "page https://datamap.gov.wales/layers/inspire-nrw:NRW_MAIN_RIVERS",
+        "says": "'Main rivers' are usually larger streams and rivers, but some of them are small watercourses of significance."
+      },
+      "properties.name": {
+        "at": "field WCRS_NAME",
+        "says": "WCRS_NAME"
+      },
+      "properties.name.missing": {
+        "at": "field WCRS_NAME",
+        "says": "UNKNOWN"
+      }
+    },
+    "identifier": [
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "water_course",
+    "properties": {
+      "name": {
+        "from": "WCRS_NAME",
+        "missing": [
+          "UNKNOWN",
+          "Unknown"
+        ]
+      }
+    }
+  },
+  "name": {
+    "en": "Main rivers, 1:10,000 (Wales)"
+  },
+  "provider": "Natural Resources Wales",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://datamap.gov.wales/layers/inspire-nrw:NRW_MAIN_RIVERS",
+        "says": "The statutory main river map is a 1:10,000 scale spatial (polyline) dataset that defines statutory watercourses designated by Natural Resources Wales as main rivers."
+      },
+      {
+        "at": "page https://datamap.gov.wales/layers/inspire-nrw:NRW_MAIN_RIVERS",
+        "says": "Open Government Licence for Public Sector Information (OGL)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "exploit the Information commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      },
+      "public_sample": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "copy , publish, distribute and transmit the Information"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://datamap.gov.wales/layers/inspire-nrw:NRW_MAIN_RIVERS",
+      "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    ]
+  },
+  "url": "https://datamap.gov.wales/geoserver/ows"
+}

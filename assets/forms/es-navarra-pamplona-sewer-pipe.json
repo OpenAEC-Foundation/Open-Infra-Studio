@@ -1,0 +1,1081 @@
+{
+  "attribution": "Información geográfica propiedad de la Mancomunidad de la Comarca de Pamplona, CC BY 4.0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west14",
+    "checked": "2026-12-22T14:16:00.357988605+01:00",
+    "digest": "f0cfe932a79048d9",
+    "expect": {
+      "values": [
+        {
+          "equals": 0.4,
+          "id": "SCOL0011949",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.8,
+          "id": "SCOL0011944",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.8,
+          "id": "SCOL0012045",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.8,
+          "id": "SCOL0012047",
+          "property": "diameter",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "31 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        613100,
+        4741600,
+        613400,
+        4741900
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -1.93,
+      42.64,
+      -1.36,
+      43.02
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-pamplona-sewer-pipe",
+  "label": {
+    "en": "Sewer pipes",
+    "nl": "Rioolleidingen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "FICTICIO",
+          "op": "=",
+          "value": "No"
+        }
+      ],
+      "name": "IDENA:REDSAN_Lin_Colector"
+    }
+  ],
+  "limits": {
+    "page_size": 1000,
+    "requests_per_minute": 60
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field IDCOLECTOR",
+        "says": "IDCOLECTOR"
+      },
+      "kind": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDSAN_Lin_Colector.xml",
+        "says": "Elemento principal de una red de saneamiento que evacúa el agua residual hacia su punto de depuración o vertido."
+      },
+      "properties.diameter": {
+        "at": "field DIAMETRO",
+        "says": "DIAMETRO"
+      },
+      "properties.diameter.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wfs",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              0,
+              9
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "PROFUNDINI, the depth of the pipe at its start in metres, minus DIAMETRO. 60 pipes drawn at random: 60 fit under the ground when DIAMETRO is read in millimetres; of all 1544, 99.8 % fit, and read in centimetres 12 %.",
+            "rows": [
+              {
+                "id": "SCOL0162448",
+                "reference": 2.73,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0033582",
+                "reference": 1.92,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0021660",
+                "reference": 2.43,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0022034",
+                "reference": 2.74,
+                "value": 600.0
+              },
+              {
+                "id": "SCOL0009102",
+                "reference": 3,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0113679",
+                "reference": 2.589,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0034630",
+                "reference": 1.8203,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0044407",
+                "reference": 3.62,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0011336",
+                "reference": 3.09,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0047472",
+                "reference": 2.48,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0034645",
+                "reference": 2.0601,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0000497",
+                "reference": 1.56,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0020390",
+                "reference": 3.83,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0021662",
+                "reference": 2.61,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0038652",
+                "reference": 2.14,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0033589",
+                "reference": 2.96,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0005481",
+                "reference": 1.7801,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0042138",
+                "reference": 1.61,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0049291",
+                "reference": 1.75,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0043245",
+                "reference": 2.17,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0020361",
+                "reference": 3.76,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0391543",
+                "reference": 1.39,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0384872",
+                "reference": 2.5668,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0033534",
+                "reference": 3.94,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0041963",
+                "reference": 4,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0033575",
+                "reference": 2.63,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0000344",
+                "reference": 2.33,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0038205",
+                "reference": 1.5,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0064283",
+                "reference": 2.57,
+                "value": 1000.0
+              },
+              {
+                "id": "SCOL0020062",
+                "reference": 2.13,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0032527",
+                "reference": 1.59,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0011502",
+                "reference": 1.23,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0042301",
+                "reference": 1,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0005621",
+                "reference": 1.3297,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0021674",
+                "reference": 1.71,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0005429",
+                "reference": 2.0599,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0033691",
+                "reference": 3.74,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0046933",
+                "reference": 3.79,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0033802",
+                "reference": 2.7,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0033793",
+                "reference": 3.86,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0041706",
+                "reference": 3.15,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0033725",
+                "reference": 4.7,
+                "value": 600.0
+              },
+              {
+                "id": "SCOL0005515",
+                "reference": 2.7601,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0020117",
+                "reference": 2.23,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0046851",
+                "reference": 1.45,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0046918",
+                "reference": 4.64,
+                "value": 600.0
+              },
+              {
+                "id": "SCOL0033667",
+                "reference": 3.21,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0043233",
+                "reference": 2.6,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0046876",
+                "reference": 2.74,
+                "value": 600.0
+              },
+              {
+                "id": "SCOL0046891",
+                "reference": 5.08,
+                "value": 1500.0
+              },
+              {
+                "id": "SCOL0063876",
+                "reference": 4.53,
+                "value": 1200.0
+              },
+              {
+                "id": "SCOL0012047",
+                "reference": 1.13,
+                "value": 800.0
+              },
+              {
+                "id": "SCOL0392005",
+                "reference": 2.103,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0011532",
+                "reference": 1.9,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0011248",
+                "reference": 2.97,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0011069",
+                "reference": 1.48,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0046884",
+                "reference": 4.57,
+                "value": 1500.0
+              },
+              {
+                "id": "SCOL0011251",
+                "reference": 2.74,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0041724",
+                "reference": 2.59,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0021667",
+                "reference": 2.75,
+                "value": 400.0
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://idena.navarra.es/ogc/wfs",
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              0,
+              9
+            ],
+            "objects": 100,
+            "on": "2026-12-22",
+            "result": "PROFUNDINI minus DIAMETRO for 100 round pipes drawn at random from the 9485 with both numbers outside the area of the first measurement, none left out: 100 fit under the ground in millimetres, 9 in centimetres. Of all 20260 round pipes with both numbers 99.7 % in millimetres, 11.7 % in centimetres. That rules out a larger unit only; the sizes themselves rule out a smaller one: PVC is 315, 250, 400, 200, 500, 160 and 110, the series of outside diameters in millimetres.",
+            "rows": [
+              {
+                "id": "SCOL0030816",
+                "reference": 2.24,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0025359",
+                "reference": 1.93,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0028036",
+                "reference": 2.53,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0011203",
+                "reference": 1.15,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0027507",
+                "reference": 0.93,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0007458",
+                "reference": 1.8,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0033245",
+                "reference": 2.12,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0000041",
+                "reference": 5.27,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0030556",
+                "reference": 4.8956,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0052891",
+                "reference": 1.9903,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0390464",
+                "reference": 2.184,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0032186",
+                "reference": 2.04,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0022540",
+                "reference": 1.58,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0384810",
+                "reference": 2.15,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0031124",
+                "reference": 1.7098,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0389560",
+                "reference": 2.13,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0028202",
+                "reference": 3.03,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0029730",
+                "reference": 3.4,
+                "value": 600.0
+              },
+              {
+                "id": "SCOL0007029",
+                "reference": 1.65,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0029808",
+                "reference": 1.14,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0028047",
+                "reference": 2.27,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0027555",
+                "reference": 3.72,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0386230",
+                "reference": 2.9,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0044768",
+                "reference": 1.33,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0002260",
+                "reference": 1.07,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0030863",
+                "reference": 2.7,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0028216",
+                "reference": 2.44,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0039221",
+                "reference": 1.38,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0045400",
+                "reference": 1.72,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0044984",
+                "reference": 2.14,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0041810",
+                "reference": 2.35,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0027882",
+                "reference": 1.13,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0054826",
+                "reference": 2.21,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0044518",
+                "reference": 2.08,
+                "value": 600.0
+              },
+              {
+                "id": "SCOL0390232",
+                "reference": 2.602,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0029431",
+                "reference": 0.8,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0028004",
+                "reference": 2.35,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0044904",
+                "reference": 1.5,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0028430",
+                "reference": 1.8,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0054731",
+                "reference": 2.75,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0053575",
+                "reference": 1.2999,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0040300",
+                "reference": 1.1749,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0039698",
+                "reference": 1.0,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0020747",
+                "reference": 2.93,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0007991",
+                "reference": 2.66,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0055872",
+                "reference": 1.4595,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0113713",
+                "reference": 0.82,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0025358",
+                "reference": 2.25,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0030853",
+                "reference": 2.1,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0030560",
+                "reference": 5.4866,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0001259",
+                "reference": 4.33,
+                "value": 1000.0
+              },
+              {
+                "id": "SCOL0391864",
+                "reference": 2.5425,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0055011",
+                "reference": 2.43,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0039534",
+                "reference": 1.52,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0028958",
+                "reference": 3.15,
+                "value": 1600.0
+              },
+              {
+                "id": "SCOL0008510",
+                "reference": 3.63,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0025407",
+                "reference": 1.7,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0022930",
+                "reference": 5.87,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0030858",
+                "reference": 2.68,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0007142",
+                "reference": 2.1,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0031078",
+                "reference": 1.0396,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0021035",
+                "reference": 2.22,
+                "value": 700.0
+              },
+              {
+                "id": "SCOL0029782",
+                "reference": 1.3797,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0038855",
+                "reference": 1.1,
+                "value": 160.0
+              },
+              {
+                "id": "SCOL0046093",
+                "reference": 1.4,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0383973",
+                "reference": 1.74,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0031226",
+                "reference": 1.7897,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0044451",
+                "reference": 2.07,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0027976",
+                "reference": 2.41,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0039798",
+                "reference": 2.28,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0022591",
+                "reference": 2.05,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0116236",
+                "reference": 1.22,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0054485",
+                "reference": 2.22,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0053821",
+                "reference": 1.57,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0395407",
+                "reference": 1.448,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0029493",
+                "reference": 2.63,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0000048",
+                "reference": 1.5,
+                "value": 160.0
+              },
+              {
+                "id": "SCOL0394469",
+                "reference": 1.418,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0030482",
+                "reference": 1.014,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0393448",
+                "reference": 1.725,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0033958",
+                "reference": 1.91,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0042725",
+                "reference": 1.23,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0054673",
+                "reference": 2.06,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0026760",
+                "reference": 3.22,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0042735",
+                "reference": 0.58,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0392160",
+                "reference": 4.147,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0041885",
+                "reference": 1.6,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0022354",
+                "reference": 1.25,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0044913",
+                "reference": 2.3,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0008438",
+                "reference": 1.32,
+                "value": 400.0
+              },
+              {
+                "id": "SCOL0027931",
+                "reference": 1.43,
+                "value": 200.0
+              },
+              {
+                "id": "SCOL0003050",
+                "reference": 1.79,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0027538",
+                "reference": 4.3,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0026883",
+                "reference": 1.4,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0042783",
+                "reference": 1.88,
+                "value": 315.0
+              },
+              {
+                "id": "SCOL0053510",
+                "reference": 2.69,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0041863",
+                "reference": 1.22,
+                "value": 250.0
+              },
+              {
+                "id": "SCOL0000434",
+                "reference": 2.71,
+                "value": 500.0
+              },
+              {
+                "id": "SCOL0028209",
+                "reference": 2.28,
+                "value": 300.0
+              },
+              {
+                "id": "SCOL0008320",
+                "reference": 1.55,
+                "value": 400.0
+              }
+            ],
+            "sample": {
+              "area": [
+                593306,
+                4723592,
+                622180,
+                4754587
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.flow": {
+        "at": "field TIPOFLUJO",
+        "says": "Gravedad"
+      },
+      "properties.material": {
+        "at": "field MATERIAL",
+        "says": "PVC"
+      },
+      "properties.system": {
+        "at": "field CLASEAGUA",
+        "says": "Pluvial"
+      },
+      "status": {
+        "at": "field ESTADOSERV",
+        "says": "En servicio"
+      }
+    },
+    "identifier": [
+      "IDCOLECTOR"
+    ],
+    "identity": "unknown",
+    "kind": "sewer_pipe",
+    "position": null,
+    "properties": {
+      "diameter": {
+        "from": "DIAMETRO",
+        "missing": [
+          {
+            "field": "FORMASEC",
+            "values": [
+              "Rectangular",
+              "Ovoide",
+              "Sin especificar"
+            ]
+          }
+        ],
+        "range": [
+          0.05,
+          3.0
+        ],
+        "unit": "mm"
+      },
+      "flow": {
+        "from": "TIPOFLUJO",
+        "map": {
+          "Gravedad": "gravity",
+          "Impulsión": "pressure"
+        }
+      },
+      "material": {
+        "from": "MATERIAL",
+        "map": {
+          "Acero": "steel",
+          "Fibrocemento": "asbestos_cement",
+          "Fundición nodular": "ductile_iron",
+          "Fundición nodular acerrojada": "ductile_iron",
+          "Gres": "vitrified_clay",
+          "Hormigon armado": "reinforced_concrete",
+          "Hormigon masa": "concrete",
+          "Mampostería": "masonry",
+          "PVC": "pvc",
+          "Poliester reforzado con fibra de vidrio": "grp",
+          "Polietileno de alta densidad": "pe",
+          "Polietileno de media densidad": "pe",
+          "Polietilenon de baja densidad": "pe"
+        }
+      },
+      "system": {
+        "from": "CLASEAGUA",
+        "map": {
+          "Fecal": "foul",
+          "Pluvial": "storm",
+          "Unitaria": "combined"
+        }
+      }
+    },
+    "status": {
+      "field": "ESTADOSERV",
+      "map": {
+        "Anulada": "disused",
+        "En proyecto": "planned",
+        "En servicio": "existing",
+        "Fuera de servicio": "disused"
+      }
+    }
+  },
+  "name": {
+    "en": "Sewer pipes of Pamplona and around with diameter and material",
+    "es": "Colectores de saneamiento, Comarca de Pamplona"
+  },
+  "provider": "Mancomunidad de la Comarca de Pamplona (IDENA)",
+  "request_crs": "EPSG:25830",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDSAN_Lin_Colector.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNAREDSAN_Lin_Colector.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://idena.navarra.es/ogc/wfs?service=WFS"
+}

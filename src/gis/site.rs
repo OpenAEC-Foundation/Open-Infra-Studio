@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::crs::{self, XY};
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
+
+const SIZE_ERROR_AT_A_ZONE_EDGE: f64 = 0.001;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -14,11 +16,15 @@ pub enum DrawingScale {
 #[serde(default)]
 pub struct Site {
     pub region: crate::localisation::Region,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub region_chosen: bool,
     pub label: String,
     pub lon: f64,
     pub lat: f64,
     #[serde(deserialize_with = "catalogue_code")]
     pub crs: String,
+    #[serde(default = "chosen_unless_it_says_otherwise")]
+    pub crs_chosen: bool,
     #[serde(default)]
     pub crs_proj4: String,
     #[serde(default)]
@@ -34,6 +40,15 @@ pub struct Site {
     pub absolute: bool,
     #[serde(default)]
     pub drawing_scale: Option<DrawingScale>,
+}
+
+fn chosen_unless_it_says_otherwise() -> bool {
+    true
+}
+
+pub enum Place<'a> {
+    Degrees { lon: f64, lat: f64, country: &'a str },
+    Coordinates(XY),
 }
 
 fn catalogue_code<'de, D: serde::Deserializer<'de>>(stored: D) -> Result<String, D::Error> {
@@ -77,25 +92,26 @@ impl std::ops::Index<usize> for Metric {
 
 impl Default for Site {
     fn default() -> Self {
-        let mut s = Site {
+        let rd = crs::ensure("EPSG:28992").expect("RD New is built in");
+        Site {
             region: crate::localisation::Region::Netherlands,
+            region_chosen: false,
             label: "Grote Kerk, Dordrecht".into(),
             lon: 4.660_612,
             lat: 51.814_158,
-            crs: "EPSG:28992".into(),
-            crs_proj4: String::new(),
-            crs_name: String::new(),
-            crs_frame: String::new(),
-            origin_e: 0.0,
-            origin_n: 0.0,
+            crs_frame: crs::known_frame(&rd.code).unwrap_or_default(),
+            crs: rd.code,
+            crs_chosen: false,
+            crs_proj4: rd.proj4,
+            crs_name: rd.name,
+            origin_e: 104_897.46,
+            origin_n: 425_309.77,
             origin_given: false,
             width: 500.0,
             height: 500.0,
             absolute: true,
             drawing_scale: Some(DrawingScale::Crs),
-        };
-        s.reproject_origin().expect("RD New is built in");
-        s
+        }
     }
 }
 
@@ -135,6 +151,26 @@ impl Site {
         Ok(())
     }
 
+    pub fn outside_caution(&self) -> Option<String> {
+        if crs::reaches(&self.crs, self.lon, self.lat) {
+            return None;
+        }
+        let near = crs::comes_near(&self.crs, self.lon, self.lat);
+        if near && self.size_error().is_some_and(|error| error <= SIZE_ERROR_AT_A_ZONE_EDGE) {
+            return None;
+        }
+        let fitting = crs::suggest(self.lon, self.lat);
+        let advice = (!near || crs::known_frame(&self.crs) == crs::known_frame(&fitting)).then(|| format!(" {} {fitting}.", tr("Hier past", "What fits here is"))).unwrap_or_default();
+        Some(format!("{} {}: {}.{advice}",
+            tr("Let op: deze plek ligt buiten het gebied van", "Note: this place lies outside the area of"), self.crs,
+            tr("maten en ligging kunnen er afwijken", "sizes and positions can be off there")))
+    }
+
+    fn size_error(&self) -> Option<f64> {
+        let scale = super::terrain::scale_at(&self.crs, self.lon, self.lat)? * crs::metres_per_unit(&self.crs)?;
+        Some((scale - 1.0).abs())
+    }
+
     pub fn position_caution(&self, conversions: &crs::Placement) -> Option<String> {
         let Some(left_out) = crs::datum_shift_left_out([self.lon, self.lat], &self.crs, [self.origin_e, self.origin_n]) else {
             return conversions.shortfall(&self.crs);
@@ -166,11 +202,39 @@ impl Site {
         Ok(())
     }
 
-    pub fn place_at(&mut self, lon: f64, lat: f64) -> Result<(), String> {
-        let mut next = Site { lon, lat, ..self.clone() };
-        next.reproject_origin()?;
+    pub fn choose_crs(&mut self, code: &str) -> Result<(), String> {
+        self.use_crs(code)?;
+        self.crs_chosen = true;
+        Ok(())
+    }
+
+    pub fn place(&mut self, at: Place, still_open: bool) -> Result<(), String> {
+        let mut next = self.clone();
+        match at {
+            Place::Degrees { lon, lat, country } => {
+                (next.lon, next.lat, next.origin_given) = (lon, lat, false);
+                let code = if still_open && !next.crs_chosen { crs::suggest_for(country, lon, lat) } else { next.crs.clone() };
+                next.use_crs(&code)?;
+            }
+            Place::Coordinates([e, n]) => {
+                next.set_origin(e, n)?;
+                next.reproject_origin()?;
+                next.set_origin(e, n)?;
+            }
+        }
+        if still_open && !next.region_chosen {
+            next.region = crate::localisation::Region::at(next.lon, next.lat);
+        }
         *self = next;
         Ok(())
+    }
+
+    pub fn cut_to(&self, bbox: [f64; 4]) -> Result<Site, String> {
+        let mut part = self.clone();
+        part.set_origin((bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0)?;
+        part.width = bbox[2] - bbox[0];
+        part.height = bbox[3] - bbox[1];
+        Ok(part)
     }
 
     pub fn set_origin(&mut self, e: f64, n: f64) -> Result<(), String> {
@@ -222,20 +286,47 @@ impl Site {
         matches!(&self.drawing_scale, Some(DrawingScale::Legacy(code)) if code == &self.crs)
     }
 
-    pub fn scale_notice(&self) -> Option<&'static str> {
-        self.legacy_scale().then(|| crate::lang::tr(
-            "Oude schaal. Eén stelseleenheid is één meter in de tekening. Gebruik een nieuwe tekening voor de werkelijke maat.",
-            "Legacy scale. One CRS unit is one metre in the drawing. Use a new drawing for true scale.",
-        ))
+    pub fn scale_notice(&self) -> Option<String> {
+        self.legacy_scale().then(|| {
+            let in_feet = (self.crs_unit_in_metres() - 0.3048).abs() < 1e-5;
+            let unit = if in_feet { "ft, ft², ft³".to_owned() } else { tr_format!("eenheden van {}", "units of {}", self.crs) };
+            tr_format!(
+                "Oude schaal: lees m, m² en m³ op de projectcoördinaten als {unit}. Werk uit LandXML staat in ware meters. Op ware maat verder: exporteer naar GeoJSON en importeer dat in een nieuwe tekening. Alleen de plattegrond komt zo mee: hoogtes houden hun getal, en terrein, profielen, corridors en LandXML maak of lees je daar opnieuw.",
+                "Legacy scale: at the project coordinates, read m, m² and m³ as {unit}. Work from LandXML is in true metres. To go on at true scale, export to GeoJSON and import that in a new drawing. Only the plan comes along: heights keep their numbers, and ground, profiles, corridors and LandXML have to be made or read in again there."
+            )
+        })
     }
 
     pub fn drawing_metres_per_unit(&self) -> f64 {
         if self.legacy_scale() { 1.0 } else { self.crs_unit_in_metres() }
     }
 
+    pub fn height_unit(&self, stated: Option<super::units::Stated>, crs: &str) -> crs::HeightUnit {
+        if self.legacy_scale() { crs::HeightUnit::METRE } else { crs::HeightUnit::in_file(stated, crs) }
+    }
+
     pub fn drawing_size_in_metres(&self) -> [f64; 2] {
         let unit = self.drawing_metres_per_unit();
         [self.width * unit, self.height * unit]
+    }
+
+    pub fn names_same_place(&self, other: &Site) -> bool {
+        const DEGREES: f64 = 1e-9;
+        self.crs == other.crs
+            && self.absolute == other.absolute
+            && self.legacy_scale() == other.legacy_scale()
+            && (self.lon - other.lon).abs() <= DEGREES
+            && (self.lat - other.lat).abs() <= DEGREES
+    }
+
+    pub fn places_like(&self, other: &Site) -> bool {
+        const MILLIMETRES: f64 = 0.002;
+        let (here, there) = (self.offset(), other.offset());
+        let reach = MILLIMETRES / self.drawing_metres_per_unit();
+        self.crs == other.crs
+            && self.legacy_scale() == other.legacy_scale()
+            && (here[0] - there[0]).abs() <= reach
+            && (here[1] - there[1]).abs() <= reach
     }
 
     pub fn metres_to_crs(&self, metres: f64) -> f64 {
@@ -257,9 +348,13 @@ impl Site {
         self.height = height / unit;
     }
 
-    pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
+    pub fn placing(&self, unit_factor: f64) -> impl Fn(XY) -> XY {
         let (o, f) = (self.offset(), unit_factor * self.drawing_metres_per_unit());
-        [(p[0] - o[0]) * f, (p[1] - o[1]) * f]
+        move |p| [(p[0] - o[0]) * f, (p[1] - o[1]) * f]
+    }
+
+    pub fn to_drawing(&self, p: XY, unit_factor: f64) -> XY {
+        self.placing(unit_factor)(p)
     }
 
     pub fn from_drawing(&self, p: XY, unit_factor: f64) -> XY {
@@ -343,7 +438,8 @@ mod tests {
     fn default_site_is_dordrecht_grote_kerk() {
         let s = Site::default();
         assert_eq!(s.crs, "EPSG:28992");
-        assert!((s.origin_e - 104_897.5).abs() < 1.0 && (s.origin_n - 425_309.8).abs() < 1.0, "{} {}", s.origin_e, s.origin_n);
+        let [e, n] = crs::transform("EPSG:4326", &s.crs, [s.lon, s.lat]).unwrap();
+        assert!((s.origin_e - e).abs() < 1.0 && (s.origin_n - n).abs() < 1.0, "{} {} is not {e} {n}", s.origin_e, s.origin_n);
     }
 
     #[test]

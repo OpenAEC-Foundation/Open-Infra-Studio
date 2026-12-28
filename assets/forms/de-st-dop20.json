@@ -1,0 +1,95 @@
+{
+  "attribution": "© GeoBasis-DE / LVermGeo ST, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east7",
+    "checked": "2026-12-22T19:43:53.629788282+01:00",
+    "digest": "578c3db5d2435048",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=lsa_lvermgeo_dop20_2&STYLES=&CRS=EPSG:25832&BBOX=679000,5777000,679256,5777256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "679000 5777000 679256 5777256",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        679000,
+        5777000,
+        679256,
+        5777256
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      10.49,
+      50.87,
+      13.34,
+      53.1
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-st-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Saksen-Anhalt, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "lsa_lvermgeo_dop20_2"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Sachsen-Anhalt)",
+    "en": "Aerial photo 20 cm (Saxony-Anhalt, DOP20)"
+  },
+  "provider": "Landesamt für Vermessung und Geoinformation Sachsen-Anhalt (LVermGeo)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html",
+        "says": "Datenlizenz Deutschland"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest"
+}

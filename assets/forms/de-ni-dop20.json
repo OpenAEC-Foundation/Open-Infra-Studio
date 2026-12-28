@@ -1,0 +1,99 @@
+{
+  "attribution": "LGLN, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east2",
+    "checked": "2026-12-22T19:35:54.438695729+01:00",
+    "digest": "db9e87a56ce198ee",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ni_dop20&STYLES=&CRS=EPSG:25832&BBOX=550000,5802500,550256,5802756&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "550000 5802500 550256 5802756",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        550000,
+        5802500,
+        550256,
+        5802756
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      6.49,
+      51.13,
+      11.77,
+      54.17
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-ni-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Nedersaksen, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "ni_dop20"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Niedersachsen)",
+    "en": "Aerial photo 20 cm (Lower Saxony, DOP20)"
+  },
+  "provider": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Creative Commons Namensnennung – 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms"
+}

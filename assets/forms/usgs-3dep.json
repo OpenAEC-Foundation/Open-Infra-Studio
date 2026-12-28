@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "usgs-3dep",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "revision": 1,
   "name": {
     "en": "USGS 3DEP bare earth elevation (conterminous US)",
@@ -122,6 +126,7 @@
     "max_pixels": 4000000
   },
   "cell": 1.0,
+  "countries": ["US"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

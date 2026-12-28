@@ -2,6 +2,10 @@
   "form": 1,
   "id": "usgs-imagery",
   "revision": 2,
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
   "name": {
     "en": "USGS imagery (USA)"
   },
@@ -83,6 +87,7 @@
   ],
   "axis_order": "auto",
   "limits": {},
+  "countries": ["US"],
   "delivery": "image",
   "filled_by": "filler",
   "check": {

@@ -1,10 +1,10 @@
 use roxmltree::{Document, Node};
 
 use super::file;
-use crate::gis::crs::{self, Transformer};
+use crate::gis::crs;
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Note, Offered, Part, Server, Session, Technique};
+use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 
 pub struct Reader;
 
@@ -112,16 +112,6 @@ fn feed(server: &Server, url: &str) -> Result<Feed, Fault> {
     read_feed(&http::decode_text(fetched.body)).map_err(|e| Fault::Failed(format!("{url} · {e}")))
 }
 
-fn lonlat(area: &Area) -> Option<[f64; 4]> {
-    let t = Transformer::new(&area.crs, "EPSG:4326").ok()?;
-    let [w, s, e, n] = area.bbox;
-    let corners: Vec<[f64; 2]> = [[w, s], [e, s], [w, n], [e, n]].into_iter().filter_map(|p| t.probe(p).ok()).collect();
-    (corners.len() == 4).then(|| [
-        corners.iter().map(|p| p[0]).fold(f64::MAX, f64::min), corners.iter().map(|p| p[1]).fold(f64::MAX, f64::min),
-        corners.iter().map(|p| p[0]).fold(f64::MIN, f64::max), corners.iter().map(|p| p[1]).fold(f64::MIN, f64::max),
-    ])
-}
-
 fn walk(server: &Server, url: &str, area: Option<[f64; 4]>, depth: usize, first: bool, into: &mut Vec<Found>, said: &mut Vec<String>) -> Result<(), Fault> {
     let feed = feed(server, url)?;
     if depth == 0 {
@@ -182,14 +172,9 @@ fn chosen(server: &Server, found: Vec<Found>) -> Vec<Found> {
 
 fn first_file(server: &Server, here: Option<&Area>) -> Result<(Found, String), Fault> {
     let (mut found, mut said) = (Vec::new(), Vec::new());
-    walk(server, &server.form.url, here.and_then(lonlat), 0, true, &mut found, &mut said)?;
+    walk(server, &server.form.url, here.and_then(Area::lonlat), 0, true, &mut found, &mut said)?;
     let first = chosen(server, found).into_iter().next().ok_or_else(|| Fault::Failed(tr("deze feed noemt hier geen bestand", "this feed names no file here").into()))?;
     Ok((first, said.join("\n")))
-}
-
-struct Files<'a> {
-    parts: Vec<file::Download<'a>>,
-    crs: String,
 }
 
 impl Technique for Reader {
@@ -225,7 +210,7 @@ impl Technique for Reader {
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let area = server.area.as_ref().ok_or_else(|| tr("Een Atom-feed levert per gebied; geef een gebied.", "An Atom feed delivers per area; give an area."))?;
-        let around = lonlat(area).ok_or_else(|| format!("{} · {}", area.crs, tr("het gebied is niet in lengte en breedte om te zetten", "the area cannot be turned into longitude and latitude")))?;
+        let around = area.lonlat().ok_or_else(|| format!("{} · {}", area.crs, tr("het gebied is niet in lengte en breedte om te zetten", "the area cannot be turned into longitude and latitude")))?;
         let (mut found, mut said) = (Vec::new(), Vec::new());
         walk(server, &server.form.url, Some(around), 0, false, &mut found, &mut said)?;
         let found = chosen(server, found);
@@ -235,41 +220,7 @@ impl Technique for Reader {
         if found.len() > MOST_FILES {
             return Err(format!("{} {} {MOST_FILES}.", found.len(), tr("bestanden van deze feed raken het gebied; maak het gebied kleiner, tot hoogstens", "files of this feed touch the area; make the area smaller, to at most")).into());
         }
-        let parts = found.iter().map(|f| file::downloaded(server, &f.url)).collect::<Result<Vec<_>, _>>()?;
-        let crs = parts[0].crs().to_owned();
-        if let Some(other) = parts.iter().map(|p| p.crs()).find(|c| crs::normalize(c) != crs::normalize(&crs)) {
-            return Err(format!("{crs} · {other} · {}", tr("de bestanden in dit gebied staan in verschillende stelsels; zet crs in het formulier", "the files in this area are in different systems; set crs in the form")).into());
-        }
-        Ok(Box::new(Files { parts, crs }))
-    }
-}
-
-impl Session for Files<'_> {
-    fn crs(&self) -> &str {
-        &self.crs
-    }
-
-    fn north_first(&self) -> bool {
-        self.parts.first().is_some_and(|p| p.north_first())
-    }
-
-    fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
-        let mut whole = Part { features: Vec::new(), matched: Some(0), end: End::All };
-        for part in &mut self.parts {
-            let got = part.fetch(bbox, room.saturating_sub(whole.features.len() as u64));
-            whole.matched = whole.matched.zip(got.matched).map(|(a, b)| a + b);
-            whole.features.extend(got.features);
-            if got.end != End::All {
-                whole.end = got.end;
-                if matches!(whole.end, End::Failed(_) | End::Cancelled) {
-                    break;
-                }
-            }
-        }
-        whole
-    }
-
-    fn notes(&self) -> Vec<Note> {
-        self.parts.iter().flat_map(Session::notes).collect()
+        let urls: Vec<String> = found.into_iter().map(|f| f.url).collect();
+        Ok(Box::new(file::several(server, &urls)?))
     }
 }

@@ -3,13 +3,14 @@ use std::path::{Path, PathBuf};
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use std::collections::HashMap;
 
-use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DxfReader, EntityType, Handle};
+use ocs_plugin_api::host::codec::{EntityType, Handle};
 
 use super::{api, rerun, CivielOptions, Ctx, Out};
 use crate::bridge;
 use crate::compare::{self, Change, Report, Role, Side, State};
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
+use crate::project;
 
 pub struct Outcome {
     pub report: Report,
@@ -36,8 +37,8 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if ext == "ifc" {
         return Err(tr(
-            "Een IFC-bestand kan de plugin niet lezen zonder het te importeren. Importeer het eerst in een nieuwe tekening (IFC-import van Open CAD Studio), sla die op als DWG en vergelijk met die DWG: de objecten houden hun identiteit (GlobalId).",
-            "The plugin cannot read an IFC file without importing it. First import it into a new drawing (Open CAD Studio's IFC import), save that as a DWG and compare with that DWG: the objects keep their identity (GlobalId).",
+            "Een IFC-bestand kan de plugin niet lezen zonder het te importeren. Importeer het eerst in een nieuwe tekening (IFC-import van Open CAD Studio), sla die op en vergelijk daarmee: de objecten houden hun identiteit (GlobalId).",
+            "The plugin cannot read an IFC file without importing it. First import it into a new drawing (Open CAD Studio's IFC import), save that and compare with it: the objects keep their identity (GlobalId).",
         )
         .into());
     }
@@ -50,8 +51,8 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
     let drawing = crate::identity::DrawingId::read().stored();
     progress(format!("{} {name}…", tr("Lezen:", "Reading:")));
     let (open, other) = match ext.as_str() {
-        "dwg" | "dxf" => {
-            let other = read_file(path, &ext)?;
+        _ if project::format(path).is_some() => {
+            let other = project::read(path)?;
             let other_drawing = crate::identity::drawing_of(&other);
             let namespace = drawing.or(other_drawing).unwrap_or_else(|| crate::identity::file_drawing(&own));
             let f = crate::gis::site::unit_factor_for_insunits(other.header.insertion_units as i64);
@@ -62,7 +63,7 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
             super::riool::as_written_to_gwsw(&mut open);
             (open, super::riool::gwsw_side(path, &ctx)?)
         }
-        _ => return Err(format!("{} {name}: {}", tr("Kan niet vergelijken met", "Cannot compare with"), tr("verwacht een DWG, DXF of GWSW-bestand (.ttl)", "expected a DWG, DXF or GWSW file (.ttl)"))),
+        _ => return Err(format!("{} {name}: {}", tr("Kan niet vergelijken met", "Cannot compare with"), format_args!("{} {} {}", tr("verwacht", "expected"), project::names(), tr("of een GWSW-bestand (.ttl)", "or a GWSW file (.ttl)")))),
     };
     progress(tr("Vergelijken…", "Comparing…").into());
     let report = compare::compare(open, other);
@@ -82,15 +83,6 @@ pub fn run(opt: &CivielOptions, path: &Path, draw: bool, progress: &dyn Fn(Strin
         (0, HashMap::new())
     };
     Ok(Outcome { report, csv, overlay, drawn, f: ctx.f, seconds })
-}
-
-fn read_file(path: &Path, ext: &str) -> Result<CadDocument, String> {
-    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    if ext == "dwg" {
-        DwgReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e))
-    } else {
-        DxfReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e))
-    }
 }
 
 pub fn clear() -> Result<usize, String> {

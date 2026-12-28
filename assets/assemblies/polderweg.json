@@ -1,6 +1,7 @@
 {
   "naam": "polderweg",
   "omschrijving": "Polderweg 60 km/u, 2 × 2,50 m asfalt met bermen; in ingraving een sloot langs de berm, in ophoging een bredere berm en een talud",
+  "omschrijving_en": "Polder road 60 km/h, 2 × 2.50 m asphalt with shoulders; in cut a ditch along the shoulder, on fill a wider shoulder and a slope",
   "bronnen": ["Rijbaan- en bermbreedte: schatting (CROW Handboek wegontwerp, erftoegangsweg buiten de bebouwde kom)", "Slootmaten: schatting, volg de legger van het waterschap", "Verhardingsopbouw: opbouw.json (schattingen)"],
   "talud": 3, "ingraving": 2, "reikwijdte": 40, "verkanting": 0, "uitrol": 30,
   "beide": [

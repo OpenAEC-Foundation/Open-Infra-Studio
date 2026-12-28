@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "linz-dem",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "revision": 1,
   "name": {
     "en": "LINZ LiDAR 1m ground model (New Zealand)",
@@ -101,6 +105,7 @@
   },
   "crs": "EPSG:2193",
   "cell": 1.0,
+  "countries": ["NZ"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

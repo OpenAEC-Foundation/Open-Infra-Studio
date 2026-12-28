@@ -1,0 +1,163 @@
+{
+  "attribution": "© Environment Agency copyright and/or database right 2022. All rights reserved.",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-west12",
+    "checked": "2026-12-22T13:57:54.428585104+01:00",
+    "digest": "ffb31da824c53031",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5701",
+          "equals": 39.71,
+          "id": "457050.5 339849.5",
+          "layer": "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:5701",
+          "equals": 40.16,
+          "id": "457150.5 339949.5",
+          "layer": "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m",
+          "property": "height",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:5701",
+          "equals": 38.5,
+          "id": "457100.5 339899.5",
+          "layer": "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m",
+          "property": "height",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "40000 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        457000,
+        339800,
+        457200,
+        340000
+      ],
+      "crs": "EPSG:27700"
+    }
+  },
+  "countries": [
+    "GB"
+  ],
+  "coverage": {
+    "box": [
+      -6.5,
+      49.85,
+      1.8,
+      55.85
+    ]
+  },
+  "crs": "EPSG:27700",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": [
+        0.0,
+        -3.4028234663852886e+38
+      ],
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "uk-ea-lidar-dtm",
+  "label": {
+    "en": "Ground heights, 1 m",
+    "nl": "Maaiveldhoogte, 1 m"
+  },
+  "layers": [
+    {
+      "meaning": {
+        "accuracy": {
+          "vertical": 0.15
+        },
+        "complete": "unknown",
+        "evidence": {
+          "accuracy": {
+            "at": "page https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+            "says": "vertical accuracy of +/-15cm RMSE"
+          },
+          "model": {
+            "at": "page https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+            "says": "to produce a terrain model of just the surface."
+          },
+          "properties.height": {
+            "at": "page https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+            "says": "uses a laser to measure the height of the terrain"
+          },
+          "properties.height.datum": {
+            "at": "page https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+            "says": "The data is presented in metres, referenced to Ordinance Survey Newlyn and using the OSTN’15 transformation method."
+          },
+          "properties.height.unit": {
+            "at": "page https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+            "says": "The data is presented in metres, referenced to Ordinance Survey Newlyn and using the OSTN’15 transformation method."
+          }
+        },
+        "identity": "unknown",
+        "model": "ground",
+        "position": null,
+        "properties": {
+          "height": {
+            "band": 1,
+            "datum": "EPSG:5701",
+            "unit": "m"
+          }
+        }
+      },
+      "name": "13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m"
+    }
+  ],
+  "limits": {
+    "max_pixels": 4000000
+  },
+  "name": {
+    "en": "Environment Agency LiDAR 1 m ground model (England)"
+  },
+  "provider": "Environment Agency",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+        "says": "Use of this data is subject to the licence identified. Licence Open Government Licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "exploit the Information commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "publish, distribute and transmit the Information"
+      },
+      "public_sample": {
+        "at": "page https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "says": "publish, distribute and transmit the Information"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc",
+      "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    ]
+  },
+  "url": "https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m/wcs"
+}

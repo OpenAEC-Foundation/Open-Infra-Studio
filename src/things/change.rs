@@ -5,11 +5,12 @@ use serde::Serialize;
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
-use super::journal::{self, Cause, Change, Journal, Patch, ThingChange};
-use super::kinds::{Kind, Kinds, Quantity, ValueType};
+use super::journal::{self, Cause, Change, Journal, Listed, Patch, ThingChange};
+use super::kinds::{with_unit, Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Record, Status, Target, Value};
 use super::views::{self, Looks};
+use super::follow::Followed;
 use super::{copies, place, shape};
 use crate::bridge;
 use crate::lang::tr;
@@ -35,6 +36,12 @@ fn journal_of(ids: &HashSet<Uuid>, history: bool) -> Result<Journal, String> {
     }
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     journal::read(&bridge::xrecords_read(&path(journal::PATH), &names)?)
+}
+
+pub fn all_listed() -> Result<HashMap<Uuid, Listed>, String> {
+    let names: Vec<String> = journal::bucket_names().collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    Ok(journal::read(&bridge::xrecords_read(&path(journal::PATH), &names)?)?.checkpoint.things)
 }
 
 fn joined<T>(r: std::thread::Result<Result<T, String>>) -> Result<T, String> {
@@ -116,6 +123,10 @@ impl Drawing {
         &self.kinds
     }
 
+    pub fn listed(&self, id: &Uuid) -> Option<Listed> {
+        self.journal.checkpoint.things.get(id).copied()
+    }
+
     pub fn things(&self) -> &[Thing] {
         &self.things
     }
@@ -169,15 +180,7 @@ fn layer_word(l: Layer) -> &'static str {
 }
 
 fn status_word(s: Status) -> &'static str {
-    match s {
-        Status::Existing => tr("bestaand", "existing"),
-        Status::Planned => tr("nieuw", "planned"),
-        Status::UnderConstruction => tr("in aanbouw", "under construction"),
-        Status::Removed => tr("te verwijderen", "to be removed"),
-        Status::Disused => tr("buiten gebruik", "out of use"),
-        Status::Temporary => tr("tijdelijk", "temporary"),
-        Status::Unknown => tr("onbekend", "unknown"),
-    }
+    views::status_word(s, language())
 }
 
 pub fn layer_named(word: &str) -> Result<Layer, String> {
@@ -197,8 +200,8 @@ fn status_named(word: &str) -> Result<Status, String> {
         "verwijderd" | "removed" | "te_verwijderen" | "to_be_removed" => Ok(Status::Removed),
         "buiten_gebruik" | "disused" => Ok(Status::Disused),
         "tijdelijk" | "temporary" => Ok(Status::Temporary),
-        "onbekend" | "unknown" => Ok(Status::Unknown),
-        other => Err(format!("{other} · {}", tr("kies bestaand, nieuw, in_aanbouw, te_verwijderen, buiten_gebruik, tijdelijk of onbekend", "choose existing, planned, under_construction, removed, disused, temporary or unknown"))),
+        "niet_vermeld" | "not_stated" | "onbekend" | "unknown" => Ok(Status::Unknown),
+        other => Err(format!("{other} · {}", tr("kies bestaand, nieuw, in_aanbouw, te_verwijderen, buiten_gebruik, tijdelijk of niet_vermeld", "choose existing, planned, under_construction, removed, disused, temporary or not_stated"))),
     }
 }
 
@@ -212,19 +215,14 @@ fn language() -> &'static str {
 
 fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
     let Some(v) = v else { return tr("leeg", "empty").into() };
-    let unit = match kind.and_then(|k| k.property(property)).and_then(|p| p.quantity) {
-        Some(Quantity::Length) => " m",
-        Some(Quantity::Area) => " m²",
-        _ => "",
-    };
+    let told = kind.and_then(|k| k.property(property));
     match v {
-        Value::Number(n) => format!("{}{unit}", views::number(*n, language())),
+        Value::Number(n) => told.map_or_else(|| views::number(*n, language()), |p| with_unit(&views::number(p.for_people(*n), language()), p.unit_for_people())),
         Value::Elevation(e) => e.to_string(),
-        Value::Text(t) => t.clone(),
-        Value::Term(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
-        Value::Term(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
-        Value::Term(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
-        Value::Term(t) => kind.and_then(|k| k.property(property)).map_or_else(|| t.replace('_', " "), |p| p.term_name(t, language())),
+        Value::Text(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
+        Value::Text(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
+        Value::Text(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
+        Value::Text(t) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),
         Value::Unknown(reason) => format!("{} ({})", tr("onbekend", "unknown"), serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()),
     }
@@ -246,15 +244,14 @@ fn kind_word(kinds: &Kinds, kind: &str) -> String {
     kinds.get(kind).and_then(|k| k.name.get(language()).or_else(|| k.name.get("en")).cloned()).unwrap_or_else(|| kind.to_string())
 }
 
-pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<u32>) -> Result<Value, String> {
+pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<crate::datum::Datum>) -> Result<Value, String> {
     let p = kind.property(property).ok_or_else(|| format!("{property} · {} {}", tr("geen eigenschap van", "not a property of"), kind.id()))?;
     let number = || raw.replace(',', ".").parse::<f64>().map_err(|_| format!("{property} = {raw} · {}", tr("geen getal", "not a number")));
     Ok(match p.value_type() {
         ValueType::Number if p.quantity == Some(Quantity::Elevation) => Value::Elevation(record::Elevation::new(number()?, datum)),
-        ValueType::Number => Value::Number(number()?),
-        ValueType::Term if p.terms.iter().any(|t| t == raw) => Value::Term(raw.to_string()),
-        ValueType::Term => return Err(format!("{property} = {raw} · {} {}", tr("kies uit", "choose from"), p.terms.join(", "))),
-        ValueType::Text => Value::Text(raw.to_string()),
+        ValueType::Number => Value::Number(p.from_people(number()?)),
+        ValueType::Term if !p.terms.iter().any(|t| t == raw) => return Err(format!("{property} = {raw} · {} {}", tr("kies uit", "choose from"), p.terms.join(", "))),
+        ValueType::Term | ValueType::Text => Value::Text(raw.to_string()),
         ValueType::Table => return Err(format!("{property} · {}", tr("een tabel wordt hier niet bewerkt", "a table is not edited here"))),
     })
 }
@@ -270,7 +267,7 @@ fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {
 }
 
 fn status_value(s: Status) -> Value {
-    Value::Term(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
+    Value::Text(serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default())
 }
 
 fn set_status(r: &mut Record, layer: Layer, status: Option<Status>) -> Option<Value> {
@@ -284,7 +281,7 @@ fn set_status(r: &mut Record, layer: Layer, status: Option<Status>) -> Option<Va
 
 fn status_term(v: &Option<Value>) -> Option<Status> {
     match v {
-        Some(Value::Term(t)) => status_named(t).ok(),
+        Some(Value::Text(t)) => status_named(t).ok(),
         _ => None,
     }
 }
@@ -310,8 +307,8 @@ fn absorb(t: &Thing, r: &mut Record) -> Vec<Patch> {
                 patch.push(Patch { property: property.clone(), layer: *layer, old, new: Some(Value::Number(*new)) });
             }
             Finding::ShapeEdited { layer, ask: false } => {
-                let old = r.set(SHAPE, *layer, Value::Term(EDITED.into()));
-                patch.push(Patch { property: SHAPE.into(), layer: *layer, old, new: Some(Value::Term(EDITED.into())) });
+                let old = r.set(SHAPE, *layer, Value::Text(EDITED.into()));
+                patch.push(Patch { property: SHAPE.into(), layer: *layer, old, new: Some(Value::Text(EDITED.into())) });
             }
             _ => {}
         }
@@ -392,10 +389,9 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     let mut layers = Vec::new();
     let look = place::shape_look(&kind, &r, &looks);
     for (_, _, e) in &mut drawn {
-        if !e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
+        if place::wear_again(e, &kind, t.record.as_ref(), &look, &looks) {
             layers.push(look.layer.clone());
         }
-        place::wear(e, &look);
     }
     let (views_now, adds, removes) = match adopted {
         Some((_, from)) => {
@@ -421,10 +417,10 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     let shapes: Vec<EntityType> = drawn.into_iter().map(|(_, _, e)| e).collect();
     r.rev += 1;
     r.fp = shape::fingerprint(shapes.iter());
-    let data = r.encode()?;
+    let node = r.node(t.id, &kind)?;
     let mut shapes = shapes;
     for e in &mut shapes {
-        e.common_mut().extended_data.upsert_record(data.clone());
+        node.onto(e)?;
     }
     let views = views_now.len() + adds.len();
     let mut entities = shapes;
@@ -432,12 +428,20 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     Ok(Write { id: t.id, base_rev, record: Some(r), entities, adds, removes, layers, patch, views })
 }
 
-fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Vec<Json>), String> {
+fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Followed), String> {
     commit_with(label, cause, writes, || Ok(()))
 }
 
-pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Vec<Json>), String> {
+pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Followed), String> {
     bridge::as_one_step(label, || {
+        let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
+        let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
+        let adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
+        let removed: Vec<EntityType> = bridge::entities(&removes)?.into_iter().flatten().collect();
+        let own_locked = super::follow::locked_layers(in_place.iter().chain(&removed), adds.iter().map(|e| e.common().layer.as_str()))?;
+        if !own_locked.is_empty() {
+            return Err(bridge::unlock_and_repeat(&bridge::layer_names(&own_locked)));
+        }
         let mut made = HashSet::new();
         for spec in writes.iter().flat_map(|w| &w.layers) {
             if made.insert(spec.name.to_ascii_uppercase()) {
@@ -450,23 +454,26 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
         wanted.extend(names.iter().map(String::as_str));
         let mut j = journal::read(&bridge::xrecords_read(&path(journal::PATH), &wanted)?)?;
         let person = super::person()?;
-        let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
-        let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
+        let new_here = writes.iter().filter_map(|w| Some((w.id, w.record.as_ref()?.kind.as_str()))).filter(|(id, kind)| j.checkpoint.kind_of(id) != Some(*kind)).map(|(_, kind)| kind).collect();
+        let definitions = copies::definitions(&new_here)?;
+        let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
+        let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
+        bridge::open_step(label)?;
+        bridge::learn_model_space();
         super::follow::reindex(&in_place);
-        super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
-        bridge::update_drawn_in_place(label, in_place)?;
-        let adds: Vec<EntityType> = writes.iter().flat_map(|w| w.adds.iter().cloned()).collect();
-        let added: Vec<EntityType> = bridge::add_entities_handles(label, adds.clone())?
-            .into_iter()
-            .zip(adds)
-            .map(|(h, mut e)| {
-                e.common_mut().handle = h;
-                e
-            })
-            .collect();
-        super::follow::expect(added.iter().map(|e| (e.common().handle, e)), []);
-        bridge::remove_entities(label, &removes)?;
-        also()?;
+        let planned = match adds.is_empty() {
+            true => super::follow::plan_redraw(kinds.as_ref(), &due, &in_place, &removes)?,
+            false => None,
+        };
+        let planned_removed = match &planned {
+            Some(p) => bridge::entities(p.removes())?.into_iter().flatten().collect(),
+            None => Vec::new(),
+        };
+        let views_locked = super::follow::locked_layers(
+            planned.iter().flat_map(|p| p.updates()).chain(&planned_removed),
+            planned.iter().flat_map(|p| p.adds()).map(|e| e.common().layer.as_str()),
+        )?;
+        let views = planned.filter(|_| views_locked.is_empty()).map(super::follow::Planned::layered);
         for w in &writes {
             match &w.record {
                 Some(r) => j.checkpoint.set(w.id, r.rev, &r.kind),
@@ -481,12 +488,44 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
         records.push(journal::kinds(&j.checkpoint));
         records.push(journal::change_record(&change)?);
         records.push(journal::head(change.seq + 1));
-        bridge::xrecords_write(&path(journal::PATH), records)?;
-        let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
-        let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
-        let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
-        let followed = super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))?;
-        Ok((change.seq, followed))
+        let written = (|| {
+            super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
+            let added: Vec<EntityType> = bridge::add_entities_handles(label, adds.clone())?
+                .into_iter()
+                .zip(adds)
+                .map(|(h, mut e)| {
+                    e.common_mut().handle = h;
+                    e
+                })
+                .collect();
+            super::follow::expect(added.iter().map(|e| (e.common().handle, e)), []);
+            bridge::remove_entities(label, &removes)?;
+            let view_added = views.as_ref().map(|v| bridge::replace_view_parts(label, &v.remove, v.add.clone()));
+            let mut update = in_place;
+            update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
+            bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+            also()?;
+            if !definitions.is_empty() {
+                bridge::xrecords_write(&path(copies::KIND_PATH), definitions)?;
+            }
+            bridge::xrecords_write(&path(journal::PATH), records)?;
+            super::schema::state()?;
+            let followed = match views.zip(view_added) {
+                _ if !views_locked.is_empty() => super::follow::views_locked(views_locked, &due),
+                Some((v, Ok(view_added))) => v.written(&view_added),
+                Some((_, Err(_))) => super::follow::views_behind(&due),
+                None if added.is_empty() => Followed::default(),
+                None => {
+                    let fresh: Vec<EntityType> = writes.into_iter().flat_map(|w| w.entities).chain(added).collect();
+                    super::follow::redraw_written(label, kinds.as_ref(), &due, || Ok(fresh))
+                }
+            };
+            Ok((change.seq, followed))
+        })();
+        if written.is_err() {
+            super::follow::unsure_here();
+        }
+        written
     })
 }
 
@@ -599,8 +638,9 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
         }
     }
     let each = |values: &[Said]| values.iter().map(|s| format!("{} {}{}{}", layer_word(s.layer), s.value, s.origin.as_ref().map(|o| format!(" ({o})")).unwrap_or_default(), s.who.as_ref().filter(|_| s.layer != Layer::Supplied).map(|w| format!(" ({w}, {})", s.when.clone().unwrap_or_default())).unwrap_or_default())).collect::<Vec<_>>().join(" · ");
-    if !status.is_empty() {
-        lines.push(format!("{}: {}", property_word(None, STATUS), each(&status)));
+    if let Some(r) = &t.record {
+        let told = if status.is_empty() { status_word(place::status_of(r)).to_string() } else { each(&status) };
+        lines.push(format!("{}: {told}", property_word(None, STATUS)));
     }
     for (name, values) in &properties {
         lines.push(format!("{}: {}", property_word(kind.as_ref(), name), each(values)));
@@ -637,7 +677,7 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
         writes.push(rewrite(&d, t, |r, kind| {
             Ok(match &what {
                 Set::Property(property, raw) => {
-                    let value = typed(kind, property, raw, r.datum)?;
+                    let value = typed(kind, property, raw, r.datum())?;
                     let old = r.set(property, layer, value.clone());
                     vec![Patch { property: property.clone(), layer, old, new: Some(value) }]
                 }
@@ -661,7 +701,7 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
     if !adopted.is_empty() {
         says = format!("{}. {says}", adopted_says(&adopted));
     }
-    Ok((json!({"things": n, "change": seq, "seq": seq, "rev": rev, "views": views, "adopted": adopted.len(), "followed": followed}), says))
+    Ok(followed.tell(json!({"things": n, "change": seq, "seq": seq, "rev": rev, "views": views, "adopted": adopted.len()}), says))
 }
 
 pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
@@ -701,7 +741,7 @@ pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
     if !skipped.is_empty() {
         says.push_str(&format!(". {}", tr("De vorm gaat niet vanzelf terug: verplaats hem zelf.", "The shape does not return by itself: move it yourself.")));
     }
-    Ok((json!({"thing": id, "change": seq, "returned_from": to, "followed": followed}), says))
+    Ok(followed.tell(json!({"thing": id, "change": seq, "returned_from": to}), says))
 }
 
 #[derive(Serialize)]
@@ -880,11 +920,11 @@ fn join(d: &Drawing, t: &Thing) -> Result<Write, String> {
     let base_rev = r.rev;
     r.rev += 1;
     r.fp = shape::fingerprint(shapes.iter().chain(adds.iter()));
-    let data = r.encode()?;
+    let node = r.node(t.id, &d.kind(&r)?)?;
     for e in shapes.iter_mut().chain(adds.iter_mut()) {
-        e.common_mut().extended_data.upsert_record(data.clone());
+        node.onto(e)?;
     }
-    let patch = vec![Patch { property: SHAPE.into(), layer: r.layer_of(SHAPE).unwrap_or(Layer::Supplied), old: None, new: Some(Value::Term("joined".into())) }];
+    let patch = vec![Patch { property: SHAPE.into(), layer: r.layer_of(SHAPE).unwrap_or(Layer::Supplied), old: None, new: Some(Value::Text("joined".into())) }];
     Ok(Write { id: t.id, base_rev, record: Some(r), entities: shapes, adds, removes, layers: Vec::new(), patch, views: 0 })
 }
 
@@ -904,23 +944,25 @@ fn let_go(d: &Drawing, t: &Thing) -> Write {
         .filter_map(|p| d.entity(&p.handle))
         .map(|e| {
             let mut e = e.clone();
-            let x = &mut e.common_mut().extended_data;
-            x.remove_record(record::APP);
-            x.remove_record(crate::identity::APP);
+            record::take_from(&mut e);
+            e.common_mut().extended_data.remove_record(crate::identity::APP);
             e
         })
         .collect();
-    Write { id: t.id, base_rev, record: None, entities, adds: Vec::new(), removes, layers: Vec::new(), patch: vec![Patch { property: SHAPE.into(), layer: Layer::Corrected, old: None, new: Some(Value::Term("let_go".into())) }], views: 0 }
+    Write { id: t.id, base_rev, record: None, entities, adds: Vec::new(), removes, layers: Vec::new(), patch: vec![Patch { property: SHAPE.into(), layer: Layer::Corrected, old: None, new: Some(Value::Text("let_go".into())) }], views: 0 }
 }
 
 pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
-    let d = Drawing::read_with(if ids.is_empty() { None } else { Some(ids) }, false)?;
-    let wanted = |t: &&Thing| t.findings.iter().any(|f| question_of(f) == Some(question));
-    let things: Vec<&Thing> = d.things.iter().filter(wanted).collect();
     if !answers(question).iter().any(|(c, _)| *c == answer) {
         let options: Vec<String> = answers(question).into_iter().map(|(c, w)| format!("{c} ({w})")).collect();
         return Err(format!("ANSWER={answer} · {} {}", tr("kies uit", "choose from"), options.join(", ")));
     }
+    if (question, answer) == ("gone", "redraw") && ids.is_empty() {
+        return super::update::redraw(ids);
+    }
+    let d = Drawing::read_with(if ids.is_empty() { None } else { Some(ids) }, false)?;
+    let wanted = |t: &&Thing| t.findings.iter().any(|f| question_of(f) == Some(question));
+    let things: Vec<&Thing> = d.things.iter().filter(wanted).collect();
     if things.is_empty() {
         return Ok((json!({"answered": 0}), tr("Geen objecten met deze vraag.", "No objects with this question.").into()));
     }
@@ -940,8 +982,8 @@ pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json
                 rewrite(&d, t, |r, _| {
                     let mut patch = Vec::new();
                     if reshaped {
-                        let old = r.set(SHAPE, layer, Value::Term(EDITED.into()));
-                        patch.push(Patch { property: SHAPE.into(), layer, old, new: Some(Value::Term(EDITED.into())) });
+                        let old = r.set(SHAPE, layer, Value::Text(EDITED.into()));
+                        patch.push(Patch { property: SHAPE.into(), layer, old, new: Some(Value::Text(EDITED.into())) });
                     }
                     if let Some((property, new)) = &bound {
                         let old = r.set(property, layer, Value::Number(*new));
@@ -952,7 +994,7 @@ pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json
             }
             ("gone", _) => {
                 let status = if answer == "removed" { "removed" } else { "never_existed" };
-                Write { id: t.id, base_rev: d.journal.checkpoint.things.get(&t.id).map_or(0, |(rev, _)| *rev), record: None, entities: Vec::new(), adds: Vec::new(), removes: handles(&t.views), layers: Vec::new(), patch: vec![Patch { property: STATUS.into(), layer: Layer::Corrected, old: None, new: Some(Value::Term(status.into())) }], views: 0 }
+                Write { id: t.id, base_rev: d.journal.checkpoint.things.get(&t.id).map_or(0, |(rev, _)| *rev), record: None, entities: Vec::new(), adds: Vec::new(), removes: handles(&t.views), layers: Vec::new(), patch: vec![Patch { property: STATUS.into(), layer: Layer::Corrected, old: None, new: Some(Value::Text(status.into())) }], views: 0 }
             }
             ("exploded", "join") => join(&d, t)?,
             ("copy" | "split", "adopt") => rewrite(&d, t, |_, _| Ok(Vec::new()))?,
@@ -962,5 +1004,5 @@ pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json
     let n = writes.len();
     let (seq, followed) = commit(tr("Open Infra: vraag beantwoorden", "Open Infra: answer a question"), Cause::Answer, writes)?;
     let word = answers(question).into_iter().find(|(c, _)| *c == answer).map(|(_, w)| w).unwrap_or_default();
-    Ok((json!({"answered": n, "change": seq, "followed": followed}), format!("{} {}: {word} ({} {seq})", tr("Beantwoord voor", "Answered for"), count(n), tr("wijziging", "change"))))
+    Ok(followed.tell(json!({"answered": n, "change": seq}), format!("{} {}: {word} ({} {seq})", tr("Beantwoord voor", "Answered for"), count(n), tr("wijziging", "change"))))
 }

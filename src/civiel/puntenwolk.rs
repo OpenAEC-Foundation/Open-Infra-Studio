@@ -8,6 +8,7 @@ pub(crate) use trf;
 pub mod dunnen;
 pub mod grondfilter;
 
+use std::cell::{Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -19,7 +20,8 @@ use super::api::{self, Args};
 use super::{terrein, CivielOptions, Ctx, Out};
 use crate::bridge;
 use crate::gis::crs::{self, XY};
-use crate::gis::pointcloud::{self, Edition, Pass, Sample};
+use crate::gis::ground_claim::{GroundClaim, GROUND_CLASSES};
+use crate::gis::pointcloud::{self, Edition, Editions, Pass, Sample};
 use crate::gis::site::Site;
 use crate::hoogte::nap;
 use crate::lang::tr;
@@ -60,12 +62,6 @@ impl Invoer {
         }
     }
 
-    pub fn label(&self) -> String {
-        match self {
-            Invoer::Ahn(e) => trf!("{}-puntenwolk", "{} point cloud", e.short()),
-            Invoer::Bestand(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,7 +71,7 @@ pub enum Klassen {
 }
 
 impl Klassen {
-    pub const DEFAULT: [u8; 2] = [2, 9];
+    pub const DEFAULT: [u8; 2] = GROUND_CLASSES;
 
     pub fn from_args(args: &Args) -> Result<Klassen, String> {
         match args.str("KLASSEN") {
@@ -102,6 +98,20 @@ impl Klassen {
         match self {
             Klassen::Auto => true,
             Klassen::Lijst(l) => l.contains(&2) && ground_class_points == 0,
+        }
+    }
+
+    fn claim(&self, filtered: bool) -> GroundClaim {
+        match self {
+            Klassen::Lijst(l) if !filtered => GroundClaim::of_classes(l),
+            _ => GroundClaim::Ground,
+        }
+    }
+
+    fn points(&self, filtered: bool) -> String {
+        match self.claim(filtered) {
+            GroundClaim::Ground => tr("grondpunten", "ground points").into(),
+            _ => trf!("punten uit {}", "points of {}", self.label()),
         }
     }
 
@@ -135,7 +145,10 @@ pub struct Bron {
     site: Option<Site>,
     f: f64,
     to_site: Option<crs::Transformer>,
+    height_unit: crs::HeightUnit,
     copc: bool,
+    read: RefCell<Editions>,
+    used: RefCell<Editions>,
 }
 
 impl Bron {
@@ -147,17 +160,19 @@ impl Bron {
                     return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland; geef BESTAND=<las/laz/e57/ply/pts/xyz>", "the AHN point cloud covers the Netherlands only; give BESTAND=<las/laz/e57/ply/pts/xyz>").into());
                 }
                 let to = transformer("EPSG:28992", &site.crs)?;
-                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, copc: true })
+                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, height_unit: crs::HeightUnit::METRE, copc: true, read: RefCell::default(), used: RefCell::default() })
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
+                let given = ctx.given_system()?;
                 match &ctx.site {
                     Some(site) => {
-                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, None)?;
+                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given)?;
                         let to = transformer(&crs, &site.crs)?;
-                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, copc })
+                        let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, read: RefCell::default(), used: RefCell::default() })
                     }
-                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, copc }),
+                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc, read: RefCell::default(), used: RefCell::default() }),
                 }
             }
         }
@@ -167,16 +182,19 @@ impl Bron {
         self.copc
     }
 
-    fn to_drawing(&self, s: [f64; 3]) -> Option<P3> {
-        let q = match &self.to_site {
-            Some(t) => t.apply([s[0], s[1]]).ok()?,
-            None => [s[0], s[1]],
-        };
-        let d = match &self.site {
-            Some(site) => site.to_drawing(q, self.f),
-            None => [q[0] * self.f, q[1] * self.f],
-        };
-        Some([d[0], d[1], s[2] * self.f])
+    fn placing(&self) -> impl Fn([f64; 3]) -> Option<P3> + '_ {
+        let place = self.site.as_ref().map(|site| site.placing(self.f));
+        move |s| {
+            let q = match &self.to_site {
+                Some(t) => t.apply([s[0], s[1]]).ok()?,
+                None => [s[0], s[1]],
+            };
+            let d = match &place {
+                Some(place) => place(q),
+                None => [q[0] * self.f, q[1] * self.f],
+            };
+            Some([d[0], d[1], s[2] * self.f])
+        }
     }
 
     fn source_bbox(&self, r: [f64; 4]) -> Result<[f64; 4], String> {
@@ -190,34 +208,89 @@ impl Bron {
         Ok([e[0] - 1.0, e[1] - 1.0, e[2] + 1.0, e[3] + 1.0])
     }
 
-    pub fn stream(&self, rect: Option<[f64; 4]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>) -> bool) -> Result<Pass, String> {
+    pub fn stream(&self, rect: Option<[f64; 4]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>, Option<Edition>) -> bool) -> Result<Pass, String> {
         let sb = rect.map(|r| self.source_bbox(r)).transpose()?;
-        let mut v = |s: &Sample| -> bool {
-            let Some(d) = self.to_drawing(s.xyz) else { return true };
+        let place = self.placing();
+        let mut read_any = false;
+        let mut v = |s: &Sample, edition: Option<Edition>| -> bool {
+            let Some(d) = place(s.xyz) else { return true };
             if let Some(r) = rect {
                 if d[0] < r[0] || d[0] > r[2] || d[1] < r[1] || d[1] > r[3] {
                     return true;
                 }
             }
-            visit(d, s.class)
+            read_any = true;
+            self.read.borrow_mut().extend(edition);
+            visit(d, s.class, edition)
         };
-        match &self.invoer {
-            Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut v),
-            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), progress, &mut v),
+        let pass = match &self.invoer {
+            Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut |edition, s| {
+                v(s, Some(edition))
+            }),
+            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), self.height_unit.metres, progress, &mut |s| v(s, None)),
+        }?;
+        if read_any {
+            api::note_height_unit(&self.height_unit);
         }
+        Ok(pass)
     }
 
     pub fn label(&self) -> String {
-        self.invoer.label()
+        match &self.invoer {
+            Invoer::Ahn(_) => trf!("{}-puntenwolk", "{} point cloud", self.edition()),
+            Invoer::Bestand(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        }
+    }
+
+    fn known_editions(&self) -> Option<Ref<'_, Editions>> {
+        [&self.used, &self.read].into_iter().map(RefCell::borrow).find(|editions| !editions.is_empty())
+    }
+
+    fn edition(&self) -> String {
+        self.known_editions().map_or_else(|| "AHN".into(), |editions| editions.name())
+    }
+
+    fn older_edition(&self) -> Option<&'static str> {
+        let Invoer::Ahn(asked) = self.invoer else { return None };
+        self.known_editions()?.older_than(asked)
+    }
+
+    pub fn use_points_of(&self, editions: impl IntoIterator<Item = Edition>) {
+        self.used.borrow_mut().extend(editions);
+    }
+
+    pub fn note_older_edition(&self) {
+        if let Some(said) = self.older_edition() {
+            api::note(api::OLDER_EDITION, said);
+        }
+    }
+
+    pub fn too_few(&self, said: String, command: &str) -> String {
+        crate::import::followed_by(self.way_out_after(said, command), self.older_edition().unwrap_or_default())
+    }
+
+    fn position(&self) -> crs::Position {
+        match &self.site {
+            Some(site) => crs::Placement::current().position_of_a_file(self.crs_from != "project", &self.crs, &site.crs),
+            None => crs::Position::not_known(),
+        }
     }
 
     pub fn crs_label(&self) -> String {
         if self.crs.is_empty() { tr("zonder projectlocatie", "without a project location").into() } else { format!("{} ({})", self.crs, crs_source(self.crs_from)) }
     }
 
+    pub fn way_out_after(&self, said: String, command: &str) -> String {
+        let way_out = match (&self.invoer, &self.site) {
+            (Invoer::Bestand(_), Some(site)) if self.crs_from != "opdracht" => crate::import::way_out(command, &self.crs, site),
+            _ => String::new(),
+        };
+        crate::import::followed_by(said, &way_out)
+    }
+
     pub fn attribution(&self) -> Option<String> {
         match &self.invoer {
-            Invoer::Ahn(e) => Some(trf!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", e.short())),
+            Invoer::Ahn(_) => Some(trf!("{} puntenwolk (Het Waterschapshuis, CC0)", "{} point cloud (Het Waterschapshuis, CC0)", self.edition())),
             Invoer::Bestand(_) => None,
         }
     }
@@ -240,7 +313,7 @@ pub fn area(ctx: &Ctx, gebied: &Option<Vec<XY>>) -> Result<Option<Vec<XY>>, Stri
             _ => Err(tr("GEBIED: twee hoeken x,y;x,y of een veelhoek x,y;x,y;x,y;…", "GEBIED: two corners x,y;x,y or a polygon x,y;x,y;x,y;…").into()),
         };
     }
-    let sel = bridge::selection().unwrap_or_default();
+    let sel = bridge::selection()?;
     if sel.is_empty() {
         return Ok(None);
     }
@@ -309,8 +382,10 @@ impl TinVraag {
     }
 }
 
+type FromEdition = (P3, Option<Edition>);
+
 pub struct Grond {
-    pub points: Vec<P3>,
+    pub points: Vec<FromEdition>,
     pub read: u64,
     pub filtered: bool,
     pub cell: f64,
@@ -331,7 +406,7 @@ pub fn ground_points(
     let f = bron.f;
     let mut grid = CellGrid::new(cell * f, MAX_CELLS, true);
     let (mut read, mut class2) = (0u64, 0u64);
-    let pass = bron.stream(rect, cell / 2.0, max_tiles, progress, &mut |p, c| {
+    let pass = bron.stream(rect, cell / 2.0, max_tiles, progress, &mut |p, c, edition| {
         if noise(c) {
             return true;
         }
@@ -344,17 +419,17 @@ pub fn ground_points(
         if c == Some(2) {
             class2 += 1;
         }
-        grid.add(p, klassen.wanted(c));
+        grid.add(p, edition, klassen.wanted(c));
         true
     })?;
     let filtered = klassen.filter(class2) && !grid.is_empty();
     let points = if filtered {
         progress(trf!("Grondfilter (SMRF) over {} cellen…", "Ground filter (SMRF) over {} cells…", grid.len()));
         let lows = grid.lowest();
-        let m: Vec<P3> = lows.iter().map(|p| [p[0] / f, p[1] / f, p[2] / f]).collect();
+        let m: Vec<P3> = lows.iter().map(|(p, _)| [p[0] / f, p[1] / f, p[2] / f]).collect();
         let s = Smrf { cell: smrf.cell.max(grid.cell() / f), ..*smrf };
         let mask = grondfilter::ground(&m, &s)?;
-        let (lows, m): (Vec<P3>, Vec<P3>) = lows.into_iter().zip(m).zip(mask).filter(|(_, g)| *g).map(|(pm, _)| pm).unzip();
+        let (lows, m): (Vec<FromEdition>, Vec<P3>) = lows.into_iter().zip(m).zip(mask).filter(|(_, g)| *g).map(|(pm, _)| pm).unzip();
         let keep = grondfilter::without_spikes(&m, grid.cell() / f, grondfilter::SPIKE);
         lows.into_iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p).collect()
     } else {
@@ -362,6 +437,8 @@ pub fn ground_points(
     };
     Ok(Grond { points, read, filtered, cell: grid.cell() / f, pass })
 }
+
+const COMMAND: &str = "CIV_TIN BESTAND=";
 
 pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
@@ -379,17 +456,20 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     };
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
     let g = ground_points(&bron, rect, polygon.as_deref(), &v.klassen, cel, &v.smrf, 64, progress)?;
-    if g.points.len() < 3 {
-        return Err(trf!(
-            "{} grondpunten van {} in het gebied: te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO)",
-            "{} ground points of {} in the area: too few for a terrain (choose other KLASSEN or KLASSEN=AUTO)",
-            g.points.len(),
+    let (points, editions): (Vec<P3>, Vec<Option<Edition>>) = g.points.into_iter().unzip();
+    bron.use_points_of(editions.into_iter().flatten());
+    if points.len() < 3 {
+        return Err(bron.too_few(trf!(
+            "{} {} in het gebied ({}): te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO)",
+            "{} {} in the area ({}): too few for a terrain (choose other KLASSEN or KLASSEN=AUTO)",
+            points.len(),
+            v.klassen.points(g.filtered),
             bron.label()
-        ));
+        ), COMMAND));
     }
-    progress(trf!("Driehoeken kiezen uit {} grondpunten…", "Choosing triangles from {} ground points…", g.points.len()));
+    progress(trf!("Driehoeken kiezen uit {} {}…", "Choosing triangles from {} {}…", points.len(), v.klassen.points(g.filtered)));
     let gap = if v.gat > 0.0 { v.gat.max(3.0 * g.cell) * f } else { 0.0 };
-    let t = dunnen::greedy_tin(&g.points, v.tol * f, v.max_driehoeken, gap)?;
+    let t = dunnen::greedy_tin(&points, v.tol * f, v.max_driehoeken, gap)?;
     let faces: Vec<[P3; 3]> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
     let mut tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
     if matches!(v.invoer, Invoer::Ahn(_)) {
@@ -397,6 +477,8 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     }
     let name = terrein::next_name();
     let how = if g.filtered { tr("grondfilter (SMRF)", "ground filter (SMRF)").to_string() } else { v.klassen.label() };
+    let claim = v.klassen.claim(g.filtered);
+    let how = claim.after(how);
     let source = trf!("{}, {}, cel {} m, tol {} m", "{}, {}, cell {} m, tol {} m", bron.label(), how, fmt(g.cell), fmt(v.tol));
     use super::levering::{Origin, Placement};
     let origin = if matches!(v.invoer, Invoer::Ahn(_)) { Origin::Model } else { Origin::Survey };
@@ -413,7 +495,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     api::note("bron", bron.label());
     api::note("crs", bron.crs_label());
     api::note("punten_gelezen", g.read);
-    api::note("punten_grond", g.points.len());
+    api::note(if claim == GroundClaim::Ground { "punten_grond" } else { "punten_klassen" }, points.len());
     api::note("grondfilter", g.filtered);
     api::note("klassen", v.klassen.label());
     api::note("cel_m", g.cell);
@@ -426,26 +508,29 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
-    let handles = bridge::credited(&name, bron.attribution(), || {
-        let handles = out.write_from(&name, &bron.invoer.group())?;
+    bron.note_older_edition();
+    let (drawn, replaced) = bridge::credited(&name, bron.attribution(), || {
+        let written = out.write_from(&name, &bron.invoer.group(), bron.position())?;
+        let handles = &written.drawn;
         let new = &handles[..meshes.min(handles.len())];
         bridge::index_add("tin", &status, new, false);
         let replaced = placement.apply(&name, new)?;
-        Ok((handles, replaced))
+        Ok((written, replaced))
     })?;
-    let (handles, replaced) = handles;
+    let handles = &drawn.drawn;
     let written = handles.len();
     let capped = if t.capped {
         trf!(", begrensd op {} driehoeken: grootste afwijking {} m", ", capped at {} triangles: largest deviation {} m", v.max_driehoeken, fmt((t.max_error / f * 100.0).round() / 100.0))
     } else {
         String::new()
     };
-    Ok(trf!(
-        "{}: {} van {} grondpunten, {} driehoeken, {} tot {} m ({}{}; {}, cel {} m, tol {} m{}) — {} elementen op {}.",
-        "{}: {} of {} ground points, {} triangles, {} to {} m ({}{}; {}, cell {} m, tol {} m{}) — {} entities on {}.",
+    Ok(bron.way_out_after(drawn.tell(trf!(
+        "{}: {} van {} {}, {} driehoeken, {} tot {} m ({}{}; {}, cel {} m, tol {} m{}) — {} elementen op {}.",
+        "{}: {} of {} {}, {} triangles, {} to {} m ({}{}; {}, cell {} m, tol {} m{}) — {} entities on {}.",
         name,
         tin.points.len(),
-        g.points.len(),
+        points.len(),
+        v.klassen.points(g.filtered),
         tin.triangles.len(),
         nap(zmin / f, 2),
         nap(zmax / f, 2),
@@ -457,7 +542,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
         capped,
         written,
         faces_l.name
-    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())]))
+    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
 }
 
 
@@ -504,7 +589,7 @@ pub struct Strook {
     bron: Bron,
     g: Grondbron,
     f: f64,
-    bins: HashMap<(i64, i64), Vec<P3>>,
+    bins: HashMap<(i64, i64), Vec<FromEdition>>,
     bin: f64,
     blocks: HashSet<(i64, i64)>,
     whole: bool,
@@ -531,10 +616,10 @@ impl Strook {
         let cell = (self.g.strook / 4.0).clamp(0.05, 0.5);
         let g = ground_points(&self.bron, wide, None, &self.g.klassen, cell, &self.g.smrf, 4, &|_| {})?;
         self.filtered |= g.filtered;
-        for p in g.points {
+        for (p, edition) in g.points {
             if rect.is_none_or(|r| p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3]) {
                 let k = self.key([p[0], p[1]]);
-                self.bins.entry(k).or_default().push(p);
+                self.bins.entry(k).or_default().push((p, edition));
                 self.points += 1;
             }
         }
@@ -573,7 +658,9 @@ impl Strook {
         for i in ki - 1..=ki + 1 {
             for j in kj - 1..=kj + 1 {
                 if let Some(v) = self.bins.get(&(i, j)) {
-                    zs.extend(v.iter().filter(|q| (q[0] - p[0]).hypot(q[1] - p[1]) <= half).map(|q| q[2]));
+                    let near = || v.iter().filter(|(q, _)| (q[0] - p[0]).hypot(q[1] - p[1]) <= half);
+                    zs.extend(near().map(|(q, _)| q[2]));
+                    self.bron.use_points_of(near().filter_map(|(_, edition)| *edition));
                 }
             }
         }
@@ -587,12 +674,13 @@ impl Strook {
     }
 
     pub fn label(&self) -> String {
+        let claim = self.g.klassen.claim(self.filtered);
         trf!(
             "puntenwolk {} (strook {} m{})",
             "point cloud {} (strip {} m{})",
             self.bron.label(),
             fmt(self.g.strook),
-            if self.filtered { tr(", grondfilter", ", ground filter") } else { "" }
+            if self.filtered { tr(", grondfilter", ", ground filter").into() } else if claim == GroundClaim::Ground { String::new() } else { claim.after(format!(", {}", self.g.klassen.label())) }
         )
     }
 
@@ -600,8 +688,16 @@ impl Strook {
         self.bron.attribution()
     }
 
+    pub fn note_older_edition(&self) {
+        self.bron.note_older_edition();
+    }
+
+    pub fn unread(&self) -> Option<String> {
+        self.err.clone()
+    }
+
     pub fn error(&self) -> Option<String> {
-        self.err.clone().or_else(|| (self.points == 0).then(|| trf!("geen grondpunten van {} langs de as", "no ground points of {} along the alignment", self.bron.label())))
+        self.unread().or_else(|| (self.points == 0).then(|| trf!("geen {} van {} langs de as", "no {} of {} along the alignment", self.g.klassen.points(self.filtered), self.bron.label())))
     }
 }
 
@@ -636,17 +732,17 @@ mod tests {
         let k = Klassen::Lijst(Klassen::DEFAULT.to_vec());
         let mut grid = CellGrid::new(0.5, 1_000_000, true);
         let mut class2 = 0;
-        pointcloud::stream_file(&path, None, 0.0, &|_| {}, &mut |s| {
+        pointcloud::stream_file(&path, None, 0.0, 1.0, &|_| {}, &mut |s| {
             if s.class == Some(2) {
                 class2 += 1;
             }
-            grid.add(s.xyz, k.wanted(s.class));
+            grid.add(s.xyz, None, k.wanted(s.class));
             true
         })
         .unwrap();
         assert!(grid.kept().is_empty(), "no point is class 2 or 9");
         assert!(k.filter(class2), "no class 2: the filter takes over");
-        let lows = grid.lowest();
+        let lows: Vec<P3> = grid.lowest().into_iter().map(|(p, _): FromEdition| p).collect();
         let mask = grondfilter::ground(&lows, &Smrf { slope: 0.3, ..Smrf::default() }).unwrap();
         let ground: Vec<P3> = lows.iter().zip(&mask).filter(|(_, g)| **g).map(|(p, _)| *p).collect();
         let keep = grondfilter::without_spikes(&ground, 0.5, grondfilter::SPIKE);

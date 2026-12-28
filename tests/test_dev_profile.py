@@ -18,6 +18,9 @@ class DevelopmentProfileTest(unittest.TestCase):
         ui_test = profile.pop('ui-test', None)
         if ui_test is not None:
             self.assertEqual(ui_test, {'inherits': 'release', 'debug': 'line-tables-only'})
+        try_out = profile.pop('try', None)
+        if try_out is not None:
+            self.assertEqual(try_out, {'inherits': 'release', 'incremental': True, 'lto': 'off'})
         self.assertEqual(profile, {'dev': {'debug': 'line-tables-only'},
                                    'release': {'opt-level': 3}})
         self.assertIs(type(profile['release']['opt-level']), int)

@@ -1,0 +1,913 @@
+{
+  "attribution": "Katastriüksuste piirid: Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-101",
+    "checked": "2026-12-24T19:04:29.220995104+01:00",
+    "digest": "c0dcd489827f6422",
+    "expect": {
+      "count": [
+        26,
+        30
+      ],
+      "values": [
+        {
+          "equals": "79301:001:1811",
+          "id": "79301:001:1811",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 16121,
+          "id": "79301:001:1811",
+          "property": "official_area",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "79507:025:0004",
+          "id": "79507:025:0004",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 1473,
+          "id": "79507:025:0004",
+          "property": "official_area",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "79507:025:0002",
+          "id": "79507:025:0002",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 3905,
+          "id": "79507:025:0002",
+          "property": "official_area",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "79507:026:0001",
+          "id": "79507:026:0001",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 21334,
+          "id": "79507:026:0001",
+          "property": "official_area",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "Tartu linn",
+          "id": "79301:001:1811",
+          "property": "district",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "28 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        659280.0,
+        6473970.0,
+        659480.0,
+        6474170.0
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "repair-gap-11",
+  "form": 1,
+  "id": "ee-cadastre-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
+  "layers": [
+    {
+      "name": "kataster:ky_kehtiv"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksuste piirid"
+      },
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "tunnus Katastriüksuse tunnus"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksused on avaandmed"
+      },
+      "properties.district": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "ay_nimi Asustusüksuse nimetus"
+      },
+      "properties.number": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "tunnus Katastriüksuse tunnus"
+      },
+      "properties.official_area": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksuse pindala"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksuse pindala"
+      },
+      "properties.official_area.unit": {
+        "measured": {
+          "accuracy": 1.0,
+          "first": {
+            "against": {
+              "address": "https://gsavalik.envir.ee/geoserver/kataster/wfs",
+              "unit": "m2"
+            },
+            "by": "repair-gap-11",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 54,
+            "on": "2026-12-24",
+            "result": "The area of the drawn outline in EPSG:3301, in square metres, minus pindala, for the 54 parcels in the centre of Tartu: all within 0.6 m2, also the 28 that the supplier marks as inaccurate.",
+            "rows": [
+              {
+                "id": "79301:001:1811",
+                "reference": 16121.2,
+                "value": 16121
+              },
+              {
+                "id": "79507:023:0002",
+                "reference": 1464.4,
+                "value": 1464
+              },
+              {
+                "id": "79507:023:0004",
+                "reference": 1406.8,
+                "value": 1407
+              },
+              {
+                "id": "79507:023:0021",
+                "reference": 2380.7,
+                "value": 2381
+              },
+              {
+                "id": "79507:023:0022",
+                "reference": 25602.8,
+                "value": 25603
+              },
+              {
+                "id": "79507:023:0025",
+                "reference": 1214.6,
+                "value": 1215
+              },
+              {
+                "id": "79507:023:0026",
+                "reference": 1348.8,
+                "value": 1349
+              },
+              {
+                "id": "79507:025:0001",
+                "reference": 113.2,
+                "value": 113
+              },
+              {
+                "id": "79507:025:0002",
+                "reference": 3905.0,
+                "value": 3905
+              },
+              {
+                "id": "79507:025:0004",
+                "reference": 1473.3,
+                "value": 1473
+              },
+              {
+                "id": "79507:026:0001",
+                "reference": 21334.1,
+                "value": 21334
+              },
+              {
+                "id": "79507:026:0002",
+                "reference": 1531.1,
+                "value": 1531
+              },
+              {
+                "id": "79507:026:0003",
+                "reference": 2694.3,
+                "value": 2694
+              },
+              {
+                "id": "79507:027:0001",
+                "reference": 2471.0,
+                "value": 2471
+              },
+              {
+                "id": "79507:027:0002",
+                "reference": 11964.9,
+                "value": 11965
+              },
+              {
+                "id": "79507:035:0001",
+                "reference": 508.6,
+                "value": 509
+              },
+              {
+                "id": "79507:035:0002",
+                "reference": 2550.0,
+                "value": 2550
+              },
+              {
+                "id": "79507:035:0005",
+                "reference": 3604.7,
+                "value": 3605
+              },
+              {
+                "id": "79507:035:0006",
+                "reference": 49.3,
+                "value": 49
+              },
+              {
+                "id": "79507:035:0007",
+                "reference": 754.3,
+                "value": 754
+              },
+              {
+                "id": "79507:035:0009",
+                "reference": 1545.0,
+                "value": 1545
+              },
+              {
+                "id": "79507:035:0010",
+                "reference": 1140.4,
+                "value": 1140
+              },
+              {
+                "id": "79507:035:0011",
+                "reference": 3843.8,
+                "value": 3844
+              },
+              {
+                "id": "79507:040:0001",
+                "reference": 6036.0,
+                "value": 6036
+              },
+              {
+                "id": "79507:041:0004",
+                "reference": 8351.0,
+                "value": 8351
+              },
+              {
+                "id": "79507:041:0005",
+                "reference": 21244.7,
+                "value": 21245
+              },
+              {
+                "id": "79507:047:0002",
+                "reference": 2489.3,
+                "value": 2489
+              },
+              {
+                "id": "79507:047:0004",
+                "reference": 2461.2,
+                "value": 2461
+              },
+              {
+                "id": "79507:047:0006",
+                "reference": 329.4,
+                "value": 329
+              },
+              {
+                "id": "79507:047:0007",
+                "reference": 1758.5,
+                "value": 1758
+              },
+              {
+                "id": "79507:056:0003",
+                "reference": 1538.9,
+                "value": 1539
+              },
+              {
+                "id": "79507:056:0004",
+                "reference": 313.6,
+                "value": 314
+              },
+              {
+                "id": "79507:056:0005",
+                "reference": 631.1,
+                "value": 631
+              },
+              {
+                "id": "79507:056:0006",
+                "reference": 6870.7,
+                "value": 6871
+              },
+              {
+                "id": "79507:056:0007",
+                "reference": 2607.0,
+                "value": 2607
+              },
+              {
+                "id": "79507:058:0002",
+                "reference": 9549.5,
+                "value": 9549
+              },
+              {
+                "id": "79507:062:0003",
+                "reference": 937.4,
+                "value": 937
+              },
+              {
+                "id": "79507:062:0004",
+                "reference": 607.3,
+                "value": 607
+              },
+              {
+                "id": "79507:062:0008",
+                "reference": 1376.0,
+                "value": 1376
+              },
+              {
+                "id": "79507:062:0009",
+                "reference": 487.9,
+                "value": 488
+              },
+              {
+                "id": "79507:062:0010",
+                "reference": 2279.8,
+                "value": 2280
+              },
+              {
+                "id": "79507:062:0011",
+                "reference": 1418.2,
+                "value": 1418
+              },
+              {
+                "id": "79507:062:0013",
+                "reference": 1311.0,
+                "value": 1311
+              },
+              {
+                "id": "79507:062:0016",
+                "reference": 321.2,
+                "value": 321
+              },
+              {
+                "id": "79507:062:0017",
+                "reference": 836.8,
+                "value": 837
+              },
+              {
+                "id": "79507:062:0018",
+                "reference": 245.3,
+                "value": 245
+              },
+              {
+                "id": "79507:062:0019",
+                "reference": 1066.8,
+                "value": 1067
+              },
+              {
+                "id": "79507:062:0020",
+                "reference": 753.1,
+                "value": 753
+              },
+              {
+                "id": "79507:062:0025",
+                "reference": 1351.3,
+                "value": 1351
+              },
+              {
+                "id": "79507:062:0026",
+                "reference": 1497.0,
+                "value": 1497
+              },
+              {
+                "id": "79507:062:0027",
+                "reference": 2462.3,
+                "value": 2462
+              },
+              {
+                "id": "79507:062:0028",
+                "reference": 2607.8,
+                "value": 2608
+              },
+              {
+                "id": "79507:062:0029",
+                "reference": 1507.7,
+                "value": 1508
+              },
+              {
+                "id": "79507:062:0030",
+                "reference": 2395.9,
+                "value": 2396
+              }
+            ],
+            "sample": {
+              "area": [
+                659230.0,
+                6473920.0,
+                659530.0,
+                6474220.0
+              ],
+              "crs": "EPSG:3301"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://gsavalik.envir.ee/geoserver/kataster/wfs",
+              "unit": "m2"
+            },
+            "by": "checker-gap-101",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 74,
+            "on": "2026-12-24",
+            "result": "The area of the drawn outline in EPSG:3301, in square metres, minus pindala, for the 74 parcels in the centre of Viljandi: all within 0.5 m2, also the 24 that the supplier marks as inaccurate. The same holds for all 222 parcels in a wider box around it.",
+            "rows": [
+              {
+                "id": "89701:001:0132",
+                "reference": 1625.5,
+                "value": 1626
+              },
+              {
+                "id": "89701:001:0166",
+                "reference": 52924.8,
+                "value": 52925
+              },
+              {
+                "id": "89701:001:0278",
+                "reference": 6041.1,
+                "value": 6041
+              },
+              {
+                "id": "89701:001:0723",
+                "reference": 27.0,
+                "value": 27
+              },
+              {
+                "id": "89701:001:0744",
+                "reference": 12690.8,
+                "value": 12691
+              },
+              {
+                "id": "89701:001:0765",
+                "reference": 5643.7,
+                "value": 5644
+              },
+              {
+                "id": "89701:001:0766",
+                "reference": 9029.5,
+                "value": 9029
+              },
+              {
+                "id": "89701:001:0767",
+                "reference": 4485.9,
+                "value": 4486
+              },
+              {
+                "id": "89703:002:0026",
+                "reference": 67867.4,
+                "value": 67867
+              },
+              {
+                "id": "89713:001:0005",
+                "reference": 7083.6,
+                "value": 7084
+              },
+              {
+                "id": "89713:001:0012",
+                "reference": 607.2,
+                "value": 607
+              },
+              {
+                "id": "89713:001:0013",
+                "reference": 607.5,
+                "value": 607
+              },
+              {
+                "id": "89713:001:0015",
+                "reference": 1100.2,
+                "value": 1100
+              },
+              {
+                "id": "89713:001:0021",
+                "reference": 2071.1,
+                "value": 2071
+              },
+              {
+                "id": "89713:001:0160",
+                "reference": 460.6,
+                "value": 461
+              },
+              {
+                "id": "89713:001:0170",
+                "reference": 386.1,
+                "value": 386
+              },
+              {
+                "id": "89713:001:0180",
+                "reference": 431.5,
+                "value": 432
+              },
+              {
+                "id": "89713:001:0220",
+                "reference": 679.0,
+                "value": 679
+              },
+              {
+                "id": "89713:001:0300",
+                "reference": 914.2,
+                "value": 914
+              },
+              {
+                "id": "89713:001:0310",
+                "reference": 638.8,
+                "value": 639
+              },
+              {
+                "id": "89713:001:0370",
+                "reference": 1329.4,
+                "value": 1329
+              },
+              {
+                "id": "89713:001:0470",
+                "reference": 708.2,
+                "value": 708
+              },
+              {
+                "id": "89713:001:0520",
+                "reference": 278.9,
+                "value": 279
+              },
+              {
+                "id": "89713:003:0013",
+                "reference": 375.6,
+                "value": 376
+              },
+              {
+                "id": "89713:004:0010",
+                "reference": 1531.2,
+                "value": 1531
+              },
+              {
+                "id": "89713:004:0023",
+                "reference": 4171.0,
+                "value": 4171
+              },
+              {
+                "id": "89713:004:0024",
+                "reference": 1881.7,
+                "value": 1882
+              },
+              {
+                "id": "89713:004:0026",
+                "reference": 498.2,
+                "value": 498
+              },
+              {
+                "id": "89713:004:0027",
+                "reference": 738.9,
+                "value": 739
+              },
+              {
+                "id": "89713:004:0028",
+                "reference": 2005.8,
+                "value": 2006
+              },
+              {
+                "id": "89713:004:0029",
+                "reference": 1702.3,
+                "value": 1702
+              },
+              {
+                "id": "89713:004:0030",
+                "reference": 562.5,
+                "value": 562
+              },
+              {
+                "id": "89713:004:0031",
+                "reference": 693.6,
+                "value": 694
+              },
+              {
+                "id": "89713:004:0090",
+                "reference": 1116.4,
+                "value": 1116
+              },
+              {
+                "id": "89713:004:0100",
+                "reference": 939.2,
+                "value": 939
+              },
+              {
+                "id": "89713:004:0110",
+                "reference": 779.9,
+                "value": 780
+              },
+              {
+                "id": "89713:004:0130",
+                "reference": 560.6,
+                "value": 561
+              },
+              {
+                "id": "89713:004:0520",
+                "reference": 672.5,
+                "value": 673
+              },
+              {
+                "id": "89713:004:0530",
+                "reference": 420.2,
+                "value": 420
+              },
+              {
+                "id": "89713:004:0540",
+                "reference": 181.9,
+                "value": 182
+              },
+              {
+                "id": "89714:001:0004",
+                "reference": 19888.3,
+                "value": 19888
+              },
+              {
+                "id": "89714:001:0007",
+                "reference": 2565.4,
+                "value": 2565
+              },
+              {
+                "id": "89714:001:0009",
+                "reference": 1929.9,
+                "value": 1930
+              },
+              {
+                "id": "89714:001:0010",
+                "reference": 1626.8,
+                "value": 1627
+              },
+              {
+                "id": "89714:001:0020",
+                "reference": 3158.8,
+                "value": 3159
+              },
+              {
+                "id": "89714:001:0030",
+                "reference": 2601.1,
+                "value": 2601
+              },
+              {
+                "id": "89714:001:0040",
+                "reference": 2965.6,
+                "value": 2966
+              },
+              {
+                "id": "89714:001:0070",
+                "reference": 1284.6,
+                "value": 1285
+              },
+              {
+                "id": "89714:001:0080",
+                "reference": 800.3,
+                "value": 800
+              },
+              {
+                "id": "89715:002:0002",
+                "reference": 2434.5,
+                "value": 2434
+              },
+              {
+                "id": "89715:002:0003",
+                "reference": 281.7,
+                "value": 282
+              },
+              {
+                "id": "89715:002:0004",
+                "reference": 95.0,
+                "value": 95
+              },
+              {
+                "id": "89715:002:0005",
+                "reference": 6633.9,
+                "value": 6634
+              },
+              {
+                "id": "89715:002:0006",
+                "reference": 6475.5,
+                "value": 6475
+              },
+              {
+                "id": "89715:002:0010",
+                "reference": 777.8,
+                "value": 778
+              },
+              {
+                "id": "89715:002:0011",
+                "reference": 999.0,
+                "value": 999
+              },
+              {
+                "id": "89715:002:0014",
+                "reference": 26.8,
+                "value": 27
+              },
+              {
+                "id": "89715:002:0015",
+                "reference": 2046.5,
+                "value": 2047
+              },
+              {
+                "id": "89715:002:0020",
+                "reference": 5113.4,
+                "value": 5113
+              },
+              {
+                "id": "89715:002:0060",
+                "reference": 1827.4,
+                "value": 1827
+              },
+              {
+                "id": "89715:002:0070",
+                "reference": 1317.4,
+                "value": 1317
+              },
+              {
+                "id": "89715:002:0100",
+                "reference": 38.6,
+                "value": 39
+              },
+              {
+                "id": "89715:002:0150",
+                "reference": 128.4,
+                "value": 128
+              },
+              {
+                "id": "89715:002:0200",
+                "reference": 1126.4,
+                "value": 1126
+              },
+              {
+                "id": "89715:002:0210",
+                "reference": 813.0,
+                "value": 813
+              },
+              {
+                "id": "89715:002:0220",
+                "reference": 161.2,
+                "value": 161
+              },
+              {
+                "id": "89715:002:0230",
+                "reference": 2520.7,
+                "value": 2521
+              },
+              {
+                "id": "89715:002:0260",
+                "reference": 1007.7,
+                "value": 1008
+              },
+              {
+                "id": "89715:002:0270",
+                "reference": 28.5,
+                "value": 28
+              },
+              {
+                "id": "89715:002:0280",
+                "reference": 26.5,
+                "value": 27
+              },
+              {
+                "id": "89715:002:0290",
+                "reference": 26.6,
+                "value": 27
+              },
+              {
+                "id": "89715:002:0300",
+                "reference": 27.4,
+                "value": 27
+              },
+              {
+                "id": "89715:002:0360",
+                "reference": 2336.1,
+                "value": 2336
+              },
+              {
+                "id": "89720:001:0021",
+                "reference": 33537.3,
+                "value": 33537
+              }
+            ],
+            "sample": {
+              "area": [
+                593165.0,
+                6470235.0,
+                593465.0,
+                6470535.0
+              ],
+              "crs": "EPSG:3301"
+            }
+          }
+        }
+      },
+      "quality": {
+        "at": "field marked",
+        "says": "Pindala on ebatäpne"
+      },
+      "status": {
+        "at": "layer",
+        "says": "kehtiv"
+      }
+    },
+    "identifier": [
+      "tunnus"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "ay_nimi"
+      },
+      "number": {
+        "from": "tunnus"
+      },
+      "official_area": {
+        "from": "pindala",
+        "unit": "m2"
+      }
+    },
+    "quality": {
+      "from": "marked"
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cadastral units (Estonia)",
+    "et": "Katastriüksused"
+  },
+  "note": {
+    "en": "For about four in ten parcels the supplier calls the registered area inaccurate. Click a parcel to see it: “Pindala on ebatäpne” (area is inaccurate) then stands at its quality; a dash means no such remark. That the drawn outline has the same area proves nothing: at all 700 parcels we compared, the registered area was simply that of the outline. Have such a parcel surveyed before you buy land or design up to its boundary.",
+    "nl": "Bij ongeveer vier van de tien percelen noemt de leverancier de geregistreerde oppervlakte onnauwkeurig. Klik een perceel aan om het te zien: dan staat bij de kwaliteit “Pindala on ebatäpne” (oppervlakte is onnauwkeurig); een streepje betekent dat die opmerking er niet is. Dat de getekende omtrek dezelfde oppervlakte heeft, bewijst niets: bij alle 700 percelen die we vergeleken, was de geregistreerde oppervlakte gewoon die van de omtrek. Laat zo'n perceel inmeten voordat je grond koopt of tot aan de grens ontwerpt."
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 2,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+        "says": "Katastriüksused on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/maakatastri-andmed/katastriuksuste-andmete-allalaadimine-p592.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/kataster/wfs"
+}

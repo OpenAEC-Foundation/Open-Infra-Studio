@@ -42,7 +42,7 @@ fn imro_rejects_excessively_nested_metadata() {
         "</imro:extra>".repeat(70)
     );
     let xml = original.replace("<imro:naam>Wonen</imro:naam>", &nested);
-    assert!(files::gml(&xml).unwrap_err().contains("attributen te diep"));
+    assert!(files::gml(&xml).unwrap_err().contains(open_infra::lang::tr("attributen te diep", "attributes nested too deep")));
 }
 
 #[test]

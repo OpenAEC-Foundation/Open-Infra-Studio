@@ -10,8 +10,7 @@ use crate::{
 };
 use ocs_plugin_api::host::codec::entities::hatch::PolylineEdge;
 use ocs_plugin_api::host::codec::entities::{
-    BoundaryEdge, BoundaryPath, Hatch, HatchPattern, HatchPatternLine, HatchPatternType, Text,
-    TextHorizontalAlignment, TextVerticalAlignment,
+    BoundaryEdge, BoundaryPath, Hatch, HatchPattern, HatchPatternLine, HatchPatternType,
 };
 use ocs_plugin_api::host::codec::types::Transform;
 use ocs_plugin_api::host::codec::{
@@ -388,7 +387,7 @@ fn recorded_part(e: &EntityType, d: &BTreeMap<String, String>) -> Option<Part> {
         json.get(key)?;
     }
     let mut placement = serde_json::from_value::<Placement>(json).ok()?;
-    if placement.instance != *instance || placement.item != item.id || placement.path.len() > 4096 {
+    if placement.instance != *instance || placement.item != item.id || placement.path.len() > super::geometry::MOST_POINTS {
         return None;
     }
     item.validate(&placement).ok()?;
@@ -634,11 +633,11 @@ fn entities_at(
     metres_per_unit: f64,
 ) -> Result<(Vec<LayerSpec>, Vec<EntityType>), String> {
     if !u.is_finite() || u <= 0. {
-        return Err("ongeldige tekeningeenheid".into());
+        return Err(crate::lang::tr("ongeldige tekeningeenheid", "invalid drawing unit").into());
     }
     let built = geometry::build_at(item, p, metres_per_unit)?;
     let encoded = chunks(&serde_json::to_string(p).map_err(|e| e.to_string())?);
-    let status = nlcs::Status::from_code(&p.status).ok_or("status")?;
+    let status = nlcs::Status::from_code(&p.status).ok_or(crate::lang::tr("onbekende status", "unknown status"))?;
     let mut layers = vec![];
     let mut out = vec![];
     for (part_index, part) in built.parts.into_iter().enumerate() {
@@ -648,10 +647,10 @@ fn entities_at(
             "S" => Element::S,
             "A" => Element::A,
             "T" => Element::T,
-            _ => return Err("elementtype".into()),
+            _ => return Err(crate::lang::tr("onbekend elementtype", "unknown element type").into()),
         };
         if !nlcs::element_allowed(obj, element.code()) {
-            return Err("element niet toegestaan".into());
+            return Err(crate::lang::tr("element niet toegestaan", "element not allowed").into());
         }
         let spec = nlcs::layer(obj, status, &p.discipline, element);
         let mut e = drawing_entity(part.geometry, u, metres_per_unit, &obj.group, &spec.name);
@@ -688,11 +687,11 @@ fn request(req: PluginRequest) -> Result<PluginResponse, String> {
     bridge::request(req)
 }
 pub fn place(p: Placement) -> Result<serde_json::Value, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
     let mut network = network(&doc, t.unit_factor)?;
     if network.placements.iter().any(|v| v.instance == p.instance) {
-        return Err("instantie-ID bestaat al".into());
+        return Err(crate::lang::tr("instantie-ID bestaat al", "instance ID exists already").into());
     }
     network.placements.push(p.clone());
     let solved = connect::resolve_component(&network.placements, &p.instance)?;
@@ -818,14 +817,14 @@ fn check_parent(
     let parent = network
         .iter()
         .find(|p| p.instance == link.instance)
-        .ok_or("ontbrekend bovenliggend object")?;
+        .ok_or(crate::lang::tr("ontbrekend bovenliggend object", "missing parent object"))?;
     let actual = doc
         .model_space_entities()
         .find(|e| {
             placement_key(e) == Some((parent.instance.as_str(), parent.item.as_str()))
                 && primary(e).is_some()
         })
-        .ok_or("ontbrekend bovenliggend object")?;
+        .ok_or(crate::lang::tr("ontbrekend bovenliggend object", "missing parent object"))?;
     let mut built = geometry::build(super::find(&parent.item)?, parent)?;
     connection_check(doc, units)(actual, parent, &mut built);
     let available = if link.port.starts_with("edge-") {
@@ -852,7 +851,7 @@ pub fn inspect(
     units: f64,
 ) -> Result<Vec<serde_json::Value>, String> {
     if !units.is_finite() || units <= 0. {
-        return Err("ongeldige tekeningeenheid".into());
+        return Err(crate::lang::tr("ongeldige tekeningeenheid", "invalid drawing unit").into());
     }
     let mut objects = Vec::new();
     let check = connection_check(doc, units);
@@ -881,12 +880,6 @@ pub fn inspect(
     Ok(objects)
 }
 
-fn anchor(text: &Text) -> Vector3 {
-    let from_the_left_baseline = (text.horizontal_alignment, text.vertical_alignment)
-        == (TextHorizontalAlignment::Left, TextVerticalAlignment::Baseline);
-    text.alignment_point.filter(|_| !from_the_left_baseline).unwrap_or(text.insertion_point)
-}
-
 fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
     if let (EntityType::Hatch(a), EntityType::Hatch(b)) = (actual, expected) {
         if a.normal != b.normal || (a.elevation - b.elevation).abs() > 1e-9 * units {
@@ -897,7 +890,7 @@ fn unedited(actual: &EntityType, expected: &EntityType, units: f64) -> bool {
         (EntityType::Text(a), EntityType::Text(b)) => {
             a.value == b.value
                 && (a.horizontal_alignment, a.vertical_alignment) == (b.horizontal_alignment, b.vertical_alignment)
-                && anchor(a) == anchor(b)
+                && (crate::emit::text_anchor(a) - crate::emit::text_anchor(b)).length() <= units / 1000.
                 && a.rotation == b.rotation
                 && a.height == b.height
         }
@@ -942,15 +935,15 @@ pub fn update(
     values: BTreeMap<String, f64>,
     path: Option<Vec<[f64; 2]>>,
 ) -> Result<serde_json::Value, String> {
-    let t = bridge::target().ok_or("geen tekening actief")?;
+    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
     let Network { mut placements, earlier } = network(&doc, t.unit_factor)?;
     let target = placements
         .iter_mut()
         .find(|v| v.instance == instance)
-        .ok_or("instantie niet gevonden")?;
+        .ok_or(crate::lang::tr("instantie niet gevonden", "instance not found"))?;
     if values.is_empty() && path.is_none() && !earlier.contains(instance) {
-        return Err("geen gewijzigde parameters of pad".into());
+        return Err(crate::lang::tr("geen gewijzigde parameters of pad", "no changed parameters or path").into());
     }
     target.values.extend(values);
     if let Some(path) = path {
@@ -959,7 +952,7 @@ pub fn update(
             .as_ref()
             .is_some_and(|l| l.port.starts_with("edge-"))
         {
-            return Err("wijzig het bovenliggende vlak; de band volgt de rand".into());
+            return Err(crate::lang::tr("wijzig het bovenliggende vlak; de band volgt de rand", "change the parent area; the kerb follows the edge").into());
         }
         target.path = target.local_path(path);
     }
@@ -982,7 +975,7 @@ pub fn update(
         check_parent(&doc, p, &solved, t.unit_factor)?;
     }
     let incomplete =
-        || "onderdelenaantal gewijzigd of object onvolledig; update afgebroken".to_string();
+        || crate::lang::tr("aantal onderdelen gewijzigd of object onvolledig; update afgebroken", "the number of parts changed or the object is incomplete; update stopped").to_string();
     let originals = members(&doc, |id, item| affected.get(id) == Some(&item));
 
     let mut replacements = vec![];
@@ -1011,11 +1004,11 @@ pub fn update(
         replacements.extend(es);
     }
     match request(PluginRequest::UpdateEntitiesTransaction {
-        label: "Open Infra: verbonden infra bijwerken".into(),
+        label: crate::lang::tr("Open Infra: verbonden infra bijwerken", "Open Infra: update connected infra").into(),
         entities: replacements,
     })? {
         PluginResponse::EntityTransactionResult(Ok(())) => {}
-        r => return Err(format!("update niet bevestigd: {r:?}")),
+        r => return Err(crate::lang::tr_format!("update niet bevestigd: {r:?}", "update not confirmed: {r:?}")),
     }
     let _ = request(PluginRequest::BumpGeometry);
     Ok(

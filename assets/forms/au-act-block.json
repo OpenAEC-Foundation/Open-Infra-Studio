@@ -1,0 +1,204 @@
+{
+  "attribution": "© Australian Capital Territory, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-five",
+    "checked": "2026-12-22T19:23:27.596019698+01:00",
+    "digest": "a29ca47bb75ec45a",
+    "expect": {
+      "count": [
+        39,
+        59
+      ],
+      "values": [
+        {
+          "equals": "7",
+          "id": "19473",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "DICKSON section 2",
+          "id": "19473",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": "1",
+          "id": "19414",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "DICKSON section 2",
+          "id": "19414",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": "93",
+          "id": "207347",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "DICKSON section 4",
+          "id": "207347",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": "6",
+          "id": "18826",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "DICKSON section 1",
+          "id": "18826",
+          "property": "district",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "49 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        694000,
+        6096000,
+        694300,
+        6096300
+      ],
+      "crs": "EPSG:7855"
+    }
+  },
+  "coverage": {
+    "box": [
+      148.76,
+      -35.93,
+      149.4,
+      -35.12
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "au-act-block",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "CURRENT_LIFECYCLE_STAGE",
+          "op": "!=",
+          "value": "RETIRED"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field ID",
+        "says": "ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "The position and extents of a parcel of land, usually the smallest unit of land that can be held under an individual lease"
+      },
+      "properties.district": {
+        "at": "layer",
+        "says": "URBAN blocks are defined as blocks that appear within a division and have division and section identifiers"
+      },
+      "properties.number": {
+        "at": "field BLOCK_NUMBER",
+        "says": "BLOCK_NUMBER"
+      },
+      "status": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/802b1fe9b1bc480ba41d6a653ec40b62?f=json",
+        "says": "REGISTERED: The block appears on a Deposited Plan that has been registered with the Land Titles Office."
+      }
+    },
+    "identifier": [
+      "ID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "ID",
+      "BLOCK_KEY",
+      "BLOCK_NUMBER",
+      "SECTION_NUMBER",
+      "DIVISION_NAME",
+      "DISTRICT_NAME",
+      "BLOCK_DERIVED_AREA",
+      "CURRENT_LIFECYCLE_STAGE",
+      "PLAN_NUMBERS",
+      "LAND_USE_POLICY_ZONES",
+      "TYPE"
+    ],
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "template": "{DIVISION_NAME} section {SECTION_NUMBER}"
+      },
+      "number": {
+        "from": "BLOCK_NUMBER"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://www.arcgis.com/sharing/rest/content/items/802b1fe9b1bc480ba41d6a653ec40b62?f=json",
+          "says": "Note that block boundaries may not always align exactly. The legal definition of a block is defined in the Deposited plan."
+        }
+      ]
+    },
+    "status": {
+      "field": "CURRENT_LIFECYCLE_STAGE",
+      "map": {
+        "PROPOSED": "planned",
+        "REGISTERED": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Blocks of the Australian Capital Territory (ACT Government)"
+  },
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/802b1fe9b1bc480ba41d6a653ec40b62?f=json",
+        "says": "Creative Commons By Attribution 4.0 (Australian Capital Territory)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/802b1fe9b1bc480ba41d6a653ec40b62?f=json",
+      "https://www.actmapi.act.gov.au/terms-and-conditions",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_BLOCKS/FeatureServer"
+}

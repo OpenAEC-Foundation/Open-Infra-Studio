@@ -1,0 +1,95 @@
+{
+  "attribution": "Fuente: INEGI, Ortofotos 1:10 000",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-w2-images-east",
+    "checked": "2026-12-22T13:53:23.027228170+01:00",
+    "digest": "23c9070b9fd8cc00",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://gaia.inegi.org.mx/NLB/tunnel/wms/wms61?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortofotos&STYLES=&SRS=EPSG:3857&BBOX=-11035435,2205982,-11035179,2206238&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "-11035435 2205982 -11035179 2206238",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        -11035435,
+        2205982,
+        -11035179,
+        2206238
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "MX"
+  ],
+  "coverage": {
+    "box": [
+      -118.5,
+      14.5,
+      -86.7,
+      32.8
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "mx-inegi-orthophoto",
+  "label": {
+    "en": "Aerial photo, older",
+    "nl": "Luchtfoto, ouder"
+  },
+  "layers": [
+    {
+      "name": "Ortofotos"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Aerial images 1:10 000 (INEGI, Mexico)"
+  },
+  "provider": "INEGI",
+  "request_crs": "EPSG:3857",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.inegi.org.mx/inegi/terminos.html",
+        "says": "Puede utilizar la información del INEGI con apego a lo dispuesto en los"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.inegi.org.mx/inegi/terminos.html",
+        "says": "Puede explotar comercialmente la información, utilizándola como insumo para generar otros productos o servicios."
+      },
+      "copies": {
+        "at": "page https://www.inegi.org.mx/inegi/terminos.html",
+        "says": "Puede hacer y distribuir copias de la información, sin alterar ni suprimir sus metadatos."
+      },
+      "public_sample": {
+        "at": "page https://www.inegi.org.mx/inegi/terminos.html",
+        "says": "Puede difundir y publicar la información."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.inegi.org.mx/inegi/terminos.html"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://gaia.inegi.org.mx/NLB/tunnel/wms/wms61"
+}

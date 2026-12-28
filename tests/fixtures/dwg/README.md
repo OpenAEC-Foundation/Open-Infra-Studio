@@ -75,3 +75,13 @@ makes has `15`. `tests/e2e/uitwisseling_e2e.py --height-references` reads two
 terrains into it and changes their order, replaces one and restores it:
 Open CAD Studio refuses a change that gives an object another owner. Source:
 [acadrust](https://github.com/hakanaktt/acadrust). Licence: MPL-2.0.
+
+`things-packed-d4d62ce.dwg` was written by the code of Open Infra at commit
+`d4d62ce` as AutoCAD 2018, the last commit that packed the record of a thing
+in binary extended data (`OPENINFRA_THING`): an invented tree with every kind
+of value and an owner, a sewer pipe with supplied and corrected inverts in
+three vertical datums, a building of two areas with a courtyard, and a
+journal of an import and an edit. `tests/it/things_dwg.rs` reads it to check
+that such a drawing keeps every thing and value. Source: OpenAEC Foundation,
+Open Infra Studio, 2026. Licence: GPL-3.0-only, like
+[LICENSE](../../../LICENSE).

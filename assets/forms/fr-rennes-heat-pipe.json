@@ -1,0 +1,144 @@
+{
+  "attribution": "source : Réseau de chaleur urbain sur Rennes Métropole - Rennes Métropole (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west30",
+    "checked": "2026-12-22T20:27:21.062886038+01:00",
+    "digest": "61245f017ba7b997",
+    "expect": {
+      "values": [
+        {
+          "equals": "supply",
+          "id": "3917",
+          "property": "flow",
+          "tolerance": 0
+        },
+        {
+          "equals": "return",
+          "id": "8342",
+          "property": "flow",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "33 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        1353300,
+        7224000,
+        1353700,
+        7224300
+      ],
+      "crs": "EPSG:3948"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -1.97,
+      47.93,
+      -1.46,
+      48.31
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-rennes-heat-pipe",
+  "label": {
+    "en": "Heating pipes (Rennes)",
+    "nl": "Warmteleidingen (Rennes)"
+  },
+  "layers": [
+    {
+      "name": "res_humide:reseau_chaleur_urbain"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id_reseau_chaleur_urbain",
+        "says": "id_reseau_chaleur_urbain"
+      },
+      "kind": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/a1c6fa7d-3b94-4a73-a2d5-1b20802773a7/formatters/xml",
+        "says": "Cette couche localise le tracé des réseaux de chaleur urbains sur le territoire de Rennes Métropole"
+      },
+      "properties.flow": {
+        "at": "field tube",
+        "says": "Aller"
+      },
+      "status": {
+        "at": "field etat",
+        "says": "En service"
+      }
+    },
+    "identifier": [
+      "id_reseau_chaleur_urbain"
+    ],
+    "identity": "unknown",
+    "kind": "heat_pipe",
+    "position": null,
+    "properties": {
+      "flow": {
+        "from": "tube",
+        "map": {
+          "Aller": "supply",
+          "Retour": "return"
+        }
+      }
+    },
+    "status": {
+      "field": "etat",
+      "map": {
+        "Abandonné": "disused",
+        "En service": "existing",
+        "Projet": "planned"
+      }
+    }
+  },
+  "name": {
+    "en": "District heating pipes, Rennes Métropole",
+    "fr": "Réseau de chaleur urbain, Rennes Métropole"
+  },
+  "provider": "Rennes Métropole",
+  "request_crs": "EPSG:3948",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/a1c6fa7d-3b94-4a73-a2d5-1b20802773a7/formatters/xml",
+        "says": "Licence ODbL 1.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/a1c6fa7d-3b94-4a73-a2d5-1b20802773a7/formatters/xml",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://public.sig.rennesmetropole.fr/geoserver/ows?service=WFS"
+}

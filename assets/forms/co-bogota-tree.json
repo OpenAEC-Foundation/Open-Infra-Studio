@@ -1,0 +1,189 @@
+{
+  "attribution": "Jardín Botánico de Bogotá José Celestino Mutis (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-latam2-second",
+    "checked": "2026-12-22T19:58:42.951230130+01:00",
+    "digest": "836cae8617f85db3",
+    "expect": {
+      "count": [
+        46,
+        71
+      ],
+      "values": [
+        {
+          "equals": "Cajeto, garagay, urapo",
+          "id": "08012001000815",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "4871843.098 2067238.737",
+          "id": "08012001000815",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "Cajeto, garagay, urapo",
+          "id": "08012001000789",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "4871824.724 2067226.103",
+          "id": "08012001000789",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "08012001001312",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 1.7,
+          "id": "08012001000815",
+          "property": "height",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 1.6,
+          "id": "08012001000789",
+          "property": "height",
+          "tolerance": 1e-6
+        }
+      ]
+    },
+    "result": "58 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        4871814.0,
+        2067223.0,
+        4871864.0,
+        2067273.0
+      ],
+      "crs": "EPSG:9377"
+    }
+  },
+  "countries": [
+    "CO"
+  ],
+  "coverage": {
+    "box": [
+      -74.23,
+      4.45,
+      -73.99,
+      4.84
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "co-bogota-tree",
+  "label": {
+    "en": "Trees (Bogotá)",
+    "nl": "Bomen (Bogotá)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field Codigo_Arbol",
+        "says": "Código Arbol"
+      },
+      "kind": {
+        "at": "page https://geoportal.jbb.gov.co/agc/rest/services/IDECA/CensoArbol/MapServer/0?f=json",
+        "says": "biotipos árbol, arbusto, palma y helecho arborescente"
+      },
+      "properties.height": {
+        "at": "page https://geoportal.jbb.gov.co/DocumentacionTecnica/Diccionario_de_datos_geograficos_JBB_V5.pdf",
+        "says": "Es la altura medida desde la base del árbol a la punta de la"
+      },
+      "properties.height.unit": {
+        "at": "page https://geoportal.jbb.gov.co/DocumentacionTecnica/Diccionario_de_datos_geograficos_JBB_V5.pdf",
+        "says": "Unidad de medida ¿? Metros"
+      },
+      "properties.species": {
+        "at": "field Nombre_Esp",
+        "says": "Nombre Especie"
+      },
+      "properties.species.missing": {
+        "at": "field Nombre_Esp",
+        "says": "NN"
+      },
+      "status": {
+        "at": "page https://geoportal.jbb.gov.co/agc/rest/services/IDECA/CensoArbol/MapServer/0?f=json",
+        "says": "ubicados en suelo urbano de la ciudad de Bogotá D.C."
+      }
+    },
+    "identifier": [
+      "Codigo_Arbol"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "height": {
+        "from": "Altura_Total",
+        "unit": "m"
+      },
+      "species": {
+        "from": "Nombre_Esp",
+        "missing": [
+          "NN",
+          "Otro"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Urban tree census, Bogotá",
+    "es": "Censo del arbolado urbano, Bogotá D.C."
+  },
+  "provider": "Jardín Botánico de Bogotá José Celestino Mutis",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://datosabiertos.bogota.gov.co/dataset/censo-arbolado-urbano",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://datosabiertos.bogota.gov.co/dataset/censo-arbolado-urbano",
+        "says": "Creative Commons Attribution 4.0"
+      },
+      "copies": {
+        "at": "page https://datosabiertos.bogota.gov.co/dataset/censo-arbolado-urbano",
+        "says": "Creative Commons Attribution 4.0"
+      },
+      "public_sample": {
+        "at": "page https://datosabiertos.bogota.gov.co/dataset/censo-arbolado-urbano",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://datosabiertos.bogota.gov.co/dataset/censo-arbolado-urbano"
+    ]
+  },
+  "url": "https://geoportal.jbb.gov.co/agc/rest/services/IDECA/CensoArbol/MapServer"
+}

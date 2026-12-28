@@ -1,0 +1,29 @@
+{
+  "kind": "groundwater_tube",
+  "revision": 1,
+  "name": {"en": "Groundwater tube", "nl": "Peilbuis", "fr": "Piézomètre", "de": "Grundwassermessrohr", "es": "Piezómetro"},
+  "shape": "point",
+  "subject": "subsurface",
+  "properties": {
+    "number": {"type": "text", "words": [["number", "nummer", "no", "nr", "code", "id", "name", "naam"]], "name": {"en": "Number", "nl": "Nummer"}},
+    "tube": {"type": "text", "words": [["tube", "buis", "filter", "screen", "rohr", "tubo"], ["number", "nummer", "no", "nr"]], "name": {"en": "Tube in the well", "nl": "Buis in de put"}},
+    "ground_level": {"quantity": "elevation", "words": [["ground", "surface", "maaiveld", "terrain", "gelande", "sol"], ["level", "niveau", "peil", "elevation", "position", "nap", "z"]], "name": {"en": "Ground level", "nl": "Maaiveldhoogte"}},
+    "filter_top": {"quantity": "elevation", "words": [["filter", "screen", "crepine"], ["top", "bovenkant", "ober"]], "name": {"en": "Top of the filter", "nl": "Bovenkant filter"}},
+    "filter_bottom": {"quantity": "elevation", "words": [["filter", "screen", "crepine"], ["bottom", "onderkant", "unter"]], "name": {"en": "Bottom of the filter", "nl": "Onderkant filter"}},
+    "last_level": {"quantity": "elevation", "reading": true, "words": [["last", "latest", "laatste", "dernier", "letzter", "ultimo"], ["level", "waterlevel", "peil", "stand", "grondwaterstand", "niveau", "wasserstand", "nivel", "head"]], "defined": {"en": "The level of the groundwater in the tube, as a height above a datum, not as a depth below the ground"}, "name": {"en": "Last measured level", "nl": "Laatst gemeten stand"}},
+    "last_measured": {"type": "text", "reading": true, "name": {"en": "Last measured at", "nl": "Laatst gemeten op"}},
+    "last_level_status": {"type": "term", "reading": true, "terms": ["approved", "not_assessed", "undecided", "unknown", "below_range", "above_range"], "names": {"en": {"approved": "assessed", "not_assessed": "preliminary", "undecided": "undecided", "unknown": "quality unknown", "below_range": "below the measuring range", "above_range": "above the measuring range"}, "nl": {"approved": "beoordeeld", "not_assessed": "voorlopig", "undecided": "onbeslist", "unknown": "kwaliteit onbekend", "below_range": "onder het meetbereik", "above_range": "boven het meetbereik"}}, "name": {"en": "Status of the last level", "nl": "Status van de laatste stand"}},
+    "highest_level": {"quantity": "elevation", "reading": true, "name": {"en": "Highest measured level", "nl": "Hoogst gemeten stand"}},
+    "highest_measured": {"type": "text", "reading": true, "name": {"en": "Highest measured at", "nl": "Hoogste gemeten op"}},
+    "lowest_level": {"quantity": "elevation", "reading": true, "name": {"en": "Lowest measured level", "nl": "Laagst gemeten stand"}},
+    "lowest_measured": {"type": "text", "reading": true, "name": {"en": "Lowest measured at", "nl": "Laagste gemeten op"}},
+    "measurements": {"quantity": "number", "reading": true, "name": {"en": "Number of measurements", "nl": "Aantal metingen"}},
+    "first_measured": {"type": "text", "reading": true, "name": {"en": "First measured at", "nl": "Eerst gemeten op"}},
+    "below_range": {"quantity": "elevation", "reading": true, "name": {"en": "Has been lower than", "nl": "Is lager geweest dan"}},
+    "above_range": {"quantity": "elevation", "reading": true, "name": {"en": "Has been higher than", "nl": "Is hoger geweest dan"}}
+  },
+  "plan": [{"recipe": "label", "text": "{last_level:m} m[, {last_measured}][, {last_level_status}]"}],
+  "section": {"recipe": "mark", "level": "last_level"},
+  "count": [{"rule": "count", "by": ["status"]}],
+  "ifc": {"class": "IfcAnnotation", "body": "mark"}
+}

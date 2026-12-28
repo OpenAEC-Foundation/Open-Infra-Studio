@@ -3,8 +3,8 @@ use serde_json::Value as Json;
 use super::geotiff;
 use crate::gis::http;
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Raw};
+use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
+use crate::sources::heights::{self, Coarser, Coverage, Grids, Raw};
 
 pub struct Reader;
 
@@ -26,7 +26,7 @@ fn wkid(sr: &Json) -> Option<u32> {
 fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
     let json = server.json(url)?;
     match json.get("error") {
-        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
+        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         None => Ok(json),
     }
@@ -38,7 +38,7 @@ struct Image {
     cell: Option<f64>,
     most: usize,
     extent: Option<[f64; 4]>,
-    nodata: Option<f64>,
+    nodata: Vec<f64>,
     band: u32,
     said: String,
 }
@@ -50,6 +50,10 @@ impl Coverage for Image {
 
     fn cell(&self) -> Option<f64> {
         self.cell
+    }
+
+    fn coarser(&self) -> Coarser {
+        Coarser::Picked
     }
 
     fn most(&self) -> usize {
@@ -95,7 +99,7 @@ impl Coverage for Image {
             let said = serde_json::from_str::<Json>(&body).ok().and_then(|j| j["error"]["message"].as_str().map(str::to_owned));
             return Err(Fault::Failed(said.unwrap_or_else(|| format!("ImageServer · {}", tr("gaf geen GeoTIFF terug", "returned no GeoTIFF")))));
         }
-        let (raw, _) = geotiff::decode(&fetched.body, 1, self.nodata).map_err(Fault::Failed)?;
+        let (raw, _) = geotiff::decode(&fetched.body, 1, &self.nodata).map_err(Fault::Failed)?;
         Ok(vec![raw])
     }
 }
@@ -113,7 +117,7 @@ fn describe(server: &Server) -> Result<(Image, Json), Fault> {
         cell: json["pixelSizeX"].as_f64().filter(|c| *c > 0.0),
         most: side("maxImageWidth").min(side("maxImageHeight")).pow(2),
         extent,
-        nodata: heights::nodata(server.form).or_else(|| json["noDataValue"].as_f64()).or_else(|| json["noDataValues"][0].as_f64()),
+        nodata: heights::nodata(server.form).into_iter().chain(json["noDataValue"].as_f64()).chain(json["noDataValues"].as_array().into_iter().flatten().filter_map(Json::as_f64)).collect(),
         band: heights::band(server.form, server.layer),
         said: crate::sources::fetch::said(&json),
     };
@@ -135,6 +139,10 @@ impl Technique for Reader {
         service_of(address).map(|s| (s, Some("image".to_owned())))
     }
 
+    fn owner_says(&self, form: &crate::sources::form::Form, caller: &http::Caller) -> OwnerSays {
+        super::arcgis::owner_says(form, caller)
+    }
+
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let (image, json) = describe(server)?;
         Ok(vec![Offered {
@@ -150,7 +158,7 @@ impl Technique for Reader {
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let (image, json) = describe(server)?;
-        Ok(Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), said: image.said, ..Offered::default() })
+        Ok(Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), extent: image.extent.and_then(|bbox| Area { crs: image.crs(), bbox }.lonlat()), said: image.said, ..Offered::default() })
     }
 
     fn grids(&self) -> Option<&dyn Grids> {

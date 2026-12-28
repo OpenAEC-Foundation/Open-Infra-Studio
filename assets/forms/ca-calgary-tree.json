@@ -1,0 +1,221 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – City of Calgary.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na10",
+    "checked": "2026-12-22T20:34:14.638051419+01:00",
+    "digest": "16b636ddf6678bbe",
+    "expect": {
+      "count": [
+        56,
+        56
+      ],
+      "values": [
+        {
+          "equals": 0.31,
+          "id": "T-32052176",
+          "property": "trunk_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "ULMUS AMERICANA",
+          "id": "T-32052176",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.55,
+          "id": "T-32052177",
+          "property": "trunk_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "POPULUS JACKII",
+          "id": "T-32052177",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.17,
+          "id": "T-51266685",
+          "property": "trunk_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "ULMUS AMERICANA",
+          "id": "T-51266685",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.17,
+          "id": "T-51266687",
+          "property": "trunk_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "ULMUS AMERICANA",
+          "id": "T-51266687",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.19,
+          "id": "T-32420145",
+          "property": "trunk_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "ULMUS AMERICANA",
+          "id": "T-32420145",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.22,
+          "id": "T-32052143",
+          "property": "trunk_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "FRAXINUS PENNSYLVANICA",
+          "id": "T-32052143",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "56 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -114.079,
+        51.041,
+        -114.074,
+        51.044
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -114.32,
+      50.84,
+      -113.85,
+      51.22
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-calgary-tree",
+  "label": {
+    "en": "Public trees (Calgary)",
+    "nl": "Openbare bomen (Calgary)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "asset_type",
+          "op": "=",
+          "value": "TREE"
+        }
+      ],
+      "name": "tfs4-3wwa"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field wam_id",
+        "says": "Each tree has its own WAM_ID."
+      },
+      "kind": {
+        "at": "page https://data.calgary.ca/api/views/tfs4-3wwa.json",
+        "says": "including the locations and types of trees on public land"
+      },
+      "properties.species": {
+        "at": "field species",
+        "says": "The second part in the binomial species name of a tree."
+      },
+      "properties.trunk_diameter": {
+        "at": "field dbh_cm",
+        "says": "The diameter at breast height (approximately 1.4 m) of a tree in centimeters."
+      },
+      "properties.trunk_diameter.missing": {
+        "at": "field dbh_cm",
+        "says": "dbh_cm"
+      },
+      "properties.trunk_diameter.unit": {
+        "at": "field dbh_cm",
+        "says": "The diameter at breast height (approximately 1.4 m) of a tree in centimeters."
+      }
+    },
+    "identifier": [
+      "wam_id"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "common_name",
+      "cultivar",
+      "modified_dt"
+    ],
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "template": "{genus}[ {species}]"
+      },
+      "trunk_diameter": {
+        "from": "dbh_cm",
+        "missing": [
+          0
+        ],
+        "unit": "cm"
+      }
+    }
+  },
+  "name": {
+    "en": "Trees on public land, Calgary"
+  },
+  "provider": "The City of Calgary",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "socrata",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.calgary.ca/api/views/tfs4-3wwa.json",
+        "says": "See Terms of Use"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive license to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "copies": {
+        "at": "page https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive license to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "public_sample": {
+        "at": "page https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive license to use the Information, including for commercial purposes, subject to the terms below."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.calgary.ca/api/views/tfs4-3wwa.json",
+      "https://data.calgary.ca/stories/s/Open-Calgary-Terms-of-Use/u45n-7awa"
+    ]
+  },
+  "url": "https://data.calgary.ca"
+}

@@ -29,6 +29,13 @@ impl Kind {
             Kind::Bhr => "boring",
         }
     }
+
+    pub fn told(self) -> &'static str {
+        match self {
+            Kind::Cpt => tr("sonderingen", "CPTs"),
+            Kind::Bhr => tr("boringen", "boreholes"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -101,7 +108,7 @@ fn pos(n: Node) -> Option<(XY, String)> {
 
 fn rejection(doc: &Document) -> Option<String> {
     let root = doc.root_element();
-    (text_of(root, "responseType").as_deref() == Some("rejection")).then(|| text_of(root, "rejectionReason").unwrap_or_else(|| "verzoek geweigerd".into()))
+    (text_of(root, "responseType").as_deref() == Some("rejection")).then(|| text_of(root, "rejectionReason").unwrap_or_else(|| crate::lang::tr("verzoek geweigerd", "request refused").into()))
 }
 
 fn point_of(n: Node, cpt: bool) -> Point {
@@ -134,7 +141,7 @@ pub struct SearchResult {
 }
 
 pub fn parse_characteristics(xml: &str) -> Result<SearchResult, String> {
-    let doc = crate::xmldoc::parse(xml, false).map_err(|e| format!("BRO: onleesbaar antwoord ({e})"))?;
+    let doc = crate::xmldoc::parse(xml, false).map_err(|e| crate::lang::tr_format!("BRO: onleesbaar antwoord ({e})", "BRO: unreadable answer ({e})"))?;
     if let Some(r) = rejection(&doc) {
         return Err(format!("BRO: {r}"));
     }
@@ -165,7 +172,7 @@ pub fn search(kind: Kind, lonlat: [f64; 4]) -> Result<SearchResult, String> {
 fn search_box(kind: Kind, b: [f64; 4], depth: u32) -> Result<SearchResult, String> {
     let body = serde_json::json!({"area": {"boundingBox": {"lowerCorner": {"lat": b[1], "lon": b[0]}, "upperCorner": {"lat": b[3], "lon": b[2]}}}});
     let url = format!("{}/characteristics/searches", kind.api());
-    let r = super::http::post_json(&url, &body, 120).map_err(String::from).and_then(|f| String::from_utf8(f.body).map_err(|_| "BRO: geen UTF-8".to_string())).and_then(|t| parse_characteristics(&t));
+    let r = super::http::post_json(&url, &body, 120).map_err(String::from).and_then(|f| String::from_utf8(f.body).map_err(|_| crate::lang::tr("BRO: geen UTF-8", "BRO: not UTF-8").to_string())).and_then(|t| parse_characteristics(&t));
     match r {
         Err(e) if e.contains(&SEARCH_LIMIT.to_string()) && depth < 4 => {
             let (mx, my) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
@@ -177,7 +184,7 @@ fn search_box(kind: Kind, b: [f64; 4], depth: u32) -> Result<SearchResult, Strin
             }
             Ok(all)
         }
-        r => r.map_err(|e| format!("BRO {}: {e}", kind.label())),
+        r => r.map_err(|e| format!("BRO, {}: {e}", kind.told())),
     }
 }
 
@@ -229,12 +236,12 @@ pub struct Cpt {
 }
 
 pub fn parse_cpt(xml: &str) -> Result<Cpt, String> {
-    let doc = crate::xmldoc::parse(xml, false).map_err(|e| format!("BRO: onleesbare sondering ({e})"))?;
+    let doc = crate::xmldoc::parse(xml, false).map_err(|e| crate::lang::tr_format!("BRO: onleesbare sondering ({e})", "BRO: unreadable CPT ({e})"))?;
     if let Some(r) = rejection(&doc) {
         return Err(format!("BRO: {r}"));
     }
     let root = doc.root_element();
-    let invalid = "BRO: geen sondering (CPT_O) in het antwoord";
+    let invalid = crate::lang::tr("BRO: geen sondering (CPT_O) in het antwoord", "BRO: no CPT (CPT_O) in the answer");
     validate_numbers(root).map_err(|_| invalid.to_string())?;
     let obj = first(root, "CPT_O").ok_or(invalid)?;
     let point = point_of(obj, true);
@@ -244,7 +251,7 @@ pub fn parse_cpt(xml: &str) -> Result<Cpt, String> {
     };
     let col = |name: &str| columns.iter().position(|c| c == name);
     let (pl, dp, qc, fs, rf) = (col("penetrationLength"), col("depth"), col("coneResistance"), col("localFriction"), col("frictionRatio"));
-    let qc = qc.ok_or("BRO: sondering zonder conusweerstand")?;
+    let qc = qc.ok_or(crate::lang::tr("BRO: sondering zonder conusweerstand", "BRO: CPT without cone resistance"))?;
     let enc = first(obj, "TextEncoding");
     let sep = |a: &str, d: &str| enc.and_then(|e| e.attribute(a)).unwrap_or(d).to_string();
     let (dec, tok, block) = (sep("decimalSeparator", "."), sep("tokenSeparator", ","), sep("blockSeparator", ";"));
@@ -312,6 +319,20 @@ impl Grond {
             Grond::Antropogeen => "antropogeen",
             Grond::Onbekend => "onbekend",
         }
+    }
+
+    pub fn told(self) -> &'static str {
+        let english = match self {
+            Grond::Grind => "gravel",
+            Grond::Zand => "sand",
+            Grond::SiltigZand => "silty/clayey sand",
+            Grond::Silt => "silt/loam",
+            Grond::Klei => "clay",
+            Grond::Veen => "peat",
+            Grond::Antropogeen => "made ground",
+            Grond::Onbekend => "unknown",
+        };
+        tr(self.label(), english)
     }
 
     pub fn rgb(self) -> (u8, u8, u8) {
@@ -531,11 +552,11 @@ fn layer_of(l: Node) -> Option<Interval> {
 }
 
 pub fn parse_bhr(xml: &str) -> Result<Bhr, String> {
-    let doc = crate::xmldoc::parse(xml, false).map_err(|e| format!("BRO: onleesbare boring ({e})"))?;
+    let doc = crate::xmldoc::parse(xml, false).map_err(|e| crate::lang::tr_format!("BRO: onleesbare boring ({e})", "BRO: unreadable borehole ({e})"))?;
     if let Some(r) = rejection(&doc) {
         return Err(format!("BRO: {r}"));
     }
-    let invalid = "BRO: geen boring (BHR_GT_O) in het antwoord";
+    let invalid = crate::lang::tr("BRO: geen boring (BHR_GT_O) in het antwoord", "BRO: no borehole (BHR_GT_O) in the answer");
     validate_numbers(doc.root_element()).map_err(|_| invalid.to_string())?;
     let obj = first(doc.root_element(), "BHR_GT_O").ok_or(invalid)?;
     let point = point_of(obj, false);
@@ -555,12 +576,12 @@ pub fn fetch_bhr(id: &str) -> Result<Bhr, String> {
 }
 
 pub fn fetch_many<T: Send>(ids: &[String], f: fn(&str) -> Result<T, String>, progress: &dyn Fn(String)) -> Vec<Result<T, String>> {
-    let mut found: Vec<Result<T, String>> = ids.iter().map(|_| Err("niet opgehaald".into())).collect();
+    let mut found: Vec<Result<T, String>> = ids.iter().map(|_| Err(crate::lang::tr("niet opgehaald", "not fetched").into())).collect();
     let mut done = 0;
     let _ = side_by_side(CONNECTIONS, (0..ids.len()).collect(), |&i| f(&ids[i]), |i, answer| {
         found[i] = answer;
         done += 1;
-        progress(format!("BRO: {done}/{} objecten…", ids.len()));
+        progress(crate::lang::tr_format!("BRO: {done}/{} objecten…", "BRO: {done}/{} objects…", ids.len()));
         Ok::<_, std::convert::Infallible>(Vec::new())
     });
     found
@@ -642,10 +663,10 @@ mod tests {
             SYNTHETIC_CPT.replace("1,1,2,0.01,0.5", "1,1,broken,0.01,0.5"),
             SYNTHETIC_CPT.replace("1,1,2,0.01,0.5", "1,1,1e-300,1e100,-999999"),
         ] {
-            assert_eq!(parse_cpt(&text).unwrap_err(), "BRO: geen sondering (CPT_O) in het antwoord");
+            assert_eq!(parse_cpt(&text).unwrap_err(), crate::lang::tr("BRO: geen sondering (CPT_O) in het antwoord", "BRO: no CPT (CPT_O) in the answer"));
         }
         let text = SYNTHETIC_BHR.replace("<lowerBoundary>2</lowerBoundary>", "<lowerBoundary>broken</lowerBoundary>");
-        assert_eq!(parse_bhr(&text).unwrap_err(), "BRO: geen boring (BHR_GT_O) in het antwoord");
+        assert_eq!(parse_bhr(&text).unwrap_err(), crate::lang::tr("BRO: geen boring (BHR_GT_O) in het antwoord", "BRO: no borehole (BHR_GT_O) in the answer"));
     }
 
     #[test]

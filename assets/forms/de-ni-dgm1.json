@@ -1,0 +1,142 @@
+{
+  "attribution": "LGLN, CC BY 4.0",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-east6",
+    "checked": "2026-12-22T19:36:27.945726802+01:00",
+    "digest": "d49422234b5964d0",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:7837",
+          "equals": 55.712,
+          "id": "550050.5 5803050.5",
+          "layer": "dgm1",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40401 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        550000,
+        5803000,
+        550300,
+        5803300
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      6.49,
+      51.13,
+      11.77,
+      54.17
+    ]
+  },
+  "crs": "EPSG:25832",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-ni-dgm1",
+  "label": {
+    "nl": "DGM1-hoogtemodel 1 m (Nedersaksen)"
+  },
+  "layers": [
+    {
+      "asset": {
+        "key": "dgm1-tif"
+      },
+      "name": "dgm1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://dgm.stac.lgln.niedersachsen.de/collections/dgm1",
+        "says": "Es beschreibt die Geländeoberfläche, das Relief der Erde"
+      },
+      "properties.height": {
+        "at": "page https://dgm.stac.lgln.niedersachsen.de/collections/dgm1",
+        "says": "durch die räumlichen Koordinaten einer repräsentativen Menge von Geländepunkten"
+      },
+      "properties.height.datum": {
+        "at": "page https://dgm1.s3.eu-de.cloud-object-storage.appdomain.cloud/L1603/Vollkacheln/dgm1_32_550_5803_1_ni_2016.xml",
+        "says": "DE_DHHN2016_NH"
+      },
+      "properties.height.unit": {
+        "at": "page https://dgm.stac.lgln.niedersachsen.de/collections/dgm1",
+        "says": "≤15 cm"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:7837",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Digitales Geländemodell DGM1 (Niedersachsen)",
+    "en": "DGM1 terrain model 1 m (Lower Saxony)"
+  },
+  "provider": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "cog",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://dgm.stac.lgln.niedersachsen.de/collections/dgm1",
+        "says": "CC-BY-4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://dgm.stac.lgln.niedersachsen.de/collections/dgm1",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://dgm.stac.lgln.niedersachsen.de/"
+}

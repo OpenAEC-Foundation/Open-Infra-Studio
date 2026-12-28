@@ -79,7 +79,7 @@ pub fn command(site: Site, dir: Option<PathBuf>, follow: Option<bool>) -> Result
     if follow != Some(true) {
         return Ok(format!("{} {}: {now}", tr("KLIC-map", "KLIC folder"), dir.display()));
     }
-    let target = bridge::target().ok_or("geen tekening actief")?;
+    let target = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let folder = dir.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(60));

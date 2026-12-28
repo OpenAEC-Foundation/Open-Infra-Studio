@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "terrain-tiles",
+  "label": {
+    "en": "Heights, coarse",
+    "nl": "Hoogte, grof"
+  },
   "revision": 1,
   "name": {
     "en": "Terrain Tiles (SRTM/NASA, USGS 3DEP and others)",

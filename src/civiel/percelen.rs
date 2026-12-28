@@ -415,23 +415,7 @@ fn inside(p: XY, r: &[XY]) -> bool {
 }
 
 pub fn m2(v: f64) -> String {
-    m2_in(v, crate::lang::current() == crate::lang::Lang::Nl)
-}
-
-pub fn m2_in(v: f64, dutch: bool) -> String {
-    let (thousands, comma) = if dutch { ('.', ',') } else { (',', '.') };
-    let s = format!("{v:.2}");
-    let (int, dec) = s.split_once('.').unwrap_or((&s, "00"));
-    let neg = int.starts_with('-');
-    let digits: Vec<char> = int.trim_start_matches('-').chars().collect();
-    let mut out = String::new();
-    for (i, c) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(thousands);
-        }
-        out.push(*c);
-    }
-    format!("{}{out}{comma}{dec}", if neg { "-" } else { "" })
+    crate::lang::grouped(v, 2)
 }
 
 fn metres(v: f64) -> String {
@@ -634,7 +618,7 @@ pub fn parcels(opt: &super::CivielOptions, req: Request) -> Result<String, Strin
         csv.push('\n');
         rows.push((name, p.area, p.perimeter, p.frontage));
     }
-    let handles = out.write_handles(&t!("Percelen {plot_name}", "Parcels {plot_name}"))?;
+    let handles = super::rerun::replace_each(&t!("Percelen {plot_name}", "Parcels {plot_name}"), vec![(super::rerun::key("percelen", &plot_name), out)])?;
     let bounds: Vec<Handle> = handles.iter().take(parcels.len()).copied().collect();
     crate::bridge::index_add("percelen", &plot_name, &bounds, true);
     let csv_path = match &req.reply {
@@ -751,9 +735,6 @@ mod tests {
         assert!((area(&rd) - 2100.0).abs() < 1e-6);
         let left = clip_half(&t, [30.0, 0.0], [1.0, 0.0]);
         assert!((area(&left) + area(&clip_half(&t, [30.0, 0.0], [-1.0, 0.0])) - 2100.0).abs() < 1e-9);
-        assert_eq!(m2_in(1234.5, true), "1.234,50");
-        assert_eq!(m2_in(1234.5, false), "1,234.50");
-        assert_eq!(m2_in(512.346, true), "512,35");
     }
 
     #[test]

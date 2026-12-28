@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: "3.12"
       # The same gate as release.yml, before a tag is spent on a release that would stop there.
-      - name: Require the latest released host API
+      - name: Require a released host API
         if: steps.version.outputs.new == 'true'
         run: python3 scripts/check_host_api.py
         env:

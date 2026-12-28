@@ -1,0 +1,194 @@
+{
+  "attribution": "Kadaster, Kadastrale Kaart",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nlc",
+    "checked": "2026-12-22T11:32:45.714588315+01:00",
+    "digest": "5a3cacee57595b63",
+    "expect": {
+      "values": [
+        {
+          "equals": "1366",
+          "id": "22000136670000",
+          "layer": "perceel",
+          "property": "number",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "Delft B",
+          "id": "22000136670000",
+          "layer": "perceel",
+          "property": "district",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 5093.0,
+          "id": "22000136670000",
+          "layer": "perceel",
+          "property": "official_area",
+          "tolerance": 0.5
+        }
+      ]
+    },
+    "result": "66 objects, 11 pieces of evidence found",
+    "sample": {
+      "area": [
+        83892.0,
+        448119.0,
+        84092.0,
+        448319.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "nl-brk-perceel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
+  "layers": [
+    {
+      "name": "perceel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field identificatie_lokaal_id",
+        "says": "Lokaal ID is de identificatiecode die een object heeft binnen een (lokaal) registratie."
+      },
+      "identity": {
+        "at": "field identificatie_lokaal_id",
+        "says": "Lokaal ID is de identificatiecode die een object heeft binnen een (lokaal) registratie."
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Perceel"
+      },
+      "properties.district": {
+        "at": "page https://catalogus.kadaster.nl/brk/nl/page/KadastraleAanduiding",
+        "says": "vermelding van achtereenvolgens de kadastrale gemeente en sectie, waarin de percelen en gedeelten van percelen zijn gelegen"
+      },
+      "properties.number": {
+        "at": "field perceelnummer",
+        "says": "perceelnummer"
+      },
+      "properties.official_area": {
+        "at": "page https://catalogus.kadaster.nl/brk/nl/page/KadastraleGrootte",
+        "says": "Kadastrale grootte is de indicatieve omvang van een perceel, berekend door de Dienst."
+      },
+      "properties.official_area.defined": {
+        "at": "page https://catalogus.kadaster.nl/brk/nl/page/KadastraleGrootte",
+        "says": "Kadastrale grootte is de indicatieve omvang van een perceel, berekend door de Dienst."
+      },
+      "properties.official_area.unit": {
+        "at": "page https://catalogus.kadaster.nl/brk/nl/page/KadastraleGrootte",
+        "says": "Uitgedrukt in centiares."
+      },
+      "status": {
+        "at": "field status_historie_waarde",
+        "says": "status_historie_waarde"
+      }
+    },
+    "identifier": [
+      "identificatie_lokaal_id"
+    ],
+    "identity": "unique_in_delivery",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "template": "{kadastrale_gemeente_waarde} {sectie}"
+      },
+      "number": {
+        "from": "perceelnummer"
+      },
+      "official_area": {
+        "from": "kadastrale_grootte_waarde",
+        "unit": "m2"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1?f=json",
+          "says": "Een kadastrale kaart geeft slechts een indicatie van de ligging van de kadastrale grenzen. Er kunnen geen maten aan worden ontleend."
+        },
+        {
+          "at": "page https://catalogus.kadaster.nl/brk/nl/page/SoortGrootte",
+          "says": "De grootte kan nog wijzigen als een van de grenzen van een perceel nog niet definitief is vastgesteld."
+        }
+      ]
+    },
+    "status": {
+      "field": "status_historie_waarde",
+      "map": {
+        "Geldig": "existing"
+      }
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "Cadastral parcels (BRK perceel)",
+    "nl": "Kadastrale percelen (BRK)"
+  },
+  "request_crs": "EPSG:28992",
+  "revision": 4,
+  "subject": "parcels",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://nationaalgeoregister.nl/geonetwork/srv/api/records/a29917b9-3426-4041-a11b-69bcb2256904/formatters/xml",
+        "says": "Naamsvermelding verplicht, Kadaster, Kadastrale Kaart"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://www.kadaster.nl/zakelijk/producten/eigendom/kadastrale-kaart",
+        "says": "Ook mag u de Kadastrale kaart, al dan niet gecombineerd met andere gegevens, doorleveren aan andere organisaties."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/a29917b9-3426-4041-a11b-69bcb2256904/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/a3368e08-7728-4348-8ff6-c7b52a3bbfae/formatters/xml",
+      "https://developer.kadaster.nl/schemas/brkkadastralekaart/documentatie/v5/Productbeschrijving%20Kadastrale%20kaart%20V5%20v1.2.pdf",
+      "https://www.kadaster.nl/zakelijk/producten/eigendom/kadastrale-kaart",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1"
+}

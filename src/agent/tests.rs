@@ -109,6 +109,9 @@ fn refusals() {
     assert!(line("CIV_LANDXML", json!({"path": "a=b.xml"})).unwrap_err().contains("KEY=value"));
     assert!(line("CIV_LANDXML", json!({"path": "ID=x.xml"})).unwrap_err().contains("KEY=value"));
     assert_eq!(line("CIV_LANDXML", json!({"path": "map a/b=c.xml"})).unwrap(), "CIV_LANDXML \"map a/b=c.xml\"");
+    assert_eq!(line("CIV_LANDXML", json!({"path": "map a/b.xml", "crs": "EPSG:28992"})).unwrap(), "CIV_LANDXML \"map a/b.xml\" EPSG:28992");
+    assert!(line("CIV_LANDXML", json!({"path": "b.xml", "crs": "28992"})).unwrap_err().contains("EPSG:code"));
+    assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "crs": ""})).unwrap(), line("GIS_SITE", json!({"x": 4.5, "y": 52})).unwrap());
     assert_eq!(line("CIV_LANDXML_EXPORT", json!({"path": ""})).unwrap(), line("CIV_LANDXML_EXPORT", json!({})).unwrap());
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "height": 100})).unwrap(), "GIS_SITE 4.5 52 300 100");
     assert_eq!(line("GIS_SITE", json!({"x": 4.5, "y": 52, "width": 800})).unwrap(), "GIS_SITE 4.5 52 800 800");
@@ -140,7 +143,7 @@ fn managed_mode_keeps_files_in_the_work_folder() {
         assert!(command_line(cmd, &args(json!({"path": bad})), &mode).is_err(), "{bad}");
     }
     let corridor = table::find("CIV_CORRIDOR").unwrap();
-    assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &mode).unwrap_err().contains("op naam"));
+    assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &mode).unwrap_err().contains(crate::lang::tr("op naam", "by name")));
     assert!(command_line(corridor, &args(json!({"assembly_name": "eigen.json"})), &Mode::free()).is_ok());
     let assembly = table::find("CIV_ASSEMBLY").unwrap();
     assert!(command_line(assembly, &args(json!({"name": "weg", "copy_to": "mijn weg"})), &mode).unwrap_err().contains("copy_to"));

@@ -58,7 +58,7 @@ pub enum UiMsg {
     Show(Tab),
     Picked { point: [f64; 2], source_crs: String },
     DrawingClosed(u64),
-    Klic(std::path::PathBuf),
+    Klic(Option<std::path::PathBuf>),
     File(std::path::PathBuf, Option<String>),
     Run(Tab),
     Compare { path: std::path::PathBuf, draw: bool },
@@ -98,7 +98,7 @@ pub fn send(msg: UiMsg) -> bool {
     sent
 }
 
-pub(super) fn repaint() {
+pub(crate) fn repaint() {
     request_repaint(&HANDLE.lock().unwrap());
 }
 
@@ -143,11 +143,11 @@ fn deliver(mut message: Message) -> Result<(), (String, Option<Fallback>)> {
                 request_repaint(&handle);
                 Ok(())
             }
-            Err(mut e) => Err(("de GIS-workbench is gestopt".into(), e.0.fallback.take())),
+            Err(mut e) => Err((crate::lang::tr("de GIS-workbench is gestopt", "the GIS workbench has stopped").into(), e.0.fallback.take())),
         };
     }
     if cfg!(target_os = "macos") {
-        return Err(("het venster is op macOS niet beschikbaar; gebruik de opdrachten".into(), message.fallback.take()));
+        return Err((crate::lang::tr("het venster is op macOS niet beschikbaar; gebruik de opdrachten", "the panel is not available on macOS; use the commands").into(), message.fallback.take()));
     }
     let (tx, rx) = channel();
     allow_debugger();
@@ -229,7 +229,7 @@ fn run_workbench(rx: Receiver<Message>) {
 
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_title(if product() == Product::Civiel { "Open Infra — Civiel" } else { "Open Infra — GIS-workbench" })
+                .with_title(if product() == Product::Civiel { crate::lang::tr("Open Infra — Civiel", "Open Infra — Civil design") } else { "Open Infra — GIS-workbench" })
                 .with_app_id(if product() == Product::Civiel { "open-infra-civiel" } else { "open-infra-gis" })
                 .with_inner_size([1280.0, 1000.0])
                 .with_min_inner_size([760.0, 560.0])
@@ -260,7 +260,7 @@ fn run_workbench(rx: Receiver<Message>) {
             app.reset_window();
         }
         if let Err(e) = result {
-            crate::bridge::error(&format!("GIS-venster kon niet starten: {e}"));
+            crate::bridge::error(&crate::lang::tr_format!("GIS-venster kon niet starten: {e}", "the GIS panel could not start: {e}"));
         }
         if let Some(fallback) = question.and_then(|q| q.fallback) {
             fallback();
@@ -279,6 +279,7 @@ impl eframe::App for Window<'_> {
         if ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        crate::bridge::read_what_changed();
         let opening = self.question.take();
         for mut msg in opening.into_iter().chain(self.rx.try_iter()) {
             msg.fallback = None;
@@ -294,8 +295,8 @@ impl eframe::App for Window<'_> {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "plugin"))]
-pub(crate) fn run_macos_plugin(socket: String) -> Result<(), String> {
+#[cfg(target_os = "macos")]
+pub fn run_macos_plugin(socket: String) -> Result<(), String> {
     let (tx, rx) = channel();
     HANDLE.lock().unwrap().tx = Some(tx);
     std::thread::Builder::new()

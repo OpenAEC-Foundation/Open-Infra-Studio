@@ -1,0 +1,199 @@
+{
+  "attribution": "Eurométropole de Strasbourg, patrimoine arboré (Licence Ouverte 2.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west31",
+    "checked": "2026-12-22T20:25:23.618144334+01:00",
+    "digest": "f8017b4400c70e1a",
+    "expect": {
+      "values": [
+        {
+          "equals": 6,
+          "id": "87924",
+          "property": "height",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": 0.39,
+          "id": "55762",
+          "property": "trunk_diameter",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "Magnolia x soulangiana",
+          "id": "55762",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "41 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        7.789,
+        48.6192,
+        7.7926,
+        48.6216
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      7.55,
+      48.42,
+      7.86,
+      48.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-strasbourg-tree",
+  "label": {
+    "en": "Trees (Strasbourg)",
+    "nl": "Bomen (Straatsburg)"
+  },
+  "layers": [
+    {
+      "name": "patrimoine_arbore"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "l'ensemble des arbres inventoriés et suivis individuellement"
+      },
+      "identifier": {
+        "at": "field num_arbre",
+        "says": "num_arbre"
+      },
+      "kind": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "l'ensemble des arbres inventoriés et suivis individuellement"
+      },
+      "properties.crown_diameter": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Largeur de la couronne en mètres"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Largeur de la couronne en mètres"
+      },
+      "properties.height": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Hauteur en mètres"
+      },
+      "properties.height.unit": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Hauteur en mètres"
+      },
+      "properties.species": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Essence"
+      },
+      "properties.species.missing": {
+        "at": "field si_essence",
+        "says": "Essence non définie"
+      },
+      "properties.trunk_diameter": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Diamètre du tronc en centimètres"
+      },
+      "properties.trunk_diameter.unit": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Diamètre du tronc en centimètres"
+      },
+      "status": {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "l'ensemble des arbres inventoriés et suivis individuellement"
+      }
+    },
+    "identifier": [
+      "num_arbre"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "si_largeur_couronne",
+        "range": [
+          0.3,
+          40
+        ],
+        "unit": "m"
+      },
+      "height": {
+        "from": "si_hauteur",
+        "range": [
+          1,
+          60
+        ],
+        "unit": "m"
+      },
+      "species": {
+        "from": "si_essence",
+        "missing": [
+          "Essence non définie"
+        ]
+      },
+      "trunk_diameter": {
+        "from": "si_diametre_fut",
+        "range": [
+          0.01,
+          3
+        ],
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Strasbourg",
+    "fr": "Patrimoine arboré de l'Eurométropole de Strasbourg"
+  },
+  "provider": "Ville et Eurométropole de Strasbourg",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+        "says": "Licence Ouverte v2.0 (Etalab)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la communiquer, la reproduire, la copier"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.strasbourg.eu/api/explore/v2.1/catalog/datasets/patrimoine_arbore",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.strasbourg.eu"
+}

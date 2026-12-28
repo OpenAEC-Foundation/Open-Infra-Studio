@@ -1,0 +1,259 @@
+{
+  "attribution": "© Australian Capital Territory, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-five",
+    "checked": "2026-12-22T19:23:41.739508752+01:00",
+    "digest": "82b45b7768517c3a",
+    "expect": {
+      "count": [
+        72,
+        109
+      ],
+      "values": [
+        {
+          "equals": "led",
+          "id": "SLCO102433",
+          "property": "lamp",
+          "tolerance": 0
+        },
+        {
+          "equals": "concrete",
+          "id": "SLCO102433",
+          "property": "pole_material",
+          "tolerance": 0
+        },
+        {
+          "equals": 140,
+          "id": "SLCO102433",
+          "property": "power",
+          "tolerance": 0
+        },
+        {
+          "equals": "led",
+          "id": "SLCO102081",
+          "property": "lamp",
+          "tolerance": 0
+        },
+        {
+          "equals": "timber",
+          "id": "SLCO102081",
+          "property": "pole_material",
+          "tolerance": 0
+        },
+        {
+          "equals": 14,
+          "id": "SLCO102081",
+          "property": "power",
+          "tolerance": 0
+        },
+        {
+          "equals": "led",
+          "id": "SLCO102089",
+          "property": "lamp",
+          "tolerance": 0
+        },
+        {
+          "equals": "timber",
+          "id": "SLCO102089",
+          "property": "pole_material",
+          "tolerance": 0
+        },
+        {
+          "equals": 14,
+          "id": "SLCO102089",
+          "property": "power",
+          "tolerance": 0
+        },
+        {
+          "equals": "led",
+          "id": "SLCO102098",
+          "property": "lamp",
+          "tolerance": 0
+        },
+        {
+          "equals": "steel",
+          "id": "SLCO102098",
+          "property": "pole_material",
+          "tolerance": 0
+        },
+        {
+          "equals": 140,
+          "id": "SLCO102098",
+          "property": "power",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "90 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        694000,
+        6096000,
+        694500,
+        6096500
+      ],
+      "crs": "EPSG:7855"
+    }
+  },
+  "coverage": {
+    "box": [
+      148.76,
+      -35.93,
+      149.4,
+      -35.12
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "au-act-street-light",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "OPERATIONAL_STATE",
+          "op": "!=",
+          "value": "REMOVED"
+        }
+      ],
+      "name": "1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field ASSET_ID",
+        "says": "ASSET_ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "This point dataset shows the locations of streetlight columns in the Australian Capital Territory"
+      },
+      "properties.lamp": {
+        "at": "field LAMP_TYPE",
+        "says": "LIGHT EMITTING DIODE"
+      },
+      "properties.pole_material": {
+        "at": "field COLUMN_MATERIAL",
+        "says": "STEEL ORDINARY"
+      },
+      "properties.power": {
+        "at": "field LAMP_WATTAGE",
+        "says": "LAMP_WATTAGE"
+      },
+      "properties.power.unit": {
+        "at": "field LAMP_WATTAGE",
+        "says": "LAMP_WATTAGE"
+      },
+      "status": {
+        "at": "field OPERATIONAL_STATE",
+        "says": "ACTIVE"
+      }
+    },
+    "identifier": [
+      "ASSET_ID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "ASSET_ID",
+      "ASSET_SUB_TYPE",
+      "OPERATIONAL_STATE",
+      "COLUMN_TYPE",
+      "COLUMN_HEIGHT",
+      "LAMP_COUNT",
+      "OUTREACH_ARM_LENGTH",
+      "LUMINAIRE",
+      "SUBURB"
+    ],
+    "kind": "street_light",
+    "properties": {
+      "lamp": {
+        "from": "LAMP_TYPE",
+        "map": {
+          "COMPACT FLUORESCENT": "fluorescent",
+          "FLUORESCENT": "fluorescent",
+          "HIGH PRESSURE SODIUM": "sodium",
+          "INCANDESCENT": "incandescent",
+          "LIGHT EMITTING DIODE": "led",
+          "MERCURY HIGH PRESURE FLUORESCENT COATING": "mercury",
+          "MERCURY HIGH PRESURE PHOSPHOR COATING": "mercury",
+          "MERCURY LOW PRESURE FLUORESCENT COATING": "fluorescent",
+          "MERCURY VAPOUR": "mercury",
+          "METAL HALIDE": "metal_halide",
+          "SODIUM VAPOUR HIGH PRESSURE": "sodium",
+          "SODIUM VAPOUR HIGH PRESSURE TWIN ARC": "sodium",
+          "SODIUM VAPOUR LOW PRESSURE": "sodium"
+        }
+      },
+      "pole_material": {
+        "from": "COLUMN_MATERIAL",
+        "map": {
+          "ALUMINIUM": "aluminium",
+          "CONCRETE COLUMN": "concrete",
+          "GALVANISED STEEL": "steel",
+          "STAINLESS STEEL": "steel",
+          "STEEL": "steel",
+          "STEEL - SPECIAL PAINTED": "steel",
+          "STEEL DISTRIBUTION (PREGNANT PILLAR)": "steel",
+          "STEEL ORDINARY": "steel",
+          "STEEL ORDINARY (LANEWAY)": "steel",
+          "STEEL ORDINARY (PAINTED)": "steel",
+          "STEEL SPECIAL": "steel",
+          "TIMBER": "timber"
+        }
+      },
+      "power": {
+        "from": "LAMP_WATTAGE",
+        "unit": "1"
+      }
+    },
+    "status": {
+      "field": "OPERATIONAL_STATE",
+      "map": {
+        "ACTIVE": "existing",
+        "INACTIVE": "disused"
+      }
+    }
+  },
+  "name": {
+    "en": "Street lights of Canberra (ACT Government)"
+  },
+  "revision": 1,
+  "subject": "roads",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/5667c9c728e3490a951638c9fcf02a66?f=json",
+        "says": "Creative Commons By Attribution 4.0 (Australian Capital Territory)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/5667c9c728e3490a951638c9fcf02a66?f=json",
+      "https://www.actmapi.act.gov.au/terms-and-conditions",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_Streetlight_Column_Assets/FeatureServer"
+}

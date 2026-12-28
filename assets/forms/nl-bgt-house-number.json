@@ -1,0 +1,964 @@
+{
+  "attribution": "Kadaster, Basisregistratie Grootschalige Topografie (BGT)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nlh",
+    "checked": "2026-12-22T12:20:39.852123924+01:00",
+    "digest": "d7b341eb924c2c9e",
+    "expect": {
+      "values": [
+        {
+          "equals": "89",
+          "id": "G0503.032e68f0023349cce0532ee22091b28c/89/0503010000022052",
+          "layer": "pand_nummeraanduiding",
+          "property": "text"
+        }
+      ]
+    },
+    "result": "41 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        83892.0,
+        448119.0,
+        84092.0,
+        448319.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "nl-bgt-house-number",
+  "label": {
+    "en": "House numbers",
+    "nl": "Huisnummers"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "eind_registratie",
+          "op": "null"
+        }
+      ],
+      "name": "pand_nummeraanduiding"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "kind": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Uit de BAG afgeleide reeks nummeraanduidingen waarbij het laagste en hoogste bijbehorende huisnummer worden gevisualiseerd."
+      },
+      "properties.rotation": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Labelpositie, samengesteld uit plaatsingspunt en rotatiehoek."
+      },
+      "properties.rotation.defined": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De rotatie van het label bij visualisatie"
+      },
+      "properties.rotation.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/pand",
+              "unit": "deg"
+            },
+            "by": "filler",
+            "expect": [
+              -5,
+              5
+            ],
+            "objects": 739,
+            "on": "2026-12-22",
+            "result": "The catalogue says clockwise, the rows say otherwise. 739 house numbers in Delft, Zwolle, Groningen, Maastricht and Rotterdam, on buildings whose nearest side is neither along nor halfway the axes, so that both readings differ. Read counterclockwise from east, 691 lie within 5 degrees of a side of their building or square to it; read clockwise, 0. The reference is the direction of that side, or square to it, whichever is nearer; 60 rows drawn at random.",
+            "rows": [
+              {
+                "id": "G0193.8abeacd5439b757600000000a055cad6/14-14B",
+                "reference": 107.8,
+                "value": 336.3
+              },
+              {
+                "id": "G0503.032e68f0318a49cce0532ee22091b28c/30",
+                "reference": 56.2,
+                "value": 393.8
+              },
+              {
+                "id": "G0014.404f925a2f400015e053660013ac6945/40",
+                "reference": 64.5,
+                "value": 388.5
+              },
+              {
+                "id": "G0014.404f925a16db0015e053660013ac6945/44-44a",
+                "reference": 65.0,
+                "value": 391.8
+              },
+              {
+                "id": "G0503.032e68f02e4549cce0532ee22091b28c/67",
+                "reference": 146.4,
+                "value": 303.7
+              },
+              {
+                "id": "G0503.032e68f02e6249cce0532ee22091b28c/25",
+                "reference": 57.8,
+                "value": 392.3
+              },
+              {
+                "id": "G0014.404f925c7e750015e053660013ac6945/1",
+                "reference": 57.6,
+                "value": 391.7
+              },
+              {
+                "id": "G0503.032e68f031ac49cce0532ee22091b28c/10",
+                "reference": 65.7,
+                "value": 387.4
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a0561e9d/41-41E",
+                "reference": 106.6,
+                "value": 343.6
+              },
+              {
+                "id": "G0014.404f925a27c10015e053660013ac6945/2",
+                "reference": 68.9,
+                "value": 381.1
+              },
+              {
+                "id": "G0503.032e68f02e5149cce0532ee22091b28c/26A",
+                "reference": 57.6,
+                "value": 392.4
+              },
+              {
+                "id": "G0014.404f925beda20015e053660013ac6945/17/1-17/8",
+                "reference": 63.5,
+                "value": 386.5
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055cb55/11",
+                "reference": 112.2,
+                "value": 337.8
+              },
+              {
+                "id": "G0503.032e68f02bab49cce0532ee22091b28c/20",
+                "reference": 57.7,
+                "value": 392.4
+              },
+              {
+                "id": "G0503.032e68f0318f49cce0532ee22091b28c/20",
+                "reference": 56.4,
+                "value": 393.6
+              },
+              {
+                "id": "G0014.404f925bfc820015e053660013ac6945/11",
+                "reference": 64.5,
+                "value": 385.3
+              },
+              {
+                "id": "G0014.404f925b42330015e053660013ac6945/27-27a",
+                "reference": 105.7,
+                "value": 342.5
+              },
+              {
+                "id": "G0503.032e68f02e5f49cce0532ee22091b28c/21",
+                "reference": 61.5,
+                "value": 388.6
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055fd2f/20",
+                "reference": 112.4,
+                "value": 338.6
+              },
+              {
+                "id": "G0503.032e68f0319949cce0532ee22091b28c/12",
+                "reference": 56.4,
+                "value": 393.6
+              },
+              {
+                "id": "G0014.98e1fd2498eb662fe053660013ac9671/11",
+                "reference": 67.8,
+                "value": 386.1
+              },
+              {
+                "id": "G0014.404f925b69350015e053660013ac6945/59",
+                "reference": 61.9,
+                "value": 388.1
+              },
+              {
+                "id": "G0503.032e68f02e5249cce0532ee22091b28c/27",
+                "reference": 57.7,
+                "value": 392.4
+              },
+              {
+                "id": "G0014.404f925b816e0015e053660013ac6945/10-40",
+                "reference": 65.1,
+                "value": 385
+              },
+              {
+                "id": "G0503.032e68f0297149cce0532ee22091b28c/4",
+                "reference": 57.5,
+                "value": 392.5
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055dea0/8",
+                "reference": 120.8,
+                "value": 329.2
+              },
+              {
+                "id": "G0014.98e1fd249977662fe053660013ac9671/3",
+                "reference": 62.4,
+                "value": 385.7
+              },
+              {
+                "id": "G0014.404f9259e4310015e053660013ac6945/71-71a",
+                "reference": 63.1,
+                "value": 386.9
+              },
+              {
+                "id": "G0503.032e68f02e5549cce0532ee22091b28c/28A",
+                "reference": 57.5,
+                "value": 392.4
+              },
+              {
+                "id": "G0014.404f9259a10a0015e053660013ac6945/14-20",
+                "reference": 105.6,
+                "value": 343.9
+              },
+              {
+                "id": "G0014.404f925a7db30015e053660013ac6945/38",
+                "reference": 103.0,
+                "value": 354.1
+              },
+              {
+                "id": "G0014.404f925a30b30015e053660013ac6945/23",
+                "reference": 106.9,
+                "value": 343.3
+              },
+              {
+                "id": "G0503.032e68f02e4749cce0532ee22091b28c/71",
+                "reference": 146.2,
+                "value": 303.7
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055d036/15-16A",
+                "reference": 125.1,
+                "value": 324.9
+              },
+              {
+                "id": "G0503.032e68f02e4349cce0532ee22091b28c/63",
+                "reference": 146.2,
+                "value": 303.7
+              },
+              {
+                "id": "G0014.404f9259b9e30015e053660013ac6945/22",
+                "reference": 63.5,
+                "value": 387.3
+              },
+              {
+                "id": "G0503.032e68f003ad49cce0532ee22091b28c/6",
+                "reference": 55.9,
+                "value": 394.1
+              },
+              {
+                "id": "G0193.b4ed52c423c44d0e8ae4a03f0e74fd39/21",
+                "reference": 103.6,
+                "value": 346.4
+              },
+              {
+                "id": "G0014.404f925b473e0015e053660013ac6945/2-60",
+                "reference": 63.1,
+                "value": 386.9
+              },
+              {
+                "id": "G0503.032e68f0317b49cce0532ee22091b28c/2-4",
+                "reference": 146.1,
+                "value": 303.9
+              },
+              {
+                "id": "G0014.404f925a89ad0015e053660013ac6945/4-5n",
+                "reference": 67.4,
+                "value": 382.4
+              },
+              {
+                "id": "G0503.032e68f02bc949cce0532ee22091b28c/58",
+                "reference": 147.6,
+                "value": 302.8
+              },
+              {
+                "id": "G0014.404f925c70540015e053660013ac6945/15-15a",
+                "reference": 68.3,
+                "value": 379.8
+              },
+              {
+                "id": "G0193.4d1fb9bb0a3e4e78bfd11f5dc66ff000/30-84",
+                "reference": 103.8,
+                "value": 346.2
+              },
+              {
+                "id": "G0014.404f925a03e60015e053660013ac6945/4-4a",
+                "reference": 63.8,
+                "value": 386.2
+              },
+              {
+                "id": "G0935.588dbfc031ea4bb7b9db548e3e5b116c/10",
+                "reference": 75.5,
+                "value": 375
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055c23a/20-24",
+                "reference": 111.7,
+                "value": 339.9
+              },
+              {
+                "id": "G0503.032e68f0507749cce0532ee22091b28c/7",
+                "reference": 57.5,
+                "value": 392.6
+              },
+              {
+                "id": "G0014.404f9259f9af0015e053660013ac6945/4",
+                "reference": 68.8,
+                "value": 381.1
+              },
+              {
+                "id": "G0014.404f925ab0ef0015e053660013ac6945/7-7a",
+                "reference": 61.7,
+                "value": 389.9
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055c392/13",
+                "reference": 112.0,
+                "value": 338
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055ca50/37",
+                "reference": 110.0,
+                "value": 331.6
+              },
+              {
+                "id": "G0503.032e68f034a649cce0532ee22091b28c/66",
+                "reference": 56.4,
+                "value": 393.5
+              },
+              {
+                "id": "G0014.404f925b868b0015e053660013ac6945/26",
+                "reference": 61.3,
+                "value": 388.4
+              },
+              {
+                "id": "G0599.16fd017225a12cac9e050210a7e24119/58",
+                "reference": 72.6,
+                "value": 377.5
+              },
+              {
+                "id": "G0503.032e68f02e5649cce0532ee22091b28c/29",
+                "reference": 57.5,
+                "value": 392.4
+              },
+              {
+                "id": "G0014.404f925b0c0f0015e053660013ac6945/15-37",
+                "reference": 71.0,
+                "value": 378.3
+              },
+              {
+                "id": "G0503.032e68f02e5349cce0532ee22091b28c/27A",
+                "reference": 57.7,
+                "value": 392.4
+              },
+              {
+                "id": "G0014.2e6a6472caae2353e0646805ca8c8e88/43",
+                "reference": 63.3,
+                "value": 386.7
+              },
+              {
+                "id": "G0193.8abeacd5439b757600000000a055cade/48",
+                "reference": 110.2,
+                "value": 338.6
+              }
+            ],
+            "sample": {
+              "area": [
+                83892,
+                437500,
+                233900,
+                582400
+              ],
+              "crs": "EPSG:28992"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://api.pdok.nl/kadaster/bgt/ogc/v1/collections/pand",
+              "unit": "deg"
+            },
+            "by": "checker-nlg",
+            "expect": [
+              -5,
+              5
+            ],
+            "objects": 1966,
+            "on": "2026-12-22",
+            "result": "1966 house numbers in Apeldoorn, Eindhoven, Enschede, Kampen, Leeuwarden, Utrecht, Venlo and Zandvoort. Reference: the main axis of the footprint of the building (all its sides, weighted by length), or square to it, whichever is nearer the angle; both readings are held against the same axis modulo 90 degrees. Left out: angle 360 (no turn, fits both directions; Middelburg, Den Helder and Enschede give almost only that), axes within 8 degrees of 0, 45 or 90, and footprints without a clear axis. Within 5 degrees: counterclockwise from east 1746, clockwise 1, neither 219. Rows: up to 12 per town drawn at random, misses included; reference in degrees clockwise from north.",
+            "rows": [
+              {
+                "id": "G0200.78e2ea59af6d0478e0530a0a2849db72/18",
+                "reference": 68.2,
+                "value": 381.8
+              },
+              {
+                "id": "G0200.42b3d39033b20268e0530a0a28492340/58-58A",
+                "reference": 106.3,
+                "value": 343.4
+              },
+              {
+                "id": "G0200.42b3d38fc5850268e0530a0a28492340/30",
+                "reference": 106.2,
+                "value": 343.9
+              },
+              {
+                "id": "G0200.42b3d39214db0268e0530a0a28492340/1-13",
+                "reference": 106.9,
+                "value": 336.2
+              },
+              {
+                "id": "G0200.42b3d3904a810268e0530a0a28492340/27",
+                "reference": 106.1,
+                "value": 343.8
+              },
+              {
+                "id": "G0200.42b3d39031030268e0530a0a28492340/1",
+                "reference": 106.1,
+                "value": 344.4
+              },
+              {
+                "id": "G0200.42b3d392b3da0268e0530a0a28492340/122",
+                "reference": 63.2,
+                "value": 386.7
+              },
+              {
+                "id": "G0200.8feb16f67672046ae0530a0a2849379d/196",
+                "reference": 106.8,
+                "value": 343.2
+              },
+              {
+                "id": "G0200.42b3d38ff3cb0268e0530a0a28492340/32",
+                "reference": 106.2,
+                "value": 343.9
+              },
+              {
+                "id": "G0200.42b3d38ffe0a0268e0530a0a28492340/37A-37B",
+                "reference": 113.3,
+                "value": 336.8
+              },
+              {
+                "id": "G0200.42b3d39217ac0268e0530a0a28492340/29",
+                "reference": 106.2,
+                "value": 343.8
+              },
+              {
+                "id": "G0200.42b3d38fc73d0268e0530a0a28492340/66",
+                "reference": 106.9,
+                "value": 342.4
+              },
+              {
+                "id": "G0772.29a1825ae42046c9b64d6a628e1e8a91/49-49A",
+                "reference": 32.1,
+                "value": 417.5
+              },
+              {
+                "id": "G0772.9e452b2b8a0b4a94b08bc09fc8aff61d/73-77",
+                "reference": 54.0,
+                "value": 391.6
+              },
+              {
+                "id": "G0772.b3c5e217f4b645f284670fb0250f47b4/42-42C",
+                "reference": 31.0,
+                "value": 419.2
+              },
+              {
+                "id": "G0772.9f1f4e167a704b52a892dc569ce825c2/30-36",
+                "reference": 165.9,
+                "value": 284.4
+              },
+              {
+                "id": "G0772.42774ae4e0d4476f948e8bce3d6e6052/45",
+                "reference": 149.0,
+                "value": 312.5
+              },
+              {
+                "id": "G0772.965ed8f5b7b74417ab16693d3d3bb1b5/49",
+                "reference": 116.2,
+                "value": 331.1
+              },
+              {
+                "id": "G0772.7c3f942a61d34d25be8b49174a0b8e27/31B",
+                "reference": 32.2,
+                "value": 417.5
+              },
+              {
+                "id": "G0772.d63a3b243b7148b9b65a6fb6804f9842/24",
+                "reference": 170.7,
+                "value": 281.3
+              },
+              {
+                "id": "G0772.af0b30d6524242058bfda95163fbdf6f/11",
+                "reference": 160.5,
+                "value": 292.5
+              },
+              {
+                "id": "G0772.40a911f1e1fd415e9c09b21c3c89080f/31",
+                "reference": 168.4,
+                "value": 281.5
+              },
+              {
+                "id": "G0772.eb4b8e747815498ab7c942f3c9360afe/51-51G",
+                "reference": 125.8,
+                "value": 323.4
+              },
+              {
+                "id": "G0772.1c3db329d4594c0d899cdfbaad18f0b0/11-11A",
+                "reference": 99.6,
+                "value": 351.8
+              },
+              {
+                "id": "G0153.3d6877e89b1c1eaee054002128f9eb56/34-1/34-9",
+                "reference": 63.4,
+                "value": 363.1
+              },
+              {
+                "id": "G0166.a56a05fdcf6c440aa4c3f1c80ccbfd54/5C-5E",
+                "reference": 55.4,
+                "value": 401.4
+              },
+              {
+                "id": "G0166.5cca5e2f16754aac99e6afbe93fa821e/62-82",
+                "reference": 62.9,
+                "value": 386.7
+              },
+              {
+                "id": "G0166.f5c9f639980440a3b6acc553d48dbb53/29A-29B",
+                "reference": 64.5,
+                "value": 388.4
+              },
+              {
+                "id": "G0166.a94c1a156af342a9807ee686e2f850ac/35/I",
+                "reference": 69.0,
+                "value": 381.2
+              },
+              {
+                "id": "G0166.8ed537b0a69b49929a288c483310ccbb/10-10/02",
+                "reference": 58.8,
+                "value": 382.5
+              },
+              {
+                "id": "G0166.331542bfda0848f79ed6946224cef7c3/22-22/I",
+                "reference": 55.2,
+                "value": 393.8
+              },
+              {
+                "id": "G0166.2768b459758b48e8bb4c4e9766c1279c/64-64/02",
+                "reference": 70.7,
+                "value": 384.8
+              },
+              {
+                "id": "G0166.f31fa1eca0874ea6997976e13641a4b5/4-6",
+                "reference": 59.2,
+                "value": 390.1
+              },
+              {
+                "id": "G0166.12c1508fc13a4bfb9f7ca00d49e7e892/23",
+                "reference": 56.9,
+                "value": 396.9
+              },
+              {
+                "id": "G0166.676e3246f89d436eb4eff5a558432c59/90-90F",
+                "reference": 58.1,
+                "value": 401.8
+              },
+              {
+                "id": "G0166.09bbc8f7976e4fb7a8c4d5ef49613f76/7",
+                "reference": 59.7,
+                "value": 395
+              },
+              {
+                "id": "G0166.14f1cbc69fb1474db105252e3d696b0c/9-9/I",
+                "reference": 59.4,
+                "value": 395
+              },
+              {
+                "id": "G0080.24e907a55ae93789e0530d0957918266/14",
+                "reference": 62.6,
+                "value": 389.2
+              },
+              {
+                "id": "G0080.24e907aaf1663789e0530d0957918266/50",
+                "reference": 98.4,
+                "value": 351.4
+              },
+              {
+                "id": "G0080.24e907a7d5463789e0530d0957918266/36k",
+                "reference": 104.1,
+                "value": 345.7
+              },
+              {
+                "id": "G0080.24e907a7d3e73789e0530d0957918266/32",
+                "reference": 99.0,
+                "value": 351.5
+              },
+              {
+                "id": "G0080.24e907a7d58c3789e0530d0957918266/1",
+                "reference": 98.8,
+                "value": 349.6
+              },
+              {
+                "id": "G0080.24e907a710b23789e0530d0957918266/30k",
+                "reference": 78.8,
+                "value": 371.1
+              },
+              {
+                "id": "G0080.24e907aa2e733789e0530d0957918266/117",
+                "reference": 99.0,
+                "value": 351.5
+              },
+              {
+                "id": "G0080.24e907a7d40a3789e0530d0957918266/123a-125",
+                "reference": 98.8,
+                "value": 351.8
+              },
+              {
+                "id": "G0080.24e907a88fe13789e0530d0957918266/28",
+                "reference": 99.2,
+                "value": 351.5
+              },
+              {
+                "id": "G0080.ce109771e01a8a92e0530c195791733f/22-22b",
+                "reference": 100.4,
+                "value": 348
+              },
+              {
+                "id": "G0080.24e907aa2fe33789e0530d0957918266/19",
+                "reference": 60.9,
+                "value": 388.3
+              },
+              {
+                "id": "G0080.24e907a5a7333789e0530d0957918266/8",
+                "reference": 80.9,
+                "value": 368.8
+              },
+              {
+                "id": "G0344.77b785d4df574b1494f7a52a43e5cff8/15-19",
+                "reference": 156.9,
+                "value": 297
+              },
+              {
+                "id": "G0344.f29b822eae2143bbac262c598fc85efb/217-217B",
+                "reference": 71.9,
+                "value": 372
+              },
+              {
+                "id": "G0344.e3df3447c22744c1b1c530170bfff0ef/14-16B",
+                "reference": 154.7,
+                "value": 295
+              },
+              {
+                "id": "G0344.366c55a5f2d64df08b2b8b8bea18f057/45",
+                "reference": 155.6,
+                "value": 295
+              },
+              {
+                "id": "G0344.18fc7bc5a644400b9ad5cdbbcf627602/38-38/BS",
+                "reference": 156.9,
+                "value": 293
+              },
+              {
+                "id": "G0344.2a3cdbffe86d489ea4885b8705fb64b1/21",
+                "reference": 157.7,
+                "value": 291
+              },
+              {
+                "id": "G0344.14f22370166d47bb8738f552faaf145a/25",
+                "reference": 158.6,
+                "value": 287
+              },
+              {
+                "id": "G0344.643befa7c6bb43aab40eeff31b9098cd/2-2A",
+                "reference": 78.6,
+                "value": 370
+              },
+              {
+                "id": "G0344.0766f04eb9f1466994fcce8a87699f71/33",
+                "reference": 160.0,
+                "value": 295
+              },
+              {
+                "id": "G0344.1ca81d3e37f2408fbe6e30da8718d438/11",
+                "reference": 162.6,
+                "value": 288
+              },
+              {
+                "id": "G0344.ca08269bf16149e89311e7bd4e884fee/47",
+                "reference": 59.5,
+                "value": 390
+              },
+              {
+                "id": "G0344.b7c10f07dcb942fda3c685b2653103a8/23",
+                "reference": 70.2,
+                "value": 383
+              },
+              {
+                "id": "G0983.d5a28521c60d40ab8d3df2289e6f2790/19-21",
+                "reference": 125.5,
+                "value": 326.4
+              },
+              {
+                "id": "G0983.cbbff40177dd4b6588925144e177c874/6",
+                "reference": 110.5,
+                "value": 348.4
+              },
+              {
+                "id": "G0983.b4ebc91647e94fa8b136c7b692663e80/2",
+                "reference": 117.9,
+                "value": 333.6
+              },
+              {
+                "id": "G0983.6731609341e44f5c91383800074eaf9b/5-5C",
+                "reference": 59.8,
+                "value": 390.3
+              },
+              {
+                "id": "G0983.69694e43ca22411ea8d4b179f0212b08/17",
+                "reference": 111.1,
+                "value": 340.8
+              },
+              {
+                "id": "G0983.590a98351ac744cda07ed8fc248b3123/25",
+                "reference": 120.2,
+                "value": 342.1
+              },
+              {
+                "id": "G0983.2690dd72aed548378517b8f79945901f/34",
+                "reference": 57.3,
+                "value": 393.4
+              },
+              {
+                "id": "G0983.754e2c6d38504bf89d9f777c67dc48f8/22",
+                "reference": 111.9,
+                "value": 336.3
+              },
+              {
+                "id": "G0983.168d6d4876a6493da4f3a2bb8a6dfc02/6",
+                "reference": 114.6,
+                "value": 335
+              },
+              {
+                "id": "G0983.6c64ce0aa68f483bae44aab19cd65331/12",
+                "reference": 104.9,
+                "value": 356.8
+              },
+              {
+                "id": "G0983.00409f35a57c483cabb20fb47244a79e/6-6A",
+                "reference": 121.2,
+                "value": 340.3
+              },
+              {
+                "id": "G0983.7754370082964b988c067500b3dd8049/5-80",
+                "reference": 125.8,
+                "value": 324.2
+              },
+              {
+                "id": "G0503.37fa5756fd2943549821a9072d8ac9a1/1",
+                "reference": 113.3,
+                "value": 336.9
+              },
+              {
+                "id": "G0503.1be2ed9ea47c44539bf221e3d0fbd2dd/35",
+                "reference": 21.8,
+                "value": 428.2
+              },
+              {
+                "id": "G0503.1524aa2ee12e4800a160588ada902a28/36",
+                "reference": 23.1,
+                "value": 426.9
+              },
+              {
+                "id": "G0503.a55357f4a327480d91ea74de777ba78c/51",
+                "reference": 113.1,
+                "value": 338
+              },
+              {
+                "id": "G0503.401d5509be6e4c59ba831612f8d2d343/69-71",
+                "reference": 113.2,
+                "value": 338.1
+              },
+              {
+                "id": "G0503.13edcd7da99f488dbd3995aaf810e1c2/38-40",
+                "reference": 107.4,
+                "value": 341.9
+              },
+              {
+                "id": "G0503.98f7c97def8f42da8f216017c39db0a9/2a",
+                "reference": 107.8,
+                "value": 342
+              },
+              {
+                "id": "G0503.3553efe50c6349a69a68428c8f1fc4ce/13",
+                "reference": 113.1,
+                "value": 336.9
+              },
+              {
+                "id": "G0503.17ed83c170de41018f8d7d5cd2805dc3/9",
+                "reference": 113.1,
+                "value": 336.9
+              },
+              {
+                "id": "G0503.55ec488d28c149af8c0157f87417482f/87-89",
+                "reference": 113.0,
+                "value": 337.9
+              },
+              {
+                "id": "G0503.c9719ac8d8834086971680fbced6273c/13",
+                "reference": 113.1,
+                "value": 336.5
+              },
+              {
+                "id": "G0503.c1eef9b55b6c44c5bfce6a72241d0b5c/2d",
+                "reference": 107.8,
+                "value": 342
+              }
+            ],
+            "sample": {
+              "area": [
+                31500,
+                375500,
+                258000,
+                579500
+              ],
+              "crs": "EPSG:28992"
+            }
+          }
+        }
+      },
+      "properties.text": {
+        "at": "field tekst",
+        "says": "tekst"
+      },
+      "properties.text_type": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Uit de BAG afgeleide reeks nummeraanduidingen waarbij het laagste en hoogste bijbehorende huisnummer worden gevisualiseerd."
+      },
+      "status": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT bevat alleen die objecten die de bestaande situatie in de werkelijkheid representeren."
+      }
+    },
+    "identifier": [
+      "lokaal_id",
+      "tekst",
+      "bag_vbo_laagste_huisnummer"
+    ],
+    "identity": "unknown",
+    "kind_from": {
+      "field": "status",
+      "map": {
+        "bestaand": "map_text"
+      }
+    },
+    "properties": {
+      "rotation": {
+        "direction": "ccw",
+        "from": "hoek",
+        "unit": "deg",
+        "zero": "east"
+      },
+      "text": {
+        "from": "tekst"
+      },
+      "text_type": {
+        "value": "house_number"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "De vermelde waarden voor kwaliteit zijn minimumwaarden."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Objecten met een hoge positionele nauwkeurigheid: 20 cm x √2 = 28,3 cm, afgerond: 30 cm;"
+        }
+      ]
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "bestaand": "existing"
+      }
+    }
+  },
+  "countries": ["NL"],
+  "name": {
+    "en": "House numbers (BGT)",
+    "nl": "Huisnummers (BGT)"
+  },
+  "request_crs": "EPSG:28992",
+  "revision": 1,
+  "subject": "basemap",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+        "says": "Naamsvermelding verplicht, Kadaster, Basisregistratie Grootschalige Topografie (BGT)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/kadaster/bgt/ogc/v1?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/ba8b66c9-5b11-4a15-90d6-73335029061d/formatters/xml",
+      "https://data.overheid.nl/dataset/84004-basisregistratie-grootschalige-topografie--bgt-",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://api.pdok.nl/kadaster/bgt/ogc/v1"
+}

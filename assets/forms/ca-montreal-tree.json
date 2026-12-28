@@ -1,0 +1,180 @@
+{
+  "attribution": "Ville de Montréal, Arbres publics (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na11",
+    "checked": "2026-12-22T20:50:48.397165470+01:00",
+    "digest": "4011fae9870df3e3",
+    "expect": {
+      "values": [
+        {
+          "equals": "287967.933 5043937.611",
+          "id": "H/6",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "287939.895 5043944.438",
+          "id": "H/12873",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "287947.068 5043938.733",
+          "id": "H/107486",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "288006.454 5044032.635",
+          "id": "H/107666",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "Gleditsia triacanthos 'Skyline'",
+          "id": "H/7",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Quercus bicolor",
+          "id": "H/24693",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Acer saccharinum",
+          "id": "H/107488",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Acer saccharinum",
+          "id": "H/107676",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "107 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        287900,
+        5043850,
+        288100,
+        5044050
+      ],
+      "crs": "EPSG:32188"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -73.99,
+      45.39,
+      -73.46,
+      45.72
+    ]
+  },
+  "crs": "EPSG:32188",
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-montreal-tree",
+  "label": {
+    "en": "Public trees (Montréal, part)",
+    "nl": "Openbare bomen (Montréal, deel)"
+  },
+  "layers": [
+    {
+      "name": "arbres-publics"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "no",
+    "evidence": {
+      "complete": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=arbres",
+        "says": "dans certains arrondissements, les arbres de parcs ne sont pas indiqués"
+      },
+      "identifier": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=arbres",
+        "says": "identification unique de l’emplacement de l’arbre dans la base de données"
+      },
+      "kind": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=arbres",
+        "says": "Données sur les arbres appartenant à la municipalité"
+      },
+      "properties.species": {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=arbres",
+        "says": "Nom latin de l’essence."
+      }
+    },
+    "identifier": [
+      "INV_TYPE",
+      "EMP_NO"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "DHP",
+      "Date_Releve"
+    ],
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "Essence_latin"
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=arbres",
+          "says": "les données que possède la Ville sur la localisation spatiale des arbres peuvent être imprécises ou pas à jour"
+        }
+      ]
+    }
+  },
+  "name": {
+    "en": "Public trees, Montréal (boroughs in the corporate system; in some boroughs without park trees)"
+  },
+  "provider": "Ville de Montréal",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://donnees.montreal.ca/api/3/action/package_show?id=arbres",
+        "says": "Creative Commons Attribution 4.0 International"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://donnees.montreal.ca/api/3/action/package_show?id=arbres",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://donnees.montreal.ca/dataset/b89fd27d-4b49-461b-8e54-fa2b34a628c4/resource/64e28fe6-ef37-437a-972d-d1d3f1f7d891/download/arbres-publics.csv"
+}

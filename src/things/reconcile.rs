@@ -84,7 +84,7 @@ pub fn index(doc: &CadDocument) -> HashMap<Uuid, Vec<Handle>> {
         let h = e.common().handle;
         if let Some((thing, _)) = identity::view_of(e) {
             index.entry(thing).or_default().push(h);
-        } else if e.common().extended_data.get_record(super::record::APP).is_some() {
+        } else if super::record::carried_by(e) {
             index.entry(ids.get(h).object).or_default().push(h);
         }
     }
@@ -108,11 +108,13 @@ pub fn reconcile_only(doc: &CadDocument, checkpoint: &Checkpoint, binds: &HashMa
             }
             continue;
         }
-        let Some(r) = e.common().extended_data.get_record(super::record::APP) else { continue };
+        if !super::record::carried_by(e) {
+            continue;
+        }
         let id = ids.get(h);
         let g = groups.entry(id.object).or_insert_with(|| (id.state, Vec::new(), None));
         if g.2.is_none() {
-            g.2 = Some(Record::decode(r));
+            g.2 = super::record::of(e);
         }
         g.1.push(Member { handle: h, entity: e, part: id.part });
     }
@@ -148,6 +150,9 @@ pub fn reconcile_only(doc: &CadDocument, checkpoint: &Checkpoint, binds: &HashMa
         };
         let now = fp(&members);
         let fp_ok = record.as_ref().is_some_and(|r| r.fp == now);
+        if !matches!(state, State::Copy(_)) {
+            present.insert(object);
+        }
         if let State::Copy(from) = state {
             let has_body = parts.iter().any(|p| !matches!(p.ring, Some(Ring::Hole(_))));
             if !has_body {
@@ -161,7 +166,6 @@ pub fn reconcile_only(doc: &CadDocument, checkpoint: &Checkpoint, binds: &HashMa
                 findings.push(Finding::Split { from });
             }
         } else if let Some(r) = &record {
-            present.insert(object);
             match checkpoint.things.get(&object) {
                 Some((rev, _)) if r.rev > *rev => findings.push(Finding::Unfinished { rev: r.rev, checkpoint: *rev }),
                 Some((rev, _)) if r.rev < *rev => findings.push(Finding::Behind { rev: r.rev, checkpoint: *rev }),

@@ -1,0 +1,172 @@
+{
+  "attribution": "LGL-BW, dl-de/by-2-0, www.lgl-bw.de",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east15",
+    "checked": "2026-12-22T20:15:17.011860119+01:00",
+    "digest": "d44eaa3b834cca30",
+    "expect": {
+      "values": [
+        {
+          "equals": "661/5",
+          "id": "CadastralParcel_08146000000661000500",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "162",
+          "id": "CadastralParcel_08146000000162000000",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 80.0,
+          "id": "CadastralParcel_08146000000661000500",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 360.0,
+          "id": "CadastralParcel_08146000000162000000",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "513078.160 5402612.920",
+          "id": "CadastralParcel_08146000000661000500",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "75 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        513000,
+        5402500,
+        513150,
+        5402650
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      7.5,
+      47.5,
+      10.5,
+      49.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-bw-inspire-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Baden-Württemberg, INSPIRE)"
+  },
+  "layers": [
+    {
+      "name": "cp:CadastralParcel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Cadastral parcel should be considered as a single area of Earth surface (land and/or water), under homogeneous real property rights and unique ownership"
+      },
+      "identifier": {
+        "at": "field inspireId.Identifier.localId",
+        "says": "inspireId.Identifier.localId"
+      },
+      "kind": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      },
+      "properties.number": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Text commonly used to display the cadastral parcel identification."
+      },
+      "properties.official_area": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://www.legislation.gov.uk/eur/2010/1089/annex/II",
+        "says": "Value of areaValue shall be given in square meters"
+      },
+      "status": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Areas defined by cadastral registers or equivalent."
+      }
+    },
+    "identifier": [
+      "inspireId.Identifier.localId"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "number": {
+        "from": "label"
+      },
+      "official_area": {
+        "from": "areaValue",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Flurstücke (Baden-Württemberg, INSPIRE)",
+    "en": "Cadastral parcels (Baden-Württemberg, INSPIRE)"
+  },
+  "provider": "Landesamt für Geoinformation und Landentwicklung Baden-Württemberg (LGL)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_INSP_BW_Flst_ALKIS?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Namensnennung - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_INSP_BW_Flst_ALKIS?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://owsproxy.lgl-bw.de/owsproxy/wfs/WFS_INSP_BW_Flst_ALKIS"
+}

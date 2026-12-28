@@ -1,0 +1,16 @@
+{
+  "kind": "open_ground",
+  "revision": 1,
+  "name": {"en": "Open ground", "nl": "Onbegroeid terrein", "fr": "Terrain non végétalisé", "de": "Unbewachsene Fläche", "es": "Terreno sin vegetación"},
+  "shape": "area",
+  "subject": "landcover",
+  "properties": {
+    "ground_type": {"type": "term", "terms": ["yard", "square", "beach", "shifting_sand", "natural_sand"], "names": {"en": {"yard": "yard", "square": "square", "beach": "beach", "shifting_sand": "shifting sand", "natural_sand": "sand"}, "nl": {"yard": "erf", "square": "plein", "beach": "strand", "shifting_sand": "zandverstuiving", "natural_sand": "zand"}}, "name": {"en": "Type of ground", "nl": "Soort terrein"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "class", "klasse", "classe", "use", "usage", "landuse", "landcover", "cover", "fysiek", "voorkomen", "nature"]]},
+    "surface": {"type": "term", "terms": ["asphalt", "concrete", "block_paving", "tiles", "brick", "natural_stone", "gravel", "semi_paved", "unpaved", "paved", "unit_paving", "concrete_elements", "decorative_paving", "grass_pavers", "shells", "crushed_brick", "rubble", "bark", "sand", "synthetic"], "names": {"en": {"asphalt": "asphalt", "concrete": "concrete", "block_paving": "block paving", "tiles": "tiles", "brick": "brick", "natural_stone": "natural stone", "gravel": "gravel", "semi_paved": "semi-paved", "unpaved": "unpaved", "paved": "paved", "unit_paving": "unit paving", "concrete_elements": "concrete elements", "decorative_paving": "decorative paving", "grass_pavers": "grass pavers", "shells": "shells", "crushed_brick": "crushed brick", "rubble": "rubble", "bark": "bark", "sand": "sand", "synthetic": "synthetic surface"}, "nl": {"asphalt": "asfalt", "concrete": "beton", "block_paving": "betonstraatstenen", "tiles": "tegels", "brick": "klinkers", "natural_stone": "natuursteen", "gravel": "grind", "semi_paved": "halfverharding", "unpaved": "onverhard", "paved": "verhard", "unit_paving": "elementenverharding", "concrete_elements": "betonelementen", "decorative_paving": "sierbestrating", "grass_pavers": "grasklinkers", "shells": "schelpen", "crushed_brick": "gravel (gemalen baksteen)", "rubble": "puin", "bark": "boomschors", "sand": "zand", "synthetic": "kunststof"}}, "name": {"en": "Surface", "nl": "Verharding"}, "words": [["surface", "verharding", "revetement", "belag", "oberflache", "superficie", "pavement", "paving", "material", "fysiek", "voorkomen", "materiau"]]}
+  },
+  "plan": [],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "area", "by": ["ground_type", "surface", "status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "mark"},
+  "cut_at_area": true
+}

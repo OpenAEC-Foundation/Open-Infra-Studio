@@ -1,0 +1,96 @@
+{
+  "attribution": "CT ECO",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na5",
+    "checked": "2026-12-22T19:57:06.345648036+01:00",
+    "digest": "f3415d64161da0c8",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023_CTspNAD83_2011/ImageServer/exportImage?bbox=1018350%2C838910%2C1018750%2C839310&bboxSR=6434&imageSR=6434&size=512%2C512&format=png&f=image",
+          "id": "1018350 838910 1018750 839310",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        1018350,
+        838910,
+        1018750,
+        839310
+      ],
+      "crs": "EPSG:6434"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -73.75,
+      40.94,
+      -71.78,
+      42.06
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-ct-orthophoto",
+  "label": {
+    "en": "Aerial photo (Connecticut)",
+    "nl": "Luchtfoto (Connecticut)"
+  },
+  "layers": [
+    {
+      "name": "Ortho_2023_CTspNAD83_2011"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Aerial images 3 inch, spring 2023, Connecticut"
+  },
+  "provider": "CT ECO (UConn CLEAR and CT DEEP)",
+  "request_crs": "EPSG:6434",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/54f5c6d8cbda4ca68a753d6d1109cb01?f=json",
+        "says": "CC0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/",
+        "says": "You can copy, modify, distribute and perform the work, even for commercial purposes, all without asking permission."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/54f5c6d8cbda4ca68a753d6d1109cb01?f=json",
+      "https://creativecommons.org/publicdomain/zero/1.0/"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://cteco.uconn.edu/ctraster/services/images/Ortho_2023_CTspNAD83_2011/ImageServer/WMSServer"
+}

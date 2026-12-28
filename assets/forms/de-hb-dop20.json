@@ -1,0 +1,99 @@
+{
+  "attribution": "Landesamt GeoInformation Bremen, CC BY",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east3",
+    "checked": "2026-12-22T19:36:07.896225292+01:00",
+    "digest": "7fb711c2f8f4fb41",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://geodienste.bremen.de/wms_dop20_2023?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=DOP20_2023_HB&STYLES=&CRS=EPSG:25832&BBOX=486500,5880500,486756,5880756&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "486500 5880500 486756 5880756",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        486500,
+        5880500,
+        486756,
+        5880756
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      8.44,
+      52.99,
+      9.03,
+      53.25
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-hb-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Bremen, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "DOP20_2023_HB"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Bremen)",
+    "en": "Aerial photo 20 cm (Bremen, DOP20)"
+  },
+  "provider": "Landesamt GeoInformation Bremen",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geodienste.bremen.de/wms_dop20_2023?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Creative Commons Namensnennung (CC-BY)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geodienste.bremen.de/wms_dop20_2023?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://geodienste.bremen.de/wms_dop20_2023"
+}

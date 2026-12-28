@@ -1,0 +1,171 @@
+{
+  "attribution": "Información geográfica propiedad de la Mancomunidad de la Comarca de Pamplona, CC BY 4.0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west11",
+    "checked": "2026-12-22T13:54:46.241186262+01:00",
+    "digest": "0fe1db0890f7759f",
+    "expect": {
+      "values": [
+        {
+          "equals": "underground",
+          "id": "AHID0000018",
+          "property": "hydrant_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "underground",
+          "id": "AHID0000870",
+          "property": "hydrant_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "underground",
+          "id": "AHID0000871",
+          "property": "hydrant_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "underground",
+          "id": "AHID0000898",
+          "property": "hydrant_type",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "25 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        608553,
+        4743236,
+        609153,
+        4743836
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -1.93,
+      42.64,
+      -1.36,
+      43.02
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-pamplona-hydrant",
+  "label": {
+    "en": "Hydrants",
+    "nl": "Brandkranen"
+  },
+  "layers": [
+    {
+      "name": "IDENA:REDABA_Sym_Hidrante"
+    }
+  ],
+  "limits": {
+    "page_size": 1000,
+    "requests_per_minute": 60
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field IDHIDRANTE",
+        "says": "IDHIDRANTE"
+      },
+      "kind": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_Hidrante.xml",
+        "says": "Hidrante para incendios."
+      },
+      "properties.hydrant_type": {
+        "at": "field TIPO",
+        "says": "Enterrado"
+      },
+      "properties.owner": {
+        "at": "field TITULAR",
+        "says": "TITULAR"
+      },
+      "status": {
+        "at": "field ESTADOSERV",
+        "says": "En servicio"
+      }
+    },
+    "identifier": [
+      "IDHIDRANTE"
+    ],
+    "identity": "unknown",
+    "kind": "hydrant",
+    "position": null,
+    "properties": {
+      "hydrant_type": {
+        "from": "TIPO",
+        "map": {
+          "Aéreo": "pillar",
+          "Enterrado": "underground"
+        }
+      },
+      "owner": {
+        "from": "TITULAR"
+      }
+    },
+    "status": {
+      "field": "ESTADOSERV",
+      "map": {
+        "Anulada": "disused",
+        "En proyecto": "planned",
+        "En servicio": "existing",
+        "Fuera de servicio": "disused"
+      }
+    }
+  },
+  "name": {
+    "en": "Fire hydrants of Pamplona and around",
+    "es": "Hidrantes, Comarca de Pamplona"
+  },
+  "provider": "Mancomunidad de la Comarca de Pamplona (IDENA)",
+  "request_crs": "EPSG:25830",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_Hidrante.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNAREDABA_Sym_Hidrante.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://idena.navarra.es/ogc/wfs?service=WFS"
+}

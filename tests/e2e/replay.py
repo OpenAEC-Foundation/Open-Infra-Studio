@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,6 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode
 
 FORMS = Path(__file__).resolve().parents[1] / "data" / "forms"
+AHEAD_OF_THE_PROGRAM = 1000
 CRS84 = "http://www.opengis.net/def/crs/OGC/1.3/CRS84"
 EPSG = "http://www.opengis.net/def/crs/EPSG/0/"
 
@@ -26,6 +28,49 @@ def extent(coordinates):
 
 def meets(e, b):
     return e[0] <= b[2] and e[2] >= b[0] and e[1] <= b[3] and e[3] >= b[1]
+
+
+def segment_meets(p, q, b):
+    enters, leaves = 0.0, 1.0
+    for axis in (0, 1):
+        step, low, high = q[axis] - p[axis], b[axis] - p[axis], b[axis + 2] - p[axis]
+        if step == 0:
+            if low > 0 or high < 0:
+                return False
+        else:
+            enters, leaves = max(enters, min(low / step, high / step)), min(leaves, max(low / step, high / step))
+    return enters <= leaves
+
+
+def lines_in(coordinates):
+    return [coordinates] if isinstance(coordinates[0][0], (int, float)) else [line for c in coordinates for line in lines_in(c)]
+
+
+def shape_meets(coordinates, b):
+    if isinstance(coordinates[0], (int, float)):
+        return meets(extent(coordinates), b)
+    segments = [(p, q) for line in lines_in(coordinates) for p, q in zip(line, line[1:])]
+    if any(segment_meets(p, q, b) for p, q in segments):
+        return True
+    if any(line[0] != line[-1] for line in lines_in(coordinates)):
+        return False
+    crossed = [p for p, q in segments if (p[1] > b[1]) != (q[1] > b[1]) and b[0] < p[0] + (b[1] - p[1]) * (q[0] - p[0]) / (q[1] - p[1])]
+    return len(crossed) % 2 == 1
+
+
+def condition(where):
+    if where == "1=1":
+        return lambda attributes: True
+    if " AND " in where:
+        parts = [condition(part) for part in where.split(" AND ")]
+        return lambda attributes: all(part(attributes) for part in parts)
+    if where.endswith(" IS NULL"):
+        return lambda attributes: attributes.get(where.removesuffix(" IS NULL")) is None
+    if listed := re.fullmatch(r"(\w+) IN \((.*)\)", where):
+        field, values = listed[1], json.loads("[" + listed[2].replace("'", '"') + "]")
+        return lambda attributes: attributes.get(field) in values
+    field, value = where.split(" > ")
+    return lambda attributes: (attributes.get(field) or 0) > float(value)
 
 
 def numbers(text):
@@ -132,10 +177,8 @@ class Arcgis:
             return 200, {**self.layer, "maxRecordCount": replay.cap, "advancedQueryCapabilities": {"supportsPagination": True, "supportsOrderBy": True}}, {}
         b = numbers(query["geometry"])
         chosen = [r for r in self.records if meets(r["extent"], b)]
-        where = query.get("where", "1=1")
-        if where != "1=1":
-            field, value = where.split(" > ")
-            chosen = [r for r in chosen if (r["served"]["attributes"].get(field) or 0) > float(value)]
+        asked = condition(query.get("where", "1=1"))
+        chosen = [r for r in chosen if asked(r["served"]["attributes"])]
         if query.get("returnCountOnly") == "true":
             return 200, {"count": len(chosen)}, {}
         offset = int(query.get("resultOffset", 0))
@@ -189,7 +232,7 @@ class Replay:
 
     def form(self, form, name, source, folder):
         self.sources[name] = source
-        form = dict(form)
+        form = dict(form, revision=form["revision"] + AHEAD_OF_THE_PROGRAM)
         form["url"] = f"http://{self.host}/{name}" + ("/arcgis/rest/services/x/FeatureServer" if isinstance(source, Arcgis) else "")
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{form['id']}.json"

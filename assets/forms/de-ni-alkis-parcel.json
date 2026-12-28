@@ -1,0 +1,168 @@
+{
+  "attribution": "LGLN, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-105",
+    "checked": "2026-12-26T16:35:00.008314225+01:00",
+    "digest": "ce13d3bba3d0d307",
+    "expect": {
+      "values": [
+        {
+          "equals": 1628,
+          "id": "DENIAL4300009A0YFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 62,
+          "id": "DENIAL4300009ABxFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "200/38",
+          "id": "DENIAL4300009A0YFL",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "96 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        550000,
+        5802500,
+        550200,
+        5802700
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      6.6,
+      51.2,
+      11.7,
+      54.0
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "source-gap-lead",
+  "form": 1,
+  "id": "de-ni-alkis-parcel",
+  "label": {
+    "en": "Cadastral parcels",
+    "nl": "Kadastrale percelen"
+  },
+  "layers": [
+    {
+      "name": "ave:Flurstueck"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Multipolygon des Objekts"
+      },
+      "identifier": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstueck: OID des ALKIS-Flurstücks + Suffix „FL“"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Flurstueck"
+      },
+      "properties.district": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Gemarkung - Bezeichnung"
+      },
+      "properties.number": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksnummer - Zähler"
+      },
+      "properties.official_area": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.defined": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.unit": {
+        "at": "page http://download.lgln.niedersachsen.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "flstkennz",
+      "abwrecht"
+    ],
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "template": "{gemarkung}[, Flur {flur}]"
+      },
+      "number": {
+        "template": "{flstnrzae}[/{flstnrnen}]"
+      },
+      "official_area": {
+        "from": "flaeche",
+        "unit": "m2"
+      }
+    }
+  },
+  "name": {
+    "de": "Flurstücke (Niedersachsen, ALKIS)",
+    "en": "Cadastral parcels (Lower Saxony, ALKIS)"
+  },
+  "note": {
+    "en": "Do not set out from these boundaries and do not measure a distance to them: part of them was digitised from old paper maps. Ask the cadastral office or a surveyor. After a land reallocation (Flurbereinigung) old parcels that are no longer valid stay in the source until the register is corrected, as a rule without a mark. The status is therefore not stated: ask in rural areas whether a reallocation is under way. The same number can stand in another \"Flur\" of the same district (Gemarkung): name district, Flur and number together in a letter.",
+    "nl": "Zet niet uit op deze grenzen en meet er geen afstand tot: een deel is overgenomen van oude papieren kaarten. Vraag het kadaster of een landmeter. Na een herverkaveling (Flurbereinigung) blijven oude percelen die niet meer geldig zijn in de bron staan tot het register is bijgewerkt, in de regel zonder markering. De status is daarom niet vermeld: vraag op het platteland of er een herverkaveling loopt. Hetzelfde nummer kan ook in een andere \"Flur\" van dezelfde Gemarkung staan: noem in een brief Gemarkung, Flur en nummer samen."
+  },
+  "provider": "Landesamt für Geoinformation und Landesvermessung Niedersachsen (LGLN)",
+  "request_crs": "EPSG:25832",
+  "revision": 3,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Creative Commons Namensnennung – 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://opendata.lgln.niedersachsen.de/doorman/noauth/alkis_wfs_einfach"
+}

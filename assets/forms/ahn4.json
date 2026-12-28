@@ -1,6 +1,10 @@
 {
   "form": 1,
   "id": "ahn4",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "revision": 1,
   "name": {
     "en": "AHN4 elevation model",
@@ -55,6 +59,7 @@
   "url": "https://service.pdok.nl/rws/ahn/wcs/v1_0",
   "layers": [
     {
+      "label": {"en": "Ground", "nl": "Maaiveld"},
       "name": "dtm_05m",
       "meaning": {
         "identity": "unknown",
@@ -97,6 +102,7 @@
       }
     },
     {
+      "label": {"en": "Surface with buildings and trees", "nl": "Oppervlak met gebouwen en bomen"},
       "name": "dsm_05m",
       "meaning": {
         "identity": "unknown",
@@ -145,6 +151,7 @@
   },
   "crs": "EPSG:28992",
   "cell": 0.5,
+  "countries": ["NL"],
   "delivery": "heights",
   "filled_by": "filler",
   "check": {

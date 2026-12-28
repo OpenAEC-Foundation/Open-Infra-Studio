@@ -1,0 +1,131 @@
+{
+  "attribution": "Geoportal Berlin, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east10",
+    "checked": "2026-12-22T19:58:28.148210324+01:00",
+    "digest": "1f0a6e4a3fd0ccbc",
+    "expect": {
+      "values": [
+        {
+          "equals": "391090.111 5819234.871",
+          "id": "DEBE01YYK00000sw",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "391165.443 5819163.732",
+          "id": "DEBE01YYK00006gV",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "391146.151 5818968.271",
+          "id": "DEBE01YYK0000FR1",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "48 objects, 2 pieces of evidence found",
+    "sample": {
+      "area": [
+        391000,
+        5819000,
+        391300,
+        5819300
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      13.07,
+      52.32,
+      13.78,
+      52.69
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-be-alkis-building",
+  "label": {
+    "nl": "Gebouwen (Berlijn, ALKIS)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "bezeich",
+          "op": "=",
+          "value": "AX_Gebaeude"
+        }
+      ],
+      "name": "alkis_gebaeude:gebaeude"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://gdi.berlin.de/data/alkis/docs/datenformatbeschreibung_alkis_berlin.pdf",
+        "says": "Objekt-ID"
+      },
+      "kind": {
+        "at": "page https://gdi.berlin.de/geonetwork/srv/ger/csw?service=CSW&request=GetRecordById&version=2.0.2&outputschema=http://www.isotc211.org/2005/gmd&elementsetname=full&id=728b368a-64d4-30ff-9482-a647917d0dab",
+        "says": "Gebäude und Gebäudeteile"
+      }
+    },
+    "identifier": [
+      "uuid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "position": null
+  },
+  "name": {
+    "de": "Gebäude (Berlin, ALKIS)",
+    "en": "Buildings (Berlin, ALKIS)"
+  },
+  "provider": "Senatsverwaltung für Stadtentwicklung, Bauen und Wohnen Berlin",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gdi.berlin.de/services/wfs/alkis_gebaeude?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Zero - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gdi.berlin.de/services/wfs/alkis_gebaeude?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://gdi.berlin.de/services/wfs/alkis_gebaeude"
+}

@@ -1,0 +1,165 @@
+{
+  "attribution": "Dirección Nacional de Catastro, parcelario rural y urbano; SNIG. Licencia de Datos Abiertos - Uruguay",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T20:37:21.182228056+01:00",
+    "digest": "c3371da281508d1e",
+    "expect": {
+      "count": [
+        187,
+        282
+      ],
+      "values": [
+        {
+          "equals": "977",
+          "id": "ARW0000977/1240503",
+          "property": "number",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "CANELONES, COSTA AZUL",
+          "id": "ARW0000977/1240503",
+          "property": "district",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "1037",
+          "id": "ARW0001037/1239077",
+          "property": "number",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "CANELONES, COSTA AZUL",
+          "id": "ARW0001037/1239077",
+          "property": "district",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "234 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        622531.0,
+        6152204.0,
+        622931.0,
+        6152604.0
+      ],
+      "crs": "EPSG:32721"
+    }
+  },
+  "countries": [
+    "UY"
+  ],
+  "coverage": {
+    "box": [
+      -58.5,
+      -35.1,
+      -53.0,
+      -30.0
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "uy-snig-parcel",
+  "label": {
+    "en": "Parcels (Uruguay)",
+    "nl": "Percelen (Uruguay)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "NroPadron",
+          "op": "!=",
+          "value": 0
+        }
+      ],
+      "name": "1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field Codigo",
+        "says": "Codigo"
+      },
+      "kind": {
+        "at": "page https://web.snig.gub.uy/arcgisserver/rest/services/Uruguay/SNIG_Catastro/MapServer?f=json",
+        "says": "Mapa de Catastro Rural y Urbano"
+      },
+      "properties.district": {
+        "at": "field nomLocCat",
+        "says": "nomLocCat"
+      },
+      "properties.number": {
+        "at": "field NroPadron",
+        "says": "NroPadron"
+      },
+      "status": {
+        "at": "page https://web.snig.gub.uy/arcgisserver/rest/services/Uruguay/SNIG_Catastro/MapServer?f=json",
+        "says": "Mapa de Catastro Rural y Urbano"
+      }
+    },
+    "identifier": [
+      "Codigo",
+      "OBJECTID"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "template": "{nomDepto}[, {nomLocCat}]"
+      },
+      "number": {
+        "from": "NroPadron"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Rural and urban land parcels, Uruguay",
+    "es": "Catastro rural y urbano, Uruguay"
+  },
+  "provider": "Dirección Nacional de Catastro; servicio del SNIG",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://catalogodatos.gub.uy/api/3/action/package_show?id=direccion-nacional-de-catastro-shapes-del-parcelario-rural-y-urbano",
+        "says": "Licencia de DAG de Uruguay"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "comercial y no comercial podrán ser"
+      },
+      "copies": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "enajenados, reproducidos, distribuidos, publicados"
+      },
+      "public_sample": {
+        "at": "page https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf",
+        "says": "enajenados, reproducidos, distribuidos, publicados"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://catalogodatos.gub.uy/api/3/action/package_show?id=direccion-nacional-de-catastro-shapes-del-parcelario-rural-y-urbano",
+      "https://www.gub.uy/agencia-gobierno-electronico-sociedad-informacion-conocimiento/sites/agencia-gobierno-electronico-sociedad-informacion-conocimiento/files/documentos/publicaciones/licencia_de_datos_abiertos_0.pdf"
+    ]
+  },
+  "url": "https://web.snig.gub.uy/arcgisserver/rest/services/Uruguay/SNIG_Catastro/MapServer"
+}

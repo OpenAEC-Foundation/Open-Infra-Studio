@@ -1,0 +1,96 @@
+{
+  "attribution": "出典：20万分の1日本シームレス地質図V2（産総研地質調査総合センター）（https://gbank.gsj.jp/seamless/）",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-seven",
+    "checked": "2026-12-22T20:30:29.662955841+01:00",
+    "digest": "1882b8ffb8ec9462",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://gbank.gsj.jp/seamless/v2/api/1.3.1/tiles/13/3211/7284.png",
+          "id": "15595599.755 4324501.312 15600491.725 4329393.282",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        15595599.755,
+        4324501.312,
+        15600491.725,
+        4329393.282
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "JP"
+  ],
+  "coverage": {
+    "box": [
+      122.9,
+      20.3,
+      154.0,
+      45.6
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "jp-geology-200k",
+  "layers": [
+    {
+      "name": "tiles"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Geological map of Japan 1:200,000, seamless V2 (GSJ)"
+  },
+  "provider": "Geological Survey of Japan, AIST",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "xyz",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gbank.gsj.jp/seamless/v2/api/1.3.1/",
+        "says": "本WebAPIは政府標準利用規約(第2.0版)の元に提供されており"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://gbank.gsj.jp/seamless/v2/api/1.3.1/",
+        "says": "皆様のWebサイトやアプリケーションから自由にアクセスし，地質図や凡例が利用できるWeb APIを公開しています"
+      },
+      "commercial": {
+        "at": "page https://www.gsj.jp/license/license.html",
+        "says": "どなたでも以下の１）～７）に従って、複製、公衆送信、翻訳・変形等の翻案等、自由に利用できます。商用利用も可能です。"
+      },
+      "copies": {
+        "at": "page https://www.gsj.jp/license/license.html",
+        "says": "どなたでも以下の１）～７）に従って、複製、公衆送信、翻訳・変形等の翻案等、自由に利用できます。商用利用も可能です。"
+      },
+      "public_sample": {
+        "at": "page https://www.gsj.jp/license/license.html",
+        "says": "どなたでも以下の１）～７）に従って、複製、公衆送信、翻訳・変形等の翻案等、自由に利用できます。商用利用も可能です。"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gbank.gsj.jp/seamless/v2/api/1.3.1/",
+      "https://www.gsj.jp/license/license.html"
+    ]
+  },
+  "tiles": {
+    "max_zoom": 13,
+    "min_zoom": 3
+  },
+  "url": "https://gbank.gsj.jp/seamless/v2/api/1.3.1/tiles/{z}/{y}/{x}.png"
+}

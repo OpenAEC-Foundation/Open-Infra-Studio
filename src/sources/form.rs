@@ -1,10 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::datum::epsg;
+use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
+use crate::sources::apart;
 use crate::things::record::{Reason, Status};
 use crate::things::kinds::{self, Kind, Kinds, Quantity, Shape, Unit, ValueType};
 
@@ -30,6 +34,12 @@ pub enum Subject {
     Landcover,
 }
 
+impl Subject {
+    pub fn draws_lines_of_law(self) -> bool {
+        matches!(self, Subject::Parcels | Subject::Zoning | Subject::Protected | Subject::Admin)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Allowed {
@@ -51,6 +61,27 @@ pub struct Terms {
     pub applies: Vec<Evidence>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub evidence: BTreeMap<String, Evidence>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<Limit>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Limit {
+    pub name: BTreeMap<String, String>,
+    pub evidence: Evidence,
+}
+
+impl Limit {
+    fn says(&self) -> String {
+        let name = tr("nl", "en");
+        said_by_owner(self.name.get(name).or_else(|| self.name.get("en")).map_or("", String::as_str), &self.evidence)
+    }
+}
+
+fn said_by_owner(limit: &str, evidence: &Evidence) -> String {
+    let address = if let Some(Place::Page(url)) = evidence.place() { format!(": {url}") } else { String::new() };
+    format!("{limit}, {}{address}", tr("zegt de eigenaar", "says the owner"))
 }
 
 impl Terms {
@@ -72,9 +103,15 @@ impl Terms {
     }
 
     pub fn doubted(&self) -> Vec<&'static str> {
-        let commercial = (self.commercial != Allowed::Yes).then_some(tr("betaald gebruik", "paid use"));
+        let commercial = (self.commercial == Allowed::Unclear).then_some(tr("betaald gebruik", "paid use"));
         let automated = (self.automated == Allowed::No || (self.automated == Allowed::Unclear && !self.granted_in_general())).then_some(tr("automatisch lezen", "automated reading"));
         commercial.into_iter().chain(automated).collect()
+    }
+
+    pub fn limits_said(&self) -> Vec<String> {
+        let paid = (self.commercial == Allowed::No).then(|| self.evidence.get("commercial")).flatten()
+            .map(|e| said_by_owner(tr("Niet voor commercieel gebruik", "Not for commercial use"), e));
+        paid.into_iter().chain(self.limits.iter().map(Limit::says)).collect()
     }
 
     pub fn said(&self) -> String {
@@ -134,6 +171,10 @@ pub enum Op {
     Null,
     #[serde(rename = "notnull")]
     NotNull,
+    #[serde(rename = "starts")]
+    StartsWith,
+    #[serde(rename = "notstarts")]
+    NotStartsWith,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -143,6 +184,32 @@ pub struct Filter {
     pub op: Op,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
+}
+
+impl Filter {
+    pub fn drops_empty(&self) -> bool {
+        match self.op {
+            Op::Equal | Op::Less | Op::Greater | Op::StartsWith => true,
+            Op::In => !self.accepts_null(),
+            Op::NotEqual | Op::NotStartsWith | Op::Null | Op::NotNull => false,
+        }
+    }
+
+    pub fn accepts_null(&self) -> bool {
+        self.op == Op::In && self.value.as_ref().and_then(Value::as_array).is_some_and(|list| list.iter().any(Value::is_null))
+    }
+
+    pub fn accepted(&self) -> impl Iterator<Item = &Value> {
+        self.value.as_ref().and_then(Value::as_array).into_iter().flatten().filter(|v| !v.is_null())
+    }
+
+    pub fn beginnings(&self) -> Vec<&str> {
+        match &self.value {
+            Some(Value::Array(texts)) => texts.iter().filter_map(Value::as_str).collect(),
+            Some(text) => text.as_str().into_iter().collect(),
+            None => Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -163,6 +230,8 @@ pub struct Limits {
     pub max_objects: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_pixels: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_area: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requests_per_minute: Option<u64>,
 }
@@ -191,6 +260,88 @@ pub struct Tiles {
     pub scheme: Option<Scheme>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub areas: BTreeMap<String, [f64; 4]>,
+}
+
+pub const NEWEST: &str = "{newest}";
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Catalogue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent: Option<String>,
+}
+
+fn in_a_file() -> String {
+    "file".to_owned()
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Sheets {
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet_crs: Option<FieldMap<String>>,
+    #[serde(default = "in_a_file")]
+    pub technique: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crs: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filter: Vec<Filter>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerParts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_is_capped: Option<String>,
+}
+
+impl Sheets {
+    pub fn index_of(&self, form: &Form) -> Form {
+        Form {
+            technique: self.technique.clone(),
+            layers: if self.layers.is_empty() { vec![Layer::default()] } else { self.layers.iter().map(|name| Layer { name: name.clone(), ..Layer::default() }).collect() },
+            filter: self.filter.clone(),
+            crs: self.crs.clone(),
+            request_crs: None,
+            axis_order: AxisOrder::Auto,
+            delivery: Delivery::Objects,
+            limits: Limits { max_pixels: None, ..form.limits.clone() },
+            alternatives: Vec::new(),
+            meaning: None,
+            tiles: None,
+            sheets: None,
+            answer: None,
+            catalogue: None,
+            encoding: None,
+            cell: None,
+            ..form.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -210,7 +361,23 @@ pub struct BandEncoding {
     pub scale: f64,
     pub offset: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub nodata: Option<f64>,
+    pub nodata: Option<Empty>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Empty {
+    One(f64),
+    Several(Vec<f64>),
+}
+
+impl Empty {
+    pub fn values(&self) -> &[f64] {
+        match self {
+            Empty::One(value) => std::slice::from_ref(value),
+            Empty::Several(values) => values,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -336,13 +503,38 @@ pub enum Direction {
 pub enum Zero {
     East,
     North,
+    West,
+    South,
+}
+
+impl Zero {
+    pub const ALL: [Zero; 4] = [Zero::East, Zero::North, Zero::West, Zero::South];
+
+    pub fn from_east(self) -> f64 {
+        match self {
+            Zero::East => 0.0,
+            Zero::North => FRAC_PI_2,
+            Zero::West => PI,
+            Zero::South => PI + FRAC_PI_2,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredEmpty {
     pub field: String,
-    pub values: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<Value>>,
+}
+
+impl DeclaredEmpty {
+    pub fn holds(&self, flag: &Value) -> bool {
+        match &self.values {
+            Some(values) => values.iter().any(|v| crate::sources::meaning::same_or_both_empty(v, flag)),
+            None => !crate::sources::meaning::blank(flag),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -350,13 +542,41 @@ pub struct DeclaredEmpty {
 pub struct Outside {
     pub range: [f64; 2],
     #[serde(rename = "where")]
-    pub within: BTreeMap<String, [f64; 2]>,
+    pub within: Wheres,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Together {
+    pub value: Value,
+    #[serde(rename = "where")]
+    pub within: Wheres,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Where {
+    Between([f64; 2]),
+    OneOf(Vec<Option<String>>),
+}
+
+pub type Wheres = BTreeMap<String, Where>;
+
+pub fn all_hold(wheres: &Wheres, mut field: impl FnMut(&str) -> Value) -> bool {
+    use crate::sources::meaning::{same_or_both_empty, written};
+    wheres.iter().all(|(name, holds)| {
+        let found = field(name);
+        match holds {
+            Where::Between([from, to]) => written(&found, None).is_some_and(|(v, _)| (*from..=*to).contains(&v)),
+            Where::OneOf(words) => words.iter().any(|w| same_or_both_empty(&Value::from(w.clone()), &found)),
+        }
+    })
 }
 
 impl Outside {
-    pub fn removes(&self, value: f64, mut field: impl FnMut(&str) -> Option<f64>) -> bool {
+    pub fn removes(&self, value: f64, field: impl FnMut(&str) -> Value) -> bool {
         let [lo, hi] = self.range;
-        !(lo..=hi).contains(&value) && self.within.iter().all(|(name, [from, to])| field(name).is_some_and(|v| (*from..=*to).contains(&v)))
+        !(lo..=hi).contains(&value) && all_hold(&self.within, field)
     }
 }
 
@@ -365,7 +585,17 @@ impl Outside {
 pub enum Missing {
     When(DeclaredEmpty),
     Outside(Outside),
+    Together(Together),
     Value(Value),
+}
+
+impl Missing {
+    pub fn marker(&self) -> Option<&Value> {
+        match self {
+            Missing::Value(value) | Missing::Together(Together { value, .. }) => Some(value),
+            Missing::When(_) | Missing::Outside(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -384,6 +614,8 @@ pub struct PropertySource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<Unit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum_field: Option<String>,
@@ -395,12 +627,154 @@ pub struct PropertySource {
     pub range: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub classes: BTreeMap<String, Option<f64>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uri_term: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zero: Option<Zero>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub otherwise: Option<Box<PropertySource>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum Decimal {
+    #[serde(rename = ",")]
+    Comma,
+    #[serde(rename = ".")]
+    Point,
+}
+
+impl Decimal {
+    pub fn plain(self, text: &str) -> Option<String> {
+        let text = text.trim();
+        let (point, thousands) = match self {
+            Decimal::Comma => (',', '.'),
+            Decimal::Point => ('.', ','),
+        };
+        let end = text.find(|c: char| c.is_alphabetic() || c == '%').unwrap_or(text.len());
+        let (written, unit) = text.split_at(end);
+        let (sign, size) = written.trim().strip_prefix('-').map_or(("", written.trim()), |rest| ("-", rest));
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        let whole_part = |whole: &str| whole.is_empty() || digits(whole);
+        let surely_decimal = |(whole, fraction): &(&str, &str)| whole_part(whole) && digits(fraction) && (fraction.len() != 3 || whole.is_empty() || whole.starts_with('0'));
+        let (whole, fraction) = match size.split_once(point).or_else(|| size.split_once(thousands).filter(surely_decimal)) {
+            Some(("", "")) => return None,
+            Some(("", fraction)) => ("0", fraction),
+            Some((whole, "")) => (whole, "0"),
+            Some(parts) => parts,
+            None => (size, "0"),
+        };
+        let groups: Vec<&str> = whole.split(|c: char| c == thousands || c == '\'' || c == '’' || c.is_whitespace()).collect();
+        let grouped = groups.iter().all(|g| digits(g)) && groups.iter().skip(1).all(|g| g.len() == 3) && (groups.len() == 1 || groups[0].len() <= 3 && !groups[0].starts_with('0'));
+        (grouped && digits(fraction)).then(|| format!("{sign}{}.{fraction}{}{unit}", groups.concat(), if unit.is_empty() { "" } else { " " }))
+    }
+}
+
+impl PropertySource {
+    pub fn fields(&self) -> BTreeSet<String> {
+        let mut fields: BTreeSet<String> = self.from.iter().chain(&self.datum_field).cloned().collect();
+        if let Some(template) = &self.template {
+            fields.extend(kinds::placeholders(template).unwrap_or_default().into_iter().map(|(field, _)| field));
+        }
+        fields
+    }
+
+    fn fields_asked(&self) -> BTreeSet<String> {
+        let mut fields = self.fields();
+        for missing in &self.missing {
+            match missing {
+                Missing::When(when) => fields.extend([when.field.clone()]),
+                Missing::Outside(Outside { within, .. }) | Missing::Together(Together { within, .. }) => fields.extend(within.keys().cloned()),
+                Missing::Value(_) => {}
+            }
+        }
+        fields.extend(self.otherwise.iter().flat_map(|next| next.fields_asked()));
+        fields
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RowFormat {
+    Csv,
+    Json,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rows {
+    pub format: RowFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<char>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Measurable {
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub below: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub above: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Series {
+    pub addresses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub rows: Rows,
+    pub time: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimal: Option<Decimal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub use_only: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<Measurable>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_objects: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most_megabytes: Option<u64>,
+}
+
+pub fn fields_in(address: &str) -> BTreeSet<String> {
+    kinds::placeholders(address).unwrap_or_default().into_iter().map(|(field, _)| field).collect()
+}
+
+impl Series {
+    pub fn fields(&self) -> BTreeSet<String> {
+        self.addresses.iter().flat_map(|address| fields_in(address)).collect()
+    }
+
+    pub fn columns_read(&self) -> BTreeSet<&String> {
+        let limits = self.limits.iter().flat_map(|l| std::iter::once(&l.reason).chain(&l.value));
+        [&self.time, &self.value].into_iter().chain(&self.status).chain(self.use_only.iter().map(|f| &f.field)).chain(limits).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part<'m> {
+    Identifier,
+    Kind,
+    Quality,
+    Status,
+    Start,
+    Relation(&'m str),
+    Property(&'m str),
+    Series(&'m str),
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -424,6 +798,8 @@ pub struct Meaning {
     pub start: Option<LineStart>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, PropertySource>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub series: BTreeMap<String, Series>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub relations: BTreeMap<String, Relation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -505,6 +881,8 @@ pub struct Evidence {
     pub except: Option<Box<Measurement>>,
 }
 
+pub const OWN_ID: &str = "@id";
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Position {
@@ -542,6 +920,8 @@ pub struct Measurement {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<PointRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<Alternative>,
@@ -565,6 +945,8 @@ pub struct Row {
     pub id: String,
     pub value: f64,
     pub reference: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -583,6 +965,10 @@ pub struct Alternative {
 }
 
 impl Measured {
+    pub fn rows_apart(&self) -> bool {
+        [Some(&self.first), self.repeated.as_ref()].into_iter().flatten().any(|m| m.rows_digest.is_some())
+    }
+
     pub fn complete(&self) -> bool {
         self.repeated.as_ref().is_some_and(|r| !r.by.trim().eq_ignore_ascii_case(self.first.by.trim()))
     }
@@ -618,7 +1004,19 @@ impl Evidence {
     }
 }
 
+pub fn series_claims(name: &str, series: &Series) -> Vec<String> {
+    let mut claims = vec![format!("series.{name}")];
+    claims.extend((!series.use_only.is_empty()).then(|| format!("series.{name}.use_only")));
+    claims.extend(series.limits.is_some().then(|| format!("series.{name}.limits")));
+    claims
+}
+
 impl Meaning {
+    fn own_datums<'a>(&'a self, claim: &str) -> impl Iterator<Item = Datum> + 'a {
+        let source = claim.strip_prefix("properties.").and_then(|rest| rest.strip_suffix(".datum")).and_then(|name| self.properties.get(name));
+        source.into_iter().flat_map(|s| s.datum.iter().chain(s.datum_map.values())).filter_map(|d| Datum::written(d)).filter(|d| d.code().is_none())
+    }
+
     pub fn claims(&self) -> Vec<String> {
         let mut claims = Vec::new();
         if self.kind.is_some() || self.kind_from.is_some() {
@@ -655,9 +1053,15 @@ impl Meaning {
             if source.datum.is_some() || source.datum_field.is_some() {
                 claims.push(format!("properties.{name}.datum"));
             }
-            if source.missing.iter().any(|m| matches!(m, Missing::Value(_) | Missing::Outside(_))) {
+            if source.missing.iter().any(|m| !matches!(m, Missing::When(_))) {
                 claims.push(format!("properties.{name}.missing"));
             }
+            if source.otherwise.is_some() {
+                claims.push(format!("properties.{name}.otherwise"));
+            }
+        }
+        for (name, series) in &self.series {
+            claims.extend(series_claims(name, series));
         }
         claims.extend(self.relations.keys().map(|role| format!("relations.{role}")));
         for (name, _) in self.properties.iter().filter(|(_, s)| s.unit.is_some() && s.band.is_some()) {
@@ -678,23 +1082,64 @@ impl Meaning {
         claims
     }
 
+    pub fn numbered_by_own_id(&self) -> bool {
+        self.identifier.iter().any(|field| field == OWN_ID)
+    }
+
+    pub fn fields_told(&self) -> BTreeSet<String> {
+        self.properties.values().flat_map(PropertySource::fields_asked).collect()
+    }
+
+    pub fn mere_numbers(&self) -> BTreeSet<&String> {
+        let told = self.fields_told();
+        self.identifier.iter().filter(|field| !told.contains(*field)).collect()
+    }
+
     pub fn fields_read(&self) -> BTreeSet<String> {
-        let mut fields: BTreeSet<String> = self.identifier.iter().chain(&self.version).chain(self.keep.iter().flatten()).chain(self.relations.values().flat_map(Relation::fields)).cloned().collect();
-        fields.extend(self.kind_from.iter().map(|k| k.field.clone()));
-        fields.extend(self.quality.iter().filter_map(|q| q.from.clone()));
-        if let Some(status) = &self.status {
-            fields.extend(status.rules().iter().map(|rule| rule.field.clone()));
-        }
-        if let Some(LineStart::Field(map)) = &self.start {
-            fields.insert(map.field.clone());
-        }
-        for source in self.properties.values() {
-            fields.extend(source.from.iter().chain(&source.datum_field).cloned());
-            if let Some(template) = &source.template {
-                fields.extend(crate::things::kinds::placeholders(template).unwrap_or_default().into_iter().map(|(field, _)| field));
-            }
-        }
+        let mut fields: BTreeSet<String> = self.version.iter().chain(self.keep.iter().flatten()).cloned().collect();
+        fields.extend(self.fields_by_part().into_values().flatten().filter(|field| self.series_behind(field).is_none()));
+        fields.remove(OWN_ID);
         fields
+    }
+
+    fn fields_by_part(&self) -> BTreeMap<Part<'_>, BTreeSet<String>> {
+        let start = self.start.iter().filter_map(|start| if let LineStart::Field(map) = start { Some(map.field.clone()) } else { None });
+        let mut parts = BTreeMap::from([
+            (Part::Identifier, self.identifier.iter().cloned().collect()),
+            (Part::Kind, self.kind_from.iter().map(|k| k.field.clone()).collect()),
+            (Part::Quality, self.quality.iter().filter_map(|q| q.from.clone()).collect()),
+            (Part::Status, self.status.iter().flat_map(|status| status.rules()).map(|rule| rule.field.clone()).collect()),
+            (Part::Start, start.collect()),
+        ]);
+        parts.extend(self.relations.iter().map(|(role, relation)| (Part::Relation(role), relation.fields().into_iter().cloned().collect())));
+        parts.extend(self.properties.iter().map(|(name, source)| (Part::Property(name), self.with_what_its_series_asks(source.fields_asked()))));
+        parts.extend(self.series.iter().map(|(name, series)| (Part::Series(name), series.fields())));
+        parts
+    }
+
+    fn with_what_its_series_asks(&self, mut fields: BTreeSet<String>) -> BTreeSet<String> {
+        let asked: BTreeSet<String> = fields.iter().filter_map(|field| self.series.get(self.series_behind(field)?)).flat_map(Series::fields).collect();
+        fields.extend(asked);
+        fields
+    }
+
+    pub fn fields_before(&self, earlier: &Meaning, field: &str) -> Vec<(Option<Part<'_>>, BTreeSet<String>)> {
+        let same_field = earlier.fields_read().take(field).map(|field| (None, BTreeSet::from([field])));
+        let mut read_earlier = earlier.fields_by_part();
+        let other_fields = self.fields_by_part().into_iter().filter(|(_, read)| read.contains(field)).filter_map(|(part, read)| {
+            let before = read_earlier.remove(&part)?.into_iter().filter(|earlier| !read.contains(earlier)).collect();
+            Some((Some(part), before))
+        });
+        same_field.into_iter().chain(other_fields).collect()
+    }
+
+    pub fn series_behind<'f>(&self, field: &'f str) -> Option<&'f str> {
+        let (name, _) = field.strip_prefix('@')?.split_once('.')?;
+        self.series.contains_key(name).then_some(name)
+    }
+
+    pub fn series_of_property(&self, property: &str) -> Option<&str> {
+        self.series_behind(self.properties.get(property)?.from.as_deref()?)
     }
 
     pub fn unproven(&self) -> BTreeSet<String> {
@@ -727,7 +1172,8 @@ impl Meaning {
     }
 
     pub fn property_unproven(&self, unproven: &BTreeSet<String>, name: &str) -> bool {
-        ["", ".unit", ".datum"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}")))
+        let behind = self.series_of_property(name).and_then(|name| Some(series_claims(name, self.series.get(name)?)));
+        ["", ".unit", ".datum"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
     }
 }
 
@@ -736,11 +1182,31 @@ impl Meaning {
 pub struct Layer {
     pub name: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub label: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub asset: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filter: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_per_place: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meaning: Option<Meaning>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Edition {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub label: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiles: Option<Tiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finest: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -781,11 +1247,20 @@ pub struct Expected {
     pub layer: Option<String>,
     pub id: String,
     pub property: String,
-    pub equals: Expectation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equals: Option<Expectation>,
     #[serde(default)]
     pub tolerance: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum: Option<String>,
+}
+
+impl Expected {
+    pub fn position(&self) -> Option<[f64; 2]> {
+        let Some(Expectation::Text(said)) = &self.equals else { return None };
+        let numbers: Vec<f64> = said.split([' ', ',']).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
+        numbers.try_into().ok()
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -795,6 +1270,20 @@ pub struct Expect {
     pub count: Option<[usize; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<Expected>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+}
+
+impl Expect {
+    pub fn last_day(&self) -> Option<chrono::NaiveDate> {
+        self.until.as_deref()?.parse().ok()
+    }
+
+    pub fn values_apart(&self) -> bool {
+        self.values.iter().any(|v| v.equals.is_none())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -831,6 +1320,12 @@ pub struct Form {
     pub revision: u32,
     #[serde(default)]
     pub name: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub label: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub note: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finest: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -839,6 +1334,8 @@ pub struct Form {
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<Coverage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub countries: Vec<String>,
     #[serde(default)]
     pub attribution: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -854,6 +1351,8 @@ pub struct Form {
     #[serde(default)]
     pub layers: Vec<Layer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<Edition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub filter: Vec<Filter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_crs: Option<String>,
@@ -863,6 +1362,12 @@ pub struct Form {
     pub limits: Limits,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiles: Option<Tiles>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<Catalogue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheets: Option<Sheets>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<AnswerParts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -919,9 +1424,11 @@ fn host(url: &str) -> Option<String> {
     host.contains('.').then_some(host)
 }
 
-pub fn epsg(code: &str) -> Option<u32> {
-    let number = code.strip_prefix("EPSG:")?;
-    (!number.is_empty() && number.len() <= 6 && number.bytes().all(|b| b.is_ascii_digit())).then(|| number.parse().ok()).flatten()
+fn written_datum() -> &'static str {
+    tr(
+        "EPSG:nnnn, of voor een eigen peil van de leverancier de naam met van wie: Cero Wharton (Montevideo); een peil met een EPSG-code als EPSG:nnnn, en bij een hoogtemodel altijd",
+        "EPSG:nnnn, or for a supplier's own datum its name and whose it is: Cero Wharton (Montevideo); a datum that has an EPSG code as EPSG:nnnn, and for a height model always",
+    )
 }
 
 fn horizontal(code: &str) -> bool {
@@ -947,9 +1454,86 @@ pub fn subjects() -> Vec<Subject> {
     SUBJECTS.to_vec()
 }
 
+pub const WORLD: &str = "world";
+
+pub fn folder_and_file(url: &str) -> (&str, &str) {
+    let path = &url[..url.find(['?', '#']).unwrap_or(url.len())];
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
 impl Form {
+    pub fn names_come_from_a_list(&self) -> bool {
+        self.technique == "file" && ["*", NEWEST].iter().any(|mark| folder_and_file(&self.url).1.contains(mark))
+    }
+
     pub fn named_origins(&self) -> Vec<String> {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
+    }
+
+    pub fn about(&self, kinds: &Kinds) -> Option<Subject> {
+        if self.delivery != Delivery::Objects {
+            return self.subject;
+        }
+        let meanings = self.meaning.iter().chain(self.layers.iter().filter_map(|l| l.meaning.as_ref()));
+        let named = meanings.flat_map(|m| m.kind.iter().chain(m.kind_from.iter().flat_map(|f| f.map.values())));
+        let mut subjects = named.filter_map(|kind| kinds.get(kind)?.subject);
+        let first = subjects.next();
+        if subjects.all(|s| Some(s) == first) { first.or(self.subject) } else { self.subject.or(first) }
+    }
+
+    pub fn called(&self, language: &str) -> &str {
+        [&self.label, &self.name].into_iter().find_map(|names| names.get(language))
+            .or_else(|| [&self.label, &self.name].into_iter().find_map(|names| names.get("en")))
+            .map_or(self.id.as_str(), String::as_str)
+    }
+
+    pub fn lasting_name(&self) -> &str {
+        self.name.get("en").map_or(self.id.as_str(), String::as_str)
+    }
+
+    pub fn reading_note(&self) -> Option<&str> {
+        self.note.get(crate::sources::draft::language()).or_else(|| self.note.get("en")).map(String::as_str)
+    }
+
+    pub fn alternative(&self, name: &str) -> Result<Form, String> {
+        let chosen = self.alternatives.iter().find(|a| a.name.eq_ignore_ascii_case(name)).ok_or_else(|| {
+            let known: Vec<&str> = self.alternatives.iter().map(|a| a.name.as_str()).collect();
+            format!("ALTERNATIVE={name} · {} {}", tr("onbekend bij deze bron; bekend zijn", "unknown for this source; known are"), if known.is_empty() { tr("geen", "none").to_owned() } else { known.join(", ") })
+        })?;
+        let mut form = self.clone();
+        form.alternatives.clear();
+        form.finest = chosen.finest.or(form.finest);
+        for (language, text) in form.name.iter_mut().chain(&mut form.label) {
+            *text = format!("{text} · {}", chosen.label.get(language).unwrap_or(&chosen.name));
+        }
+        if let (Some(name), Some(layer)) = (&chosen.layer, form.layers.first_mut()) {
+            layer.name = name.clone();
+        }
+        form.url = chosen.url.clone().unwrap_or(form.url);
+        form.tiles = chosen.tiles.clone().or(form.tiles);
+        Ok(form)
+    }
+
+    fn check_alternatives(&self, p: &mut Problems) {
+        if !self.alternatives.is_empty() && self.delivery != Delivery::Image {
+            p.add("alternatives", format!("{:?}", self.delivery), tr("alleen bij een bron van beelden", "only for a source of images"));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, a) in self.alternatives.iter().enumerate() {
+            let at = format!("alternatives[{i}]");
+            if a.name.is_empty() || a.name.contains(char::is_whitespace) || !seen.insert(a.name.to_lowercase()) {
+                p.add(format!("{at}.name"), format!("«{}»", a.name), tr("een eigen naam zonder spaties, zoals 2016", "a name of its own without spaces, such as 2016"));
+            }
+            if a.layer.is_none() && a.url.is_none() && a.tiles.is_none() {
+                p.add(&at, tr("vraagt hetzelfde als het formulier zelf", "asks the same as the form itself"), "layer, url, tiles");
+            }
+            if a.url.as_ref().is_some_and(|u| !u.starts_with("https://") && !u.starts_with("http://")) {
+                p.add(format!("{at}.url"), format!("{:?}", a.url), tr("het adres van de dienst, met https://", "the service's address, with https://"));
+            }
+            if a.finest.is_some_and(|f| !(f.is_finite() && f > 0.0)) {
+                p.add(format!("{at}.finest"), format!("{:?}", a.finest), tr("meter per pixel, boven 0", "metres per pixel, above 0"));
+            }
+        }
     }
 
     pub fn answered_for(&self) -> Option<String> {
@@ -957,9 +1541,30 @@ impl Form {
         Some(format!("{} {person} {}", tr("Gebruik niet vastgesteld uit de voorwaarden van de leverancier;", "Use not established from the supplier's terms;"), tr("staat ervoor in.", "answers for it.")))
     }
 
+    pub fn credit(&self) -> String {
+        self.credit_at(&chrono::Utc::now().to_rfc3339())
+    }
+
+    pub fn credit_at(&self, fetched: &str) -> String {
+        self.attribution.replace("{year}", fetched.get(..4).unwrap_or_default())
+    }
+
+    pub fn credit_of_any_year(&self) -> String {
+        if !self.attribution.contains("{year}") {
+            return self.attribution.clone();
+        }
+        let words = self.attribution.replace("{year}", " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        words.replace(" ,", ",").trim_matches([' ', ',', '-', '·']).to_owned()
+    }
+
     pub fn licence_said(&self) -> String {
-        let owner = self.terms.as_ref().and_then(|t| t.applies.last()).map(|e| e.says.clone());
-        [owner, self.answered_for()].into_iter().flatten().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" · ")
+        let mut said: Vec<String> = Vec::new();
+        for words in self.terms.iter().flat_map(|t| &t.applies).map(|step| step.says.trim().to_owned()).chain(self.answered_for()) {
+            if !words.is_empty() && !said.contains(&words) {
+                said.push(words);
+            }
+        }
+        said.join(" · ")
     }
 
     pub fn may_hand_on(&self) -> bool {
@@ -975,7 +1580,9 @@ impl Form {
             return Some(format!("{} · {}; {judge}", self.id, tr("niemand las de voorwaarden van de eigenaar", "nobody read the owner's terms")));
         };
         let doubted = terms.doubted();
-        (!doubted.is_empty()).then(|| format!("{} · {} {}; {judge}", self.id, tr("de voorwaarden van de eigenaar staan niet duidelijk toe:", "the owner's terms do not clearly allow"), doubted.join(tr(" en ", " and "))))
+        let doubt = (!doubted.is_empty()).then(|| format!("{} · {} {}; {judge}", self.id, tr("de voorwaarden van de eigenaar staan niet duidelijk toe:", "the owner's terms do not clearly allow"), doubted.join(tr(" en ", " and "))));
+        let told: Vec<String> = terms.limits_said().into_iter().chain(doubt).collect();
+        (!told.is_empty()).then(|| told.join(" · "))
     }
 
     pub fn parse(json: &str, kinds: &Kinds) -> Result<Form, String> {
@@ -995,10 +1602,40 @@ impl Form {
         self.layer(layer)?.meaning.as_ref().or(self.meaning.as_ref())
     }
 
-    pub fn placing(&self, layer: &str, placement: &crs::Placement, from: &str, to: &str) -> Result<crs::Transformer, String> {
+    pub(super) fn subject_of_its_kinds(&self, kinds: &Kinds) -> Option<Subject> {
+        let meanings = self.layers.iter().filter_map(|layer| layer.meaning.as_ref().or(self.meaning.as_ref()));
+        let mut subjects = meanings.filter_map(|meaning| possible_kinds(meaning, kinds).ok()).flatten().map(|kind| kind.subject);
+        let first = subjects.next()??;
+        subjects.all(|subject| subject == Some(first)).then_some(first)
+    }
+
+    pub fn placing(&self, layer: &str, placement: &crs::Placement, served: crs::Served, to: &str) -> Result<crs::Transformer, String> {
         match self.meaning(layer).and_then(|m| m.position.as_ref()) {
-            Some(position) => placement.published(from, &position.kept_in, &position.publishing()?, to),
-            None => placement.transformer(from, to),
+            Some(position) => placement.published(served, &position.kept_in, &position.publishing()?, to),
+            None => placement.unexplained(served, to),
+        }
+    }
+
+    fn position_measured_within(&self, layer: &str) -> Option<f64> {
+        let meaning = self.meaning(layer).filter(|m| m.position.is_some())?;
+        meaning.evidence.get("position")?.measured.as_ref()?.accuracy
+    }
+
+    pub fn position_doubt(&self, layer: &str) -> Option<String> {
+        self.position_measured_within(layer).map(|metres| format!("{} {metres} m; {}", tr("de positie bij de leverancier zelf is gemeten tot op", "the supplier's own position was measured to within"), tr("dat komt bij de omzetting", "that comes on top of the conversion")))
+    }
+
+    pub fn with_position_doubt(&self, layer: &str, converted: String) -> String {
+        match self.position_doubt(layer) {
+            Some(doubt) => format!("{}; {doubt}.", converted.trim_end_matches('.')),
+            None => converted,
+        }
+    }
+
+    pub fn accuracy(&self, layer: &str, converted: crs::Accuracy) -> crs::Accuracy {
+        match (self.position_measured_within(layer), converted) {
+            (None, _) | (_, crs::Accuracy::Unknown) => converted,
+            (Some(within), _) => crs::Accuracy::Within(converted.metres() + within),
         }
     }
 
@@ -1013,6 +1650,23 @@ impl Form {
 
     fn meaning_at(&self, index: usize) -> String {
         if self.layers[index].meaning.is_some() { format!("layers[{index}].meaning") } else { "meaning".into() }
+    }
+
+    pub fn only_what_is_read(&self, layer: &str, mut feature: Value) -> Value {
+        let Some(meaning) = self.meaning(layer) else { return feature };
+        let mut read = meaning.fields_read();
+        read.insert(OWN_ID.into());
+        if let Some(parts) = feature.as_object_mut() {
+            parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()));
+        }
+        if let Some(properties) = feature["properties"].as_object_mut() {
+            properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some_and(|name| crate::sources::series::is_result(&field[name.len() + 2..])));
+        }
+        feature
+    }
+
+    pub fn has_passing_ids(&self, layer: &str) -> bool {
+        self.meaning(layer).is_some_and(Meaning::numbered_by_own_id) && crate::sources::techniques::find(&self.technique).is_ok_and(|t| !t.own_ids_last())
     }
 
     pub fn validate(&self, kinds: &Kinds) -> Result<(), String> {
@@ -1035,7 +1689,7 @@ impl Form {
         if !self.name.get("en").is_some_and(|n| !n.trim().is_empty()) {
             p.add("name.en", tr("ontbreekt", "missing"), tr("een Engelse naam", "an English name"));
         }
-        if self.subject.is_none() {
+        if self.delivery != Delivery::Objects && self.subject.is_none() {
             p.add("subject", tr("ontbreekt", "missing"), format!("{} {}", tr("één van", "one of"), words(&SUBJECTS)));
         }
         if let Some(terms) = &self.terms {
@@ -1060,6 +1714,12 @@ impl Form {
                     p.add(format!("terms.applies[{step}]"), tr("geen woorden of geen plaats", "no words or no place"), tr("de letterlijke woorden van de eigenaar, met at: page <https://…>, of layer bij de eerste stap", "the owner's literal words, with at: page <https://…>, or layer for the first step"));
                 }
             }
+            for (at, limit) in terms.limits.iter().enumerate() {
+                let worded = limit.evidence.measured.is_none() && !limit.evidence.says.trim().is_empty() && matches!(limit.evidence.place(), Some(Place::Page(_) | Place::Layer));
+                if !limit.name.get("en").is_some_and(|n| !n.trim().is_empty()) || !worded {
+                    p.add(format!("terms.limits[{at}]"), tr("geen Engelse naam, of niet de woorden van de eigenaar", "no English name, or not the owner's words"), "{\"name\": {\"en\": \"Only for own use\", \"nl\": \"Alleen voor eigen gebruik\"}, \"evidence\": {\"says\": …, \"at\": \"page https://…\"}}");
+                }
+            }
             for asked in Terms::ASKED {
                 if terms.answer(asked) != Allowed::Unclear && !terms.evidence.contains_key(asked) {
                     p.add(format!("terms.evidence.{asked}"), tr("ontbreekt", "missing"), tr("yes of no alleen met de woorden van de eigenaar; anders unclear", "yes or no only with the owner's words; otherwise unclear"));
@@ -1068,6 +1728,9 @@ impl Form {
         }
         if self.attribution.trim().is_empty() {
             p.add("attribution", tr("leeg", "empty"), tr("de bronvermelding zoals de leverancier die vraagt", "the credit line the supplier asks for"));
+        }
+        if self.credit().contains(['{', '}']) {
+            p.add("attribution", format!("«{}»", self.attribution), tr("{year} voor het jaar waarin de gegevens zijn opgehaald; verder geen accolades", "{year} for the year the data was fetched; no other braces"));
         }
         if let Some(u) = &self.updated {
             if !u.at.starts_with("https://") || u.path.trim().is_empty() {
@@ -1085,6 +1748,11 @@ impl Form {
                 p.add("coverage.box", format!("[{w}, {s}, {e}, {n}]"), tr("[west, zuid, oost, noord] in graden WGS 84", "[west, south, east, north] in degrees WGS 84"));
             }
         }
+        let country = |c: &String| c == WORLD || (c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()));
+        if let Some(wrong) = self.countries.iter().find(|c| !country(c)) {
+            p.add("countries", format!("«{wrong}»"), tr("landcodes van twee hoofdletters (ISO 3166-1), of world", "two-letter country codes in capitals (ISO 3166-1), or world"));
+        }
+        self.check_alternatives(&mut p);
         if self.key.as_ref().is_some_and(|k| !named(&k.name)) {
             p.add("key.name", tr("leeg", "empty"), tr("de naam van de parameter of header die de sleutel draagt", "the name of the parameter or header that carries the key"));
         }
@@ -1096,10 +1764,55 @@ impl Form {
                 p.add(at, format!("«{code}»"), "EPSG:nnnn");
             }
         }
+        if self.finest.is_some_and(|f| !(f.is_finite() && f > 0.0)) {
+            p.add("finest", format!("{:?}", self.finest), tr("meter per pixel, boven 0", "metres per pixel, above 0"));
+        }
+        if self.limits.max_area.is_some_and(|a| !(a.is_finite() && a > 0.0)) {
+            p.add("limits.max_area", format!("{:?}", self.limits.max_area), tr("de grootste oppervlakte in m² waarvoor de dienst antwoordt, boven 0", "the largest area in m² the service answers for, above 0"));
+        }
         if self.cell.is_some_and(|c| !(c.is_finite() && c > 0.0)) {
             p.add("cell", format!("{:?}", self.cell), tr("meters per cel, boven 0", "metres per cell, above 0"));
         }
+        if self.technique == crate::sources::techniques::AREA_IN_ADDRESS {
+            p.0.extend(crate::sources::techniques::area_in_address::faults(self));
+        } else if self.answer.is_some() {
+            p.add("answer", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), format!("{} {}", tr("alleen bij techniek", "only with technique"), crate::sources::techniques::AREA_IN_ADDRESS));
+        }
+        if let Some(sheets) = &self.sheets {
+            if !["cog", "file"].contains(&self.technique.as_str()) || self.tiles.is_some() {
+                p.add("sheets", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres van de index", "only with technique cog (heights) or file (objects), without tiles; url is then the address of the index"));
+            }
+            if sheets.link.trim().is_empty() {
+                p.add("sheets.link", tr("leeg", "empty"), tr("het veld van de index met het adres van een blad, of een adres met {veld} erin", "the field of the index that holds the address of a sheet, or an address with {field} in it"));
+            }
+            if crate::sources::techniques::find(&sheets.technique).is_err() {
+                p.add("sheets.technique", format!("«{}»", sheets.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
+            }
+            if let Some(wrong) = sheets.sheet_crs.iter().flat_map(|s| s.map.values()).find(|c| !horizontal(c)) {
+                p.add("sheets.sheet_crs", format!("«{wrong}»"), "EPSG:nnnn");
+            }
+            if sheets.crs.as_ref().is_some_and(|c| !horizontal(c)) {
+                p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
+            }
+        }
+        let (folder, file) = folder_and_file(&self.url);
+        if self.url.contains(NEWEST) && (self.technique != "file" || !file.contains(NEWEST) || folder.contains(NEWEST)) || self.technique == "file" && folder.contains('*') {
+            p.add("url", format!("«{}»", self.url), tr("{newest} alleen bij techniek file; {newest} en * staan in de bestandsnaam, achter de laatste /", "{newest} only with technique file; {newest} and * stand in the file name, after the last /"));
+        }
+        if self.names_come_from_a_list() && self.tiles.is_none() {
+            p.add("tiles.index", tr("leeg", "empty"), tr("het adres van de lijst waarin de bestandsnamen staan, zoals de map zelf", "the address of the list that names the files, such as the folder itself"));
+        }
         if let Some(tiles) = &self.tiles {
+            if tiles.index.is_some() != (self.url.contains('*') || self.url.contains(NEWEST)) || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
+                p.add("tiles.index", format!("{:?}", tiles.index), tr("het adres van een lijst met bestandsnamen, en een * in url op de plek die alleen de lijst kent", "the address of a list of file names, and a * in url at the place only the list knows"));
+            }
+            let boxes = |b: &[f64; 4]| (-180.0..=180.0).contains(&b[0]) && (-180.0..=180.0).contains(&b[2]) && (-90.0..=90.0).contains(&b[1]) && (-90.0..=90.0).contains(&b[3]) && b[0] < b[2] && b[1] < b[3];
+            if !tiles.areas.is_empty() && (self.technique != "file" || !self.url.contains('*') || !tiles.areas.values().all(boxes)) {
+                p.add("tiles.areas", format!("{:?}", tiles.areas), tr("bij techniek file: per tekst die op de plek van * in url staat, het gebied van dat bestand als [west, zuid, oost, noord] in graden", "with technique file: for each text that stands at the * in url, the area of that file as [west, south, east, north] in degrees"));
+            }
+            if tiles.origin.is_some_and(|o| self.technique != "cog" || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
+                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog and {west} and {south} in url"));
+            }
             if tiles.min_zoom.zip(tiles.max_zoom).is_some_and(|(lo, hi)| lo > hi) || tiles.size == Some(0) {
                 p.add("tiles", tr("min_zoom boven max_zoom of tegelgrootte 0", "min_zoom above max_zoom or tile size 0"), tr("min_zoom tot max_zoom en een tegelgrootte boven 0", "min_zoom up to max_zoom and a tile size above 0"));
             }
@@ -1134,6 +1847,9 @@ impl Form {
                 check_filter(&format!("{here}.filter[{at}]"), filter, &mut p);
             }
             let at = self.meaning_at(index);
+            if self.has_passing_ids(&layer.name) && self.meaning(&layer.name).is_some_and(|m| m.identity == Identity::StableAcrossDeliveries) {
+                p.add(format!("{at}.identity"), format!("stable_across_deliveries {} \"{OWN_ID}\"", tr("bij", "with")), tr("unique_in_delivery: deze dienst geeft elke rij een nieuw nummer zodra de leverancier de dataset vervangt", "unique_in_delivery: this service gives every row a new number once the supplier replaces the dataset"));
+            }
             match (self.delivery, self.meaning(&layer.name)) {
                 (Delivery::Objects, Some(meaning)) => check_objects(&at, meaning, kinds, &mut p),
                 (Delivery::Heights, Some(meaning)) => check_heights(&at, meaning, &mut p),
@@ -1167,13 +1883,23 @@ impl Form {
                 p.add("check.sample", format!("{:?} {}", sample.area, sample.crs), tr("area [minx, miny, maxx, maxy] met min onder max, crs EPSG:nnnn", "area [minx, miny, maxx, maxy] with min below max, crs EPSG:nnnn"));
             }
         }
+        if check.expect.until.is_some() && check.expect.last_day().is_none() {
+            p.add("check.expect.until", format!("«{}»", check.expect.until.as_deref().unwrap_or_default()), tr("de laatste dag van een reeks die in deze controle meetelt, als jjjj-mm-dd", "the last day of a series that counts in this check, as yyyy-mm-dd"));
+        }
         if check.expect.count.is_some_and(|[lo, hi]| lo > hi) {
             p.add("check.expect.count", format!("{:?}", check.expect.count), "[min, max]");
+        }
+        let apart = check.expect.values_apart();
+        if apart && check.expect.values.iter().any(|v| v.equals.is_some()) || !apart && check.expect.digest.is_some() {
+            p.add("check.expect", tr("waarden met en zonder equals, of equals naast digest", "values with and without equals, or equals beside digest"), tr("equals bij elke waarde, of bij geen enkele en dan één digest, die GIS_FORM_CHECK zelf schrijft", "equals with every value, or with none and then one digest, which GIS_FORM_CHECK writes itself"));
+        }
+        if check.expect.digest.as_deref().is_some_and(|d| !apart::is_digest(d)) || apart && check.digest.is_some() && check.expect.digest.is_none() {
+            p.add("check.expect.digest", check.expect.digest.clone().unwrap_or_else(|| tr("ontbreekt", "missing").into()), tr("laat weg; GIS_FORM_CHECK schrijft hem met VALUES=<bestand met de waarden>", "leave it out; GIS_FORM_CHECK writes it with VALUES=<file of the values>"));
         }
         for (at, expected) in check.expect.values.iter().enumerate() {
             let here = format!("check.expect.values[{at}]");
             if self.delivery == Delivery::Image {
-                if expected.property != "image" || !matches!(expected.equals, Expectation::Text(_)) {
+                if expected.property != "image" || !matches!(expected.equals, Some(Expectation::Text(_))) {
                     p.add(here, format!("«{}»", expected.property), tr("{\"id\": \"west zuid oost noord\", \"property\": \"image\", \"equals\": <adres waarop de leverancier dit vak als beeld geeft>, \"tolerance\": <gemiddeld kleurverschil 0-255>}", "{\"id\": \"west south east north\", \"property\": \"image\", \"equals\": <address at which the supplier gives this box as an image>, \"tolerance\": <mean colour difference 0-255>}"));
                 }
                 continue;
@@ -1191,15 +1917,18 @@ impl Form {
                 continue;
             };
             let possible = possible_kinds(meaning, kinds).unwrap_or_default();
-            if !possible.is_empty() && expected.property != "status" && !possible.iter().any(|k| k.property(&expected.property).is_some()) {
+            if !possible.is_empty() && !["status", "position"].contains(&expected.property.as_str()) && !possible.iter().any(|k| k.property(&expected.property).is_some()) {
                 let known: BTreeSet<&String> = possible.iter().flat_map(|k| k.properties.keys()).collect();
                 p.add(format!("{here}.property"), format!("«{}»", expected.property), format!("{} {}", tr("één van", "one of"), known.into_iter().cloned().collect::<Vec<_>>().join(", ")));
+            }
+            if expected.property == "position" && (expected.equals.is_some() && expected.position().is_none() || check.sample.is_none()) {
+                p.add(here.clone(), format!("{:?}", expected.equals), tr("{\"id\": …, \"property\": \"position\", \"equals\": \"x y\" in het stelsel van check.sample, \"tolerance\": <meter>}", "{\"id\": …, \"property\": \"position\", \"equals\": \"x y\" in the CRS of check.sample, \"tolerance\": <metres>}"));
             }
             if expected.tolerance.is_nan() || expected.tolerance < 0.0 {
                 p.add(format!("{here}.tolerance"), expected.tolerance.to_string(), tr("0 of meer", "0 or more"));
             }
-            if let Some(d) = expected.datum.as_deref().filter(|d| epsg(d).is_none()) {
-                p.add(format!("{here}.datum"), format!("«{d}»"), tr("een verticale EPSG-code, EPSG:nnnn", "a vertical EPSG code, EPSG:nnnn"));
+            if let Some(d) = expected.datum.as_deref().filter(|d| Datum::written(d).is_none()) {
+                p.add(format!("{here}.datum"), format!("«{d}»"), written_datum());
             }
         }
     }
@@ -1211,14 +1940,19 @@ fn check_filter(at: &str, filter: &Filter, p: &mut Problems) {
     }
     let ok = match (filter.op, &filter.value) {
         (Op::Null | Op::NotNull, None) => true,
-        (Op::In, Some(Value::Array(values))) => !values.is_empty() && values.iter().all(scalar),
+        (Op::In, Some(Value::Array(_))) => filter.accepted().next().is_some() && filter.accepted().all(scalar),
         (Op::Equal | Op::NotEqual | Op::Less | Op::Greater, Some(value)) => scalar(value),
+        (Op::StartsWith | Op::NotStartsWith, Some(value)) => {
+            let texts = filter.beginnings();
+            texts.len() == value.as_array().map_or(1, Vec::len) && !texts.is_empty() && texts.iter().all(|t| !t.trim().is_empty())
+        }
         _ => false,
     };
     if !ok {
         let right = match filter.op {
             Op::Null | Op::NotNull => tr("geen value bij null en notnull", "no value with null and notnull"),
-            Op::In => tr("value: een lijst van waarden", "value: a list of values"),
+            Op::In => tr("value: een lijst van waarden; null erbij houdt ook rijen waar het veld leeg is", "value: a list of values; null among them keeps rows where the field is empty too"),
+            Op::StartsWith | Op::NotStartsWith => tr("value: het begin van de tekst, of een lijst daarvan", "value: the beginning of the text, or a list of them"),
             _ => tr("value: één tekst of getal", "value: one text or number"),
         };
         p.add(format!("{at}.value"), format!("{:?}", filter.value), right);
@@ -1234,7 +1968,19 @@ pub fn possible_kinds<'a>(meaning: &Meaning, kinds: &'a Kinds) -> Result<Vec<&'a
     references.into_iter().map(|r| kinds.get(r).ok_or_else(|| format!("{r} · {}", tr("onbekende soort", "unknown kind")))).collect()
 }
 
-const GONE: [&str; 15] = ["removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
+const GONE: [&str; 30] = ["enlevé", "abattu", "disparu", "détruit", "détruite", "cancelado", "cancelada", "eliminado", "eliminada", "suprimido", "felled", "gekapt", "gerooid", "gefällt", "abgebrochen", "removed", "demolished", "demolition", "verwijderd", "gesloopt", "démoli", "démolie", "supprimé", "abgerissen", "entfernt", "rückgebaut", "retirado", "demolido", "rimosso", "demolito"];
+
+const YES: [&str; 11] = ["true", "1", "yes", "y", "t", "oui", "vrai", "ja", "si", "sí", "sim"];
+
+pub(crate) fn gone_words() -> impl Iterator<Item = &'static str> {
+    GONE.into_iter()
+}
+
+fn tells_gone(field: &str, term: &str) -> bool {
+    let [field, term] = [field, term].map(|word| word.trim().to_lowercase());
+    let gone = |word: &String| GONE.contains(&word.as_str());
+    gone(&term) || gone(&field) && YES.contains(&term.as_str())
+}
 
 fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
     if let Some(status) = &meaning.status {
@@ -1250,7 +1996,7 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
             if priority && rule.map.is_empty() {
                 p.add(format!("{path}.map"), tr("lege tabel", "empty map"), tr("minstens één veldwaarde met een status", "at least one field value with a status"));
             }
-            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && GONE.contains(&term.trim().to_lowercase().as_str())) {
+            for (term, _) in rule.map.iter().filter(|(term, status)| **status == Status::Removed && tells_gone(&rule.field, term)) {
                 p.add(
                     format!("{path}.map.{term}"),
                     format!("«{term}» → removed"),
@@ -1309,6 +2055,18 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
         p.add(format!("{at}.identity"), tr("zonder identifier", "without identifier"), tr("een identifier, of identity weglaten", "an identifier, or leave identity out"));
     }
     check_claims(at, meaning, p);
+    for (name, series) in &meaning.series {
+        check_series(&format!("{at}.series.{name}"), name, series, p);
+        if !meaning.properties.keys().any(|property| meaning.series_of_property(property) == Some(name.as_str())) {
+            p.add(format!("{at}.series.{name}"), tr("geen eigenschap leest deze reeks", "no property reads this series"), format!("properties.<…>: {{\"from\": \"@{name}.last\"}}"));
+        }
+    }
+    for (property, source) in &meaning.properties {
+        let unknown = |field: &&String| meaning.series_behind(field).is_some_and(|name| !crate::sources::series::RESULTS.contains(&&field[name.len() + 2..]));
+        for field in source.fields().iter().filter(unknown) {
+            p.add(format!("{at}.properties.{property}.from"), format!("«{field}»"), format!("{} {}", tr("na de naam van de reeks één van", "after the name of the series one of"), crate::sources::series::RESULTS.join(", ")));
+        }
+    }
     if let Some(LineStart::Field(map)) = &meaning.start {
         if !named(&map.field) || map.map.is_empty() {
             p.add(format!("{at}.start"), tr("zonder veld of tabel", "without field or map"), tr("field en map: waarde → first_vertex of last_vertex", "field and map: value → first_vertex or last_vertex"));
@@ -1328,6 +2086,48 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
                 None => p.add(here, format!("{} {}", kind.id(), tr("kent deze eigenschap niet", "has no such property")), format!("{} {}", tr("één van", "one of"), kind.properties.keys().cloned().collect::<Vec<_>>().join(", "))),
             }
         }
+    }
+}
+
+fn check_series(at: &str, name: &str, series: &Series, p: &mut Problems) {
+    if !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') || name.is_empty() {
+        p.add(at, format!("«{name}»"), tr("een naam van kleine letters, cijfers en _", "a name of lowercase letters, digits and _"));
+    }
+    if series.addresses.is_empty() {
+        p.add(format!("{at}.addresses"), tr("leeg", "empty"), tr("minstens één adres, de beste reeks eerst", "at least one address, the best series first"));
+    }
+    if series.origin.as_deref().is_some_and(|origin| crate::gis::http::origin(origin).is_none()) {
+        p.add(format!("{at}.origin"), format!("«{}»", series.origin.as_deref().unwrap_or_default()), tr("de server van de reeksen, zoals https://dienst.voorbeeld", "the server of the series, such as https://service.example"));
+    }
+    for address in &series.addresses {
+        let fields = kinds::placeholders(address);
+        let written = fields.as_ref().is_ok_and(|f| !f.is_empty() && f.iter().all(|(field, unit)| named(field) && unit.is_none()));
+        let before = address.split('{').next().unwrap_or_default();
+        let placed = if before.is_empty() { series.origin.is_some() } else { before.split_once("://").is_some_and(|(_, rest)| rest.contains('/')) && crate::gis::http::origin(before).is_some() };
+        if !written || !placed {
+            p.add(format!("{at}.addresses"), format!("«{address}»"), tr("\"{veld}\" voor een veld met het hele adres, met origin erbij: de server waar die adressen heen mogen; of een adres met velden erin, zoals https://dienst.voorbeeld/{nummer}/metingen", "\"{field}\" for a field that holds the whole address, with origin beside it: the server those addresses may lead to; or an address with fields in it, such as https://service.example/{number}/readings"));
+        }
+    }
+    if series.rows.format == RowFormat::Csv && series.rows.path.is_some() || series.rows.format == RowFormat::Json && series.rows.separator.is_some() {
+        p.add(format!("{at}.rows"), tr("path bij csv, of separator bij json", "path with csv, or separator with json"), tr("path is de weg naar de rijen in JSON, separator het teken tussen kolommen in CSV", "path is the way to the rows in JSON, separator the character between columns in CSV"));
+    }
+    let columns: BTreeSet<&String> = series.rows.columns.iter().collect();
+    if columns.len() != series.rows.columns.len() {
+        p.add(format!("{at}.rows.columns"), series.rows.columns.join(", "), tr("elke naam één keer", "each name once"));
+    }
+    for column in series.columns_read() {
+        if !named(column) || !columns.is_empty() && !columns.contains(column) {
+            p.add(at, format!("«{column}»"), if columns.is_empty() { tr("een kolom uit de kop van de CSV of een veld van een rij", "a column from the CSV header or a field of a row").to_owned() } else { format!("{} {}", tr("één van rows.columns:", "one of rows.columns:"), series.rows.columns.join(", ")) });
+        }
+    }
+    for (index, filter) in series.use_only.iter().enumerate() {
+        check_filter(&format!("{at}.use_only[{index}]"), filter, p);
+    }
+    if series.limits.as_ref().is_some_and(|l| l.below.is_empty() && l.above.is_empty()) {
+        p.add(format!("{at}.limits"), tr("zonder below en above", "without below and above"), tr("de woorden in reason die zeggen dat de waarde onder of boven het meetbereik lag", "the words in reason that say the value lay below or above the measuring range"));
+    }
+    if series.most_objects == Some(0) || series.most_megabytes == Some(0) {
+        p.add(at, "0", tr("most_objects en most_megabytes boven 0", "most_objects and most_megabytes above 0"));
     }
 }
 
@@ -1351,6 +2151,9 @@ fn check_claims(at: &str, meaning: &Meaning, p: &mut Problems) {
         let here = format!("{at}.evidence.{key}");
         if !claims.contains(key) {
             p.add(&here, tr("niets in de betekenis beweert dit", "nothing in the meaning claims this"), format!("{} {}", tr("één van", "one of"), claims.join(", ")));
+        }
+        for own in meaning.own_datums(key).filter(|own| evidence.measured.is_none() && !own.said_in(&evidence.says)) {
+            p.add(format!("{here}.says"), format!("«{}»", evidence.says), format!("{} {own}", tr("de woorden waarin de leverancier dit peil bij naam noemt:", "the words in which the supplier names this datum:")));
         }
         match &evidence.measured {
             Some(measured) => {
@@ -1414,15 +2217,34 @@ fn check_measurement(here: &str, m: &Measurement, p: &mut Problems) {
     if !(m.against.address.starts_with("https://") || m.against.address.starts_with("http://")) {
         p.add(format!("{here}.against.address"), format!("«{}»", m.against.address), tr("het adres van de bron waarmee vergeleken is", "the address of the source compared with"));
     }
-    if m.against.datum.as_deref().is_some_and(|d| epsg(d).is_none()) {
-        p.add(format!("{here}.against.datum"), format!("«{}»", m.against.datum.clone().unwrap_or_default()), "EPSG:<code>");
+    if m.against.datum.as_deref().is_some_and(|d| Datum::written(d).is_none()) {
+        p.add(format!("{here}.against.datum"), format!("«{}»", m.against.datum.clone().unwrap_or_default()), written_datum());
     }
     if m.against.said.as_ref().is_some_and(|e| e.measured.is_some() || e.place().is_none() || e.says.trim().is_empty()) {
         p.add(format!("{here}.against.said"), tr("geen woorden", "no words"), tr("de woorden van de eigenaar van die bron over zijn eenheid en peil, met at", "the words of that source's owner about its unit and datum, with at"));
     }
+    if m.rows_digest.as_deref().is_some_and(|d| !apart::is_digest(d) || !(m.rows.is_empty() && m.points.is_empty())) {
+        p.add(format!("{here}.rows_digest"), tr("geen digest, of naast rows", "no digest, or beside rows"), tr("laat weg; GIS_FORM_CHECK schrijft hem met VALUES=<bestand>", "leave it out; GIS_FORM_CHECK writes it with VALUES=<file>"));
+    }
     if !(m.rows.is_empty() && m.points.is_empty()) && m.expect.is_none_or(|[lo, hi]| !(lo.is_finite() && hi.is_finite() && lo <= hi)) {
         p.add(format!("{here}.expect"), tr("ontbreekt bij rows", "missing with rows"), tr("[laag, hoog]: verwijzing min waarde, in meters, bij een hoek in graden", "[low, high]: reference minus value, in metres, for an angle in degrees"));
     }
+}
+
+pub fn pieces(template: &str) -> Option<Vec<(&str, bool)>> {
+    let mut out = Vec::new();
+    let mut rest = template;
+    while let Some((before, after)) = rest.split_once('[') {
+        let (optional, after) = after.split_once(']')?;
+        if before.contains(']') || optional.contains('[') || !optional.contains('{') {
+            return None;
+        }
+        out.extend([(before, false), (optional, true)]);
+        rest = after;
+    }
+    (!rest.contains(']')).then(|| out.push((rest, false)))?;
+    out.retain(|(piece, _)| !piece.is_empty());
+    Some(out)
 }
 
 fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, terms: &[String], source: &PropertySource, shape: Option<Shape>, p: &mut Problems) {
@@ -1442,8 +2264,8 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     }
     if let Some(template) = &source.template {
         let fields = kinds::placeholders(template);
-        if value_type != ValueType::Text || fields.as_ref().map_or(true, |f| f.iter().any(|(f, unit)| !named(f) || unit.is_some())) {
-            p.add(format!("{at}.template"), format!("«{template}»"), tr("tekst met {veld} erin, voor een teksteigenschap", "text with {field} in it, for a text property"));
+        if value_type != ValueType::Text || pieces(template).is_none_or(|p| p.iter().all(|(_, optional)| *optional)) || fields.as_ref().map_or(true, |f| f.iter().any(|(f, unit)| !named(f) || unit.is_some())) {
+            p.add(format!("{at}.template"), format!("«{template}»"), tr("tekst met {veld} erin, voor een teksteigenschap; een stuk tussen [ ] valt weg als zijn veld leeg is", "text with {field} in it, for a text property; a part between [ ] is left out where its field is empty"));
         }
     }
     if let Some(value) = &source.value {
@@ -1457,6 +2279,16 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
             p.add(format!("{at}.value"), value.to_string(), right);
         }
     }
+    if let Some(next) = &source.otherwise {
+        let at = format!("{at}.otherwise");
+        if !matches!(value_type, ValueType::Text | ValueType::Term) {
+            p.add(&at, tr("bij een getal", "with a number"), tr("alleen bij tekst of een term", "only for text or a term"));
+        }
+        if next.otherwise.is_some() {
+            p.add(format!("{at}.otherwise"), tr("nog een", "another one"), tr("één tweede bron", "one second origin"));
+        }
+        check_source(&at, quantity, value_type, terms, next, shape, p);
+    }
     if value_type == ValueType::Table {
         p.add(at, tr("een tabel", "a table"), tr("een tabel komt nog uit geen enkel veld; laat hem weg", "a table comes from no field yet; leave it out"));
     }
@@ -1467,6 +2299,9 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
         (None, Some(u)) => p.add(format!("{at}.unit"), words(&[u]), tr("geen eenheid: dit is geen getal", "no unit: this is not a number")),
         _ => {}
     }
+    if source.decimal.is_some() && !(number && source.from.is_some()) {
+        p.add(format!("{at}.decimal"), tr("bij iets anders dan een getal uit een veld", "with something else than a number from a field"), tr("weglaten: alleen voor een getal dat als tekst geschreven staat", "leave it out: only for a number written as text"));
+    }
     let elevation = quantity == Some(Quantity::Elevation);
     if !elevation && (source.datum.is_some() || source.datum_field.is_some() || !source.datum_map.is_empty()) {
         p.add(format!("{at}.datum"), tr("bij een eigenschap die geen hoogte is", "with a property that is not an elevation"), tr("weglaten: alleen een hoogte heeft een peil", "leave it out: only an elevation has a datum"));
@@ -1474,20 +2309,23 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     if source.datum.is_some() && source.datum_field.is_some() || source.datum_field.is_some() == source.datum_map.is_empty() {
         p.add(format!("{at}.datum_field"), tr("datum en datum_field door elkaar", "datum and datum_field mixed"), tr("datum, of datum_field met datum_map", "datum, or datum_field with datum_map"));
     }
-    for d in source.datum.iter().chain(source.datum_map.values()).filter(|d| epsg(d).is_none()) {
-        p.add(format!("{at}.datum"), format!("«{d}»"), tr("een verticale EPSG-code, EPSG:nnnn", "a vertical EPSG code, EPSG:nnnn"));
+    for d in source.datum.iter().chain(source.datum_map.values()).filter(|d| Datum::written(d).is_none() || shape.is_none() && epsg(d).is_none()) {
+        p.add(format!("{at}.datum"), format!("«{d}»"), written_datum());
     }
+    let interval = |[lo, hi]: [f64; 2]| lo.is_finite() && hi.is_finite() && lo <= hi;
+    let fields_hold = |wheres: &Wheres| !wheres.is_empty() && wheres.iter().all(|(field, holds)| named(field) && match holds {
+        Where::Between(between) => interval(*between),
+        Where::OneOf(words) => !words.is_empty() && words.iter().flatten().all(|w| named(w)),
+    });
     for (index, missing) in source.missing.iter().enumerate() {
         let ok = match missing {
-            Missing::When(when) => named(&when.field) && !when.values.is_empty() && when.values.iter().all(scalar),
-            Missing::Outside(rule) => {
-                let interval = |[lo, hi]: [f64; 2]| lo.is_finite() && hi.is_finite() && lo <= hi;
-                number && interval(rule.range) && !rule.within.is_empty() && rule.within.iter().all(|(field, between)| named(field) && interval(*between))
-            }
+            Missing::When(when) => named(&when.field) && when.values.as_ref().is_none_or(|values| !values.is_empty() && values.iter().all(scalar)),
+            Missing::Outside(rule) => number && interval(rule.range) && fields_hold(&rule.within),
+            Missing::Together(rule) => source.from.is_some() && scalar(&rule.value) && fields_hold(&rule.within),
             Missing::Value(value) => scalar(value),
         };
         if !ok {
-            p.add(format!("{at}.missing[{index}]"), format!("{missing:?}"), tr("een waarde die leeg betekent, {field, values}, of {range: [min, max] in SI, where: {veld: [van, tot]}} voor een getal dat buiten range onbekend is waar elk veld tussen van en tot ligt", "a value that means empty, {field, values}, or {range: [min, max] in SI, where: {field: [from, to]}} for a number that is unknown outside range where every field lies between from and to"));
+            p.add(format!("{at}.missing[{index}]"), format!("{missing:?}"), tr("een waarde die leeg betekent, {field, values}, {field} voor onbekend zodra dat veld iets bevat, of {range: [min, max] in SI, where: {veld: [van, tot]}} voor een getal dat buiten range onbekend is waar elk veld tussen van en tot ligt, of {value, where} voor een waarde die alleen daar leeg betekent; where mag ook een lijst teksten zijn: {veld: [\"tekst\", null]}, met null voor leeg", "a value that means empty, {field, values}, {field} for unknown as soon as that field holds anything, or {range: [min, max] in SI, where: {field: [from, to]}} for a number that is unknown outside range where every field lies between from and to, or {value, where} for a value that means empty only there; where may also be a list of texts: {field: [\"text\", null]}, with null for empty"));
         }
     }
     if source.range.is_some_and(|[lo, hi]| !number || !(lo.is_finite() && hi.is_finite() && lo <= hi)) {
@@ -1496,12 +2334,15 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     if (!source.map.is_empty() || source.uri_term) && value_type != ValueType::Term {
         p.add(format!("{at}.map"), tr("bij een eigenschap die geen term is", "with a property that is not a term"), tr("weglaten", "leave it out"));
     }
+    if !source.classes.is_empty() && !(number && source.from.is_some() && source.decimal.is_none() && source.classes.values().flatten().all(|v| v.is_finite()) && source.classes.values().any(Option::is_some)) {
+        p.add(format!("{at}.classes"), format!("{:?}", source.classes), tr("per woord van de leverancier een getal in unit, of null waar de klasse aan die kant open is; alleen voor een getal uit een veld, zonder decimal", "for each word of the supplier a number in unit, or null where the class is open on that side; only for a number from a field, without decimal"));
+    }
     for (raw, term) in source.map.iter().filter(|(_, t)| !terms.contains(t)) {
         p.add(format!("{at}.map.{raw}"), format!("«{term}»"), format!("{} {}", tr("één van", "one of"), terms.join(", ")));
     }
     let angle = quantity == Some(Quantity::Angle);
     if angle != (source.direction.is_some() && source.zero.is_some()) || (!angle && (source.direction.is_some() || source.zero.is_some())) {
-        let right = if angle { tr("direction (ccw of cw) en zero (east of north)", "direction (ccw or cw) and zero (east or north)") } else { tr("weglaten: alleen een hoek heeft ze", "leave them out: only an angle has them") };
+        let right = if angle { tr("direction (ccw of cw) en zero (north, east, south of west)", "direction (ccw or cw) and zero (north, east, south or west)") } else { tr("weglaten: alleen een hoek heeft ze", "leave them out: only an angle has them") };
         p.add(format!("{at}.direction"), format!("{:?} {:?}", source.direction, source.zero), right);
     }
 }

@@ -1,0 +1,158 @@
+{
+  "attribution": "Intendencia de Montevideo",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-91",
+    "checked": "2026-12-24T18:12:00.040170426+01:00",
+    "digest": "6ee0dcc0c9b36cb9",
+    "expect": {
+      "count": [
+        60,
+        200
+      ],
+      "values": [
+        {
+          "equals": "led",
+          "id": "2500063",
+          "property": "lamp",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 36.0,
+          "id": "2500063",
+          "property": "power",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "574501.197 6137101.616",
+          "id": "2500063",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "93 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        574400.0,
+        6137000.0,
+        574700.0,
+        6137300.0
+      ],
+      "crs": "EPSG:32721"
+    }
+  },
+  "countries": [
+    "UY"
+  ],
+  "coverage": {
+    "box": [
+      -56.4314,
+      -34.9613,
+      -56.0239,
+      -34.7018
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam-africa",
+  "form": 1,
+  "id": "uy-montevideo-street-light",
+  "label": {
+    "en": "Street lights",
+    "nl": "Straatverlichting"
+  },
+  "layers": [
+    {
+      "name": "mapstore-tematicas:ssmm_v_utap_luminaria"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field gid",
+        "says": "gid"
+      },
+      "kind": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "representa las luminarias colocadas en cada puesta de alumbrado público"
+      },
+      "properties.lamp": {
+        "at": "field tipo_lampara",
+        "says": "LED"
+      },
+      "properties.power": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "POT_LAMPAR: potencia en Watts"
+      },
+      "properties.power.unit": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "potencia en Watts"
+      },
+      "status": {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "tipo de lámpara de las luminarias instaladas en cada puesta de alumbrado público de Montevideo"
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "street_light",
+    "position": null,
+    "properties": {
+      "lamp": {
+        "from": "tipo_lampara",
+        "map": {
+          "HG": "mercury",
+          "LBC": "fluorescent",
+          "LED": "led",
+          "NA": "sodium"
+        }
+      },
+      "power": {
+        "from": "pot_lampara",
+        "unit": "1"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Street lights, Montevideo",
+    "es": "Alumbrado: luminarias, Montevideo"
+  },
+  "note": {
+    "en": "This counts lamps, not posts: one mast with four lamps is four points, close together or on the same spot, so there can be fewer posts than points. The points can lie beside the real lamp: at the bus station Tres Cruces we found them up to 10 m off, some on a roof. Do not use them for posts or foundations; compare with the aerial photo. Lamps that the city does not look after, such as those in the port, are missing. The height of the lamps is unknown. The city says that the map can contain errors.",
+    "nl": "Dit telt lampen, geen masten: één mast met vier lampen is vier punten, dicht bij elkaar of op dezelfde plek. Er kunnen dus minder masten zijn dan punten. De punten kunnen naast de echte lamp liggen: bij het busstation Tres Cruces vonden we ze tot 10 m ernaast, sommige op een dak. Gebruik ze niet voor masten of funderingen; vergelijk met de luchtfoto. Lampen die de stad niet beheert, zoals die in de haven, ontbreken. De hoogte van de lampen is onbekend. De stad zegt dat de kaart fouten kan bevatten."
+  },
+  "provider": "Intendencia de Montevideo",
+  "revision": 2,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+        "says": "De uso libre según resolución 640/10 del Intendente Municipal de Montevideo de fecha 22/02/2010"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "unclear",
+    "copies": "yes",
+    "evidence": {
+      "copies": {
+        "at": "page https://www.montevideo.gub.uy/asl/sistemas/Gestar/resoluci.nsf/de053405568724cf832575ae004f0467/7adaf8ec8d70033b832576d60041760f",
+        "says": "los datos no estarán sujetos a ninguna regulación de derechos de autor"
+      }
+    },
+    "public_sample": "unclear",
+    "read": [
+      "https://geoweb.montevideo.gub.uy/geonetwork/srv/api/records/98174d40-4925-4d0a-92a4-6fe8b69f616d/formatters/xml",
+      "https://www.montevideo.gub.uy/asl/sistemas/Gestar/resoluci.nsf/de053405568724cf832575ae004f0467/7adaf8ec8d70033b832576d60041760f"
+    ]
+  },
+  "url": "https://montevideo.gub.uy/app/geoserver/mapstore-tematicas/wfs?SERVICE=WFS"
+}

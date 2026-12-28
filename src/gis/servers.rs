@@ -1,6 +1,4 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +19,7 @@ impl ServerKind {
         match self {
             ServerKind::Wms => "WMS",
             ServerKind::Wfs => "WFS",
-            ServerKind::Xyz => "XYZ-tegels",
+            ServerKind::Xyz => crate::lang::tr("XYZ-tegels", "XYZ tiles"),
         }
     }
 }
@@ -45,6 +43,13 @@ pub struct MapServer {
     pub min_zoom: Option<u32>,
     #[serde(skip)]
     pub builtin: bool,
+}
+
+impl MapServer {
+    pub fn credit(&self) -> String {
+        let credit = if self.attribution.is_empty() { &self.name } else { &self.attribution };
+        crate::lang::tr(credit, &credit.replace("OpenStreetMap-bijdragers", "OpenStreetMap contributors")).to_string()
+    }
 }
 
 fn preset(id: &str, kind: ServerKind, region: &str, name: &str, url: &str, layer: &str, attribution: &str) -> MapServer {
@@ -214,11 +219,7 @@ fn read_user(path: &Path) -> Result<Vec<MapServer>, String> {
 
 pub fn update_user<T>(change: impl FnOnce(&mut Vec<MapServer>) -> T) -> Result<T, String> {
     let path = user_file();
-    let dir = path.parent().unwrap();
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
-        .open(dir.join("servers.json.lock")).map_err(|e| e.to_string())?;
-    lock.lock().map_err(|e| e.to_string())?;
+    let _lock = crate::settings::hold(&path)?;
     let mut servers = read_user(&path)?;
     let result = change(&mut servers);
     distinguish_presets(&mut servers);
@@ -231,43 +232,28 @@ pub fn save_user(servers: &[MapServer]) -> Result<(), String> {
 }
 
 fn write_user(path: &Path, servers: &[MapServer]) -> Result<(), String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let dir = path.parent().unwrap();
     let json = serde_json::to_string_pretty(servers).map_err(|e| e.to_string())?;
-    let (tmp, mut file) = loop {
-        let tmp = dir.join(format!(".servers-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&tmp) {
-            Ok(file) => break (tmp, file),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.to_string()),
-        }
-    };
-    let result = (|| -> std::io::Result<()> {
-        file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        std::fs::File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result.map_err(|e| e.to_string())
+    crate::settings::write_private(path, json.as_bytes())
 }
 
 pub fn all() -> Vec<MapServer> {
     let mut v = presets();
     v.extend(load_user());
     v
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Credits(Vec<(String, String)>);
+
+impl Credits {
+    pub fn of(url: &str, kind: ServerKind) -> Credits {
+        let (service, _) = super::http::service_identity(url);
+        Credits(all().iter().filter(|server| server.kind == kind && super::http::service_identity(&server.url).0 == service).map(|server| (server.default_layer.clone(), server.credit())).collect())
+    }
+
+    pub fn for_layer(&self, layer: &str) -> Option<String> {
+        self.0.iter().find(|(own, _)| own.eq_ignore_ascii_case(layer)).or(self.0.first()).map(|(_, credit)| credit.clone())
+    }
 }
 
 pub fn find(id: &str) -> Option<MapServer> {
@@ -290,4 +276,19 @@ pub fn tijdreis(year: u32) -> MapServer {
     );
     s.max_zoom = None;
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_at_one_address_keep_their_own_credit() {
+        let of = |id: &str| find(id).unwrap();
+        let (parcels, railways) = (of("w-ca-bc-databc-parcelmapbc-3005"), of("w-ca-bc-databc-railwaytracks-3005"));
+        let credits = Credits::of(&parcels.url, ServerKind::Wfs);
+        assert_ne!(parcels.credit(), railways.credit());
+        assert_eq!([&parcels, &railways].map(|server| credits.for_layer(&server.default_layer)), [&parcels, &railways].map(|server| Some(server.credit())));
+        assert_eq!(Credits::of(&parcels.url, ServerKind::Wms).for_layer(&parcels.default_layer), None);
+    }
 }

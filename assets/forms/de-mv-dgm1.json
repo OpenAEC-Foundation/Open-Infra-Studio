@@ -1,0 +1,138 @@
+{
+  "attribution": "© GeoBasis-DE/M-V, CC BY 4.0",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-east6",
+    "checked": "2026-12-22T19:36:04.197242051+01:00",
+    "digest": "48ec38bfa9009260",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:7837",
+          "equals": 45.324,
+          "id": "263050.5 5948550.5",
+          "layer": "mv_dgm",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40401 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        263000,
+        5948500,
+        263300,
+        5948800
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      10.32,
+      53.02,
+      14.5,
+      54.84
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": 0.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-mv-dgm1",
+  "label": {
+    "nl": "DGM1-hoogtemodel 1 m (Mecklenburg-Voor-Pommeren)"
+  },
+  "layers": [
+    {
+      "name": "mv_dgm"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://www.laiv-mv.de/Geoinformation/Geobasisdaten/Gelaendemodelle/",
+        "says": "Digitale Geländemodelle (DGM) beschreiben die Geländeoberfläche als die Grenzfläche zwischen dem festen Erdkörper und dem Wasser einerseits und der Luft andererseits"
+      },
+      "properties.height": {
+        "at": "page https://www.laiv-mv.de/Geoinformation/Geobasisdaten/Gelaendemodelle/",
+        "says": "Sie sind digitale, numerische Modelle der Geländehöhen und -formen"
+      },
+      "properties.height.datum": {
+        "at": "page https://www.laiv-mv.de/Geoinformation/Geobasisdaten/Gelaendemodelle/",
+        "says": "DE_DHHN2016_NH, EPSG-Code: 7837"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.laiv-mv.de/Geoinformation/Geobasisdaten/Gelaendemodelle/",
+        "says": "DGM1 1 m 0,15 – 0,2 m"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:7837",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Digitales Geländemodell DGM1 (Mecklenburg-Vorpommern)",
+    "en": "DGM1 terrain model 1 m (Mecklenburg-Vorpommern)"
+  },
+  "provider": "Landesamt für innere Verwaltung Mecklenburg-Vorpommern",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geodaten-mv.de/dienste/dgm_wcs?SERVICE=WCS&REQUEST=GetCapabilities&VERSION=2.0.1",
+        "says": "Creative Commons Namensnennung – 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geodaten-mv.de/dienste/dgm_wcs?SERVICE=WCS&REQUEST=GetCapabilities&VERSION=2.0.1",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://www.geodaten-mv.de/dienste/dgm_wcs"
+}

@@ -1,13 +1,13 @@
 # New public geodata services for Open Infra Studio, checked 2026-11-02
 
-`servers-nieuw.jsonl` has **170 services**. Each one answered live on 2026-11-02, needs no key, and is not already in `assets/servers/world.json` (no matching id or url+layer). Every line has the world.json fields plus `checked`, `test_bbox`/`test_crs` (the sample area; `null` where a sample file or tileset was fetched instead), `check_detail` (what came back), `reader_hint` (for new kinds) and, where useful, `sample_url`, `native_bounds` (from the LAS header), `file_prefix` and `flags` (`non-commercial`, `see terms`).
+`servers-nieuw.jsonl` has **166 services**. Each one answered live on 2026-11-02, needs no key, and is not already in `assets/servers/world.json` (no matching id or url+layer). Every line has the world.json fields plus `checked`, `test_bbox`/`test_crs` (the sample area; `null` where a sample file or tileset was fetched instead), `check_detail` (what came back), `reader_hint` (for new kinds) and, where useful, `sample_url`, `native_bounds` (from the LAS header), `file_prefix` and `flags` (`non-commercial`, `see terms`).
 
-90 entries are GIS2BIM services (WCS, ArcGIS, downloads) that `tools/import_gis2bim_servers.py` leaves out because of their kind. They were re-checked today and carry `"source": "gis2bim:…"`. The other 80 are new. The PDOK BGT OGC API and AHN WCS were skipped because the plugin already uses them (bgt.rs, ahn.rs).
+90 entries are GIS2BIM services (WCS, ArcGIS, downloads) that `tools/import_gis2bim_servers.py` leaves out because of their kind. They were re-checked today and carry `"source": "gis2bim:…"`. The other 76 are new. The PDOK BGT OGC API and AHN WCS were skipped because the plugin already uses them (bgt.rs, ahn.rs).
 
 ## Counts
-- **Kind:** download 47 · arcgis-featureserver 41 · wcs 17 · arcgis-mapserver 13 · stac 10 · 3dtiles 9 · i3s 9 · wfs 5 · arcgis-imageserver 4 · cog 4 · wms 4 · xyz 3 · ept 2 · copc 1 · laz 1
-- **Category:** elevation 62 · buildings3d 29 · buildings 15 · cadastre 11 · zoning 9 · roads 8 · utilities 6 · structures 5 · basemap 4 · protected 4 · rail 4 · admin 3 · aerial 3 · water 3 · environment 2 · landcover 1 · subsurface 1
-- **Country:** DE 18 · US 17 · AU 13 · NZ 12 · SG 12 · GLOBAL 11 · ZA 9 · CA 8 · CH 8 · GB 8 · JP 8 · IE 6 · FI 5 · LU 4 · NL 4 · BE 3 · BR 3 · IT 3 · CL 2 · ES 2 · TH 2 · AFRICA 1 · CZ 1 · DK 1 · EU 1 · FR 1 · HK 1 · ID 1 · LT 1 · NO 1 · PL 1 · SI 1 · SK 1
+- **Kind:** download 47 · arcgis-featureserver 38 · wcs 17 · arcgis-mapserver 13 · stac 10 · 3dtiles 9 · i3s 9 · wfs 4 · arcgis-imageserver 4 · cog 4 · wms 4 · xyz 3 · ept 2 · copc 1 · laz 1
+- **Category:** elevation 62 · buildings3d 29 · buildings 15 · cadastre 11 · zoning 9 · roads 8 · structures 5 · basemap 4 · protected 4 · rail 4 · admin 3 · aerial 3 · water 3 · environment 2 · utilities 2 · landcover 1 · subsurface 1
+- **Country:** DE 18 · US 17 · NZ 12 · SG 12 · GLOBAL 11 · AU 9 · ZA 9 · CA 8 · CH 8 · GB 8 · JP 8 · IE 6 · FI 5 · LU 4 · NL 4 · BE 3 · BR 3 · IT 3 · CL 2 · ES 2 · TH 2 · AFRICA 1 · CZ 1 · DK 1 · EU 1 · FR 1 · HK 1 · ID 1 · LT 1 · NO 1 · PL 1 · SI 1 · SK 1
 
 ## What each check did
 - **wms / xyz:** GetCapabilities parsed and the layer is listed. A 256×256 GetMap or tile came back as an image that is not one flat colour (checked with Pillow).
@@ -39,7 +39,7 @@
 - **Point clouds, keyless:** IGN LiDAR HD COPC (FR) · USGS 3DEP EPT (US) · NOAA coastal EPT (US) · USGS TNM LAZ API (US) · swissSURFACE3D (CH) · NRW, Bavaria, Brandenburg LAZ (DE) · ARSO LAZ (SI) · ACT LiDAR 2024 (LU) · I3S point clouds for Northern Ireland, Christchurch, Geneva, Cantabria and Bratislava.
 - **Elevation:** LINZ national 1 m DEM and DSM as COG (NZ) · NRCan HRDEM, HRDEM mosaic and MRDEM through STAC (CA) · swissALTI3D, swissSURFACE3D raster and SWISSIMAGE 10 cm through STAC (CH) · Copernicus GLO-30 and GLO-90 COG (worldwide) · USGS 3DEP ImageServer, ČÚZK DMR5G ImageServer, NSW 5 m ImageServer · GSI DEM10B and DEM1A PNG tiles (JP) · INGV TINITALY WMS (IT) · Luxembourg 2024 DTM and DSM GeoTIFF · re-checked DTM WCS for BE-VL, five German states, ES, GB-EA, IT, NL-RWS, NO, PL, US, Australia (GA) and Africa (DE Africa).
 - **3D city models:** PLATEAU catalogue API, about 7,800 datasets in 307 cities. Besides buildings it includes roads LoD3, bridges, underground buildings and **underground utilities (manholes)**, all as 3D Tiles. Also swissBUILDINGS3D 3D Tiles, 3DBAG LoD2.2 3D Tiles, PDOK 3D Basisvoorziening buildings and terrain 3D Tiles, Helsinki 3D Tiles, and Esri OSM 3D Buildings and Open 3D Buildings (I3S, worldwide).
-- **Utilities:** Landgate SLIP Western Australia has Water Corporation sewer gravity pipes, water pipes and drainage pipes (ArcGIS query, plus a WFS). Also HIFLD US transmission lines and PLATEAU manholes in Nagaoka.
+- **Utilities:** HIFLD US transmission lines and PLATEAU manholes in Nagaoka.
 - **Cadastre:** SLA Singapore land parcels and airspace parcels (whole island, open) · NSW lots · Helsinki properties · Ireland freehold parcels · Cape Town and Western Cape erven · NRCan CLSS parcels on Canada Lands.
 - **Global downloads:** Overture buildings (GeoParquet), Microsoft and Google building footprints, TUM GlobalBuildingAtlas LoD1 (**CC BY-NC**, flagged non-commercial), and geoBoundaries.
 

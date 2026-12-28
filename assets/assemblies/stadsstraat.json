@@ -1,6 +1,7 @@
 {
   "naam": "stadsstraat",
   "omschrijving": "Stadsstraat 50 km/u: rijbaan 2 × 3,00 m asfalt met goten en trottoirbanden; links een trottoir, rechts een scheidingsberm, een vrijliggend fietspad en een sloot",
+  "omschrijving_en": "City street 50 km/h: carriageway 2 × 3.00 m asphalt with gutters and kerbs; a footway on the left, on the right a separating verge, a separate cycle track and a ditch",
   "bronnen": [
     "CROW ASVV 2021 (inrichting binnen de bebouwde kom); rijstrookbreedte, gootbreedte, bandopstand en trottoirbreedte zijn schattingen",
     "CROW Ontwerpwijzer fietsverkeer (publicatie 351): eenrichtingsfietspad 2,00 m bij 0–150 fietsers per spitsuur",

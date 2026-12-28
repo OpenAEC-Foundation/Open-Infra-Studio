@@ -1,0 +1,169 @@
+{
+  "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east19",
+    "checked": "2026-12-22T20:36:04.656226688+01:00",
+    "digest": "9242db9f55d95a9d",
+    "expect": {
+      "values": [
+        {
+          "equals": "Tähtvere kraav",
+          "id": "2015002",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "pond",
+          "id": "2015002",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Tähtvere kraav",
+          "id": "2015004",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "pond",
+          "id": "2015004",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "657825.935 6475340.612",
+          "id": "2015002",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "2 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        657540,
+        6475081,
+        657887,
+        6475406
+      ],
+      "crs": "EPSG:3301"
+    }
+  },
+  "countries": [
+    "EE"
+  ],
+  "coverage": {
+    "box": [
+      21.7,
+      57.5,
+      28.3,
+      59.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "ee-etak-water-body",
+  "label": {
+    "nl": "Stilstaand water (Estland, ETAK)"
+  },
+  "layers": [
+    {
+      "name": "etak:e_202_seisuveekogu_a"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "unique object ID of Estonian topographic database"
+      },
+      "kind": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "kood: 202 – waterbody"
+      },
+      "properties.name": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "nimetus – name of the object"
+      },
+      "properties.water_type": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "20 – impounded lake"
+      },
+      "status": {
+        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
+        "says": "kood: 202 – waterbody"
+      }
+    },
+    "identifier": [
+      "etak_id"
+    ],
+    "identity": "unknown",
+    "kind": "water_body",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "nimetus"
+      },
+      "water_type": {
+        "from": "tyyp",
+        "map": {
+          "10": "lake",
+          "20": "reservoir",
+          "30": "lake",
+          "60": "pond"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Standing water (Estonia, ETAK)",
+    "et": "Seisuveekogud (ETAK)"
+  },
+  "provider": "Maa- ja Ruumiamet",
+  "request_crs": "EPSG:3301",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+        "says": "ETAK andmed on avaandmed"
+      },
+      {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "Lepinguga nõustumine annab litsentsisaajale õiguse andmeid kasutada tasuta"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "kasutada andmeid ärilisel või mitte-ärilisel eesmärgil"
+      },
+      "copies": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      },
+      "public_sample": {
+        "at": "page https://geoportaal.maaruum.ee/avaandmete-litsents",
+        "says": "andmeid edasi levitada"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportaal.maaamet.ee/est/ruumiandmed/eesti-topograafia-andmekogu-p79.html",
+      "https://geoportaal.maaruum.ee/avaandmete-litsents"
+    ]
+  },
+  "url": "https://gsavalik.envir.ee/geoserver/etak/wfs"
+}

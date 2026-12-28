@@ -1,0 +1,266 @@
+{
+  "attribution": "Kadaster, Basisregistratie Grootschalige Topografie (BGT)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-107",
+    "checked": "2026-12-26T17:11:38.543234975+01:00",
+    "digest": "f7f78d350a604828",
+    "expect": {
+      "count": [
+        36,
+        36
+      ],
+      "values": [
+        {
+          "equals": "sea",
+          "id": "L0002.7490512664633abde05332a1e90a5e83",
+          "layer": "waterdeel",
+          "property": "water_type",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "L0002.7490512664633abde05332a1e90a5e83",
+          "layer": "waterdeel",
+          "property": "status",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "ditch",
+          "id": "W0661.8abeacd5439b757600000000a31302c6",
+          "layer": "waterdeel",
+          "property": "water_type",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "canal",
+          "id": "W0651.2bcc2442b06044adb77d5ab49aee2dee",
+          "layer": "waterdeel",
+          "property": "water_type",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "W0661.8abeacd5439b757600000000a313861f",
+          "layer": "waterdeel",
+          "property": "status",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "36 objects, 12 pieces of evidence found",
+    "sample": {
+      "area": [
+        110700,
+        552400,
+        111200,
+        552900
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "countries": [
+    "NL"
+  ],
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "repair-gap-4",
+  "form": 1,
+  "id": "nl-bgt-water",
+  "label": {
+    "en": "Water",
+    "nl": "Water"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "eind_registratie",
+          "op": "null"
+        },
+        {
+          "field": "type",
+          "op": "in",
+          "value": [
+            "zee",
+            "waterloop",
+            "watervlakte"
+          ]
+        },
+        {
+          "field": "plus_status",
+          "op": "!=",
+          "value": "historie"
+        }
+      ],
+      "name": "waterdeel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "identity": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Waterdeel (WTD)"
+      },
+      "properties.water_type": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/",
+        "says": "Algemene benaming voor een waterloop van beperkte breedte die stilstaand of slechts langzaam stromend water bevat."
+      },
+      "properties.water_type.otherwise": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Uitgestrekt oppervlak zout water."
+      },
+      "status.plus_status": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/imgeo/",
+        "says": "Situatie die ontstaat op het moment van verlening van een beschikking voor bouw of aanleg en duurt tot het moment waarop het object gereed is voor het beoogde gebruik."
+      },
+      "status.status": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Situatie waarin het object wordt / kan worden gebruikt voor het doel waarvoor het is gebouwd / aangelegd."
+      }
+    },
+    "identifier": [
+      "lokaal_id"
+    ],
+    "identity": "stable_across_deliveries",
+    "keep": [
+      "plus_type",
+      "relatieve_hoogteligging"
+    ],
+    "kind_from": {
+      "field": "status",
+      "map": {
+        "bestaand": "water_body"
+      }
+    },
+    "properties": {
+      "water_type": {
+        "from": "plus_type",
+        "map": {
+          "beek": "stream",
+          "haven": "harbour",
+          "kanaal": "canal",
+          "rivier": "river",
+          "sloot": "ditch"
+        },
+        "otherwise": {
+          "from": "type",
+          "map": {
+            "zee": "sea"
+          }
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Als kant water de begrenzing van objecten vormt, geldt dat dit een presentatie is van het laagst mogelijke streefpeil ter plaatse."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Bij het ontbreken van het OLR vormt het laagste streefpeil, eveneens onder verantwoording van Rijkswaterstaat, deze begrenzing."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Waar sprake is van meerdere streefpeilen, wordt uitgegaan van het laagste niveau of ondergrenspeil."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "De vermelde waarden voor kwaliteit zijn minimumwaarden."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Objecten met een lage positionele nauwkeurigheid: 40 cm x √2 = 56,6 cm, afgerond: 60 cm."
+        }
+      ]
+    },
+    "status": [
+      {
+        "field": "plus_status",
+        "map": {
+          "plan": "planned"
+        },
+        "optional": true
+      },
+      {
+        "field": "status",
+        "map": {
+          "bestaand": "existing"
+        },
+        "optional": true
+      }
+    ]
+  },
+  "name": {
+    "en": "Water bodies: sea, waterways and lakes (BGT waterdeel)",
+    "nl": "Zee, waterlopen en watervlakten (BGT)"
+  },
+  "note": {
+    "en": "Ditches that are usually dry and small drains are not in it, not even when there is water in them. The source has them, but here they would look like open water. So where you see nothing, there can still be a ditch. Along the North Sea the edge of the sea is the baseline of the law of the sea, not the waterline you see outside. Other water runs up to the quay. Where there is a bank, the edge belongs to the lowest level: the water can stand higher and be wider. A moat or town canal (gracht), a lake or a pond has no type here. For other water not every owner says whether it is a river, a ditch or a canal.",
+    "nl": "Greppels en droge sloten staan er niet in, ook niet als er water in staat. De bron heeft ze wel, maar hier zouden ze eruitzien als open water. Zie je niets, dan kan er dus toch een greppel liggen. Langs de Noordzee is de rand van de zee de basislijn uit het zeerecht, niet de waterlijn die je buiten ziet. Ander water loopt tot de kade. Is er een oever, dan hoort de rand bij het laagste peil: het water kan hoger staan en breder zijn. Een gracht, meer, plas, ven of vijver staat er zonder soort in. Van ander water zegt niet elke beheerder of het een rivier, sloot of kanaal is."
+  },
+  "request_crs": "EPSG:28992",
+  "revision": 4,
+  "subject": "water",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+        "says": "Naamsvermelding verplicht, Kadaster, Basisregistratie Grootschalige Topografie (BGT)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/kadaster/bgt/ogc/v1?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/ba8b66c9-5b11-4a15-90d6-73335029061d/formatters/xml",
+      "https://data.overheid.nl/dataset/84004-basisregistratie-grootschalige-topografie--bgt-",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://api.pdok.nl/kadaster/bgt/ogc/v1"
+}

@@ -1,0 +1,1321 @@
+{
+  "attribution": "Información geográfica propiedad de la Mancomunidad de la Comarca de Pamplona, CC BY 4.0",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west14",
+    "checked": "2026-12-22T14:17:02.075280539+01:00",
+    "digest": "66b5de5d488a12ac",
+    "expect": {
+      "values": [
+        {
+          "equals": 0.15,
+          "id": "ATUB0018898",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.8,
+          "id": "ATUB0018990",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.15,
+          "id": "ATUB0018805",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.1,
+          "id": "ATUB0018897",
+          "property": "diameter",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "7 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        613100,
+        4741600,
+        613400,
+        4741900
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -1.93,
+      42.64,
+      -1.36,
+      43.02
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-pamplona-water-main",
+  "label": {
+    "en": "Water mains",
+    "nl": "Waterleidingen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "FICTICIO",
+          "op": "=",
+          "value": 0
+        }
+      ],
+      "name": "IDENA:REDABA_Lin_Tuberia"
+    }
+  ],
+  "limits": {
+    "page_size": 1000,
+    "requests_per_minute": 60
+  },
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Lin_Tuberia.xml",
+        "says": "Elemento principal"
+      },
+      "identifier": {
+        "at": "field IDTUBERIA",
+        "says": "IDTUBERIA"
+      },
+      "kind": {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Lin_Tuberia.xml",
+        "says": "Red de abastecimiento de la MCP"
+      },
+      "properties.diameter": {
+        "at": "field DIAMETRO",
+        "says": "DIAMETRO"
+      },
+      "properties.diameter.defined": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in millimetres in the state rules for water supply pipes (tables of the 1974 gazette, by material) minus DIAMETRO, for 40 water mains drawn at random: 40 are exactly such a size. Of all 1925, 99.3 % are. The series 63, 75, 90, 110 and 125, 150, 200 exists in millimetres only.",
+            "rows": [
+              {
+                "id": "ATUB0015746",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0000140",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0010739",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0007144",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0010692",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0014757",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0014841",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0315403",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0012421",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0008623",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0008595",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "ATUB0021408",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0003558",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0015040",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0003604",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0018787",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0324312",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0018903",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0314057",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0003539",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0009244",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0315363",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0015001",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0012448",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0006090",
+                "reference": 0.08,
+                "value": 80
+              },
+              {
+                "id": "ATUB0015944",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0007640",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0182070",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0014812",
+                "reference": 0.04,
+                "value": 40
+              },
+              {
+                "id": "ATUB0010660",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0007678",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0021763",
+                "reference": 0.08,
+                "value": 80
+              },
+              {
+                "id": "ATUB0003507",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0003506",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0018968",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0015732",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0014998",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0001109",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0010668",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0010752",
+                "reference": 0.15,
+                "value": 150
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in the tables of the gazette, read anew from its pages (by material: cast iron, steel, PVC, polyethylene; all tables together for the rest), minus DIAMETRO, for 60 water mains drawn at random outside the area of the first measurement: 58 are exactly such a size in millimetres. The misses are sizes the tables do not hold, such as 32 and 1400. Of all 23986 with a diameter 97.4 % are such a size in millimetres; read in centimetres 39.1 % would be, and thousands of village mains would be 1 to 2.5 m wide. The tables call these numbers the nominal diameter (DN), for plastics the outside diameter.",
+            "rows": [
+              {
+                "id": "ATUB0317385",
+                "reference": 0.09,
+                "value": 90.0
+              },
+              {
+                "id": "ATUB0001017",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0321966",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0012388",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0020911",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "ATUB0004615",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0020954",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0008058",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0011127",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0011088",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0017954",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0016754",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0020166",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0020508",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0022847",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0031202",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0001194",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0089655",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0021346",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0320192",
+                "reference": 1.0,
+                "value": 1400.0
+              },
+              {
+                "id": "ATUB0004817",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0004160",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0007728",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0059088",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0017908",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0021487",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0005906",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0018479",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0008551",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0315127",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0081637",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "ATUB0029630",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0003914",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0022068",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0008034",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0005842",
+                "reference": 0.8,
+                "value": 800.0
+              },
+              {
+                "id": "ATUB0020934",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0010812",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0022852",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0009885",
+                "reference": 0.04,
+                "value": 32.0
+              },
+              {
+                "id": "ATUB0020813",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0004346",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0007736",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0005185",
+                "reference": 0.4,
+                "value": 400.0
+              },
+              {
+                "id": "ATUB0029395",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0324473",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0001820",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "ATUB0005279",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "ATUB0003927",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0018535",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0017595",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0016479",
+                "reference": 0.3,
+                "value": 300.0
+              },
+              {
+                "id": "ATUB0018021",
+                "reference": 0.09,
+                "value": 90.0
+              },
+              {
+                "id": "ATUB0019243",
+                "reference": 0.09,
+                "value": 90.0
+              },
+              {
+                "id": "ATUB0017916",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "ATUB0024895",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0314406",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0313031",
+                "reference": 0.8,
+                "value": 800.0
+              },
+              {
+                "id": "ATUB0018129",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0016816",
+                "reference": 0.1,
+                "value": 100.0
+              }
+            ],
+            "sample": {
+              "area": [
+                591797,
+                4723419,
+                622106,
+                4759433
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.diameter.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 40,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in millimetres in the state rules for water supply pipes (tables of the 1974 gazette, by material) minus DIAMETRO, for 40 water mains drawn at random: 40 are exactly such a size. Of all 1925, 99.3 % are. The series 63, 75, 90, 110 and 125, 150, 200 exists in millimetres only.",
+            "rows": [
+              {
+                "id": "ATUB0015746",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0000140",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0010739",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0007144",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0010692",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0014757",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0014841",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0315403",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0012421",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0008623",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0008595",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "ATUB0021408",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0003558",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0015040",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0003604",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0018787",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0324312",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0018903",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0314057",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0003539",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0009244",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0315363",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0015001",
+                "reference": 0.25,
+                "value": 250
+              },
+              {
+                "id": "ATUB0012448",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0006090",
+                "reference": 0.08,
+                "value": 80
+              },
+              {
+                "id": "ATUB0015944",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0007640",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0182070",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0014812",
+                "reference": 0.04,
+                "value": 40
+              },
+              {
+                "id": "ATUB0010660",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0007678",
+                "reference": 0.1,
+                "value": 100
+              },
+              {
+                "id": "ATUB0021763",
+                "reference": 0.08,
+                "value": 80
+              },
+              {
+                "id": "ATUB0003507",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0003506",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0018968",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "ATUB0015732",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0014998",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0001109",
+                "reference": 0.15,
+                "value": 150
+              },
+              {
+                "id": "ATUB0010668",
+                "reference": 0.063,
+                "value": 63
+              },
+              {
+                "id": "ATUB0010752",
+                "reference": 0.15,
+                "value": 150
+              }
+            ],
+            "sample": {
+              "area": [
+                606000,
+                4737000,
+                615500,
+                4743700
+              ],
+              "crs": "EPSG:25830"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://www.boe.es/boe/dias/1974/10/03/pdfs/A20125-20142.pdf",
+              "unit": "m"
+            },
+            "by": "checker-west11",
+            "expect": [
+              -0.0001,
+              0.0001
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "The nearest nominal size in the tables of the gazette, read anew from its pages (by material: cast iron, steel, PVC, polyethylene; all tables together for the rest), minus DIAMETRO, for 60 water mains drawn at random outside the area of the first measurement: 58 are exactly such a size in millimetres. The misses are sizes the tables do not hold, such as 32 and 1400. Of all 23986 with a diameter 97.4 % are such a size in millimetres; read in centimetres 39.1 % would be, and thousands of village mains would be 1 to 2.5 m wide. The tables call these numbers the nominal diameter (DN), for plastics the outside diameter.",
+            "rows": [
+              {
+                "id": "ATUB0317385",
+                "reference": 0.09,
+                "value": 90.0
+              },
+              {
+                "id": "ATUB0001017",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0321966",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0012388",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0020911",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "ATUB0004615",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0020954",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0008058",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0011127",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0011088",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0017954",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0016754",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0020166",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0020508",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0022847",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0031202",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0001194",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0089655",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0021346",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0320192",
+                "reference": 1.0,
+                "value": 1400.0
+              },
+              {
+                "id": "ATUB0004817",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0004160",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0007728",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0059088",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0017908",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0021487",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0005906",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0018479",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0008551",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0315127",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0081637",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "ATUB0029630",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0003914",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0022068",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0008034",
+                "reference": 0.08,
+                "value": 80.0
+              },
+              {
+                "id": "ATUB0005842",
+                "reference": 0.8,
+                "value": 800.0
+              },
+              {
+                "id": "ATUB0020934",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0010812",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0022852",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0009885",
+                "reference": 0.04,
+                "value": 32.0
+              },
+              {
+                "id": "ATUB0020813",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0004346",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0007736",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0005185",
+                "reference": 0.4,
+                "value": 400.0
+              },
+              {
+                "id": "ATUB0029395",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0324473",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0001820",
+                "reference": 0.063,
+                "value": 63.0
+              },
+              {
+                "id": "ATUB0005279",
+                "reference": 0.25,
+                "value": 250.0
+              },
+              {
+                "id": "ATUB0003927",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0018535",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0017595",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0016479",
+                "reference": 0.3,
+                "value": 300.0
+              },
+              {
+                "id": "ATUB0018021",
+                "reference": 0.09,
+                "value": 90.0
+              },
+              {
+                "id": "ATUB0019243",
+                "reference": 0.09,
+                "value": 90.0
+              },
+              {
+                "id": "ATUB0017916",
+                "reference": 0.05,
+                "value": 50.0
+              },
+              {
+                "id": "ATUB0024895",
+                "reference": 0.2,
+                "value": 200.0
+              },
+              {
+                "id": "ATUB0314406",
+                "reference": 0.15,
+                "value": 150.0
+              },
+              {
+                "id": "ATUB0313031",
+                "reference": 0.8,
+                "value": 800.0
+              },
+              {
+                "id": "ATUB0018129",
+                "reference": 0.1,
+                "value": 100.0
+              },
+              {
+                "id": "ATUB0016816",
+                "reference": 0.1,
+                "value": 100.0
+              }
+            ],
+            "sample": {
+              "area": [
+                591797,
+                4723419,
+                622106,
+                4759433
+              ],
+              "crs": "EPSG:25830"
+            }
+          }
+        }
+      },
+      "properties.installed": {
+        "at": "field FECHAINSTA",
+        "says": "FECHAINSTA"
+      },
+      "properties.installed.missing": {
+        "at": "field FECHAINSTA",
+        "says": "0"
+      },
+      "properties.material": {
+        "at": "field MATERIAL",
+        "says": "Fundición nodular"
+      },
+      "status": {
+        "at": "field ESTADOSERV",
+        "says": "En servicio"
+      }
+    },
+    "identifier": [
+      "IDTUBERIA"
+    ],
+    "identity": "unknown",
+    "kind": "water_main",
+    "position": null,
+    "properties": {
+      "diameter": {
+        "from": "DIAMETRO",
+        "range": [
+          0.015,
+          2.0
+        ],
+        "unit": "mm"
+      },
+      "installed": {
+        "from": "FECHAINSTA",
+        "missing": [
+          0
+        ]
+      },
+      "material": {
+        "from": "MATERIAL",
+        "map": {
+          "Acero": "steel",
+          "Acero galvanizado": "galvanised_iron",
+          "Acero inoxidable": "steel",
+          "Fibrocemento": "asbestos_cement",
+          "Fundición gris": "cast_iron",
+          "Fundición nodular": "ductile_iron",
+          "Fundición nodular acerrojada": "ductile_iron",
+          "Hormigon armado": "concrete",
+          "Hormigón armado camisa chapa": "concrete",
+          "PVC": "pvc",
+          "Polietileno alta densidad": "pe",
+          "Polietileno baja densidad": "pe",
+          "Polietileno media densidad": "pe",
+          "Poliéster reforzado con fibra de vidrio": "grp"
+        }
+      }
+    },
+    "status": {
+      "field": "ESTADOSERV",
+      "map": {
+        "Anulada": "disused",
+        "En proyecto": "planned",
+        "En servicio": "existing",
+        "Fuera de servicio": "disused"
+      }
+    }
+  },
+  "name": {
+    "en": "Water mains of Pamplona and around with diameter and material",
+    "es": "Tuberías de abastecimiento, Comarca de Pamplona"
+  },
+  "provider": "Mancomunidad de la Comarca de Pamplona (IDENA)",
+  "request_crs": "EPSG:25830",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAREDABA_Lin_Tuberia.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNAREDABA_Lin_Tuberia.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://idena.navarra.es/ogc/wfs?service=WFS"
+}

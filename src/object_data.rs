@@ -1,4 +1,50 @@
-use ocs_plugin_api::host::{codec::EntityType, XDataValue};
+use ocs_plugin_api::host::{codec::EntityType, ExtendedDataRecord, XDataValue};
+
+use crate::gis::vector::AreaId;
+
+pub const PART_APP: &str = "OPENINFRA-PART";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Outline(AreaId),
+    Hole(AreaId),
+    Symbol,
+}
+
+impl Part {
+    fn told(self) -> String {
+        match self {
+            Part::Outline(area) => format!("outline={:016x}", area.0),
+            Part::Hole(area) => format!("hole={:016x}", area.0),
+            Part::Symbol => "symbol".into(),
+        }
+    }
+
+    fn read(told: &str) -> Option<Part> {
+        let (word, area) = told.split_once('=').unwrap_or((told, ""));
+        let area = || u64::from_str_radix(area, 16).ok().map(AreaId);
+        match word {
+            "outline" => area().map(Part::Outline),
+            "hole" => area().map(Part::Hole),
+            "symbol" => Some(Part::Symbol),
+            _ => None,
+        }
+    }
+
+    pub fn of(e: &EntityType) -> Option<Part> {
+        let record = e.common().extended_data.get_record(PART_APP)?;
+        record.values.iter().find_map(|v| match v {
+            XDataValue::String(s) => Part::read(s),
+            _ => None,
+        })
+    }
+
+    pub fn mark(self, e: &mut EntityType) {
+        let mut record = ExtendedDataRecord::new(PART_APP);
+        record.add_value(XDataValue::String(self.told()));
+        e.common_mut().extended_data.upsert_record(record);
+    }
+}
 
 pub(crate) fn fields(e: &EntityType) -> impl DoubleEndedIterator<Item = (&str, &str)> {
     e.common()

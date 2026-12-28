@@ -57,7 +57,7 @@ def plugins(profile):
     for folder, (manifest, library) in PLUGINS.items():
         built = REPO / "target" / profile / library
         if not built.exists():
-            sys.exit(f"{built} is missing: cargo build --{profile} --locked -p open-infra, then -p open-infra-civiel")
+            sys.exit(f"{built} is missing: cargo build --{profile} --locked -p open-infra-gis -p open-infra-civiel")
         (bundle / folder).mkdir(parents=True, exist_ok=True)
         shutil.copy(manifest, bundle / folder / "plugin.toml")
         shutil.copy(built, bundle / folder / library)

@@ -1,0 +1,93 @@
+{
+  "attribution": "Instituto Pereira Passos, PCRJ (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-latam2-brazil-a",
+    "checked": "2026-12-22T20:21:58.788529668+01:00",
+    "digest": "8bf8dab047b224a4",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://pgeo3.rio.rj.gov.br/arcgis/services/Imagens/Mosaico_2024/ImageServer/WMSServer?service=WMS&version=1.3.0&request=GetMap&layers=Mosaico_2024&styles=&crs=EPSG:31983&bbox=681565,7463745,681821,7464001&width=512&height=512&format=image/png",
+          "id": "681565 7463745 681821 7464001",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        681565.0,
+        7463745.0,
+        681821.0,
+        7464001.0
+      ],
+      "crs": "EPSG:31983"
+    }
+  },
+  "countries": [
+    "BR"
+  ],
+  "coverage": {
+    "box": [
+      -43.8,
+      -23.09,
+      -43.09,
+      -22.74
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "br-rio-aerial",
+  "label": {
+    "en": "Aerial photo 2024 (Rio de Janeiro)",
+    "nl": "Luchtfoto 2024 (Rio de Janeiro)"
+  },
+  "layers": [
+    {
+      "name": "Mosaico_2024"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "True orthophotos 2024, 15 cm, Rio de Janeiro",
+    "pt": "Mosaico de trueortofotos 2024, Rio de Janeiro"
+  },
+  "provider": "Instituto Pereira Passos, Prefeitura da Cidade do Rio de Janeiro",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://siurb.rio/portal/sharing/rest/content/items/4321d773ef56481a94653be24b8dcbee?f=json",
+        "says": "CC BY 4.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://siurb.rio/portal/sharing/rest/content/items/4321d773ef56481a94653be24b8dcbee?f=json",
+        "says": "CC BY 4.0"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://siurb.rio/portal/sharing/rest/content/items/4321d773ef56481a94653be24b8dcbee?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://pgeo3.rio.rj.gov.br/arcgis/services/Imagens/Mosaico_2024/ImageServer/WMSServer?service=WMS"
+}

@@ -11,10 +11,14 @@ use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 use crate::civiel::as_profiel::{Alignment, Pvi};
 use crate::civiel::heights::{HeightReference, HeightReferences};
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
+use crate::gis::gwsw;
+use crate::datum::Datum;
+use crate::things::datums::{self, Converted};
 use crate::gis::site::Site;
 use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
+use crate::profielkader::kind_of_label;
 use crate::object_data::DrawingPoint;
 use crate::things::views::ifc::{self as things_ifc, Measure, Plan, Solid};
 use alignment::{HSeg, VKind, VSeg};
@@ -52,6 +56,25 @@ pub struct Report {
     pub things: BTreeMap<String, usize>,
     pub without_body: BTreeMap<String, usize>,
     pub things_skipped: BTreeMap<String, usize>,
+    pub datums: Vec<String>,
+}
+
+fn left_out(reason: &str) -> &str {
+    let english = match reason {
+        "lege mesh" => "empty mesh",
+        "lege tekst" => "empty text",
+        "kaartbeeld (raster)" => "map image (raster)",
+        "arcering" => "hatch",
+        "blokverwijzing" => "block reference",
+        "maatvoering" => "dimension",
+        "ander DWG-type" => "other DWG type",
+        "tekst" => "text",
+        "profiel- en dwarsprofielweergave" => "profile and cross section views",
+        "tekenblad en profielkader" => "sheet and profile frame",
+        "profieltype" => "cross section type",
+        _ => reason,
+    };
+    crate::lang::tr(reason, english)
 }
 
 impl Report {
@@ -76,18 +99,25 @@ impl Report {
             self.path.display()
         );
         if !self.skipped.is_empty() {
-            let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{k} {v}")).collect();
+            let sk: Vec<String> = self.skipped.iter().map(|(k, v)| format!("{} {v}", left_out(k))).collect();
             s.push_str(&format!("; {}: {}", tr("niet in IFC", "not in IFC"), sk.join(", ")));
         }
         let listed = |m: &BTreeMap<String, usize>| m.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", ");
         if !self.things.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen", "things"), listed(&self.things)));
         }
+        let flat: usize = self.without_body.values().sum();
+        if flat > 0 {
+            s.push_str(&format!(". {flat} {} {} {}", tr("van de", "of the"), self.things.values().sum::<usize>(), tr("dingen hebben alleen hun vorm in plan, geen 3D-lichaam", "things have only their plan shape, no 3D body")));
+        }
         for (sentence, n) in &self.without_body {
             s.push_str(&format!(". {n}× {sentence}"));
         }
         if !self.things_skipped.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
+        }
+        for sentence in &self.datums {
+            s.push_str(&format!(". {sentence}"));
         }
         if let Some(warning) = &self.height_warning {
             s.push_str(&format!(". {warning}"));
@@ -112,7 +142,7 @@ fn stage(src: &Source, opt: &Options, path: &Path) -> Result<(Report, crate::out
 }
 
 pub fn export<W: Write>(src: &Source, opt: &Options, out: W, report: &mut Report) -> io::Result<W> {
-    let plan = opt.things && src.doc.model_space_entities().any(|e| e.common().extended_data.get_record(crate::things::record::APP).is_some());
+    let plan = opt.things && src.doc.model_space_entities().any(|e| crate::things::record::carried_by(e));
     let mut x = Exporter::new(src, out, plan)?;
     x.run(opt, report)?;
     report.instances = x.step.count();
@@ -180,6 +210,7 @@ impl Geo {
     fn is_3d(&self) -> bool {
         match self {
             Geo::Curve { pts, mids, .. } => pts.iter().chain(mids.iter().flatten()).any(|p| p[2].abs() > 1e-9),
+            Geo::Mesh { verts, .. } => verts.iter().any(|p| p[2].abs() > 1e-9),
             _ => true,
         }
     }
@@ -215,7 +246,7 @@ fn mesh(verts: Vec<[f64; 3]>, faces: impl IntoIterator<Item = Vec<usize>>) -> Re
 
 fn bulge_curve(v: &[([f64; 3], f64)], closed: bool) -> Result<Geo, &'static str> {
     if v.len() < 2 {
-        return Err("lege lijn");
+        return Err(crate::lang::tr("lege lijn", "empty line"));
     }
     let pts: Vec<[f64; 3]> = v.iter().map(|(p, _)| *p).collect();
     let n = if closed { v.len() } else { v.len() - 1 };
@@ -234,7 +265,7 @@ fn bulge_curve(v: &[([f64; 3], f64)], closed: bool) -> Result<Geo, &'static str>
 
 fn polyline(pts: Vec<[f64; 3]>, closed: bool) -> Result<Geo, &'static str> {
     if pts.len() < 2 {
-        return Err("lege lijn");
+        return Err(crate::lang::tr("lege lijn", "empty line"));
     }
     let n = if closed { pts.len() } else { pts.len() - 1 };
     Ok(Geo::Curve { pts, mids: vec![None; n], closed })
@@ -268,7 +299,6 @@ fn plain(s: &str) -> String {
 }
 
 fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
-    use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment as H;
     let p = |v: &ocs_plugin_api::host::codec::Vector3| fr.p(v.x, v.y, v.z);
     let or_line = |g: Result<Geo, &'static str>, verts: Vec<[f64; 3]>| match g {
         Err(_) if verts.len() >= 2 => polyline(verts, false),
@@ -348,15 +378,11 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
             Ok(Geo::Point([x, y], height))
         }
         EntityType::Text(t) => {
-            let at = match (t.horizontal_alignment, t.alignment_point) {
-                (H::Left, _) | (_, None) => t.insertion_point,
-                (_, Some(a)) => a,
-            };
             let value = t.value.trim().to_string();
             if value.is_empty() {
                 return Err("lege tekst");
             }
-            Ok(Geo::Text { at: p(&at), value, rotation: t.rotation })
+            Ok(Geo::Text { at: p(&crate::emit::text_anchor(t)), value, rotation: t.rotation })
         }
         EntityType::MText(t) => {
             let value = plain(&t.value);
@@ -413,6 +439,11 @@ fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
     d.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())
 }
 
+fn shown(d: &Data, key: &str) -> Option<String> {
+    let object = if get(d, "corridor").is_some() { "corridor" } else { key };
+    get(d, key).map(|v| crate::lang::shown_name(object, key, v).into_owned())
+}
+
 fn road_of(d: &Data) -> Option<String> {
     match (get(d, "corridor"), get(d, "as_handle")) {
         (Some(c), Some(axis)) => Some(format!("{c} #{}", axis.to_ascii_uppercase())),
@@ -421,7 +452,17 @@ fn road_of(d: &Data) -> Option<String> {
     }
 }
 
-fn sewer_props(d: &Data) -> Data {
+fn road_name(road: &str) -> String {
+    let stored = crate::civiel::corridor::from_index_key(road).0.to_string();
+    ["kruispunt", "rotonde"].iter().fold(stored, |name, kind| crate::lang::shown_name(kind, kind, &name).into_owned())
+}
+
+fn unstated(layer: &str, d: &Data) -> gwsw::Unstated {
+    gwsw::Unstated::by_source(layer, |k| get(d, k).map(str::to_string))
+}
+
+fn sewer_props(layer: &str, d: &Data) -> Data {
+    let unstated = unstated(layer, d);
     let pick = |keys: &[&str]| keys.iter().find_map(|k| get(d, k)).map(str::to_string);
     let mut out = Data::new();
     for (name, keys) in [
@@ -443,7 +484,12 @@ fn sewer_props(d: &Data) -> Data {
         ("Depth", &["diepte"]),
         ("ManholeSize", &["afmeting", "breedte_put"]),
     ] {
-        if let Some(v) = pick(keys) {
+        let unsaid = match name {
+            "System" if unstated.system => Some(gwsw::SYSTEM_NOT_GIVEN),
+            "ManholeSize" if unstated.size => Some(gwsw::SIZE_NOT_GIVEN),
+            _ => None,
+        };
+        if let Some(v) = unsaid.map(|words| gwsw::told(words).to_string()).or_else(|| pick(keys)) {
             out.push((name.to_string(), v));
         }
     }
@@ -521,7 +567,8 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
             && !is_mesh
             && matches!(geo, Geo::Curve { .. })
             && ln.element == "G"
-            && ["verschuiving_m", "corridor", "ontwerpprofiel"].iter().all(|k| get(data, k).is_none()) =>
+            && ["verschuiving_m", "corridor"].iter().all(|k| get(data, k).is_none())
+            && kind_of_label(|key| get(data, key)).is_none() =>
         {
             Class { role: Role::Axis, ..class("IfcAlignment", None, ot) }
         }
@@ -541,7 +588,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "VH" if is_mesh && get(data, "laag").is_some() => {
             class("IfcCourse", Some(if get(data, "rol") == Some("verharding") { "PAVEMENT" } else { "USERDEFINED" }), get(data, "laag").map(str::to_string))
         }
-        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), get(data, "oppervlak").map(str::to_string)) },
+        "VH" | "GW" if is_mesh && get(data, "oppervlak").is_some() => Class { role: Role::Terrain, ..class("IfcGeographicElement", Some("USERDEFINED"), shown(data, "oppervlak")) },
         "GW" if o.starts_with("WATERGANG") && (is_mesh || road_of(data).is_some()) => class("IfcGeographicElement", Some("USERDEFINED"), ot),
         "VH" => match o {
             _ if o.starts_with("ONVERHARD") => class("IfcGeographicElement", Some("TERRAIN"), ot),
@@ -556,6 +603,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
         "KL" => klic(o, ot, ln.element == "S"),
         "RI" => match o {
             _ if o.contains("STROMINGSRICHTING") => annotation("SYMBOL", ot),
+            "OVERIG" if get(data, "type").is_some_and(|kind| kind.to_ascii_lowercase().contains("kolk")) => class("IfcDistributionChamberElement", Some("SUMP"), ot),
             _ if o.contains("PUT") => class("IfcDistributionChamberElement", Some("MANHOLE"), ot),
             _ if o.contains("KOLK") => class("IfcDistributionChamberElement", Some("SUMP"), ot),
             _ if o.contains("GOOT") => class("IfcPipeSegment", Some("GUTTER"), ot),
@@ -986,7 +1034,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let item = match (geo, e) {
             (Geo::Curve { pts, closed: false, .. }, _) if pts.len() >= 2 => {
                 let (Some(b0), Some(b1)) = (num("bob_van").or_else(|| num("bob_beginpunt_leiding")), num("bob_eindpunt_leiding").or_else(|| num("bob_naar"))) else { return Ok(None) };
-                let inner = num("binnendiameter").or_else(|| num("breedte_leiding")).filter(|d| *d > 10.0).map(|d| d / 1000.0);
+                let inner = num("binnendiameter").or_else(|| num("breedte_leiding")).or_else(|| num("diameter")).filter(|d| *d > 10.0).map(|d| d / 1000.0);
                 let Some(d) = inner else { return Ok(None) };
                 let t = num("wanddikte").unwrap_or(0.0).max(0.0) / 1000.0;
                 let (a, b) = (pts[0], pts[pts.len() - 1]);
@@ -1000,7 +1048,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let top = num("maaiveld").or_else(|| num("maaiveldhoogte"));
                 let bottom = num("bob_laagst").or_else(|| top.zip(num("hoogte_put")).map(|(t, h)| t - h / 1000.0));
                 let (Some(top), Some(bottom)) = (top, bottom) else { return Ok(None) };
-                if top <= bottom {
+                if top <= bottom || unstated(&e.common().layer, data).size {
                     return Ok(None);
                 }
                 let at = self.fr.p(c.center.x, c.center.y, 0.0);
@@ -1022,7 +1070,7 @@ impl<'a, W: Write> Exporter<'a, W> {
     fn psets(&mut self, object: Uuid, prefix: &str, owner: Id, layer: &str, ln: Option<&LayerName>, data: &Data) -> io::Result<()> {
         let mut nlcs_props: Data = vec![("Laag".into(), layer.to_string())];
         if let Some(ln) = ln {
-            nlcs_props.push(("Status".into(), format!("{} ({})", ln.status.code(), ln.status.label())));
+            nlcs_props.push(("Status".into(), format!("{} ({})", ln.status.code(), ln.status.nlcs_label())));
             nlcs_props.push(("Discipline".into(), ln.discipline.clone()));
             nlcs_props.push(("Hoofdgroep".into(), format!("{} ({})", ln.group, nlcs::group_name(&ln.group))));
             nlcs_props.push(("Object".into(), ln.object.clone()));
@@ -1030,7 +1078,8 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
         self.pset(object, &format!("{prefix}nlcs"), "OpenInfra_NLCS", &nlcs_props, owner)?;
         if !data.is_empty() {
-            self.pset(object, &format!("{prefix}data"), "OpenInfra_ObjectData", data, owner)?;
+            let read: Data = data.iter().map(|(k, v)| (k.clone(), shown(data, k).unwrap_or_else(|| v.clone()))).collect();
+            self.pset(object, &format!("{prefix}data"), "OpenInfra_ObjectData", &read, owner)?;
         }
         Ok(())
     }
@@ -1106,6 +1155,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let things_on = opt.things;
         let mut skip = |r: &str| *report.skipped.entry(r.to_string()).or_insert(0) += 1;
         let library_part = host::output_parts(doc, fr.f);
+        let road_lines = crate::hoeveelheden::RoadLines::of(doc, fr.f, &|_| true);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
             if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) || (things_on && things_ifc::is_thing(e)) {
@@ -1135,16 +1185,16 @@ impl<'a, W: Write> Exporter<'a, W> {
                 },
                 None => (nlcs::parse_layer(&layer).ok(), None),
             };
-            let data = attributes(fields);
-            if get(&data, "ontwerpprofiel").is_some() {
+            if crate::profielkader::is_profile_data(&fields) {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }
+            let data = attributes(fields);
             if get(&data, "bladen").is_some() {
                 skip("tekenblad en profielkader");
                 continue;
             }
-            if opt.no_texts && get(&data, "label").is_some() && get(&data, "vingerafdruk").is_some() {
+            if opt.no_texts && kind_of_label(|key| get(&data, key)).is_some() {
                 skip("tekst");
                 continue;
             }
@@ -1179,7 +1229,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 cl = annotation("USERDEFINED", cl.object_type.clone());
             }
             let elevations = match &geo {
-                Geo::Mesh { .. } => true,
+                Geo::Mesh { .. } => geo.is_3d() || HeightReference::from_object(e).known(),
                 Geo::Curve { .. } => get(&data, "corridor").is_some()
                     || (geo.is_3d() && !crate::civiel::landmeten::is_cross(e)),
                 Geo::Point(_, Some(z)) => matches!(e, EntityType::Point(_)) || *z != 0.0,
@@ -1187,7 +1237,11 @@ impl<'a, W: Write> Exporter<'a, W> {
             };
             let sewer = matches!(cl.ifc, "IfcPipeSegment" | "IfcDistributionChamberElement");
             if elevations && !sewer {
-                heights.include(e);
+                if road_lines.designed(e) {
+                    heights.add(HeightReference::as_ground());
+                } else {
+                    heights.include(e);
+                }
             }
             let id = get(&data, "identificatie").or_else(|| get(&data, "lokaal_id")).map(str::to_string);
             let bro = get(&data, "bro_id").map(str::to_string);
@@ -1222,11 +1276,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                         (Role::Terrain, Some(name)) => name.to_string(),
                         (Role::Building, _) => format!("{} {}", crate::lang::tr("Pand", "Building"), id.clone().unwrap_or_default()).trim().to_string(),
                         (Role::Stratum, _) => get(&data, "grondsoort").or_else(|| get(&data, "grondsoort_nen")).map(str::to_string).unwrap_or_else(|| cl.object_type.clone().unwrap_or_default()),
-                        _ => get(&data, "naam")
-                            .or_else(|| get(&data, "name"))
-                            .or_else(|| get(&data, "put"))
-                            .or_else(|| get(&data, "leiding"))
-                            .map(str::to_string)
+                        _ => ["naam", "name", "put", "leiding"]
+                            .iter()
+                            .find_map(|key| shown(&data, key))
                             .or_else(|| match &geo {
                                 Geo::Text { value, .. } => Some(value.clone()),
                                 _ => None,
@@ -1271,7 +1323,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let gwsw = ln.as_ref().is_some_and(|l| l.group == "RI")
                     && get(&data, "riool").is_none()
                     && ["bob_beginpunt_leiding", "bob_eindpunt_leiding", "maaiveldhoogte"].iter().any(|k| get(&data, k).is_some());
-                if elevations || body.is_some() || gwsw || !sewer_props(&data).is_empty() {
+                if elevations || body.is_some() || gwsw || !sewer_props(&layer, &data).is_empty() {
                     let reference = HeightReference::from_object(e);
                     heights.add(if !reference.known() && gwsw { HeightReference::nap() } else { reference });
                 }
@@ -1288,7 +1340,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let pvis = if al.name.is_empty() { None } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
             if let Some(id) = self.alignment(e, &al, data, pvis.as_deref())? {
                 if pvis.is_some() {
-                    heights.unspecified();
+                    heights.add(HeightReference::as_ground());
                 }
                 alignments.push(id);
                 alignment_ids.insert(al.name.clone(), id);
@@ -1429,7 +1481,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             *report.classes.entry(if gr.class.role == Role::Building { "IfcBuilding".into() } else { gr.class.ifc.to_string() }).or_insert(0) += 1;
             let (layer, ln, data) = (gr.layer.clone(), gr.ln.clone(), std::mem::take(&mut gr.data));
             self.psets(object, "", id, &layer, ln.as_ref(), &data)?;
-            let sewer = sewer_props(&data);
+            let sewer = sewer_props(&layer, &data);
             if !sewer.is_empty() {
                 self.pset(object, "riool", "OpenInfra_Sewer", &sewer, id)?;
             }
@@ -1474,8 +1526,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         for name in names {
             let lead = identity::derive(self.ids.drawing(), &format!("road:{name}"));
             let g = self.guid(lead, "road");
-            let shown = crate::civiel::corridor::from_index_key(name).0;
-            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(shown), self.c.placement))?;
+            let road = self.step.add("IFCROAD", &format!("{g},$,{},$,$,{},$,$,.ELEMENT.,$", text(&road_name(name)), self.c.placement))?;
             let mut members = roads.get(name).cloned().unwrap_or_default();
             if let Some(rp) = road_parts.get(name) {
                 members.extend(&rp.members);
@@ -1535,6 +1586,10 @@ impl<'a, W: Write> Exporter<'a, W> {
         let deliveries = things_ifc::deliveries_in(store, &kinds).map_err(io::Error::other)?;
         let ground = crate::things::ground::Ground::read(doc, self.src.f).map_err(io::Error::other)?;
         let datum = things_ifc::datum(&found, &kinds, self.src.site.and_then(crate::things::place::project_datum), ground.as_ref());
+        let mut converted = datum.map(|to| Converted::new(to, datums::place(self.src.site.cloned(), self.src.f)));
+        let middle = found.iter().find_map(things_ifc::spot);
+        let raised = middle.zip(ground.as_ref()).and_then(|(at, g)| converted.as_mut()?.ground(g, at));
+        let ground = raised.or(ground);
         let fr = self.fr;
         let to_map = |x: f64, y: f64| {
             let p = fr.p(x, y, 0.0);
@@ -1543,16 +1598,22 @@ impl<'a, W: Write> Exporter<'a, W> {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
         let mut sayings = crate::things::originals::Sayings::new(store);
         let said: std::collections::BTreeMap<_, _> = found.iter().map(|t| (t.id, sayings.of(&t.record))).filter(|(_, s)| !s.is_empty()).collect();
-        let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
+        let cx = things_ifc::Context { kinds: &kinds, to_map: &to_map, datum, language, unit_factor: self.src.f, deliveries: &deliveries, ground: ground.as_ref(), said: &said };
         let mut out = Vec::with_capacity(found.len());
         for t in &found {
-            match things_ifc::element(t, &cx) {
+            let own = kinds.get(&t.record.kind).zip(things_ifc::spot(t)).and_then(|(kind, at)| converted.as_mut()?.record(&t.record, kind, at));
+            match things_ifc::element(t, own.as_ref(), &cx) {
                 Ok(el) => out.push(el),
                 Err(why) => *report.things_skipped.entry(why.says()).or_insert(0) += 1,
             }
         }
+        report.datums = converted.map(|c| c.says(&crate::lang::tr)).unwrap_or_default();
         if let Some(d) = datum.filter(|_| out.iter().any(|el| el.in_datum)) {
-            heights.add(if d == 5709 { HeightReference::nap() } else { HeightReference::new(&crate::things::views::datum_name(d), &format!("EPSG:{d}")).map_err(io::Error::other)? });
+            heights.add(match d {
+                Datum::NAP => HeightReference::nap(),
+                Datum::Known(_) => HeightReference::new(&d.name(), &d.to_string()).map_err(io::Error::other)?,
+                Datum::Named(name) => HeightReference::declared(name).map_err(io::Error::other)?,
+            });
         }
         Ok(out)
     }
@@ -1602,6 +1663,10 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let axis = self.step.add("IFCAXIS1PLACEMENT", &format!("{centre},{vertical}"))?;
                 ("SweptSolid", self.step.add("IFCREVOLVEDAREASOLID", &format!("{profile},{place},{axis},{}", real(std::f64::consts::TAU)))?)
             }
+            Solid::Surface { points, triangles } | Solid::Swept { points, triangles } => {
+                let list = self.step.add("IFCCARTESIANPOINTLIST3D", &format!("{},$", coord_list(points)))?;
+                ("Tessellation", self.step.add("IFCTRIANGULATEDFACESET", &format!("{list},$,{},{},$", if matches!(s, Solid::Swept { .. }) { ".T." } else { ".F." }, index_list(triangles)))?)
+            }
         })
     }
 
@@ -1627,6 +1692,25 @@ impl<'a, W: Write> Exporter<'a, W> {
         let g = self.guid(object, &format!("pset:{key}"));
         let set = self.step.add("IFCPROPERTYSET", &format!("{g},$,{},$,{}", text(name), refs(&ids)))?;
         let g = self.guid(object, &format!("rel:{key}"));
+        self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
+    }
+
+    fn quantities(&mut self, object: Uuid, amounts: &[things_ifc::Property], owner: Id) -> io::Result<()> {
+        let mut ids = Vec::with_capacity(amounts.len());
+        for amount in amounts {
+            let (class, value) = match amount.value {
+                Some(Measure::Length(v)) => ("IFCQUANTITYLENGTH", v),
+                Some(Measure::Area(v)) => ("IFCQUANTITYAREA", v),
+                _ => continue,
+            };
+            ids.push(self.step.add(class, &format!("{},$,$,{},$", text(&amount.name), real(value)))?);
+        }
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let g = self.guid(object, "quantities");
+        let set = self.step.add("IFCELEMENTQUANTITY", &format!("{g},$,'OpenInfra_Quantities',$,'measured in plan',{}", refs(&ids)))?;
+        let g = self.guid(object, "rel:quantities");
         self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({owner}),{set}")).map(|_| ())
     }
 
@@ -1686,11 +1770,16 @@ impl<'a, W: Write> Exporter<'a, W> {
             Err(why) if el.standing.is_some() => *report.without_body.entry(format!("{why}; {}", crate::lang::tr("de vorm boven de voet staat in het type", "its shape above its foot is in its type"))).or_insert(0) += 1,
             Err(why) => *report.without_body.entry(why.clone()).or_insert(0) += 1,
         }
+        let flat = !reps.contains_key(&("Axis", "Curve3D")) && !reps.contains_key(&("FootPrint", "Curve3D"));
+        let placement = match el.symbol.as_ref().filter(|_| flat) {
+            Some(at) => self.placement_at(at.level)?,
+            None => self.c.placement,
+        };
         let plan = self.c.plan;
         let shape = self.shape_in(&reps, plan)?;
         let g = self.gid(el.id);
         let description = format!("DWG {}", el.handles.iter().take(8).map(|h| handle_text(*h)).collect::<Vec<_>>().join(" "));
-        let head = format!("{g},$,{},{},{},{},{shape}", text(&el.name), text(&description), text(&el.object_type), self.c.placement);
+        let head = format!("{g},$,{},{},{},{},{shape}", text(&el.name), text(&description), text(&el.object_type), placement);
         let predefined = el.predefined.as_ref().map_or_else(|| "$".to_string(), |p| format!(".{p}."));
         let spatial = facility(&el.class, &predefined);
         let id = match &spatial {
@@ -1714,7 +1803,14 @@ impl<'a, W: Write> Exporter<'a, W> {
         *report.things.entry(el.kind.clone()).or_insert(0) += 1;
         self.typed_pset(el.id, "kind", &el.pset, &el.values, id)?;
         self.typed_pset(el.id, "source", "OpenInfra_Source", &el.source, id)?;
+        self.quantities(el.id, &el.quantities, id)?;
         Ok((id, spatial.is_some()))
+    }
+
+    fn placement_at(&mut self, level: f64) -> io::Result<Id> {
+        let origin = self.step.add("IFCCARTESIANPOINT", &format!("(0.,0.,{})", coord(level)))?;
+        let axes = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{origin},$,$"))?;
+        self.step.add("IFCLOCALPLACEMENT", &format!("{},{axes}", self.c.placement))
     }
 
     fn stand(&mut self, el: &things_ifc::Element, solids: &[things_ifc::Solid], occurrence: Id, rgb: (u8, u8, u8), layer: &str) -> io::Result<()> {
@@ -2251,7 +2347,7 @@ pub fn args(a: &crate::civiel::api::Args) -> (Option<PathBuf>, bool, bool) {
 }
 
 pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &dyn Fn(String)) -> Result<String, String> {
-    let t = crate::bridge::target().ok_or("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad")?;
+    let t = crate::bridge::target().ok_or(crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio"))?;
     progress(crate::lang::tr("Tekening lezen…", "Reading the drawing…").into());
     let doc = crate::bridge::snapshot()?;
     let only = if selection {
@@ -2287,6 +2383,9 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     crate::civiel::api::note("assen", report.alignments);
     crate::civiel::api::note("instanties", report.instances);
     crate::civiel::api::note("crs", report.crs.clone().unwrap_or_default());
+    if !report.datums.is_empty() {
+        crate::civiel::api::note("hoogtestelsels", report.datums.clone());
+    }
     if let Some(warning) = &report.height_warning {
         crate::civiel::api::note("waarschuwing", warning.clone());
     }
@@ -2475,6 +2574,10 @@ pub mod tests {
         assert_eq!(n("IfcRoad"), 2, "the corridor and the junction");
         assert_eq!(r.skipped.get("profieltype"), Some(&1), "{:?}", r.skipped);
         assert!(out.contains(".PAVEMENT.") && out.contains("'menggranulaat (fundering)'"), "courses: surfacing and a named foundation");
+        let tr = crate::lang::tr;
+        let says = |entity: &str, words: &str| out.lines().any(|l| l.contains(&format!("={entity}(")) && l.contains(&format!("'{words}'")));
+        assert!(says("IFCPROPERTYSINGLEVALUE", tr("onderkant verhardingsconstructie (subgrade)", "underside of the pavement (subgrade)")));
+        assert!(says("IFCROAD", tr("Kruispunt A1 / B1", "Junction A1 / B1")) && says("IFCPROPERTYSINGLEVALUE", tr("Kruispunt A1 / B1", "Junction A1 / B1")));
     }
 
     #[test]

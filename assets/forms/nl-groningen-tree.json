@@ -1,0 +1,891 @@
+{
+  "attribution": "Gemeente Groningen, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-datum",
+    "checked": "2026-12-22T15:13:10.916718379+01:00",
+    "digest": "84eae303ec691f10",
+    "expect": {
+      "values": [
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "2096271",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "233231.98 583894.07",
+          "id": "2096271",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "Ulmus x hollandica",
+          "id": "2119260",
+          "property": "species",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "Alnus glutinosa",
+          "id": "2124724",
+          "property": "species",
+          "tolerance": 0.0
+        }
+      ]
+    },
+    "result": "37 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        233195,
+        583750,
+        233240,
+        584105
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "countries": [
+    "NL"
+  ],
+  "coverage": {
+    "box": [
+      6.43,
+      53.1,
+      6.78,
+      53.32
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "forms-nl",
+  "form": 1,
+  "id": "nl-groningen-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "LATIJNSE_NAAM",
+          "op": "!=",
+          "value": "Verwijderd Kastanjebloedingsziekte"
+        },
+        {
+          "field": "LATIJNSE_NAAM",
+          "op": "!=",
+          "value": "Verwijderd Storm"
+        }
+      ],
+      "name": "geo-data:Bomen gemeente Groningen"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OBJECT",
+        "says": "OBJECT"
+      },
+      "kind": {
+        "at": "page https://data.overheid.nl/data/api/3/action/package_show?id=groningen-bomen-gemeente-groningen",
+        "says": "Alle bomen in beheer bij de gemeente Groningen."
+      },
+      "position": {
+        "measured": {
+          "accuracy": 0.02,
+          "first": {
+            "against": {
+              "address": "https://maps.groningen.nl/geoserver/geo-data/wfs?service=WFS&version=2.0.0&request=GetFeature&typeNames=geo-data:Bomen%20gemeente%20Groningen&count=30&outputFormat=application/json",
+              "said": {
+                "at": "field X_COORDINAAT",
+                "says": "X_COORDINAAT"
+              }
+            },
+            "by": "datum-audit",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "2115730",
+                "reference": [
+                  234885.771,
+                  582969.757
+                ],
+                "value": [
+                  732864.13042233,
+                  7025164.45566309
+                ]
+              },
+              {
+                "id": "2094222",
+                "reference": [
+                  230724.781,
+                  582647.008
+                ],
+                "value": [
+                  725920.98685005,
+                  7024737.73831641
+                ]
+              },
+              {
+                "id": "2094033",
+                "reference": [
+                  232605.621,
+                  584023.499
+                ],
+                "value": [
+                  729092.42339413,
+                  7026987.42243877
+                ]
+              },
+              {
+                "id": "2101053",
+                "reference": [
+                  232272.685,
+                  580331.843
+                ],
+                "value": [
+                  728438.61190856,
+                  7020830.02169032
+                ]
+              },
+              {
+                "id": "2105804",
+                "reference": [
+                  239018.771,
+                  577944.543
+                ],
+                "value": [
+                  739605.80071713,
+                  7016656.36261623
+                ]
+              },
+              {
+                "id": "2103251",
+                "reference": [
+                  229673.013,
+                  580330.935
+                ],
+                "value": [
+                  724108.30728133,
+                  7020897.03016166
+                ]
+              },
+              {
+                "id": "2103799",
+                "reference": [
+                  235641.826,
+                  579699.108
+                ],
+                "value": [
+                  734032.81443759,
+                  7019681.33936307
+                ]
+              },
+              {
+                "id": "2103073",
+                "reference": [
+                  238247.574,
+                  574288.708
+                ],
+                "value": [
+                  738216.81204983,
+                  7010580.11291195
+                ]
+              },
+              {
+                "id": "2101615",
+                "reference": [
+                  233492.642,
+                  580693.355
+                ],
+                "value": [
+                  730480.4902953,
+                  7021400.69571325
+                ]
+              },
+              {
+                "id": "2098442",
+                "reference": [
+                  233497.863,
+                  581665.658
+                ],
+                "value": [
+                  730515.61417908,
+                  7023024.29045339
+                ]
+              },
+              {
+                "id": "2103254",
+                "reference": [
+                  235576.234,
+                  583181.961
+                ],
+                "value": [
+                  734020.75461557,
+                  7025499.72432868
+                ]
+              },
+              {
+                "id": "2111315",
+                "reference": [
+                  230161.815,
+                  580855.355
+                ],
+                "value": [
+                  724936.15688012,
+                  7021760.01727083
+                ]
+              },
+              {
+                "id": "2124678",
+                "reference": [
+                  230836.583,
+                  584297.326
+                ],
+                "value": [
+                  726150.68835409,
+                  7027492.17367424
+                ]
+              },
+              {
+                "id": "2109360",
+                "reference": [
+                  231430.414,
+                  583587.587
+                ],
+                "value": [
+                  727121.84090135,
+                  7026290.50478693
+                ]
+              },
+              {
+                "id": "2124710",
+                "reference": [
+                  236676.214,
+                  577086.918
+                ],
+                "value": [
+                  735681.72937102,
+                  7015292.50973837
+                ]
+              },
+              {
+                "id": "2108120",
+                "reference": [
+                  233086.65,
+                  580261.434
+                ],
+                "value": [
+                  729792.51534558,
+                  7020690.52350738
+                ]
+              },
+              {
+                "id": "2098933",
+                "reference": [
+                  231548.457,
+                  582829.722
+                ],
+                "value": [
+                  727298.49100163,
+                  7025021.18994781
+                ]
+              },
+              {
+                "id": "2117302",
+                "reference": [
+                  241998.411,
+                  588562.659
+                ],
+                "value": [
+                  744886.29442558,
+                  7034306.60766828
+                ]
+              },
+              {
+                "id": "2103310",
+                "reference": [
+                  234470.711,
+                  582872.108
+                ],
+                "value": [
+                  732169.71546575,
+                  7025012.8133535
+                ]
+              },
+              {
+                "id": "2117877",
+                "reference": [
+                  231584.436,
+                  579940.473
+                ],
+                "value": [
+                  727281.82878393,
+                  7020194.9383056
+                ]
+              },
+              {
+                "id": "2100577",
+                "reference": [
+                  240320.607,
+                  580109.908
+                ],
+                "value": [
+                  741836.94782845,
+                  7020232.49903809
+                ]
+              },
+              {
+                "id": "2095808",
+                "reference": [
+                  233104.39,
+                  581002.382
+                ],
+                "value": [
+                  729842.09655931,
+                  7021927.28287114
+                ]
+              },
+              {
+                "id": "2114033",
+                "reference": [
+                  237224.037,
+                  584046.857
+                ],
+                "value": [
+                  736791.66500385,
+                  7026898.17947189
+                ]
+              },
+              {
+                "id": "2100608",
+                "reference": [
+                  232703.374,
+                  584191.283
+                ],
+                "value": [
+                  729259.89415578,
+                  7027265.15325007
+                ]
+              },
+              {
+                "id": "2100622",
+                "reference": [
+                  231856.732,
+                  580520.259
+                ],
+                "value": [
+                  727750.77578746,
+                  7021155.751155
+                ]
+              },
+              {
+                "id": "2105009",
+                "reference": [
+                  235967.159,
+                  576629.632
+                ],
+                "value": [
+                  734488.70536368,
+                  7014549.51630061
+                ]
+              },
+              {
+                "id": "2101787",
+                "reference": [
+                  233632.574,
+                  580358.835
+                ],
+                "value": [
+                  730704.4834588,
+                  7020838.31169369
+                ]
+              },
+              {
+                "id": "2094041",
+                "reference": [
+                  235854.6,
+                  578874.115
+                ],
+                "value": [
+                  734364.09827908,
+                  7018298.21399157
+                ]
+              },
+              {
+                "id": "2103067",
+                "reference": [
+                  236315.875,
+                  584252.62
+                ],
+                "value": [
+                  735283.63896141,
+                  7027267.81389785
+                ]
+              },
+              {
+                "id": "2117417",
+                "reference": [
+                  235331.531,
+                  585462.779
+                ],
+                "value": [
+                  733676.45837655,
+                  7029317.9294956
+                ]
+              }
+            ],
+            "result": "The municipality gives each tree in its own RD columns X_COORDINAAT and Y_COORDINAAT beside the published web coordinates. Over 60 trees, undoing EPSG 15934 brings the published position back to those columns within 5 mm; read with RDNAPTRANS the trees lie 0.12 m away (0.05 m west, 0.11 m south).",
+            "sample": {
+              "area": [
+                229673.0,
+                574288.0,
+                241999.0,
+                588563.0
+              ],
+              "crs": "EPSG:28992"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://maps.groningen.nl/geoserver/geo-data/wfs",
+              "said": {
+                "at": "field X_COORDINAAT",
+                "says": "X_COORDINAAT"
+              }
+            },
+            "by": "checker-datum",
+            "expect": [
+              0.0,
+              0.02
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "points": [
+              {
+                "id": "2095691",
+                "reference": [
+                  238835.274,
+                  580627.567
+                ],
+                "value": [
+                  739378.12701486,
+                  7021140.38074275
+                ]
+              },
+              {
+                "id": "2183446",
+                "reference": [
+                  238814.053,
+                  580535.746
+                ],
+                "value": [
+                  739340.11539591,
+                  7020987.6832068
+                ]
+              },
+              {
+                "id": "2184023",
+                "reference": [
+                  238806.172,
+                  580574.976
+                ],
+                "value": [
+                  739328.12620305,
+                  7021053.4148754
+                ]
+              },
+              {
+                "id": "2184685",
+                "reference": [
+                  238947.702,
+                  580737.048
+                ],
+                "value": [
+                  739568.57973586,
+                  7021319.9136726
+                ]
+              },
+              {
+                "id": "2183793",
+                "reference": [
+                  238788.483,
+                  580517.356
+                ],
+                "value": [
+                  739296.9908789,
+                  7020957.72098098
+                ]
+              },
+              {
+                "id": "2184447",
+                "reference": [
+                  238776.749,
+                  580515.255
+                ],
+                "value": [
+                  739277.38505176,
+                  7020954.55405182
+                ]
+              },
+              {
+                "id": "2185789",
+                "reference": [
+                  238803.02,
+                  580519.808
+                ],
+                "value": [
+                  739321.27576069,
+                  7020961.39242705
+                ]
+              },
+              {
+                "id": "2185686",
+                "reference": [
+                  238808.099,
+                  580565.168
+                ],
+                "value": [
+                  739331.05146421,
+                  7021036.98233248
+                ]
+              },
+              {
+                "id": "2215894",
+                "reference": [
+                  238827.41,
+                  580615.636
+                ],
+                "value": [
+                  739364.68175186,
+                  7021120.68797231
+                ]
+              },
+              {
+                "id": "2204179",
+                "reference": [
+                  238888.692,
+                  580707.559
+                ],
+                "value": [
+                  739469.42820567,
+                  7021272.39239372
+                ]
+              },
+              {
+                "id": "2205648",
+                "reference": [
+                  238845.035,
+                  580640.854
+                ],
+                "value": [
+                  739394.7715413,
+                  7021162.28250933
+                ]
+              },
+              {
+                "id": "2168654",
+                "reference": [
+                  230377.636,
+                  585990.039
+                ],
+                "value": [
+                  725429.85023772,
+                  7030333.43560201
+                ]
+              },
+              {
+                "id": "2160816",
+                "reference": [
+                  230410.783,
+                  585973.52
+                ],
+                "value": [
+                  725484.69616015,
+                  7030304.95156389
+                ]
+              },
+              {
+                "id": "2169824",
+                "reference": [
+                  230435.089,
+                  585961.568
+                ],
+                "value": [
+                  725524.91749289,
+                  7030284.33384345
+                ]
+              },
+              {
+                "id": "2209650",
+                "reference": [
+                  230352.377,
+                  586005.919
+                ],
+                "value": [
+                  725388.14184246,
+                  7030360.64438241
+                ]
+              },
+              {
+                "id": "2124572",
+                "reference": [
+                  236061.409,
+                  581140.556
+                ],
+                "value": [
+                  734772.03848792,
+                  7022076.35184715
+                ]
+              },
+              {
+                "id": "2124549",
+                "reference": [
+                  235999.303,
+                  581322.196
+                ],
+                "value": [
+                  734673.66923661,
+                  7022381.43283612
+                ]
+              },
+              {
+                "id": "2112348",
+                "reference": [
+                  236076.671,
+                  581082.19
+                ],
+                "value": [
+                  734795.82533018,
+                  7021978.45510595
+                ]
+              },
+              {
+                "id": "2119618",
+                "reference": [
+                  236037.476,
+                  581233.779
+                ],
+                "value": [
+                  734734.78376883,
+                  7022232.70374644
+                ]
+              },
+              {
+                "id": "2110270",
+                "reference": [
+                  236018.371,
+                  581308.62
+                ],
+                "value": [
+                  734705.05529833,
+                  7022358.2247034
+                ]
+              },
+              {
+                "id": "2114127",
+                "reference": [
+                  236110.092,
+                  580950.293
+                ],
+                "value": [
+                  734847.79743935,
+                  7021757.25970738
+                ]
+              },
+              {
+                "id": "2105247",
+                "reference": [
+                  236070.4,
+                  581105.71
+                ],
+                "value": [
+                  734786.03866149,
+                  7022017.90824455
+                ]
+              },
+              {
+                "id": "2136964",
+                "reference": [
+                  235993.992,
+                  581403.704
+                ],
+                "value": [
+                  734667.10714929,
+                  7022517.70223338
+                ]
+              },
+              {
+                "id": "2148245",
+                "reference": [
+                  236114.459,
+                  581124.436
+                ],
+                "value": [
+                  734859.962641,
+                  7022047.93943183
+                ]
+              },
+              {
+                "id": "2140912",
+                "reference": [
+                  236055.34,
+                  581163.021
+                ],
+                "value": [
+                  734762.55849474,
+                  7022114.03795444
+                ]
+              },
+              {
+                "id": "2143670",
+                "reference": [
+                  236058.57,
+                  581152.345
+                ],
+                "value": [
+                  734767.63980805,
+                  7022096.11870599
+                ]
+              },
+              {
+                "id": "2154528",
+                "reference": [
+                  236046.771,
+                  581197.167
+                ],
+                "value": [
+                  734749.24136849,
+                  7022171.30136818
+                ]
+              },
+              {
+                "id": "2125893",
+                "reference": [
+                  236044.44,
+                  581205.933
+                ],
+                "value": [
+                  734745.60405145,
+                  7022186.00584828
+                ]
+              },
+              {
+                "id": "2140077",
+                "reference": [
+                  236423.282,
+                  581050.257
+                ],
+                "value": [
+                  735372.34236406,
+                  7021915.35592155
+                ]
+              },
+              {
+                "id": "2125643",
+                "reference": [
+                  236002.225,
+                  581370.621
+                ],
+                "value": [
+                  734679.89546375,
+                  7022462.22117708
+                ]
+              }
+            ],
+            "result": "Read in windows of 500 m around 239000 580500, 230600 586200 and 236200 581200 (RD), none of the trees of the first measurement: undoing EPSG 15934 gives the municipality's own X_COORDINAAT and Y_COORDINAAT back within a few millimetres; read with the RDNAPTRANS grid they lie 0.13 m away (0.03 m west, 0.13 m south).",
+            "sample": {
+              "area": [
+                230350,
+                580250,
+                239250,
+                586450
+              ],
+              "crs": "EPSG:28992"
+            }
+          }
+        }
+      },
+      "properties.species": {
+        "at": "field LATIJNSE_NAAM",
+        "says": "LATIJNSE_NAAM"
+      },
+      "properties.species.missing": {
+        "at": "field LATIJNSE_NAAM",
+        "says": "WW"
+      },
+      "status": {
+        "at": "page https://data.overheid.nl/data/api/3/action/package_show?id=groningen-bomen-gemeente-groningen",
+        "says": "Alle bomen in beheer bij de gemeente Groningen."
+      }
+    },
+    "identifier": [
+      "OBJECT"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": {
+      "kept_in": "EPSG:28992",
+      "published_by": "EPSG:15934"
+    },
+    "properties": {
+      "species": {
+        "from": "LATIJNSE_NAAM",
+        "missing": [
+          "WW"
+        ]
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Groningen",
+    "nl": "Bomen van Groningen"
+  },
+  "provider": "Gemeente Groningen",
+  "revision": 2,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.overheid.nl/data/api/3/action/package_show?id=groningen-bomen-gemeente-groningen",
+        "says": "CC-BY (4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://data.overheid.nl/data/api/3/action/package_show?id=groningen-bomen-gemeente-groningen"
+    ]
+  },
+  "url": "https://maps.groningen.nl/geoserver/geo-data/wfs"
+}

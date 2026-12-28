@@ -1,0 +1,138 @@
+{
+  "attribution": "Kanton Zürich, Amtliche Vermessung",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-five",
+    "checked": "2026-12-22T20:15:44.488786266+01:00",
+    "digest": "54ab5779a5303636",
+    "expect": {
+      "values": [
+        {
+          "equals": "2683002.989 1247268.0579999983",
+          "id": "1105_918",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "2683103.6609999985 1247019.2080000006",
+          "id": "1105_1254",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "130 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        2683000,
+        1247000,
+        2683300,
+        1247300
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      8.35,
+      47.15,
+      8.99,
+      47.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "ch-zh-building",
+  "label": {
+    "nl": "Gebouwen, kadastrale omtrek (kanton Zürich)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "art",
+          "op": "in",
+          "value": [
+            "Gebäude"
+          ]
+        }
+      ],
+      "name": "ms:ogd-0401_arv_basis_avzh_bodenbedeckung_f"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field objid",
+        "says": "objid"
+      },
+      "kind": {
+        "at": "field art",
+        "says": "art"
+      },
+      "status": {
+        "at": "page https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-bodenbedeckung",
+        "says": "Projektierte Bodenbedeckungsflächen werden als separte Datenebene geführt."
+      }
+    },
+    "identifier": [
+      "objid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Gebäude, amtliche Vermessung Kanton Zürich",
+    "en": "Buildings, land register outlines (Canton of Zurich, Switzerland)"
+  },
+  "provider": "Kanton Zürich, Amt für Raumentwicklung, Abteilung Geoinformation",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-bodenbedeckung",
+        "says": "https://opendata.swiss/terms-of-use#terms_open"
+      },
+      {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Der Kanton Zürich stellt seine Verwaltungsdaten kostenlos und maschinenlesbar zur Verfügung."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendata.swiss/en/terms-of-use",
+        "says": "You may use this dataset for commercial purposes."
+      },
+      "copies": {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Alle dürfen auf sie zugreifen, sie teilen und frei nutzen."
+      },
+      "public_sample": {
+        "at": "page https://www.zh.ch/de/politik-staat/opendata.html",
+        "says": "Alle dürfen auf sie zugreifen, sie teilen und frei nutzen."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ckan.opendata.swiss/api/3/action/package_show?id=av-mopublic-bodenbedeckung",
+      "https://opendata.swiss/en/terms-of-use",
+      "https://www.zh.ch/de/politik-staat/opendata.html"
+    ]
+  },
+  "url": "https://maps.zh.ch/wfs/OGDZHWFS"
+}

@@ -1,0 +1,99 @@
+{
+  "attribution": "© GDI-Th, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east3",
+    "checked": "2026-12-22T19:35:58.432955535+01:00",
+    "digest": "a9feb3e5b784f5e3",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=th_dop&STYLES=&CRS=EPSG:25832&BBOX=642000,5650000,642256,5650256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "642000 5650000 642256 5650256",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        642000,
+        5650000,
+        642256,
+        5650256
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      9.78,
+      50.12,
+      12.91,
+      51.71
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-th-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Thüringen, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "th_dop"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Thüringen)",
+    "en": "Aerial photo 20 cm (Thuringia, DOP20)"
+  },
+  "provider": "Thüringer Landesamt für Bodenmanagement und Geoinformation (TLBG)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Creative Commons BY 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP"
+}

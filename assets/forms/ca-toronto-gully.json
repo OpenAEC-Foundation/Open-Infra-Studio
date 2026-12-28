@@ -1,0 +1,154 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – Toronto.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-w2-images-east",
+    "checked": "2026-12-22T13:53:59.701911926+01:00",
+    "digest": "9d15414fb0e854b8",
+    "expect": {
+      "values": [
+        {
+          "equals": "312919.304 4838296.758",
+          "id": "CB3807412903",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312917.268 4838303.692",
+          "id": "CB3808112901",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312607.957 4838290.684",
+          "id": "CB3806812592",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312608.434 4838267.057",
+          "id": "CB3804512592",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312617.853 4838258.143",
+          "id": "CB3803612602",
+          "property": "position",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "312622.884 4838219.749",
+          "id": "CB3799712607",
+          "property": "position",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "118 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        312600,
+        4838000,
+        313100,
+        4838500
+      ],
+      "crs": "EPSG:2952"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.65,
+      43.57,
+      -79.11,
+      43.86
+    ]
+  },
+  "crs": "EPSG:2952",
+  "delivery": "objects",
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-toronto-gully",
+  "label": {
+    "en": "Gullies",
+    "nl": "Kolken"
+  },
+  "layers": [
+    {
+      "name": "Sewer Inlets - 2952"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field Asset Identification",
+        "says": "Asset Identification"
+      },
+      "kind": {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-inlets",
+        "says": "general location of sewer system inlets (mostly catchbasins and ditch inlets)"
+      }
+    },
+    "identifier": [
+      "Asset Identification"
+    ],
+    "identity": "unknown",
+    "kind": "gully",
+    "properties": {},
+    "quality": {
+      "says": [
+        {
+          "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-inlets",
+          "says": "may be manually transcribed and include transcription errors"
+        }
+      ]
+    }
+  },
+  "name": {
+    "en": "Sewer inlets, Toronto"
+  },
+  "provider": "City of Toronto, Toronto Water",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-inlets",
+        "says": "open-government-licence-toronto"
+      },
+      {
+        "at": "page https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-inlets",
+        "says": "cannot be presented as part of a development, infrastructure or engineering planning or design application"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "The Information Provider grants you a worldwide, royalty-free, perpetual, non-exclusive licence to use the Information, including for commercial purposes, subject to the terms below."
+      },
+      "copies": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      },
+      "public_sample": {
+        "at": "page https://open.toronto.ca/open-data-licence/",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://ckan0.cf.opendata.inter.prod-toronto.ca/api/3/action/package_show?id=sewer-inlets",
+      "https://open.toronto.ca/open-data-licence/"
+    ]
+  },
+  "url": "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/ff052918-aa4b-4349-bbc8-af0a88c09df3/resource/91cf6f39-7edc-4408-83c7-012e81f54058/download/sewer-inlets-2952.gpkg"
+}

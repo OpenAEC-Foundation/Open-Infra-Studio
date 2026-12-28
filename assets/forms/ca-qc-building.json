@@ -1,0 +1,150 @@
+{
+  "attribution": "© Gouvernement du Québec, Référentiel québécois sur les bâtiments (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na7",
+    "checked": "2026-12-22T20:10:27.305669477+01:00",
+    "digest": "deb91a1b9a3cc26e",
+    "expect": {
+      "count": [
+        93,
+        93
+      ],
+      "values": [
+        {
+          "equals": "249392.997 5185068.828",
+          "id": "582f2e7750554f77a74dccc61ad04625",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "249645.226 5184966.552",
+          "id": "b956430bf0384588bd32810fe366ffce",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "249454.045 5184939.324",
+          "id": "13a75e945f604f708a4b68b21cbc3bab",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "249643.682 5184909.433",
+          "id": "0e1b1846d5ea4f07ba636f1e4733a983",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "93 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        249383,
+        5184751,
+        249692,
+        5185081
+      ],
+      "crs": "EPSG:2949"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -79.8,
+      44.9,
+      -57.0,
+      62.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-qc-building",
+  "label": {
+    "en": "Buildings (Quebec)",
+    "nl": "Gebouwen (Québec)"
+  },
+  "layers": [
+    {
+      "name": "ReferentielBatiment_Pub:Empreintes_batiments"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://diffusion.mern.gouv.qc.ca/diffusion/RGQ/Vectoriel/Theme/Local/ReferentielBati/Document/ListeAttributs_RefBati.pdf",
+        "says": "Identifiant unique des"
+      },
+      "kind": {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel_bati",
+        "says": "Le référentiel québécois sur les bâtiments se compose d’une couche continue"
+      },
+      "quality": {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel_bati",
+        "says": "La qualité de la donnée géométrique peut varier selon le niveau de complétude (NC)"
+      }
+    },
+    "identifier": [
+      "ID_BATIMENT"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "METHODE_PRODUCTION",
+      "PRODUCTEUR",
+      "SOURCE",
+      "DATE_SOURCE",
+      "ALTITUDE_MINIMUM",
+      "ALTITUDE_MAXIMUM",
+      "ALTITUDE_MOYENNE"
+    ],
+    "kind": "building",
+    "position": null,
+    "quality": {
+      "from": "NIVEAU_COMPLETUDE"
+    },
+    "version": "VERSION"
+  },
+  "name": {
+    "en": "Building outlines, Quebec"
+  },
+  "provider": "Ministère des Ressources naturelles et des Forêts",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel_bati",
+        "says": "Attribution (CC-BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.donneesquebec.ca/recherche/api/3/action/package_show?id=referentiel_bati",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://servicesvecto3.mern.gouv.qc.ca/geoserver/ReferentielBatiment_Pub/wfs"
+}

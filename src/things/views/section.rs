@@ -7,9 +7,11 @@ use uuid::Uuid;
 
 use super::{fixed, level, number, tag, Drawn, Look, Looks, Sheet, Shown, Stored, View};
 use crate::civiel::doorsnede::inside_intervals;
+use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
+use crate::things::datums::{self, Converted, Place};
 use crate::things::ground::{self, level_of, rise, Foot, Ground, Lacking, Level, Under};
 use crate::things::kinds::{Base, Footprint, Kind, Kinds, Plan, Quantity, Section};
 use crate::things::place::status_of;
@@ -27,7 +29,7 @@ pub struct Spec {
     pub kinds: Vec<String>,
     pub scale: f64,
     pub at: Option<XY>,
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
 }
 
 impl Spec {
@@ -44,7 +46,7 @@ impl Spec {
             kinds: spec["kinds"].as_array().map(|k| k.iter().filter_map(|k| k.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             scale: spec["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(200.0),
             at: spec.get("at").and_then(point),
-            datum: spec["datum"].as_u64().map(|d| d as u32),
+            datum: spec["datum"].as_u64().map(|d| Datum::known(d as u32)).or_else(|| spec["datum"].as_str().and_then(Datum::declared)),
         })
     }
 
@@ -136,9 +138,10 @@ impl Cut {
                 let raw = ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (len * len);
                 let t = raw.clamp(0.0, 1.0);
                 let foot = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                (start + t * len, distance(p, foot), (i == 0 && raw < 0.0) || (i == last && raw > 1.0))
+                let to_the_right = (p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0]);
+                (start + t * len, distance(p, foot).copysign(to_the_right), (i == 0 && raw < 0.0) || (i == last && raw > 1.0))
             })
-            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .min_by(|x, y| x.1.abs().total_cmp(&y.1.abs()))
             .filter(|(.., beyond)| !beyond)
             .map(|(d, off, _)| (d, off))
     }
@@ -184,7 +187,7 @@ impl Cut {
         Self::joined(spans.collect())
     }
 
-    fn vertical(&self, at: XY, footprint: Option<Footprint>, scale: f64, band: f64) -> Option<Vertical> {
+    fn vertical(&self, at: XY, footprint: Option<Footprint>, scale: f64, strip: Strip) -> Option<Vertical> {
         let spans = match footprint {
             Some(Footprint::Round { diameter }) => self.circle(at, diameter * scale / 2.0),
             Some(rectangle) => self.intervals(&[rectangle.corners(at, scale)?]),
@@ -193,9 +196,9 @@ impl Cut {
         if let Some(&(lo, hi)) = spans.iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))) {
             return Some(Vertical { d: (lo + hi) / 2.0, spans, projected: false });
         }
-        let (d, off) = self.project(at).filter(|(_, off)| *off <= band + 1e-9)?;
+        let (d, off) = self.project(at).filter(|(_, off)| strip.holds(*off))?;
         let Some(shape) = footprint else {
-            return Some(Vertical { d, spans, projected: off > 1e-9 });
+            return Some(Vertical { d, spans, projected: off.abs() > 1e-9 });
         };
         let half = match shape.corners(at, scale) {
             Some(corners) => {
@@ -234,7 +237,7 @@ fn length_of(r: &Record, kind: &Kind, name: &str) -> Option<f64> {
     }
 }
 
-fn datum_of(r: &Record, kind: &Kind, name: &str) -> Option<u32> {
+fn datum_of(r: &Record, kind: &Kind, name: &str) -> Option<Datum> {
     match r.value(kind, name) {
         Value::Elevation(e) => e.datum(),
         _ => None,
@@ -299,7 +302,7 @@ fn named(kind: &Kind, r: &Record, looks: &Looks) -> Option<String> {
 }
 
 struct Frame {
-    datum: Option<u32>,
+    datum: Option<Datum>,
     looks: Looks,
 }
 
@@ -311,9 +314,9 @@ impl Frame {
                 "{} {} {}, {} {}",
                 what,
                 l.words("in", "in"),
-                super::datum_name(*d),
+                d.name(),
                 l.words("doorsnede in", "section in"),
-                self.datum.map_or_else(|| l.words("maaiveldhoogtes", "heights above ground").to_string(), super::datum_name)
+                self.datum.map_or_else(|| l.words("maaiveldhoogtes", "heights above ground").to_string(), Datum::name)
             ),
             Level::Unreferenced => format!("{what} {}", l.words("zonder peil", "without datum")),
             _ => format!("{what} {}", l.words("onbekend", "unknown")),
@@ -487,13 +490,14 @@ impl Frame {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Frame, invert: Option<&[String; 2]>, cover: Option<&String>, size: &str, base: Option<Base>, ground: Option<&Ground>) -> Outcome<'a> {
+fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Frame, invert: Option<&[String; 2]>, cover: Option<&String>, base: Option<Base>, ground: Option<&Ground>) -> Outcome<'a> {
     let r = &shown.record;
     let l = &frame.looks;
     let d = hit.d;
     let listed = |reason: String| (None, Some(Listed { shown, kind, at: d, reason, drawn: false }));
-    let Some(diameter) = length_of(r, kind, size).filter(|s| *s > 0.0) else {
-        return listed(frame.missing(&kind.property_name(size, l.language), &Level::Unknown));
+    let bore = match kind.bore(&|n| r.value(kind, n)) {
+        Ok(bore) => bore,
+        Err(name) => return listed(frame.missing(&kind.property_name(&name, l.language), &Level::Unknown)),
     };
     let bottom = match (invert, cover) {
         (Some(invert), _) => match frame.level_along(r, kind, invert, hit.along) {
@@ -506,22 +510,27 @@ fn line_circle<'a>(shown: &'a Shown, kind: &'a Kind, hit: &Crossing, frame: &Fra
                 return listed(frame.missing(&kind.property_name(cover, l.language), &Level::Unknown));
             };
             match frame.ground_at(base, ground, hit.at) {
-                Ok(g) => g - c - diameter,
+                Ok(g) => g - c - bore.height,
                 Err(reason) => return listed(reason),
             }
         }
         (None, None) => return listed(l.words("geen hoogte", "no level").to_string()),
     };
-    let centre = [d, bottom + diameter / 2.0];
+    let centre = [d, bottom + bore.height / 2.0];
+    let mark = if bore.is_round() {
+        Mark::Circle(centre, bore.width / 2.0)
+    } else {
+        Mark::Closed(bore.outline().into_iter().map(|[x, z]| [d + x * l.unit_factor, bottom + z]).collect())
+    };
     let words = named(kind, r, l).map_or_else(String::new, |w| format!("{w}  "));
     (Some(Item {
         shown,
         kind,
         at: d,
-        marks: vec![Mark::Circle(centre, diameter / 2.0)],
-        label: Some(([d, bottom + diameter], format!("{words}{} {}", l.words("BOB", "IL"), frame.level_text(bottom)), true)),
+        marks: vec![mark],
+        label: Some(([d, bottom + bore.height], format!("{words}{} {}", l.words("BOB", "IL"), frame.level_text(bottom)), true)),
         hatch: Vec::new(),
-        measured: json!({"d": d, "along": hit.along, "invert": bottom, "centre": centre[1], "diameter": diameter, "cover": cover.and_then(|c| length_of(r, kind, c))}),
+        measured: json!({"d": d, "along": hit.along, "invert": bottom, "centre": centre[1], "diameter": bore.is_round().then_some(bore.width), "width": bore.width, "height": bore.height, "cover": cover.and_then(|c| length_of(r, kind, c))}),
         on_ground: invert.is_none(),
     }), None)
 }
@@ -597,7 +606,7 @@ fn mark<'a>(shown: &'a Shown, kind: &'a Kind, reach: &Reach, frame: &Frame, leve
     let own = level.map(|n| (n, level_of(r, kind, n, frame.datum)));
     let z = match own {
         Some((_, Level::At(z))) => Ok(z),
-        Some((name, other)) if base.is_none() => Err(frame.missing(&kind.property_name(name, l.language), &other)),
+        Some((name, other)) if base.is_none() || matches!(other, Level::Other(_)) => Err(frame.missing(&kind.property_name(name, l.language), &other)),
         _ => match base {
             Some(_) => frame.ground_at(base, ground, at),
             None if frame.datum.is_none() => Ok(0.0),
@@ -667,11 +676,14 @@ impl Pen<'_> {
             t.horizontal_alignment = align.0;
             t.vertical_alignment = align.1;
         }
-        crate::tekenblad::text_pen(&mut e, mm);
+        if mm < TITLE {
+            crate::tekenblad::text_pen(&mut e, mm);
+        }
         self.put(&look.layer, e, thing, what);
     }
 }
 
+const TITLE: f64 = 3.5;
 const LEFT: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Left, TextVerticalAlignment::Middle);
 const CENTRE: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Center, TextVerticalAlignment::Middle);
 const RIGHT: (TextHorizontalAlignment, TextVerticalAlignment) = (TextHorizontalAlignment::Right, TextVerticalAlignment::Middle);
@@ -686,8 +698,10 @@ pub fn fitting_scale(length: f64, height: f64) -> f64 {
 pub fn draw(view: &Stored, shown: &[Shown], kinds: &Kinds, ground: Option<&Ground>) -> Result<Drawn, String> {
     let spec = Spec::of(&view.spec)?;
     let looks = super::looks(spec.scale)?;
-    let project = crate::bridge::site().and_then(|s| crate::things::place::project_datum(&s));
-    Ok(cut(view.id, &spec, shown, kinds, looks, project, ground))
+    let site = crate::bridge::site();
+    let project = site.as_ref().and_then(crate::things::place::project_datum);
+    let place = datums::place(site, looks.unit_factor);
+    Ok(cut(view.id, &spec, shown, kinds, looks, project, ground, place))
 }
 
 fn ground_line(line: &Cut, ground: &Ground, unit: f64) -> Vec<Vec<XY>> {
@@ -715,99 +729,410 @@ fn ground_line(line: &Cut, ground: &Ground, unit: f64) -> Vec<Vec<XY>> {
     runs
 }
 
-pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks, project: Option<u32>, ground: Option<&Ground>) -> Drawn {
-    let line = Cut::new(&spec.line);
-    let u = looks.unit_factor;
-    let wanted = |k: &Kind| spec.kinds.is_empty() || spec.kinds.iter().any(|w| w.split('@').next() == Some(k.kind.as_str()));
-    enum Hit {
-        Point(Vertical),
-        Spans(Vec<(f64, f64)>),
-        Crossing(Crossing),
-        Reach(Reach),
-    }
-    let crossing = |lines: &[Vec<[f64; 3]>]| -> Vec<Crossing> {
-        let parts: Vec<Vec<XY>> = lines.iter().map(|l| l.iter().map(|p| [p[0], p[1]]).collect()).collect();
-        line.crossings(&parts).into_iter().map(|(d, along)| Crossing { d, along, at: line.at(d) }).collect()
-    };
-    let mut hits: Vec<(&Shown, &Kind, &Section, Hit)> = Vec::new();
+enum Reached {
+    Point(Vertical),
+    Spans(Vec<(f64, f64)>),
+    Crossing(Crossing),
+    Mark(Reach),
+}
+
+struct Hit<'a> {
+    shown: &'a Shown,
+    kind: &'a Kind,
+    section: &'a Section,
+    reached: Reached,
+}
+
+fn plan_parts(lines: &[Vec<[f64; 3]>]) -> Vec<Vec<XY>> {
+    lines.iter().map(|l| l.iter().map(|p| [p[0], p[1]]).collect()).collect()
+}
+
+fn hits<'a>(line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, unit: f64, wanted: &dyn Fn(&Kind) -> bool, strip: &dyn Fn(&Shown, &Kind) -> Strip) -> Vec<Hit<'a>> {
+    let crossing = |lines: &[Vec<[f64; 3]>]| -> Vec<Crossing> { line.crossings(&plan_parts(lines)).into_iter().map(|(d, along)| Crossing { d, along, at: line.at(d) }).collect() };
+    let mut out = Vec::new();
     for s in shown {
         let Some(kind) = kinds.get(&s.record.kind) else { continue };
         let Some(section) = kind.section.as_ref().filter(|_| wanted(kind)) else { continue };
+        let strip = strip(s, kind);
+        let mut hit = |reached: Reached| out.push(Hit { shown: s, kind, section, reached });
         match (&s.geometry, section) {
             (Geometry::Point(p), Section::PointVertical { crown, .. }) => {
-                let radius = crown.as_ref().and_then(|c| length_of(&s.record, kind, c)).map_or(0.0, |c| c * u / 2.0);
+                let radius = crown.as_ref().and_then(|c| length_of(&s.record, kind, c)).map_or(0.0, |c| c * unit / 2.0);
                 let body = kind.footprint(&|n| s.record.value(kind, n));
-                if let Some(cut) = line.vertical([p[0], p[1]], body, u, (spec.width / 2.0).max(radius)) {
-                    hits.push((s, kind, section, Hit::Point(cut)));
+                if let Some(cut) = line.vertical([p[0], p[1]], body, unit, strip.at_least(radius)) {
+                    hit(Reached::Point(cut));
                 }
             }
             (Geometry::Areas(polygons), Section::AreaExtrusion { .. }) => {
                 let spans: Vec<(f64, f64)> = polygons.iter().flat_map(|rings| line.intervals(rings)).collect();
                 if !spans.is_empty() {
-                    hits.push((s, kind, section, Hit::Spans(spans)));
+                    hit(Reached::Spans(spans));
                 }
             }
-            (Geometry::Lines(lines), Section::LineCircle { .. } | Section::LineBox { .. }) => {
-                for c in crossing(lines) {
-                    hits.push((s, kind, section, Hit::Crossing(c)));
+            (Geometry::Lines(lines), Section::LineCircle { .. } | Section::LineBox { .. }) => crossing(lines).into_iter().for_each(|c| hit(Reached::Crossing(c))),
+            (Geometry::Point(p), Section::Mark { .. }) if !kind.is_a_boundary() => {
+                if let Some((d, _)) = line.project([p[0], p[1]]).filter(|(_, off)| strip.holds(*off)) {
+                    hit(Reached::Mark(Reach::Point(d, [p[0], p[1]])));
                 }
             }
-            (Geometry::Point(p), Section::Mark { .. }) => {
-                if let Some((d, _)) = line.project([p[0], p[1]]).filter(|(_, off)| *off <= spec.width / 2.0 + 1e-9) {
-                    hits.push((s, kind, section, Hit::Reach(Reach::Point(d, [p[0], p[1]]))));
-                }
-            }
-            (Geometry::Lines(lines), Section::Mark { .. }) => {
-                for c in crossing(lines) {
-                    hits.push((s, kind, section, Hit::Reach(Reach::Crossing(c))));
-                }
-            }
+            (Geometry::Lines(lines), Section::Mark { .. }) => crossing(lines).into_iter().for_each(|c| hit(Reached::Mark(Reach::Crossing(c)))),
             (Geometry::Areas(polygons), Section::Mark { .. }) => {
                 let spans: Vec<(f64, f64)> = polygons.iter().flat_map(|rings| line.intervals(rings)).collect();
                 if let Some(first) = spans.first() {
                     let at = line.at((first.0 + first.1) / 2.0);
-                    hits.push((s, kind, section, Hit::Reach(Reach::Spans(spans, at))));
+                    hit(Reached::Mark(Reach::Spans(spans, at)));
                 }
             }
             _ => {}
         }
     }
-    let mut datums: BTreeMap<u32, usize> = BTreeMap::new();
-    for (s, kind, section, _) in &hits {
-        for name in elevations(section, kind) {
+    out
+}
+
+fn cut_hits<'a>(spec: &Spec, line: &Cut, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, unit: f64) -> Vec<Hit<'a>> {
+    let wanted = |k: &Kind| spec.kinds.is_empty() || spec.kinds.iter().any(|w| w.split('@').next() == Some(k.kind.as_str()));
+    hits(line, shown, kinds, unit, &wanted, &|_, _| Strip::both(spec.width / 2.0))
+}
+
+fn facts(hits: &[Hit], ground: u64) -> u64 {
+    let along = |spans: &[(f64, f64)]| spans.iter().map(|(from, to)| format!("{from:.3}-{to:.3}")).collect::<Vec<_>>().join(" ");
+    super::facts(hits.iter().map(|Hit { shown, kind, reached, .. }| {
+        let place = match (reached, &shown.geometry) {
+            (_, Geometry::Point(p)) => format!("{:.3} {:.3} {:.3}", p[0], p[1], p[2]),
+            (Reached::Spans(spans) | Reached::Mark(Reach::Spans(spans, _)), _) => along(spans),
+            (Reached::Crossing(c) | Reached::Mark(Reach::Crossing(c)), _) => format!("{:.3} {:.6}", c.d, c.along),
+            _ => String::new(),
+        };
+        format!("{} {} {} {place}", shown.id, kind.id(), shown.record.rev)
+    })).wrapping_add(ground)
+}
+
+fn things(hits: &[Hit]) -> Vec<Uuid> {
+    hits.iter().map(|h| h.shown.stored).collect()
+}
+
+pub(crate) struct Met {
+    pub facts: u64,
+    pub things: Vec<Uuid>,
+}
+
+pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>, kinds: &'a Kinds, ground: u64) -> Result<Met, String> {
+    let spec = Spec::of(&view.spec)?;
+    let hits = cut_hits(&spec, &Cut::new(&spec.line), shown, kinds, super::looks(spec.scale)?.unit_factor);
+    Ok(Met { facts: facts(&hits, ground), things: things(&hits) })
+}
+
+fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<Datum, usize> {
+    let mut datums = BTreeMap::new();
+    for (s, kind) in of {
+        for name in kind.section.iter().flat_map(|section| elevations(section, kind)) {
             if let Some(d) = datum_of(&s.record, kind, &name) {
                 *datums.entry(d).or_default() += 1;
             }
         }
     }
+    datums
+}
+
+fn most_used(datums: &BTreeMap<Datum, usize>) -> Option<Datum> {
+    datums.iter().max_by_key(|(d, n)| (**n, std::cmp::Reverse(**d))).map(|(d, _)| *d)
+}
+
+impl Frame {
+    fn seen<'a>(&self, hit: Hit<'a>, ground: Option<&Ground>, open: f64) -> Outcome<'a> {
+        let Hit { shown, kind, section, reached } = hit;
+        match (section, reached) {
+            (Section::PointVertical { top, bottom, crown, base, .. }, Reached::Point(cut)) => point_vertical(shown, kind, cut, self, top, bottom.as_ref(), crown.as_ref(), *base, ground),
+            (Section::AreaExtrusion { bottom, top, base }, Reached::Spans(spans)) => area_extrusion(shown, kind, &spans, self, bottom, top, open, *base, ground),
+            (Section::LineCircle { invert, cover, base, .. }, Reached::Crossing(c)) => line_circle(shown, kind, &c, self, invert.as_ref(), cover.as_ref(), *base, ground),
+            (Section::LineBox { bottom, top, height, width, base }, Reached::Crossing(c)) => line_box(shown, kind, &c, self, bottom, top, height.as_ref(), width.as_ref(), *base, ground),
+            (Section::Mark { level, base }, Reached::Mark(reach)) => mark(shown, kind, &reach, self, level.as_ref(), *base, ground),
+            _ => (None, None),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks, project: Option<Datum>, ground: Option<&Ground>, place: Place) -> Drawn {
+    let line = Cut::new(&spec.line);
+    let u = looks.unit_factor;
+    let hits = cut_hits(spec, &line, shown, kinds, u);
+    let facts = facts(&hits, ground.map_or(0, |g| g.print));
+    let things = things(&hits);
+    let datums = datums_of(hits.iter().map(|h| (h.shown, h.kind)));
     let datum = spec
         .datum
         .or_else(|| project.filter(|p| datums.contains_key(p) || ground.and_then(|g| g.datum) == Some(*p)))
-        .or_else(|| datums.iter().max_by_key(|(d, n)| (**n, std::cmp::Reverse(**d))).map(|(d, _)| *d))
+        .or_else(|| most_used(&datums))
         .or_else(|| ground.and_then(|g| g.datum));
+    let mut converted = datum.map(|to| Converted::new(to, place));
+    let raised = converted.as_mut().and_then(|c| c.ground(ground?, line.at(line.length() / 2.0)));
+    let ground = raised.as_ref().or(ground);
+    let moved: Vec<Option<Shown>> = hits.iter().map(|h| Some(Shown { record: converted.as_mut()?.record(&h.shown.record, h.kind, h.shown.point())?, ..h.shown.clone() })).collect();
+    let hits = hits.into_iter().zip(&moved).map(|(hit, moved)| Hit { shown: moved.as_ref().unwrap_or(hit.shown), ..hit });
     let frame = Frame { datum, looks };
     let surface = ground.filter(|g| datum.is_some() && g.level(datum) == Level::At(0.0)).map(|g| (ground_line(&line, g, u), g.names.clone()));
     let open = frame.looks.paper(12.0) / u;
     let mut items: Vec<Item> = Vec::new();
     let mut listed: Vec<Listed> = Vec::new();
-    for (s, kind, section, hit) in hits {
-        let (item, note) = match (section, hit) {
-            (Section::PointVertical { top, bottom, crown, base, .. }, Hit::Point(cut)) => point_vertical(s, kind, cut, &frame, top, bottom.as_ref(), crown.as_ref(), *base, ground),
-            (Section::AreaExtrusion { bottom, top, base }, Hit::Spans(spans)) => area_extrusion(s, kind, &spans, &frame, bottom, top, open, *base, ground),
-            (Section::LineCircle { invert, cover, size, base }, Hit::Crossing(c)) => line_circle(s, kind, &c, &frame, invert.as_ref(), cover.as_ref(), size, *base, ground),
-            (Section::LineBox { bottom, top, height, width, base }, Hit::Crossing(c)) => line_box(s, kind, &c, &frame, bottom, top, height.as_ref(), width.as_ref(), *base, ground),
-            (Section::Mark { level, base }, Hit::Reach(reach)) => mark(s, kind, &reach, &frame, level.as_ref(), *base, ground),
-            _ => (None, None),
-        };
+    for hit in hits {
+        let (item, note) = frame.seen(hit, ground, open);
         items.extend(item);
         listed.extend(note);
     }
     items.sort_by(|a, b| a.at.total_cmp(&b.at));
     listed.sort_by(|a, b| (a.drawn, a.at).partial_cmp(&(b.drawn, b.at)).unwrap_or(std::cmp::Ordering::Equal));
-    render(view, spec, &line, frame, items, listed, surface)
+    let mut drawn = Drawn { things, ..render(view, spec, &line, frame, items, listed, surface, converted) };
+    if let Some((_, title)) = drawn.entities.iter_mut().find(|(_, e)| matches!(e, EntityType::Text(_)) && crate::identity::view_of(e).is_some_and(|(_, tag)| tag == "section-frame")) {
+        crate::identity::state_facts(title, facts);
+    }
+    drawn
 }
 
-fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, listed: Vec<Listed>, surface: Option<(Vec<Vec<XY>>, String)>) -> Drawn {
+pub struct Trace {
+    pub layer: LayerSpec,
+    pub lines: Vec<Vec<XY>>,
+    pub label: Option<(XY, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Untraced {
+    pub thing: Uuid,
+    pub name: String,
+    pub at: f64,
+    pub reason: String,
+}
+
+pub struct Tracer<'a> {
+    pub shown: &'a [Shown],
+    pub kinds: &'a Kinds,
+    pub looks: Looks,
+    pub ground: Option<&'a Ground>,
+    pub datum: Option<Datum>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Strip {
+    pub left: f64,
+    pub right: f64,
+}
+
+impl Strip {
+    pub fn both(width: f64) -> Strip {
+        Strip { left: width, right: width }
+    }
+
+    fn at_least(self, width: f64) -> Strip {
+        Strip { left: self.left.max(width), right: self.right.max(width) }
+    }
+
+    fn holds(&self, to_the_right: f64) -> bool {
+        (-self.left - 1e-9..=self.right + 1e-9).contains(&to_the_right)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Nearby {
+    pub any: Strip,
+    pub levelled: Strip,
+    pub alongside: bool,
+}
+
+pub(crate) struct Run {
+    pub(crate) points: Vec<(f64, f64, XY)>,
+}
+
+impl Run {
+    pub(crate) fn follows(&self, along: f64) -> bool {
+        let (Some(first), Some(last)) = (self.points.first(), self.points.last()) else { return false };
+        (first.1 - 1e-9..=last.1 + 1e-9).contains(&along)
+    }
+}
+
+const ALONGSIDE: f64 = std::f64::consts::FRAC_1_SQRT_2;
+
+pub(crate) fn runs(line: &Cut, parts: &[Vec<XY>], strip: Strip, step: f64) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
+    for (part, at) in parts.iter().zip(super::fractions(parts)) {
+        let mut open = false;
+        for (w, f) in part.windows(2).zip(at.windows(2)) {
+            let length = distance(w[0], w[1]);
+            let steps = (length / step).ceil().clamp(1.0, 1000.0) as usize;
+            let spot = |i: usize| {
+                let t = i as f64 / steps as f64;
+                let p = [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t];
+                line.project(p).filter(|(_, off)| strip.holds(*off)).map(|(d, _)| (d, f[0] + (f[1] - f[0]) * t, p))
+            };
+            for i in 0..steps {
+                match (spot(i), spot(i + 1)) {
+                    (Some(a), Some(b)) if (b.0 - a.0).abs() >= ALONGSIDE * length / steps as f64 && length > 0.0 => {
+                        if !open {
+                            out.push(Run { points: vec![a] });
+                            open = true;
+                        }
+                        out.last_mut().unwrap().points.push(b);
+                    }
+                    _ => open = false,
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn straightened(points: Vec<XY>) -> Vec<XY> {
+    let mut out: Vec<XY> = Vec::new();
+    for p in points {
+        if let [.., a, b] = out[..] {
+            let t = if p[0] == a[0] { 0.0 } else { (b[0] - a[0]) / (p[0] - a[0]) };
+            if (0.0..=1.0).contains(&t) && (a[1] + (p[1] - a[1]) * t - b[1]).abs() < 1e-4 {
+                out.pop();
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+impl Tracer<'_> {
+    pub fn common_datum(shown: &[Shown], kinds: &Kinds, ground: Option<Datum>, project: Option<Datum>) -> Option<Datum> {
+        let datums = datums_of(shown.iter().filter_map(|s| Some((s, kinds.get(&s.record.kind)?))));
+        ground.or_else(|| project.filter(|p| datums.contains_key(p))).or_else(|| most_used(&datums))
+    }
+
+    fn levelled(&self, s: &Shown, kind: &Kind) -> bool {
+        kind.section.iter().flat_map(|section| elevations(section, kind)).any(|n| matches!(s.record.value(kind, &n), Value::Elevation(_)))
+    }
+
+    fn untraced(&self, shown: &Shown, kind: &Kind, at: f64, reason: String) -> Untraced {
+        Untraced { thing: shown.id, name: format!("{} {}", self.looks.kind_name(kind), source(shown)), at, reason }
+    }
+
+    fn layer(&self, shown: &Shown, kind: &Kind) -> LayerSpec {
+        self.looks.look(&kind.kind, View::Section, status_of(&shown.record), &|p| shown.record.effective(p).cloned()).layer
+    }
+
+    fn alongside(&self, frame: &Frame, shown: &Shown, kind: &Kind, run: &Run) -> Option<Result<Trace, Untraced>> {
+        let r = &shown.record;
+        let l = &self.looks;
+        let missing = |name: &str| frame.missing(&kind.property_name(name, l.language), &Level::Unknown);
+        let ends = |names: &[String], along: f64| frame.level_along(r, kind, names, along);
+        let spans: Result<Vec<(f64, f64, f64)>, String> = match kind.section.as_ref()? {
+            Section::LineCircle { invert, cover, base, .. } => run
+                .points
+                .iter()
+                .map(|(d, along, at)| {
+                    let height = kind.bore(&|n| r.value(kind, n)).map(|bore| bore.height);
+                    let low = match (invert, cover) {
+                        (Some(invert), _) => ends(invert, *along)?.ok_or_else(|| missing(&invert[0]))?,
+                        (None, Some(cover)) => frame.ground_at(*base, self.ground, *at)? - length_of(r, kind, cover).ok_or_else(|| missing(cover))? - height.clone().map_err(|name| missing(&name))?,
+                        (None, None) => return Err(l.words("geen hoogte", "no level").to_string()),
+                    };
+                    Ok((*d, low, low + height.unwrap_or(0.0)))
+                })
+                .collect(),
+            Section::LineBox { bottom, top, height, .. } if self.levelled(shown, kind) => run
+                .points
+                .iter()
+                .map(|(d, along, _)| {
+                    let rise = height.as_ref().and_then(|h| length_of(r, kind, h)).filter(|h| *h > 0.0);
+                    let (low, high) = (ends(bottom, *along), ends(top, *along));
+                    let known = |z: &Result<Option<f64>, String>| z.as_ref().ok().copied().flatten();
+                    match (known(&low), known(&high)) {
+                        (Some(a), Some(b)) => Ok((*d, a, b)),
+                        (Some(a), None) => Ok((*d, a, a + rise.unwrap_or(0.0))),
+                        (None, Some(b)) => Ok((*d, b - rise.unwrap_or(0.0), b)),
+                        (None, None) => Err(low.err().or(high.err()).unwrap_or_else(|| l.words("geen hoogte", "no level").to_string())),
+                    }
+                })
+                .collect(),
+            _ => return None,
+        };
+        let spans = match spans {
+            Ok(s) => s,
+            Err(reason) => return Some(Err(self.untraced(shown, kind, run.points[0].0, reason))),
+        };
+        let low = straightened(spans.iter().map(|(d, z, _)| [*d, *z]).collect());
+        let high = straightened(spans.iter().map(|(d, _, z)| [*d, *z]).collect());
+        let mut lines = vec![low];
+        if spans.iter().any(|(_, a, b)| b > a) {
+            let ends = [spans[0], spans[spans.len() - 1]];
+            lines.push(high);
+            lines.extend(ends.map(|(d, a, b)| vec![[d, a], [d, b]]));
+        }
+        let (first, last, middle) = (spans[0], spans[spans.len() - 1], spans[spans.len() / 2]);
+        let words = named(kind, r, l).unwrap_or_else(|| l.kind_name(kind));
+        let from_to = |a: f64, b: f64| if (a - b).abs() < 0.005 { frame.level_text(a) } else { format!("{} – {}", frame.level_text(a), frame.level_text(b)) };
+        let words = format!("{words}  {} {}", l.words("BOB", "IL"), if first.0 <= last.0 { from_to(first.1, last.1) } else { from_to(last.1, first.1) });
+        Some(Ok(Trace { layer: self.layer(shown, kind), lines, label: Some(([(first.0 + last.0) / 2.0, middle.2.max(middle.1)], words)) }))
+    }
+
+    pub fn trace(&self, points: &[XY], near: Nearby) -> (Vec<Trace>, Vec<Untraced>) {
+        let line = Cut::new(points);
+        let u = self.looks.unit_factor;
+        let frame = Frame { datum: self.datum, looks: self.looks };
+        let open = self.looks.paper(12.0) / u;
+        let (mut traces, mut untraced) = (Vec::new(), Vec::new());
+        let mut followed: Vec<(Uuid, Run)> = Vec::new();
+        if near.alongside {
+            for s in self.shown {
+                let (Geometry::Lines(lines), Some(kind)) = (&s.geometry, self.kinds.get(&s.record.kind)) else { continue };
+                for run in runs(&line, &plan_parts(lines), near.levelled, u) {
+                    match self.datum.and_then(|_| self.alongside(&frame, s, kind, &run)) {
+                        Some(Ok(t)) => traces.push(t),
+                        Some(Err(why)) => untraced.push(why),
+                        None => continue,
+                    }
+                    followed.push((s.id, run));
+                }
+            }
+        }
+        for hit in hits(&line, self.shown, self.kinds, u, &|_| true, &|s, k| if matches!(k.section, Some(Section::PointVertical { .. })) && self.levelled(s, k) { near.levelled } else { near.any }) {
+            let (shown, kind) = (hit.shown, hit.kind);
+            let is_followed = |run: &Run| match &hit.reached {
+                Reached::Crossing(c) | Reached::Mark(Reach::Crossing(c)) => run.follows(c.along),
+                _ => true,
+            };
+            if followed.iter().any(|(id, run)| *id == shown.id && is_followed(run)) {
+                continue;
+            }
+            if self.datum.is_none() {
+                let at = match &hit.reached {
+                    Reached::Point(v) => v.d,
+                    Reached::Spans(s) => s[0].0,
+                    Reached::Crossing(c) => c.d,
+                    Reached::Mark(Reach::Point(d, _)) => *d,
+                    Reached::Mark(Reach::Crossing(c)) => c.d,
+                    Reached::Mark(Reach::Spans(s, _)) => s[0].0,
+                };
+                untraced.push(self.untraced(shown, kind, at, self.looks.words("het maaiveld in de tekening noemt geen peil", "the ground in the drawing names no height datum").to_string()));
+                continue;
+            }
+            let (item, note) = frame.seen(hit, self.ground, open);
+            if let Some(n) = note.filter(|n| !n.drawn) {
+                untraced.push(self.untraced(shown, kind, n.at, n.reason));
+            }
+            let Some(item) = item else { continue };
+            let lines = item
+                .marks
+                .into_iter()
+                .map(|m| match m {
+                    Mark::Line(p) => p,
+                    Mark::Closed(mut p) => {
+                        p.extend(p.first().copied());
+                        p
+                    }
+                    Mark::Circle(c, r) => (0..=24).map(|i| (i % 24) as f64 / 24.0 * std::f64::consts::TAU).map(|a| [c[0] + r * u * a.cos(), c[1] + r * a.sin()]).collect(),
+                })
+                .collect();
+            traces.push(Trace { layer: self.layer(shown, kind), lines, label: item.label.map(|(at, words, _)| (at, words)) });
+        }
+        (traces, untraced)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, listed: Vec<Listed>, surface: Option<(Vec<Vec<XY>>, String)>, converted: Option<Converted>) -> Drawn {
     let looks = &frame.looks;
     let u = looks.unit_factor;
     let length = line.length();
@@ -838,12 +1163,9 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
     let mut free = f64::NEG_INFINITY;
     for item in &items {
         let status = status_of(&item.shown.record);
-        let term = |p: &str| match item.shown.record.value(item.kind, p) {
-            Value::Term(t) => Some(t),
-            _ => None,
-        };
-        let look = looks.look(&item.kind.kind, View::Section, status, &term);
-        let label = looks.look(&item.kind.kind, View::Label, status, &term);
+        let said = |p: &str| Some(item.shown.record.value(item.kind, p));
+        let look = looks.look(&item.kind.kind, View::Section, status, &said);
+        let label = looks.look(&item.kind.kind, View::Label, status, &said);
         let id = item.shown.id;
         for m in &item.marks {
             match m {
@@ -856,7 +1178,7 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
             }
         }
         if item.kind.plan.iter().any(|p| matches!(p, Plan::Hatch)) && !item.hatch.is_empty() {
-            let hatch = looks.look(&item.kind.kind, View::Hatch, status, &term);
+            let hatch = looks.look(&item.kind.kind, View::Hatch, status, &said);
             for outline in &item.hatch {
                 let ring: Vec<XY> = outline.iter().map(|q| pen.xy(*q)).collect();
                 let e = super::plan::hatch(&[ring], looks.paper(hatch.paper), &hatch.layer.name);
@@ -925,16 +1247,21 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         pen.text(&cut_text, pen.raw([*d, top_y]), letter, cut_text.paper, 0.0, CENTRE, view, "section-frame");
     }
     let mut y = base_y - looks.paper(9.0);
-    let title = format!("{} {}-{}'   {} 1:{}", looks.words("DOORSNEDE", "SECTION"), spec.name, spec.name, looks.words("schaal", "scale"), number(spec.scale, "en"));
-    pen.text(&frame_text, pen.raw([left, y]), &title, 3.5, 0.0, LEFT, view, "section-frame");
+    let title = format!("{} {}-{}'   {}", looks.words("DOORSNEDE", "SECTION"), spec.name, spec.name, looks.words("lengte en hoogte op dezelfde schaal", "length and height at the same scale"));
+    pen.text(&frame_text, pen.raw([left, y]), &title, TITLE, 0.0, LEFT, view, "section-frame");
     y -= looks.paper(5.0);
     let unit = looks.length_unit();
     let reference = match frame.datum {
-        Some(d) => format!("{} {unit} {} {}", looks.words("Hoogtes in", "Levels in"), looks.words("t.o.v.", ""), super::datum_name(d)).replace("  ", " "),
+        Some(d) => format!("{} {unit} {} {}", looks.words("Hoogtes in", "Levels in"), looks.words("t.o.v.", ""), d.name()).replace("  ", " "),
         None => format!("{} {unit} {}", looks.words("Hoogtes in", "Heights in"), looks.words("boven maaiveld; maaiveldhoogte niet bekend", "above ground; ground level not known")),
     };
     pen.text(&frame_text, pen.raw([left, y]), &reference, frame_text.paper, 0.0, LEFT, view, "section-frame");
     let row = looks.paper(frame_text.paper * 1.7);
+    let datums_said = converted.as_ref().map(|c| c.says(&|nl, en| looks.words(nl, en))).unwrap_or_default();
+    for words in &datums_said {
+        y -= row;
+        pen.text(&frame_text, pen.raw([left, y]), words, frame_text.paper, 0.0, LEFT, view, "section-frame");
+    }
     let mut standing: BTreeMap<String, usize> = BTreeMap::new();
     for item in items.iter().filter(|i| i.on_ground) {
         *standing.entry(looks.kind_name(item.kind)).or_default() += 1;
@@ -986,13 +1313,17 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         let arrow = crate::emit::polyline(&[end, tip, barb(1.0), barb(-1.0), tip], false, false, &cut_line.layer.name, 1.0, None);
         pen.out.push((cut_line.layer.clone(), tag(arrow, view, "section-cut", view)));
         let mut t = crate::emit::text([end[0] + out[0] * offset, end[1] + out[1] * offset], letter, looks.paper(cut_text.paper), 0.0, &cut_text.layer.name, None);
-        crate::tekenblad::text_pen(&mut t, cut_text.paper);
+        if cut_text.paper < TITLE {
+            crate::tekenblad::text_pen(&mut t, cut_text.paper);
+        }
         pen.out.push((cut_text.layer.clone(), tag(t, view, "section-cut", view)));
     }
     let report = json!({
         "name": spec.name,
-        "datum": frame.datum.map(|d| format!("EPSG:{d}")),
+        "datum": frame.datum.map(|d| d.to_string()),
         "relative": frame.datum.is_none(),
+        "datums": converted.as_ref().map(Converted::json),
+        "datums_said": datums_said,
         "length": length,
         "zref": zref,
         "ztop": ztop,
@@ -1006,7 +1337,7 @@ fn render(view: Uuid, spec: &Spec, line: &Cut, frame: Frame, items: Vec<Item>, l
         "listed": out_listed,
         "ground": surface.as_ref().map(|(runs, names)| json!({"names": names, "runs": runs})),
     });
-    Drawn { entities: pen.out, report }
+    Drawn { entities: pen.out, report, things: Vec::new() }
 }
 
 #[cfg(test)]

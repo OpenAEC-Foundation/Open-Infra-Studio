@@ -34,6 +34,7 @@
       46.0
     ]
   },
+  "countries": ["JP"],
   "delivery": "image",
   "filled_by": "filler",
   "form": 1,
@@ -44,6 +45,10 @@
     }
   ],
   "limits": {},
+  "label": {
+    "en": "Topographic map",
+    "nl": "Topografische kaart"
+  },
   "name": {
     "en": "GSI standard map (Japan)"
   },

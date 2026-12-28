@@ -7,7 +7,7 @@ on the accessibility bus (AT-SPI). The script runs Open CAD Studio in its own
 D-Bus session, with its own accessibility bus and its own config folder, so
 your desktop settings and your installed plugins stay as they are:
 
-    CARGO_TARGET_DIR=target/ui-test cargo build --release -p open-infra --features ui-test
+    CARGO_TARGET_DIR=target/ui-test cargo build --release -p open-infra-gis --features ui-test
     CARGO_TARGET_DIR=target/ui-test cargo build --release -p open-infra-civiel --features ui-test
     python3 tests/e2e/ui_knoppen.py [--ocs <AppImage>] [--venster gis|civiel] [--pagina <naam>]
 
@@ -79,7 +79,7 @@ def stop_inner():
 def outer(a):
     OUT.mkdir(parents=True, exist_ok=True)
     cfg, drawing = prepare(a)
-    env = dict(os.environ, OI_UI_INNER="1", XDG_CONFIG_HOME=str(cfg), OCS_V4_SNAPSHOT_SEGMENT_SIZE="268435456")
+    env = dict(os.environ, OI_UI_INNER="1", OPENAEC_TAAL="nl", XDG_CONFIG_HOME=str(cfg), OCS_V4_SNAPSHOT_SEGMENT_SIZE="268435456")
     cmd = ["dbus-run-session", "--", sys.executable, __file__] + sys.argv[1:] + ["--drawing", str(drawing)]
     with open(OUT / "dbus.log", "w") as log:
         child = subprocess.Popen(cmd, env=env, stderr=log)
@@ -493,7 +493,7 @@ class Tester:
         if now and now != page:
             return f"opent pagina {now}"
         if status != before_status:
-            bad = re.search(r"mislukt|\berror\b|kan niet|kon niet|geen tekening actief|panicked", status.lower()) is not None
+            bad = re.search(r"mislukt|\berror\b|kan niet|kon niet|geen tekening actief|no active drawing|panicked", status.lower()) is not None
             return ("FOUT: " if bad else "melding: ") + status[:110]
         if new:
             return "toont: " + " | ".join(new)[:110]

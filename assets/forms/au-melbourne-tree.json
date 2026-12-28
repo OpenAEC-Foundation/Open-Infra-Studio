@@ -1,0 +1,152 @@
+{
+  "attribution": "City of Melbourne Open Data (CC BY)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-93",
+    "checked": "2026-12-24T18:24:52.214849570+01:00",
+    "digest": "45d743954a034fda",
+    "expect": {
+      "values": [
+        {
+          "equals": "Ulmus procera",
+          "id": "1038717",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "320439.88 5816631.75",
+          "id": "1038717",
+          "property": "position",
+          "tolerance": 0.1
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "1804834",
+          "property": "species",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "223 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        320421.6,
+        5816590.62,
+        320541.6,
+        5816710.62
+      ],
+      "crs": "EPSG:28355"
+    }
+  },
+  "countries": [
+    "AU"
+  ],
+  "coverage": {
+    "box": [
+      144.88,
+      -37.86,
+      145.0,
+      -37.77
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-s2",
+  "form": 1,
+  "id": "au-melbourne-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "layers": [
+    {
+      "name": "trees-with-species-and-dimensions-urban-forest"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field com_id",
+        "says": "City of Melbourne's unique asset ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "The City of Melbourne maintains more than 80,000 trees."
+      },
+      "position": {
+        "at": "field easting",
+        "says": "Easting Coordinate, please use MGA94-55"
+      },
+      "properties.species": {
+        "at": "field scientific_name",
+        "says": "Scientific Name"
+      },
+      "properties.species.missing": {
+        "at": "field scientific_name",
+        "says": "UNKNOWN"
+      }
+    },
+    "identifier": [
+      "com_id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": {
+      "kept_in": "EPSG:28355",
+      "published_by": "none"
+    },
+    "properties": {
+      "species": {
+        "from": "scientific_name",
+        "missing": [
+          "UNKNOWN"
+        ]
+      }
+    }
+  },
+  "name": {
+    "en": "Trees of the City of Melbourne"
+  },
+  "note": {
+    "en": "The city does not say whether felled trees are taken out, so the status is unknown. The trunk diameter is missing in the drawing, although the city has a number for about half of the trees: it does not say in which unit. Ask the city before you work out root protection zones. The city gives two positions for each tree. For part of the trees they lie 1.5 m apart, for a few much more; the drawing uses one of them. Have trees close to your work measured. The trees stand in streets and public parks. We do not know whether the source is complete.",
+    "nl": "De stad zegt niet of gekapte bomen eruit worden gehaald; daarom is de status onbekend. De stamdiameter ontbreekt in de tekening, hoewel de stad bij ongeveer de helft van de bomen een getal heeft: ze zegt niet in welke eenheid. Vraag het de stad voordat je wortelzones berekent. De stad geeft van elke boom twee posities. Bij een deel van de bomen liggen die 1,5 m uit elkaar, bij enkele veel meer; de tekening gebruikt er één. Laat bomen dicht bij je werk inmeten. De bomen staan in straten en openbare parken. Of de bron volledig is, weten we niet."
+  },
+  "provider": "City of Melbourne",
+  "revision": 3,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/trees-with-species-and-dimensions-urban-forest",
+        "says": "https://creativecommons.org/licenses/by/4.0/legalcode"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets/trees-with-species-and-dimensions-urban-forest",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.melbourne.vic.gov.au"
+}

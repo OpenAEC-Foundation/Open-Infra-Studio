@@ -19,7 +19,7 @@ The publishing job, on a fresh checkout and with the token, trusts nothing in OU
 
   pin_host.py apply OUT BODY         check OUT (paths, sizes, fields), copy its files in, check
                                      them against the released host, write the PR body to BODY
-                                     and print title=, branch=, draft=
+                                     and print title= and branch=
 
 The host lookup and the final check are those of check_host_api.py, which
 release.yml runs as its gate. Requires Python 3.11+, gh (GH_TOKEN in Actions),
@@ -44,7 +44,7 @@ HOST = gate.HOST
 REPO = os.environ.get('GITHUB_REPOSITORY', 'OpenAEC-Foundation/Open-Infra-Studio')
 PATCH_BUDGET = 50000
 CONTRACT = ('src/manifest.rs', 'src/host.rs', 'src/version_info.rs', 'src/lib.rs', 'src/ipc/protocol.rs')
-ALLOWED = ('Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'plugin.toml', 'civiel/plugin.toml',
+ALLOWED = ('Cargo.toml', 'gis/Cargo.toml', 'civiel/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'plugin.toml', 'civiel/plugin.toml',
            'README.md', 'RELEASE_NOTES.md', 'mcp/open_infra_mcp.py')
 MAX_FILE = 1_000_000
 FIELDS = {
@@ -353,11 +353,20 @@ def pr_text(result, run_url):
             '- `cargo test --lib --tests --locked -p open-infra -p nlcspp`, `cargo test --lib --locked -p open-infra-civiel` '
             f'and `tests.test_host_api` pass in [the run that opened this]({run_url}). The full CI runs on this pull request.']
     else:
-        checks = [f"**The plugins do not build or pass their tests against {result['release']}, so this pull request is a "
-                  f'draft.** The pin itself is done; what fails needs a person. From [the run that opened this]({run_url}):',
+        checks = [f"**The plugins do not build or pass their tests against {result['release']}.** "
+                  f'The pin itself is done; what fails needs a person. From [the run that opened this]({run_url}):',
                   '', result['failure']]
-    body = result['body'] + '\n'.join(checks) + '\n\nOpened by `.github/workflows/host-pin.yml`.\n'
-    return title, body, not ok
+    by_hand = [
+        '', '', '## Before you mark this ready', '',
+        'This stays a draft until somebody has checked, on the released host and not on a build of its source:', '',
+        f"- [ ] {result['release']} loads both add-ons built from this branch, and a command of each works.",
+        '- [ ] Writing object data (`WriteRecord`) takes no longer than on the host main is pinned to now: the same '
+        'drawing with some thousands of objects, both times here.',
+        '- [ ] The release notes name what main merged since this opened.', '',
+        f"Until this merges, {result['release']} refuses the add-ons already released when its wire schema differs. "
+        'Main keeps its checks and can still release for the host it is pinned to.']
+    body = result['body'] + '\n'.join(checks + by_hand) + '\n\nOpened by `.github/workflows/host-pin.yml`.\n'
+    return title, body
 
 
 def apply(out, body_path):
@@ -372,9 +381,9 @@ def apply(out, body_path):
     if version != result['version']:
         sys.exit(f"Cargo.toml has version {version}, the pin says {result['version']}")
     run_url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{REPO}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
-    title, body, draft = pr_text(result, run_url)
+    title, body = pr_text(result, run_url)
     Path(body_path).write_text(body)
-    print(f"title={title}\nbranch=host-pin/{result['release']}\ndraft={str(draft).lower()}")
+    print(f"title={title}\nbranch=host-pin/{result['release']}")
 
 
 def main():

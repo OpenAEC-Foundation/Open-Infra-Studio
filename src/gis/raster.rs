@@ -17,6 +17,21 @@ pub struct PlacedImage {
     pub path: PathBuf,
     pub bbox: [f64; 4],
     pub px: [u32; 2],
+    pub blank: bool,
+}
+
+impl PlacedImage {
+    pub fn of(img: &RgbaImage, path: PathBuf, bbox: [f64; 4]) -> PlacedImage {
+        PlacedImage { path, bbox, px: [img.width(), img.height()], blank: img.pixels().all(|pixel| pixel[3] == 0) }
+    }
+}
+
+pub fn all_blank(images: &[PlacedImage]) -> bool {
+    !images.is_empty() && images.iter().all(|image| image.blank)
+}
+
+pub fn blank_says() -> &'static str {
+    tr("De leverancier stuurt hier een leeg beeld.", "The supplier sends an empty picture here.")
 }
 
 pub struct Options {
@@ -130,18 +145,34 @@ pub(crate) fn warp(src: &RgbaImage, to_source: &Transformer, src_bbox: [f64; 4],
 }
 
 fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
-    image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| format!("afbeelding onleesbaar: {e}"))
+    image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| crate::lang::tr_format!("afbeelding onleesbaar: {e}", "unreadable image: {e}"))
 }
 
-pub(crate) fn save(img: &RgbaImage, path: &Path, jpeg: bool) -> Result<PathBuf, String> {
-    let mut out = crate::output::create(path)?;
+pub(crate) fn save_unless_there(img: &RgbaImage, out_dir: &Path, family: &str, jpeg: bool) -> Result<PathBuf, String> {
+    let told = |e: &dyn std::fmt::Display| format!("{}: {e}", out_dir.display());
+    std::fs::create_dir_all(out_dir).map_err(|e| told(&e))?;
+    let mut encoded = std::io::Cursor::new(Vec::new());
     if jpeg {
-        image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().write_to(&mut out, ImageFormat::Jpeg)
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 90).encode_image(img)
     } else {
-        img.write_to(&mut out, ImageFormat::Png)
+        img.write_to(&mut encoded, ImageFormat::Png)
     }
-    .map_err(|e| format!("{}: {e}", path.display()))?;
+    .map_err(|e| told(&e))?;
+    let bytes = encoded.into_inner();
+    let ext = if jpeg { "jpg" } else { "png" };
+    if let Some(there) = same_picture(out_dir, family, ext, &bytes) {
+        return Ok(there);
+    }
+    let path = out_dir.join(format!("{family}_{}.{ext}", stamp()));
+    let mut out = crate::output::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::Write::write_all(&mut out, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     out.finish()
+}
+
+fn same_picture(dir: &Path, family: &str, ext: &str, bytes: &[u8]) -> Option<PathBuf> {
+    let of_family = |path: &Path| path.extension().is_some_and(|e| e == ext) && path.file_stem().and_then(|n| n.to_str()?.strip_prefix(family)).is_some_and(|rest| rest.starts_with('_'));
+    let as_long = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64);
+    std::fs::read_dir(dir).ok()?.flatten().map(|entry| entry.path()).find(|path| of_family(path) && as_long(path) && std::fs::read(path).is_ok_and(|there| there == bytes))
 }
 
 fn slug(s: &str) -> String {
@@ -152,7 +183,7 @@ fn slug(s: &str) -> String {
 
 fn stamp() -> String {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    format!("{:x}", t.as_millis())
+    format!("{:x}", t.as_nanos())
 }
 
 #[derive(Debug)]
@@ -392,13 +423,14 @@ fn is_pdok_orthophoto(caps: &WmsCaps, layer: &WmsLayer) -> bool {
 
 fn pdok_request_step(pitch: [f64; 2]) -> [f64; 2] {
     let native = super::foto::Photo::Pdok.finest();
-    pitch.map(|res| {
-        if res >= native {
-            native * (res / native).floor()
+    let [x, y] = pitch.map(|res| {
+        if res >= native * (1.0 - 1e-6) {
+            native * (res / native * (1.0 + 1e-6)).floor()
         } else {
-            native / (native / res).ceil()
+            native / (native / res * (1.0 - 1e-6)).ceil()
         }
-    })
+    });
+    [x.min(y); 2]
 }
 
 fn aligned_request(tile: &WmsTile, [sx, sy]: [f64; 2]) -> ([f64; 4], u32, u32) {
@@ -447,10 +479,30 @@ fn paste_wms_tile(
     }
 }
 
+fn is_a_whole_jpeg(bytes: &[u8]) -> bool {
+    let mut at = 2;
+    while let Some(next) = bytes.get(at..at + 2) {
+        at += match next {
+            [0xff, 0xd9] => return true,
+            [0xff, 0x00 | 0x01 | 0xd0..=0xd7] => 2,
+            [0xff, marker] if *marker != 0xff => {
+                let Some(length) = bytes.get(at + 2..at + 4) else { return false };
+                2 + usize::from(u16::from_be_bytes([length[0], length[1]])).max(2)
+            }
+            _ => 1,
+        };
+    }
+    false
+}
+
+pub(crate) fn what_to_do() -> &'static str {
+    tr("Probeer het later opnieuw, of kies een andere foto of kaart.", "Try again later, or choose another photo or map.")
+}
+
 fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, pdok_orthophoto: bool) -> Result<RgbaImage, Error> {
     let bytes = caller.get_image(url)?;
-    if bytes.starts_with(&[0xff, 0xd8]) && !bytes.ends_with(&[0xff, 0xd9]) {
-        return Err(tr("WMS-deel bevat een afgebroken JPEG.", "WMS part contains a truncated JPEG.").into());
+    if bytes.starts_with(&[0xff, 0xd8]) && !is_a_whole_jpeg(&bytes) {
+        return Err(tr("het beeld kwam onvolledig binnen", "the image arrived incomplete").into());
     }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -459,9 +511,10 @@ fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, pdok_orth
     limits.max_image_width = Some(width);
     limits.max_image_height = Some(height);
     reader.limits(limits);
-    let img = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    let another_size = || tr("het beeld heeft een andere maat dan gevraagd", "the image has another size than asked").to_string();
+    let img = reader.decode().map_err(|e| if matches!(e, image::ImageError::Limits(_)) { another_size() } else { e.to_string() })?.into_rgba8();
     if img.dimensions() != (width, height) {
-        return Err(tr("WMS-deel heeft afwijkende afmetingen.", "WMS part has unexpected dimensions.").into());
+        return Err(another_size().into());
     }
     if pdok_orthophoto && (width > 1 || height > 1) {
         let first = img.get_pixel(0, 0);
@@ -558,35 +611,15 @@ fn import_wms_mosaic(
     missing.sort_unstable();
     if missing.len() == parts as usize {
         let last_error = last_error.unwrap_or_else(|| "".into());
-        return Err(last_error.told(|says| format!("{} ({parts}). {says}", tr("Alle WMS-delen ontbreken na opnieuw proberen", "All WMS parts are missing after retrying"))));
+        return Err(last_error.told(|says| format!("{}: {}. {}", tr("Geen bruikbaar beeld van de leverancier, ook niet bij de tweede poging", "No usable image from the supplier, not at the second try either"), says.trim_end_matches('.'), what_to_do())));
     }
     if !direct {
         progress(format!("{} {}…", tr("Kaartbeeld herprojecteren naar", "Reprojecting map image to"), site.crs));
         mosaic = warp(&mosaic, &placement.transformer(&site.crs, &crs)?, source_bbox, bbox, px[0], px[1])?;
     }
     let jpeg = opt.format == "image/jpeg" && missing.is_empty() && px.iter().all(|&n| n <= u16::MAX.into());
-    let path = save_wms_mosaic(&mosaic, &layer.name, out_dir, jpeg)?;
-    Ok(WmsImport { image: PlacedImage { path, bbox, px }, parts, missing })
-}
-
-fn save_wms_mosaic(img: &RgbaImage, layer: &str, out_dir: &Path, jpeg: bool) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let ext = if jpeg { "jpg" } else { "png" };
-    let path = out_dir.join(format!("{}_{stamp:x}.{ext}", slug(layer)));
-    let mut out = crate::output::create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let result = if jpeg {
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90).encode_image(img)
-    } else {
-        img.write_to(&mut out, ImageFormat::Png)
-    };
-    if let Err(e) = result {
-        if out.abandon() {
-            let _ = std::fs::remove_file(&path);
-        }
-        return Err(format!("{}: {e}", path.display()));
-    }
-    out.finish()
+    let path = save_unless_there(&mosaic, out_dir, &slug(&layer.name), jpeg)?;
+    Ok(WmsImport { image: PlacedImage::of(&mosaic, path, bbox), parts, missing })
 }
 
 const ORIGIN: f64 = std::f64::consts::PI * 6_378_137.0;
@@ -669,7 +702,7 @@ pub fn wms_map_resolution(site: &Site, caps: &WmsCaps, layer: &WmsLayer) -> Resu
         [x.min(y), x.max(y)]
     };
     let at = |range| scaled_map_resolution(site.size_in_metres(), range, &fits, &pitch).map(|res| res / unit);
-    let names: Vec<&str> = layer.name.split(',').map(str::trim).collect();
+    let names = caps.names(&layer.name);
     match at(caps.scale_range(&layer.name)) {
         Err(_) if names.len() > 1 => {
             let ranges: Vec<[f64; 2]> = names.iter().map(|name| caps.scale_range(name)).collect();
@@ -720,12 +753,18 @@ fn scaled_map_resolution(span: [f64; 2], [min_scale, max_scale]: [f64; 2], fits:
     Ok(edge(needed, one_pixel(needed), |res| pitch(res)[1] <= coarsest_pixel))
 }
 
-pub fn xyz_map_resolution(caller: &Caller, site: &Site, server: &MapServer) -> Result<f64, Error> {
-    let finest = if super::arcgis::is_tile_cache(&server.url) {
+pub fn stated_pitch(caller: &Caller, site: &Site, server: &MapServer) -> Result<Option<f64>, Error> {
+    if super::arcgis::is_tile_cache(&server.url) {
         let (crs, pixel) = super::arcgis::finest_level(caller, &server.url)?;
-        drawing_pitch(site, &crs, pixel)?
-    } else {
-        drawing_pitch(site, "EPSG:3857", mercator_pixel(xyz_max_zoom(server)))?
+        return Ok(Some(drawing_pitch(site, &crs, pixel)?));
+    }
+    Ok(server.max_zoom.map(|z| drawing_pitch(site, "EPSG:3857", mercator_pixel(z as i32))).transpose()?)
+}
+
+pub fn xyz_map_resolution(caller: &Caller, site: &Site, server: &MapServer) -> Result<f64, Error> {
+    let finest = match stated_pitch(caller, site, server)? {
+        Some(stated) => stated,
+        None => drawing_pitch(site, "EPSG:3857", mercator_pixel(xyz_max_zoom(server)))?,
     };
     let unit = site.crs_unit_in_metres();
     Ok(map_resolution(site.size_in_metres(), finest * unit) / unit)
@@ -978,7 +1017,7 @@ mod map_resolution_tests {
 
     #[test]
     fn image_resolution_names_both_axes_only_when_they_differ() {
-        let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px };
+        let image = |px| PlacedImage { path: "map.png".into(), bbox: [0.0, 0.0, 213.0, 278.0], px, blank: false };
         assert_eq!(image_resolution(&image([2130, 2780]), [1.0; 2]), "0.100");
         assert_eq!(image_resolution(&image([2130, 1390]), [1.0; 2]), "0.100 × 0.200");
         assert_eq!(image_resolution(&image([2130, 2780]), [1200.0 / 3937.0; 2]), "0.030");
@@ -1317,7 +1356,7 @@ fn fetch_tiles(caller: &Caller, server: &MapServer, plan: &XyzPlan, progress: &d
             return Err(Error::from(tr("Afgebroken.", "Cancelled.")));
         }
         done += 1;
-        progress(format!("Tegels ophalen {done}/{total} (zoom {z})…"));
+        progress(crate::lang::tr_format!("Tegels ophalen {done}/{total} (zoom {z})…", "Fetching tiles {done}/{total} (zoom {z})…"));
         image::imageops::overlay(&mut canvas, &tile?, (tx - x0) * 256, (ty - y0) * 256);
         Ok(tiles.by_ref().collect())
     })?;
@@ -1336,16 +1375,14 @@ pub fn import_tiles(caller: &Caller, placement: &Placement, site: &Site, grid: T
     std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let bbox = site.bbox();
     let Tiled { canvas, crs, bbox: src_bbox, pixel, covered, limited, lacking } = super::tilegrid::fetch(caller, placement, site, grid, opt.resolution, MAX_TILES, progress)?;
-    let path = out_dir.join(format!("{}_{}.png", slug(name), stamp()));
     if crate::settings::things() && super::crs::normalize(&crs) == super::crs::normalize(&site.crs) && pixel * 1.001 >= opt.resolution {
         let (img, bbox) = crop_on_pixels(&canvas, src_bbox, bbox);
-        let px = [img.width(), img.height()];
-        return Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px }], covered, limited, lacking });
+        return Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, limited, lacking });
     }
     progress(format!("{} {}…", tr("Herprojecteren naar", "Reprojecting to"), site.crs));
     let [w, h] = tile_image_size(site, opt.resolution, drawing_pitch(site, &crs, pixel)?);
     let img = warp(&canvas, &placement.transformer(&site.crs, &crs)?, src_bbox, bbox, w.max(1), h.max(1))?;
-    Ok(Laid { images: vec![PlacedImage { path: save(&img, &path, false)?, bbox, px: [w, h] }], covered, limited, lacking })
+    Ok(Laid { images: vec![PlacedImage::of(&img, save_unless_there(&img, out_dir, &slug(name), false)?, bbox)], covered, limited, lacking })
 }
 
 fn crop_on_pixels(canvas: &RgbaImage, src: [f64; 4], area: [f64; 4]) -> (RgbaImage, [f64; 4]) {
@@ -1387,10 +1424,10 @@ pub fn import_xyz(caller: &Caller, placement: &Placement, site: &Site, server: &
         (x1 + 1) as f64 * size - ORIGIN,
         ORIGIN - y0 as f64 * size,
     ];
-    progress(format!("Herprojecteren naar {}…", site.crs));
+    progress(crate::lang::tr_format!("Herprojecteren naar {}…", "Reprojecting to {}…", site.crs));
     let img = warp(&canvas, &placement.transformer(&site.crs, "EPSG:3857")?, src_bbox, bbox, w.max(1), h.max(1))?;
-    let path = save(&img, &out_dir.join(format!("{}_z{z}_{}.png", slug(&server.id), stamp())), false)?;
-    Ok(Laid { images: vec![PlacedImage { path, bbox, px: [w, h] }], covered: 1.0, limited, lacking: z < deepest })
+    let path = save_unless_there(&img, out_dir, &format!("{}_z{z}", slug(&server.id)), false)?;
+    Ok(Laid { images: vec![PlacedImage::of(&img, path, bbox)], covered: 1.0, limited, lacking: z < deepest })
 }
 
 #[cfg(test)]
@@ -1690,14 +1727,14 @@ mod tests {
     }
 
     #[test]
-    fn wms_retries_truncated_jpeg() {
+    fn wms_retries_a_cut_off_jpeg_and_takes_a_whole_one_with_bytes_after_its_end() {
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&coloured_tile()).unwrap();
         let truncated = jpeg[..jpeg.len() - 2].to_vec();
         let site = Site { width: 2.0, height: 2.0, ..Site::default() };
         let (result, requests, dir) = wms_fixture(vec![vec![
             ("image/jpeg", truncated),
-            ("image/jpeg", jpeg),
+            ("image/jpeg", [jpeg, vec![0; 35]].concat()),
         ]], TINY_WMS, None, &site, 1.0, "image/jpeg");
         assert_eq!(requests.len(), 2, "{result:?}");
         assert_eq!(requests[0], requests[1]);

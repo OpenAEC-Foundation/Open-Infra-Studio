@@ -1,0 +1,935 @@
+{
+  "attribution": "Databank Ondergrond Vlaanderen - (Departement Mobiliteit en Openbare Werken, Afdeling Geotechniek; publieke boringen) - Geraadpleegd op de datum van ophalen, op https://www.dov.vlaanderen.be",
+  "axis_order": "east-north",
+  "check": {
+    "by": "checker-west18",
+    "checked": "2026-12-22T18:34:30.080500772+01:00",
+    "digest": "7feb08102c0e0970",
+    "expect": {
+      "values": [
+        {
+          "equals": 168.9,
+          "id": "kb22d55w-B13",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 263,
+          "id": "kb22d55w-B14",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5710",
+          "equals": 8,
+          "id": "kb22d55w-B14",
+          "layer": "dov-pub:Boringen",
+          "property": "ground_level",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "28 objects, 13 pieces of evidence found",
+    "sample": {
+      "area": [
+        105000,
+        193600,
+        105400,
+        194000
+      ],
+      "crs": "EPSG:31370"
+    }
+  },
+  "countries": [
+    "BE"
+  ],
+  "coverage": {
+    "box": [
+      2.53,
+      50.67,
+      5.92,
+      51.51
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "be-vlaanderen-dov-borehole",
+  "label": {
+    "en": "Boreholes with level and depth",
+    "nl": "Boringen met hoogte en diepte"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "diepte_tot_m",
+          "op": ">",
+          "value": 0
+        },
+        {
+          "field": "methode",
+          "op": "!=",
+          "value": "geen boring"
+        }
+      ],
+      "name": "dov-pub:Boringen"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://metadata.vlaanderen.be/srv/api/records/4e20bf9c-3a5c-42be-b5b6-bef6214d1fa7/formatters/xml",
+        "says": "Bij de meeste boringen wordt er met een boortoestel een gat gemaakt in de ondergrond om de verschillende grondlagen te kunnen beschrijven."
+      },
+      "identifier": {
+        "at": "field boornummer",
+        "says": "boornummer"
+      },
+      "kind": {
+        "at": "page https://metadata.vlaanderen.be/srv/api/records/4e20bf9c-3a5c-42be-b5b6-bef6214d1fa7/formatters/xml",
+        "says": "In de DOV-databank is elke waarneming van grondlagen een boring."
+      },
+      "properties.depth": {
+        "at": "page https://pydov.readthedocs.io/en/stable/notebooks/search_boringen.html",
+        "says": "Maximumdiepte van de boring ten opzichte van het aanvangspeil, in meter."
+      },
+      "properties.depth.defined": {
+        "at": "page https://pydov.readthedocs.io/en/stable/notebooks/search_boringen.html",
+        "says": "Maximumdiepte van de boring ten opzichte van het aanvangspeil, in meter."
+      },
+      "properties.depth.unit": {
+        "at": "page https://pydov.readthedocs.io/en/stable/notebooks/search_boringen.html",
+        "says": "Maximumdiepte van de boring ten opzichte van het aanvangspeil, in meter."
+      },
+      "properties.drilled": {
+        "at": "field datum_aanvang",
+        "says": "datum_aanvang"
+      },
+      "properties.ground_level": {
+        "at": "page https://pydov.readthedocs.io/en/stable/notebooks/search_boringen.html",
+        "says": "De hoogte van het aanvangspeil van de boring in het TAW stelsel (in meter)."
+      },
+      "properties.ground_level.datum": {
+        "at": "page https://pydov.readthedocs.io/en/stable/notebooks/search_boringen.html",
+        "says": "De hoogte van het aanvangspeil van de boring in het TAW stelsel (in meter)."
+      },
+      "properties.ground_level.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://geo.api.vlaanderen.be/DHMV/wcs?service=WCS&version=1.0.0&request=DescribeCoverage&coverage=DHMVII_DTM_1m",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -2,
+              2
+            ],
+            "objects": 56,
+            "on": "2026-12-22",
+            "result": "Terrain model of Flanders (DHMV II, 1 m) minus Z_mTAW, for boreholes drawn at random among those with an official map sheet number (kb..d..-B..), because other numbers can hold names. Of 28 with 0, 1 fits within 2 m (terrain 0.87 to 103.55 m); of 28 others 25 fit. So 0 is a ground level that was not recorded.",
+            "rows": [
+              {
+                "id": "kb5d11w-B133",
+                "reference": 7.02,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B114",
+                "reference": 60.79,
+                "value": 0
+              },
+              {
+                "id": "kb5d11w-B140",
+                "reference": 7.22,
+                "value": 0
+              },
+              {
+                "id": "kb7d14e-B118",
+                "reference": 3.34,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B141",
+                "reference": 69.74,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B282",
+                "reference": 60.84,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B166",
+                "reference": 16.87,
+                "value": 0
+              },
+              {
+                "id": "kb8d7e-B5",
+                "reference": 13.73,
+                "value": 0
+              },
+              {
+                "id": "kb8d17e-B123",
+                "reference": 26.69,
+                "value": 0
+              },
+              {
+                "id": "kb15d28w-B448",
+                "reference": 0.87,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B174",
+                "reference": 18.45,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B306",
+                "reference": 75.27,
+                "value": 0
+              },
+              {
+                "id": "kb16d45w-B57",
+                "reference": 12.25,
+                "value": 0
+              },
+              {
+                "id": "kb34d93w-B58",
+                "reference": 88.84,
+                "value": 0
+              },
+              {
+                "id": "kb25d77w-B399",
+                "reference": 34.14,
+                "value": 0
+              },
+              {
+                "id": "kb34d93w-B633",
+                "reference": 103.55,
+                "value": 0
+              },
+              {
+                "id": "kb16d45w-B156",
+                "reference": 9.93,
+                "value": 0
+              },
+              {
+                "id": "kb34d93w-B635",
+                "reference": 103.55,
+                "value": 0
+              },
+              {
+                "id": "kb24d59e-B102",
+                "reference": 33.3,
+                "value": 0
+              },
+              {
+                "id": "kb8d17e-B115",
+                "reference": 25.7,
+                "value": 0
+              },
+              {
+                "id": "kb34d93e-B420",
+                "reference": 60.46,
+                "value": 0
+              },
+              {
+                "id": "kb5d11w-B134",
+                "reference": 6.97,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B140",
+                "reference": 71.73,
+                "value": 0
+              },
+              {
+                "id": "kb15d28w-B530",
+                "reference": 7.42,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B301",
+                "reference": 74.04,
+                "value": 0
+              },
+              {
+                "id": "kb32d89e-B571",
+                "reference": 30.66,
+                "value": 0
+              },
+              {
+                "id": "kb32d89e-B570",
+                "reference": 25.87,
+                "value": 0
+              },
+              {
+                "id": "kb8d7w-B51",
+                "reference": 14.32,
+                "value": 0
+              },
+              {
+                "id": "kb23d73e-B261",
+                "reference": 17.05,
+                "value": 16.25
+              },
+              {
+                "id": "kb7d15e-B71",
+                "reference": 14.27,
+                "value": 12.5
+              },
+              {
+                "id": "kb8d7w-B71",
+                "reference": 20.14,
+                "value": 20.5
+              },
+              {
+                "id": "kb7d6e-B289",
+                "reference": 25.14,
+                "value": 25.07
+              },
+              {
+                "id": "kb15d28e-B700",
+                "reference": 7.74,
+                "value": 8
+              },
+              {
+                "id": "kb7d15e-B172",
+                "reference": 13.14,
+                "value": 13
+              },
+              {
+                "id": "kb7d15e-B41",
+                "reference": 26.14,
+                "value": 25
+              },
+              {
+                "id": "kb21d54w-B133",
+                "reference": 18.84,
+                "value": 18.5
+              },
+              {
+                "id": "kb12d22w-B76",
+                "reference": 4.78,
+                "value": 4
+              },
+              {
+                "id": "kb1d1e-B35",
+                "reference": 16.21,
+                "value": 16.25
+              },
+              {
+                "id": "kb21d54w-B20",
+                "reference": 20.23,
+                "value": 20
+              },
+              {
+                "id": "kb21d68e-B101",
+                "reference": 18.82,
+                "value": 19
+              },
+              {
+                "id": "kb21d54w-B282",
+                "reference": 17.68,
+                "value": 18
+              },
+              {
+                "id": "kb7d15e-B203",
+                "reference": 7.45,
+                "value": 6
+              },
+              {
+                "id": "kb15d28e-B326",
+                "reference": 8.16,
+                "value": 7
+              },
+              {
+                "id": "kb7d15e-B158",
+                "reference": 12.13,
+                "value": 11
+              },
+              {
+                "id": "kb29d98w-B97",
+                "reference": 15.74,
+                "value": 15.12
+              },
+              {
+                "id": "kb12d22w-B6",
+                "reference": 3.04,
+                "value": 3
+              },
+              {
+                "id": "kb12d21e-B154",
+                "reference": 6.06,
+                "value": 7.14
+              },
+              {
+                "id": "kb13d24w-B44",
+                "reference": 9.05,
+                "value": 9
+              },
+              {
+                "id": "kb24d59w-B307",
+                "reference": 10.47,
+                "value": 10
+              },
+              {
+                "id": "kb7d15e-B118",
+                "reference": 23.37,
+                "value": 22
+              },
+              {
+                "id": "kb23d73e-B119",
+                "reference": 9.13,
+                "value": 9
+              },
+              {
+                "id": "kb12d21e-B275",
+                "reference": 6.08,
+                "value": 0.05
+              },
+              {
+                "id": "kb23d73e-B114",
+                "reference": 16.68,
+                "value": 9.5
+              },
+              {
+                "id": "kb7d15e-B166",
+                "reference": 8.1,
+                "value": 7
+              },
+              {
+                "id": "kb1d1e-B50",
+                "reference": 13.7,
+                "value": 12
+              },
+              {
+                "id": "kb21d54w-B68",
+                "reference": 23.87,
+                "value": 17.07
+              }
+            ],
+            "sample": {
+              "area": [
+                49153,
+                164847,
+                236904,
+                241106
+              ],
+              "crs": "EPSG:31370"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://geo.api.vlaanderen.be/DHMV/wcs?service=WCS&version=1.0.0&request=DescribeCoverage&coverage=DHMVII_DTM_1m",
+              "unit": "m"
+            },
+            "by": "checker-west18",
+            "expect": [
+              -2,
+              2
+            ],
+            "objects": 77,
+            "on": "2026-12-22",
+            "result": "Terrain model of Flanders (DHMV II, 1 m) minus Z_mTAW, with other boreholes than the first measurement, only those with an official map sheet number (kb..d..-B..). All 37 remaining ones with 0: none fits within 2 m (terrain 6.47 to 103.55 m). Of 40 others drawn at random from 55480, 36 fit within 2 m. Wider look without rows: of 60 drawn at random from the 445 boreholes with 0 and another kind of number, none fits within 2 m (terrain 2.11 to 95.74 m). So 0 is a ground level that was not recorded.",
+            "rows": [
+              {
+                "id": "kb15d28w-B523",
+                "reference": 6.47,
+                "value": 0
+              },
+              {
+                "id": "kb16d30e-B125",
+                "reference": 15.76,
+                "value": 0
+              },
+              {
+                "id": "kb16d44w-B171",
+                "reference": 6.78,
+                "value": 0
+              },
+              {
+                "id": "kb16d45w-B155",
+                "reference": 9.93,
+                "value": 0
+              },
+              {
+                "id": "kb24d59e-B101",
+                "reference": 26.89,
+                "value": 0
+              },
+              {
+                "id": "kb26d63e-B173",
+                "reference": 86.45,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B163",
+                "reference": 50.78,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B269",
+                "reference": 60.28,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B279",
+                "reference": 60.84,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B280",
+                "reference": 60.84,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B281",
+                "reference": 60.84,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B283",
+                "reference": 60.84,
+                "value": 0
+              },
+              {
+                "id": "kb26d78w-B284",
+                "reference": 60.84,
+                "value": 0
+              },
+              {
+                "id": "kb32d89e-B566",
+                "reference": 26.51,
+                "value": 0
+              },
+              {
+                "id": "kb32d89e-B567",
+                "reference": 29.51,
+                "value": 0
+              },
+              {
+                "id": "kb32d89e-B568",
+                "reference": 29.67,
+                "value": 0
+              },
+              {
+                "id": "kb32d89e-B569",
+                "reference": 34.93,
+                "value": 0
+              },
+              {
+                "id": "kb32d90w-B1357",
+                "reference": 68.76,
+                "value": 0
+              },
+              {
+                "id": "kb34d107w-B2",
+                "reference": 97.02,
+                "value": 0
+              },
+              {
+                "id": "kb34d107w-B20",
+                "reference": 95.68,
+                "value": 0
+              },
+              {
+                "id": "kb34d107w-B25",
+                "reference": 100.09,
+                "value": 0
+              },
+              {
+                "id": "kb34d107w-B4",
+                "reference": 97.84,
+                "value": 0
+              },
+              {
+                "id": "kb34d93w-B610",
+                "reference": 57.37,
+                "value": 0
+              },
+              {
+                "id": "kb34d93w-B634",
+                "reference": 103.55,
+                "value": 0
+              },
+              {
+                "id": "kb34d93w-B636",
+                "reference": 103.55,
+                "value": 0
+              },
+              {
+                "id": "kb8d17e-B145",
+                "reference": 24.51,
+                "value": 0
+              },
+              {
+                "id": "kb8d17e-B172",
+                "reference": 21.75,
+                "value": 0
+              },
+              {
+                "id": "kb8d17e-B180",
+                "reference": 23.56,
+                "value": 0
+              },
+              {
+                "id": "kb8d7w-B52",
+                "reference": 14.32,
+                "value": 0
+              },
+              {
+                "id": "kb8d8e-B111",
+                "reference": 28.99,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B144",
+                "reference": 18.7,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B147",
+                "reference": 14.74,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B160",
+                "reference": 19.04,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B168",
+                "reference": 21.94,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B169",
+                "reference": 19.69,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B172",
+                "reference": 18.86,
+                "value": 0
+              },
+              {
+                "id": "kb8d8w-B175",
+                "reference": 18.49,
+                "value": 0
+              },
+              {
+                "id": "kb16d44w-B135",
+                "reference": 8.06,
+                "value": 6.4
+              },
+              {
+                "id": "kb15d28e-B318",
+                "reference": 9.87,
+                "value": 10
+              },
+              {
+                "id": "kb32d90w-B1157",
+                "reference": 67.98,
+                "value": 68
+              },
+              {
+                "id": "kb26d64w-B137",
+                "reference": 36.95,
+                "value": 37
+              },
+              {
+                "id": "kb22d71e-B101",
+                "reference": 40.03,
+                "value": 40
+              },
+              {
+                "id": "kb18d48e-B40",
+                "reference": 49.03,
+                "value": 47.5
+              },
+              {
+                "id": "kb17d31e-B12",
+                "reference": 40.67,
+                "value": 41
+              },
+              {
+                "id": "kb29d84w-B114",
+                "reference": 62.99,
+                "value": 62.5
+              },
+              {
+                "id": "kb32d104w-B511",
+                "reference": 86.32,
+                "value": 87
+              },
+              {
+                "id": "kb29d97e-B215",
+                "reference": 63.49,
+                "value": 62
+              },
+              {
+                "id": "kb16d44w-B244",
+                "reference": 11.19,
+                "value": 10
+              },
+              {
+                "id": "kb29d83e-B28",
+                "reference": 12.24,
+                "value": 12.5
+              },
+              {
+                "id": "kb21d69e-B11",
+                "reference": 8.96,
+                "value": 9
+              },
+              {
+                "id": "kb26d78w-B298",
+                "reference": 50.53,
+                "value": 51
+              },
+              {
+                "id": "kb20d52w-B159",
+                "reference": 18.75,
+                "value": 19.25
+              },
+              {
+                "id": "kb16d45w-B484",
+                "reference": 11.88,
+                "value": 11.88
+              },
+              {
+                "id": "kb19d65e-B72",
+                "reference": 4.49,
+                "value": 4
+              },
+              {
+                "id": "kb33d105w-B62",
+                "reference": 55.88,
+                "value": 55
+              },
+              {
+                "id": "kb15d27w-B28",
+                "reference": 2.06,
+                "value": 2.5
+              },
+              {
+                "id": "kb22d56w-B177",
+                "reference": 6.07,
+                "value": 5.5
+              },
+              {
+                "id": "kb30d85w-B801",
+                "reference": 13.08,
+                "value": 14
+              },
+              {
+                "id": "kb32d90w-B768",
+                "reference": 59.15,
+                "value": 60
+              },
+              {
+                "id": "kb39d115e-B123",
+                "reference": 60.45,
+                "value": 59.5
+              },
+              {
+                "id": "kb7d14e-B16",
+                "reference": 7.54,
+                "value": 2
+              },
+              {
+                "id": "kb16d30w-B318",
+                "reference": 12.34,
+                "value": 12.78
+              },
+              {
+                "id": "kb8d17e-B216",
+                "reference": 20.45,
+                "value": 19.5
+              },
+              {
+                "id": "kb18d33w-B15",
+                "reference": 49.86,
+                "value": 49.75
+              },
+              {
+                "id": "kb16d30e-B279",
+                "reference": 14.76,
+                "value": 14
+              },
+              {
+                "id": "kb18d48e-B153",
+                "reference": 51.85,
+                "value": 50
+              },
+              {
+                "id": "kb17d31e-B257",
+                "reference": 31.3,
+                "value": 31
+              },
+              {
+                "id": "kb33d92w-B329",
+                "reference": 50.74,
+                "value": 44.75
+              },
+              {
+                "id": "kb23d73e-B17",
+                "reference": 19.49,
+                "value": 15.4
+              },
+              {
+                "id": "kb31d88e-B427",
+                "reference": 81.09,
+                "value": 82.5
+              },
+              {
+                "id": "kb29d98w-B67",
+                "reference": 17.04,
+                "value": 16
+              },
+              {
+                "id": "kb17d31e-B392",
+                "reference": 25.75,
+                "value": 25
+              },
+              {
+                "id": "kb8d17e-B183",
+                "reference": 23.83,
+                "value": 23.5
+              },
+              {
+                "id": "kb32d90w-B931",
+                "reference": 86.72,
+                "value": 88
+              },
+              {
+                "id": "kb34d93w-B461",
+                "reference": 54.37,
+                "value": 53.75
+              },
+              {
+                "id": "kb9d18e-B74",
+                "reference": 34.0,
+                "value": 28.6
+              },
+              {
+                "id": "kb29d97e-B193",
+                "reference": 21.44,
+                "value": 20
+              }
+            ],
+            "sample": {
+              "area": [
+                31587,
+                157137,
+                245421,
+                236829
+              ],
+              "crs": "EPSG:31370"
+            }
+          }
+        }
+      },
+      "properties.ground_level.unit": {
+        "at": "page https://pydov.readthedocs.io/en/stable/notebooks/search_boringen.html",
+        "says": "De hoogte van het aanvangspeil van de boring in het TAW stelsel (in meter)."
+      },
+      "properties.purpose": {
+        "at": "field doel",
+        "says": "doel"
+      },
+      "status": {
+        "at": "page https://metadata.vlaanderen.be/srv/api/records/4e20bf9c-3a5c-42be-b5b6-bef6214d1fa7/formatters/xml",
+        "says": "In de DOV-databank is elke waarneming van grondlagen een boring."
+      }
+    },
+    "identifier": [
+      "boornummer"
+    ],
+    "identity": "unknown",
+    "kind": "borehole",
+    "position": null,
+    "properties": {
+      "depth": {
+        "from": "diepte_tot_m",
+        "unit": "m"
+      },
+      "drilled": {
+        "from": "datum_aanvang"
+      },
+      "ground_level": {
+        "datum": "EPSG:5710",
+        "from": "Z_mTAW",
+        "missing": [
+          0,
+          -9999
+        ],
+        "unit": "m"
+      },
+      "purpose": {
+        "from": "doel",
+        "map": {
+          "Geologisch onderzoek": "geological",
+          "Geotechnisch onderzoek": "geotechnical",
+          "Grondwaterkwantiteit monitoring": "groundwater",
+          "Grondwatermonitoring": "groundwater",
+          "Grondwaterwinning": "water_supply",
+          "Hydrogeologisch onderzoek": "groundwater",
+          "Monitoring vervuilde sites": "environmental"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Boreholes of Flanders with ground level and depth (DOV)",
+    "nl": "Boringen in Vlaanderen (DOV)"
+  },
+  "provider": "Databank Ondergrond Vlaanderen (DOV)",
+  "request_crs": "EPSG:31370",
+  "revision": 1,
+  "subject": "subsurface",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://metadata.vlaanderen.be/srv/api/records/4e20bf9c-3a5c-42be-b5b6-bef6214d1fa7/formatters/xml",
+        "says": "is het hergebruik geregeld d.m.v. de Modellicentie voor gratis hergebruik"
+      },
+      {
+        "at": "page https://metadata.vlaanderen.be/srv/api/records/4e20bf9c-3a5c-42be-b5b6-bef6214d1fa7/formatters/xml",
+        "says": "Databank Ondergrond Vlaanderen - (vermelding van de beheerder en de specifieke geraadpleegde gegevens) - Geraadpleegd op dd/mm/jjjj, op https://www.dov.vlaanderen.be"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "copies": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "public_sample": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metadata.vlaanderen.be/srv/api/records/4e20bf9c-3a5c-42be-b5b6-bef6214d1fa7/formatters/xml",
+      "https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik"
+    ]
+  },
+  "url": "https://www.dov.vlaanderen.be/geoserver/wfs?service=WFS"
+}

@@ -1,13 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::entities::{Mesh, MeshFace, Polyline3D};
 use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
 
 use super::{record, v3, Ctx, Out};
+use crate::bridge::{Delivery, LeftOut, ObjectKey, Service, EVERYTHING};
 use crate::gis::bag3d::{self, Kind, Lod};
 use crate::gis::crs::XY;
+use crate::gis::downloads::{ahead, Ahead};
 use crate::gis::vector::Feature;
 use crate::hoogte::nap;
+use crate::klic_unrecorded;
 use crate::nlcs::{self, Element, LayerSpec};
 
 pub type P3 = [f64; 3];
@@ -110,14 +113,14 @@ impl MeshBuilder {
 }
 
 fn rd_to_drawing(ctx: &Ctx) -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let to = crate::gis::vector::data_to_site(&site, "EPSG:28992", &[])?;
     let f = ctx.f;
     Ok(Box::new(move |p: XY| to(p).map(|q| site.to_drawing(q, f))))
 }
 
 fn project_rd_bbox(ctx: &Ctx) -> Result<[f64; 4], String> {
-    let site = ctx.site.as_ref().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.as_ref().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     crate::basisdata::rd_bbox(site)
 }
 
@@ -126,7 +129,7 @@ fn spec(ctx: &Ctx, group: &str, name: &str) -> Result<LayerSpec, String> {
 }
 
 fn smooth_ground(bron: &mut super::Hoogtebron, p: XY, f: f64) -> Option<f64> {
-    let r = 1.5 * f;
+    let r = super::SMOOTHED_OVER_M * f;
     let mut v: Vec<f64> = [p, [p[0] + r, p[1]], [p[0] - r, p[1]], [p[0], p[1] + r], [p[0], p[1] - r]].iter().filter_map(|q| bron.height(*q)).collect();
     if v.is_empty() {
         return None;
@@ -269,19 +272,40 @@ fn windows(ring: &[[f64; 3]], out: [f64; 2], ground: f64, eaves: f64, mb: &mut M
     made
 }
 
-pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, with_windows: bool, progress: &dyn Fn(String)) -> Result<String, String> {
+#[derive(Clone, Copy)]
+pub struct Buildings {
+    pub lod: Lod,
+    pub max: usize,
+    pub style: BagStyle,
+    pub with_windows: bool,
+}
+
+type FoundBuildings = (Vec<bag3d::Building>, bool);
+type RoofPhoto = Option<(image::RgbaImage, f64)>;
+
+fn roof_photo(bbox: [f64; 4], style: BagStyle) -> Result<RoofPhoto, String> {
+    (style == BagStyle::Mooi).then(|| crate::gis::foto::Photo::Pdok.image("EPSG:28992", bbox, 0.5, &|_| {})).transpose()
+}
+
+pub fn bag3d(opt: &super::CivielOptions, wanted: Buildings, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let bbox = project_rd_bbox(&ctx)?;
-    let (buildings, cut) = bag3d::fetch(bbox, lod, max, progress)?;
+    let photo = ahead(move || roof_photo(bbox, wanted.style));
+    let found = bag3d::fetch(bbox, wanted.lod, wanted.max, progress)?;
+    draw_bag3d(&ctx, bbox, wanted, found, photo, progress)
+}
+
+fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): FoundBuildings, photo: Ahead<RoofPhoto>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let Buildings { lod, max, style, with_windows } = wanted;
     if buildings.is_empty() {
-        return Err("3D BAG: geen panden in het projectgebied (alleen Nederland)".into());
+        return Err(crate::lang::tr("3D BAG: geen panden in het projectgebied (alleen Nederland)", "3D BAG: no buildings in the project area (the Netherlands only)").into());
     }
-    let photo = if style == BagStyle::Mooi { Some(crate::gis::foto::Photo::Pdok.image("EPSG:28992", bbox, 0.5, progress)?) } else { None };
-    progress(format!("3D BAG: {} panden omzetten…", buildings.len()));
-    let to = rd_to_drawing(&ctx)?;
+    let photo = photo.wait()?;
+    progress(crate::lang::tr_format!("3D BAG: {} panden omzetten…", "3D BAG: converting {} buildings…", buildings.len()));
+    let to = rd_to_drawing(ctx)?;
     let f = ctx.f;
-    let roofs = spec(&ctx, "OG", "BEBOUWING")?;
-    let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
+    let roofs = spec(ctx, "OG", "BEBOUWING")?;
+    let walls = spec(ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let mut out = Out::default();
     let (mut faces, mut panes) = (0, 0);
     let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
@@ -386,23 +410,25 @@ pub fn bag3d(opt: &super::CivielOptions, lod: Lod, max: usize, style: BagStyle, 
             out.put(&walls, win.finish(&walls.name, rgb((44, 54, 68)), Some(&d)));
         }
     }
-    progress("3D BAG tekenen…".into());
+    progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
     let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
-    let n = out.write_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits)?.len();
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::placed(ctx.position("EPSG:28992")) };
+    let refreshed = out.refresh_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits, &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("panden", buildings.len());
     super::api::note("afgekapt", cut);
     super::api::note("vlakken", faces);
     super::api::note("ramen", panes);
     super::api::note("lod", lod.code());
-    Ok(format!(
-        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.",
+    Ok(refreshed.tell(crate::lang::tr_format!(
+        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.",
         lod.code(),
         buildings.len(),
-        if cut { format!(" (maximum {max} bereikt; verhoog MAX=)") } else { String::new() },
-        if panes > 0 { format!(" en {panes} ramen") } else { String::new() },
+        if cut { crate::lang::tr_format!(" (maximum {max} bereikt; verhoog MAX=)", " (maximum {max} reached; raise MAX=)") } else { String::new() },
+        if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
         roofs.name,
         walls.name
-    ))
+    )))
 }
 
 pub fn fill_gaps(z: &mut [f32], w: usize, h: usize) {
@@ -450,24 +476,57 @@ fn quantize(rgb: [u8; 3]) -> (u8, u8, u8) {
     (q(rgb[0], 8), q(rgb[1], 8), q(rgb[2], 6))
 }
 
-pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+struct GroundToFetch {
+    bron: super::Hoogtebron,
+    foto: crate::gis::foto::Photo,
+    bbox: [f64; 4],
+    cell: f64,
+}
+
+struct PhotoGround {
+    bron: super::Hoogtebron,
+    foto: crate::gis::foto::Photo,
+    grid: crate::gis::terrain::Grid,
+    gaps: String,
+    photo: image::RgbaImage,
+    px: f64,
+}
+
+fn ground_to_fetch(ctx: &Ctx, cell: Option<f64>, photo: Option<&str>) -> Result<GroundToFetch, String> {
     use crate::gis::foto::Photo;
     use crate::lang::tr;
-    let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let site = ctx.site.as_ref().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let foto = Photo::choose(photo, site.lon, site.lat)?;
-    let bron = super::hoogtebron(&ctx)?;
-    let b = bron.src.bbox(&site)?;
+    let bron = super::hoogtebron(ctx)?;
+    let bbox @ [west, south, east, north] = bron.src.bbox(site)?;
     let cell = cell.unwrap_or(if bron.src.fine() { 2.0 } else { 10.0 }).max(bron.src.native_cell());
-    let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
+    let cells = ((east - west) / cell) * ((north - south) / cell);
     if cells > 400_000.0 {
         return Err(format!("{cells:.0} {} {cell} m", tr("cellen is te veel: kies een grotere cel dan", "cells is too many: choose a cell larger than")));
     }
-    progress(format!("{} {}…", bron.label(), tr("ophalen", "fetching")));
-    let mut grid = bron.src.fetch(b, cell, progress)?;
+    Ok(GroundToFetch { bron, foto, bbox, cell })
+}
+
+fn photo_ground(GroundToFetch { bron, foto, bbox, cell }: GroundToFetch, progress: &dyn Fn(String)) -> Result<PhotoGround, String> {
+    progress(format!("{} {}…", bron.label(), crate::lang::tr("ophalen", "fetching")));
+    let mut grid = bron.src.fetch(bbox, cell, progress)?;
+    let gaps = bron.src.gaps_said(&grid);
     fill_gaps(&mut grid.z, grid.w, grid.h);
-    let gb = [grid.x0, grid.y1 - grid.h as f64 * grid.cell, grid.x0 + grid.w as f64 * grid.cell, grid.y1];
+    let gb = grid.bbox();
     let (photo, px) = foto.image(&bron.src.crs, gb, (grid.cell / 4.0).max(0.25), progress)?;
+    Ok(PhotoGround { bron, foto, grid, gaps, photo, px })
+}
+
+pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let ground = photo_ground(ground_to_fetch(&ctx, cell, photo)?, progress)?;
+    draw_photo_terrain(&ctx, ground, progress)
+}
+
+fn draw_photo_terrain(ctx: &Ctx, ground: PhotoGround, progress: &dyn Fn(String)) -> Result<String, String> {
+    use crate::lang::tr;
+    let PhotoGround { bron, foto, grid, gaps, photo, px } = ground;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     progress(tr("Terrein kleuren…", "Colouring the terrain…").into());
     let to_site = crate::gis::vector::data_to_site(&site, &bron.src.crs, &[])?;
     let f = ctx.f;
@@ -501,8 +560,8 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
             buckets.entry(quantize(rgb)).or_default().quad(a, bq, cq, d);
         }
     }
-    let layer = spec(&ctx, "OG", "DTM")?;
-    let d = record(&[("bron", format!("{} + {}", bron.label(), foto.label())), ("cel_m", format!("{}", grid.cell))]);
+    let layer = spec(ctx, "OG", "DTM")?;
+    let d = record(&[("bron", format!("{} + {}", bron.described(), foto.label())), ("cel_m", format!("{}", grid.cell))]);
     let mut out = Out::default();
     let mut quads = 0;
     let colours = buckets.len();
@@ -510,7 +569,16 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
         quads += m.faces();
         out.put(&layer, m.finish(&layer.name, Some(Color::Rgb { r, g, b: bl }), Some(&d)));
     }
-    let n = out.write_credited("Terrein met luchtfoto", "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()])?.len();
+    let [west, south, east, north] = site.drawing_rect(f);
+    let edge = grid.cell * f;
+    let [x0, y0, x1, y1] = grid.bbox();
+    let drawn = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].into_iter()
+        .map(|corner| to_site(corner).map(|q| site.to_drawing(q, f)).map(|q| [q[0], q[1], q[0], q[1]]))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|corners| corners.into_iter().reduce(crate::bridge::union));
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], area: Some([west - edge, south - edge, east + edge, north + edge]), drawn_as_a_whole: drawn, ..Delivery::placed(bron.position()) };
+    let refreshed = out.refresh_credited(crate::lang::tr("Terrein met luchtfoto", "Terrain with aerial photo"), "Terrein met luchtfoto", [bron.attribution().to_owned(), foto.attribution().to_string()], &delivery)?;
+    let n = refreshed.in_drawing();
     let (lo, hi) = grid.range().unwrap_or((0.0, 0.0));
     super::api::note("cellen", quads);
     super::api::note("kleuren", colours);
@@ -525,16 +593,17 @@ pub fn photo_terrain(opt: &super::CivielOptions, cell: Option<f64>, photo: Optio
         tr("in", "in"),
         tr("kleuren", "colours"),
         tr("tot", "to"),
-        bron.label(),
+        bron.described(),
         foto.label(),
         tr("elementen op", "elements on"),
         layer.name
     );
+    msg.push_str(&gaps);
     if let Some(note) = foto.licence_note() {
         msg.push(' ');
         msg.push_str(note);
     }
-    Ok(msg)
+    Ok(refreshed.tell(msg))
 }
 
 fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::terrain::Grid)>> {
@@ -542,17 +611,17 @@ fn water_ground() -> &'static std::sync::Mutex<Option<([f64; 4], crate::gis::ter
     G.get_or_init(Default::default)
 }
 
-fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) -> Result<f64, String> {
+fn share_below(ctx: &Ctx, b: [f64; 4], level: f64, progress: &dyn Fn(String)) -> Result<(f64, String), String> {
     let mut cache = water_ground().lock().unwrap();
     if cache.as_ref().is_none_or(|(bb, _)| *bb != b) {
         let bron = super::hoogtebron(ctx)?;
-        progress(format!("{} ophalen…", bron.label()));
+        progress(crate::lang::tr_format!("{} ophalen…", "Fetching {}…", bron.label()));
         let cell = (((b[2] - b[0]) * (b[3] - b[1])) / 100_000.0).sqrt().max(2.0);
         *cache = Some((b, bron.grid(b, cell, progress)?));
     }
     let grid = &cache.as_ref().unwrap().1;
     let wet = grid.z.iter().filter(|z| !z.is_finite() || (**z as f64) < level).count();
-    Ok(wet as f64 / grid.z.len().max(1) as f64)
+    Ok((wet as f64 / grid.z.len().max(1) as f64, grid.beside_said()))
 }
 
 pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -576,30 +645,30 @@ pub fn water_level(opt: &super::CivielOptions, level: f64, progress: &dyn Fn(Str
             })
             .collect();
         if !meshes.is_empty() {
-            moved = crate::bridge::update_entities("Waterpeil", meshes)?;
+            moved = crate::bridge::update_entities(crate::lang::tr("Waterpeil", "Water level"), meshes)?;
         }
     }
     if moved == 0 {
         let to = rd_to_drawing(&ctx)?;
-        let corner = |x: f64, y: f64| -> Result<P3, String> { to([x, y]).map(|q| [q[0], q[1], z]).ok_or_else(|| "projectgebied buiten het CRS".to_string()) };
+        let corner = |x: f64, y: f64| -> Result<P3, String> { to([x, y]).map(|q| [q[0], q[1], z]).ok_or_else(|| crate::lang::tr("projectgebied buiten het CRS", "project area outside the CRS").to_string()) };
         let mut mb = MeshBuilder::default();
         mb.quad(corner(b[0], b[1])?, corner(b[2], b[1])?, corner(b[2], b[3])?, corner(b[0], b[3])?);
-        let obj = nlcs::object_by_name("OG", "WATER").ok_or("NLCS-object OG WATER ontbreekt")?;
+        let obj = nlcs::object_by_name("OG", "WATER").ok_or(crate::lang::tr("NLCS-object OG WATER ontbreekt", "NLCS object OG WATER is missing"))?;
         let layer = nlcs::layer(obj, nlcs::Status::T, &ctx.opt.nlcs.discipline, Element::G);
         let d = record(&[("bron", "waterpeil".into()), ("peil_m_nap", format!("{level:.2}"))]);
         let mut out = Out::default();
         out.put(&layer, mb.finish(&layer.name, Some(Color::Rgb { r: 38, g: 112, b: 168 }), Some(&d)));
-        let handles = out.write_handles("Waterpeil")?;
+        let handles = out.write_handles(crate::lang::tr("Waterpeil", "Water level"))?;
         crate::bridge::index_add("waterpeil", "vlak", &handles, true);
     }
-    let share = share_below(&ctx, b, level, progress)?;
+    let (share, beside) = share_below(&ctx, b, level, progress)?;
     super::api::note("peil_m_nap", level);
     super::api::note("aandeel_lager", (share * 1000.0).round() / 1000.0);
-    Ok(format!(
-        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.",
+    Ok(crate::lang::tr_format!(
+        "Waterpeil {} m: {:.0} % van het projectgebied ligt lager (AHN-maaiveld){}.{beside}", "Water level {} m: {:.0} % of the project area lies lower (AHN ground){}.{beside}",
         nap(level, 2),
         share * 100.0,
-        if moved > 0 { " — vlak verschoven" } else { " — watervlak geplaatst op T-…-OG-WATER-G" }
+        if moved > 0 { crate::lang::tr(" — vlak verschoven", " — surface moved") } else { crate::lang::tr(" — watervlak geplaatst op T-…-OG-WATER-G", " — water surface placed on T-…-OG-WATER-G") }
     ))
 }
 
@@ -828,33 +897,96 @@ pub fn default_groups() -> Vec<&'static str> {
     crate::gis::bgt::GROUPS.iter().filter(|g| g.id != "labels" && g.id != "kruinlijnen").map(|g| g.id).collect()
 }
 
-pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool, realistic: bool, progress: &dyn Fn(String)) -> Result<String, String> {
-    let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in")?;
-    let collections: Vec<&str> = crate::gis::bgt::GROUPS
-        .iter()
-        .filter(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g.id)))
-        .flat_map(|g| g.collections.iter().copied())
-        .filter(|c| !crate::gis::bgt::is_label(c))
-        .filter(|c| with_buildings || !matches!(*c, "overigbouwwerk" | "gebouwinstallatie"))
-        .collect();
-    if collections.is_empty() {
-        return Err(format!("geen BGT-groepen gekozen; kies uit {}", default_groups().join(", ")));
+pub struct Bgt3d {
+    collections: Vec<&'static str>,
+    with_buildings: bool,
+    realistic: bool,
+}
+
+type Collections = Vec<(String, Vec<Feature>)>;
+
+impl Bgt3d {
+    pub fn of(groups: &[String], with_buildings: bool, realistic: bool) -> Result<Bgt3d, String> {
+        let collections: Vec<&'static str> = crate::gis::bgt::GROUPS
+            .iter()
+            .filter(|g| groups.iter().any(|x| x.eq_ignore_ascii_case(g.id)))
+            .flat_map(|g| g.collections.iter().copied())
+            .filter(|c| !crate::gis::bgt::is_label(c))
+            .filter(|c| with_buildings || !matches!(*c, "overigbouwwerk" | "gebouwinstallatie"))
+            .collect();
+        if collections.is_empty() {
+            return Err(crate::lang::tr_format!("geen BGT-groepen gekozen; kies uit {}", "no BGT groups chosen; choose from {}", default_groups().join(", ")));
+        }
+        Ok(Bgt3d { collections, with_buildings, realistic })
     }
-    let data = crate::gis::bgt::fetch(&site, &collections, progress)?;
+
+    fn is_footprint(&self, collection: &str) -> bool {
+        !self.with_buildings && collection == "pand"
+    }
+
+    fn shape_of(&self, collection: &str) -> Shape {
+        if self.is_footprint(collection) { Shape::Draped } else { shape_of(collection) }
+    }
+
+    fn stands_out(&self) -> bool {
+        self.collections.iter().any(|c| matches!(self.shape_of(c), Shape::Deck | Shape::Extruded))
+    }
+}
+
+fn heights_of_project(opt: &super::CivielOptions, with_surface: bool) -> Result<super::Hoogtebron, String> {
+    let bron = super::hoogtebron(&Ctx::new(opt)?)?;
+    let mut bron = if with_surface { bron.with_surface()? } else { bron };
+    bron.load_small_project();
+    Ok(bron)
+}
+
+pub fn bgt3d(opt: &super::CivielOptions, wanted: &Bgt3d, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
+    let heights = ahead({
+        let (opt, with_surface) = (opt.clone(), wanted.stands_out());
+        move || heights_of_project(&opt, with_surface)
+    });
+    let data = crate::gis::bgt::fetch(&site, &wanted.collections, progress)?;
+    draw_bgt3d(&ctx, wanted, data, heights.wait()?, progress)
+}
+
+pub fn everything(opt: &super::CivielOptions, cell: Option<f64>, bgt: Bgt3d, buildings: Buildings, progress: &dyn Fn(String)) -> Result<String, String> {
+    let ctx = Ctx::new(opt)?;
+    let bbox = project_rd_bbox(&ctx)?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
+    let collections = bgt.collections.clone();
+    let ground = ground_to_fetch(&ctx, cell, None)?;
+    let objects = ahead(move || crate::gis::bgt::fetch(&site, &collections, &|_| {}));
+    let found = ahead(move || bag3d::fetch(bbox, buildings.lod, buildings.max, &|_| {}));
+    let ground = photo_ground(ground, progress)?;
+    let heights = ahead({
+        let (opt, with_surface) = (opt.clone(), bgt.stands_out());
+        move || heights_of_project(&opt, with_surface)
+    });
+    let mut parts = vec![draw_photo_terrain(&ctx, ground, progress)?];
+    let (objects, heights) = (objects.wait()?, heights.wait()?);
+    let photo = ahead(move || roof_photo(bbox, buildings.style));
+    parts.push(draw_bgt3d(&ctx, &bgt, objects, heights, progress)?);
+    parts.push(draw_bag3d(&ctx, bbox, buildings, found.wait()?, photo, progress)?);
+    Ok(parts.join(" | "))
+}
+
+fn draw_bgt3d(ctx: &Ctx, wanted: &Bgt3d, data: Collections, bron: super::Hoogtebron, progress: &dyn Fn(String)) -> Result<String, String> {
+    let site = ctx.site.as_ref().ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
+    let opt = &ctx.opt;
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
-    progress(format!("BGT in 3D: {total} objecten…"));
-    let mut bron = super::hoogtebron(&ctx)?;
-    let to = rd_to_drawing(&ctx)?;
+    progress(crate::lang::tr_format!("BGT in 3D: {total} objecten…", "BGT in 3D: {total} objects…"));
+    let to = rd_to_drawing(ctx)?;
     let f = ctx.f;
     let k = ctx.k;
     let area = site.drawing_rect(f);
+    let mut ground = GroundOfObjects::new(bron, area, f);
     let mut out = Out::default();
     let (mut meshes, mut lines, mut symbols, mut faces, mut skipped) = (0usize, 0usize, 0usize, 0usize, 0usize);
     for (ci, (collection, features)) in data.iter().enumerate() {
         progress(format!("BGT in 3D: {collection} ({}/{})…", ci + 1, data.len()));
-        let footprint = !with_buildings && collection == "pand";
-        let shape = if footprint { Shape::Draped } else { shape_of(collection) };
+        let (footprint, shape) = (wanted.is_footprint(collection), wanted.shape_of(collection));
         for feat in features {
             let Some(obj) = nlcs::bgt_lookup(collection, &feat.props).map(|(id, _)| id).or_else(|| nlcs::bgt_default(collection)).and_then(nlcs::object) else {
                 skipped += 1;
@@ -863,9 +995,10 @@ pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool
             let layer = nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::G);
             let id = feat.props.get("lokaal_id").or_else(|| feat.props.get("identificatie_lokaal_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
             let d = record(&[("bron", "BGT 3D".into()), ("objecttype", collection.clone()), ("lokaal_id", id), ("nlcs", obj.id.to_string())]);
-            let colour = realistic.then(|| if footprint { (178, 174, 168) } else { natural_colour(collection, &feat.props) }).map(|(r, g, b)| Color::Rgb { r, g, b });
-            let made = object_3d(&mut bron, &*to, f, k, feat, collection, shape, &layer, &d, area, colour, &mut out, &mut faces);
-            match made {
+            let colour = wanted.realistic.then(|| if footprint { (178, 174, 168) } else { natural_colour(collection, &feat.props) }).map(|(r, g, b)| Color::Rgb { r, g, b });
+            let before = faces;
+            match ground.draw(collection, &d, &mut out, |ground, out| object_3d(ground, &*to, f, k, feat, collection, shape, &layer, &d, area, colour, out, &mut faces)) {
+                Made::NoGround => faces = before,
                 Made::Mesh => meshes += 1,
                 Made::Lines(n) => lines += n,
                 Made::Symbols(n) => symbols += n,
@@ -873,17 +1006,29 @@ pub fn bgt3d(opt: &super::CivielOptions, groups: &[String], with_buildings: bool
             }
         }
     }
-    progress("BGT in 3D tekenen…".into());
-    let n = out.write_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), bron.attribution().to_owned()])?.len();
+    let told_of_the_ground = ground.told();
+    progress(crate::lang::tr("BGT in 3D tekenen…", "Drawing the BGT in 3D…").into());
+    let delivery = Delivery {
+        service: Service::Named("BGT 3D".into()),
+        asked: data.iter().map(|(collection, _)| collection.clone()).collect(),
+        only_labelled: Some("BGT 3D".into()),
+        area: Some(area),
+        clipped: true,
+        left_out: std::mem::take(&mut ground.left_out),
+        lies_at_no_height,
+        ..Delivery::placed(ctx.position("EPSG:28992"))
+    };
+    let refreshed = out.refresh_credited("BGT in 3D", "BGT", ["BGT (PDOK, CC0)".to_owned(), ground.bron.attribution().to_owned()], &delivery)?;
+    let n = refreshed.in_drawing();
     super::api::note("objecten", total);
     super::api::note("meshes", meshes);
     super::api::note("lijnen", lines);
     super::api::note("symbolen", symbols);
     super::api::note("driehoeken", faces);
-    Ok(format!(
-        "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.",
-        if skipped > 0 { format!(", {skipped} overgeslagen") } else { String::new() }
-    ))
+    Ok(refreshed.tell(crate::lang::tr_format!(
+        "BGT in 3D: {total} objecten → {meshes} vlakken ({faces} driehoeken), {lines} lijnen, {symbols} symbolen{} — {n} elementen.{told_of_the_ground}", "BGT in 3D: {total} objects → {meshes} surfaces ({faces} triangles), {lines} lines, {symbols} symbols{} — {n} entities.{told_of_the_ground}",
+        if skipped > 0 { crate::lang::tr_format!(", {skipped} overgeslagen", ", {skipped} skipped") } else { String::new() }
+    )))
 }
 
 enum Made {
@@ -891,11 +1036,157 @@ enum Made {
     Lines(usize),
     Symbols(usize),
     Nothing,
+    NoGround,
+}
+
+#[derive(Default)]
+struct Seen {
+    nearby: bool,
+    unknown: bool,
+    not_fetched: bool,
+    known_along_a_part: bool,
+}
+
+struct GroundOfObjects {
+    bron: super::Hoogtebron,
+    area: [f64; 4],
+    f: f64,
+    nearest: NearestGround,
+    seen: Seen,
+    left_out: HashMap<ObjectKey, LeftOut>,
+    with_ground_nearby: usize,
+    not_drawn: BTreeMap<String, usize>,
+    not_fetched: BTreeMap<String, usize>,
+    partly_drawn: BTreeMap<String, usize>,
+    known_along_a_part: BTreeMap<String, usize>,
+}
+
+impl GroundOfObjects {
+    fn new(bron: super::Hoogtebron, area: [f64; 4], f: f64) -> Self {
+        Self {
+            bron, area, f,
+            nearest: NearestGround::default(), seen: Seen::default(), left_out: HashMap::new(), with_ground_nearby: 0,
+            not_drawn: BTreeMap::new(), not_fetched: BTreeMap::new(), partly_drawn: BTreeMap::new(), known_along_a_part: BTreeMap::new(),
+        }
+    }
+
+    fn measured(&mut self, p: XY) -> Option<f64> {
+        let measured = smooth_ground(&mut self.bron, p, self.f);
+        self.seen.not_fetched |= measured.is_none() && self.bron.could_not_read_ground(p);
+        measured
+    }
+
+    fn beside(&mut self, p: XY) -> Option<f64> {
+        match self.nearest.to(&mut self.bron, p, self.area, self.f) {
+            Nearest::Ground(z) => Some(z),
+            Nearest::NoneKnown => None,
+            Nearest::NotFetched => {
+                self.seen.not_fetched = true;
+                None
+            }
+        }
+    }
+
+    fn at(&mut self, p: XY) -> Option<f64> {
+        let measured = self.measured(p);
+        if measured.is_some() || self.seen.not_fetched {
+            return measured;
+        }
+        let ground = self.beside(p);
+        self.seen.nearby |= ground.is_some();
+        self.seen.unknown |= ground.is_none();
+        ground
+    }
+
+    fn along(&mut self, edge: &[XY]) -> Vec<f64> {
+        const BETWEEN_LOOKS_M: f64 = 20.0;
+        let measured: Vec<f64> = edge.iter().filter_map(|p| self.measured(*p)).collect();
+        if self.seen.not_fetched {
+            return Vec::new();
+        }
+        if !measured.is_empty() {
+            let ground_is_near = densify(edge, BETWEEN_LOOKS_M * self.f, true).into_iter().all(|p| self.measured(p).is_some() || self.beside(p).is_some());
+            self.seen.known_along_a_part |= !ground_is_near;
+            return measured;
+        }
+        let ground: Vec<f64> = edge.iter().filter_map(|p| self.beside(*p)).collect();
+        self.seen.nearby |= !ground.is_empty();
+        self.seen.unknown |= ground.is_empty();
+        ground
+    }
+
+    fn surfaces(&mut self, triangles: &[[XY; 3]]) -> Vec<f64> {
+        let mut surfaces = Vec::new();
+        for t in triangles {
+            let middle = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0];
+            let surface = self.bron.surface(middle);
+            self.seen.not_fetched |= surface.is_none() && self.bron.could_not_read_surface(middle);
+            surfaces.extend(surface);
+        }
+        surfaces.sort_by(f64::total_cmp);
+        surfaces
+    }
+
+    fn draw(&mut self, kind: &str, record: &ocs_plugin_api::host::ExtendedDataRecord, out: &mut Out, make: impl FnOnce(&mut Self, &mut Out) -> Made) -> Made {
+        let mut own = Out::default();
+        let made = make(self, &mut own);
+        let seen = std::mem::take(&mut self.seen);
+        let left_out = match made {
+            _ if seen.not_fetched => Some((LeftOut::HeightsNotFetched, &mut self.not_fetched)),
+            Made::Nothing if seen.unknown => Some((LeftOut::NoGroundKnown, &mut self.not_drawn)),
+            _ => None,
+        };
+        if let Some((why, counted)) = left_out {
+            *counted.entry(kind.to_owned()).or_default() += 1;
+            self.left_out.extend(crate::bridge::object_key(record).map(|key| (key, why)));
+            return Made::NoGround;
+        }
+        if !matches!(made, Made::Nothing) {
+            self.with_ground_nearby += usize::from(seen.nearby);
+            for (so, counted) in [(seen.unknown, &mut self.partly_drawn), (seen.known_along_a_part, &mut self.known_along_a_part)] {
+                if so {
+                    *counted.entry(kind.to_owned()).or_default() += 1;
+                }
+            }
+        }
+        out.take(own);
+        made
+    }
+
+    fn told(&self) -> String {
+        let by_kind = |kinds: &BTreeMap<String, usize>| kinds.iter().map(|(kind, n)| format!("{n}× {kind}")).collect::<Vec<_>>().join(", ");
+        let mut told = told_of_the_ground(self.with_ground_nearby);
+        if !self.not_fetched.is_empty() {
+            let (kinds, why) = (by_kind(&self.not_fetched), self.bron.error().unwrap_or_default());
+            told.push_str(&crate::lang::tr_format!(" LET OP: niet getekend, want de hoogten zijn niet opgehaald: {kinds}. Wat er al stond, is niet gewijzigd. Probeer het later opnieuw ({why}).", " NOTE: not drawn, because the heights were not fetched: {kinds}. What was already there was not changed. Try again later ({why})."));
+        }
+        if !self.not_drawn.is_empty() {
+            let kinds = by_kind(&self.not_drawn);
+            told.push_str(&crate::lang::tr_format!(" LET OP: niet getekend, want binnen 80 m is geen maaiveldhoogte bekend: {kinds}.", " NOTE: not drawn, because no ground height is known within 80 m: {kinds}."));
+        }
+        if !self.partly_drawn.is_empty() {
+            let kinds = by_kind(&self.partly_drawn);
+            told.push_str(&crate::lang::tr_format!(" LET OP: deels getekend, want voor de rest is binnen 80 m geen maaiveldhoogte bekend: {kinds}.", " NOTE: partly drawn, because for the rest no ground height is known within 80 m: {kinds}."));
+        }
+        if !self.known_along_a_part.is_empty() {
+            let kinds = by_kind(&self.known_along_a_part);
+            told.push_str(&crate::lang::tr_format!(" LET OP: de hoogte komt van een deel van de rand, want verderop is binnen 80 m geen maaiveldhoogte bekend: {kinds}.", " NOTE: the height comes from a part of the edge, because further on no ground height is known within 80 m: {kinds}."));
+        }
+        told
+    }
+}
+
+fn lies_at_no_height(entity: &EntityType) -> bool {
+    match entity {
+        EntityType::Mesh(mesh) => mesh.vertices.iter().any(|v| v.z == 0.0),
+        EntityType::Polyline3D(line) => line.vertices.iter().any(|v| v.position.z == 0.0),
+        _ => false,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn object_3d(
-    bron: &mut super::Hoogtebron,
+    ground: &mut GroundOfObjects,
     to: &dyn Fn(XY) -> Option<XY>,
     f: f64,
     k: f64,
@@ -926,35 +1217,34 @@ fn object_3d(
     if !rings.is_empty() {
         let mut m = MeshBuilder::default();
         for (outer, holes) in polygons(&rings) {
-            let edge: Vec<f64> = outer.iter().filter_map(|p| smooth_ground(bron, *p, f)).collect();
-            let ground_min = edge.iter().cloned().fold(f64::MAX, f64::min);
-            let ground_mid = if edge.is_empty() { 0.0 } else { edge.iter().sum::<f64>() / edge.len() as f64 };
             match shape {
                 Shape::Draped => {
                     let area = ring_area(&outer).abs() / (f * f);
                     let s = if area > 50_000.0 { 6.0 * f } else if area > 5_000.0 { 4.0 * f } else { step };
                     for t in draped_triangles(&outer, &holes, s) {
-                        let mut z = |p: XY| smooth_ground(bron, p, f).unwrap_or(ground_mid) * f;
-                        let (za, zb, zc) = (z(t[0]), z(t[1]), z(t[2]));
-                        m.tri([t[0][0], t[0][1], za], [t[1][0], t[1][1], zb], [t[2][0], t[2][1], zc]);
+                        if let [Some(a), Some(b), Some(c)] = t.map(|p| ground.at(p).map(|z| [p[0], p[1], z * f])) {
+                            m.tri(a, b, c);
+                        }
                     }
                 }
                 Shape::Level | Shape::Deck => {
                     let z = if shape == Shape::Level {
-                        if edge.is_empty() { 0.0 } else { ground_min + 0.05 }
+                        ground.along(&outer).into_iter().reduce(f64::min).map(|lowest| lowest + 0.05)
                     } else {
-                        let mut s: Vec<f64> = draped_triangles(&outer, &holes, step * 2.0).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
-                        s.sort_by(f64::total_cmp);
-                        s.get(s.len() / 2).copied().unwrap_or(ground_mid)
-                    } * f;
+                        let s = ground.surfaces(&draped_triangles(&outer, &holes, step * 2.0));
+                        s.get(s.len() / 2).copied().or_else(|| {
+                            let edge = ground.along(&outer);
+                            (!edge.is_empty()).then(|| edge.iter().sum::<f64>() / edge.len() as f64)
+                        })
+                    };
+                    let Some(z) = z.map(|z| z * f) else { continue };
                     for t in flat_triangles(&outer, &holes) {
                         m.tri([t[0][0], t[0][1], z], [t[1][0], t[1][1], z], [t[2][0], t[2][1], z]);
                     }
                 }
                 Shape::Extruded => {
-                    let base = if edge.is_empty() { 0.0 } else { ground_min };
-                    let mut s: Vec<f64> = draped_triangles(&outer, &holes, step.min(2.0 * f)).iter().filter_map(|t| bron.surface([(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0])).collect();
-                    s.sort_by(f64::total_cmp);
+                    let Some(base) = ground.along(&outer).into_iter().reduce(f64::min) else { continue };
+                    let s = ground.surfaces(&draped_triangles(&outer, &holes, step.min(2.0 * f)));
                     let default_h = if collection == "pand" { 6.0 } else { 1.0 };
                     let top = s.get(s.len() * 7 / 10).copied().filter(|t| *t > base + 0.2).unwrap_or(base + default_h);
                     let (zb, zt) = (base * f, top * f);
@@ -980,15 +1270,17 @@ fn object_3d(
     if !open.is_empty() {
         let mut n = 0;
         for l in open.iter().filter(|l| l.len() >= 2) {
-            let pts: Vec<Vector3> = densify(l, step, false).into_iter().map(|p| v3(p, smooth_ground(bron, p, f).unwrap_or(0.0) * f)).collect();
-            let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts));
-            let c = e.common_mut();
-            c.layer = layer.name.clone();
-            c.color = colour.unwrap_or(Color::ByLayer);
-            c.linetype_scale = k;
-            c.extended_data.add_record(d.clone());
-            out.put(layer, [e]);
-            n += 1;
+            let along: Vec<Option<Vector3>> = densify(l, step, false).into_iter().map(|p| ground.at(p).map(|z| v3(p, z * f))).collect();
+            for pts in along.split(Option::is_none).filter(|pts| pts.len() >= 2) {
+                let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().flatten().copied().collect()));
+                let c = e.common_mut();
+                c.layer = layer.name.clone();
+                c.color = colour.unwrap_or(Color::ByLayer);
+                c.linetype_scale = k;
+                c.extended_data.add_record(d.clone());
+                out.put(layer, [e]);
+                n += 1;
+            }
         }
         return if n > 0 { Made::Lines(n) } else { Made::Nothing };
     }
@@ -997,8 +1289,10 @@ fn object_3d(
         return Made::Nothing;
     }
     let h = symbol_height(collection) * f;
+    let mut drawn = 0;
     for p in &pts {
-        let z = smooth_ground(bron, *p, f).unwrap_or(0.0) * f;
+        let Some(z) = ground.at(*p).map(|z| z * f) else { continue };
+        drawn += 1;
         if collection == "vegetatieobject_punt" {
             let mut m = MeshBuilder::default();
             let (r, rv, zc) = (2.5 * f, 0.33 * h, z + 0.67 * h);
@@ -1029,7 +1323,7 @@ fn object_3d(
         c.extended_data.add_record(d.clone());
         out.put(layer, [e]);
     }
-    Made::Symbols(pts.len())
+    if drawn > 0 { Made::Symbols(drawn) } else { Made::Nothing }
 }
 
 fn citygml_collection(class: &str) -> &'static str {
@@ -1065,8 +1359,10 @@ fn normal(r: &[[f64; 3]]) -> [f64; 3] {
 
 pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagStyle, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::citygml::{self, Part, Theme};
+    use crate::gis::units::Stated;
     let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
+    let given = ctx.given_system()?.map(crate::gis::crs::without_height);
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     let f = ctx.f;
     let area = site.drawing_rect(f);
     let drawing = |crs: &str| -> Result<Box<dyn Fn(XY) -> Option<XY>>, String> {
@@ -1077,21 +1373,41 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let model = citygml::read_file(
         path,
         &|crs| {
-            let to = drawing(crs.unwrap_or(&site.crs))?;
+            let to = drawing(given.as_deref().or(crs).unwrap_or(&site.crs))?;
             Ok(Box::new(move |o: &citygml::CityObject| o.surfaces.iter().flat_map(|(_, r)| r.iter().flatten()).any(|p| to([p[0], p[1]]).is_some_and(|q| crate::gis::vector::inside(q, area)))))
         },
         progress,
     )?;
-    let crs = model.crs.clone().unwrap_or_else(|| site.crs.clone());
+    let crs = given.clone().or_else(|| model.crs.clone()).unwrap_or_else(|| site.crs.clone());
+    let way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
+    let height_unit = site.height_unit(None, &crs);
+    let unit_used = std::cell::Cell::new(false);
     let outside = model.seen - model.objects.len();
-    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
+    let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| {
+        unit_used.set(unit_used.get() || p[2].is_finite());
+        [q[0], q[1], p[2] * height_unit.metres * f]
+    });
+    let measured = |o: &citygml::CityObject| {
+        let height = o.height?;
+        Some(height * match &o.height_unit {
+            Some(Stated::Metres(metres)) => *metres,
+            Some(Stated::Unknown(name)) => {
+                super::api::note_height_unit(&height_unit.for_measured_height_in(name));
+                height_unit.metres
+            }
+            None => {
+                unit_used.set(true);
+                height_unit.metres
+            }
+        })
+    };
     let roofs = spec(&ctx, "OG", "BEBOUWING")?;
     let walls = spec(&ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
     let natural = style != BagStyle::Nlcs;
     let rgb = |c: (u8, u8, u8)| natural.then_some(Color::Rgb { r: c.0, g: c.1, b: c.2 });
-    let mut bron: Option<super::Hoogtebron> = None;
+    let mut ground: Option<GroundOfObjects> = None;
     let mut out = Out::default();
     let (mut faces, mut skipped) = (0usize, 0usize);
     let mut per_theme: std::collections::BTreeMap<&str, usize> = Default::default();
@@ -1108,7 +1424,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             ("objecttype", o.class.clone()),
             ("identificatie", o.id.clone()),
             ("bouwjaar", o.year.map(|y| y.to_string()).unwrap_or_default()),
-            ("hoogte_m", o.height.map(|h| format!("{h:.2}")).unwrap_or_default()),
+            ("hoogte_m", measured(o).map(|h| format!("{h:.2}")).unwrap_or_default()),
         ]);
         let mut props = serde_json::Map::new();
         props.insert("fysiek_voorkomen".into(), o.look.clone().into());
@@ -1122,15 +1438,18 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                 skipped += 1;
                 continue;
             };
-            if bron.is_none() {
-                bron = Some(super::hoogtebron(&ctx)?);
-            }
+            let ground = match &mut ground {
+                Some(ground) => ground,
+                none => none.insert(GroundOfObjects::new(super::hoogtebron(&ctx)?, area, f)),
+            };
             let feat = Feature { lines: o.surfaces.iter().flat_map(|(_, r)| r.iter().map(|ring| (ring.iter().map(|p| [p[0], p[1]]).collect(), true))).collect(), props: props.clone(), ..Default::default() };
             let colour = rgb(natural_colour(collection, &props));
             let ident = |p: XY| Some(p);
             let rings: Vec<(Vec<XY>, bool)> = feat.lines.iter().map(|(r, c)| (r.iter().filter_map(|p| to(*p)).collect(), *c)).collect();
             let feat = Feature { lines: rings, ..feat };
-            match object_3d(bron.as_mut().unwrap(), &ident, f, ctx.k, &feat, collection, shape_of(collection), &layer, &d, area, colour, &mut out, &mut faces) {
+            let before = faces;
+            match ground.draw(collection, &d, &mut out, |ground, out| object_3d(ground, &ident, f, ctx.k, &feat, collection, shape_of(collection), &layer, &d, area, colour, out, &mut faces)) {
+                Made::NoGround => faces = before,
                 Made::Nothing => skipped += 1,
                 _ => *per_theme.entry(o.theme.label()).or_default() += 1,
             }
@@ -1220,24 +1539,32 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         *per_theme.entry(o.theme.label()).or_default() += 1;
     }
-    let done: usize = per_theme.values().sum();
-    if done == 0 {
-        return Err(format!(
-            "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}",
-            if skipped > 0 { format!(" ({skipped} zonder bruikbare geometrie)") } else { String::new() }
-        ));
+    if unit_used.get() {
+        super::api::note_height_unit(&height_unit);
     }
-    progress("CityGML tekenen…".into());
+    let done: usize = per_theme.values().sum();
+    let told_of_the_ground = ground.as_ref().map(GroundOfObjects::told).unwrap_or_default();
+    let left_out = ground.as_mut().map(|ground| std::mem::take(&mut ground.left_out)).unwrap_or_default();
+    let nothing_drawn = crate::lang::tr_format!("CityGML: niets getekend.{told_of_the_ground}", "CityGML: nothing was drawn.{told_of_the_ground}");
+    if done == 0 && left_out.is_empty() {
+        return Err(crate::import::followed_by(crate::lang::tr_format!(
+            "CityGML: geen van de {total} objecten ligt in het projectgebied ({crs}); verschuif de projectlocatie naar de data{}", "CityGML: none of the {total} objects lies in the project area ({crs}); move the project location to the data{}",
+            if skipped > 0 { crate::lang::tr_format!(" ({skipped} zonder bruikbare geometrie)", " ({skipped} without usable geometry)") } else { String::new() }
+        ), &way_out));
+    }
+    progress(crate::lang::tr("CityGML tekenen…", "Drawing the CityGML…").into());
     let json = path.to_string_lossy().to_ascii_lowercase().contains(".json");
     let kind = if json { "CityJSON" } else { "CityGML" };
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let relief_source = format!("{kind} {file}");
     let relief = match super::terrein::Tin::from_faces(&relief_faces) {
+        Some(tin) if super::levering::Deliveries::read(&super::document(&["tin"], &[])?)?.holds(opt.nlcs.status, &relief_source, None, &tin) => None,
         Some(tin) => {
             use super::levering::{Origin, Placement};
             let placement = Placement::plan(&super::levering::Choice::Default, opt.nlcs.status, Origin::Model, &[(&tin, Default::default())])?;
             let name = format!("{} {file}", crate::lang::tr("Reliëf", "Relief"));
             let mut own = Out::default();
-            let (spec, _, id) = super::terrein::draw_referenced(&ctx, &tin, &name, &format!("{kind} {file}"), 0.0, &tin.reference, &placement.stamp(0), &mut own)?;
+            let (spec, _, id) = super::terrein::draw_referenced(&ctx, &tin, &name, &relief_source, 0.0, &tin.reference, &placement.stamp(0), &mut own)?;
             if let Some(c) = rgb((128, 140, 104)) {
                 for e in own.entities_mut().filter(|e| matches!(e, EntityType::Mesh(_))) {
                     e.common_mut().color = c;
@@ -1248,11 +1575,20 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         }
         None => None,
     };
-    let (n, placed) = crate::bridge::credited(kind, bron.as_ref().map(|b| b.attribution().to_owned()), || {
-        let handles = out.write_import(kind, &crate::bridge::file_source(path))?;
+    let delivery = crate::bridge::Delivery {
+        service: crate::bridge::Service::File,
+        area: Some(area),
+        apart: |e| crate::object_data::value(e, super::terrein::TERRAIN_ID).is_some(),
+        left_out,
+        lies_at_no_height,
+        ..crate::bridge::Delivery::placed(crate::gis::crs::Placement::current().position_of_a_file(given.is_some() || model.crs.is_some(), &crs, &site.crs))
+    };
+    let (refreshed, placed) = crate::bridge::credited(kind, ground.as_ref().map(|ground| ground.bron.attribution().to_owned()), || {
+        let refreshed = out.refresh(kind, &crate::bridge::file_source(path), &delivery)?;
+        let handles = &refreshed.drawn;
         let mut placed = None;
         if let Some((placement, status, id)) = &relief {
-            let found = crate::bridge::entities(&handles).unwrap_or_default();
+            let found = crate::bridge::entities(handles).unwrap_or_default();
             let mine: Vec<Handle> = handles
                 .iter()
                 .zip(&found)
@@ -1263,21 +1599,28 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             let replaced = placement.apply(kind, &mine)?;
             placed = Some(placement.report(replaced, &mine));
         }
-        Ok((handles.len(), placed))
+        Ok((refreshed, placed))
     })?;
     super::api::note("objecten", done);
     super::api::note("buiten_gebied", outside);
     super::api::note("driehoeken", faces);
     super::api::note("crs", crs.clone());
+    if done == 0 {
+        return match refreshed.found_any() {
+            true => Ok(refreshed.tell(nothing_drawn)),
+            false => Err(nothing_drawn),
+        };
+    }
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(format!(
-        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{}",
+    let n = refreshed.in_drawing();
+    Ok(refreshed.tell(crate::import::followed_by(crate::lang::tr_format!(
+        "{} ({crs}): {done} objecten ({}) met {faces} driehoeken{}{} — {n} elementen.{told_of_the_ground}{}", "{} ({crs}): {done} objects ({}) with {faces} triangles{}{} — {n} entities.{told_of_the_ground}{}",
         if json { "CityJSON" } else { "CityGML" },
         themes.join(", "),
-        if outside > 0 { format!("; {outside} buiten het projectgebied") } else { String::new() },
-        if skipped > 0 { format!("; {skipped} overgeslagen") } else { String::new() },
+        if outside > 0 { crate::lang::tr_format!("; {outside} buiten het projectgebied", "; {outside} outside the project area") } else { String::new() },
+        if skipped > 0 { crate::lang::tr_format!("; {skipped} overgeslagen", "; {skipped} skipped") } else { String::new() },
         placed.unwrap_or_default(),
-    ))
+    ), &way_out)))
 }
 
 pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
@@ -1299,12 +1642,18 @@ pub fn see_through(pct: f64, all: bool) -> Result<String, String> {
             changed.push(e);
         }
     }
-    let n = crate::bridge::update_entities("Maaiveld doorzichtig", changed)?;
+    let n = crate::bridge::update_entities(crate::lang::tr("Maaiveld doorzichtig", "Ground transparency"), changed)?;
     super::api::note("elementen", n);
-    Ok(if pct <= 0.0 { format!("Maaiveld weer dicht: {n} vlakken.") } else { format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", if all { " (ook gebouwen)" } else { "" }) })
+    Ok(if pct <= 0.0 { crate::lang::tr_format!("Maaiveld weer dicht: {n} vlakken.", "Ground opaque again: {n} surfaces.") } else { crate::lang::tr_format!("Maaiveld {pct:.0} % doorzichtig: {n} vlakken{}; kabels, leidingen en sonderingen blijven dicht.", "Ground {pct:.0} % transparent: {n} surfaces{}; cables, pipes and CPTs stay opaque.", if all { crate::lang::tr(" (ook gebouwen)", " (also buildings)") } else { "" }) })
 }
 
-pub fn klic_depth(thema: &str) -> f64 {
+pub fn usual_klic_depth<'a>(themes: impl Iterator<Item = &'a str>) -> f64 {
+    themes.map(usual_cover).reduce(f64::max).unwrap_or(ANY_OTHER_COVER)
+}
+
+const ANY_OTHER_COVER: f64 = 0.8;
+
+fn usual_cover(thema: &str) -> f64 {
     match thema {
         "datatransport" => 0.6,
         "laagspanning" => 0.6,
@@ -1316,14 +1665,11 @@ pub fn klic_depth(thema: &str) -> f64 {
         "warmte" => 0.8,
         "rioolVrijverval" => 2.0,
         "rioolOnderOverOfOnderdruk" => 1.2,
-        _ => 0.8,
+        _ => ANY_OTHER_COVER,
     }
 }
 
-fn klic_radius(thema: &str, diameter: Option<f64>) -> f64 {
-    if let Some(d) = diameter.filter(|d| *d > 0.0) {
-        return (d / 2000.0).clamp(0.02, 1.5);
-    }
+fn usual_klic_radius(thema: &str) -> f64 {
     match thema {
         "datatransport" | "laagspanning" => 0.03,
         "middenspanning" | "hoogspanning" | "landelijkHoogspanningsnet" => 0.05,
@@ -1377,45 +1723,233 @@ fn column(m: &mut MeshBuilder, bottom: P3, top: P3, r: f64) {
     }
 }
 
-pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
-    use crate::gis::klic;
+#[derive(Default)]
+struct PathOnTheGround {
+    lines: Vec<Vec<(XY, f64)>>,
+    points: Vec<(XY, f64)>,
+}
+
+impl PathOnTheGround {
+    fn drawn_before_records(&self, old: &EntityType, scale: f64, f: f64) -> Vec<(usize, EntityType)> {
+        let data = crate::object_data::data(old);
+        let read = |key: &str| data.get(key).map_or("", String::as_str);
+        let number = |key: &str| read(key).replace(',', ".").parse::<f64>().ok().filter(|n| *n > 0.0);
+        let (thema, kind) = (read("thema"), read("type"));
+        let casing = crate::gis::imkl::is_container(kind);
+        let stated = number("diameter").or_else(|| number("buisdiameter")).map(|mm| (mm / 2000.0).clamp(0.02, 1.5));
+        let r = stated.unwrap_or_else(|| usual_klic_radius(thema)) * if casing { super::doorsnede::AROUND_THE_CABLE } else { 1.0 } * scale;
+        let Some(depth) = number("diepte_m") else { return Vec::new() };
+        let (red, green, blue) = if casing { (150, 150, 150) } else { nlcs::imkl_rgb(thema) };
+        let colour = Some(Color::Rgb { r: red, g: green, b: blue });
+        [1.0, 0.0].into_iter().flat_map(|measured| {
+            let mut m = MeshBuilder::default();
+            for line in &self.lines {
+                let line: Vec<P3> = line.iter().map(|(p, ground)| [p[0], p[1], (ground * measured - depth - r) * f]).collect();
+                tube(&mut m, &line, r * f);
+            }
+            for (p, ground) in &self.points {
+                let ground = ground * measured;
+                column(&mut m, [p[0], p[1], (ground - depth - 0.3) * f], [p[0], p[1], (ground - 0.05) * f], 0.25 * scale * f);
+            }
+            m.finish("", colour, None).into_iter().enumerate()
+        }).collect()
+    }
+}
+
+const NEARBY_M: f64 = 80.0;
+const BELOW_AN_APPURTENANCE_M: f64 = 0.3;
+const BETWEEN_TWO_TEXTS_MM: f64 = 80.0;
+const NOT_IN_3D: &str = "niet_in_3d";
+const NO_GROUND_KNOWN: &str = "binnen 80 m is geen maaiveldhoogte bekend";
+
+fn raised_to(z: f64, mut text: EntityType) -> EntityType {
+    if let EntityType::Text(text) = &mut text {
+        text.insertion_point.z = z;
+        text.alignment_point = Some(text.insertion_point);
+    }
+    text
+}
+
+enum Nearest {
+    Ground(f64),
+    NoneKnown,
+    NotFetched,
+}
+
+#[derive(Default)]
+struct NearestGround {
+    none_within: std::collections::VecDeque<(XY, f64)>,
+}
+
+impl NearestGround {
+    fn to(&mut self, bron: &mut super::Hoogtebron, p: XY, area: [f64; 4], f: f64) -> Nearest {
+        const BETWEEN_RINGS_M: f64 = 1.0;
+        let searched = self.none_within.iter().map(|(q, radius)| radius - (q[0] - p[0]).hypot(q[1] - p[1]) / f).fold(0.0, f64::max);
+        let rings = (searched / BETWEEN_RINGS_M).floor().max(1.0) as usize..=(NEARBY_M / BETWEEN_RINGS_M) as usize;
+        for ring in rings {
+            let (away, spots) = (ring as f64 * BETWEEN_RINGS_M * f, (std::f64::consts::TAU * ring as f64).ceil() as usize);
+            let (mut sum, mut known, mut not_fetched) = (0.0, 0usize, false);
+            for spot in 0..spots {
+                let turn = std::f64::consts::TAU * spot as f64 / spots as f64;
+                let q = [p[0] + turn.cos() * away, p[1] + turn.sin() * away];
+                if !crate::gis::vector::inside(q, area) {
+                    continue;
+                }
+                match bron.height(q) {
+                    Some(z) => (sum, known) = (sum + z, known + 1),
+                    None => not_fetched |= bron.could_not_read_ground(q),
+                }
+            }
+            if known > 0 {
+                self.remember(p, (ring - 1) as f64 * BETWEEN_RINGS_M);
+                return Nearest::Ground(sum / known as f64);
+            }
+            if not_fetched {
+                return Nearest::NotFetched;
+            }
+        }
+        self.remember(p, NEARBY_M);
+        Nearest::NoneKnown
+    }
+
+    fn remember(&mut self, p: XY, none_within: f64) {
+        const REMEMBERED: usize = 64;
+        self.none_within.push_front((p, none_within));
+        self.none_within.truncate(REMEMBERED);
+    }
+}
+
+fn told_of_the_ground(nearby: usize) -> String {
+    let mut told = String::new();
+    if nearby > 0 {
+        told.push_str(&crate::lang::tr_format!(" LET OP: maaiveld (deels) niet gemeten, bijvoorbeeld onder een gebouw; daar is een gemeten hoogte in de buurt gebruikt: {nearby}.", " NOTE: ground (partly) not measured, under a building for example; a measured height nearby is used there: {nearby}."));
+    }
+    told
+}
+
+fn hangs_from_nap(entity: &EntityType) -> bool {
+    const ROUNDING_M: f64 = 1e-6;
+    let (EntityType::Mesh(mesh), Some(target)) = (entity, crate::bridge::target()) else { return false };
+    let depth = crate::object_data::value(entity, "diepte_m").and_then(|depth| depth.parse::<f64>().ok()).unwrap_or(0.0);
+    let levels = [-depth, -depth - BELOW_AN_APPURTENANCE_M];
+    mesh.vertices.iter().any(|v| levels.iter().any(|level| (v.z / target.unit_factor - level).abs() < ROUNDING_M))
+}
+
+struct Gap {
+    from: usize,
+    to: usize,
+}
+
+fn gaps(known: &[bool]) -> Vec<Gap> {
+    let stands = |at: usize| known[at] && (at > 0 && known[at - 1] || known.get(at + 1) == Some(&true));
+    let mut gaps: Vec<Gap> = Vec::new();
+    for at in (0..known.len()).filter(|&at| !stands(at)) {
+        match gaps.last_mut().filter(|gap| gap.to + 1 == at) {
+            Some(gap) => gap.to = at,
+            None => gaps.push(Gap { from: at, to: at }),
+        }
+    }
+    gaps
+}
+
+impl Gap {
+    fn length(&self, line: &[XY]) -> f64 {
+        line[self.from.saturating_sub(1)..=(self.to + 1).min(line.len() - 1)].windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+    }
+
+    fn told_at(&self, last: usize, both_ends_apart: bool) -> Vec<usize> {
+        match (self.from > 0, self.to < last) {
+            (true, true) if both_ends_apart => vec![self.from - 1, self.to + 1],
+            (true, false) => vec![self.from - 1],
+            (false, true) => vec![self.to + 1],
+            _ => vec![(self.from + self.to) / 2],
+        }
+    }
+}
+
+pub fn klic3d(opt: &super::CivielOptions, file: &crate::klic_file::KlicFile, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
+    use crate::gis::{imkl, klic};
     let ctx = Ctx::new(opt)?;
-    let site = ctx.site.clone().ok_or("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)")?;
-    progress("KLIC-levering lezen…".into());
-    let lev = klic::read(path)?;
+    let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
+    progress(crate::lang::tr("KLIC-levering lezen…", "Reading the KLIC delivery…").into());
+    let lev = file.read()?;
     let mut bron = super::hoogtebron(&ctx)?;
     let to = rd_to_drawing(&ctx)?;
     let f = ctx.f;
     let area = site.drawing_rect(f);
     let mut out = Out::default();
-    let (mut tubes, mut points, mut metres, mut given) = (0usize, 0usize, 0.0f64, 0usize);
+    let (mut tubes, mut points, mut metres) = (0usize, 0usize, 0.0f64);
+    let mut drawn = klic::Drawn::default();
+    let mut widths = klic::Widths::default();
+    let mut with_ground_nearby = 0usize;
+    let text_height = opt.nlcs.paper(1.8, f);
+    let mut nearest = NearestGround::default();
+    let mut left_out: HashMap<ObjectKey, LeftOut> = HashMap::new();
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
     let total = lev.features.len();
+    let klic_unrecorded::Standing { entities, told: told_of_the_search } = klic_unrecorded::standing(klic_unrecorded::IN_MODEL, &lev, &klic_unrecorded::ids(&lev))?;
+    let mut standing: std::collections::HashMap<String, Vec<EntityType>> = Default::default();
+    for old in entities {
+        standing.entry(klic_unrecorded::id(&old).unwrap_or_default().to_owned()).or_default().push(old);
+    }
+    let mut drawn_then: std::collections::HashMap<String, Vec<(usize, EntityType)>> = Default::default();
     for (i, feat) in lev.features.iter().enumerate() {
         if i % 200 == 0 {
             progress(format!("KLIC in 3D: {}/{total}…", i + 1));
         }
         let thema = klic::thema(feat);
-        if thema == "graafpolygoon" {
+        if thema == imkl::REQUEST_AREA_THEME {
             continue;
         }
         let kind = klic::kind(feat);
-        let Some(obj) = nlcs::klic_object(thema, kind) else { continue };
-        let num = |k: &str| klic::attr(feat, k).and_then(|v| v.replace(',', ".").parse::<f64>().ok());
-        let depth_given = num("diepte").or_else(|| num("diepteTovMaaiveld")).filter(|d| *d > 0.0 && *d < 30.0);
-        given += depth_given.is_some() as usize;
-        let depth = depth_given.unwrap_or_else(|| klic_depth(thema));
-        let casing = matches!(kind, "Mantelbuis" | "Kabelbed" | "Duct");
-        let r = klic_radius(thema, num("diameter").or_else(|| num("buisdiameter"))) * if casing { 1.6 } else { 1.0 } * scale;
+        let Some(obj) = klic::object(feat) else { continue };
+        let position = klic::Position::of(feat);
+        let depth = usual_klic_depth(klic::themes(feat));
+        let casing = imkl::is_container(kind);
+        let width = klic::Widths::stated(feat);
+        let r = width.map_or_else(|| usual_klic_radius(thema) * if casing { super::doorsnede::AROUND_THE_CABLE } else { 1.0 }, |d| d / 2.0) * scale;
         let layer = nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::G);
         let (cr, cg, cb) = nlcs::imkl_rgb(thema);
         let colour = Some(if casing { Color::Rgb { r: 150, g: 150, b: 150 } } else { Color::Rgb { r: cr, g: cg, b: cb } });
         let mut pairs: Vec<(String, String)> = vec![("bron".into(), "KLIC 3D".into()), ("meldnummer".into(), lev.meldnummer.clone())];
         pairs.extend(klic::attributes(feat));
-        pairs.push(("diepte_m".into(), format!("{depth:.2}")));
-        pairs.push(("diepte_bron".into(), if depth_given.is_some() { "levering" } else { "aangenomen (gebruikelijke dekking)" }.into()));
-        let d = record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
+        let of_the_object = pairs.clone();
+        if position == klic::Position::Underground {
+            pairs.push(("diepte_m".into(), format!("{depth:.2}")));
+        }
+        let level = match position {
+            klic::Position::OnTheGround => "op het maaiveld, volgens de levering",
+            klic::Position::AboveTheGround => "boven de grond, volgens de levering; hoogte onbekend, getekend op het maaiveld",
+            klic::Position::Underground if klic::themes(feat).count() > 1 => "aangenomen (gebruikelijke dekking, de diepste van de thema's)",
+            klic::Position::Underground => "aangenomen (gebruikelijke dekking)",
+        };
+        let unused = if position == klic::Position::Underground && klic::depths_of_its_own(feat) > 0 { "; de levering geeft een eigen diepte die nog niet is gebruikt" } else { "" };
+        pairs.push(("diepte_bron".into(), format!("{level}{unused}")));
+        if !feat.lines.is_empty() {
+            pairs.push(("dikte_bron".into(), if width.is_some() { "diameter uit de levering" } else { "aangenomen (gebruikelijke dikte)" }.into()));
+        }
         let mut m = MeshBuilder::default();
+        let (mut nearby, mut not_fetched) = (false, false);
+        let (mut metres_here, mut metres_missing, mut points_here) = (0.0f64, 0.0f64, 0usize);
+        let mut told_here: Vec<(P3, f64)> = Vec::new();
+        let mut path = PathOnTheGround::default();
+        let mut ground_at = |p: XY| {
+            let measured = smooth_ground(&mut bron, p, f);
+            not_fetched |= measured.is_none() && bron.could_not_read_ground(p);
+            if not_fetched {
+                return (None, 0.0);
+            }
+            let ground = measured.or_else(|| match nearest.to(&mut bron, p, area, f) {
+                Nearest::Ground(z) => Some(z),
+                Nearest::NoneKnown => None,
+                Nearest::NotFetched => {
+                    not_fetched = true;
+                    None
+                }
+            });
+            nearby |= measured.is_none() && ground.is_some();
+            (ground, measured.unwrap_or(0.0))
+        };
         for (line, _) in &feat.lines {
             let pts: Vec<XY> = line.iter().filter_map(|p| to(*p)).collect();
             for part in crate::gis::vector::clip_line(&pts, area) {
@@ -1423,40 +1957,129 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
                     continue;
                 }
                 let dense = densify(&part, 1.0 * f, false);
-                metres += dense.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>() / f;
-                let line3: Vec<P3> = dense.iter().map(|p| [p[0], p[1], (smooth_ground(&mut bron, *p, f).unwrap_or(0.0) - depth - r) * f]).collect();
-                tube(&mut m, &line3, r * f);
+                let ground: Vec<(Option<f64>, f64)> = dense.iter().map(|p| ground_at(*p)).collect();
+                let line3: Vec<P3> = dense.iter().zip(&ground).map(|(p, (ground, _))| [p[0], p[1], ground.map_or(0.0, |ground| (ground + if position == klic::Position::Underground { -depth - r } else { r }) * f)]).collect();
+                let gaps = gaps(&ground.iter().map(|(ground, _)| ground.is_some()).collect::<Vec<_>>());
+                let last = dense.len() - 1;
+                let mut from = 0;
+                for gap in &gaps {
+                    tube(&mut m, &line3[from..gap.from], r * f);
+                    from = gap.to + 1;
+                    let missing = gap.length(&dense);
+                    metres_missing += missing / f;
+                    for at in gap.told_at(last, missing > opt.nlcs.paper(BETWEEN_TWO_TEXTS_MM, f)) {
+                        let (a, b) = (dense[at.saturating_sub(1)], dense[(at + 1).min(last)]);
+                        told_here.push((line3[at], (b[1] - a[1]).atan2(b[0] - a[0])));
+                    }
+                }
+                tube(&mut m, &line3[from..], r * f);
+                metres_here += dense.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>() / f - gaps.iter().map(|gap| gap.length(&dense)).sum::<f64>() / f;
+                path.lines.push(dense.into_iter().zip(ground.into_iter().map(|(_, measured)| measured)).collect());
             }
         }
         for p in feat.points.iter().filter_map(|p| to(*p)).filter(|p| crate::gis::vector::inside(*p, area)) {
-            let g = smooth_ground(&mut bron, p, f).unwrap_or(0.0);
-            column(&mut m, [p[0], p[1], (g - depth - 0.3) * f], [p[0], p[1], (g - 0.05) * f], 0.25 * scale * f);
-            points += 1;
+            let (ground, measured) = ground_at(p);
+            path.points.push((p, measured));
+            let Some(g) = ground else {
+                told_here.push(([p[0], p[1], 0.0], 0.0));
+                continue;
+            };
+            let (bottom, top) = if position == klic::Position::Underground { (g - depth - BELOW_AN_APPURTENANCE_M, g - 0.05) } else { (g, g + 0.5) };
+            column(&mut m, [p[0], p[1], bottom * f], [p[0], p[1], top * f], 0.25 * scale * f);
+            points_here += 1;
         }
-        if m.is_empty() {
+        if m.is_empty() && told_here.is_empty() && !not_fetched {
             continue;
         }
-        tubes += !feat.lines.is_empty() as usize;
+        if !told_here.is_empty() {
+            pairs.push((NOT_IN_3D.into(), if metres_missing > 0.0 { format!("{metres_missing:.0} m, {NO_GROUND_KNOWN}") } else { NO_GROUND_KNOWN.into() }));
+        }
+        let d = record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
+        if not_fetched {
+            drawn.without_heights(feat);
+            if let Some((kind, id)) = crate::bridge::object_key(&d) {
+                left_out.extend([kind, Some(NOT_IN_3D.to_owned())].map(|kind| ((kind, id.clone()), LeftOut::HeightsNotFetched)));
+            }
+            continue;
+        }
+        if let Some((id, old)) = klic::attr(feat, "gmlId").and_then(|id| standing.get_key_value(id)) {
+            drawn_then.entry(id.clone()).or_insert_with(|| old.iter().flat_map(|old| path.drawn_before_records(old, scale, f)).collect());
+        }
+        if !told_here.is_empty() {
+            drawn.without_ground(feat, metres_missing, !m.is_empty());
+            let layer = nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::T);
+            let says = crate::lang::tr_format!("Niet in 3D, geen maaiveldhoogte bekend: {}", "Not in 3D, no ground height known: {}", klic::label(feat));
+            let of_the_text = record(&of_the_object.iter().map(|(key, value)| (key.as_str(), value.clone())).chain([("objecttype", NOT_IN_3D.to_owned()), (NOT_IN_3D, NO_GROUND_KNOWN.to_owned())]).collect::<Vec<_>>());
+            out.put(&layer, told_here.iter().map(|(at, angle)| {
+                let (angle, beside) = (crate::emit::readable(*angle), text_height * 0.9);
+                let spot = [at[0] - angle.sin() * beside, at[1] + angle.cos() * beside];
+                raised_to(at[2], crate::emit::text(spot, &says, text_height, angle, &layer.name, Some(&of_the_text)))
+            }));
+        }
+        if m.is_empty() {
+            left_out.extend(crate::bridge::object_key(&d).map(|key| (key, LeftOut::NoGroundKnown)));
+            continue;
+        }
+        metres += metres_here;
+        points += points_here;
+        if !feat.lines.is_empty() {
+            tubes += 1;
+            widths.add(feat);
+        }
+        drawn.add(feat);
+        with_ground_nearby += nearby as usize;
         *per_theme.entry(thema.to_string()).or_default() += 1;
         out.put(&layer, m.finish(&layer.name, colour, Some(&d)));
     }
-    if per_theme.is_empty() {
-        return Err(format!("KLIC {}: geen kabels of leidingen in het projectgebied", lev.meldnummer));
+    let told_of_the_failure = drawn.told_without_heights(&bron.error().unwrap_or_default());
+    let told_without_ground = drawn.told_without_ground();
+    if out.is_empty() && !told_of_the_failure.is_empty() {
+        return Err(crate::lang::tr_format!("KLIC {} in 3D: niets getekend.{told_of_the_failure}", "KLIC {} in 3D: nothing was drawn.{told_of_the_failure}", lev.meldnummer));
     }
-    progress("KLIC in 3D tekenen…".into());
-    let n = out.write_credited(&format!("KLIC {} in 3D", lev.meldnummer), "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()])?.len();
+    if out.is_empty() {
+        return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied.{}", "KLIC {}: no cables or pipes in the project area.{}", lev.meldnummer, lev.lies_elsewhere(&site)?));
+    }
+    progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
+    let label = format!("{} in 3D", lev.import_label());
+    let unrecorded = klic_unrecorded::in_model(standing.into_values().flatten().collect(), &drawn_then, out.entities(), f);
+    klic_unrecorded::refuse_to_draw_twice(&label, &unrecorded, out.entities())?;
+    let delivery = Delivery {
+        service: Service::Named(label.clone()),
+        asked: vec![EVERYTHING.into()],
+        once_named: lev.once_labelled().map(|label| format!("{label} in 3D")),
+        only_labelled: Some("KLIC 3D".into()),
+        complete: lev.contents.is_complete(),
+        area: Some(area),
+        clipped: true,
+        unrecorded,
+        on_its_earlier_layer: klic_unrecorded::on_its_earlier_layer,
+        left_out,
+        lies_at_no_height: hangs_from_nap,
+        ..Delivery::placed(ctx.position("EPSG:28992"))
+    };
+    let refreshed = out.refresh_credited(&label, "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()], &delivery)?;
+    crate::klic_file::remember(&lev);
+    let n = refreshed.in_drawing();
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);
     super::api::note("meter", metres.round());
-    super::api::note("diepte_uit_levering", given);
-    let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v} {k}")).collect();
-    Ok(format!(
-        "KLIC {} in 3D: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte {} — {n} elementen.",
+    super::api::note("diepte_uit_levering", 0);
+    super::api::note("diameter_uit_levering", widths.from_the_delivery);
+    super::api::note("getekend", drawn.total());
+    super::api::note("objecten_in_levering", lev.with_a_place());
+    let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v}× {}", klic::theme_label(k))).collect();
+    Ok(refreshed.tell(crate::lang::tr_format!(
+        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}). Gelezen uit {}. Diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{told_without_ground}{told_of_the_failure}{}{}{} — {n} elementen.{told_of_the_search}", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}). Read from {}. Depth ASSUMED: the usual cover per theme, the deepest where there are several.{told_without_ground}{told_of_the_failure}{}{}{} — {n} entities.{told_of_the_search}",
         lev.meldnummer,
+        drawn.total(),
+        lev.with_a_place(),
         metres,
         themes.join(", "),
-        if given > 0 { format!("{given}× uit de levering, verder de gebruikelijke dekking per thema") } else { "de gebruikelijke dekking per thema (de levering geeft geen diepte)".into() }
-    ))
+        lev.source.file_name().unwrap_or_default().to_string_lossy(),
+        widths.told(),
+        told_of_the_ground(with_ground_nearby),
+        lev.told(&drawn, klic::View::Model),
+    )))
 }
 
 #[cfg(test)]

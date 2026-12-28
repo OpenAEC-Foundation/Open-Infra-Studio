@@ -140,9 +140,8 @@ fn angle_unit(uom: Option<&str>) -> Result<f64, CurveError> {
 }
 
 fn radius_unit(uom: Option<&str>) -> Result<(), CurveError> {
-    let u = uom.unwrap_or("m").trim().to_ascii_lowercase();
-    match u.rsplit([':', '#', '/']).next().unwrap_or("") {
-        "m" | "metre" | "meter" | "metres" | "meters" | "9001" => Ok(()),
+    match super::units::stated(uom.unwrap_or("m")) {
+        Some(super::units::Stated::Metres(1.0)) => Ok(()),
         _ => Err(CurveError::Unsupported(format!("GML: {} '{}'", tr("onbekende eenheid van de straal", "unknown radius unit"), uom.unwrap_or("")))),
     }
 }

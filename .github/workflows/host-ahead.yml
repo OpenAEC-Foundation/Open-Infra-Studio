@@ -58,7 +58,7 @@ jobs:
           REVISION: ${{ needs.build.outputs.revision }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          body="The nightly run against Open CAD Studio \`$REVISION\`, the head of its default branch, failed. [The run]($RUN) shows where: moving the plugins to that revision, building them, or their tests. When it is the build or the tests, the next Open CAD Studio release will refuse the released plugins until this is fixed, and host-pin will open its pull request as a draft."
+          body="The nightly run against Open CAD Studio \`$REVISION\`, the head of its default branch, failed. [The run]($RUN) shows where: moving the plugins to that revision, building them, or their tests. When it is the build or the tests, the next Open CAD Studio release will refuse the released plugins until this is fixed, and the pull request host-pin opens for it will show the failure."
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number -q '.[0].number')
           if [ -n "$open" ]; then
             gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"

@@ -1,0 +1,95 @@
+{
+  "attribution": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV), dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east2",
+    "checked": "2026-12-22T19:36:08.643035883+01:00",
+    "digest": "ff712780d5962c04",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=dop_zeitreihe_unbelaubt&STYLES=&CRS=EPSG:25832&BBOX=566000,5934000,566256,5934256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "566000 5934000 566256 5934256",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        566000,
+        5934000,
+        566256,
+        5934256
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      9.7,
+      53.37,
+      10.37,
+      53.77
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-hh-dop",
+  "label": {
+    "nl": "Luchtfoto (Hamburg)"
+  },
+  "layers": [
+    {
+      "name": "dop_zeitreihe_unbelaubt"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos (Hamburg)",
+    "en": "Aerial photo (Hamburg)"
+  },
+  "provider": "Freie und Hansestadt Hamburg, Landesbetrieb Geoinformation und Vermessung (LGV)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Datenlizenz Deutschland Namensnennung 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt"
+}

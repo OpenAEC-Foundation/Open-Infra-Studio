@@ -1,0 +1,177 @@
+{
+  "attribution": "Stadt Dortmund, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east16",
+    "checked": "2026-12-22T20:22:54.931354433+01:00",
+    "digest": "255b18c685489886",
+    "expect": {
+      "values": [
+        {
+          "equals": "PLATANUS ACERIFOLIA, PLATANUS x HISPANICA, PLATANUS x HYBRIDA",
+          "id": "00008100:0009a4d5",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 3.84,
+          "id": "00008100:0009a4d5",
+          "property": "height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 3.45,
+          "id": "00008100:0009a4d5",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "PLATANUS ACERIFOLIA, PLATANUS x HISPANICA, PLATANUS x HYBRIDA",
+          "id": "00008100:0009a52e",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "7.46455281 51.51265012",
+          "id": "00008100:0009a52e",
+          "property": "position",
+          "tolerance": 1e-7
+        }
+      ]
+    },
+    "result": "111 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        7.4628,
+        51.511,
+        7.4672,
+        51.515
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      7.3,
+      51.41,
+      7.64,
+      51.61
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-dortmund-tree",
+  "label": {
+    "nl": "Gemeentelijke bomen (Dortmund)"
+  },
+  "layers": [
+    {
+      "name": "baumkataster"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/baumkataster",
+        "says": "Kataster der städtischen Bäume in Dortmund."
+      },
+      "properties.crown_diameter": {
+        "at": "field kronendurc",
+        "says": "kronendurc"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/baumkataster",
+        "says": "unit m description description_de description_en label Kronendurchmesser"
+      },
+      "properties.height": {
+        "at": "field baumhoehe",
+        "says": "baumhoehe"
+      },
+      "properties.height.unit": {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/baumkataster",
+        "says": "annotations unit m description description_de description_en label Baumhöhe"
+      },
+      "properties.species": {
+        "at": "field art_botani",
+        "says": "art_botani"
+      },
+      "properties.species.missing": {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/baumkataster/records?where=art_botani%3D%22UNBEKANNT%22&limit=1",
+        "says": "art_botani UNBEKANNT"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "kronendurc",
+        "unit": "m"
+      },
+      "height": {
+        "from": "baumhoehe",
+        "unit": "m"
+      },
+      "species": {
+        "from": "art_botani",
+        "missing": [
+          "UNBEKANNT",
+          "kein",
+          "undefiniert"
+        ]
+      }
+    }
+  },
+  "name": {
+    "de": "Baumkataster (Dortmund)",
+    "en": "City trees (Dortmund)"
+  },
+  "provider": "Stadt Dortmund",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "opendatasoft",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/baumkataster",
+        "says": "Datenlizenz Deutschland - Zero- Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/baumkataster",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://open-data.dortmund.de"
+}

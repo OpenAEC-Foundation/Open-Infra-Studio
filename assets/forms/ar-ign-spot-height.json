@@ -1,0 +1,1361 @@
+{
+  "attribution": "Fuente: Instituto Geográfico Nacional de la República Argentina",
+  "axis_order": "auto",
+  "check": {
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T20:14:34.671073903+01:00",
+    "digest": "9fa759e10c56ea24",
+    "expect": {
+      "count": [
+        8,
+        15
+      ],
+      "values": [
+        {
+          "equals": 962,
+          "id": "116545",
+          "property": "elevation",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "3595223.222 6491726.099",
+          "id": "116545",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": 600,
+          "id": "116562",
+          "property": "elevation",
+          "tolerance": 1e-6
+        },
+        {
+          "equals": "3652578.241 6509839.050",
+          "id": "116562",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "10 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        3593244.0,
+        6462644.0,
+        3653244.0,
+        6522644.0
+      ],
+      "crs": "EPSG:5345"
+    }
+  },
+  "countries": [
+    "AR"
+  ],
+  "coverage": {
+    "box": [
+      -73.7,
+      -55.2,
+      -53.5,
+      -21.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-latam2",
+  "form": 1,
+  "id": "ar-ign-spot-height",
+  "label": {
+    "en": "Spot heights (Argentina)",
+    "nl": "Hoogtepunten (Argentinië)"
+  },
+  "layers": [
+    {
+      "name": "ign:puntos_de_geomorfologia_CA030"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field gid",
+        "says": "gid"
+      },
+      "kind": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Punto del terreno que ha sido medido altimétricamente y no está materializado en el terreno."
+      },
+      "properties.elevation": {
+        "at": "field alt",
+        "says": "alt"
+      },
+      "properties.elevation.defined": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Punto del terreno que ha sido medido altimétricamente y no está materializado en el terreno."
+      },
+      "properties.elevation.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "checker-latam2-second",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 73,
+            "on": "2026-12-22",
+            "result": "Whole layer: all 33 points with alt 0 whose fdc is empty or Apoyo topográfico (16) or alt -2 whose fdc is empty, GEODESIA, GEODESOA or CONTROL (17), against terrain (Terrarium tiles, zoom 12): the terrain there lies at 317 to 5869 m, so none is a height. 40 other points drawn at random from the same sources lie within 60 m of the terrain. The other 57 points with alt 0 and the one other point with alt -2 (128706, terrain 3 m) lie at sea level and keep their height.",
+            "rows": [
+              {
+                "id": "155799",
+                "reference": 911.0,
+                "value": -2
+              },
+              {
+                "id": "162614",
+                "reference": 850.0,
+                "value": -2
+              },
+              {
+                "id": "162620",
+                "reference": 577.0,
+                "value": -2
+              },
+              {
+                "id": "162621",
+                "reference": 572.0,
+                "value": -2
+              },
+              {
+                "id": "162622",
+                "reference": 845.0,
+                "value": -2
+              },
+              {
+                "id": "162623",
+                "reference": 317.0,
+                "value": -2
+              },
+              {
+                "id": "162624",
+                "reference": 461.0,
+                "value": -2
+              },
+              {
+                "id": "162625",
+                "reference": 461.0,
+                "value": -2
+              },
+              {
+                "id": "162626",
+                "reference": 323.0,
+                "value": -2
+              },
+              {
+                "id": "162627",
+                "reference": 435.0,
+                "value": -2
+              },
+              {
+                "id": "162628",
+                "reference": 572.0,
+                "value": -2
+              },
+              {
+                "id": "162764",
+                "reference": 469.0,
+                "value": -2
+              },
+              {
+                "id": "162765",
+                "reference": 352.0,
+                "value": -2
+              },
+              {
+                "id": "162766",
+                "reference": 357.0,
+                "value": -2
+              },
+              {
+                "id": "162767",
+                "reference": 1262.0,
+                "value": -2
+              },
+              {
+                "id": "162768",
+                "reference": 1247.0,
+                "value": -2
+              },
+              {
+                "id": "162769",
+                "reference": 1298.0,
+                "value": -2
+              },
+              {
+                "id": "179151",
+                "reference": 698.0,
+                "value": 0
+              },
+              {
+                "id": "179152",
+                "reference": 5027.0,
+                "value": 0
+              },
+              {
+                "id": "179153",
+                "reference": 5723.0,
+                "value": 0
+              },
+              {
+                "id": "179154",
+                "reference": 541.0,
+                "value": 0
+              },
+              {
+                "id": "179155",
+                "reference": 1182.0,
+                "value": 0
+              },
+              {
+                "id": "179157",
+                "reference": 2508.0,
+                "value": 0
+              },
+              {
+                "id": "179158",
+                "reference": 5869.0,
+                "value": 0
+              },
+              {
+                "id": "179159",
+                "reference": 1236.0,
+                "value": 0
+              },
+              {
+                "id": "179160",
+                "reference": 602.0,
+                "value": 0
+              },
+              {
+                "id": "179161",
+                "reference": 5535.0,
+                "value": 0
+              },
+              {
+                "id": "179164",
+                "reference": 2963.0,
+                "value": 0
+              },
+              {
+                "id": "179165",
+                "reference": 2482.0,
+                "value": 0
+              },
+              {
+                "id": "179167",
+                "reference": 1899.0,
+                "value": 0
+              },
+              {
+                "id": "179168",
+                "reference": 3636.0,
+                "value": 0
+              },
+              {
+                "id": "179169",
+                "reference": 1285.0,
+                "value": 0
+              },
+              {
+                "id": "183562",
+                "reference": 4598.0,
+                "value": 0
+              },
+              {
+                "id": "162661",
+                "reference": 1238.0,
+                "value": 1239
+              },
+              {
+                "id": "155757",
+                "reference": 1126.0,
+                "value": 1175
+              },
+              {
+                "id": "162667",
+                "reference": 1186.0,
+                "value": 1184
+              },
+              {
+                "id": "162744",
+                "reference": 1588.0,
+                "value": 1599
+              },
+              {
+                "id": "159798",
+                "reference": 1160.0,
+                "value": 1159
+              },
+              {
+                "id": "156919",
+                "reference": 825.0,
+                "value": 823
+              },
+              {
+                "id": "160063",
+                "reference": 662.0,
+                "value": 665
+              },
+              {
+                "id": "162693",
+                "reference": 1739.0,
+                "value": 1740
+              },
+              {
+                "id": "156886",
+                "reference": 1241.0,
+                "value": 1238
+              },
+              {
+                "id": "162705",
+                "reference": 1483.0,
+                "value": 1483
+              },
+              {
+                "id": "156132",
+                "reference": 1013.0,
+                "value": 1013
+              },
+              {
+                "id": "173633",
+                "reference": 1055.0,
+                "value": 1064
+              },
+              {
+                "id": "162677",
+                "reference": 1318.0,
+                "value": 1318
+              },
+              {
+                "id": "160609",
+                "reference": 1333.0,
+                "value": 1325
+              },
+              {
+                "id": "162718",
+                "reference": 1768.0,
+                "value": 1768
+              },
+              {
+                "id": "170317",
+                "reference": 3157.0,
+                "value": 3161
+              },
+              {
+                "id": "162676",
+                "reference": 1316.0,
+                "value": 1319
+              },
+              {
+                "id": "162712",
+                "reference": 1765.0,
+                "value": 1766
+              },
+              {
+                "id": "156651",
+                "reference": 684.0,
+                "value": 684
+              },
+              {
+                "id": "162714",
+                "reference": 1923.0,
+                "value": 1922
+              },
+              {
+                "id": "162739",
+                "reference": 1058.0,
+                "value": 1066
+              },
+              {
+                "id": "162734",
+                "reference": 1407.0,
+                "value": 1411
+              },
+              {
+                "id": "162751",
+                "reference": 822.0,
+                "value": 834
+              },
+              {
+                "id": "173163",
+                "reference": 1214.0,
+                "value": 1223
+              },
+              {
+                "id": "164779",
+                "reference": 4354.0,
+                "value": 4376
+              },
+              {
+                "id": "159867",
+                "reference": 725.0,
+                "value": 728
+              },
+              {
+                "id": "162710",
+                "reference": 1654.0,
+                "value": 1657
+              },
+              {
+                "id": "163145",
+                "reference": 736.0,
+                "value": 735
+              },
+              {
+                "id": "156873",
+                "reference": 1311.0,
+                "value": 1309
+              },
+              {
+                "id": "162740",
+                "reference": 1072.0,
+                "value": 1076
+              },
+              {
+                "id": "162670",
+                "reference": 1204.0,
+                "value": 1204
+              },
+              {
+                "id": "159080",
+                "reference": 419.0,
+                "value": 418
+              },
+              {
+                "id": "162696",
+                "reference": 1468.0,
+                "value": 1467
+              },
+              {
+                "id": "162664",
+                "reference": 1367.0,
+                "value": 1369
+              },
+              {
+                "id": "162741",
+                "reference": 1106.0,
+                "value": 1117
+              },
+              {
+                "id": "162663",
+                "reference": 1257.0,
+                "value": 1258
+              },
+              {
+                "id": "162681",
+                "reference": 1308.0,
+                "value": 1307
+              },
+              {
+                "id": "163059",
+                "reference": 672.0,
+                "value": 678
+              },
+              {
+                "id": "162649",
+                "reference": 279.0,
+                "value": 280
+              },
+              {
+                "id": "162685",
+                "reference": 1594.0,
+                "value": 1591
+              }
+            ],
+            "sample": {
+              "area": [
+                -73.7,
+                -55.2,
+                -53.5,
+                -21.7
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "opus-check-ground",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 77,
+            "on": "2026-12-22",
+            "result": "Whole layer, looked up again: the same 33 points are the only ones with alt 0 or -2 from these sources, and the terrain there (Terrarium tiles, zoom 12) lies at 317 to 5869 m. 44 other points, not used in the first measurement, drawn at random from the same sources (16 without fdc, 16 Apoyo topográfico, 12 GEODESIA): all 44 lie within 60 m of the terrain. The 58 other points with alt 0 or -2 lie where the terrain is -1 to 8 m and keep their height.",
+            "rows": [
+              {
+                "id": "179151",
+                "reference": 698.0,
+                "value": 0
+              },
+              {
+                "id": "179152",
+                "reference": 5027.0,
+                "value": 0
+              },
+              {
+                "id": "179153",
+                "reference": 5723.0,
+                "value": 0
+              },
+              {
+                "id": "179154",
+                "reference": 541.0,
+                "value": 0
+              },
+              {
+                "id": "179155",
+                "reference": 1182.0,
+                "value": 0
+              },
+              {
+                "id": "179157",
+                "reference": 2508.0,
+                "value": 0
+              },
+              {
+                "id": "179158",
+                "reference": 5869.0,
+                "value": 0
+              },
+              {
+                "id": "179159",
+                "reference": 1236.0,
+                "value": 0
+              },
+              {
+                "id": "179160",
+                "reference": 602.0,
+                "value": 0
+              },
+              {
+                "id": "179161",
+                "reference": 5535.0,
+                "value": 0
+              },
+              {
+                "id": "179164",
+                "reference": 2963.0,
+                "value": 0
+              },
+              {
+                "id": "179165",
+                "reference": 2482.0,
+                "value": 0
+              },
+              {
+                "id": "179167",
+                "reference": 1899.0,
+                "value": 0
+              },
+              {
+                "id": "179168",
+                "reference": 3636.0,
+                "value": 0
+              },
+              {
+                "id": "179169",
+                "reference": 1285.0,
+                "value": 0
+              },
+              {
+                "id": "183562",
+                "reference": 4598.0,
+                "value": 0
+              },
+              {
+                "id": "155799",
+                "reference": 911.0,
+                "value": -2
+              },
+              {
+                "id": "162614",
+                "reference": 850.0,
+                "value": -2
+              },
+              {
+                "id": "162620",
+                "reference": 577.0,
+                "value": -2
+              },
+              {
+                "id": "162621",
+                "reference": 572.0,
+                "value": -2
+              },
+              {
+                "id": "162622",
+                "reference": 845.0,
+                "value": -2
+              },
+              {
+                "id": "162623",
+                "reference": 317.0,
+                "value": -2
+              },
+              {
+                "id": "162624",
+                "reference": 461.0,
+                "value": -2
+              },
+              {
+                "id": "162625",
+                "reference": 461.0,
+                "value": -2
+              },
+              {
+                "id": "162626",
+                "reference": 323.0,
+                "value": -2
+              },
+              {
+                "id": "162627",
+                "reference": 435.0,
+                "value": -2
+              },
+              {
+                "id": "162628",
+                "reference": 572.0,
+                "value": -2
+              },
+              {
+                "id": "162764",
+                "reference": 469.0,
+                "value": -2
+              },
+              {
+                "id": "162765",
+                "reference": 352.0,
+                "value": -2
+              },
+              {
+                "id": "162766",
+                "reference": 357.0,
+                "value": -2
+              },
+              {
+                "id": "162767",
+                "reference": 1262.0,
+                "value": -2
+              },
+              {
+                "id": "162768",
+                "reference": 1247.0,
+                "value": -2
+              },
+              {
+                "id": "162769",
+                "reference": 1298.0,
+                "value": -2
+              },
+              {
+                "id": "159908",
+                "reference": 849.0,
+                "value": 849
+              },
+              {
+                "id": "157415",
+                "reference": 1388.0,
+                "value": 1389
+              },
+              {
+                "id": "156606",
+                "reference": 991.0,
+                "value": 987
+              },
+              {
+                "id": "160101",
+                "reference": 518.0,
+                "value": 516
+              },
+              {
+                "id": "157622",
+                "reference": 1206.0,
+                "value": 1205
+              },
+              {
+                "id": "159773",
+                "reference": 1096.0,
+                "value": 1101
+              },
+              {
+                "id": "160121",
+                "reference": 517.0,
+                "value": 514
+              },
+              {
+                "id": "160331",
+                "reference": 1028.0,
+                "value": 1026
+              },
+              {
+                "id": "157106",
+                "reference": 932.0,
+                "value": 933
+              },
+              {
+                "id": "161128",
+                "reference": 1617.0,
+                "value": 1614
+              },
+              {
+                "id": "159008",
+                "reference": 660.0,
+                "value": 659
+              },
+              {
+                "id": "156643",
+                "reference": 738.0,
+                "value": 737
+              },
+              {
+                "id": "157211",
+                "reference": 500.0,
+                "value": 498
+              },
+              {
+                "id": "158648",
+                "reference": 1289.0,
+                "value": 1291
+              },
+              {
+                "id": "160822",
+                "reference": 1100.0,
+                "value": 1097
+              },
+              {
+                "id": "157196",
+                "reference": 667.0,
+                "value": 668
+              },
+              {
+                "id": "173404",
+                "reference": 807.0,
+                "value": 824
+              },
+              {
+                "id": "171358",
+                "reference": 4312.0,
+                "value": 4317
+              },
+              {
+                "id": "166506",
+                "reference": 2031.0,
+                "value": 2032
+              },
+              {
+                "id": "173784",
+                "reference": 1506.0,
+                "value": 1511
+              },
+              {
+                "id": "164551",
+                "reference": 1929.0,
+                "value": 1940
+              },
+              {
+                "id": "163951",
+                "reference": 577.0,
+                "value": 576
+              },
+              {
+                "id": "170899",
+                "reference": 4427.0,
+                "value": 4433
+              },
+              {
+                "id": "164598",
+                "reference": 4337.0,
+                "value": 4339
+              },
+              {
+                "id": "166500",
+                "reference": 2375.0,
+                "value": 2379
+              },
+              {
+                "id": "172740",
+                "reference": 789.0,
+                "value": 792
+              },
+              {
+                "id": "165342",
+                "reference": 4915.0,
+                "value": 4918
+              },
+              {
+                "id": "164789",
+                "reference": 4204.0,
+                "value": 4217
+              },
+              {
+                "id": "174142",
+                "reference": 2612.0,
+                "value": 2615
+              },
+              {
+                "id": "165189",
+                "reference": 3807.0,
+                "value": 3808
+              },
+              {
+                "id": "173388",
+                "reference": 1550.0,
+                "value": 1562
+              },
+              {
+                "id": "174319",
+                "reference": 3257.0,
+                "value": 3266
+              },
+              {
+                "id": "162754",
+                "reference": 1955.0,
+                "value": 1954
+              },
+              {
+                "id": "162726",
+                "reference": 1779.0,
+                "value": 1781
+              },
+              {
+                "id": "162701",
+                "reference": 1423.0,
+                "value": 1421
+              },
+              {
+                "id": "162694",
+                "reference": 1626.0,
+                "value": 1625
+              },
+              {
+                "id": "162666",
+                "reference": 1267.0,
+                "value": 1268
+              },
+              {
+                "id": "162659",
+                "reference": 1294.0,
+                "value": 1293
+              },
+              {
+                "id": "162752",
+                "reference": 803.0,
+                "value": 801
+              },
+              {
+                "id": "162644",
+                "reference": 318.0,
+                "value": 320
+              },
+              {
+                "id": "162742",
+                "reference": 1527.0,
+                "value": 1529
+              },
+              {
+                "id": "162641",
+                "reference": 307.0,
+                "value": 305
+              },
+              {
+                "id": "162645",
+                "reference": 315.0,
+                "value": 314
+              },
+              {
+                "id": "162642",
+                "reference": 315.0,
+                "value": 319
+              }
+            ],
+            "sample": {
+              "area": [
+                -73.7,
+                -55.2,
+                -53.5,
+                -21.7
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.elevation.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "agent-latam2",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "result": "alt of the spot heights in the Sierras de Cordoba: terrain (Terrarium tiles, zoom 12) minus the value lies within -60.0 to 60.0 m for 100% of 30 read as metres, 0% as feet, 0% as centimetres; median 0.00 m.",
+            "rows": [
+              {
+                "id": "116566",
+                "reference": 581.0,
+                "value": 583
+              },
+              {
+                "id": "116579",
+                "reference": 459.0,
+                "value": 459
+              },
+              {
+                "id": "116536",
+                "reference": 390.0,
+                "value": 391
+              },
+              {
+                "id": "109013",
+                "reference": 889.0,
+                "value": 889
+              },
+              {
+                "id": "116565",
+                "reference": 448.0,
+                "value": 448
+              },
+              {
+                "id": "116564",
+                "reference": 544.0,
+                "value": 546
+              },
+              {
+                "id": "109032",
+                "reference": 1098.0,
+                "value": 1101
+              },
+              {
+                "id": "116546",
+                "reference": 887.0,
+                "value": 891
+              },
+              {
+                "id": "116537",
+                "reference": 758.0,
+                "value": 757
+              },
+              {
+                "id": "109044",
+                "reference": 1106.0,
+                "value": 1110
+              },
+              {
+                "id": "116556",
+                "reference": 1528.0,
+                "value": 1521
+              },
+              {
+                "id": "116563",
+                "reference": 608.0,
+                "value": 608
+              },
+              {
+                "id": "116540",
+                "reference": 671.0,
+                "value": 675
+              },
+              {
+                "id": "116545",
+                "reference": 959.0,
+                "value": 962
+              },
+              {
+                "id": "116557",
+                "reference": 962.0,
+                "value": 961
+              },
+              {
+                "id": "116568",
+                "reference": 505.0,
+                "value": 499
+              },
+              {
+                "id": "117010",
+                "reference": 426.0,
+                "value": 428
+              },
+              {
+                "id": "116570",
+                "reference": 441.0,
+                "value": 443
+              },
+              {
+                "id": "116541",
+                "reference": 1042.0,
+                "value": 1044
+              },
+              {
+                "id": "108987",
+                "reference": 674.0,
+                "value": 674
+              },
+              {
+                "id": "116580",
+                "reference": 468.0,
+                "value": 469
+              },
+              {
+                "id": "116543",
+                "reference": 937.0,
+                "value": 934
+              },
+              {
+                "id": "116559",
+                "reference": 622.0,
+                "value": 619
+              },
+              {
+                "id": "116548",
+                "reference": 1160.0,
+                "value": 1160
+              },
+              {
+                "id": "116539",
+                "reference": 924.0,
+                "value": 921
+              },
+              {
+                "id": "117008",
+                "reference": 545.0,
+                "value": 545
+              },
+              {
+                "id": "117006",
+                "reference": 636.0,
+                "value": 636
+              },
+              {
+                "id": "109014",
+                "reference": 856.0,
+                "value": 865
+              },
+              {
+                "id": "109065",
+                "reference": 532.0,
+                "value": 535
+              },
+              {
+                "id": "116573",
+                "reference": 622.0,
+                "value": 621
+              }
+            ],
+            "sample": {
+              "area": [
+                3533244.0,
+                6402644.0,
+                3683244.0,
+                6582644.0
+              ],
+              "crs": "EPSG:5345"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+              "said": {
+                "at": "page https://github.com/tilezen/joerd/blob/master/docs/formats.md",
+                "says": "raw elevation data in meters"
+              },
+              "unit": "m"
+            },
+            "by": "checker-latam2-argentina",
+            "expect": [
+              -60.0,
+              60.0
+            ],
+            "objects": 30,
+            "on": "2026-12-22",
+            "result": "San Juan, away from the first area: 30 points drawn at random, 20 of them with a height from ground survey (Apoyo Topografico) and 10 from the elevation model. Terrain (Terrarium tiles, zoom 12) minus alt lies within -60 to 60 m for 100% read as metres, 0% as feet, 0% as centimetres; five more points drawn had alt 0 where the terrain lies at 1182 to 2508 m.",
+            "rows": [
+              {
+                "id": "169363",
+                "reference": 1207.0,
+                "value": 1213
+              },
+              {
+                "id": "176257",
+                "reference": 1831.0,
+                "value": 1830
+              },
+              {
+                "id": "176057",
+                "reference": 974.0,
+                "value": 978
+              },
+              {
+                "id": "168103",
+                "reference": 1198.0,
+                "value": 1209
+              },
+              {
+                "id": "168238",
+                "reference": 1682.0,
+                "value": 1700
+              },
+              {
+                "id": "167233",
+                "reference": 935.0,
+                "value": 943
+              },
+              {
+                "id": "169427",
+                "reference": 1304.0,
+                "value": 1306
+              },
+              {
+                "id": "176530",
+                "reference": 881.0,
+                "value": 887
+              },
+              {
+                "id": "174988",
+                "reference": 2289.0,
+                "value": 2310
+              },
+              {
+                "id": "169302",
+                "reference": 1869.0,
+                "value": 1867
+              },
+              {
+                "id": "175177",
+                "reference": 1256.0,
+                "value": 1271
+              },
+              {
+                "id": "163697",
+                "reference": 972.0,
+                "value": 976
+              },
+              {
+                "id": "176198",
+                "reference": 1943.0,
+                "value": 1945
+              },
+              {
+                "id": "163533",
+                "reference": 1323.0,
+                "value": 1324
+              },
+              {
+                "id": "163614",
+                "reference": 1720.0,
+                "value": 1724
+              },
+              {
+                "id": "175887",
+                "reference": 986.0,
+                "value": 983
+              },
+              {
+                "id": "168216",
+                "reference": 1713.0,
+                "value": 1719
+              },
+              {
+                "id": "173062",
+                "reference": 1241.0,
+                "value": 1257
+              },
+              {
+                "id": "168287",
+                "reference": 2701.0,
+                "value": 2714
+              },
+              {
+                "id": "169352",
+                "reference": 685.0,
+                "value": 686
+              },
+              {
+                "id": "108869",
+                "reference": 1890.0,
+                "value": 1897
+              },
+              {
+                "id": "108837",
+                "reference": 1518.0,
+                "value": 1530
+              },
+              {
+                "id": "108898",
+                "reference": 1031.0,
+                "value": 1027
+              },
+              {
+                "id": "108872",
+                "reference": 852.0,
+                "value": 852
+              },
+              {
+                "id": "108870",
+                "reference": 1036.0,
+                "value": 1035
+              },
+              {
+                "id": "108871",
+                "reference": 952.0,
+                "value": 951
+              },
+              {
+                "id": "108835",
+                "reference": 1795.0,
+                "value": 1796
+              },
+              {
+                "id": "108896",
+                "reference": 800.0,
+                "value": 798
+              },
+              {
+                "id": "108897",
+                "reference": 894.0,
+                "value": 891
+              },
+              {
+                "id": "108836",
+                "reference": 1287.0,
+                "value": 1287
+              }
+            ],
+            "sample": {
+              "area": [
+                -68.6,
+                -31.5,
+                -67.2,
+                -30.0
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.point_type": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Punto del terreno que ha sido medido altimétricamente y no está materializado en el terreno."
+      },
+      "status": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Punto del terreno que ha sido medido altimétricamente y no está materializado en el terreno."
+      }
+    },
+    "identifier": [
+      "gid"
+    ],
+    "identity": "unknown",
+    "kind": "spot_height",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "from": "alt",
+        "missing": [
+          {
+            "value": 0,
+            "where": {
+              "fdc": [
+                null,
+                "Apoyo topográfico"
+              ]
+            }
+          },
+          {
+            "value": -2,
+            "where": {
+              "fdc": [
+                null,
+                "GEODESIA",
+                "GEODESOA",
+                "CONTROL"
+              ]
+            }
+          }
+        ],
+        "unit": "m"
+      },
+      "point_type": {
+        "value": "spot"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Spot heights, Argentina",
+    "es": "Puntos acotados del IGN"
+  },
+  "provider": "Instituto Geográfico Nacional de la República Argentina",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "commercial": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "copies": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      },
+      "public_sample": {
+        "at": "page https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities",
+        "says": "Se permite buscar, acceder, solicitar, recibir, copiar, analizar, reprocesar, reutilizar y redistribuir libremente la información publicada por este servicio"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://wms.ign.gob.ar/geoserver/ows?service=WFS&version=2.0.0&request=GetCapabilities"
+    ]
+  },
+  "url": "https://wms.ign.gob.ar/geoserver/ows?service=WFS"
+}

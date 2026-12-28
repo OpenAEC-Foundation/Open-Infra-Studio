@@ -1,7 +1,7 @@
 
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
-use crate::gis::site::envelope;
+use crate::gis::site::{envelope, Site};
 use crate::gis::tilegrid::{Level, TileGrid};
 use crate::lang::tr;
 use crate::gis::raster;
@@ -78,7 +78,7 @@ fn text(n: roxmltree::Node, tag: &'static str) -> String {
 
 pub fn parse(xml: &str) -> Result<Caps, String> {
     let doc = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
-    let contents = doc.descendants().find(|n| n.tag_name().name() == "Contents").ok_or("WMTS: Contents ontbreekt")?;
+    let contents = doc.descendants().find(|n| n.tag_name().name() == "Contents").ok_or(crate::lang::tr("WMTS: Contents ontbreekt", "WMTS: Contents is missing"))?;
     let sets = named(contents, "TileMatrixSet")
         .filter_map(|set| {
             let crs = crs_of(&text(set, "SupportedCRS"))?;
@@ -232,6 +232,13 @@ pub fn grid(caps: &Caps, layer_id: &str, asked_set: Option<&str>, asked_format: 
 }
 
 impl Pictures for Reader {
+    fn finest(&self, server: &Server, site: &Site) -> Result<Option<f64>, Fault> {
+        let caps = capabilities(server)?;
+        let tiles = server.form.tiles.as_ref();
+        let grid = grid(&caps, &server.layer.name, tiles.and_then(|t| t.matrix_set.as_deref()), tiles.and_then(|t| t.format.as_deref()), &site.crs).map_err(Fault::Failed)?;
+        raster::drawing_pitch(site, &grid.crs, grid.finest()).map(Some).map_err(Fault::Failed)
+    }
+
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
         let caps = capabilities(server)?;
         let tiles = server.form.tiles.as_ref();
@@ -255,10 +262,15 @@ impl Technique for Reader {
         Err(format!("wmts · {}", tr("levert beelden, geen objecten; zet delivery op image", "delivers images, not objects; set delivery to image")).into())
     }
 
-    fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
+    fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
         let lower = address.to_ascii_lowercase();
         let path = lower.split('?').next().unwrap_or_default();
-        (lower.contains("service=wmts") || path.ends_with("/wmts") || path.contains("/wmts/") || path.ends_with("wmtscapabilities.xml")).then(|| (address.to_owned(), None))
+        let answered = answer.is_some_and(|a| a.text.contains("<Capabilities") && a.text.contains("opengis.net/wmts"));
+        (answered || lower.contains("service=wmts") || path.ends_with("/wmts") || path.contains("/wmts/") || path.ends_with("wmtscapabilities.xml")).then(|| (address.to_owned(), None))
+    }
+
+    fn capabilities(&self) -> Option<&'static str> {
+        Some("WMTS")
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {

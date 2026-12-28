@@ -3,13 +3,16 @@ use std::collections::BTreeMap;
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 use uuid::Uuid;
 
+use crate::datum::Datum;
 use crate::identity::Identities;
 use crate::lang::tr;
 use crate::things::ground::{self, Foot, Ground, Lacking, Level, Piece, Under};
-use crate::things::kinds::{Footprint, Kind, Kinds, Quantity, Section, Shape};
+use crate::things::kinds::{Base, Footprint, Kind, Kinds, Quantity, Section, Shape, ValueType};
 use crate::things::originals;
+use crate::things::place::status_of;
 use crate::things::record::{self, Cell, Layer, Read, Reason, Record, Status, Value};
 use crate::things::shape::Ring;
+use super::quantity::Rule;
 use crate::things::copies;
 use crate::things::store::{self, Store};
 
@@ -22,11 +25,13 @@ pub struct Thing<'a> {
 pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identities) -> (Vec<Thing<'a>>, usize) {
     let mut by_id: BTreeMap<Uuid, (Option<Record>, Vec<(u32, &'a EntityType)>)> = BTreeMap::new();
     for e in entities {
-        let Some(data) = e.common().extended_data.get_record(record::APP) else { continue };
+        if !record::carried_by(e) {
+            continue;
+        }
         let id = ids.get(e.common().handle);
         let entry = by_id.entry(id.object).or_default();
         if entry.0.is_none() {
-            if let Read::Thing(r) = Record::decode(data) {
+            if let Some(Read::Thing(r)) = record::of(e) {
                 entry.0 = Some(r);
             }
         }
@@ -46,7 +51,7 @@ pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identiti
 }
 
 pub fn is_thing(e: &EntityType) -> bool {
-    e.common().extended_data.get_record(record::APP).is_some() || crate::identity::view_of(e).is_some()
+    record::carried_by(e) || crate::identity::view_of(e).is_some()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,8 +75,10 @@ pub struct Property {
 pub enum Solid {
     Extrusion { outer: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, bottom: f64, depth: f64 },
     Disk { path: Vec<[f64; 3]>, radius: f64 },
+    Swept { points: Vec<[f64; 3]>, triangles: Vec<[usize; 3]> },
     Cylinder { at: [f64; 3], height: f64, radius: f64 },
     Crown { at: [f64; 3], shape: super::Crown },
+    Surface { points: Vec<[f64; 3]>, triangles: Vec<[usize; 3]> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -93,9 +100,11 @@ pub struct Element {
     pub body: Result<Vec<Solid>, String>,
     pub standing: Option<Vec<Solid>>,
     pub foot: Option<Foot>,
+    pub symbol: Option<SymbolLevel>,
     pub pset: String,
     pub values: Vec<Property>,
     pub source: Vec<Property>,
+    pub quantities: Vec<Property>,
     pub in_datum: bool,
 }
 
@@ -109,8 +118,9 @@ impl Element {
 pub struct Context<'a> {
     pub kinds: &'a Kinds,
     pub to_map: &'a dyn Fn(f64, f64) -> [f64; 2],
-    pub datum: Option<u32>,
+    pub datum: Option<Datum>,
     pub language: &'a str,
+    pub unit_factor: f64,
     pub deliveries: &'a BTreeMap<Uuid, Delivery>,
     pub ground: Option<&'a Ground>,
     pub said: &'a BTreeMap<Uuid, BTreeMap<String, String>>,
@@ -154,9 +164,9 @@ pub fn pset_name(kind: &Kind) -> String {
     })
 }
 
-pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<u32>, ground: Option<&Ground>) -> Option<u32> {
+pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<Datum>, ground: Option<&Ground>) -> Option<Datum> {
     let ground = ground.and_then(|g| g.datum);
-    let mut count: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut count: BTreeMap<Datum, usize> = BTreeMap::new();
     for t in things {
         let Some(kind) = kinds.get(&t.record.kind) else { continue };
         for name in kind.properties.keys() {
@@ -171,27 +181,15 @@ pub fn datum(things: &[Thing], kinds: &Kinds, project: Option<u32>, ground: Opti
     used.or_else(|| count.into_iter().max_by_key(|(d, n)| (*n, std::cmp::Reverse(*d))).map(|(d, _)| d)).or(ground).or(project)
 }
 
-fn layer_word(layer: Layer) -> &'static str {
-    match layer {
-        Layer::Supplied => "supplied",
-        Layer::Corrected => "corrected",
-        Layer::Designed => "designed",
-    }
-}
-
 fn reason_word(reason: Reason) -> String {
     serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-pub fn status(r: &Record) -> Option<(Status, Layer)> {
-    [Layer::Designed, Layer::Corrected, Layer::Supplied].into_iter().find_map(|l| r.status.iter().find(|(at, _)| *at == l).map(|(_, s)| (*s, l)))
-}
-
-fn status_word(s: Status) -> String {
+pub(crate) fn status_word(s: Status) -> String {
     serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-fn table_text(rows: &[Vec<Cell>]) -> String {
+pub(crate) fn table_text(rows: &[Vec<Cell>]) -> String {
     rows.iter()
         .map(|row| row.iter().map(|c| match c {
             Cell::Number(n) => format!("{n}"),
@@ -202,12 +200,12 @@ fn table_text(rows: &[Vec<Cell>]) -> String {
 }
 
 fn origin_note(kind: &Kind, r: &Record, name: &str) -> String {
-    match r.layer_of(name) {
+    match r.number_replaced_in(kind, name).or_else(|| r.layer_of(name)) {
         Some(Layer::Supplied) if r.measured(name).is_some() => match r.measured(name).flatten() {
             Some(metres) => format!("the supplier's value, what it means was measured, not stated by the supplier; agrees with the measurement within ±{metres} m"),
             None => "the supplier's value, what it means was measured, not stated by the supplier".into(),
         },
-        Some(layer) => layer_word(layer).to_string(),
+        Some(layer) => layer.word().to_string(),
         None => match kind.sums().find(|(sum, ..)| *sum == name) {
             Some((_, a, b)) => format!("computed: {a} + {b}"),
             None => match kind.sums().find(|(_, a, b)| *a == name || *b == name) {
@@ -218,27 +216,29 @@ fn origin_note(kind: &Kind, r: &Record, name: &str) -> String {
     }
 }
 
-fn property(kind: &Kind, r: &Record, name: &str, datum: Option<u32>, said: Option<&String>) -> Property {
+fn property(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Option<&String>) -> Property {
     let origin = origin_note(kind, r, name);
     let quantity = kind.property(name).and_then(|p| p.quantity);
     let (value, note) = match r.value(kind, name) {
         Value::Unknown(reason) => (None, match said {
             Some(said) => format!("unknown: {}; the source says {said}", reason_word(reason)),
+            None if r.number_replaced_in(kind, name).is_some() => format!("unknown: the number it belongs to is {origin}"),
             None => format!("unknown: {}", reason_word(reason)),
         }),
         Value::Elevation(e) => match (e.datum(), datum) {
-            (Some(d), Some(file)) if d == file => (Some(Measure::Length(e.metres())), format!("{origin}; EPSG:{d}")),
-            (Some(d), _) => (Some(Measure::Label(format!("{} m EPSG:{d}", e.metres()))), format!("{origin}; datum EPSG:{d}, not the file's{}", datum.map(|f| format!(" EPSG:{f}")).unwrap_or_default())),
+            (Some(d), Some(file)) if d == file => (Some(Measure::Length(e.metres())), format!("{origin}; {d}")),
+            (Some(d), _) => (Some(Measure::Label(format!("{} m {d}", e.metres()))), format!("{origin}; datum {d}, not the file's{}", datum.map(|f| format!(" {f}")).unwrap_or_default())),
             (None, _) => (Some(Measure::Label(format!("{} m", e.metres()))), format!("{origin}; datum unknown")),
         },
+        Value::Number(n) if quantity == Some(Quantity::Flow) => (Some(Measure::Number(n)), format!("{origin}; m³/s")),
         Value::Number(n) => (Some(match quantity {
             Some(Quantity::Length) | Some(Quantity::Elevation) => Measure::Length(n),
             Some(Quantity::Area) => Measure::Area(n),
             Some(Quantity::Angle) => Measure::Angle(n),
             _ => Measure::Number(n),
         }), origin),
+        Value::Text(t) if kind.property(name).is_some_and(|p| p.value_type() == ValueType::Term) => (Some(Measure::Label(t)), origin),
         Value::Text(t) => (Some(Measure::Text(t)), origin),
-        Value::Term(t) => (Some(Measure::Label(t)), origin),
         Value::Table(rows) => (Some(Measure::Text(table_text(&rows))), origin),
     };
     Property { name: name.to_string(), value, note }
@@ -252,11 +252,11 @@ fn known_length(kind: &Kind, r: &Record, name: &str) -> Result<f64, String> {
     }
 }
 
-fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<u32>) -> Result<f64, String> {
+fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>) -> Result<f64, String> {
     match r.value(kind, name) {
         Value::Elevation(e) => match (e.datum(), datum) {
             (Some(d), Some(file)) if d == file => Ok(e.metres()),
-            (Some(d), _) => Err(format!("{name} {} EPSG:{d}", tr("in een ander peil:", "in another datum:"))),
+            (Some(d), _) => Err(format!("{name} {} {d}", tr("in een ander peil:", "in another datum:"))),
             (None, _) => Err(format!("{name} {}", tr("zonder peil", "without datum"))),
         },
         Value::Unknown(reason) => Err(format!("{name} {} ({})", tr("onbekend", "unknown"), reason_word(reason))),
@@ -264,7 +264,7 @@ fn known_level(kind: &Kind, r: &Record, name: &str, datum: Option<u32>) -> Resul
     }
 }
 
-fn top_level(kind: &Kind, r: &Record, name: &str, base: f64, datum: Option<u32>) -> Result<f64, String> {
+fn top_level(kind: &Kind, r: &Record, name: &str, base: f64, datum: Option<Datum>) -> Result<f64, String> {
     match kind.property(name).and_then(|p| p.quantity) {
         Some(Quantity::Elevation) => known_level(kind, r, name, datum),
         _ => known_length(kind, r, name).map(|h| base + h),
@@ -329,6 +329,29 @@ fn centre(shapes: &[&EntityType], to_map: &dyn Fn(f64, f64) -> [f64; 2]) -> Opti
     })
 }
 
+pub fn spot(thing: &Thing) -> Option<[f64; 2]> {
+    let here = |x: f64, y: f64| [x, y];
+    centre(&thing.shapes, &here).or_else(|| paths(&thing.shapes, &here).into_iter().flatten().next())
+}
+
+fn quantities(kind: &Kind, shapes: &[&EntityType], unit_factor: f64) -> Vec<Property> {
+    let parts: Vec<_> = shapes.iter().map(|e| (crate::identity::part_of(e).map_or(0, |p| p.1), crate::identity::ring_of(e), *e)).collect();
+    let (length, area) = super::amounts(&parts);
+    let encloses = parts.iter().any(|(_, ring, _)| ring.is_some());
+    super::quantity::rules(kind)
+        .into_iter()
+        .filter(|rule| *rule != Rule::Area || encloses)
+        .filter_map(|rule| {
+            let (name, value) = match rule {
+                Rule::Length => ("Length", Measure::Length(length / unit_factor)),
+                Rule::Area => ("NetArea", Measure::Area(area / unit_factor / unit_factor)),
+                Rule::Count => return None,
+            };
+            Some(Property { name: name.into(), value: Some(value), note: String::new() })
+        })
+        .collect()
+}
+
 pub struct Missing {
     what: String,
     needed: String,
@@ -340,7 +363,7 @@ fn missing(what: String, needed: String) -> Missing {
 
 fn lacking_words(kind: &Kind, lacking: &Lacking, language: &str) -> String {
     let level = |what: String, level: &Level| match level {
-        Level::Other(d) => format!("{what} {} EPSG:{d}", tr("in een ander peil:", "in another datum:")),
+        Level::Other(d) => format!("{what} {} {d}", tr("in een ander peil:", "in another datum:")),
         Level::Unreferenced => format!("{what} {}", tr("zonder peil", "without datum")),
         _ => format!("{what} {}", tr("onbekend", "unknown")),
     };
@@ -410,6 +433,13 @@ fn standing(kind: &Kind, r: &Record, section: &Section) -> Option<Vec<Solid>> {
 }
 
 fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Result<Vec<Solid>, Missing>, Option<Foot>) {
+    match (solid(kind, r, shapes, cx), kind.section.as_ref()) {
+        ((Err(why), _), Some(Section::AreaExtrusion { base: base @ Some(Base::UnderExistingGround), .. })) if kind.shape == Shape::Area => (lying(kind, r, None, *base, shapes, cx).map_err(|_| why), None),
+        (made, _) => made,
+    }
+}
+
+fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Result<Vec<Solid>, Missing>, Option<Foot>) {
     let Some(section) = kind.section.as_ref() else {
         return (Err(missing(tr("de soort heeft geen doorsnede", "the kind has no section").into(), tr("een doorsnede in de soort", "a section in the kind").into())), None);
     };
@@ -439,12 +469,12 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
             })();
             (solids, Some(foot))
         }
-        Section::LineCircle { invert, cover, size, base } => {
+        Section::LineCircle { invert, cover, base, .. } => {
             let solids = (|| {
-                let d = known(kind, size, language, known_length(kind, r, size))?;
-                if d <= 0.0 {
-                    return Err(missing(format!("{size} {}", tr("is geen maat", "is no size")), kind.property_name(size, language)));
-                }
+                let bore = kind.bore(&|n| r.value(kind, n)).map_err(|name| {
+                    let shown = kind.property_name(&name, language);
+                    missing(format!("{shown} {}", tr("onbekend", "unknown")), shown)
+                })?;
                 let drawn = paths(shapes, &|x, y| [x, y]);
                 if drawn.is_empty() {
                     return Err(missing(tr("geen lijn", "no line").into(), tr("een lijn", "a line").into()));
@@ -457,17 +487,18 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
                     }
                     (None, Some(cover)) => {
                         let c = known(kind, cover, language, known_length(kind, r, cover))?;
-                        let ground = |p: &[f64; 2]| ground::at_ground(*base, cx.ground, cx.datum, *p).map(|g| g - c - d).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)));
+                        let ground = |p: &[f64; 2]| ground::at_ground(*base, cx.ground, cx.datum, *p).map(|g| g - c - bore.height).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, *base, language)));
                         drawn.iter().map(|part| part.iter().map(ground).collect::<Result<Vec<f64>, Missing>>()).collect::<Result<_, _>>()?
                     }
                     (None, None) => return Err(missing(tr("geen hoogte", "no level").into(), tr("een hoogte", "a level").into())),
                 };
-                Ok(drawn.iter().zip(bottoms).map(|(part, levels)| {
-                    let path = part.iter().zip(levels).map(|(p, z)| {
+                let lift = if bore.is_round() { bore.height / 2.0 } else { 0.0 };
+                Ok(drawn.iter().zip(bottoms).filter_map(|(part, levels)| {
+                    let path: Vec<[f64; 3]> = part.iter().zip(levels).map(|(p, z)| {
                         let m = (cx.to_map)(p[0], p[1]);
-                        [m[0], m[1], z + d / 2.0]
+                        [m[0], m[1], z + lift]
                     }).collect();
-                    Solid::Disk { path, radius: d / 2.0 }
+                    if bore.is_round() { Some(Solid::Disk { path, radius: bore.width / 2.0 }) } else { swept(&path, &bore.outline()) }
                 }).collect())
             })();
             (solids, None)
@@ -480,7 +511,7 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
                 }
                 let w = match width {
                     Some(w) => known(kind, w, language, known_length(kind, r, w))?,
-                    None => return Ok(Vec::new()),
+                    None => return Err(missing(tr("de soort geeft geen breedte", "the kind gives no width").into(), tr("een breedte in de soort", "a width in the kind").into())),
                 };
                 let fractions: Vec<f64> = super::fractions(&drawn).concat();
                 let segment_ends: Vec<usize> = drawn.iter().scan(0, |start, part| {
@@ -535,7 +566,15 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
             })();
             (solids, None)
         }
-        Section::Mark { .. } => (Ok(Vec::new()), None),
+        Section::Mark { level, base } => match kind.shape {
+            Shape::Area if rings(shapes, &|x, y| [x, y]).is_empty() && kind.is_a_boundary() => (Ok(Vec::new()), None),
+            Shape::Area => (lying(kind, r, level.as_ref(), *base, shapes, cx), None),
+            Shape::Line if level.is_none() => (Ok(Vec::new()), None),
+            shape => match foot(kind, r, level.as_ref(), None, base.filter(|_| shape == Shape::Point), shapes, cx) {
+                Ok(at) => (Ok(Vec::new()), Some(at)),
+                Err(why) => (Err(why), None),
+            },
+        },
         Section::PointVertical { top, bottom, crown, base, .. } => {
             let foot = match foot(kind, r, bottom.as_ref(), Some(top), *base, shapes, cx) {
                 Ok(f) => f,
@@ -561,6 +600,91 @@ fn body(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resul
     }
 }
 
+fn swept(path: &[[f64; 3]], outline: &[[f64; 2]]) -> Option<Solid> {
+    const LONGEST_MITRE: f64 = 4.0;
+    let mut path = path.to_vec();
+    path.dedup_by(|p, q| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6);
+    let ways: Vec<[f64; 2]> = path.windows(2).map(|w| {
+        let length = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        [(w[1][0] - w[0][0]) / length, (w[1][1] - w[0][1]) / length]
+    }).collect();
+    let across = |i: usize| {
+        let (before, after) = (ways[i.saturating_sub(1)], ways[i.min(ways.len() - 1)]);
+        let along = [before[0] + after[0], before[1] + after[1]];
+        let length = along[0].hypot(along[1]);
+        if length < 1e-9 {
+            return [after[1], -after[0]];
+        }
+        let mitre = (2.0 / length).min(LONGEST_MITRE);
+        [along[1] / length * mitre, -along[0] / length * mitre]
+    };
+    if ways.is_empty() {
+        return None;
+    }
+    let n = outline.len();
+    let points = path.iter().enumerate().flat_map(|(i, p)| {
+        let side = across(i);
+        outline.iter().map(move |[x, z]| [p[0] + side[0] * x, p[1] + side[1] * x, p[2] + z])
+    }).collect();
+    let mut triangles: Vec<[usize; 3]> = Vec::new();
+    for i in 0..path.len() - 1 {
+        for a in 0..n {
+            let b = (a + 1) % n;
+            let [near_a, near_b, far_a, far_b] = [i * n + a, i * n + b, (i + 1) * n + a, (i + 1) * n + b];
+            triangles.extend([[near_a, far_b, near_b], [near_a, far_a, far_b]]);
+        }
+    }
+    let last = (path.len() - 1) * n;
+    for a in 1..n - 1 {
+        triangles.extend([[0, a, a + 1], [last, last + a + 1, last + a]]);
+    }
+    Some(Solid::Swept { points, triangles })
+}
+
+fn lying(kind: &Kind, r: &Record, level: Option<&String>, base: Option<Base>, shapes: &[&EntityType], cx: &Context) -> Result<Vec<Solid>, Missing> {
+    let language = cx.language;
+    let polygons = rings(shapes, &|x, y| [x, y]);
+    if polygons.is_empty() {
+        return Err(missing(tr("geen gesloten omtrek", "no closed outline").into(), tr("een gesloten omtrek", "a closed outline").into()));
+    }
+    let flat = level.and_then(|l| known_level(kind, r, l, cx.datum).ok());
+    let mut out = Vec::new();
+    for (outer, holes) in polygons {
+        let origin = outer[0];
+        let corners: Vec<[f64; 2]> = std::iter::once(&outer).chain(holes.iter()).flatten().copied().collect();
+        let mut starts = Vec::new();
+        holes.iter().fold(outer.len(), |at, hole| {
+            starts.push(at);
+            at + hole.len()
+        });
+        let plane: Vec<f64> = corners.iter().flat_map(|p| [p[0] - origin[0], p[1] - origin[1]]).collect();
+        let ears = earcutr::earcut(&plane, &starts, 2).unwrap_or_default();
+        if ears.is_empty() {
+            return Err(missing(tr("een omtrek die zichzelf snijdt", "an outline that crosses itself").into(), tr("een enkelvoudige omtrek", "a simple outline").into()));
+        }
+        let (mut points, mut triangles, mut seen) = (Vec::new(), Vec::new(), std::collections::HashMap::new());
+        for ear in ears.chunks_exact(3) {
+            let t = [corners[ear[0]], corners[ear[1]], corners[ear[2]]];
+            let pieces = match flat {
+                Some(z) => vec![t.map(|p| [p[0], p[1], z])],
+                None => ground::laid(base, cx.ground, cx.datum, t).map_err(|l| missing(lacking_words(kind, &l, language), ground::needed(kind, None, base, language)))?,
+            };
+            for piece in pieces {
+                triangles.push(piece.map(|p| {
+                    let key = [(p[0] * 1e6).round() as i64, (p[1] * 1e6).round() as i64];
+                    *seen.entry(key).or_insert_with(|| {
+                        let at = (cx.to_map)(p[0], p[1]);
+                        points.push([at[0], at[1], p[2]]);
+                        points.len() - 1
+                    })
+                }));
+            }
+        }
+        out.push(Solid::Surface { points, triangles });
+    }
+    Ok(out)
+}
+
 fn plan(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> Plan {
     if kind.shape != Shape::Point {
         return Plan::Shapes;
@@ -572,7 +696,30 @@ fn plan(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> Plan {
     }
 }
 
-fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, standing: bool) -> Vec<Property> {
+pub struct SymbolLevel {
+    pub level: f64,
+    of: String,
+}
+
+fn symbol_level(kind: &Kind, r: &Record, foot: Option<Foot>, shapes: &[&EntityType], cx: &Context) -> Option<SymbolLevel> {
+    let own = |name: &String| {
+        let replaced = r.layer_of(name).filter(|layer| *layer != Layer::Supplied).map(|layer| format!(", {}", layer.word())).unwrap_or_default();
+        Some(SymbolLevel { level: known_level(kind, r, name, cx.datum).ok()?, of: kind.property_name(name, "en") + &replaced })
+    };
+    let ground = |level: f64| SymbolLevel { level, of: "existing ground".into() };
+    match kind.section.as_ref()? {
+        Section::Mark { level, .. } => match foot? {
+            Foot::Own(_) => own(level.as_ref()?),
+            Foot::Ground(z, _) => Some(ground(z)),
+        },
+        Section::PointVertical { top, bottom, base, .. } => own(top)
+            .or_else(|| self::foot(kind, r, None, None, *base, shapes, cx).ok().map(|f| ground(f.level())))
+            .or_else(|| own(bottom.as_ref()?)),
+        _ => None,
+    }
+}
+
+fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, symbol: Option<&SymbolLevel>, standing: bool) -> Vec<Property> {
     let say = |name: &str, value: String| Property { name: name.into(), value: Some(Measure::Label(value)), note: String::new() };
     let mut out = vec![say("Kind", kind.id()), say("Revision", r.rev.to_string())];
     if standing {
@@ -583,12 +730,18 @@ fn source(r: &Record, kind: &Kind, cx: &Context, foot: Option<Foot>, standing: b
         out.push(Property {
             name: "BaseLevel".into(),
             value: Some(Measure::Length(z)),
-            note: format!("existing ground{part}: {}; EPSG:{}", g.names, g.datum.map_or_else(|| "?".into(), |d| d.to_string())),
+            note: format!("existing ground{part}: {}; {}", g.names, g.datum.map_or_else(|| "?".into(), |d| d.to_string())),
         });
     }
-    if let Some((s, layer)) = status(r) {
-        out.push(Property { name: "Status".into(), value: Some(Measure::Label(status_word(s))), note: layer_word(layer).into() });
+    if let Some(at) = symbol {
+        out.push(Property {
+            name: "SymbolLevel".into(),
+            value: Some(Measure::Length(at.level)),
+            note: format!("{}; {}", at.of, cx.datum.map_or_else(|| "?".into(), |d| d.to_string())),
+        });
     }
+    let said_by = r.status.iter().map(|(layer, _)| *layer).max().map_or("not stated", Layer::word);
+    out.push(Property { name: "Status".into(), value: Some(Measure::Label(status_word(status_of(r)))), note: said_by.into() });
     match &r.origin {
         Some(o) => {
             out.push(say("Form", o.form.clone()));
@@ -633,7 +786,7 @@ impl Skipped {
     }
 }
 
-pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
+pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Result<Element, Skipped> {
     let r = &thing.record;
     let kind = cx.kinds.get(&r.kind).ok_or_else(|| Skipped::UnknownKind(r.kind.clone()))?;
     let ifc = kind.ifc.as_ref().ok_or_else(|| Skipped::NoIfc(kind.id()))?;
@@ -642,7 +795,14 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         Some(crate::things::record::Origin { source: Some(id), .. }) => format!("{shown} {id}"),
         _ => shown.clone(),
     };
-    let (body, foot) = body(kind, r, &thing.shapes, cx);
+    let levels = converted.unwrap_or(r);
+    let (body, foot) = body(kind, levels, &thing.shapes, cx);
+    let lies = body.as_ref().is_ok_and(|solids| solids.iter().any(|s| matches!(s, Solid::Surface { .. })));
+    let gain = if matches!(kind.section, Some(Section::Mark { .. })) && kind.shape != Shape::Area {
+        tr("zou het op zijn hoogte zetten", "would put it at its level")
+    } else {
+        tr("zou een 3D-lichaam geven", "would give it a 3D body")
+    };
     let body = body.map_err(|m| {
         format!(
             "{}: {}, {} {}; {} {}",
@@ -651,10 +811,11 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
             tr("want", "because"),
             m.what,
             m.needed,
-            tr("zou een 3D-lichaam geven", "would give it a 3D body")
+            gain
         )
     });
     let foot = foot.filter(|_| body.is_ok());
+    let symbol = if body.as_ref().map_or(true, Vec::is_empty) { symbol_level(kind, levels, foot, &thing.shapes, cx) } else { None };
     let standing = kind.section.as_ref().filter(|_| body.is_err()).and_then(|s| standing(kind, r, s));
     let said = cx.said.get(&thing.id);
     let values = kind.properties.keys().map(|name| property(kind, r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
@@ -670,9 +831,11 @@ pub fn element(thing: &Thing, cx: &Context) -> Result<Element, Skipped> {
         body,
         pset: pset_name(kind),
         values,
-        source: source(r, kind, cx, foot, standing.is_some()),
+        quantities: quantities(kind, &thing.shapes, cx.unit_factor),
+        source: source(r, kind, cx, foot, symbol.as_ref(), standing.is_some()),
         standing,
-        in_datum: matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(r.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
+        in_datum: lies || symbol.is_some() || matches!(foot, Some(Foot::Ground(..))) || cx.datum.is_some_and(|d| kind.properties.keys().any(|n| matches!(levels.value(kind, n), Value::Elevation(e) if e.datum() == Some(d)))),
         foot,
+        symbol,
     })
 }

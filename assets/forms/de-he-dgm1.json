@@ -1,0 +1,133 @@
+{
+  "attribution": "Geobasisdaten © Hessische Verwaltung für Bodenmanagement und Geoinformation",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-east13",
+    "checked": "2026-12-22T20:12:46.419699678+01:00",
+    "digest": "003ecf68ccbdf267",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:7837",
+          "equals": 98.441,
+          "id": "476550.5 5551050.5",
+          "layer": "he_dgm1",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "40401 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        476500,
+        5551000,
+        476800,
+        5551300
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      7.68,
+      49.3,
+      10.35,
+      51.75
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -9999.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-he-dgm1",
+  "label": {
+    "nl": "DGM1-hoogtemodel 1 m (Hessen)"
+  },
+  "layers": [
+    {
+      "name": "he_dgm1"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://hvbg.hessen.de/landesvermessung/geotopographie/3d-daten/digitale-gelaendemodelle",
+        "says": "In einem Digitalen Geländemodell wird die Geländeoberfläche durch räumliche Koordinaten beschrieben"
+      },
+      "properties.height": {
+        "at": "page https://hvbg.hessen.de/landesvermessung/geotopographie/3d-daten/digitale-gelaendemodelle",
+        "says": "In einem Digitalen Geländemodell wird die Geländeoberfläche durch räumliche Koordinaten beschrieben"
+      },
+      "properties.height.datum": {
+        "at": "page https://hvbg.hessen.de/landesvermessung/geotopographie/3d-daten/digitale-gelaendemodelle",
+        "says": "ETRS89 / UTM 32N und DHHN2016_NH"
+      },
+      "properties.height.unit": {
+        "at": "page https://www.adv-online.de/sites/default/files/documents/2026-04/PQS_DGM.pdf",
+        "says": "Die Koordinatenwerte sind in Meter mit zwei Nachkommastellen anzugeben"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:7837",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Digitales Geländemodell DGM1 (Hessen)",
+    "en": "DGM1 terrain model 1 m (Hesse)"
+  },
+  "provider": "Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wcs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hvbg.hessen.de/geoinformation/open-data",
+        "says": "Jede Nutzung der Geobasisdaten, der zugehörigen Metadaten und der Daten der Immobilienwertermittlung ist ohne Einschränkung oder Bedingung erlaubt"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://hvbg.hessen.de/geoinformation/open-data",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://hvbg.hessen.de/geoinformation/open-data",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://hvbg.hessen.de/geoinformation/open-data",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hvbg.hessen.de/geoinformation/open-data"
+    ]
+  },
+  "url": "https://inspire-hessen.de/raster/dgm1/ows"
+}

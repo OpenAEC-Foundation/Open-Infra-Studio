@@ -1,0 +1,198 @@
+{
+  "attribution": "Datenquelle: Stadt Wien – data.wien.gv.at",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-six",
+    "checked": "2026-12-22T20:17:17.778718419+01:00",
+    "digest": "6ced182510dfff1f",
+    "expect": {
+      "values": [
+        {
+          "equals": "2738.06 340905.43",
+          "id": "4005008287",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:8881",
+          "equals": 47.8,
+          "id": "4005008287",
+          "property": "roof_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:8881",
+          "equals": 18.9,
+          "id": "4005008287",
+          "property": "ground_level",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "2738.5067 341014.1926",
+          "id": "4003636692",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "datum": "EPSG:8881",
+          "equals": 42.1,
+          "id": "4003636692",
+          "property": "roof_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:8881",
+          "equals": 17.4,
+          "id": "4003636692",
+          "property": "ground_level",
+          "tolerance": 0.01
+        }
+      ]
+    },
+    "result": "63 objects, 8 pieces of evidence found",
+    "sample": {
+      "area": [
+        2600,
+        340900,
+        2750,
+        341050
+      ],
+      "crs": "EPSG:31256"
+    }
+  },
+  "countries": [
+    "AT"
+  ],
+  "coverage": {
+    "box": [
+      16.18,
+      48.11,
+      16.58,
+      48.33
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "at-vienna-building",
+  "label": {
+    "en": "Building parts, eaves level above the Vienna zero (Wiener Null)",
+    "nl": "Gebouwdelen, met goothoogte boven Wiener Null (Wenen)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "F_KLASSE",
+          "op": "in",
+          "value": [
+            11,
+            14,
+            19
+          ]
+        }
+      ],
+      "name": "ogdwien:FMZKBKMOGD"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://www.wien.gv.at/stadtentwicklung/stadtvermessung/pdf/fmzk-attribute-wertebereiche.pdf",
+        "says": "Eindeutiger Flächenbezug"
+      },
+      "kind": {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/76c2e577-268f-4a93-bccd-7d5b43b14efd",
+        "says": "Baukörpermodell (LOD0.4) Grunddaten aus der Flächen-Mehrzweckkarte (FMZK)"
+      },
+      "properties.ground_level": {
+        "at": "page https://www.wien.gv.at/stadtentwicklung/stadtvermessung/pdf/fmzk-attribute-wertebereiche.pdf",
+        "says": "Absolute Geländehöhe"
+      },
+      "properties.ground_level.datum": {
+        "at": "page https://www.wien.gv.at/stadtplanung/baukoerpermodell-produktinformation",
+        "says": "Wiener Null ist 8881"
+      },
+      "properties.ground_level.unit": {
+        "at": "page https://www.wien.gv.at/stadtplanung/baukoerpermodell-produktinformation",
+        "says": "metrische System (Meter)"
+      },
+      "properties.roof_level": {
+        "at": "page https://www.wien.gv.at/stadtentwicklung/stadtvermessung/pdf/fmzk-attribute-wertebereiche.pdf",
+        "says": "Absolute Gebäudehöhe der Dachtraufe"
+      },
+      "properties.roof_level.datum": {
+        "at": "page https://www.wien.gv.at/stadtplanung/baukoerpermodell-produktinformation",
+        "says": "Wiener Null ist 8881"
+      },
+      "properties.roof_level.unit": {
+        "at": "page https://www.wien.gv.at/stadtplanung/baukoerpermodell-produktinformation",
+        "says": "metrische System (Meter)"
+      }
+    },
+    "identifier": [
+      "FMZK_ID"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {
+      "ground_level": {
+        "datum": "EPSG:8881",
+        "from": "HOEHE_DGM",
+        "unit": "m"
+      },
+      "roof_level": {
+        "datum": "EPSG:8881",
+        "from": "O_KOTE",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "Baukörpermodell LOD0.4, Wien",
+    "en": "Buildings, parts with eaves level (Vienna, Austria)"
+  },
+  "provider": "Stadt Wien, MA 41 - Stadtvermessung",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/76c2e577-268f-4a93-bccd-7d5b43b14efd",
+        "says": "https://creativecommons.org/licenses/by/4.0/deed.de"
+      },
+      {
+        "at": "page https://digitales.wien.gv.at/ogd-nutzungsbedingungen/",
+        "says": "kommerziell nutzen"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.data.gv.at/api/hub/search/datasets/76c2e577-268f-4a93-bccd-7d5b43b14efd",
+      "https://digitales.wien.gv.at/ogd-nutzungsbedingungen/",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://www.wien.gv.at/stadtplanung/baukoerpermodell-daten-beziehen"
+    ]
+  },
+  "url": "https://data.wien.gv.at/daten/geo"
+}

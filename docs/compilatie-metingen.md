@@ -100,8 +100,8 @@ gh api repos/OpenAEC-Foundation/Open-Infra-Studio/actions/jobs/124659627064/logs
 
 ## Afbakening
 
-De twee plug-ins worden afzonderlijk gebouwd: de GIS-plug-in gebruikt de feature
-`plugin`, Civiel gebruikt de engine zonder die entrypoints. Een gezamenlijke
-workspacebuild kan features verenigen en is daarom geen geldige vervanging.
+Bij deze metingen werden de twee plug-ins afzonderlijk gebouwd: de GIS-plug-in
+gebruikte toen de feature `plugin`, Civiel de engine zonder die entrypoints.
+Sindsdien linken beide plug-ins dezelfde engine en kunnen ze samen worden gebouwd.
 Het vastgepinde hostcontract, de compiler voor distributie en het releaseprofiel
 blijven behouden. Het ondertekenen en notariseren uit PR #14 valt buiten dit werk.

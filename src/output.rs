@@ -17,7 +17,7 @@ fn fresh() -> Result<Option<PathBuf>, String> {
         return Ok(None);
     }
     let mode = crate::agent::Mode::from_env()?;
-    Ok(Some(mode.root().ok_or("beheerde modus staat niet meer aan; niet geschreven")?.to_path_buf()))
+    Ok(Some(mode.root().ok_or(crate::lang::tr("beheerde modus staat niet meer aan; niet geschreven", "managed mode is no longer on; not written"))?.to_path_buf()))
 }
 
 pub fn hold(root: &Path) -> Result<(), String> {
@@ -36,8 +36,22 @@ pub struct Output {
 
 enum Place {
     Here,
+    New(Unfinished),
     Over(Staged),
     Fresh(anchored::Publish),
+}
+
+struct Unfinished {
+    path: PathBuf,
+    done: bool,
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 struct Staged {
@@ -120,7 +134,7 @@ pub fn create(path: &Path) -> Result<Output, String> {
 
 pub fn create_new(path: &Path) -> std::io::Result<Output> {
     let (file, place) = match fresh().map_err(std::io::Error::other)? {
-        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, Place::Here),
+        None => (std::fs::OpenOptions::new().write(true).create_new(true).open(path)?, Place::New(Unfinished { path: path.to_path_buf(), done: false })),
         Some(root) => {
             let (file, publish) = anchored::create(&root, &inside(&root, path).map_err(std::io::Error::other)?, true)?;
             (file, Place::Fresh(publish))
@@ -150,11 +164,12 @@ impl Output {
     pub fn abandon(self) -> bool {
         let (file, _) = self.file.into_parts();
         match self.place {
-            Place::Here => {
+            Place::New(mut unfinished) => {
                 let _ = file.set_len(0);
+                unfinished.done = true;
                 true
             }
-            Place::Over(_) | Place::Fresh(_) => false,
+            Place::Here | Place::Over(_) | Place::Fresh(_) => false,
         }
     }
 }
@@ -169,6 +184,10 @@ impl Complete {
         let err = |e: std::io::Error| format!("{}: {e}", self.path.display());
         match self.place {
             Place::Here => Ok(self.path),
+            Place::New(mut unfinished) => {
+                unfinished.done = true;
+                Ok(self.path)
+            }
             Place::Over(staged) => {
                 staged.done().map_err(err)?;
                 Ok(self.path)
@@ -199,7 +218,7 @@ impl Seek for Output {
 }
 
 fn inside(root: &Path, path: &Path) -> Result<Vec<std::ffi::OsString>, String> {
-    let outside = || format!("{}: ligt buiten de werkmap {}", path.display(), root.display());
+    let outside = || crate::lang::tr_format!("{}: ligt buiten de werkmap {}", "{}: lies outside the work folder {}", path.display(), root.display());
     let names = |rel: &Path| -> Option<Vec<std::ffi::OsString>> {
         rel.components()
             .map(|c| match c {
@@ -246,7 +265,7 @@ mod anchored {
         let held = File::from(pinned[i].1.try_clone()?);
         let (now, then) = (std::fs::metadata(root)?, held.metadata()?);
         if (now.dev(), now.ino()) != (then.dev(), then.ino()) {
-            return Err(std::io::Error::other(format!("de werkmap is niet meer de map {} die bij de start open ging", root.display())));
+            return Err(std::io::Error::other(crate::lang::tr_format!("de werkmap is niet meer de map {} die bij de start open ging", "the work folder is no longer the folder {} that was opened at the start", root.display())));
         }
         Ok(OwnedFd::from(held))
     }
@@ -272,7 +291,7 @@ mod anchored {
                 };
                 let kind = FileType::from_raw_mode(st.st_mode as _);
                 if kind == FileType::Symlink || (kind == FileType::RegularFile && st.st_nlink as u64 > 1) {
-                    return Err(format!("{}: een symbolische of harde link in de werkmap; in beheerde modus mag die er niet zijn", here.display()));
+                    return Err(crate::lang::tr_format!("{}: een symbolische of harde link in de werkmap; in beheerde modus mag die er niet zijn", "{}: a symbolic or hard link in the work folder; managed mode does not allow one", here.display()));
                 }
                 if kind == FileType::Directory {
                     match open_dir(&dir, name) {
@@ -307,13 +326,13 @@ mod anchored {
 
     fn link(e: Errno, name: &OsStr) -> std::io::Error {
         match e {
-            Errno::LOOP | Errno::NOTDIR => std::io::Error::other(format!("{}: een link of geen map in de werkmap; in beheerde modus mag dat niet", name.to_string_lossy())),
+            Errno::LOOP | Errno::NOTDIR => std::io::Error::other(crate::lang::tr_format!("{}: een link of geen map in de werkmap; in beheerde modus mag dat niet", "{}: a link or not a folder in the work folder; managed mode does not allow that", name.to_string_lossy())),
             e => e.into(),
         }
     }
 
     fn taken(name: &OsStr) -> std::io::Error {
-        std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{}: bestaat al", name.to_string_lossy()))
+        std::io::Error::new(std::io::ErrorKind::AlreadyExists, crate::lang::tr_format!("{}: bestaat al", "{}: exists already", name.to_string_lossy()))
     }
 
     fn same_folder(a: &OwnedFd, b: &OwnedFd) -> std::io::Result<bool> {
@@ -379,7 +398,7 @@ mod anchored {
         pub fn done(mut self) -> std::io::Result<OsString> {
             let (again, name) = folder(&self.root, &self.names, false)?;
             if !same_folder(&again, &self.dir)? {
-                return Err(std::io::Error::other(format!("{}: de map is intussen verplaatst; niet geschreven", name.to_string_lossy())));
+                return Err(std::io::Error::other(crate::lang::tr_format!("{}: de map is intussen verplaatst; niet geschreven", "{}: the folder was moved in the meantime; not written", name.to_string_lossy())));
             }
             let name = name.clone();
             for n in 1..1000 {
@@ -394,7 +413,7 @@ mod anchored {
                     Err(e) => return Err(e.into()),
                 }
             }
-            Err(std::io::Error::other(format!("{}: geen vrije naam", name.to_string_lossy())))
+            Err(std::io::Error::other(crate::lang::tr_format!("{}: geen vrije naam", "{}: no free name", name.to_string_lossy())))
         }
     }
 
@@ -422,7 +441,7 @@ mod anchored {
     }
 
     fn linux_only() -> std::io::Error {
-        std::io::Error::other("beheerde modus bestaat alleen onder Linux")
+        std::io::Error::other(crate::lang::tr("beheerde modus bestaat alleen onder Linux", "managed mode exists on Linux only"))
     }
 
     pub fn create(_: &Path, _: &[OsString], _: bool) -> std::io::Result<(File, Publish)> {

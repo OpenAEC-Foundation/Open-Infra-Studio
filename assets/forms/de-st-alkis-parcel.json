@@ -1,0 +1,179 @@
+{
+  "attribution": "© GeoBasis-DE / LVermGeo ST, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east5",
+    "checked": "2026-12-22T19:36:02.699928411+01:00",
+    "digest": "e6c948f40b028549",
+    "expect": {
+      "values": [
+        {
+          "equals": 8503.0,
+          "id": "DESTLIKA0004lKBbFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": 1502.0,
+          "id": "DESTLIKA0004lKBGFL",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "3602/199",
+          "id": "DESTLIKA0004lKBbFL",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "3666",
+          "id": "DESTLIKA0004lKBGFL",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "678927.824 5777056.745",
+          "id": "DESTLIKA0004lKBbFL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "19 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        679000,
+        5777000,
+        679150,
+        5777150
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      9.55,
+      50.83,
+      14.32,
+      53.11
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-st-alkis-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Saksen-Anhalt, ALKIS)"
+  },
+  "layers": [
+    {
+      "name": "ave:Flurstueck"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Multipolygon des Objekts"
+      },
+      "identifier": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstueck: OID des ALKIS-Flurstücks + Suffix „FL“"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Flurstueck"
+      },
+      "properties.district": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Gemarkung - Bezeichnung"
+      },
+      "properties.number": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksnummer - Zähler"
+      },
+      "properties.official_area": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstück – amtliche Fläche"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "Flurstücksflächen < 0,5 qm können mit bis zu zwei Nachkommastellen geführt werden"
+      },
+      "status": {
+        "at": "page https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_ALKIS_WFS_OpenData/guest?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "template": "{gemarkung}[, Flur {flur}]"
+      },
+      "number": {
+        "template": "{flstnrzae}[/{flstnrnen}]"
+      },
+      "official_area": {
+        "from": "flaeche",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Flurstücke (Sachsen-Anhalt, ALKIS)",
+    "en": "Cadastral parcels (Saxony-Anhalt, ALKIS)"
+  },
+  "provider": "Landesamt für Vermessung und Geoinformation Sachsen-Anhalt (LVermGeo)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html",
+        "says": "Datenlizenz Deutschland"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_ALKIS_WFS_OpenData/guest"
+}

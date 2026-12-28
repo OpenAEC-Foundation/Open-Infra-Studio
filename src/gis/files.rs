@@ -1,11 +1,11 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{value::RawValue, Map, Value};
 
 use crate::lang::tr;
 
-use super::crs::XY;
+use super::{crs::XY, shapefile_text};
 
 type P3 = [f64; 3];
 use super::vector::{self, Feature};
@@ -47,6 +47,14 @@ pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, Stri
 }
 
 impl FileData {
+    pub fn system_is_known(&self) -> bool {
+        match self.format {
+            "CSV" => false,
+            "GeoJSON" => self.crs.is_some() || self.source_crs.is_some(),
+            _ => self.crs.is_some(),
+        }
+    }
+
     pub fn report(&self, message: String) -> String {
         report(message, &self.warnings)
     }
@@ -80,7 +88,7 @@ pub fn read_in(path: &Path, layer: Option<&str>, source: Source) -> Result<FileD
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "geojson" | "json" => geojson(&std::fs::read(path).map_err(|e| io(path, e))?),
-        "shp" | "dbf" | "shx" => shapefile(&path.with_extension("shp")),
+        "shp" | "dbf" | "shx" => shapefile(&beside(path, "shp")),
         "gpkg" => geopackage(path, layer),
         "kml" => kml(&std::fs::read_to_string(path).map_err(|e| io(path, e))?),
         "kmz" => kmz(path),
@@ -135,7 +143,7 @@ fn names_axis_order(srs_name: &str, wfs_1_1: bool) -> bool {
     name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/") || (wfs_1_1 && name.starts_with("epsg:"))
 }
 
-fn epsg_from_name(name: &str) -> Option<String> {
+pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().to_ascii_uppercase();
     let last = name.rsplit([':', '/', '#']).next()?;
     if last == "CRS84" || name == "CRS:84" {
@@ -166,15 +174,33 @@ pub(crate) fn unread_warning(format: &str, name: &str) -> String {
     format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
 }
 
-pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
-    let bytes = match std::fs::read(path.with_extension("prj")) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(path.with_extension("prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
-    };
+pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
+    let usual = path.with_extension(ending);
+    if usual.is_file() {
+        return usual;
+    }
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let same_name = |file: &PathBuf| file.file_name().zip(usual.file_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    std::fs::read_dir(folder).ok().and_then(|files| files.flatten().map(|file| file.path()).find(same_name)).unwrap_or(usual)
+}
+
+fn prj_text(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(beside(path, "prj"))?;
     let wkt = String::from_utf8(bytes).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode_without_bom_handling(e.as_bytes()).0.into_owned());
-    let wkt = wkt.trim_start_matches('\u{feff}');
-    crs_from_wkt(wkt).map(Some).ok_or_else(|| wkt_name(wkt))
+    Ok(wkt.trim_start_matches('\u{feff}').to_owned())
+}
+
+pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
+    let wkt = match prj_text(path) {
+        Ok(wkt) => wkt,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(beside(path, "prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
+    };
+    crs_from_wkt(&wkt).map(Some).ok_or_else(|| wkt_name(&wkt))
+}
+
+pub(crate) fn prj_height_unit(path: &Path) -> Option<super::units::Stated> {
+    super::wkt::height_unit(&prj_text(path).ok()?)
 }
 
 pub(crate) fn crs_from_wkt(wkt: &str) -> Option<String> {
@@ -194,18 +220,67 @@ pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {
     }
 }
 
-pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
+struct Collection<'a> {
+    head: Value,
+    features: Vec<&'a RawValue>,
+}
+
+impl<'de> serde::Deserialize<'de> for Collection<'de> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> serde::de::Visitor<'de> for Members {
+            type Value = Collection<'de>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a GeoJSON object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut members: A) -> Result<Self::Value, A::Error> {
+                let mut head = Map::new();
+                let mut features = Vec::new();
+                while let Some(key) = members.next_key::<String>()? {
+                    if key == "features" {
+                        features = members.next_value()?;
+                    } else {
+                        head.insert(key, members.next_value()?);
+                    }
+                }
+                Ok(Collection { head: Value::Object(head), features })
+            }
+        }
+        deserializer.deserialize_map(Members)
+    }
+}
+
+fn features_apart(bytes: &[u8]) -> Option<(Value, Vec<Feature>)> {
+    let collection: Collection = serde_json::from_slice(bytes).ok().filter(|c: &Collection| c.head["type"] != "Feature")?;
+    let features = crate::parallel::map(&collection.features, |raw| Some(vector::owned_geojson_feature(serde_json::from_str(raw.get()).ok()?)));
+    Some((collection.head, features.into_iter().collect::<Option<_>>()?))
+}
+
+fn features_in_whole(bytes: &[u8]) -> Result<(Value, Vec<Feature>), String> {
     let v: Value = serde_json::from_slice(bytes).map_err(|e| format!("GeoJSON: {e}"))?;
-    let (crs, source_crs) = geojson_crs(&v);
-    let v = if v["type"] == "Feature" { serde_json::json!({"type": "FeatureCollection", "features": [v]}) } else { v };
-    let mut features = vector::parse_geojson(&v);
-    if v["openinfra"]["formaat"] == crate::geoexport::FORMAT {
+    if v["type"] == "Feature" {
+        let head = v.get("crs").map(|crs| ("crs".to_owned(), crs.clone())).into_iter().collect();
+        return Ok((Value::Object(head), vec![vector::owned_geojson_feature(v)]));
+    }
+    let features = vector::parse_geojson(&v);
+    Ok((v, features))
+}
+
+pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
+    let (head, mut features) = match features_apart(bytes) {
+        Some(parts) => parts,
+        None => features_in_whole(bytes)?,
+    };
+    if head["openinfra"]["formaat"] == crate::geoexport::FORMAT {
         for f in &mut features {
             without_restore_fields(&mut f.props, &Map::new());
         }
     }
+    let (crs, source_crs) = geojson_crs(&head);
     let mut warnings = Vec::new();
-    if vector::more_results(&v, features.len()) {
+    if vector::more_results(&head, features.len()) {
         warnings.push(tr("Dit bestand bevat een deel van de resultaten.", "This file contains part of the results.").to_owned());
     }
     Ok(FileData { format: "GeoJSON", features, crs, source_crs, warnings, ..Default::default() })
@@ -224,36 +299,19 @@ fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, 
     }
 }
 
-pub(crate) fn dbf_value(v: &shapefile::dbase::FieldValue) -> Value {
-    use shapefile::dbase::FieldValue as F;
-    match v {
-        F::Character(Some(s)) | F::Memo(s) => Value::String(s.trim().to_string()),
-        F::Numeric(Some(n)) | F::Double(n) | F::Currency(n) => serde_json::Number::from_f64(*n).map(Value::Number).unwrap_or(Value::Null),
-        F::Float(Some(n)) => serde_json::Number::from_f64(*n as f64).map(Value::Number).unwrap_or(Value::Null),
-        F::Integer(i) => Value::from(*i),
-        F::Logical(Some(b)) => Value::Bool(*b),
-        F::Date(Some(d)) => Value::String(format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())),
-        _ => Value::Null,
-    }
-}
-
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
-    use shapefile::Shape;
-    let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
+    use shapefile::{PolygonRing, Shape};
+    let mut reader = shapefile_text::open(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
     let (crs, unread_crs) = match prj_beside(path) {
         Ok(crs) => (crs, None),
         Err(name) => (None, Some(name)),
     };
-    let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).collect();
+    let text = shapefile_text::Text::of(path);
+    let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).chain(text.assumed.clone()).collect();
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
-        let mut f = Feature::default();
-        let mut props = Map::new();
-        for (k, v) in record {
-            props.insert(k, dbf_value(&v));
-        }
-        f.props = props;
+        let mut f = Feature { props: text.properties(record), ..Feature::default() };
         let p2 = |x: f64, y: f64| -> XY { [x, y] };
         match shape {
             Shape::NullShape => {}
@@ -266,9 +324,9 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
             Shape::Polyline(l) => f.lines.extend(l.parts().iter().map(|part| (part.iter().map(|p| p2(p.x, p.y)).collect(), false))),
             Shape::PolylineM(l) => f.lines.extend(l.parts().iter().map(|part| (part.iter().map(|p| p2(p.x, p.y)).collect(), false))),
             Shape::PolylineZ(l) => f.lines.extend(l.parts().iter().map(|part| (part.iter().map(|p| p2(p.x, p.y)).collect(), false))),
-            Shape::Polygon(g) => f.lines.extend(g.rings().iter().map(|r| (r.points().iter().map(|p| p2(p.x, p.y)).collect(), true))),
-            Shape::PolygonM(g) => f.lines.extend(g.rings().iter().map(|r| (r.points().iter().map(|p| p2(p.x, p.y)).collect(), true))),
-            Shape::PolygonZ(g) => f.lines.extend(g.rings().iter().map(|r| (r.points().iter().map(|p| p2(p.x, p.y)).collect(), true))),
+            Shape::Polygon(g) => shapefile_areas(&mut f, g.rings().iter().map(|r| (matches!(r, PolygonRing::Outer(_)), r.points().iter().map(|p| p2(p.x, p.y)).collect()))),
+            Shape::PolygonM(g) => shapefile_areas(&mut f, g.rings().iter().map(|r| (matches!(r, PolygonRing::Outer(_)), r.points().iter().map(|p| p2(p.x, p.y)).collect()))),
+            Shape::PolygonZ(g) => shapefile_areas(&mut f, g.rings().iter().map(|r| (matches!(r, PolygonRing::Outer(_)), r.points().iter().map(|p| p2(p.x, p.y)).collect()))),
             Shape::Multipatch(_) => {}
         }
         features.push(f);
@@ -435,8 +493,9 @@ fn gpkg_shapes_result(blob: &[u8]) -> Result<MeasuredShapes, GpkgGeometryError> 
 pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64)>, String> {
     let err = |e: rusqlite::Error| format!("GeoPackage: {e}");
     let mut st = db.prepare("SELECT c.table_name, g.column_name, g.srs_id FROM gpkg_contents c JOIN gpkg_geometry_columns g ON g.table_name = c.table_name WHERE c.data_type = 'features' ORDER BY c.table_name").map_err(err)?;
-    let tables = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?.filter_map(Result::ok).collect();
-    Ok(tables)
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+    let readable = |row: &rusqlite::Result<_>| matches!(row, Ok(_) | Err(rusqlite::Error::SqliteFailure(..)));
+    rows.filter(readable).collect::<rusqlite::Result<_>>().map_err(err)
 }
 
 pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
@@ -534,6 +593,15 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
         }
     }
     Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, ..Default::default() })
+}
+
+fn shapefile_areas(f: &mut Feature, rings: impl Iterator<Item = (bool, Vec<XY>)>) {
+    let (mut outlines, mut holes) = (Vec::new(), Vec::new());
+    for (is_outline, ring) in rings {
+        if is_outline { &mut outlines } else { &mut holes }.push(ring);
+    }
+    let wound_the_wrong_way = f.push_areas(outlines, holes);
+    wound_the_wrong_way.into_iter().for_each(|ring| f.push_area([ring]));
 }
 
 fn kml_coords(text: &str) -> Vec<XY> {
@@ -737,6 +805,28 @@ fn gml_east_north(node: roxmltree::Node, wfs_1_1: bool, points: Vec<XY>) -> Vec<
     }
 }
 
+fn gml_ring<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) -> Result<Vec<XY>, String> {
+    let points = gml_curve(node, doc)?;
+    if points.len() < 3 { return Err(format!("GML: {} {}", tr("te weinig coördinaten in", "too few coordinates in"), node.tag_name().name())); }
+    Ok(points)
+}
+
+fn gml_areas<'a, 'i>(surface: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<(), String> {
+    let side_of = |ring: &roxmltree::Node<'a, 'i>| ring.parent().map_or("", |side| side.tag_name().name());
+    let polygon_of = |ring: &roxmltree::Node<'a, 'i>| ring.parent().and_then(|side| side.parent());
+    let mut rings: Vec<_> = surface.descendants().filter(|d| d.has_tag_name("LinearRing") || d.has_tag_name("Ring")).collect();
+    rings.sort_by_key(|ring| (polygon_of(ring).map(|polygon| polygon.id().get_usize()), !matches!(side_of(ring), "exterior" | "outerBoundaryIs")));
+    for polygon in rings.chunk_by(|a, b| polygon_of(a) == polygon_of(b)) {
+        let read = polygon.iter().map(|ring| gml_ring(*ring, doc)).collect::<Result<Vec<_>, _>>()?;
+        if matches!(side_of(&polygon[0]), "exterior" | "outerBoundaryIs") {
+            f.push_area(read);
+        } else {
+            f.lines.extend(read.into_iter().map(|ring| (ring, true)));
+        }
+    }
+    Ok(())
+}
+
 fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>, f: &mut Feature) -> Result<bool, String> {
     let mut pending = vec![node];
     let mut recognized = false;
@@ -748,16 +838,12 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
                 if points.len() != 1 { return Err(tr("GML: Point verwacht één coördinaat", "GML: Point expects one coordinate").into()); }
                 f.points.extend(points);
             }
-            "LineString" | "Curve" | "LineStringSegment" | "LinearRing" | "Ring" | "CompositeCurve" | "OrientableCurve" => {
-                let ring = matches!(name, "LinearRing" | "Ring");
+            "LinearRing" | "Ring" => f.lines.push((gml_ring(node, doc)?, true)),
+            "LineString" | "Curve" | "LineStringSegment" | "CompositeCurve" | "OrientableCurve" => {
                 let points = gml_curve(node, doc)?;
-                if ring && points.len() < 3 { return Err(format!("GML: {} {name}", tr("te weinig coördinaten in", "too few coordinates in"))); }
-                if !points.is_empty() { f.lines.push((points, ring)); }
+                if !points.is_empty() { f.lines.push((points, false)); }
             }
-            "Polygon" | "Surface" | "PolygonPatch" => {
-                let rings: Vec<_> = node.descendants().filter(|d| d.has_tag_name("LinearRing") || d.has_tag_name("Ring")).collect();
-                pending.extend(rings.into_iter().rev());
-            }
+            "Polygon" | "Surface" | "PolygonPatch" => gml_areas(node, doc, f)?,
             "MultiPoint" | "MultiCurve" | "MultiLineString" | "MultiSurface" | "MultiPolygon" | "MultiGeometry" | "CompositeSurface" => {
                 let parts: Vec<_> = node.children().filter(|c| c.is_element()).flat_map(|m| m.children().filter(|c| c.is_element())).collect();
                 pending.extend(parts.into_iter().rev());
@@ -899,7 +985,7 @@ fn csv_record(text: &str, sep: char, physical: bool) -> CsvRecord {
     out
 }
 
-fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
+pub(crate) fn csv_records(text: &str, sep: char, warnings: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
     let mut records = Vec::new();
     let (mut start, mut line) = (0usize, 1usize);
     while start < text.len() {
@@ -1091,7 +1177,7 @@ impl Wkt<'_> {
     }
 }
 
-fn wkt(text: &str, f: &mut Feature) -> bool {
+pub(crate) fn wkt(text: &str, f: &mut Feature) -> bool {
     let text = text.trim();
     let text = text.split_once(';').filter(|(srid, _)| srid.to_ascii_uppercase().starts_with("SRID=")).map_or(text, |(_, rest)| rest);
     let mut reader = Wkt { text: text.as_bytes(), at: 0 };

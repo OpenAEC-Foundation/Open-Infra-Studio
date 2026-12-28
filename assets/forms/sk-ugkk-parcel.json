@@ -1,0 +1,160 @@
+{
+  "attribution": "ÚGKK SR, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-sk",
+    "checked": "2026-12-22T18:57:18.629431858+01:00",
+    "digest": "e88f11ab2ffd3ea0",
+    "expect": {
+      "values": [
+        {
+          "equals": "804096_27.C",
+          "id": "804096_27.C",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "804096_21411/2.C",
+          "id": "804096_21411/2.C",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 581,
+          "id": "804096_27.C",
+          "property": "official_area",
+          "tolerance": 0
+        },
+        {
+          "equals": 100,
+          "id": "804096_21411/2.C",
+          "property": "official_area",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "253 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        17.105,
+        48.143,
+        17.109,
+        48.146
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "SK"
+  ],
+  "coverage": {
+    "box": [
+      16.8,
+      47.7,
+      22.6,
+      49.7
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "sk-ugkk-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Slowakije)"
+  },
+  "layers": [
+    {
+      "name": "cp:CP.CadastralParcel"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field inspireId.localId",
+        "says": "localId"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "CadastralParcel"
+      },
+      "properties.number": {
+        "at": "field nationalCadastralReference",
+        "says": "nationalCadastralReference"
+      },
+      "properties.official_area": {
+        "at": "field areaValue.value",
+        "says": "areaValue"
+      },
+      "properties.official_area.defined": {
+        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
+        "says": "Registered area value giving quantification of the area projected on the horizontal plane of the cadastral parcel"
+      },
+      "properties.official_area.unit": {
+        "at": "page https://inspirews.skgeodesy.sk/geoserver/cp/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=cp:CP.CadastralParcel&count=1&outputFormat=application/json",
+        "says": "@uom m2"
+      },
+      "status": {
+        "at": "layer",
+        "says": "CadastralParcel"
+      }
+    },
+    "identifier": [
+      "inspireId.localId"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "number": {
+        "from": "nationalCadastralReference"
+      },
+      "official_area": {
+        "from": "areaValue.value",
+        "unit": "m2"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cadastral parcels (Slovakia)",
+    "sk": "Parcely katastra nehnuteľností (INSPIRE)"
+  },
+  "provider": "Úrad geodézie, kartografie a katastra SR (ÚGKK SR)",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://inspirews.skgeodesy.sk/geoserver/cp/ows?service=WFS&request=GetCapabilities",
+        "says": "CC BY Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://inspirews.skgeodesy.sk/geoserver/cp/ows?service=WFS&request=GetCapabilities",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://inspirews.skgeodesy.sk/geoserver/cp/ows"
+}

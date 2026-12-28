@@ -1,6 +1,7 @@
 {
   "naam": "woonstraat",
   "omschrijving": "Woonstraat 30 km/u: rijbaan 2 × 2,50 m klinkers, langsparkeerstroken van 2,00 m, trottoirbanden en trottoirs van 2,00 m",
+  "omschrijving_en": "Residential street 30 km/h: carriageway 2 × 2.50 m block paving, parking lanes of 2.00 m, kerbs and footways of 2.00 m",
   "bronnen": ["CROW ASVV 2021 (erftoegangsweg binnen de bebouwde kom); alle maten zijn schattingen", "Verhardingsopbouw: opbouw.json (schattingen)"],
   "talud": 2, "ingraving": 2, "reikwijdte": 20, "verkanting": 0, "uitrol": 30,
   "beide": [

@@ -1,0 +1,133 @@
+{
+  "attribution": "Regione Autonoma della Sardegna, DBGT 10K 2022, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-four",
+    "checked": "2026-12-22T20:05:03.445989955+01:00",
+    "digest": "67746cf38295a265",
+    "expect": {
+      "values": [
+        {
+          "equals": "509751.218 4340576.764",
+          "id": "EDIFC_240538",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "509619.573 4340599.391",
+          "id": "EDIFC_241924",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "18 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        509400,
+        4340200,
+        509800,
+        4340600
+      ],
+      "crs": "EPSG:7791"
+    }
+  },
+  "countries": [
+    "IT"
+  ],
+  "coverage": {
+    "box": [
+      8.0,
+      38.8,
+      9.9,
+      41.4
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "it-sardegna-building",
+  "label": {
+    "nl": "Gebouwen, omtrek op de grond (Sardinië)"
+  },
+  "layers": [
+    {
+      "name": "dbu:dbgt_10k_22_v05_02_edificio_ingombro_suolo"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field classid",
+        "says": "classid"
+      },
+      "kind": {
+        "at": "page https://webgis2.regione.sardegna.it/geonetwork/srv/api/records/R_SARDEG:11111111-1111-1111-1111-111111113230/formatters/xml",
+        "says": "Si intende un corpo costruito che"
+      },
+      "status": {
+        "at": "field stato",
+        "says": "stato"
+      }
+    },
+    "identifier": [
+      "classid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "field": "stato",
+      "map": {
+        "costruito": "existing",
+        "diruto, rudere": "disused",
+        "in costruzione": "under_construction"
+      }
+    }
+  },
+  "name": {
+    "en": "Buildings, ground outlines (Sardinia, Italy)",
+    "it": "Edifici, ingombro al suolo (Sardegna)"
+  },
+  "provider": "Regione Autonoma della Sardegna",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://webgis2.regione.sardegna.it/geonetwork/srv/api/records/R_SARDEG:11111111-1111-1111-1111-111111113230/formatters/xml",
+        "says": "https://creativecommons.org/licenses/by/4.0"
+      },
+      {
+        "at": "page https://www.sardegnageoportale.it/documentazione/notelegali/",
+        "says": "vengono distribuiti gratuitamente"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.sardegnageoportale.it/documentazione/notelegali/",
+        "says": "per qualsiasi fine, anche commerciale"
+      },
+      "copies": {
+        "at": "page https://www.sardegnageoportale.it/documentazione/notelegali/",
+        "says": "è consentito riprodurre, distribuire, comunicare al pubblico e rappresentare i dati pubblicati, con qualsiasi mezzo e formato"
+      },
+      "public_sample": {
+        "at": "page https://www.sardegnageoportale.it/documentazione/notelegali/",
+        "says": "è consentito riprodurre, distribuire, comunicare al pubblico e rappresentare i dati pubblicati, con qualsiasi mezzo e formato"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://webgis2.regione.sardegna.it/geonetwork/srv/api/records/R_SARDEG:11111111-1111-1111-1111-111111113230/formatters/xml",
+      "https://www.sardegnageoportale.it/documentazione/notelegali/"
+    ]
+  },
+  "url": "https://webgis.regione.sardegna.it/geoserver/ows"
+}

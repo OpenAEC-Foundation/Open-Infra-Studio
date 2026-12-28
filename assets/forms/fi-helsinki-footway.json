@@ -1,0 +1,207 @@
+{
+  "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-108",
+    "checked": "2026-12-26T17:38:15.005637888+01:00",
+    "digest": "f317a5a44f345e54",
+    "expect": {
+      "values": [
+        {
+          "equals": "block_paving",
+          "id": "440083",
+          "property": "surface",
+          "tolerance": 0
+        },
+        {
+          "equals": "natural_stone",
+          "id": "440111",
+          "property": "surface",
+          "tolerance": 0
+        },
+        {
+          "equals": "385719.822 6672165.900",
+          "id": "440083",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "52 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        385621,
+        6672001,
+        385841,
+        6672221
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "repair-gap-11",
+  "form": 1,
+  "id": "fi-helsinki-footway",
+  "label": {
+    "nl": "Voetpaden en gedeelde paden (Helsinki)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "alatyyppi",
+          "op": "in",
+          "value": [
+            "Jalankulkualue",
+            "Jalankulkualue (Silta)",
+            "Puistokäytävät",
+            "Puistokäytävät (Silta)",
+            "Yhdistetty jk ja pp",
+            "Yhdistetty jk ja pp (Silta)",
+            "Erotettu jalkakäytävä",
+            "Erotettu jalkakäytävä (Silta)",
+            "Kevyt liikenne",
+            "Kevyt liikenne (Silta)",
+            "Polku",
+            "Polku (Silta)"
+          ]
+        }
+      ],
+      "name": "avoindata:YLRE_Katu_ja_viherosat_kevytliikenne_alue"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field osan_id",
+        "says": "osan_id"
+      },
+      "kind": {
+        "at": "field alatyyppi",
+        "says": "Jalankulkualue"
+      },
+      "properties.surface": {
+        "at": "field materiaali",
+        "says": "Asfalttibetoni"
+      }
+    },
+    "identifier": [
+      "osan_id"
+    ],
+    "identity": "unknown",
+    "kind": "footway",
+    "position": null,
+    "properties": {
+      "surface": {
+        "from": "materiaali",
+        "map": {
+          "Asfalttibetoni": "asphalt",
+          "Asfalttibetoni, hiljainen": "asphalt",
+          "Asfalttibetoni, korotettu": "asphalt",
+          "Asfalttibetoni, maalattu": "asphalt",
+          "Asfalttibetoni, väri": "asphalt",
+          "Betoni - korotettu": "concrete",
+          "Betoni - valettu": "concrete",
+          "Betonielementti": "concrete_elements",
+          "Betonikivi": "block_paving",
+          "Betonikivi - korotettu": "block_paving",
+          "Betonilaatta": "tiles",
+          "Graniittikivi": "natural_stone",
+          "Graniittikivi - R22": "natural_stone",
+          "Graniittikivi - korotettu": "natural_stone",
+          "Graniittilaatta": "natural_stone",
+          "Hiekka": "sand",
+          "Hiekkatekonurmi": "synthetic",
+          "Kenttäkivi": "natural_stone",
+          "Kivituhka": "semi_paved",
+          "Kuorikate": "bark",
+          "Liuskekivi": "natural_stone",
+          "Luonnonkivi": "natural_stone",
+          "Luonnonkivi - korotettu": "natural_stone",
+          "Luonnonkivilaatta": "natural_stone",
+          "Luonnonsora": "gravel",
+          "Maatiili": "brick",
+          "Mukulakivi": "natural_stone",
+          "Murske": "gravel",
+          "Noppakivi": "natural_stone",
+          "Noppakivi - korotettu": "natural_stone",
+          "Nupukivi": "natural_stone",
+          "Nupukivi - korotettu": "natural_stone",
+          "Nurmikivi": "grass_pavers",
+          "Sepeli": "gravel",
+          "Sora": "gravel",
+          "Valuasfaltti": "asphalt"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+          "says": "Kohteiden tiedoissa esiintyy puutteita ja virheitä, mikä kannattaa huomioida aineiston käytössä."
+        }
+      ]
+    }
+  },
+  "name": {
+    "en": "Footways and shared paths (Helsinki)",
+    "fi": "Jalankulkualueet ja puistokäytävät (Helsinki)"
+  },
+  "note": {
+    "en": "The city says that its data has gaps and errors. Where it does not know the paving, it writes down a standard one, and the drawing does not show where: check the paving on site before you count it. Some edges were only roughly fitted from aerial photos. The status is unknown, because the city also updates this register from plans. Paths on a bridge are drawn like all others, also where they lie over another path; the drawing does not tell them apart. Cycle paths are in the source “Cycleways (Helsinki)”. Squares, stairs, nature trails, rescue routes and bridle paths are missing.",
+    "nl": "De stad zegt dat haar gegevens gaten en fouten bevatten. Waar ze de verharding niet kent, vult ze een standaardsoort in, en de tekening laat niet zien waar: controleer de verharding ter plaatse voordat je telt. Een deel van de randen is maar ruw overgenomen van luchtfoto's. De status is onbekend, omdat de stad dit register ook bijwerkt vanaf plannen. Paden op een brug zijn getekend als alle andere, ook waar ze over een ander pad liggen; de tekening maakt geen verschil. Fietspaden staan in de bron “Fietspaden (Helsinki)”. Pleinen, trappen, natuurpaden, reddingsroutes en ruiterpaden ontbreken."
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 3,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kaupungin-yleisten-alueiden-rekisteri",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}

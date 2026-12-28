@@ -1,0 +1,95 @@
+{
+  "attribution": "LGL-BW, Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east1",
+    "checked": "2026-12-22T19:35:55.092039970+01:00",
+    "digest": "55055019f662ae78",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=IMAGES_DOP_20_RGB&STYLES=&CRS=EPSG:25832&BBOX=513000,5402500,513256,5402756&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "513000 5402500 513256 5402756",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        513000,
+        5402500,
+        513256,
+        5402756
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      7.18,
+      47.38,
+      10.72,
+      50.02
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-bw-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Baden-Württemberg, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "IMAGES_DOP_20_RGB"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Baden-Württemberg)",
+    "en": "Aerial photo 20 cm (Baden-Württemberg, DOP20)"
+  },
+  "provider": "Landesamt für Geoinformation und Landentwicklung Baden-Württemberg (LGL)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Datenlizenz Deutschland - Namensnennung - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C"
+}

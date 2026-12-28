@@ -1,0 +1,163 @@
+{
+  "attribution": "Lähde: Helsingin kiinteistöt alueina, Helsingin kaupunkiympäristön toimiala / Kaupunkimittauspalvelut",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east23",
+    "checked": "2026-12-22T20:59:17.453809270+01:00",
+    "digest": "11e106d4396ae43c",
+    "expect": {
+      "values": [
+        {
+          "equals": "91-2-96-10",
+          "id": "09100200960010",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "002",
+          "id": "09100200960010",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": "91-2-96-33",
+          "id": "09100200960033",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "002",
+          "id": "09100200960033",
+          "property": "district",
+          "tolerance": 0
+        },
+        {
+          "equals": "385646.684 6672114.033",
+          "id": "09100200960010",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "16 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        385621,
+        6672001,
+        385841,
+        6672221
+      ],
+      "crs": "EPSG:3067"
+    }
+  },
+  "countries": [
+    "FI"
+  ],
+  "coverage": {
+    "box": [
+      24.78,
+      60.1,
+      25.26,
+      60.3
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "fi-helsinki-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Helsinki)"
+  },
+  "layers": [
+    {
+      "name": "avoindata:Kiinteisto_alue"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field kiinteistotunnus",
+        "says": "kiinteistotunnus"
+      },
+      "kind": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kiinteistot-alueina",
+        "says": "Aineisto sisältää ajantasaisen kiinteistöjaotuksen Helsingin kaupungin hallinnolliselta alueelta"
+      },
+      "properties.district": {
+        "at": "field sijaintialue",
+        "says": "sijaintialue"
+      },
+      "properties.number": {
+        "at": "field kiinteisto",
+        "says": "kiinteisto"
+      },
+      "status": {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kiinteistot-alueina",
+        "says": "Aineisto sisältää ajantasaisen kiinteistöjaotuksen Helsingin kaupungin hallinnolliselta alueelta"
+      }
+    },
+    "identifier": [
+      "kiinteistotunnus"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "position": null,
+    "properties": {
+      "district": {
+        "from": "sijaintialue"
+      },
+      "number": {
+        "from": "kiinteisto"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Cadastral units (Helsinki)",
+    "fi": "Kiinteistöt (Helsinki)"
+  },
+  "provider": "Helsingin kaupunki",
+  "request_crs": "EPSG:3067",
+  "revision": 1,
+  "subject": "parcels",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://hri.fi/data/fi/dataset/helsingin-kiinteistot-alueina",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://hri.fi/data/fi/dataset/helsingin-kiinteistot-alueina",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://kartta.hel.fi/ws/geoserver/avoindata/wfs"
+}

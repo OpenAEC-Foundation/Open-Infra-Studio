@@ -1,0 +1,167 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – Ontario.",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-na9",
+    "checked": "2026-12-22T20:25:43.152726192+01:00",
+    "digest": "3548042894213dcd",
+    "expect": {
+      "count": [
+        23,
+        23
+      ],
+      "values": [
+        {
+          "equals": "Berczy Creek",
+          "id": "127175580",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Berczy Creek",
+          "id": "127175579",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "stream",
+          "id": "127175785",
+          "property": "water_type",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "23 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        -79.43,
+        43.95,
+        -79.4,
+        43.98
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -95.2,
+      41.6,
+      -74.3,
+      56.95
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-on-watercourse",
+  "label": {
+    "en": "Streams and ditches (Ontario)",
+    "nl": "Beken en sloten (Ontario)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "WATERCOURSE_TYPE",
+          "op": "in",
+          "value": [
+            "Ditch",
+            "Stream"
+          ]
+        }
+      ],
+      "name": "26"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field OGF_ID",
+        "says": "OGF_ID"
+      },
+      "kind": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/a222f2996e7c454f9e8d028aa05995d3?f=json",
+        "says": "Watercourses are line features – natural or manmade – that represent the location of flowing surface water"
+      },
+      "properties.name": {
+        "at": "field OFFICIAL_NAME_LABEL",
+        "says": "OFFICIAL_NAME_LABEL"
+      },
+      "properties.water_type": {
+        "at": "field WATERCOURSE_TYPE",
+        "says": "WATERCOURSE_TYPE"
+      },
+      "quality": {
+        "at": "field LOCATION_ACCURACY",
+        "says": "LOCATION_ACCURACY"
+      }
+    },
+    "identifier": [
+      "OGF_ID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "PERMANENCY"
+    ],
+    "kind": "water_course",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "OFFICIAL_NAME_LABEL"
+      },
+      "water_type": {
+        "from": "WATERCOURSE_TYPE",
+        "map": {
+          "Ditch": "ditch",
+          "Stream": "stream"
+        }
+      }
+    },
+    "quality": {
+      "from": "LOCATION_ACCURACY"
+    }
+  },
+  "name": {
+    "en": "Streams and ditches, without the lines through lakes and wide rivers, Ontario (Ontario Hydro Network)"
+  },
+  "provider": "Ontario Ministry of Natural Resources",
+  "revision": 1,
+  "subject": "water",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/a222f2996e7c454f9e8d028aa05995d3?f=json",
+        "says": "Open Government Licence – Ontario"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.ontario.ca/page/open-government-licence-ontario",
+        "says": "including for commercial purposes"
+      },
+      "copies": {
+        "at": "page https://www.ontario.ca/page/open-government-licence-ontario",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose"
+      },
+      "public_sample": {
+        "at": "page https://www.ontario.ca/page/open-government-licence-ontario",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/a222f2996e7c454f9e8d028aa05995d3?f=json",
+      "https://www.ontario.ca/page/open-government-licence-ontario"
+    ]
+  },
+  "url": "https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_OPEN_DATA/LIO_Open01/MapServer"
+}

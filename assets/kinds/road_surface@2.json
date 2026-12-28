@@ -1,0 +1,20 @@
+{
+  "kind": "road_surface",
+  "revision": 2,
+  "name": {"en": "Road surface", "nl": "Rijbaanverharding", "fr": "Chaussée", "de": "Fahrbahn", "es": "Calzada"},
+  "shape": "area",
+  "subject": "roads",
+  "properties": {
+    "surface": {"type": "term", "terms": ["asphalt", "concrete", "block_paving", "tiles", "brick", "natural_stone", "gravel", "semi_paved", "unpaved", "paved", "unit_paving", "concrete_elements", "decorative_paving", "grass_pavers", "shells", "crushed_brick", "rubble", "bark", "sand", "synthetic"], "names": {"en": {"asphalt": "asphalt", "concrete": "concrete", "block_paving": "block paving", "tiles": "tiles", "brick": "brick", "natural_stone": "natural stone", "gravel": "gravel", "semi_paved": "semi-paved", "unpaved": "unpaved", "paved": "paved", "unit_paving": "unit paving", "concrete_elements": "concrete elements", "decorative_paving": "decorative paving", "grass_pavers": "grass pavers", "shells": "shells", "crushed_brick": "crushed brick", "rubble": "rubble", "bark": "bark", "sand": "sand", "synthetic": "synthetic surface"}, "nl": {"asphalt": "asfalt", "concrete": "beton", "block_paving": "betonstraatstenen", "tiles": "tegels", "brick": "klinkers", "natural_stone": "natuursteen", "gravel": "grind", "semi_paved": "halfverharding", "unpaved": "onverhard", "paved": "verhard", "unit_paving": "elementenverharding", "concrete_elements": "betonelementen", "decorative_paving": "sierbestrating", "grass_pavers": "grasklinkers", "shells": "schelpen", "crushed_brick": "gravel (gemalen baksteen)", "rubble": "puin", "bark": "boomschors", "sand": "zand", "synthetic": "kunststof"}}, "name": {"en": "Surface", "nl": "Verharding"}, "words": [["surface", "verharding", "revetement", "belag", "oberflache", "superficie", "pavement", "paving", "material", "fysiek", "voorkomen", "materiau"]]},
+    "function": {"type": "term", "terms": ["carriageway", "cycleway", "parking", "bus_lane", "shoulder", "driveway", "crossing", "traffic_island", "track"], "names": {"en": {"carriageway": "carriageway", "cycleway": "cycleway", "parking": "parking", "bus_lane": "bus lane", "shoulder": "shoulder", "driveway": "driveway", "crossing": "crossing", "traffic_island": "traffic island", "track": "track"}, "nl": {"carriageway": "rijbaan", "cycleway": "fietspad", "parking": "parkeervlak", "bus_lane": "busbaan", "shoulder": "berm", "driveway": "inrit", "crossing": "oversteek", "traffic_island": "verkeerseiland", "track": "spoorbaan"}}, "name": {"en": "Function", "nl": "Functie"}, "words": [["function", "functie", "fonction", "funktion", "funcion", "use", "usage", "type", "class", "category"]]},
+    "thickness": {"quantity": "length", "name": {"en": "Pavement thickness", "nl": "Verhardingsdikte"}, "words": [["thickness", "dikte", "epaisseur", "dicke", "espesor", "depth"]], "defined": {"en": "Thickness of the pavement construction"}, "plausible": [0.02, 1.5]},
+    "surface_level": {"quantity": "elevation", "name": {"en": "Surface level", "nl": "Hoogte bovenkant"}, "words": [["surface", "top", "bovenkant", "dessus", "oberkante", "road", "finished"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "sum_of": ["bottom_level", "thickness"]},
+    "bottom_level": {"quantity": "elevation", "name": {"en": "Level of the underside", "nl": "Hoogte onderkant"}, "words": [["bottom", "onderkant", "underside", "dessous", "unterkante", "base"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl", "altitude", "alt", "hoogteligging", "nap", "z"]], "against": ["surface", "top"]},
+    "width": {"quantity": "length", "name": {"en": "Width", "nl": "Breedte"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "anchura", "larghezza", "largura", "wdth"]], "defined": {"en": "Width of the paved surface"}}
+  },
+  "plan": [{"recipe": "hatch"}],
+  "section": {"recipe": "area_extrusion", "bottom": "bottom_level", "top": "surface_level", "base": "under_existing_ground"},
+  "count": [{"rule": "area", "by": ["function", "surface", "status"]}],
+  "ifc": {"class": "IfcPavement", "predefined": "NOTDEFINED", "body": "area_extrusion"},
+  "cut_at_area": true
+}

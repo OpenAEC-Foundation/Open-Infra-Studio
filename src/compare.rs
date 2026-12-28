@@ -1,11 +1,13 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
+use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
+use crate::gis::ground_claim::without_caveat;
 use crate::identity::{Identities, State as IdState};
-use crate::lang::tr;
+use crate::lang::{shown_name, stored_name, tr};
 
 pub const TOLERANCE_M: f64 = 0.001;
 
@@ -175,8 +177,8 @@ impl Side {
             parts.sort_by_key(|(part, e)| (*part, e.common().handle.value()));
             let mut fields = BTreeMap::new();
             for (_, e) in &parts {
-                for (k, v) in crate::object_data::fields(e) {
-                    fields.entry(k.to_string()).or_insert_with(|| v.to_string());
+                for (k, v) in named_fields(e, shown_name) {
+                    fields.entry(k).or_insert(v);
                 }
             }
             expand_library(&mut fields);
@@ -189,8 +191,7 @@ impl Side {
                 shapes.insert(part, shape_of(e, f));
             }
             let first = parts[0].1;
-            let key = crate::object_data::fields(first).map(|(k, _)| k).find(|k| compared_field(k)).unwrap_or("").to_string();
-            let (kind, name, group) = describe(&fields, &key, &first.common().layer);
+            let (kind, name, group) = describe(&fields, first_field(first).unwrap_or(""), &first.common().layer);
             let mut s = State::new(id, kind, name, group, fields, shapes);
             s.handles = parts.iter().map(|(_, e)| e.common().handle).collect();
             s.source = parts.iter().find_map(|(_, e)| ids.source(e.common().handle).map(str::to_string));
@@ -288,10 +289,18 @@ fn match_sheet_copies(before: &mut Side, after: &mut Side) {
     }
 }
 
+fn first_field(e: &EntityType) -> Option<&str> {
+    crate::object_data::fields(e).map(|(k, _)| k).find(|k| compared_field(k))
+}
+
+fn named_fields(e: &EntityType, name: for<'a> fn(&str, &str, &'a str) -> Cow<'a, str>) -> impl Iterator<Item = (String, String)> + '_ {
+    let object = first_field(e).unwrap_or("");
+    crate::object_data::fields(e).map(move |(k, v)| (k.to_string(), name(object, k, v).into_owned()))
+}
+
 fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
-    let fields: BTreeMap<String, String> = crate::object_data::fields(e).map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let key = crate::object_data::fields(e).map(|(k, _)| k).find(|k| compared_field(k))?;
-    let (kind, name, group) = describe(&fields, key, &e.common().layer);
+    let fields = named_fields(e, stored_name).collect();
+    let (kind, name, group) = describe(&fields, first_field(e)?, &e.common().layer);
     Some(crate::identity::derive(namespace, &format!("described:{kind}|{group}|{name}")))
 }
 
@@ -411,7 +420,7 @@ fn computed(kind: &str, field: &str, fields: &BTreeMap<String, String>) -> bool 
         "riool/leiding" => match field {
             "bob_van" | "bob_naar" | "verhang" => !yes("bestaand"),
             "verhang_min" => fields.get("verhang_auto").is_none_or(|v| v.trim() != "nee"),
-            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "wanddikte" | "binnendiameter" | "type" => true,
+            "lengte" | "dekking_van" | "dekking_naar" | "dekking_berekend" | "dekking_gelegd" | "wanddikte" | "binnendiameter" | "type" => true,
             _ => false,
         },
         "as" => field == "lengte_m",
@@ -429,7 +438,7 @@ fn shape_follows(kind: &str) -> bool {
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
-        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT)
+        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD | crate::civiel::GROUND_PLACE_RECORD)
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 
@@ -439,7 +448,7 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
     let mut s = Shape {
         entity: entity_name(e).to_string(),
         layer: c.layer.clone(),
-        style: format!("{:?}|{}|{:?}", c.color, c.linetype.to_ascii_lowercase(), c.line_weight),
+        style: format!("{:?}|{}|{:?}", c.color, if c.linetype.is_empty() { "bylayer".into() } else { c.linetype.to_ascii_lowercase() }, c.line_weight),
         ..Default::default()
     };
     let ring = |pts: &[[f64; 3]], closed: bool| {
@@ -512,9 +521,11 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
             s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
         }
         EntityType::Text(t) => {
-            let aligned = !matches!((&t.horizontal_alignment, &t.vertical_alignment), (TextHorizontalAlignment::Left, TextVerticalAlignment::Baseline));
-            let p = m(t.alignment_point.as_ref().filter(|_| aligned).unwrap_or(&t.insertion_point));
+            let p = m(&crate::emit::text_anchor(t));
             s.points = vec![p, [p[0] + t.rotation.cos() * t.height / f, p[1] + t.rotation.sin() * t.height / f, p[2]]];
+            if matches!(t.horizontal_alignment, TextHorizontalAlignment::Aligned | TextHorizontalAlignment::Fit) {
+                s.points.extend(t.alignment_point.as_ref().map(m));
+            }
             s.texts = vec![t.value.trim().to_string()];
             s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
         }
@@ -1034,8 +1045,8 @@ enum Fields<'a> {
 const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
 
 const MANHOLE_LEVEL_INPUTS: [&str; 5] = ["maaiveld", "maaiveld_vast", "bob_vast", "bestaand", "referentie"];
-const PIPE_LEVEL_INPUTS: [&str; 8] = ["van", "naar", "diameter", "materiaal", "dekking_min", "verhang_min", "verhang_auto", "bestaand"];
-const INCOMING_LEVEL_INPUTS: [&str; 4] = ["naar", "diameter", "materiaal", "bob_naar"];
+const PIPE_LEVEL_INPUTS: [&str; 10] = ["van", "naar", "diameter", "vorm", "hoogte_leiding", "materiaal", "dekking_min", "verhang_min", "verhang_auto", "bestaand"];
+const INCOMING_LEVEL_INPUTS: [&str; 5] = ["naar", "diameter", "hoogte_leiding", "materiaal", "bob_naar"];
 
 fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
     if rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged) {
@@ -1090,7 +1101,12 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
         let info = field_info(k);
         let absent = if fields == Fields::All && info.unit == Unit::YesNo { "nee" } else { "" };
         let (o, n) = (old.map_or(absent, String::as_str), new.map_or(absent, String::as_str));
-        if same_value(info.unit, o, n) {
+        let same = match k.as_str() {
+            "verhang" => same_slope(o, n, after.fields.get("lengte")),
+            "bron" => same_value(info.unit, without_caveat(o), without_caveat(n)),
+            _ => same_value(info.unit, o, n),
+        };
+        if same {
             continue;
         }
         let followed = match fields {
@@ -1283,8 +1299,8 @@ impl FieldInfo {
     }
 }
 
-const FIELD_ORDER: [&str; 32] = [
-    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "breedte_put", "lengte_put", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
+const FIELD_ORDER: [&str; 33] = [
+    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "breedte_put", "lengte_put", "vorm", "hoogte_leiding", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
     "verhang_min", "verhang_auto", "bob_van", "bob_naar", "verhang", "bob_laagst", "diepte", "lengte", "lengte_m", "dekking_van", "dekking_naar", "dekking_berekend", "binnendiameter", "wanddikte",
 ];
 
@@ -1312,6 +1328,7 @@ fn field_info(key: &str) -> FieldInfo {
         "afmeting" => i("afmeting", "size", Unit::Text),
         "breedte_put" => i("breedte", "width", Unit::Mm),
         "lengte_put" => i("lengte", "length", Unit::Mm),
+        "hoogte_leiding" => i("hoogte", "height", Unit::Mm),
         "vorm" => i("vorm", "shape", Unit::Text),
         "lengte" | "lengte_m" => i("lengte", "length", Unit::Metre),
         "beginstation" => i("beginstation", "start station", Unit::Metre),
@@ -1321,6 +1338,7 @@ fn field_info(key: &str) -> FieldInfo {
         "dekking_van" => i("dekking begin", "cover start", Unit::Metre),
         "dekking_naar" => i("dekking eind", "cover end", Unit::Metre),
         "dekking_berekend" => i("kleinste dekking", "least cover", Unit::Metre),
+        "dekking_gelegd" => i("dekking bij het leggen", "cover when laid", Unit::Text),
         "dekking_min" => i("minimale dekking", "minimum cover", Unit::Metre),
         "van" => i("van put", "from manhole", Unit::Text),
         "naar" => i("naar put", "to manhole", Unit::Text),
@@ -1333,6 +1351,14 @@ fn field_info(key: &str) -> FieldInfo {
         "p.scale" => i("schaal", "scale", Unit::Number),
         "p.status" => i("status", "status", Unit::Text),
         _ => i("", "", Unit::Number),
+    }
+}
+
+fn same_slope(a: &str, b: &str, length: Option<&String>) -> bool {
+    let number = |s: &str| s.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+    match (number(a), number(b), length.and_then(|l| number(l))) {
+        (Some(x), Some(y), Some(length)) => (x - y).abs() * length <= TOLERANCE_M,
+        _ => same_value(Unit::Slope, a, b),
     }
 }
 

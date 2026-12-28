@@ -1,0 +1,100 @@
+{
+  "attribution": "Información geográfica propiedad del Gobierno de Navarra, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west13",
+    "checked": "2026-12-22T13:58:22.593936809+01:00",
+    "digest": "5aacab20a9efe321",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://idena.navarra.es/ogc/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ortofoto_500_Pamplona_2025&STYLES=&CRS=EPSG:25830&BBOX=610500,4740500,610628,4740628&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "610500 4740500 610628 4740628",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        610500,
+        4740500,
+        610628,
+        4740628
+      ],
+      "crs": "EPSG:25830"
+    }
+  },
+  "countries": [
+    "ES"
+  ],
+  "coverage": {
+    "box": [
+      -1.75,
+      42.71,
+      -1.54,
+      42.87
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "es-navarra-ortho-pamplona-2025",
+  "label": {
+    "en": "Aerial photo, 5 cm",
+    "nl": "Luchtfoto, 5 cm"
+  },
+  "layers": [
+    {
+      "name": "ortofoto_500_Pamplona_2025"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "True orthophoto of Pamplona and around 5 cm (2025)",
+    "es": "Ortofoto verdadera Comarca de Pamplona 5 cm (2025)"
+  },
+  "provider": "Gobierno de Navarra (IDENA)",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://idena.navarra.es/metadata/spaSITNAortofoto_500_Pamplona_2025.xml",
+        "says": "Esta capa se publica bajo los términos de la licencia Creative Commons Reconocimiento 4.0 Internacional (CC BY 4.0)."
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://idena.navarra.es/metadata/spaSITNAortofoto_500_Pamplona_2025.xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://idena.navarra.es/ogc/wms"
+}

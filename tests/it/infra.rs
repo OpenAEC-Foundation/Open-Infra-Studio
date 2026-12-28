@@ -451,5 +451,5 @@ fn curb_fits_surface_edge_and_an_unknown_level_is_not_a_nap_value() {
     let annotation =
         geometry::build(infra::find("hoogtepunt").unwrap(), &Placement::default()).unwrap();
     assert!(!annotation.elevation_known);
-    assert!(annotation.warnings.iter().any(|w| w.contains("Hoogte")));
+    assert!(annotation.warnings.iter().any(|w| w.contains(open_infra::lang::tr("Hoogte", "Height"))));
 }

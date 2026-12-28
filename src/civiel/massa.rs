@@ -3,13 +3,14 @@ use std::path::{Path, PathBuf};
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 
+use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment};
-use super::grading::{fmt_n, tf, whole};
-use super::terrein::Tin;
+use super::grading::{fmt_n, tf};
+use super::terrein::{m3, Tin};
 use super::{api, nice_step, record, station, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
-use crate::lang::tr;
+use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{Element, LayerSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -257,7 +258,7 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
 }
 
 fn m3km(v: f64) -> String {
-    whole(v / 1000.0)
+    m3(v / 1000.0)
 }
 
 pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -282,13 +283,20 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     if req.from == VolumeSource::Corridor && corridor.is_none() {
         return Err(tf!("as {name} heeft geen corridor: maak er een (CIV_CORRIDOR) of kies BRON=TIN", "axis {name} has no corridor: make one (CIV_CORRIDOR) or choose BRON=TIN"));
     }
+    let sources = match (&corridor, &req.from) {
+        (Some(_), _) => vec![Source::Axis(axis_h), Source::Sections(axis_h)],
+        (None, VolumeSource::Csv(_)) => vec![Source::Axis(axis_h)],
+        (None, _) => vec![Source::Axis(axis_h), Source::AllSurfaces('N'), Source::AllSurfaces('B')],
+    };
+    let terrains = super::levering::Terrains::of(&doc);
+    let sources = afgeleid::sources(&terrains, &sources);
     let (rows, source) = match (corridor, &req.from) {
         (Some((c, rows)), _) => (rows.into_iter().map(|[s, cut, fill]| Row { s, cut, fill }).collect(), tf!("dwarsprofielen van {c}", "sections of {c}")),
         (None, VolumeSource::Csv(p)) => (read_corridor_csv(p)?, tf!("dwarsprofielen uit {}", "sections from {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
         (None, _) => {
             progress(tr("Dwarsprofielen meten op het ontwerpoppervlak…", "Measuring sections on the design surface…").into());
             let design = Tin::design(&doc)?.ok_or(tr("geen corridor en geen ontwerpoppervlak (N) op de as: maak eerst een corridor", "no corridor and no design surface (N) on the axis: make a corridor first"))?;
-            let mut ground = Maaiveld::find(&ctx, &doc)?;
+            let mut ground = Maaiveld::find_again(&ctx, &terrains, &super::graaf::laid_along(axis_h)?)?;
             let rows = rows_from_tin(&ctx, &al, &design, &mut ground, req.every, req.reach)?;
             ground.confirm()?;
             ground.reference().check_against(&design.reference)?;
@@ -305,20 +313,21 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     let row = 10.0 * k;
     let band = 2.0 * row;
     let head = 42.0 * k;
-    let at = req.at.unwrap_or_else(|| {
-        let size = [head + al.length() + 10.0 * k, band + graph_h + 30.0 * k];
-        let spot = bridge::layout_spot("onder", size, as_profiel::clear_area(&ctx, &al), 30.0 * k);
-        [spot[0] + head, spot[1]]
-    });
-    let gx = |s: f64| at[0] + (s - 0.0) * f;
-    let gy = |v: f64| at[1] + band + (v - base) * vs;
     let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
+    let run = super::rerun::key("grondbalans", &format!("{} {}", api::handle_text(axis_h), super::rerun::question((&req.from, req.factor, req.reuse, req.free))));
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let line_l = tool_layer("OI-GRONDBALANS-MASSALIJN", 30);
     let bal_l = tool_layer("OI-GRONDBALANS-BALANS", 3);
     let free_l = tool_layer("OI-GRONDBALANS-VRIJ", 5);
     let fwd_l = tool_layer("OI-GRONDBALANS-VOORUIT", 41);
     let back_l = tool_layer("OI-GRONDBALANS-TERUG", 151);
+    let at = req.at.or(super::rerun::place_of(&run, &frame.name, head)?).unwrap_or_else(|| {
+        let size = [head + al.length() + 10.0 * k, band + graph_h + 30.0 * k];
+        let spot = bridge::layout_spot("onder", size, as_profiel::clear_area(&ctx, &al), 30.0 * k);
+        [spot[0] + head, spot[1]]
+    });
+    let gx = |s: f64| at[0] + (s - 0.0) * f;
+    let gy = |v: f64| at[1] + band + (v - base) * vs;
     let pl = |pts: Vec<XY>, spec: &LayerSpec| crate::emit::polylines(&[(pts, false)], &spec.name, k, None);
     let mut out = Out::default();
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(top));
@@ -347,7 +356,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         if v > base + 1e-9 && v < top - 1e-9 {
             out.put(&frame, pl(vec![[at[0], y], [x1, y]], &frame));
         }
-        let t = ctx.text([at[0] - 2.0 * k, y], &whole(v), 1.8, 0.0, &frame_t, None);
+        let t = ctx.text([at[0] - 2.0 * k, y], &m3(v), 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         v += vstep;
     }
@@ -369,7 +378,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
             out.put(&frame, pl(vec![[x, gy(base)], [x, y1]], &frame));
         }
         out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 1.5 * row], &station(al.start + s), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
-        out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 0.5 * row], &whole(mass_at(s)), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
+        out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 0.5 * row], &m3(mass_at(s)), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
         s += label;
     }
     let (mut fwd, mut back) = (super::model3d::MeshBuilder::default(), super::model3d::MeshBuilder::default());
@@ -411,20 +420,20 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         tf!(
             "Afgraven {} m³ (hergebruik {} %, factor {}) · ophogen {} m³ · {}",
             "Cut {} m³ (reuse {} %, factor {}) · fill {} m³ · {}",
-            whole(h.cut),
+            m3(h.cut),
             fmt_n(req.reuse * 100.0),
             fmt_n(req.factor),
-            whole(h.fill),
+            m3(h.fill),
             source
         ),
         tf!(
             "Verplaatst {} m³, transport {} m³·km (gemiddeld {} m) · {} balanspunt(en) · {}",
             "Moved {} m³, haul {} m³·km (mean {} m) · {} balance point(s) · {}",
-            whole(h.moved),
+            m3(h.moved),
             m3km(h.haul),
-            whole(if h.moved > 0.0 { h.haul / h.moved } else { 0.0 }),
+            m3(if h.moved > 0.0 { h.haul / h.moved } else { 0.0 }),
             h.balance_points.len(),
-            if end >= 0.0 { tf!("overschot {} m³", "surplus {} m³", whole(h.surplus)) } else { tf!("tekort {} m³", "shortage {} m³", whole(h.shortage)) }
+            if end >= 0.0 { tf!("overschot {} m³", "surplus {} m³", m3(h.surplus)) } else { tf!("tekort {} m³", "shortage {} m³", m3(h.shortage)) }
         ),
     ];
     if req.free > 0.0 {
@@ -432,8 +441,8 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
             "Vrije transportafstand {} m: {} m³ binnen, {} m³ verder, bovenmatig transport {} m³·km",
             "Free haul distance {} m: {} m³ within, {} m³ beyond, overhaul {} m³·km",
             fmt_n(req.free),
-            whole(h.free_volume),
-            whole(h.over_volume),
+            m3(h.free_volume),
+            m3(h.over_volume),
             m3km(h.overhaul)
         ));
     }
@@ -443,12 +452,16 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         let t = ctx.text([x0, y1 + (4.0 + (lines.len() - 1 - i) as f64 * 4.0) * k], l, 1.8, 0.0, &frame_t, None);
         out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
-    let handles = out.write_handles(&title)?;
-    if let Some(first) = handles.first() {
-        bridge::index_add("grondbalans", &al.name, &[*first], false);
-    }
-    let dcm = |v: f64, d: usize| format!("{v:.d$}").replace('.', ",");
-    let mut text = String::from("Station;Afstand (m);Afgraven (m3);Ophogen (m3);Hergebruik (m3);Afvoer (m3);Massa (m3)\n");
+    let (handles, _, _) = super::rerun::replace(&title, Some(&run), Ok, || {
+        let handles = out.write_handles(&title)?;
+        if let Some(first) = handles.first() {
+            bridge::index_add("grondbalans", &al.name, &[*first], false);
+        }
+        afgeleid::register(afgeleid::MASS_HAUL, &title, handles.first(), &[], sources)?;
+        Ok(handles)
+    })?;
+    let dcm = |v: f64, d: usize| format!("{v:.d$}").with_decimal_mark();
+    let mut text = String::from(crate::lang::tr("Station;Afstand (m);Afgraven (m3);Ophogen (m3);Hergebruik (m3);Afvoer (m3);Massa (m3)\n", "Station;Distance (m);Cut (m3);Fill (m3);Reuse (m3);Haul away (m3);Mass (m3)\n"));
     for (i, r) in rows.iter().enumerate() {
         text.push_str(&format!("{};{};{};{};{};{};{}\n", station(al.start + r.s), dcm(r.s, 2), dcm(r.cut, 1), dcm(r.fill, 1), dcm(h.reused[i], 1), dcm(h.waste[i], 1), dcm(h.mass[i], 1)));
     }
@@ -497,7 +510,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         rows.len(),
         m3km(h.haul),
         h.balance_points.len(),
-        if end >= 0.0 { tf!("overschot {} m³", "surplus {} m³", whole(h.surplus)) } else { tf!("tekort {} m³", "shortage {} m³", whole(h.shortage)) },
+        if end >= 0.0 { tf!("overschot {} m³", "surplus {} m³", m3(h.surplus)) } else { tf!("tekort {} m³", "shortage {} m³", m3(h.shortage)) },
         handles.len(),
         csv_out
     ))

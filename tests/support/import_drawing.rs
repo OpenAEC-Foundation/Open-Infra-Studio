@@ -6,6 +6,7 @@ use ocs_plugin_api::shm::{DocumentSnapshotStore, DocumentViewDataV4};
 #[derive(Default)]
 pub struct Drawing {
     pub entities: Mutex<Vec<EntityType>>,
+    pub removed: Mutex<Vec<Handle>>,
     pub undo: Mutex<Vec<String>>,
     pub layers: Mutex<Vec<String>>,
     pub layer_configs: Mutex<Vec<LayerConfig>>,
@@ -19,6 +20,15 @@ pub struct Drawing {
 }
 
 impl Drawing {
+    pub fn standing(&self) -> Vec<EntityType> {
+        let removed = self.removed.lock().unwrap();
+        self.entities.lock().unwrap().iter().zip(1u64..).filter(|(_, at)| !removed.contains(&Handle::from(*at))).map(|(entity, at)| {
+            let mut entity = entity.clone();
+            entity.common_mut().handle = Handle::from(at);
+            entity
+        }).collect()
+    }
+
     #[allow(dead_code)]
     pub fn with_tables(tab_id: u64, doc: CadDocument) -> Drawing {
         let document = ocs_plugin_api::host::Document::from(doc);
@@ -57,6 +67,7 @@ impl PluginRequestSender for Drawing {
                 None => PluginResponse::Error("geen gedeelde weergave".into()),
             },
             PluginRequest::CloseDocumentViewV4 { .. } => PluginResponse::Ok,
+            PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
             PluginRequest::DocumentSnapshot if self.tables.lock().unwrap().is_some() => {
                 PluginResponse::Document(Box::new(self.tables.lock().unwrap().as_ref().unwrap().1.clone().into()))
             }
@@ -134,6 +145,20 @@ impl PluginRequestSender for Drawing {
             PluginRequest::DocumentSnapshot => PluginResponse::Document(Box::new(ocs_plugin_api::host::codec::CadDocument::new().into())),
             PluginRequest::QueryEntities { .. } if self.entities.lock().unwrap().is_empty() && self.tables.lock().unwrap().is_none() => {
                 PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: vec![], count: 0, next_offset: None }))
+            }
+            PluginRequest::QueryEntities { query } if query.contains("\"layout\":\"Model\"") => {
+                let entities = self.standing();
+                let count = entities.len() as u64;
+                PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities, count, next_offset: None }))
+            }
+            PluginRequest::QueryEntities { query } if query.contains("LEADER") => {
+                PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: vec![], count: 0, next_offset: None }))
+            }
+            PluginRequest::RemoveEntities { handles } => {
+                self.write(format!("RemoveEntities {}", handles.len()));
+                let gone = vec![true; handles.len()];
+                self.removed.lock().unwrap().extend(handles);
+                PluginResponse::Bools(gone)
             }
             PluginRequest::QueryEntities { query } if query.contains("-OG-") => {
                 let q: serde_json::Value = serde_json::from_str(&query).unwrap();

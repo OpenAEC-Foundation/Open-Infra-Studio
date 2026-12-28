@@ -57,6 +57,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p 'test*.py'
       # Test the Civiel worker too, separately from the GIS entry points.
       - run: cargo test --lib --locked -p open-infra-civiel
+      - run: cargo build --locked -p open-infra-gis
       - run: python3 -m py_compile mcp/open_infra_mcp.py
       - name: Validate excavation regression exports
         run: |

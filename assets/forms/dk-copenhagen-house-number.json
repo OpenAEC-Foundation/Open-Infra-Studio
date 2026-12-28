@@ -1,0 +1,164 @@
+{
+  "attribution": "Københavns Kommune, opendata.dk (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east26",
+    "checked": "2026-12-22T21:21:43.126951775+01:00",
+    "digest": "1f47bd02ecacdcac",
+    "expect": {
+      "values": [
+        {
+          "equals": "4",
+          "id": "0A3F507A-5521-32B8-E044-0003BA298018",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "1",
+          "id": "0A3F507A-F6F7-32B8-E044-0003BA298018",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "1N",
+          "id": "9AE2EE64-7AAB-43A5-A814-A32DB12E7566",
+          "property": "text",
+          "tolerance": 0
+        },
+        {
+          "equals": "725435.410 6175764.700",
+          "id": "0A3F507A-5521-32B8-E044-0003BA298018",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "4 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        725382,
+        6175719,
+        725462,
+        6175799
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DK"
+  ],
+  "coverage": {
+    "box": [
+      12.44,
+      55.6,
+      12.74,
+      55.74
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "dk-copenhagen-house-number",
+  "label": {
+    "nl": "Huisnummers (Kopenhagen)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "status",
+          "op": "=",
+          "value": "Gældende"
+        }
+      ],
+      "name": "k101:dar_adgangsadresser"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field husnummerid",
+        "says": "husnummerid"
+      },
+      "kind": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=kobenhavn-adresser",
+        "says": "Dette datasæt indeholder Københavnske adresser"
+      },
+      "properties.text": {
+        "at": "field husnr",
+        "says": "husnr"
+      },
+      "properties.text_type": {
+        "at": "field husnr",
+        "says": "husnr"
+      },
+      "status": {
+        "at": "field status",
+        "says": "Gældende"
+      }
+    },
+    "identifier": [
+      "husnummerid"
+    ],
+    "identity": "unknown",
+    "kind": "map_text",
+    "position": null,
+    "properties": {
+      "text": {
+        "from": "husnr"
+      },
+      "text_type": {
+        "value": "house_number"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "da": "Husnumre (København)",
+    "en": "House numbers (Copenhagen)"
+  },
+  "provider": "Københavns Kommune",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "basemap",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=kobenhavn-adresser",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://admin.opendata.dk/api/3/action/package_show?id=kobenhavn-adresser",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows"
+}

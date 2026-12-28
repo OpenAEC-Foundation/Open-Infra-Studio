@@ -1,0 +1,164 @@
+{
+  "attribution": "Københavns Kommune, opendata.dk (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east26",
+    "checked": "2026-12-22T21:21:38.264133349+01:00",
+    "digest": "d6f842448763ae6c",
+    "expect": {
+      "values": [
+        {
+          "equals": "E33,sort",
+          "id": "33934",
+          "property": "code",
+          "tolerance": 0
+        },
+        {
+          "equals": "E53",
+          "id": "15473",
+          "property": "code",
+          "tolerance": 0
+        },
+        {
+          "equals": "B11",
+          "id": "12863",
+          "property": "code",
+          "tolerance": 0
+        },
+        {
+          "equals": "726925.523 6172389.992",
+          "id": "33934",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "7 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        726886,
+        6172351,
+        726966,
+        6172431
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DK"
+  ],
+  "coverage": {
+    "box": [
+      12.44,
+      55.6,
+      12.74,
+      55.74
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "dk-copenhagen-traffic-sign",
+  "label": {
+    "nl": "Verkeersborden (Kopenhagen)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "status",
+          "op": "in",
+          "value": [
+            "Opstillet",
+            "Projekteret"
+          ]
+        }
+      ],
+      "name": "k101:skilte_total"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=trafikskilte",
+        "says": "Trafikskilte i Københavns Kommune."
+      },
+      "properties.code": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=trafikskilte",
+        "says": "Skiltekoderne i datasættet refererer til koderne i det vedhæftede skiltekatalog for Københavns Kommune."
+      },
+      "status": {
+        "at": "field status",
+        "says": "status"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "sign",
+    "position": null,
+    "properties": {
+      "code": {
+        "from": "hovedtavle_1"
+      }
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "Opstillet": "existing",
+        "Projekteret": "planned"
+      }
+    }
+  },
+  "name": {
+    "da": "Trafikskilte (København)",
+    "en": "Traffic signs (Copenhagen)"
+  },
+  "provider": "Københavns Kommune",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=trafikskilte",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://admin.opendata.dk/api/3/action/package_show?id=trafikskilte",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows"
+}

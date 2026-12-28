@@ -135,7 +135,7 @@ pub fn geodata_for(site: &Site, unit_factor: f64) -> ocs_plugin_api::host::codec
 pub fn set_geodata(doc: &mut ocs_plugin_api::host::codec::CadDocument, site: &Site, unit_factor: f64) -> Result<(), String> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
     use ocs_plugin_api::host::codec::tables::TableEntry;
-    let ms = doc.block_records.get("*Model_Space").map(|b| b.handle()).ok_or("geen modelruimte in de tekening")?;
+    let ms = doc.block_records.get("*Model_Space").map(|b| b.handle()).ok_or(crate::lang::tr("geen modelruimte in de tekening", "no model space in the drawing"))?;
     let old: Vec<_> = doc.objects.iter().filter(|(_, o)| matches!(o, ObjectType::GeoData(_))).map(|(h, _)| *h).collect();
     for h in &old {
         doc.objects.remove(h);
@@ -156,7 +156,7 @@ pub fn set_geodata(doc: &mut ocs_plugin_api::host::codec::CadDocument, site: &Si
             }
             Ok(())
         }
-        _ => Err("de modelruimte heeft geen woordenboek voor GEODATA".into()),
+        _ => Err(crate::lang::tr("de modelruimte heeft geen woordenboek voor GEODATA", "the model space has no dictionary for GEODATA").into()),
     }
 }
 
@@ -170,6 +170,23 @@ pub struct GeoLocation {
     pub north: [f64; 2],
 }
 
+impl GeoLocation {
+    pub fn of_drawing(doc: &ocs_plugin_api::host::codec::CadDocument) -> Option<Self> {
+        use ocs_plugin_api::host::codec::objects::ObjectType;
+        doc.objects.values().find_map(|o| match o {
+            ObjectType::GeoData(g) => Some(Self {
+                coordinate_type: g.coordinate_type,
+                design_point: [g.design_point.x, g.design_point.y],
+                reference_point: [g.reference_point.x, g.reference_point.y],
+                definition: if g.coordinate_system_definition.is_empty() { g.coordinate_system_wkt.clone() } else { g.coordinate_system_definition.clone() },
+                unit_scale: g.horizontal_unit_scale,
+                north: [g.north_direction.x, g.north_direction.y],
+            }),
+            _ => None,
+        })
+    }
+}
+
 pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let code = epsg_from_definition(&g.definition).ok_or("GEODATA: coordinate system not recognised")?;
     crs::ensure(&code)?;
@@ -181,7 +198,7 @@ pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let mut site = Site::default();
     let projected = matches!(g.coordinate_type, 1 | 2) && !crs::is_geographic(&code);
     if projected {
-        site.use_crs(&code)?;
+        site.choose_crs(&code)?;
         let per = f * site.crs_unit_in_metres();
         let o = [g.reference_point[0] - g.design_point[0] / per, g.reference_point[1] - g.design_point[1] / per];
         site.absolute = o[0].abs() < 1e-3 && o[1].abs() < 1e-3;

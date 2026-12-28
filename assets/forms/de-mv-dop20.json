@@ -1,0 +1,99 @@
+{
+  "attribution": "© GeoBasis-DE/M-V, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east1",
+    "checked": "2026-12-22T19:36:13.323965297+01:00",
+    "digest": "fba49b2b5a73f446",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://www.geodaten-mv.de/dienste/adv_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=mv_dop&STYLES=&CRS=EPSG:25833&BBOX=264000,5946000,264256,5946256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "264000 5946000 264256 5946256",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        264000,
+        5946000,
+        264256,
+        5946256
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      10.32,
+      53.02,
+      14.5,
+      54.84
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-mv-dop20",
+  "label": {
+    "nl": "Luchtfoto 20 cm (Mecklenburg-Voor-Pommeren, DOP20)"
+  },
+  "layers": [
+    {
+      "name": "mv_dop"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos DOP20 (Mecklenburg-Vorpommern)",
+    "en": "Aerial photo 20 cm (Mecklenburg-Vorpommern, DOP20)"
+  },
+  "provider": "Landesamt für innere Verwaltung Mecklenburg-Vorpommern",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.geodaten-mv.de/dienste/adv_dop?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Namensnennung – 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.geodaten-mv.de/dienste/adv_dop?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://www.geodaten-mv.de/dienste/adv_dop"
+}

@@ -62,9 +62,12 @@ Commands: `GIS_FILE [path]` (window) and `GIS_FILE_IMPORT <path> [EPSG:code] [SU
 `GIS_Q_GWSW` fetches the GWSW collections from the PDOK OGC API (`beheer-stedelijk-watersystemen-gwsw`, CC0): pipes, connection pipes, manholes, structures, pumps and connection points.
 
 Each object goes on the most specific NLCS RI object, chosen in this order:
-1. the system (GWA, HWA, DWA, ITR, PERSLEIDING, DRAINAGE), from the GWSW type or the system type;
-2. the material;
-3. the diameter.
+1. what NLCS has for the object itself, such as a culvert, a casing pipe or a pressure main;
+2. the system (GWA, HWA, DWA, ITR, PERSLEIDING, DRAINAGE), from the GWSW type or the system type;
+3. the material;
+4. the diameter.
+
+An object whose system the source does not state goes on an `OVERIG` object, and its object data says "system not given". A manhole without a size is drawn as a 1.0 m circle and says "size not given".
 
 An example layer is `B-XX-RI-GWA_RIOOLLEIDING_BETON_600-G`.
 
@@ -78,7 +81,10 @@ Manholes carry their name on the PUTNUMMER object, and every object carries its 
 |---|---|
 | New object | drawn |
 | Changed object (other geometry, to the millimetre) | its entities are removed and it is drawn again |
-| Object no longer in the BGT | moved to `OI-BGT-VERVALLEN` / `OI-BGT-REMOVED`, never deleted |
+| Object in the import area that is no longer in the BGT | moved to `OI-BGT-VERVALLEN` / `OI-BGT-REMOVED`, never deleted |
+| Object outside the import area | left alone: the BGT was not asked about it |
+| Object on that layer that is in the BGT after all | drawn again on its own layer |
+| Object you moved, reshaped, recoloured, copied or put on another layer | left as it is; the message counts these, and how many of them differ in the BGT by now. Erase one and update again to get the BGT's version |
 | Drawing work without Open Infra object data | left alone |
 
 The message gives the counts. Cadastre and KLIC can follow the same way.
@@ -101,7 +107,9 @@ Every coordinate system of the EPSG Geodetic Parameter Dataset and of Esri's pro
 
 **Choosing the transformation.** As PROJ does: for each point the transformations whose area of use holds it, the most accurate first; directly between the two datums when one exists, otherwise through one other datum. Without any, the coordinates keep their latitude and longitude ("ballpark") and the accuracy is unknown. Heights are not converted between vertical datums; the table only names them.
 
-**Grids.** Where the best transformation needs a correction grid (OSTN15 in Great Britain, NADCON in the United States, NTv2 in Canada, Australia, Germany, Spain and others), Open Infra downloads it once from PROJ's official CDN (cdn.proj.org) into `<config>/OpenCADStudio/open-infra/proj-grids/` and keeps it. Open Infra reads these GeoTIFF grids itself, one tile at a time as points need it, so even Baden-Württemberg's 73 MB grid costs little memory. Until a grid is there, or where a point falls outside it, the next best transformation is used with its own accuracy, and the message says so. NADCON5 and the French grid `gr3df97a` use grid kinds that are not read yet; their Helmert alternatives are used.
+**Grids.** Where the best transformation needs a correction grid (OSTN15 in Great Britain, NADCON in the United States, NTv2 in Canada, Australia, Germany, Spain and others), Open Infra downloads it once from PROJ's official CDN (cdn.proj.org) into `<config>/OpenCADStudio/open-infra/proj-grids/` and keeps it. Open Infra reads these GeoTIFF grids itself, one tile at a time as points need it, so even Baden-Württemberg's 73 MB grid costs little memory. Until a grid is there, or where a point falls outside it, the next best transformation is used with its own accuracy, and the message says so. The French grid `gr3df97a` is of a kind that is not read yet; its Helmert alternative is used. On both sides of the borders of the United States each country's own grids are used, also where the neighbour's grid runs on; the table holds that border, from the U.S. Census Bureau.
+
+Norway (NGO 1948) and Finland (KKJ) publish triangles instead of a grid. Those files come from the same CDN and are used in the same way.
 
 **How accurate.** Every conversion knows its accuracy: *exact* (the same datum, or a transformation defined as exact, such as NSGI's procedure with its grid), *within about* the accuracy EPSG gives, or *unknown*. When WGS 84 is one side, the message adds that WGS 84 itself is only defined to about 2 m: data a web service calls WGS 84 is usually a national system rounded off, and which one cannot be told from the file. Survey points ask for 5 cm (`crs::SURVEY_GRADE`) and are refused otherwise, with the accuracy that was available.
 

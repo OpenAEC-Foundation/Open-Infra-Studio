@@ -3,9 +3,9 @@
   "axis_order": "auto",
   "cell": 0.000277777777778,
   "check": {
-    "by": "joiner",
-    "checked": "2026-12-21T16:29:02.156059931+01:00",
-    "digest": "f7f0a92dc40f856c",
+    "by": "checker-gap-75",
+    "checked": "2026-12-24T17:47:42.834473254+01:00",
+    "digest": "851441ab13afcd37",
     "expect": {
       "values": [
         {
@@ -29,11 +29,19 @@
       "crs": "EPSG:4326"
     }
   },
+  "countries": [
+    "world"
+  ],
   "crs": "EPSG:4326",
   "delivery": "heights",
   "filled_by": "filler",
+  "finest": 30,
   "form": 1,
   "id": "copernicus-glo30",
+  "label": {
+    "en": "Surface heights, 30 m",
+    "nl": "Oppervlaktehoogte, 30 m"
+  },
   "layers": [
     {
       "meaning": {
@@ -82,8 +90,12 @@
     "en": "Copernicus DEM GLO-30 surface model (world)",
     "nl": "Copernicus DEM GLO-30 oppervlaktemodel (wereld)"
   },
+  "note": {
+    "en": "Not for a design: one height per 30 m, with roofs and trees in it. According to the supplier nine in ten heights are less than 4 m off, the rest more. Measured by satellite between 2011 and 2015; what was built, dug or felled since is not in it. Gaps were filled with older or other height models, and the drawing does not show where.",
+    "nl": "Niet om op te ontwerpen: één hoogte per 30 m, met daken en bomen erin. Volgens de leverancier zitten negen van de tien hoogten er minder dan 4 m naast, de rest meer. Gemeten door een satelliet tussen 2011 en 2015; wat daarna is gebouwd, afgegraven of gekapt, zit er niet in. Gaten zijn gevuld met oudere of andere hoogtemodellen, en de tekening laat niet zien waar."
+  },
   "provider": "European Space Agency, Copernicus programme (data hosted on AWS Open Data)",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "cog",
   "terms": {

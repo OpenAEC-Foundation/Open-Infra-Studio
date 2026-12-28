@@ -1,0 +1,95 @@
+{
+  "attribution": "Geobasis NRW, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east2",
+    "checked": "2026-12-22T19:35:58.413408914+01:00",
+    "digest": "9b541eef696bb659",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=nw_dop_rgb&STYLES=&CRS=EPSG:25832&BBOX=356000,5645000,356256,5645256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "356000 5645000 356256 5645256",
+          "property": "image",
+          "tolerance": 24
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        356000,
+        5645000,
+        356256,
+        5645256
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      5.7,
+      50.13,
+      9.55,
+      52.62
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-nw-dop",
+  "label": {
+    "nl": "Luchtfoto 10 cm (Noordrijn-Westfalen)"
+  },
+  "layers": [
+    {
+      "name": "nw_dop_rgb"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "de": "Digitale Orthophotos (Nordrhein-Westfalen)",
+    "en": "Aerial photo 10 cm (North Rhine-Westphalia)"
+  },
+  "provider": "Geobasis NRW, Bezirksregierung Köln",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+        "says": "Datenlizenz Deutschland – Zero"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://www.wms.nrw.de/geobasis/wms_nw_dop"
+}

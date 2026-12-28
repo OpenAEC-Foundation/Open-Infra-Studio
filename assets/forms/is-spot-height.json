@@ -1,0 +1,149 @@
+{
+  "attribution": "Náttúrufræðistofnun, IS 50V (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-pipes6",
+    "checked": "2026-12-22T18:56:31.939836197+01:00",
+    "digest": "ea6c50d2e1cced09",
+    "expect": {
+      "values": [
+        {
+          "equals": 409,
+          "id": "a2f77c67-195e-94c0-a19e-0755193221a3",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 102,
+          "id": "eed5647a-aebb-ad72-dab0-3264760b0fec",
+          "property": "elevation",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 91,
+          "id": "27480926-44fd-3ae3-42ec-978313a9a979",
+          "property": "elevation",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "41 objects, 6 pieces of evidence found",
+    "sample": {
+      "area": [
+        -21.3,
+        64.0,
+        -20.9,
+        64.2
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "IS"
+  ],
+  "coverage": {
+    "box": [
+      -24.6,
+      63.2,
+      -13.4,
+      66.6
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-pipes",
+  "form": 1,
+  "id": "is-spot-height",
+  "label": {
+    "en": "Spot heights",
+    "is": "Hæðarpunktar",
+    "nl": "Hoogtepunten (IJsland)"
+  },
+  "layers": [
+    {
+      "name": "IS_50V:haedarpunktar"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Unique identifier of the feature."
+      },
+      "kind": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Hæðarpunktar / Spot heights"
+      },
+      "properties.elevation": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Height or depth in metres."
+      },
+      "properties.elevation.defined": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Hæðarpunktar / Spot heights"
+      },
+      "properties.elevation.unit": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Height or depth in metres."
+      },
+      "properties.point_type": {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/981b3792-c064-4296-81ef-884980635da6/formatters/xml",
+        "says": "Hæðarpunktar / Spot heights"
+      }
+    },
+    "identifier": [
+      "uuid"
+    ],
+    "identity": "unknown",
+    "kind": "spot_height",
+    "position": null,
+    "properties": {
+      "elevation": {
+        "from": "haeddypimetrar",
+        "unit": "m"
+      },
+      "point_type": {
+        "value": "spot"
+      }
+    }
+  },
+  "name": {
+    "en": "Spot heights, Iceland (IS 50V)"
+  },
+  "provider": "Náttúrufræðistofnun",
+  "revision": 1,
+  "subject": "height",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gatt.natt.is/geonetwork/srv/api/records/6dc71751-5fbe-4464-9743-231700e09e48/formatters/xml",
+        "says": "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gatt.natt.is/geonetwork/srv/api/records/6dc71751-5fbe-4464-9743-231700e09e48/formatters/xml",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://gis.lmi.is/geoserver/wfs"
+}

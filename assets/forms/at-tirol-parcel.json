@@ -1,0 +1,164 @@
+{
+  "attribution": "Datenquelle: Land Tirol - data.tirol.gv.at; © BEV",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-107",
+    "checked": "2026-12-26T16:52:31.892533867+01:00",
+    "digest": "ac467389f9d5a740",
+    "expect": {
+      "values": [
+        {
+          "equals": "80042.9299999997 235931.90000000037",
+          "id": "81136833/1",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "833/1",
+          "id": "81136833/1",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "80034.00200000033 235967.2100000009",
+          "id": "81136833/3",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "833/3",
+          "id": "81136833/3",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": "80013.45500000007 235948.94999999925",
+          "id": "811361046/7",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "1046/7",
+          "id": "811361046/7",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "55 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        80000,
+        235900,
+        80150,
+        236050
+      ],
+      "crs": "EPSG:31254"
+    }
+  },
+  "countries": [
+    "AT"
+  ],
+  "coverage": {
+    "box": [
+      10.0,
+      46.6,
+      13.0,
+      47.8
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "repair-gap-11",
+  "form": 1,
+  "id": "at-tirol-parcel",
+  "label": {
+    "nl": "Kadastrale percelen (Tirol)"
+  },
+  "layers": [
+    {
+      "name": "25"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field GDB_KEY",
+        "says": "GDB_KEY"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "Grundstücke"
+      },
+      "properties.district": {
+        "at": "field KGNAME",
+        "says": "KGNAME"
+      },
+      "properties.number": {
+        "at": "field GNR",
+        "says": "Grundstücks-Nr."
+      }
+    },
+    "identifier": [
+      "GDB_KEY"
+    ],
+    "identity": "unknown",
+    "kind": "parcel",
+    "properties": {
+      "district": {
+        "from": "KGNAME"
+      },
+      "number": {
+        "from": "GNR"
+      }
+    }
+  },
+  "name": {
+    "de": "Grundstücke, Kataster Tirol",
+    "en": "Cadastral parcels (Tyrol, Austria)"
+  },
+  "note": {
+    "en": "This is the cadastre as it was on one day, the same day for all of Tyrol, and that day can be most of a year ago: in December 2026 it was almost nine months. A parcel divided, merged or renumbered since is still drawn the old way. The state gives the day in its own data, in the field STAND; the drawing does not tell it. Ask the surveying office (Vermessungsamt) for the present state before you buy or divide land. Some numbers start with a dot, and it counts: .4 and 4 can be two different parcels in the same cadastral district. The status is unknown, because the state does not say that these parcels are the valid ones.",
+    "nl": "Dit is het kadaster zoals het op één dag was, dezelfde dag voor heel Tirol, en die dag kan het grootste deel van een jaar geleden zijn: in december 2026 was dat bijna negen maanden. Een perceel dat daarna is gesplitst, samengevoegd of vernummerd, staat er nog op de oude manier in. De deelstaat geeft de dag in zijn eigen gegevens, in het veld STAND; de tekening vertelt hem niet. Vraag het Vermessungsamt naar de huidige stand voordat je grond koopt of splitst. Sommige nummers beginnen met een punt, en die telt mee: .4 en 4 kunnen twee verschillende percelen in dezelfde kadastrale gemeente zijn. De status is onbekend, omdat de deelstaat niet zegt dat dit de geldende percelen zijn."
+  },
+  "provider": "Amt der Tiroler Landesregierung (tiris)",
+  "revision": 3,
+  "subject": "parcels",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://tirol.gv.at/data/nutzungsbedingungen",
+        "says": "Open Government Data des Landes Tirol steht unter einer Lizenz von Creative Commons Namensnennung 4.0 International."
+      },
+      {
+        "at": "page https://tirol.gv.at/data/nutzungsbedingungen",
+        "says": "Der Lizenznehmer, der Daten aus dem Open Government Portal des Landes Tirol für seine Anwendungen bzw. Dienste verwendet, erklärt sich damit einverstanden, aktiv das Land Tirol unter"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://tirol.gv.at/data/nutzungsbedingungen",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://gis.tirol.gv.at/arcgis/rest/services/Service_Public/ogd_basis/MapServer"
+}

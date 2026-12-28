@@ -2,9 +2,9 @@
   "attribution": "Bron: Luchtopnamen Digitaal Vlaanderen",
   "axis_order": "auto",
   "check": {
-    "by": "joiner",
-    "checked": "2026-12-21T16:29:10.806881279+01:00",
-    "digest": "a9e4369fecfe7649",
+    "by": "opus-check-ground",
+    "checked": "2026-12-22T19:59:25.640564981+01:00",
+    "digest": "00cf88fb0ece0da6",
     "expect": {
       "values": [
         {
@@ -26,6 +26,9 @@
       "crs": "EPSG:31370"
     }
   },
+  "countries": [
+    "BE"
+  ],
   "coverage": {
     "box": [
       2.5,
@@ -38,6 +41,10 @@
   "filled_by": "filler",
   "form": 1,
   "id": "vlaanderen-orthofoto",
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
   "layers": [
     {
       "name": "omwrgbmrvl"
@@ -59,11 +66,22 @@
       }
     ],
     "automated": "unclear",
-    "commercial": "unclear",
-    "copies": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      },
+      "copies": {
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik",
+        "says": "met inbegrip van het reproduceren, doorgeven, publiceren, aanpassen en commercieel exploiteren van het product"
+      }
+    },
     "public_sample": "unclear",
     "read": [
-      "https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=f5304d6d-0dd4-43fd-a726-427af31e8d61&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd"
+      "https://metadata.vlaanderen.be/srv/dut/csw?request=GetRecordById&service=CSW&constraintLanguage=CQL_TEXT&version=2.0.2&resultType=results&ElementSetName=full&typenames=csw:Record&id=f5304d6d-0dd4-43fd-a726-427af31e8d61&OUTPUTSCHEMA=http://www.isotc211.org/2005/gmd",
+      "https://www.vlaanderen.be/digitaal-vlaanderen/onze-oplossingen/open-data/voorwaarden-voor-het-hergebruik-van-overheidsinformatie/modellicentie-gratis-hergebruik"
     ]
   },
   "tiles": {

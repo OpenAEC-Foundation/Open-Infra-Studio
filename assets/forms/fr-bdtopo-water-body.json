@@ -1,0 +1,191 @@
+{
+  "attribution": "IGN BD TOPO, Licence Ouverte Etalab 2.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west21",
+    "checked": "2026-12-22T19:16:36.009385662+01:00",
+    "digest": "570e10900a6376b4",
+    "expect": {
+      "values": [
+        {
+          "equals": "reservoir",
+          "id": "SURF_EAU0000000073985941",
+          "layer": "BDTOPO_V3:surface_hydrographique",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "reservoir",
+          "id": "SURF_EAU0000000073985940",
+          "layer": "BDTOPO_V3:surface_hydrographique",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Lacs des Conques",
+          "id": "SURF_EAU0000000073986105",
+          "layer": "BDTOPO_V3:surface_hydrographique",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "Lac de Sainte-Marie",
+          "id": "SURF_EAU0000000073986012",
+          "layer": "BDTOPO_V3:surface_hydrographique",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "SURF_EAU0000002222538134",
+          "property": "status",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "33 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        1054500,
+        6339500,
+        1056500,
+        6345000
+      ],
+      "crs": "EPSG:2154"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -5.2,
+      42.3,
+      8.3,
+      51.1
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-bdtopo-water-body",
+  "label": {
+    "en": "Water surfaces BD TOPO (France)",
+    "nl": "Waterdelen BD TOPO (Frankrijk)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "nature",
+          "op": "!=",
+          "value": "Glacier, névé"
+        }
+      ],
+      "name": "BDTOPO_V3:surface_hydrographique"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://bdtopoexplorer.ign.fr/surface_hydrographique",
+        "says": "contours de la surface, au niveau de l’eau apparente sur les photographies aériennes de référence"
+      },
+      "identifier": {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "tous les objets possèdent un identifiant unique et stable dans le temps"
+      },
+      "identity": {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "tous les objets possèdent un identifiant unique et stable dans le temps"
+      },
+      "kind": {
+        "at": "page https://bdtopoexplorer.ign.fr/surface_hydrographique",
+        "says": "Zone d'origine naturelle ou artificielle, temporaire ou permanente, couverte d'eau continentale de surface"
+      },
+      "properties.name": {
+        "at": "field cpx_toponyme_de_plan_d_eau",
+        "says": "cpx_toponyme_de_plan_d_eau"
+      },
+      "properties.water_type": {
+        "at": "page https://bdtopoexplorer.ign.fr/surface_hydrographique",
+        "says": "Lac de barrage"
+      },
+      "status": {
+        "at": "field etat_de_l_objet",
+        "says": "En service"
+      }
+    },
+    "identifier": [
+      "cleabs"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "water_body",
+    "position": null,
+    "properties": {
+      "name": {
+        "from": "cpx_toponyme_de_plan_d_eau"
+      },
+      "water_type": {
+        "from": "nature",
+        "map": {
+          "Canal": "canal",
+          "Lac": "lake",
+          "Mare": "pond",
+          "Retenue-barrage": "reservoir",
+          "Retenue-bassin portuaire": "harbour"
+        }
+      }
+    },
+    "status": {
+      "field": "etat_de_l_objet",
+      "map": {
+        "En construction": "under_construction",
+        "En projet": "planned",
+        "En service": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "IGN BD TOPO water surfaces (mainland France)",
+    "fr": "BD TOPO, surfaces hydrographiques"
+  },
+  "provider": "Institut national de l'information géographique et forestière (IGN)",
+  "request_crs": "EPSG:2154",
+  "revision": 1,
+  "subject": "water",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+        "says": "Licence Ouverte / Open License"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de l’exploiter à titre commercial"
+      },
+      "copies": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      },
+      "public_sample": {
+        "at": "page https://www.data.gouv.fr/pages/legal/licences/etalab-2.0",
+        "says": "de la diffuser, la redistribuer, la publier et la transmettre"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.geopf.fr/csw?REQUEST=GetRecordById&SERVICE=CSW&VERSION=2.0.2&elementSetName=full&ID=IGNF_BD-TOPO&outputSchema=http://www.isotc211.org/2005/gmd",
+      "https://www.data.gouv.fr/pages/legal/licences/etalab-2.0"
+    ]
+  },
+  "url": "https://data.geopf.fr/wfs/ows?service=WFS"
+}

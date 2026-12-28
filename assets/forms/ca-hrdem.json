@@ -1,0 +1,161 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – Canada.",
+  "axis_order": "auto",
+  "cell": 1.0,
+  "check": {
+    "by": "checker-canada",
+    "checked": "2026-12-22T11:43:33.338405124+01:00",
+    "digest": "bba9b1ae04574249",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:6647",
+          "equals": 71.601,
+          "id": "1510478.5 -169853.5",
+          "layer": "hrdem-mosaic-1m",
+          "property": "height",
+          "tolerance": 0.3
+        },
+        {
+          "datum": "EPSG:6647",
+          "equals": 74.44,
+          "id": "1510303.5 -169825.5",
+          "layer": "hrdem-mosaic-1m",
+          "property": "height",
+          "tolerance": 0.3
+        },
+        {
+          "datum": "EPSG:6647",
+          "equals": 85.098,
+          "id": "1510301.5 -169554.5",
+          "layer": "hrdem-mosaic-1m",
+          "property": "height",
+          "tolerance": 0.3
+        }
+      ]
+    },
+    "result": "31000 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        1510250,
+        -169900,
+        1510560,
+        -169500
+      ],
+      "crs": "EPSG:3979"
+    }
+  },
+  "coverage": {
+    "box": [
+      -141.1,
+      41.6,
+      -52.5,
+      83.2
+    ]
+  },
+  "crs": "EPSG:3979",
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "nodata": -32767.0,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-north-america",
+  "form": 1,
+  "id": "ca-hrdem",
+  "layers": [
+    {
+      "asset": {
+        "key": "dtm"
+      },
+      "meaning": {
+        "accuracy": {
+          "vertical": 1.0
+        },
+        "complete": "unknown",
+        "evidence": {
+          "accuracy": {
+            "at": "page https://ftp.maps.canada.ca/pub/elevation/dem_mne/HRDEMmosaic_mosaiqueMNEHR/HRDEM_Mosaic_Product_Specification.pdf",
+            "says": "product data generated from airborne LiDAR data have an accuracy better than 1 m."
+          },
+          "model": {
+            "at": "page https://ftp.maps.canada.ca/pub/elevation/dem_mne/HRDEMmosaic_mosaiqueMNEHR/HRDEM_Mosaic_Product_Specification.pdf",
+            "says": "A representation of the bare ground surface without any objects such as vegetation and man-made"
+          },
+          "properties.height": {
+            "at": "page https://ftp.maps.canada.ca/pub/elevation/dem_mne/HRDEMmosaic_mosaiqueMNEHR/HRDEM_Mosaic_Product_Specification.pdf",
+            "says": "The Digital Terrain Model (DTM) provides the height of the ground relative to the vertical datum."
+          },
+          "properties.height.datum": {
+            "at": "layer",
+            "says": "The mosaic product is referenced to the Canadian Geodetic Vertical Datum 2013 (CGVD2013)."
+          },
+          "properties.height.unit": {
+            "at": "page https://ftp.maps.canada.ca/pub/elevation/dem_mne/HRDEMmosaic_mosaiqueMNEHR/HRDEM_Mosaic_Product_Specification.pdf",
+            "says": "The unit of measure for storing vertical data is meters."
+          }
+        },
+        "identity": "unknown",
+        "model": "ground",
+        "properties": {
+          "height": {
+            "band": 1,
+            "datum": "EPSG:6647",
+            "unit": "m"
+          }
+        }
+      },
+      "name": "hrdem-mosaic-1m"
+    }
+  ],
+  "limits": {
+    "max_pixels": 4000000
+  },
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
+  "countries": ["CA"],
+  "name": {
+    "en": "High resolution terrain model of Canada, 1 m (HRDEM)",
+    "fr": "Modèle numérique de terrain haute résolution du Canada, 1 m (MNEHR)"
+  },
+  "provider": "Natural Resources Canada",
+  "revision": 1,
+  "subject": "height",
+  "technique": "cog",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://datacube.services.geo.ca/stac/api/collections/hrdem-mosaic-1m",
+        "says": "OGL-Canada-2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://open.canada.ca/en/open-government-licence-canada",
+        "says": "including for commercial purposes"
+      },
+      "copies": {
+        "at": "page https://open.canada.ca/en/open-government-licence-canada",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      },
+      "public_sample": {
+        "at": "page https://open.canada.ca/en/open-government-licence-canada",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://datacube.services.geo.ca/stac/api/collections/hrdem-mosaic-1m",
+      "https://open.canada.ca/en/open-government-licence-canada"
+    ]
+  },
+  "url": "https://datacube.services.geo.ca/stac/api"
+}

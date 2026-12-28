@@ -1,0 +1,1809 @@
+{
+  "attribution": "Données SITG",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west8",
+    "checked": "2026-12-22T13:41:45.059557744+01:00",
+    "digest": "423153634c476c57",
+    "expect": {
+      "values": [
+        {
+          "equals": 8,
+          "id": "340789.0",
+          "property": "height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "Ulmus ×hollandica 'Pioneer'",
+          "id": "340789.0",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 1.26,
+          "id": "224133.0",
+          "property": "trunk_circumference",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 6,
+          "id": "349627.0",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        }
+      ]
+    },
+    "result": "69 objects, 14 pieces of evidence found",
+    "sample": {
+      "area": [
+        2499800,
+        1117200,
+        2499950,
+        1117350
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      5.95,
+      46.12,
+      6.32,
+      46.37
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "ch-geneve-tree",
+  "label": {
+    "en": "Trees",
+    "nl": "Bomen"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "STATUT",
+          "op": "=",
+          "value": "Relevé"
+        },
+        {
+          "field": "SOUCHE",
+          "op": "=",
+          "value": "Non"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Identifiant unique et permanent de l'arbre"
+      },
+      "identity": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Identifiant unique et permanent de l'arbre"
+      },
+      "kind": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Cette couche centralise tous les relevés existants d'arbres isolés situés hors forêts sur la canton de Genève."
+      },
+      "properties.crown_diameter": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Diamètre de la couronne, en m"
+      },
+      "properties.crown_diameter.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://vector.sitg.ge.ch/arcgis/rest/services/SIPV_ICA_ARBRE_ISOLE/FeatureServer/0",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -10,
+              5.6
+            ],
+            "objects": 48,
+            "on": "2026-12-22",
+            "result": "Trees recorded as exactly 6 m tall: the tree's own HAUTEUR_TOTALE minus its crown diameter. Of 92 such trees with crown 0 none fits, of 4000 others 3998 fit. Rows: 24 of each, drawn at random. So 0 is a crown that was not measured.",
+            "rows": [
+              {
+                "id": "198968",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "194966",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "197072",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "195315",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "202762",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "198325",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "198926",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "194871",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "196212",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "202363",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "198364",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "194963",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "198208",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "194887",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "195309",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "199219",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "198956",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "195531",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "194886",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "195557",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "196209",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "197092",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "194838",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "198886",
+                "reference": 6.0,
+                "value": 0.0
+              },
+              {
+                "id": "185342",
+                "reference": 6.0,
+                "value": 9.5
+              },
+              {
+                "id": "185390",
+                "reference": 6.0,
+                "value": 6.0
+              },
+              {
+                "id": "174436",
+                "reference": 6.0,
+                "value": 3.0
+              },
+              {
+                "id": "260369",
+                "reference": 6.0,
+                "value": 7.0
+              },
+              {
+                "id": "187264",
+                "reference": 6.0,
+                "value": 5.0
+              },
+              {
+                "id": "252464",
+                "reference": 6.0,
+                "value": 3.0
+              },
+              {
+                "id": "263119",
+                "reference": 6.0,
+                "value": 5.0
+              },
+              {
+                "id": "181717",
+                "reference": 6.0,
+                "value": 8.0
+              },
+              {
+                "id": "180879",
+                "reference": 6.0,
+                "value": 6.0
+              },
+              {
+                "id": "249930",
+                "reference": 6.0,
+                "value": 4.0
+              },
+              {
+                "id": "121646",
+                "reference": 6.0,
+                "value": 5.0
+              },
+              {
+                "id": "247645",
+                "reference": 6.0,
+                "value": 1.0
+              },
+              {
+                "id": "274043",
+                "reference": 6.0,
+                "value": 4.0
+              },
+              {
+                "id": "239198",
+                "reference": 6.0,
+                "value": 4.0
+              },
+              {
+                "id": "186108",
+                "reference": 6.0,
+                "value": 4.0
+              },
+              {
+                "id": "251666",
+                "reference": 6.0,
+                "value": 4.0
+              },
+              {
+                "id": "216056",
+                "reference": 6.0,
+                "value": 6.0
+              },
+              {
+                "id": "190462",
+                "reference": 6.0,
+                "value": 3.5
+              },
+              {
+                "id": "245600",
+                "reference": 6.0,
+                "value": 4.0
+              },
+              {
+                "id": "123931",
+                "reference": 6.0,
+                "value": 4.0
+              },
+              {
+                "id": "191763",
+                "reference": 6.0,
+                "value": 8.0
+              },
+              {
+                "id": "221254",
+                "reference": 6.0,
+                "value": 2.0
+              },
+              {
+                "id": "191018",
+                "reference": 6.0,
+                "value": 5.0
+              },
+              {
+                "id": "180666",
+                "reference": 6.0,
+                "value": 8.0
+              }
+            ],
+            "sample": {
+              "area": [
+                2485000,
+                1110000,
+                2513000,
+                1136000
+              ],
+              "crs": "EPSG:2056"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://vector.sitg.ge.ch/arcgis/rest/services/SIPV_ICA_ARBRE_ISOLE/FeatureServer/0",
+              "unit": "m"
+            },
+            "by": "checker-west8",
+            "expect": [
+              -8,
+              7.6
+            ],
+            "objects": 48,
+            "on": "2026-12-22",
+            "result": "Trees recorded as exactly 8 m tall (first used 6 m): HAUTEUR_TOTALE minus crown diameter, a crown of 0.4 to 16 m fits. None of the 24 such trees with crown 0 fits. Rows: all 24 with crown 0 and 24 others drawn at random. 0 is a crown that was not measured.",
+            "rows": [
+              {
+                "id": "10745",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "25141",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "78834",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "172199",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "153121",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "190198",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "197573",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "195310",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "199201",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "198885",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "199752",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "195788",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "187951",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "192905",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "198892",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "202721",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "235552",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "201370",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "202733",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "201625",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "202259",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "318551",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "322464",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "345025",
+                "reference": 8.0,
+                "value": 0.0
+              },
+              {
+                "id": "231861",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "230131",
+                "reference": 8.0,
+                "value": 6.0
+              },
+              {
+                "id": "214902",
+                "reference": 8.0,
+                "value": 6.0
+              },
+              {
+                "id": "230446",
+                "reference": 8.0,
+                "value": 7.0
+              },
+              {
+                "id": "5224",
+                "reference": 8.0,
+                "value": 6.0
+              },
+              {
+                "id": "11570",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "194075",
+                "reference": 8.0,
+                "value": 5.0
+              },
+              {
+                "id": "195278",
+                "reference": 8.0,
+                "value": 6.0
+              },
+              {
+                "id": "194268",
+                "reference": 8.0,
+                "value": 4.0
+              },
+              {
+                "id": "170175",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "180786",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "149889",
+                "reference": 8.0,
+                "value": 8.0
+              },
+              {
+                "id": "192314",
+                "reference": 8.0,
+                "value": 7.0
+              },
+              {
+                "id": "241959",
+                "reference": 8.0,
+                "value": 3.0
+              },
+              {
+                "id": "220380",
+                "reference": 8.0,
+                "value": 7.0
+              },
+              {
+                "id": "241345",
+                "reference": 8.0,
+                "value": 5.0
+              },
+              {
+                "id": "223751",
+                "reference": 8.0,
+                "value": 6.0
+              },
+              {
+                "id": "222182",
+                "reference": 8.0,
+                "value": 5.0
+              },
+              {
+                "id": "272503",
+                "reference": 8.0,
+                "value": 5.0
+              },
+              {
+                "id": "273597",
+                "reference": 8.0,
+                "value": 5.0
+              },
+              {
+                "id": "249143",
+                "reference": 8.0,
+                "value": 4.0
+              },
+              {
+                "id": "249219",
+                "reference": 8.0,
+                "value": 7.0
+              },
+              {
+                "id": "247666",
+                "reference": 8.0,
+                "value": 4.0
+              },
+              {
+                "id": "246619",
+                "reference": 8.0,
+                "value": 6.0
+              }
+            ],
+            "sample": {
+              "area": [
+                2485000,
+                1110000,
+                2513000,
+                1136000
+              ],
+              "crs": "EPSG:2056"
+            }
+          }
+        }
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Diamètre de la couronne, en m"
+      },
+      "properties.height": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Hauteur totale (tronc + couronne), en m"
+      },
+      "properties.height.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://vector.sitg.ge.ch/arcgis/rest/services/SIPV_ICA_ARBRE_ISOLE/FeatureServer/0",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -60,
+              -0.5
+            ],
+            "objects": 48,
+            "on": "2026-12-22",
+            "result": "The girth is measured 1 m above the ground, so a tree with a girth is over 1 m tall. The tree's own girth (m) minus HAUTEUR_TOTALE: of 191 trees with height 0 and a girth none fits, of 4000 others 3998 fit. Rows: 24 of each, drawn at random. So 0 is a height that was not measured.",
+            "rows": [
+              {
+                "id": "192529",
+                "reference": 0.88,
+                "value": 0.0
+              },
+              {
+                "id": "192041",
+                "reference": 0.43,
+                "value": 0.0
+              },
+              {
+                "id": "192601",
+                "reference": 0.28,
+                "value": 0.0
+              },
+              {
+                "id": "192493",
+                "reference": 0.4,
+                "value": 0.0
+              },
+              {
+                "id": "192512",
+                "reference": 2.2,
+                "value": 0.0
+              },
+              {
+                "id": "192602",
+                "reference": 0.33,
+                "value": 0.0
+              },
+              {
+                "id": "192009",
+                "reference": 0.57,
+                "value": 0.0
+              },
+              {
+                "id": "192471",
+                "reference": 1.05,
+                "value": 0.0
+              },
+              {
+                "id": "192456",
+                "reference": 0.45,
+                "value": 0.0
+              },
+              {
+                "id": "192519",
+                "reference": 0.65,
+                "value": 0.0
+              },
+              {
+                "id": "201306",
+                "reference": 2.45,
+                "value": 0.0
+              },
+              {
+                "id": "191908",
+                "reference": 0.41,
+                "value": 0.0
+              },
+              {
+                "id": "192479",
+                "reference": 1.1,
+                "value": 0.0
+              },
+              {
+                "id": "192480",
+                "reference": 0.85,
+                "value": 0.0
+              },
+              {
+                "id": "191897",
+                "reference": 0.57,
+                "value": 0.0
+              },
+              {
+                "id": "192458",
+                "reference": 0.26,
+                "value": 0.0
+              },
+              {
+                "id": "191884",
+                "reference": 0.42,
+                "value": 0.0
+              },
+              {
+                "id": "191990",
+                "reference": 0.24,
+                "value": 0.0
+              },
+              {
+                "id": "191966",
+                "reference": 0.33,
+                "value": 0.0
+              },
+              {
+                "id": "192018",
+                "reference": 0.44,
+                "value": 0.0
+              },
+              {
+                "id": "192597",
+                "reference": 1.16,
+                "value": 0.0
+              },
+              {
+                "id": "191925",
+                "reference": 1.48,
+                "value": 0.0
+              },
+              {
+                "id": "192106",
+                "reference": 0.2,
+                "value": 0.0
+              },
+              {
+                "id": "192518",
+                "reference": 0.51,
+                "value": 0.0
+              },
+              {
+                "id": "19931",
+                "reference": 2.49,
+                "value": 16.0
+              },
+              {
+                "id": "17881",
+                "reference": 2.01,
+                "value": 20.0
+              },
+              {
+                "id": "15131",
+                "reference": 1.98,
+                "value": 23.0
+              },
+              {
+                "id": "28124",
+                "reference": 1.87,
+                "value": 25.0
+              },
+              {
+                "id": "12181",
+                "reference": 1.55,
+                "value": 22.0
+              },
+              {
+                "id": "291003",
+                "reference": 0.91,
+                "value": 7.0
+              },
+              {
+                "id": "10864",
+                "reference": 2.02,
+                "value": 22.0
+              },
+              {
+                "id": "4321",
+                "reference": 1.26,
+                "value": 10.0
+              },
+              {
+                "id": "12028",
+                "reference": 1.33,
+                "value": 12.0
+              },
+              {
+                "id": "19419",
+                "reference": 0.72,
+                "value": 19.0
+              },
+              {
+                "id": "11674",
+                "reference": 4.34,
+                "value": 7.0
+              },
+              {
+                "id": "231023",
+                "reference": 1.7,
+                "value": 15.0
+              },
+              {
+                "id": "31148",
+                "reference": 1.69,
+                "value": 15.0
+              },
+              {
+                "id": "4020",
+                "reference": 0.31,
+                "value": 6.0
+              },
+              {
+                "id": "5639",
+                "reference": 2.83,
+                "value": 36.0
+              },
+              {
+                "id": "230613",
+                "reference": 0.23,
+                "value": 5.0
+              },
+              {
+                "id": "15167",
+                "reference": 2.58,
+                "value": 15.0
+              },
+              {
+                "id": "214541",
+                "reference": 1.1,
+                "value": 4.0
+              },
+              {
+                "id": "3752",
+                "reference": 1.1,
+                "value": 6.0
+              },
+              {
+                "id": "231639",
+                "reference": 0.9,
+                "value": 23.0
+              },
+              {
+                "id": "349816",
+                "reference": 0.12,
+                "value": 3.0
+              },
+              {
+                "id": "13744",
+                "reference": 2.01,
+                "value": 15.0
+              },
+              {
+                "id": "4109",
+                "reference": 6.22,
+                "value": 25.0
+              },
+              {
+                "id": "214945",
+                "reference": 0.77,
+                "value": 8.0
+              }
+            ],
+            "sample": {
+              "area": [
+                2485000,
+                1110000,
+                2513000,
+                1136000
+              ],
+              "crs": "EPSG:2056"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://vector.sitg.ge.ch/arcgis/rest/services/SIPV_ICA_ARBRE_ISOLE/FeatureServer/0",
+              "unit": "m"
+            },
+            "by": "checker-west8",
+            "expect": [
+              -60,
+              -0.5
+            ],
+            "objects": 48,
+            "on": "2026-12-22",
+            "result": "The girth is measured 1 m above the ground, so a tree with a girth is over 1 m tall. Own girth (m) minus HAUTEUR_TOTALE, on other trees than first: of the 167 remaining trees with height 0 and a girth none fits, of 300 others drawn at random 299 fit. Rows: 24 of each. 0 is a height that was not measured.",
+            "rows": [
+              {
+                "id": "9397",
+                "reference": 0.4,
+                "value": 0.0
+              },
+              {
+                "id": "38282",
+                "reference": 0.62,
+                "value": 0.0
+              },
+              {
+                "id": "38263",
+                "reference": 0.78,
+                "value": 0.0
+              },
+              {
+                "id": "80956",
+                "reference": 1.16,
+                "value": 0.0
+              },
+              {
+                "id": "191968",
+                "reference": 0.41,
+                "value": 0.0
+              },
+              {
+                "id": "191970",
+                "reference": 0.4,
+                "value": 0.0
+              },
+              {
+                "id": "191931",
+                "reference": 0.18,
+                "value": 0.0
+              },
+              {
+                "id": "191938",
+                "reference": 1.09,
+                "value": 0.0
+              },
+              {
+                "id": "191939",
+                "reference": 0.53,
+                "value": 0.0
+              },
+              {
+                "id": "191971",
+                "reference": 0.54,
+                "value": 0.0
+              },
+              {
+                "id": "192010",
+                "reference": 0.19,
+                "value": 0.0
+              },
+              {
+                "id": "192029",
+                "reference": 0.46,
+                "value": 0.0
+              },
+              {
+                "id": "191962",
+                "reference": 0.34,
+                "value": 0.0
+              },
+              {
+                "id": "191963",
+                "reference": 0.47,
+                "value": 0.0
+              },
+              {
+                "id": "191980",
+                "reference": 0.3,
+                "value": 0.0
+              },
+              {
+                "id": "134935",
+                "reference": 1.15,
+                "value": 0.0
+              },
+              {
+                "id": "124044",
+                "reference": 1.69,
+                "value": 0.0
+              },
+              {
+                "id": "192434",
+                "reference": 0.28,
+                "value": 0.0
+              },
+              {
+                "id": "192437",
+                "reference": 0.26,
+                "value": 0.0
+              },
+              {
+                "id": "192582",
+                "reference": 0.24,
+                "value": 0.0
+              },
+              {
+                "id": "192583",
+                "reference": 0.22,
+                "value": 0.0
+              },
+              {
+                "id": "191943",
+                "reference": 0.44,
+                "value": 0.0
+              },
+              {
+                "id": "192452",
+                "reference": 0.48,
+                "value": 0.0
+              },
+              {
+                "id": "192593",
+                "reference": 0.71,
+                "value": 0.0
+              },
+              {
+                "id": "214749",
+                "reference": 0.96,
+                "value": 14.0
+              },
+              {
+                "id": "19512",
+                "reference": 2.79,
+                "value": 23.0
+              },
+              {
+                "id": "17454",
+                "reference": 2.38,
+                "value": 22.0
+              },
+              {
+                "id": "16845",
+                "reference": 2.0,
+                "value": 20.0
+              },
+              {
+                "id": "29926",
+                "reference": 2.04,
+                "value": 22.0
+              },
+              {
+                "id": "23456",
+                "reference": 2.64,
+                "value": 16.0
+              },
+              {
+                "id": "82697",
+                "reference": 2.98,
+                "value": 22.0
+              },
+              {
+                "id": "180887",
+                "reference": 1.25,
+                "value": 7.0
+              },
+              {
+                "id": "183936",
+                "reference": 0.81,
+                "value": 14.0
+              },
+              {
+                "id": "177347",
+                "reference": 2.92,
+                "value": 25.0
+              },
+              {
+                "id": "120687",
+                "reference": 0.91,
+                "value": 12.0
+              },
+              {
+                "id": "190417",
+                "reference": 0.1,
+                "value": 2.0
+              },
+              {
+                "id": "187313",
+                "reference": 0.4,
+                "value": 3.0
+              },
+              {
+                "id": "190583",
+                "reference": 0.4,
+                "value": 14.0
+              },
+              {
+                "id": "197967",
+                "reference": 0.78,
+                "value": 16.0
+              },
+              {
+                "id": "184897",
+                "reference": 0.68,
+                "value": 4.0
+              },
+              {
+                "id": "197235",
+                "reference": 0.6,
+                "value": 4.0
+              },
+              {
+                "id": "186563",
+                "reference": 1.41,
+                "value": 7.0
+              },
+              {
+                "id": "162659",
+                "reference": 1.82,
+                "value": 22.0
+              },
+              {
+                "id": "116586",
+                "reference": 1.0,
+                "value": 12.0
+              },
+              {
+                "id": "181348",
+                "reference": 0.97,
+                "value": 12.0
+              },
+              {
+                "id": "183023",
+                "reference": 1.38,
+                "value": 6.0
+              },
+              {
+                "id": "241988",
+                "reference": 0.69,
+                "value": 6.0
+              },
+              {
+                "id": "182732",
+                "reference": 0.71,
+                "value": 6.0
+              }
+            ],
+            "sample": {
+              "area": [
+                2485000,
+                1110000,
+                2513000,
+                1136000
+              ],
+              "crs": "EPSG:2056"
+            }
+          }
+        }
+      },
+      "properties.height.unit": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Hauteur totale (tronc + couronne), en m"
+      },
+      "properties.species": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Nom complet en latin"
+      },
+      "properties.trunk_circumference": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Circonférence du tronc (principal) à 1m du sol, en cm"
+      },
+      "properties.trunk_circumference.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://vector.sitg.ge.ch/arcgis/rest/services/SIPV_ICA_ARBRE_ISOLE/FeatureServer/0",
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              4,
+              9.85
+            ],
+            "objects": 48,
+            "on": "2026-12-22",
+            "result": "Trees recorded as exactly 10 m tall: the tree's own HAUTEUR_TOTALE minus its girth. A tree of 10 m has a girth of 0.15 to 6 m. Of 114 such trees with girth 0 none fits, of 4000 others 3996 fit. Rows: 24 of each, drawn at random. Of the 2237 surveyed trees with girth 0, 1767 are called Adulte. So 0 is a girth that was not measured.",
+            "rows": [
+              {
+                "id": "248440",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "198327",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "252702",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "252729",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "26320",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "55757",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "287090",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "250080",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "80003",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "249916",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "252550",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "70684",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "252737",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "112756",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "38514",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "57336",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "252506",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "250087",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "81211",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "164073",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "262425",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "284727",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "250007",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "200061",
+                "reference": 10.0,
+                "value": 0.0
+              },
+              {
+                "id": "251960",
+                "reference": 10.0,
+                "value": 102.0
+              },
+              {
+                "id": "241224",
+                "reference": 10.0,
+                "value": 110.0
+              },
+              {
+                "id": "92219",
+                "reference": 10.0,
+                "value": 162.0
+              },
+              {
+                "id": "236262",
+                "reference": 10.0,
+                "value": 111.0
+              },
+              {
+                "id": "145889",
+                "reference": 10.0,
+                "value": 110.0
+              },
+              {
+                "id": "272772",
+                "reference": 10.0,
+                "value": 58.0
+              },
+              {
+                "id": "274484",
+                "reference": 10.0,
+                "value": 155.0
+              },
+              {
+                "id": "272439",
+                "reference": 10.0,
+                "value": 176.0
+              },
+              {
+                "id": "232143",
+                "reference": 10.0,
+                "value": 99.0
+              },
+              {
+                "id": "37526",
+                "reference": 10.0,
+                "value": 112.0
+              },
+              {
+                "id": "241233",
+                "reference": 10.0,
+                "value": 94.0
+              },
+              {
+                "id": "217108",
+                "reference": 10.0,
+                "value": 113.0
+              },
+              {
+                "id": "195988",
+                "reference": 10.0,
+                "value": 150.0
+              },
+              {
+                "id": "38157",
+                "reference": 10.0,
+                "value": 106.0
+              },
+              {
+                "id": "238805",
+                "reference": 10.0,
+                "value": 148.0
+              },
+              {
+                "id": "154540",
+                "reference": 10.0,
+                "value": 168.0
+              },
+              {
+                "id": "27815",
+                "reference": 10.0,
+                "value": 210.0
+              },
+              {
+                "id": "241435",
+                "reference": 10.0,
+                "value": 78.0
+              },
+              {
+                "id": "254667",
+                "reference": 10.0,
+                "value": 85.0
+              },
+              {
+                "id": "89376",
+                "reference": 10.0,
+                "value": 345.0
+              },
+              {
+                "id": "106077",
+                "reference": 10.0,
+                "value": 75.0
+              },
+              {
+                "id": "134147",
+                "reference": 10.0,
+                "value": 134.0
+              },
+              {
+                "id": "61276",
+                "reference": 10.0,
+                "value": 232.0
+              },
+              {
+                "id": "241054",
+                "reference": 10.0,
+                "value": 151.0
+              }
+            ],
+            "sample": {
+              "area": [
+                2485000,
+                1110000,
+                2513000,
+                1136000
+              ],
+              "crs": "EPSG:2056"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://vector.sitg.ge.ch/arcgis/rest/services/SIPV_ICA_ARBRE_ISOLE/FeatureServer/0",
+              "unit": "m"
+            },
+            "by": "checker-west8",
+            "expect": [
+              6,
+              11.85
+            ],
+            "objects": 48,
+            "on": "2026-12-22",
+            "result": "Trees recorded as exactly 12 m tall (first used 10 m): HAUTEUR_TOTALE minus girth, a girth of 0.15 to 6 m fits. None of the 81 such trees with girth 0 fits. Rows: 24 with girth 0 and 24 others, drawn at random. 0 is a girth that was not measured.",
+            "rows": [
+              {
+                "id": "304",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "27550",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "34449",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "49374",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "88776",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "55756",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "113454",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "135193",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "141675",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "152705",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "113566",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "104250",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "197202",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "154218",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "195682",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "109498",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "137961",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "109467",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "272902",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "271599",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "271308",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "222425",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "249846",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "249879",
+                "reference": 12.0,
+                "value": 0.0
+              },
+              {
+                "id": "231625",
+                "reference": 12.0,
+                "value": 93.0
+              },
+              {
+                "id": "230148",
+                "reference": 12.0,
+                "value": 66.0
+              },
+              {
+                "id": "17450",
+                "reference": 12.0,
+                "value": 190.0
+              },
+              {
+                "id": "10855",
+                "reference": 12.0,
+                "value": 72.0
+              },
+              {
+                "id": "15252",
+                "reference": 12.0,
+                "value": 139.0
+              },
+              {
+                "id": "196273",
+                "reference": 12.0,
+                "value": 87.0
+              },
+              {
+                "id": "76547",
+                "reference": 12.0,
+                "value": 229.0
+              },
+              {
+                "id": "184302",
+                "reference": 12.0,
+                "value": 117.0
+              },
+              {
+                "id": "75339",
+                "reference": 12.0,
+                "value": 239.0
+              },
+              {
+                "id": "191051",
+                "reference": 12.0,
+                "value": 150.0
+              },
+              {
+                "id": "196128",
+                "reference": 12.0,
+                "value": 140.0
+              },
+              {
+                "id": "160927",
+                "reference": 12.0,
+                "value": 150.0
+              },
+              {
+                "id": "194997",
+                "reference": 12.0,
+                "value": 139.0
+              },
+              {
+                "id": "183862",
+                "reference": 12.0,
+                "value": 76.0
+              },
+              {
+                "id": "183917",
+                "reference": 12.0,
+                "value": 123.0
+              },
+              {
+                "id": "183141",
+                "reference": 12.0,
+                "value": 100.0
+              },
+              {
+                "id": "132709",
+                "reference": 12.0,
+                "value": 250.0
+              },
+              {
+                "id": "121668",
+                "reference": 12.0,
+                "value": 220.0
+              },
+              {
+                "id": "178890",
+                "reference": 12.0,
+                "value": 151.0
+              },
+              {
+                "id": "144031",
+                "reference": 12.0,
+                "value": 57.0
+              },
+              {
+                "id": "188766",
+                "reference": 12.0,
+                "value": 110.0
+              },
+              {
+                "id": "189020",
+                "reference": 12.0,
+                "value": 85.0
+              },
+              {
+                "id": "173505",
+                "reference": 12.0,
+                "value": 320.0
+              },
+              {
+                "id": "170806",
+                "reference": 12.0,
+                "value": 80.0
+              }
+            ],
+            "sample": {
+              "area": [
+                2485000,
+                1110000,
+                2513000,
+                1136000
+              ],
+              "crs": "EPSG:2056"
+            }
+          }
+        }
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Circonférence du tronc (principal) à 1m du sol, en cm"
+      },
+      "status": {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Relevé (provient d'un relevé récent) - 1 mètre"
+      }
+    },
+    "identifier": [
+      "ID_ARBRE"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "DIAMETRE_COURONNE",
+        "missing": [
+          0
+        ],
+        "unit": "m"
+      },
+      "height": {
+        "from": "HAUTEUR_TOTALE",
+        "missing": [
+          0
+        ],
+        "unit": "m"
+      },
+      "species": {
+        "from": "NOM_COMPLET"
+      },
+      "trunk_circumference": {
+        "from": "CIRCONFERENCE_1M",
+        "missing": [
+          0
+        ],
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of the canton of Geneva",
+    "fr": "Inventaire cantonal des arbres isolés (Genève)"
+  },
+  "provider": "République et canton de Genève (SITG)",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+        "says": "Niveau d'accès A - Accès libre"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "Vous pouvez utiliser ce jeu de données à des fins commerciales."
+      },
+      "copies": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "vous pouvez reproduire, copier, transmettre, diffuser, publier, adapter, modifier, transformer, combiner le jeu de données"
+      },
+      "public_sample": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "vous pouvez reproduire, copier, transmettre, diffuser, publier, adapter, modifier, transformer, combiner le jeu de données"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://sitg.ge.ch/donnees/sipv-ica-arbre-isole",
+      "https://sitg.ge.ch/ressources/conditions-utilisation-donnees"
+    ]
+  },
+  "url": "https://vector.sitg.ge.ch/arcgis/rest/services/SIPV_ICA_ARBRE_ISOLE/FeatureServer"
+}

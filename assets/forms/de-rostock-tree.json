@@ -1,0 +1,205 @@
+{
+  "attribution": "Hanse- und Universitätsstadt Rostock, CC0 1.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east16",
+    "checked": "2026-12-22T20:23:04.686352655+01:00",
+    "digest": "d419c8a6c0939068",
+    "expect": {
+      "values": [
+        {
+          "equals": 5.0,
+          "id": "13920cc3-00b8-4b08-8669-9b842e2e344e",
+          "property": "height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 4.0,
+          "id": "13920cc3-00b8-4b08-8669-9b842e2e344e",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.47,
+          "id": "13920cc3-00b8-4b08-8669-9b842e2e344e",
+          "property": "trunk_circumference",
+          "tolerance": 0.0001
+        },
+        {
+          "equals": "312264.311 5995482.129",
+          "id": "13920cc3-00b8-4b08-8669-9b842e2e344e",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": {
+            "unknown": "sentinel"
+          },
+          "id": "f5402e79-8304-47f3-9633-8e9ceb3cf9bc",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "absent"
+          },
+          "id": "f5402e79-8304-47f3-9633-8e9ceb3cf9bc",
+          "property": "height",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "11 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        312240,
+        5995460,
+        312290,
+        5995510
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      11.99,
+      54.0,
+      12.35,
+      54.26
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-rostock-tree",
+  "label": {
+    "nl": "Gemeentelijke bomen (Rostock)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "gattung_botanisch",
+          "op": "!=",
+          "value": "Gruppenbäume"
+        }
+      ],
+      "name": "baeume:hro.baeume.baeume"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field uuid",
+        "says": "uuid"
+      },
+      "kind": {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Baumkataster"
+      },
+      "properties.crown_diameter": {
+        "at": "field kronendurchmesser",
+        "says": "kronendurchmesser"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Kronendurchmesser in der Einheit Meter"
+      },
+      "properties.height": {
+        "at": "field hoehe",
+        "says": "hoehe"
+      },
+      "properties.height.unit": {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Höhe in der Einheit Meter"
+      },
+      "properties.species": {
+        "at": "field art_botanisch",
+        "says": "art_botanisch"
+      },
+      "properties.species.missing": {
+        "at": "field art_botanisch",
+        "says": "Verschiedene oder Baumart unbekannt"
+      },
+      "properties.trunk_circumference": {
+        "at": "field stammumfang",
+        "says": "stammumfang"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Stammumfang in der Einheit Zentimeter"
+      }
+    },
+    "identifier": [
+      "uuid"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "kronendurchmesser",
+        "unit": "m"
+      },
+      "height": {
+        "from": "hoehe",
+        "unit": "m"
+      },
+      "species": {
+        "from": "art_botanisch",
+        "missing": [
+          "Verschiedene oder Baumart unbekannt"
+        ]
+      },
+      "trunk_circumference": {
+        "from": "stammumfang",
+        "unit": "cm"
+      }
+    }
+  },
+  "name": {
+    "de": "Baumkataster (Rostock)",
+    "en": "City trees (Rostock)"
+  },
+  "provider": "Hanse- und Universitätsstadt Rostock",
+  "request_crs": "EPSG:4326",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Creative Commons 1.0 Universell Public Domain Dedication (CC0 1.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Damit ist alles gestattet, ohne um weitere Erlaubnis bitten zu müssen"
+      },
+      "copies": {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Damit ist alles gestattet, ohne um weitere Erlaubnis bitten zu müssen"
+      },
+      "public_sample": {
+        "at": "page https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Damit ist alles gestattet, ohne um weitere Erlaubnis bitten zu müssen"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://geo.sv.rostock.de/geodienste/baeume/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0"
+    ]
+  },
+  "url": "https://geo.sv.rostock.de/geodienste/baeume/wfs"
+}

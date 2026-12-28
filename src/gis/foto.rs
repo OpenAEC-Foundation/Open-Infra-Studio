@@ -1,7 +1,7 @@
 use image::RgbaImage;
 
 use super::crs;
-use super::downloads::{side_by_side, CONNECTIONS};
+use super::downloads::{side_by_side, still_wanted, CONNECTIONS};
 use super::http;
 use super::site::envelope;
 use crate::lang::tr;
@@ -180,6 +180,7 @@ impl Photo {
                 .map(|i| i.to_rgba8())
                 .map_err(|e| format!("{} {}: {e}", self.label(), tr("onleesbaar", "unreadable")))
         }, |(i, j), img| {
+            still_wanted()?;
             let (x0, y0, ..) = part(i, j);
             image::imageops::replace(&mut photo, &img?, x0 as i64, y0 as i64);
             done += 1;

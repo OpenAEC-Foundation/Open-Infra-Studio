@@ -1,0 +1,186 @@
+{
+  "attribution": "Kadaster, Basisregistratie Grootschalige Topografie (BGT)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nl",
+    "checked": "2026-12-22T10:47:15.611587410+01:00",
+    "digest": "7d0291671bab60d4",
+    "expect": {
+      "values": [
+        {
+          "equals": "quay",
+          "id": "G0546.1fcf9da1ce054916912de38214ee4b25",
+          "layer": "scheiding_lijn",
+          "property": "wall_type"
+        }
+      ]
+    },
+    "result": "19 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        93600.0,
+        463600.0,
+        93800.0,
+        463800.0
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "coverage": {
+    "box": [
+      3.2,
+      50.75,
+      7.23,
+      53.6
+    ]
+  },
+  "countries": ["NL"],
+  "delivery": "objects",
+  "filled_by": "filler",
+  "form": 1,
+  "id": "nl-bgt-wall",
+  "label": {
+    "en": "Walls narrower than 30 cm",
+    "nl": "Muren smaller dan 30 cm"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "eind_registratie",
+          "op": "null"
+        },
+        {
+          "field": "type",
+          "op": "in",
+          "value": [
+            "muur",
+            "kademuur"
+          ]
+        }
+      ],
+      "name": "scheiding_lijn"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "identity": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT-ID wordt bepaald bij het ontstaan van het object en blijft behouden als het object wordt overgedragen aan een andere bronhouder."
+      },
+      "kind": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "Een scheiding gemaakt van steen. (bron: BGT)"
+      },
+      "properties.wall_type": {
+        "at": "field type",
+        "says": "type"
+      },
+      "status": {
+        "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+        "says": "De BGT bevat alleen die objecten die de bestaande situatie in de werkelijkheid representeren."
+      }
+    },
+    "identifier": [
+      "lokaal_id"
+    ],
+    "identity": "stable_across_deliveries",
+    "kind_from": {
+      "field": "status",
+      "map": {
+        "bestaand": "wall"
+      }
+    },
+    "properties": {
+      "wall_type": {
+        "from": "type",
+        "map": {
+          "kademuur": "quay"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Een muur smaller dan 30cm wordt als lijnobject vastgelegd, een bredere muur als vlakobject."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Muren met een minimale hoogte van 50cm worden vastgelegd."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "De vermelde waarden voor kwaliteit zijn minimumwaarden."
+        },
+        {
+          "at": "page https://docs.geostandaarden.nl/imgeo/catalogus/bgt/",
+          "says": "Objecten met een hoge positionele nauwkeurigheid: 20 cm x √2 = 28,3 cm, afgerond: 30 cm;"
+        }
+      ]
+    },
+    "status": {
+      "field": "status",
+      "map": {
+        "bestaand": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Walls narrower than 30 cm (BGT scheiding, lines)",
+    "nl": "Muren smaller dan 30 cm (BGT)"
+  },
+  "questions": [],
+  "request_crs": "EPSG:28992",
+  "revision": 3,
+  "subject": "structures",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+        "says": "Naamsvermelding verplicht, Kadaster, Basisregistratie Grootschalige Topografie (BGT)"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://www.pdok.nl/pdc-afnemers-van-data",
+        "says": "De data kan aangeroepen worden via automatische online koppelvlakken van PDOK"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format for any purpose, even commercially."
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.pdok.nl/veelgestelde-vragen-over-pdok-services",
+      "https://www.pdok.nl/pdc-afnemers-van-data",
+      "https://www.pdok.nl/copyright",
+      "https://api.pdok.nl/robots.txt",
+      "https://api.pdok.nl/kadaster/bgt/ogc/v1?f=json",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/2cb4769c-b56e-48fa-8685-c48f61b9a319/formatters/xml",
+      "https://nationaalgeoregister.nl/geonetwork/srv/api/records/ba8b66c9-5b11-4a15-90d6-73335029061d/formatters/xml",
+      "https://data.overheid.nl/dataset/84004-basisregistratie-grootschalige-topografie--bgt-",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://api.pdok.nl/kadaster/bgt/ogc/v1"
+}

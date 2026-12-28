@@ -1,10 +1,19 @@
-use std::collections::{BTreeMap, HashSet};
-use std::f64::consts::PI;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::f64::consts::{FRAC_PI_2, PI};
 
-use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch};
+use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType, Insert, Mesh};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
-use crate::{library::infra::host, nlcs};
+use uuid::Uuid;
+
+use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
+use crate::lang::tr;
+use crate::object_data::Part;
+use crate::things::kinds::Kinds;
+use crate::things::record::{self, Read, Status};
+use crate::things::views::quantity::{rules, Rule};
+use crate::things::views::{fixed, Looks};
+use crate::{areas, identity, library::infra::host, nlcs};
 
 #[derive(Clone, Debug, Default)]
 pub struct Row {
@@ -15,24 +24,46 @@ pub struct Row {
     pub group: String,
     pub object: String,
     pub element: String,
+    pub material: String,
+    pub unstated: String,
     pub count: usize,
     pub length: f64,
     pub area: f64,
+    pub volume: Option<f64>,
     pub closed: usize,
+    pub symbols: usize,
     pub duplicates: usize,
     pub duplicate_length: f64,
     pub klic_detail: bool,
+    pub kind: String,
+    pub rules: Vec<Rule>,
 }
 
 impl Row {
+    fn is_thing(&self) -> bool {
+        !self.kind.is_empty()
+    }
     pub fn nlcs(&self) -> bool {
         !self.group.is_empty()
     }
+    fn words(&self) -> bool {
+        self.quantity_unit.is_empty() && matches!(self.element.as_str(), "T" | "M" | "L")
+    }
     pub fn annotation(&self) -> bool {
-        !self.klic_detail && nlcs::is_sheet_layer(&self.layer)
+        !self.klic_detail && !self.is_thing() && nlcs::is_sheet_layer(&self.layer)
+    }
+    pub fn is_quantity(&self) -> bool {
+        !self.annotation() && !self.words()
     }
     pub fn object_label(&self) -> String {
-        if self.nlcs() { nlcs::humanize(&self.object) } else { self.layer.clone() }
+        let object = if self.is_thing() {
+            self.object.clone()
+        } else if self.nlcs() {
+            nlcs::humanize(&self.object)
+        } else {
+            self.layer.clone()
+        };
+        [object.as_str(), &self.unstated, &self.material].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" – ")
     }
     pub fn main(&self) -> (f64, &'static str) {
         match self.quantity_unit.as_str() {
@@ -41,52 +72,119 @@ impl Row {
             "st" => return (self.count as f64, "st"),
             _ => {}
         }
+        if self.symbols > 0 && self.symbols == self.count {
+            return (self.count as f64, "st");
+        }
         if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "S" && self.element != "T" {
+        } else if self.length > 0.0 && self.element != "T" {
             (self.length, "m")
         } else {
             (self.count as f64, "st")
         }
+    }
+
+    pub fn told(&self, looks: &Looks) -> String {
+        let amount = |rule: Rule| {
+            let metres = match rule {
+                Rule::Count => self.count as f64,
+                Rule::Length => self.length,
+                Rule::Area => self.area,
+            };
+            format!("{} {}", rule.formatted(looks, metres), rule.unit(looks))
+        };
+        if self.is_thing() {
+            return self.rules.iter().map(|r| amount(*r)).collect::<Vec<_>>().join(", ");
+        }
+        amount(match self.main().1 {
+            "m" => Rule::Length,
+            "m²" => Rule::Area,
+            _ => Rule::Count,
+        })
     }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Quantities {
     pub rows: Vec<Row>,
+    pub unit_factor: f64,
     pub from_selection: bool,
     pub duplicates: Vec<(String, Handle, Handle)>,
+    pub past_edge: usize,
+    pub on_another: usize,
+    pub overlapping_junctions: Vec<(String, String)>,
+    pub also_in_3d: usize,
 }
 
 impl Quantities {
     pub fn without_annotation(mut self) -> Quantities {
-        self.rows.retain(|r| !r.annotation());
+        self.rows.retain(Row::is_quantity);
         let layers: HashSet<&str> = self.rows.iter().map(|r| r.layer.as_str()).collect();
         self.duplicates.retain(|(layer, ..)| layers.contains(layer.as_str()));
         self
     }
 
     pub fn entities(&self) -> usize {
-        self.rows.iter().map(|r| r.count).sum()
+        self.rows.iter().filter(|r| r.is_quantity()).map(|r| r.count).sum()
+    }
+
+    pub fn looks(&self) -> Looks {
+        Looks::new(crate::localisation::Region::International, 1.0, self.unit_factor)
+    }
+
+    pub fn notes(&self) -> Option<String> {
+        let past_edge = (self.past_edge > 0).then(|| {
+            crate::lang::tr_format!(
+                "{} objecten lopen door buiten het projectgebied en tellen in hun geheel mee",
+                "{} objects run past the edge of the project area and count in full",
+                self.past_edge
+            )
+        });
+        let also_in_3d = (self.also_in_3d > 0).then(|| {
+            crate::lang::tr_format!(
+                "{} objecten staan ook in 3D in de tekening en tellen één keer",
+                "{} objects are also in the drawing in 3D and count once",
+                self.also_in_3d
+            )
+        });
+        let overlaps = self.overlapping_junctions.iter().map(|(a, b)| {
+            crate::lang::tr_format!(
+                "{} en {} overlappen: de verharding en de banden waar ze over elkaar liggen tellen dubbel",
+                "{} and {} overlap: the paving and the kerbs where they lie on top of each other count twice",
+                a, b
+            )
+        });
+        let notes: Vec<String> = self.duplicates_note().into_iter().chain(on_another_note(self.on_another, &self.looks())).chain(past_edge).chain(also_in_3d).chain(overlaps).collect();
+        (!notes.is_empty()).then(|| notes.join("; "))
     }
 
     pub fn duplicates_note(&self) -> Option<String> {
         if self.duplicates.is_empty() {
             return None;
         }
-        let len: f64 = self.rows.iter().map(|r| r.duplicate_length).sum();
+        let looks = self.looks();
+        let len = looks.from_metres(self.rows.iter().map(|r| r.duplicate_length).sum());
         let mut layers: Vec<&str> = self.rows.iter().filter(|r| r.duplicates > 0).map(|r| r.layer.as_str()).collect();
         let more = layers.len().saturating_sub(3);
         layers.truncate(3);
         Some(format!(
-            "{} {} ({} m) {} {}{}",
+            "{} {} ({} {}) {} {}{}",
             self.duplicates.len(),
-            crate::lang::tr("dubbel getekende elementen", "double-drawn elements"),
-            format!("{len:.1}").replace('.', ","),
-            crate::lang::tr("niet meegeteld, op", "not counted, on"),
+            tr("dubbel getekende elementen", "double-drawn elements"),
+            fixed(len, 1, looks.language),
+            looks.length_unit(),
+            tr("niet meegeteld, op", "not counted, on"),
             layers.join(", "),
             if more > 0 { format!(" (+{more})") } else { String::new() }
         ))
+    }
+}
+
+pub(crate) fn on_another_note(objects: usize, looks: &Looks) -> Option<String> {
+    match objects {
+        0 => None,
+        1 => Some(looks.words("1 object ligt op de omtrek van een ander; hun oppervlakte telt één keer", "1 object lies on the outline of another; their area counts once").to_string()),
+        n => Some(looks.words("{} objecten liggen op de omtrek van een ander; hun oppervlakte telt één keer", "{} objects lie on the outline of another; their area counts once").replace("{}", &n.to_string())),
     }
 }
 
@@ -94,33 +192,43 @@ pub(crate) fn millimetres(v: f64, f: f64) -> i64 {
     ((v / f * 1e8).round() / 1e5).round() as i64
 }
 
+fn poly(tag: i64, pts: Vec<[i64; 4]>, closed: bool) -> Vec<i64> {
+    let n = pts.len();
+    let reversed: Vec<[i64; 4]> = (0..n)
+        .rev()
+        .map(|i| {
+            let bulge = if closed { pts[(i + n - 1) % n][3] } else if i > 0 { pts[i - 1][3] } else { 0 };
+            [pts[i][0], pts[i][1], pts[i][2], -bulge]
+        })
+        .collect();
+    let mut options = vec![pts, reversed];
+    if closed && n > 0 {
+        options = options
+            .into_iter()
+            .filter_map(|v| {
+                let first = v.iter().map(|p| &p[..3]).min()?;
+                (0..n).filter(|i| &v[*i][..3] == first).map(|start| [&v[start..], &v[..start]].concat()).min()
+            })
+            .collect();
+    }
+    let best = options.into_iter().min().unwrap_or_default();
+    let mut key = vec![tag, closed as i64];
+    key.extend(best.iter().flatten());
+    key
+}
+
+pub(crate) fn ring_key(pts: &[([f64; 2], f64)], f: f64) -> Vec<i64> {
+    let mut ring: Vec<[i64; 4]> = pts.iter().map(|(q, bulge)| [millimetres(q[0], f), millimetres(q[1], f), 0, (bulge * 1e4).round() as i64]).collect();
+    ring.dedup_by(|a, b| a[..2] == b[..2]);
+    if ring.len() > 1 && ring[0][..2] == ring[ring.len() - 1][..2] {
+        ring.pop();
+    }
+    poly(6, ring, true)
+}
+
 pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
     let mm = |v| millimetres(v, f);
     let b = |v: f64| (v * 1e4).round() as i64;
-    let poly = |tag: i64, pts: Vec<[i64; 4]>, closed: bool| -> Vec<i64> {
-        let n = pts.len();
-        let reversed: Vec<[i64; 4]> = (0..n)
-            .rev()
-            .map(|i| {
-                let bulge = if closed { pts[(i + n - 1) % n][3] } else if i > 0 { pts[i - 1][3] } else { 0 };
-                [pts[i][0], pts[i][1], pts[i][2], -bulge]
-            })
-            .collect();
-        let mut options = vec![pts.clone(), reversed];
-        if closed && n > 0 {
-            options = options
-                .into_iter()
-                .map(|v| {
-                    let start = (0..n).min_by_key(|&i| (v[i][0], v[i][1], v[i][2])).unwrap_or(0);
-                    v[start..].iter().chain(v[..start].iter()).copied().collect()
-                })
-                .collect();
-        }
-        let best = options.into_iter().min().unwrap_or_default();
-        let mut key = vec![tag, closed as i64];
-        key.extend(best.iter().flatten());
-        key
-    };
     match e {
         EntityType::Line(l) => Some(poly(1, vec![[mm(l.start.x), mm(l.start.y), mm(l.start.z), 0], [mm(l.end.x), mm(l.end.y), mm(l.end.z), 0]], false)),
         EntityType::LwPolyline(p) if p.vertices.len() >= 2 => {
@@ -135,8 +243,14 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
         }
         EntityType::Arc(_) => None,
         EntityType::Circle(c) => Some(vec![5, mm(c.center.x), mm(c.center.y), mm(c.center.z), mm(c.radius)]),
+        EntityType::Ellipse(e) => {
+            let mut key = vec![8];
+            key.extend([e.center.x, e.center.y, e.center.z, e.major_axis.x, e.major_axis.y, e.major_axis.z].map(mm));
+            key.extend([e.minor_axis_ratio, e.start_parameter, e.end_parameter, e.normal.z].map(b));
+            Some(key)
+        }
         EntityType::Hatch(h) => {
-            let mut rings: Vec<Vec<i64>> = hatch_paths(h).iter().map(|(pts, _)| poly(6, pts.iter().map(|(q, bulge)| [mm(q[0]), mm(q[1]), 0, b(*bulge)]).collect(), true)).collect();
+            let mut rings: Vec<Vec<i64>> = hatch_paths(h).iter().map(|pts| poly(6, pts.iter().map(|(q, bulge)| [mm(q[0]), mm(q[1]), 0, b(*bulge)]).collect(), true)).collect();
             rings.sort();
             let mut key = vec![6, rings.len() as i64];
             for r in rings {
@@ -149,10 +263,374 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
     }
 }
 
+fn block_key(i: &Insert, f: f64) -> Vec<i64> {
+    use std::hash::{Hash, Hasher};
+    let mut written = std::collections::hash_map::DefaultHasher::new();
+    i.block_name.hash(&mut written);
+    i.attributes.iter().for_each(|a| (&a.tag, &a.value).hash(&mut written));
+    let (at, normal) = (i.insert_point, i.normal);
+    let mut key = vec![7, written.finish() as i64, i.column_count.into(), i.row_count.into()];
+    key.extend([at.x, at.y, at.z, i.column_spacing, i.row_spacing].map(|v| millimetres(v, f)));
+    key.extend([i.x_scale(), i.y_scale(), i.z_scale(), i.rotation, normal.x, normal.y, normal.z].map(|v| (v * 1e4).round() as i64));
+    key
+}
+
 fn boundary_hatch(e: &EntityType) -> Option<&Hatch> {
     let EntityType::Hatch(h) = e else { return None };
     let p = nlcs::parse_layer(&e.common().layer).ok()?;
     (p.group == "ZZ" && p.object == "GRENS" && p.element == "A").then_some(&**h)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Body {
+    length: f64,
+    area: f64,
+    volume: f64,
+}
+
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+fn body(m: &Mesh) -> Body {
+    let Some(o) = m.vertices.first().copied() else { return Body::default() };
+    let at = |i: usize| -> [f64; 3] { [m.vertices[i].x - o.x, m.vertices[i].y - o.y, m.vertices[i].z - o.z] };
+    let faces: Vec<&[usize]> = m.faces.iter().map(|f| f.vertices.as_slice()).filter(|f| f.len() > 2 && f.iter().all(|i| *i < m.vertices.len())).collect();
+    let mut parent: Vec<usize> = (0..m.vertices.len()).collect();
+    let mut open: HashMap<(usize, usize), i32> = HashMap::new();
+    for f in &faces {
+        for (i, a) in f.iter().enumerate() {
+            let b = f[(i + 1) % f.len()];
+            let (ra, rb) = (root(&mut parent, *a), root(&mut parent, b));
+            parent[ra] = rb;
+            *open.entry((*a, b)).or_default() += 1;
+            *open.entry((b, *a)).or_default() -= 1;
+        }
+    }
+    open.retain(|_, n| *n > 0);
+    let mut rim: Vec<usize> = (0..m.vertices.len()).collect();
+    for (a, b) in open.keys() {
+        let (ra, rb) = (root(&mut rim, *a), root(&mut rim, *b));
+        rim[ra.max(rb)] = ra.min(rb);
+    }
+
+    #[derive(Default)]
+    struct Piece {
+        volume: f64,
+        up: f64,
+        down: f64,
+        along: f64,
+        sides: usize,
+    }
+    let six_volumes = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+        a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+    };
+    let mut pieces: HashMap<usize, Piece> = HashMap::new();
+    for f in &faces {
+        let piece = pieces.entry(root(&mut parent, f[0])).or_default();
+        for i in 1..f.len() - 1 {
+            let (a, b, c) = (at(f[0]), at(f[i]), at(f[i + 1]));
+            piece.volume += six_volumes(a, b, c) / 6.0;
+            let plan = ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2.0;
+            if plan > 0.0 { piece.up += plan } else { piece.down -= plan }
+        }
+        if let [a, b, c, d] = **f {
+            let along = |i: usize, j: usize| (at(j)[0] - at(i)[0]).hypot(at(j)[1] - at(i)[1]);
+            piece.along += (along(b, c) + along(d, a)) / 2.0;
+            piece.sides += 1;
+        }
+    }
+    for ((a, b), n) in &open {
+        let apex = at(root(&mut rim, *a));
+        let volume = six_volumes(at(*b), at(*a), apex) / 6.0;
+        pieces.entry(root(&mut parent, *a)).or_default().volume += volume * f64::from(*n);
+    }
+    pieces.into_values().fold(Body::default(), |sum, p| Body {
+        length: sum.length + if p.sides > 0 { p.along / p.sides as f64 } else { 0.0 },
+        area: sum.area + if p.volume < 0.0 { p.down } else { p.up },
+        volume: sum.volume + p.volume.abs(),
+    })
+}
+
+enum Road {
+    Layer(String),
+    Kerb(String),
+    Junction { name: String, paving: Option<String> },
+    Underside,
+}
+
+fn road(e: &EntityType, fields: &BTreeMap<String, String>) -> Option<Road> {
+    let EntityType::Mesh(_) = e else { return None };
+    let field = |k: &str| fields.get(k).cloned();
+    if fields.contains_key("corridor") {
+        return field("laag").map(Road::Layer).or_else(|| field("band").map(Road::Kerb)).or_else(|| fields.contains_key("oppervlak").then_some(Road::Underside));
+    }
+    (fields.contains_key("zijweg") || fields.contains_key("rotonde")).then(|| Road::Junction { name: field("kruispunt").or_else(|| field("rotonde")).unwrap_or_default(), paving: field("verharding") })
+}
+
+pub(crate) struct RoadLines {
+    paved: HashSet<String>,
+    kerbs: HashSet<String>,
+    corridor: HashSet<Handle>,
+    junction_edges: Vec<Corner>,
+    returns: HashSet<Handle>,
+    along_a_counted_axis: HashSet<Handle>,
+    unit: f64,
+}
+
+struct Course {
+    sections: Vec<Station>,
+    slack: f64,
+}
+
+struct Station {
+    point: [f64; 2],
+    heading: Option<Heading>,
+}
+
+#[derive(Clone, Copy)]
+enum Heading {
+    Along(f64),
+    AlongOrBack(f64),
+}
+
+struct Pass {
+    station: f64,
+    runs_as_drawn: Option<bool>,
+}
+
+struct EdgeLine<'a> {
+    layer: &'a str,
+    points: Vec<[f64; 2]>,
+}
+
+impl Course {
+    fn of(line: &EntityType, lines_in_3d: &HashMap<u64, EdgeLine>) -> Option<Course> {
+        let drawn = Alignment::from_entity(line)?;
+        let slack = 1e-5 * drawn.length();
+        let points: Vec<[f64; 2]> = drawn.seg_starts().into_iter().chain([drawn.length()]).map(|s| drawn.at(s).0).collect();
+        let apart = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| distance(*p, *q) > slack);
+        let own = line.common().handle.value();
+        let before = (1..own).map_while(|n| lines_in_3d.get(&(own - n)));
+        let after = (1..u64::MAX - own).map_while(|n| lines_in_3d.get(&(own + n)));
+        let mut edges: Vec<&EdgeLine> = before.collect();
+        edges.reverse();
+        edges.extend(after);
+        edges.retain(|edge| apart(&edge.points, &points));
+        let left_and_right = edges.iter().enumerate().find_map(|(i, left)| edges[i + 1..].iter().find(|right| right.layer == left.layer && apart(&left.points, &right.points)).map(|right| (left, right)));
+        let square_to = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).atan2(b[0] - a[0]) + FRAC_PI_2;
+        let heading = |i: usize| match left_and_right {
+            Some((left, right)) => Some(Heading::Along(square_to(left.points[i], right.points[i]))),
+            None => edges.first().map(|edge| Heading::AlongOrBack(square_to(points[i], edge.points[i]))),
+        };
+        Some(Course { sections: points.iter().enumerate().map(|(i, point)| Station { point: *point, heading: heading(i) }).collect(), slack })
+    }
+
+    fn follows(&self, axis: &Alignment, unit: f64) -> bool {
+        (self.is_passed_in_order(axis, 1.0) || self.is_passed_in_order(axis, -1.0)) && self.has_a_section_at_every_change(axis, unit)
+    }
+
+    fn is_passed_in_order(&self, axis: &Alignment, way: f64) -> bool {
+        const STRAIGHT: f64 = 1.0;
+        const JUST_UNDER_HALF_A_TURN: f64 = 1.5;
+        let length = axis.length();
+        let closed = distance(axis.at(0.0).0, axis.at(length).0) <= self.slack;
+        let Some((first, rest)) = self.sections.split_first() else { return false };
+        self.passes(first, axis, way).into_iter().any(|start| {
+            let further = |s: f64| if closed && s - start.station <= self.slack { s - start.station + length } else { s - start.station };
+            let mut last = Pass { station: 0.0, ..start };
+            self.sections.iter().zip(rest).all(|(here, section)| {
+                let ahead = self.passes(section, axis, way).into_iter().map(|pass| Pass { station: further(pass.station), ..pass });
+                let Some(next) = ahead.filter(|pass| pass.station > last.station).min_by(|a, b| a.station.total_cmp(&b.station)) else { return false };
+                let longest_by_chord = match last.runs_as_drawn {
+                    Some(true) => f64::INFINITY,
+                    Some(false) => STRAIGHT,
+                    None => JUST_UNDER_HALF_A_TURN,
+                };
+                let goes_there = next.station - last.station <= longest_by_chord * distance(here.point, section.point) + self.slack;
+                last = next;
+                goes_there
+            })
+        })
+    }
+
+    fn passes(&self, section: &Station, axis: &Alignment, way: f64) -> Vec<Pass> {
+        const COSINE_OF_THE_SAME_HEADING: f64 = 1.0 - 5e-7;
+        let pass = |(start, seg): (f64, &Seg)| {
+            let (s, _, away) = seg.project(section.point);
+            let direction = seg.at(s).1 + if way < 0.0 { PI } else { 0.0 };
+            let turned = section.heading.map(|(Heading::Along(heading) | Heading::AlongOrBack(heading))| (direction - heading).cos());
+            let runs_as_drawn = turned.filter(|_| matches!(section.heading, Some(Heading::Along(_)))).map(|cosine| cosine > 0.0);
+            (away <= self.slack && turned.is_none_or(|cosine| cosine.abs() >= COSINE_OF_THE_SAME_HEADING)).then_some(Pass { station: way * (start + s), runs_as_drawn })
+        };
+        axis.seg_starts().into_iter().zip(&axis.segs).filter_map(pass).collect()
+    }
+
+    fn has_a_section_at_every_change(&self, axis: &Alignment, unit: f64) -> bool {
+        const SECTIONS_MERGE_WITHIN_M: f64 = 0.06;
+        const SECTIONS_MERGE_WITHIN_INTERVAL: f64 = 1e-3;
+        let interval = self.sections.windows(2).map(|pair| distance(pair[0].point, pair[1].point)).fold(0.0, f64::max);
+        let near = SECTIONS_MERGE_WITHIN_M * unit + SECTIONS_MERGE_WITHIN_INTERVAL * interval;
+        let stations: Vec<f64> = self.sections.iter().map(|section| axis.station_offset(section.point).0).collect();
+        let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
+        let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        axis.marks().iter().filter(|mark| first < mark.s && mark.s < last).all(|mark| {
+            let change = axis.at(mark.s).0;
+            self.sections.iter().any(|section| distance(section.point, change) <= near)
+        })
+    }
+}
+
+fn along_a_counted_axis(doc: &CadDocument, axes: &[(Handle, Alignment)], drawn_again: &[(&EntityType, Option<Handle>)], unit: f64) -> HashSet<Handle> {
+    let (of_a_counted_axis, others): (Vec<_>, Vec<_>) = drawn_again.iter().partition(|(_, made_for)| axes.iter().any(|(axis, _)| Some(*axis) == *made_for));
+    let lines_in_3d: HashMap<u64, EdgeLine> = if others.is_empty() || axes.is_empty() {
+        HashMap::new()
+    } else {
+        let beside = doc.model_space_entities().filter(|e| !on_the_axis_layer(e) && crate::object_data::data(e).is_empty());
+        beside.filter_map(|e| if let EntityType::Polyline3D(line) = e { Some((line.common.handle.value(), EdgeLine { layer: &line.common.layer, points: line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect() })) } else { None }).collect()
+    };
+    let along = others.into_iter().filter(|(line, _)| Course::of(line, &lines_in_3d).is_some_and(|course| axes.iter().any(|(_, axis)| course.follows(axis, unit))));
+    of_a_counted_axis.into_iter().chain(along).map(|(line, _)| line.common().handle).collect()
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn is_on_object(e: &EntityType, group: &str, object: &str) -> bool {
+    nlcs::parse_layer(&e.common().layer).is_ok_and(|layer| layer.group == group && layer.object == object)
+}
+
+fn on_the_axis_layer(e: &EntityType) -> bool {
+    is_on_object(e, "AM", "AS")
+}
+
+fn captioned_section_types(doc: &CadDocument) -> HashSet<&str> {
+    let captions = doc.model_space_entities().filter(|e| matches!(e, EntityType::Text(_)) && is_on_object(e, "AL", "PROFIELBALK"));
+    captions.filter_map(|e| crate::object_data::value(e, "profieltype")).collect()
+}
+
+impl RoadLines {
+    pub(crate) fn of(doc: &CadDocument, unit: f64, counted: &dyn Fn(&EntityType) -> bool) -> RoadLines {
+        let corridor = crate::bridge::index_read().into_iter().filter(|(kind, ..)| kind == "corridor").flat_map(|(_, _, hs)| hs).collect();
+        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), along_a_counted_axis: HashSet::new(), unit };
+        let mut arcs = Vec::new();
+        let mut loose = Vec::new();
+        let mut axes = Vec::new();
+        let mut drawn_again = Vec::new();
+        for e in doc.model_space_entities().filter(|e| counted(e)) {
+            let fields = crate::object_data::data(e);
+            if on_the_axis_layer(e) {
+                if stands_for_axis(e) {
+                    drawn_again.push((e, fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok())));
+                } else {
+                    axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+                }
+            }
+            match road(e, &fields) {
+                Some(Road::Layer(_)) => {
+                    lines.paved.insert(e.common().layer.clone());
+                }
+                Some(Road::Kerb(_)) => {
+                    lines.kerbs.insert(e.common().layer.clone());
+                }
+                Some(Road::Junction { paving: Some(layer), .. }) => {
+                    lines.paved.insert(layer);
+                }
+                _ => {}
+            }
+            if fields.contains_key("zijweg") {
+                if let Some(c) = corner(e) {
+                    lines.junction_edges.push(c);
+                    arcs.push(e);
+                }
+            } else if fields.is_empty() {
+                loose.push(e);
+            }
+        }
+        lines.along_a_counted_axis = along_a_counted_axis(doc, &axes, &drawn_again, unit);
+        lines.returns = return_lines(&arcs, &loose, 0.001 * unit).drawn;
+        lines
+    }
+
+    fn same(&self, a: [f64; 2], b: [f64; 2]) -> bool {
+        (a[0] - b[0]).hypot(a[1] - b[1]) < 0.001 * self.unit
+    }
+
+    pub(crate) fn designed(&self, e: &EntityType) -> bool {
+        self.corridor.contains(&e.common().handle) || self.returns.contains(&e.common().handle)
+    }
+
+    fn drawn_elsewhere(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
+        if self.along_a_counted_axis.contains(&e.common().handle) {
+            return true;
+        }
+        let layer = &e.common().layer;
+        if self.corridor.contains(&e.common().handle) {
+            return self.paved.contains(layer) || self.kerbs.contains(layer);
+        }
+        if matches!(e, EntityType::LwPolyline(_)) && fields.contains_key("zijweg") && self.paved.contains(layer) {
+            return true;
+        }
+        if let Some((centre, start, radius)) = corner(e).filter(|_| fields.contains_key("zijweg")) {
+            return self.junction_edges.iter().any(|(c, s, r)| {
+                let cross = (start[0] - centre[0]) * (s[1] - c[1]) - (start[1] - centre[1]) * (s[0] - c[0]);
+                self.same(*c, centre) && *r < radius - 0.001 * self.unit && cross.abs() < 0.001 * self.unit * radius
+            });
+        }
+        self.designed(e)
+    }
+}
+
+type Corner = ([f64; 2], [f64; 2], f64);
+
+pub(crate) struct ReturnLines {
+    pub drawn: HashSet<Handle>,
+    pub origin_unknown: Vec<Handle>,
+}
+
+pub(crate) fn return_lines(arcs: &[&EntityType], loose: &[&EntityType], tolerance: f64) -> ReturnLines {
+    let starts: Vec<(&str, [f64; 2])> = arcs.iter().filter_map(|e| Some((e.common().layer.as_str(), corner(e)?.1))).collect();
+    let mut along: Vec<&EntityType> = loose
+        .iter()
+        .copied()
+        .filter(|e| {
+            let EntityType::Polyline3D(p) = e else { return false };
+            let Some(first) = p.vertices.first().map(|v| v.position) else { return false };
+            starts.iter().any(|(layer, s)| *layer == e.common().layer && (s[0] - first.x).hypot(s[1] - first.y) < tolerance)
+        })
+        .collect();
+    along.sort_by_key(|e| e.common().handle);
+    let mut series: HashMap<u64, &str> = arcs.iter().map(|e| (e.common().handle.value(), e.common().layer.as_str())).collect();
+    let mut found = ReturnLines { drawn: HashSet::new(), origin_unknown: Vec::new() };
+    for e in along {
+        let (handle, layer) = (e.common().handle, e.common().layer.as_str());
+        if series.get(&handle.value().wrapping_sub(1)) == Some(&layer) {
+            series.insert(handle.value(), layer);
+            found.drawn.insert(handle);
+        } else {
+            found.origin_unknown.push(handle);
+        }
+    }
+    found
+}
+
+pub(crate) fn corner(e: &EntityType) -> Option<Corner> {
+    let EntityType::LwPolyline(p) = e else { return None };
+    let [a, b] = p.vertices.as_slice() else { return None };
+    if p.is_closed || a.bulge.abs() < 1e-9 {
+        return None;
+    }
+    let (x, y) = (b.location.x - a.location.x, b.location.y - a.location.y);
+    let chord = x.hypot(y);
+    let to_centre = (1.0 / a.bulge - a.bulge) / 4.0;
+    let centre = [(a.location.x + b.location.x) / 2.0 - y * to_centre, (a.location.y + b.location.y) / 2.0 + x * to_centre];
+    let radius = chord * (1.0 + a.bulge * a.bulge) / (4.0 * a.bulge.abs());
+    Some((centre, [a.location.x, a.location.y], radius))
 }
 
 pub fn measure(e: &EntityType) -> (f64, f64, bool) {
@@ -206,7 +684,7 @@ pub fn measure(e: &EntityType) -> (f64, f64, bool) {
             (pts.windows(2).map(|w| dist3(w[0], w[1])).sum(), 0.0, false)
         }
         EntityType::Hatch(h) => {
-            let len = if boundary_hatch(e).is_some() { hatch_paths(h).iter().map(|(pts, _)| ring_measure(pts, true).0).sum() } else { 0.0 };
+            let len = if boundary_hatch(e).is_some() { hatch_paths(h).iter().map(|pts| ring_measure(pts, true).0).sum() } else { 0.0 };
             (len, hatch_area(h), true)
         }
         EntityType::Solid(s) => {
@@ -216,6 +694,11 @@ pub fn measure(e: &EntityType) -> (f64, f64, bool) {
         }
         _ => (0.0, 0.0, false),
     }
+}
+
+fn plan_area(m: &Mesh) -> f64 {
+    let at = |i: usize| ([m.vertices[i].x, m.vertices[i].y], 0.0);
+    m.faces.iter().map(|f| ring_measure(&f.vertices.iter().map(|i| at(*i)).collect::<Vec<_>>(), true).1).sum()
 }
 
 fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -245,11 +728,11 @@ fn ring_measure(pts: &[([f64; 2], f64)], closed: bool) -> (f64, f64, bool) {
             twice_area += 2.0 * segment * bulge.signum();
         }
     }
-    let area = if closed && n > 2 { (twice_area / 2.0).abs() } else { 0.0 };
+    let area = if closed { (twice_area / 2.0).abs() } else { 0.0 };
     (len, area, closed)
 }
 
-fn hatch_paths(h: &Hatch) -> Vec<(Vec<([f64; 2], f64)>, bool)> {
+fn hatch_paths(h: &Hatch) -> Vec<Ring> {
     let mut paths = Vec::new();
     for path in &h.paths {
         let mut pts: Vec<([f64; 2], f64)> = Vec::new();
@@ -301,52 +784,650 @@ fn hatch_paths(h: &Hatch) -> Vec<(Vec<([f64; 2], f64)>, bool)> {
                 }
             }
         }
-        if pts.len() > 2 {
-            let outer = path.flags.is_external() || path.flags.is_outermost();
-            paths.push((pts, outer));
+        if pts.len() > 1 {
+            paths.push(pts);
         }
     }
     paths
 }
 
-fn hatch_area(h: &Hatch) -> f64 {
-    let mut areas: Vec<(f64, bool)> = hatch_paths(h).iter().map(|(pts, outer)| (ring_measure(pts, true).1, *outer)).collect();
-    if areas.is_empty() {
-        return 0.0;
+struct Edge {
+    ring: Ring,
+    area: f64,
+    extent: [f64; 4],
+}
+
+impl Edge {
+    fn halfway_sides(&self) -> impl Iterator<Item = ([f64; 2], f64)> + '_ {
+        self.ring.iter().zip(self.ring.iter().cycle().skip(1)).map(|((a, bulge), (b, _))| {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let halfway = [(a[0] + b[0] + dy * bulge) / 2.0, (a[1] + b[1] - dx * bulge) / 2.0];
+            (halfway, if *bulge == 0.0 { dx.hypot(dy) } else { 0.0 })
+        })
     }
-    if !areas.iter().any(|(_, o)| *o) {
-        let max = areas.iter().map(|(a, _)| *a).fold(0.0, f64::max);
-        let mut marked = false;
-        for a in &mut areas {
-            if !marked && a.0 == max {
-                a.1 = true;
-                marked = true;
+}
+
+struct Filled {
+    edge: Edge,
+    islands: Vec<Edge>,
+}
+
+fn without(islands: impl Iterator<Item = f64>, area: f64) -> f64 {
+    (area - islands.sum::<f64>()).max(0.0)
+}
+
+struct Enclosed {
+    corners: Vec<[f64; 2]>,
+    inside: Option<[f64; 2]>,
+    area: f64,
+    extent: [f64; 4],
+}
+
+impl Enclosed {
+    fn by(ring: &Ring) -> Self {
+        let bulging: Vec<([f64; 3], f64)> = ring.iter().map(|(p, bulge)| ([p[0], p[1], 0.0], *bulge)).collect();
+        let corners: Vec<[f64; 2]> = crate::geoexport::bulged(&bulging, true).iter().map(|p| [p[0], p[1]]).collect();
+        Enclosed { inside: crate::gis::vector::label_point(&corners), extent: extent_of(&corners), corners, area: ring_measure(ring, true).1 }
+    }
+
+    fn lies_in(&self, other: &Enclosed) -> bool {
+        self.area < other.area && self.inside.is_some_and(|p| is_in(p, other.extent) && crate::gis::vector::point_in_ring(p, &other.corners))
+    }
+}
+
+fn is_in([x, y]: [f64; 2], [x0, y0, x1, y1]: [f64; 4]) -> bool {
+    x0 <= x && x <= x1 && y0 <= y && y <= y1
+}
+
+fn rings_around(rings: &[Enclosed]) -> Vec<Vec<usize>> {
+    let mut around = vec![Vec::new(); rings.len()];
+    let mut from_the_left: Vec<usize> = (0..rings.len()).collect();
+    from_the_left.sort_by(|a, b| rings[*a].extent[0].total_cmp(&rings[*b].extent[0]));
+    let mut points: Vec<(f64, usize)> = rings.iter().enumerate().filter_map(|(i, ring)| Some((ring.inside?[0], i))).collect();
+    points.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut to_come = from_the_left.into_iter().peekable();
+    let mut here: Vec<usize> = Vec::new();
+    for (x, i) in points {
+        here.extend(std::iter::from_fn(|| to_come.next_if(|other| rings[*other].extent[0] <= x)));
+        here.retain(|other| rings[*other].extent[2] >= x);
+        around[i] = here.iter().copied().filter(|other| rings[i].lies_in(&rings[*other])).collect();
+    }
+    around
+}
+
+fn filled_by(h: &Hatch) -> Vec<Filled> {
+    let rings = hatch_paths(h);
+    let enclosed: Vec<Enclosed> = rings.iter().map(Enclosed::by).collect();
+    let around = rings_around(&enclosed);
+    let deepest_drawn = match h.style {
+        HatchStyleType::Normal => usize::MAX,
+        HatchStyleType::Outer => 1,
+        HatchStyleType::Ignore => 0,
+    };
+    let edge = |i: usize| Edge { ring: rings[i].clone(), area: enclosed[i].area, extent: enclosed[i].extent };
+    let drawn = |i: &usize| around[*i].len() <= deepest_drawn;
+    let mut islands: Vec<Vec<usize>> = vec![Vec::new(); rings.len()];
+    for i in (0..rings.len()).filter(drawn) {
+        around[i].iter().filter(|other| around[**other].len() + 1 == around[i].len()).for_each(|other| islands[*other].push(i));
+    }
+    (0..rings.len()).filter(drawn).filter(|i| around[*i].len() % 2 == 0).map(|i| Filled { edge: edge(i), islands: islands[i].iter().copied().map(edge).collect() }).collect()
+}
+
+fn hatch_area(h: &Hatch) -> f64 {
+    area_of(&filled_by(h))
+}
+
+fn area_of(filled: &[Filled]) -> f64 {
+    filled.iter().map(|part| without(part.islands.iter().map(|island| island.area), part.edge.area)).sum()
+}
+
+struct Things {
+    rows: Vec<Row>,
+    past_edge: usize,
+    on_another: usize,
+    drawn: HashSet<Handle>,
+}
+
+fn known_record(e: &EntityType, kinds: &Kinds) -> bool {
+    matches!(record::of(e), Some(Read::Thing(r)) if kinds.get(&r.kind).is_some())
+}
+
+fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<Handle>>) -> Things {
+    let mut drawn: HashSet<Handle> = doc.model_space_entities().filter(|e| identity::view_of(e).is_some()).map(|e| e.common().handle).collect();
+    let recorded: Vec<&EntityType> = doc.model_space_entities().filter(|e| !drawn.contains(&e.common().handle) && record::carried_by(e)).collect();
+    if recorded.is_empty() {
+        return Things { rows: Vec::new(), past_edge: 0, on_another: 0, drawn };
+    }
+    let kinds = crate::things::copies::kinds_or_shipped();
+    let ids = identity::Identities::read(doc, Uuid::nil());
+    let mut layers: HashMap<Uuid, &str> = HashMap::new();
+    for e in recorded.into_iter().filter(|e| known_record(e, &kinds)) {
+        let c = e.common();
+        drawn.insert(c.handle);
+        if selection.is_none_or(|s| s.contains(&c.handle)) {
+            layers.entry(ids.get(c.handle).object).or_insert(&c.layer);
+        }
+    }
+    let mut rows: BTreeMap<(String, String, String), Row> = BTreeMap::new();
+    let area = crate::bridge::site().map(|s| s.drawing_rect(f));
+    let (mut past_edge, mut on_another) = (0, 0);
+    let mut counted = areas::Counted::default();
+    for s in crate::things::views::things(doc) {
+        let (Some(kind), Some(layer)) = (kinds.get(&s.record.kind), layers.get(&s.id)) else { continue };
+        let role = nlcs::parse_layer(layer).ok();
+        let stated = crate::things::place::status_of(&s.record);
+        let status = match &role {
+            Some(r) if stated != Status::Unknown || r.status != nlcs::Status::B => r.status.code(),
+            _ => looks.status_word(stated),
+        }.to_string();
+        let rules = rules(kind);
+        let row_key = (layer.to_string(), kind.kind.clone(), status.clone());
+        let row = rows.entry(row_key.clone()).or_insert_with(|| Row {
+            layer: layer.to_string(),
+            status,
+            discipline: role.as_ref().map(|r| r.discipline.clone()).unwrap_or_default(),
+            group: role.map(|r| r.group).unwrap_or_default(),
+            object: looks.kind_name(kind),
+            quantity_unit: match rules.last() {
+                Some(Rule::Area) => "m2",
+                Some(Rule::Length) => "m",
+                _ => "st",
+            }
+            .into(),
+            kind: kind.kind.clone(),
+            rules: rules.clone(),
+            ..Default::default()
+        });
+        row.count += 1;
+        past_edge += usize::from(rules != [Rule::Count] && area.is_some_and(|a| s.geometry.runs_past(a)));
+        if rules.contains(&Rule::Length) {
+            row.length += s.length / f;
+        }
+        if rules.contains(&Rule::Area) {
+            row.closed += 1;
+            if counted.before(row_key, areas::outline(&s.geometry, f), s.area) {
+                on_another += 1;
+            } else {
+                row.area += s.area / (f * f);
             }
         }
     }
-    let outer: f64 = areas.iter().filter(|(_, o)| *o).map(|(a, _)| a).sum();
-    let inner: f64 = areas.iter().filter(|(_, o)| !*o).map(|(a, _)| a).sum();
-    (outer - inner).max(0.0)
+    Things { rows: rows.into_values().collect(), past_edge, on_another, drawn }
+}
+
+type Ring = Vec<([f64; 2], f64)>;
+
+fn closed_ring(e: &EntityType) -> Option<Ring> {
+    match e {
+        EntityType::LwPolyline(p) if p.is_closed => Some(p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect()),
+        EntityType::Polyline2D(p) if p.flags.is_closed() => Some(p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge)).collect()),
+        EntityType::Polyline3D(p) if p.flags.closed => Some(p.vertices.iter().map(|v| ([v.position.x, v.position.y], 0.0)).collect()),
+        _ => None,
+    }
+}
+
+const ON_THE_OUTLINE_M: f64 = 0.002;
+const LOST_BETWEEN_CORNERS: f64 = 0.02;
+
+fn between_curve_and_chord(chord: f64, radius: f64) -> f64 {
+    radius - (radius * radius - (chord / 2.0).min(radius).powi(2)).sqrt()
+}
+
+fn from_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2], bulge: f64) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let chord = dx.hypot(dy);
+    let to = |q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+    if chord == 0.0 {
+        return to(a);
+    }
+    if bulge.abs() < 1e-12 {
+        let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (chord * chord)).clamp(0.0, 1.0);
+        return to([a[0] + t * dx, a[1] + t * dy]);
+    }
+    let towards_centre = (1.0 - bulge * bulge) / (4.0 * bulge);
+    let centre = [(a[0] + b[0]) / 2.0 - dy * towards_centre, (a[1] + b[1]) / 2.0 + dx * towards_centre];
+    let radius = (a[0] - centre[0]).hypot(a[1] - centre[1]);
+    let angle = |q: [f64; 2]| (q[1] - centre[1]).atan2(q[0] - centre[0]);
+    let turned = ((angle(p) - angle(a)) * bulge.signum()).rem_euclid(2.0 * PI);
+    if turned <= 4.0 * bulge.abs().atan() { (to(centre) - radius).abs() } else { to(a).min(to(b)) }
+}
+
+struct Drawn<'a> {
+    round: Option<&'a EntityType>,
+    handle: Handle,
+    edge: Edge,
+    around: [f64; 2],
+    reach: f64,
+}
+
+impl<'a> Drawn<'a> {
+    fn of(e: &'a EntityType) -> Option<Self> {
+        let (round, ring, around) = match e {
+            EntityType::Circle(c) => (Some(e), Ring::new(), [c.center.x, c.center.y]),
+            EntityType::Ellipse(oval) => (Some(e), Ring::new(), [oval.center.x, oval.center.y]),
+            _ => closed_ring(e).and_then(|ring| ring.first().map(|(start, _)| *start).map(|start| (None, ring, start)))?,
+        };
+        let (length, area, closed) = measure(e);
+        let reach = length / 2.0;
+        let extent = match round {
+            Some(_) => extent_of(&[-1.0, 1.0].map(|side| [0, 1].map(|axis| around[axis] + side * reach))),
+            None => Enclosed::by(&ring).extent,
+        };
+        closed.then_some(Drawn { round, handle: e.common().handle, edge: Edge { ring, area, extent }, around, reach })
+    }
+
+    fn by_hatch(handle: Handle, edge: Edge) -> Self {
+        let around = edge.ring.first().map_or([0.0; 2], |(start, _)| *start);
+        Drawn { round: None, handle, reach: ring_measure(&edge.ring, true).0 / 2.0, edge, around }
+    }
+
+    fn is_same_as(&self, other: &Drawn, f: f64) -> bool {
+        self.is_followed_by(&other.edge, f) || other.is_followed_by(&self.edge, f)
+    }
+
+    fn within_reach(&self, p: [f64; 2], slack: f64) -> bool {
+        (p[0] - self.around[0]).hypot(p[1] - self.around[1]) <= self.reach + slack
+    }
+
+    fn passes(&self, p: [f64; 2], chord: f64, slack: f64, side: &mut usize) -> bool {
+        match self.round {
+            Some(EntityType::Circle(c)) => ((p[0] - c.center.x).hypot(p[1] - c.center.y) - c.radius).abs() <= slack + between_curve_and_chord(chord, c.radius),
+            Some(EntityType::Ellipse(e)) => {
+                let long = e.major_axis.x.hypot(e.major_axis.y);
+                let (x, y) = (p[0] - e.center.x, p[1] - e.center.y);
+                let along = (x * e.major_axis.x + y * e.major_axis.y) / long;
+                let across = (y * e.major_axis.x - x * e.major_axis.y) / long;
+                (along.hypot(across / e.minor_axis_ratio) - long).abs() <= (slack + between_curve_and_chord(chord, long * e.minor_axis_ratio * e.minor_axis_ratio)) / e.minor_axis_ratio
+            }
+            _ => {
+                let sides = self.edge.ring.len();
+                let mut nearest_first = (0..=sides / 2).flat_map(|step| [*side + step, *side + sides - step]).map(|i| i % sides);
+                let on_it = |i: &usize| {
+                    let ((a, bulge), (b, _)) = (self.edge.ring[*i], self.edge.ring[(*i + 1) % sides]);
+                    let radius = (b[0] - a[0]).hypot(b[1] - a[1]) * (1.0 + bulge * bulge) / (4.0 * bulge.abs());
+                    let beside = if bulge == 0.0 { 0.0 } else { between_curve_and_chord(chord, radius) };
+                    from_segment(p, a, b, bulge) <= slack + beside
+                };
+                let found = nearest_first.find(on_it);
+                *side = found.unwrap_or(*side);
+                found.is_some()
+            }
+        }
+    }
+
+    fn is_followed_by(&self, hatch: &Edge, f: f64) -> bool {
+        let slack = ON_THE_OUTLINE_M * f;
+        let mut side = 0;
+        (hatch.area - self.edge.area).abs() <= LOST_BETWEEN_CORNERS * self.edge.area
+            && hatch.ring.iter().all(|(p, _)| self.within_reach(*p, slack))
+            && hatch.ring.iter().all(|(p, _)| self.passes(*p, 0.0, slack, &mut side))
+            && hatch.halfway_sides().all(|(p, chord)| self.passes(p, chord, slack, &mut side))
+    }
+}
+
+fn hash_of_data(e: &EntityType) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for record in e.common().extended_data.records().iter().filter(|r| ![identity::APP, crate::object_data::PART_APP].contains(&r.application_name.as_str())) {
+        format!("{record:?}").hash(&mut h);
+    }
+    h.finish()
+}
+
+fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
+    let area = |h: Handle| doc.get_entity(h).map_or(0.0, |e| measure(e).1);
+    let filled: HashSet<Handle> = found.net.keys().copied().collect();
+    for hole in areas::holes(doc, entities, f) {
+        if !filled.contains(&hole.outline) {
+            let ring = doc.get_entity(hole.handle).and_then(closed_ring).unwrap_or_default();
+            found.leave_out(hole.outline, &ring, f);
+            *found.net.entry(hole.outline).or_insert_with(|| area(hole.outline)) -= area(hole.handle);
+        }
+        found.holes.insert(hole.handle);
+    }
+}
+
+struct Area<'a> {
+    object: &'a [String; 4],
+    edge: Drawn<'a>,
+    counted_by: Handle,
+    islands: Vec<Drawn<'a>>,
+}
+
+impl Area<'_> {
+    fn filled(&self) -> f64 {
+        without(self.islands.iter().map(|island| island.edge.area), self.edge.edge.area)
+    }
+}
+
+struct Around<'a> {
+    outline: Drawn<'a>,
+    corners: Vec<[f64; 2]>,
+}
+
+impl<'a> Around<'a> {
+    fn of(e: &'a EntityType) -> Option<Self> {
+        let outline = Drawn::of(e)?;
+        let corners = Enclosed::by(&outline.edge.ring).corners;
+        Some(Around { outline, corners })
+    }
+
+    fn encloses(&self, p: [f64; 2]) -> bool {
+        match self.outline.round {
+            Some(EntityType::Circle(c)) => (p[0] - c.center.x).hypot(p[1] - c.center.y) <= c.radius,
+            Some(EntityType::Ellipse(e)) => {
+                let (x, y, long) = (p[0] - e.center.x, p[1] - e.center.y, e.major_axis.x.hypot(e.major_axis.y));
+                let along = (x * e.major_axis.x + y * e.major_axis.y) / long;
+                let across = (y * e.major_axis.x - x * e.major_axis.y) / long;
+                along.hypot(across / e.minor_axis_ratio) <= long
+            }
+            _ => crate::gis::vector::point_in_ring(p, &self.corners),
+        }
+    }
+
+    fn holds(&self, part: &Edge, f: f64) -> bool {
+        let slack = ON_THE_OUTLINE_M * f;
+        let mut side = 0;
+        let mut within = |p: [f64; 2], chord: f64| self.encloses(p) || self.outline.passes(p, chord, slack, &mut side);
+        let (around, extent) = (self.outline.edge.extent, part.extent);
+        (0..2).all(|axis| around[axis] <= extent[axis] + slack && around[axis + 2] >= extent[axis + 2] - slack)
+            && part.ring.iter().all(|(p, _)| within(*p, 0.0))
+            && part.halfway_sides().all(|(p, chord)| within(p, chord))
+    }
+}
+
+fn extent_of(points: &[[f64; 2]]) -> [f64; 4] {
+    points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
+}
+
+fn touch(a: [f64; 4], b: [f64; 4], slack: f64) -> bool {
+    (0..2).all(|axis| a[axis] <= b[axis + 2] + slack && b[axis] <= a[axis + 2] + slack)
+}
+
+fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> HashMap<Handle, f64> {
+    let mut by_object: HashMap<[String; 4], Vec<&EntityType>> = parts.iter().map(|part| (part.object.clone(), Vec::new())).collect();
+    for e in entities {
+        if let Some(drawn) = by_object.get_mut(&object_drawn_by(e)) {
+            drawn.push(e);
+        }
+    }
+    let around: HashMap<&[String; 4], [Vec<Around>; 2]> = by_object
+        .iter()
+        .filter_map(|(object, drawn)| {
+            let mut outlines: Vec<Around> = drawn.iter().filter_map(|e| Around::of(e)).collect();
+            outlines.sort_by(|a, b| a.outline.edge.area.total_cmp(&b.outline.edge.area));
+            let (hatched, open): (Vec<Around>, Vec<Around>) = outlines.into_iter().partition(|around| hatched(around.outline.handle));
+            (!open.is_empty()).then_some((object, [open, hatched]))
+        })
+        .collect();
+    let mut within = HashMap::new();
+    for part in parts {
+        let Some([open, hatched]) = around.get(part.object) else { continue };
+        let area = part.edge.edge.area;
+        let nearest = |outlines: &[Around]| {
+            let larger = outlines.partition_point(|around| around.outline.edge.area < area * (1.0 - LOST_BETWEEN_CORNERS));
+            let holds = |around: &&Around| around.outline.handle != part.counted_by && around.holds(&part.edge.edge, f);
+            outlines[larger..].iter().find(holds).map(|around| (around.outline.handle, around.outline.edge.area))
+        };
+        let Some((outline, size)) = nearest(open) else { continue };
+        if nearest(hatched).is_none_or(|(_, nearer)| nearer >= size) {
+            *within.entry(outline).or_default() += part.filled();
+        }
+    }
+    within
+}
+
+struct Fills {
+    net: HashMap<Handle, f64>,
+    left_out: HashMap<Handle, u64>,
+    drawn_twice: HashSet<Handle>,
+    holes: HashSet<Handle>,
+    hatched_within: HashMap<Handle, f64>,
+    hatched: HashMap<Handle, f64>,
+}
+
+impl Fills {
+    fn leave_out(&mut self, outline: Handle, hole: &Ring, f: f64) {
+        let holes = self.left_out.entry(outline).or_default();
+        *holes = holes.wrapping_add(areas::hashed(&ring_key(hole, f)));
+    }
+}
+
+fn object_drawn_by(e: &EntityType) -> [String; 4] {
+    let layer = e.common().layer.to_uppercase();
+    match nlcs::parse_layer(&layer) {
+        Ok(p) => [p.status.code().to_string(), p.discipline, p.group, p.object],
+        Err(_) => [layer, String::new(), String::new(), String::new()],
+    }
+}
+
+fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: impl Fn(&EntityType) -> bool, f: f64) -> Fills {
+    let mut outlines: HashMap<_, Vec<(Handle, f64)>> = HashMap::new();
+    let mut by_object: HashMap<_, Vec<Drawn>> = HashMap::new();
+    let mut hatches = Vec::new();
+    let mut symbols: HashSet<Handle> = HashSet::new();
+    for e in entities.clone() {
+        if let (EntityType::Hatch(h), None) = (e, boundary_hatch(e)) {
+            hatches.push((e.common().handle, object_drawn_by(e), &**h));
+        }
+        if let Some(ring) = closed_ring(e) {
+            outlines.entry((object_drawn_by(e), ring_key(&ring, f))).or_default().push((e.common().handle, measure(e).1));
+        }
+        if matches!(e, EntityType::Hatch(_) | EntityType::Circle(_) | EntityType::Ellipse(_) | EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Polyline3D(_)) && is_symbol(e) {
+            symbols.insert(e.common().handle);
+        }
+        if let Some(drawn) = Drawn::of(e) {
+            by_object.entry(object_drawn_by(e)).or_default().push(drawn);
+        }
+    }
+    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new() };
+    let mut parts: Vec<Area> = Vec::new();
+    let mut outlined: HashMap<Handle, usize> = HashMap::new();
+    let mut without_outline: HashMap<_, Vec<([f64; 4], usize)>> = HashMap::new();
+    let mut partly = HashSet::new();
+    let mut inner = Vec::new();
+    for (handle, object, h) in &hatches {
+        let is_symbol = symbols.contains(handle);
+        let counts_it = |outline: Handle| is_symbol || !symbols.contains(&outline);
+        let drawn = |edge: &Edge| -> Vec<(Handle, f64)> {
+            let on = match outlines.get(&(object.clone(), ring_key(&edge.ring, f))) {
+                Some(on) => on.clone(),
+                None => by_object.get(object).into_iter().flatten().filter(|d| d.is_followed_by(edge, f)).map(|d| (d.handle, d.edge.area)).collect(),
+            };
+            on.into_iter().filter(|(outline, _)| counts_it(*outline)).collect()
+        };
+        let measured = |edge: Edge, on: &[(Handle, f64)]| Drawn::by_hatch(*handle, Edge { area: on.first().map_or(edge.area, |(_, area)| *area), ..edge });
+        let loose = without_outline.entry((object, is_symbol)).or_default();
+        let filled = filled_by(h);
+        found.hatched.insert(*handle, area_of(&filled));
+        let (areas, mut own) = (filled.len(), 0);
+        for Filled { edge, islands } in filled {
+            let on = drawn(&edge);
+            let edge = measured(edge, &on);
+            let mut left_open = Vec::new();
+            for island in islands {
+                let on = drawn(&island);
+                left_open.push(measured(island, &on));
+                inner.push(on);
+            }
+            let free = on.iter().map(|(outline, _)| *outline).find(|outline| !outlined.contains_key(outline));
+            let before = match (free, on.first()) {
+                (Some(_), _) => None,
+                (None, Some((outline, _))) => outlined.get(outline).copied(),
+                (None, None) => loose.iter().filter(|(there, _)| touch(*there, edge.edge.extent, ON_THE_OUTLINE_M * f)).map(|(_, i)| *i).find(|i| parts[*i].edge.is_same_as(&edge, f)),
+            };
+            if let Some(before) = before.map(|i| &mut parts[i]) {
+                let islands = before.islands.len();
+                before.islands.retain(|island| left_open.iter().any(|other| island.is_same_as(other, f)));
+                if before.islands.len() < islands {
+                    partly.insert(before.counted_by);
+                }
+                continue;
+            }
+            match free {
+                Some(outline) => {
+                    outlined.insert(outline, parts.len());
+                }
+                None => {
+                    loose.push((edge.edge.extent, parts.len()));
+                    own += 1;
+                }
+            }
+            parts.push(Area { object, edge, counted_by: free.unwrap_or(*handle), islands: left_open });
+        }
+        if own == 0 && areas > 0 {
+            found.drawn_twice.insert(*handle);
+        } else if own < areas {
+            partly.insert(*handle);
+        }
+    }
+    for part in &parts {
+        let has_outline = outlined.contains_key(&part.counted_by);
+        if has_outline || partly.contains(&part.counted_by) {
+            *found.net.entry(part.counted_by).or_default() += part.filled();
+        }
+        if has_outline {
+            part.islands.iter().for_each(|island| found.leave_out(part.counted_by, &island.edge.ring, f));
+        }
+    }
+    parts.retain(|part| !symbols.contains(&part.counted_by));
+    let areas = entities.filter(|e| !symbols.contains(&e.common().handle));
+    found.hatched_within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
+    let mut taken: HashSet<Handle> = outlined.into_keys().collect();
+    for on in inner {
+        if let Some((h, _)) = on.into_iter().find(|(h, _)| !taken.contains(h)) {
+            taken.insert(h);
+            found.holes.insert(h);
+        }
+    }
+    found
+}
+
+fn is_symbol(e: &EntityType, element: &str, klic_detail: bool, fields: &BTreeMap<String, String>) -> bool {
+    element == "S" || Part::of(e) == Some(Part::Symbol) || klic_detail && matches!(e, EntityType::Circle(_)) || fields.get("rol").is_some_and(|role| role == "put")
+}
+
+fn labels_an_object(e: &EntityType, element: &str) -> bool {
+    matches!(e, EntityType::Text(_) | EntityType::MText(_)) && !matches!(element, "S" | "T" | "M" | "L")
+}
+
+fn explains_a_sewer(e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
+    !matches!(e, EntityType::Text(_) | EntityType::MText(_)) && fields.contains_key("riool") && fields.get("rol").is_some_and(|role| role == "label")
+}
+
+#[derive(Default)]
+struct Symbols {
+    drawn: HashMap<(String, BTreeMap<String, String>), Vec<[f64; 4]>>,
+}
+
+impl Symbols {
+    fn continues(&mut self, e: &EntityType, fields: BTreeMap<String, String>) -> bool {
+        if fields.is_empty() || matches!(e, EntityType::Insert(_)) {
+            return false;
+        }
+        let extent = e.as_entity().bounding_box();
+        let extent = [extent.min.x, extent.min.y, extent.max.x, extent.max.y];
+        let centre = [(extent[0] + extent[2]) / 2.0, (extent[1] + extent[3]) / 2.0];
+        let slack = (extent[2] - extent[0]).max(extent[3] - extent[1]) * 1e-3;
+        let drawn = self.drawn.entry((e.common().layer.clone(), fields)).or_default();
+        let same_place = |b: &[f64; 4]| (0..2).all(|i| centre[i] >= b[i] - slack && centre[i] <= b[i + 2] + slack);
+        let continues = drawn.iter().any(same_place);
+        if !continues {
+            drawn.push(extent);
+        }
+        continues
+    }
+}
+
+fn object_ids(e: &EntityType) -> impl Iterator<Item = &str> {
+    ["identificatie", "bag_pnd", "lokaal_id"]
+        .into_iter()
+        .filter_map(|field| crate::object_data::value(e, field))
+        .map(|id| id.trim_start_matches("NL.IMBAG.Pand."))
+        .filter(|id| !id.is_empty())
+}
+
+fn is_in_the_bill(e: &EntityType) -> bool {
+    nlcs::parse_layer(&e.common().layer).is_ok()
+}
+
+#[derive(Default)]
+struct Bodies<'a> {
+    drawn_flat: HashSet<(&'a str, bool)>,
+    also_flat: HashSet<&'a str>,
+    counts: HashMap<&'a str, (usize, &'a str, Handle)>,
+}
+
+impl<'a> Bodies<'a> {
+    fn of(entities: impl Iterator<Item = &'a EntityType>) -> Self {
+        let mut bodies = Bodies::default();
+        for e in entities {
+            match e {
+                EntityType::Text(_) | EntityType::MText(_) => {}
+                EntityType::Mesh(_) => {
+                    let Some(id) = object_ids(e).next() else { continue };
+                    let c = e.common();
+                    let on_the_most_general_layer = (c.layer.len(), c.layer.as_str(), c.handle);
+                    bodies.counts.entry(id).and_modify(|counts| *counts = (*counts).min(on_the_most_general_layer)).or_insert(on_the_most_general_layer);
+                }
+                _ => bodies.drawn_flat.extend(object_ids(e).map(|id| (id, is_in_the_bill(e)))),
+            }
+        }
+        bodies
+    }
+
+    fn already_counts(&mut self, e: &'a EntityType) -> bool {
+        let EntityType::Mesh(_) = e else { return false };
+        let Some(id) = object_ids(e).next() else { return false };
+        if self.drawn_flat.contains(&(id, true)) || !is_in_the_bill(e) && self.drawn_flat.contains(&(id, false)) {
+            self.also_flat.insert(id);
+            return true;
+        }
+        self.counts.get(id).is_some_and(|(.., counted)| *counted != e.common().handle)
+    }
 }
 
 pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<Handle>>) -> Quantities {
     let mut rows = BTreeMap::new();
-    let mut q = Quantities { from_selection: selection.is_some(), ..Default::default() };
     let f = unit_factor.max(1e-9);
-    let mut seen: std::collections::HashMap<(String, Vec<i64>, u64), Handle> = std::collections::HashMap::new();
+    let mut q = Quantities { from_selection: selection.is_some(), unit_factor: f, ..Default::default() };
+    let things = things(doc, f, &q.looks(), selection);
+    let section_types = captioned_section_types(doc);
+    let counted = |e: &EntityType| {
+        !matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_))
+            && !things.drawn.contains(&e.common().handle)
+            && selection.is_none_or(|s| s.contains(&e.common().handle))
+            && !crate::profielkader::is_profile_graphics(e)
+            && !crate::compare::is_overlay(e)
+            && !crate::civiel::landmeten::is_cross(e)
+            && crate::object_data::value(e, "profieltype").is_none_or(|name| !section_types.contains(name))
+    };
+    let lines = RoadLines::of(doc, f, &counted);
+    let mut junctions: Vec<(String, crate::civiel::terrein::Tin)> = Vec::new();
+    let loose: Vec<&EntityType> = doc.model_space_entities().filter(|e| counted(e)).collect();
     let library_part = host::output_parts(doc, f);
-    for e in doc.model_space_entities() {
-        if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_) | EntityType::RasterImage(_)) {
-            continue;
-        }
+    let counts_as_a_symbol = |e: &EntityType| {
+        let (layer, fields) = (&e.common().layer, crate::object_data::data(e));
+        let element = nlcs::parse_layer(layer).map_or(String::new(), |p| p.element);
+        library_part(e, &fields).is_none() && is_symbol(e, &element, nlcs::is_klic_detail(layer, &fields), &fields)
+    };
+    let mut fills = fills(loose.iter().copied(), counts_as_a_symbol, f);
+    take_off_holes(doc, loose.iter().copied(), f, &mut fills);
+    let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
+    let mut counted_areas = areas::Counted::default();
+    let mut on_another = things.on_another;
+    let mut symbols = Symbols::default();
+    let mut bodies = Bodies::of(loose.iter().copied());
+    for e in loose.iter().copied() {
         let c = e.common();
-        if selection.is_some_and(|s| !s.contains(&c.handle)) {
-            continue;
-        }
-        if crate::profielkader::is_profile_graphics(e) || crate::compare::is_overlay(e) {
+        if fills.drawn_twice.contains(&c.handle) {
             continue;
         }
         let fields = crate::object_data::data(e);
+        let part = road(e, &fields);
+        if explains_a_sewer(e, &fields) || matches!(part, Some(Road::Underside)) || lines.drawn_elsewhere(e, &fields) {
+            continue;
+        }
         let primary = match library_part(e, &fields) {
             Some(part) => match part.primary {
                 Some(p) => Some(p),
@@ -354,16 +1435,33 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             },
             None => None,
         };
-        let (len, area, closed) = measure(e);
+        if part.is_none() && primary.is_none() && bodies.already_counts(e) {
+            continue;
+        }
+        if primary.is_none() && labels_an_object(e, &nlcs::parse_layer(&c.layer).map_or(String::new(), |p| p.element)) {
+            continue;
+        }
+        let (len, area, closed) = fills.hatched.get(&c.handle).map_or_else(|| measure(e), |area| (0.0, *area, true));
+        let area = fills.net.get(&c.handle).copied().unwrap_or(area);
         let klic_detail = nlcs::is_klic_detail(&c.layer, &fields);
         let library_key = primary.as_ref().map(|p| {
             let r = &p.role;
             (r.group.clone(), r.object.clone(), r.status.code(), r.discipline.clone(), r.element.clone(), p.unit())
         });
-        let row_key = (c.layer.clone(), klic_detail, library_key);
-        let row = rows.entry(row_key).or_insert_with(|| {
-            let mut r = Row { layer: c.layer.clone(), klic_detail, ..Default::default() };
-            let role = primary.as_ref().map(|p| p.role.clone()).or_else(|| nlcs::parse_layer(&c.layer).ok());
+        let layer = match &part {
+            Some(Road::Junction { paving: Some(layer), .. }) => layer.clone(),
+            _ => c.layer.clone(),
+        };
+        let material = match &part {
+            Some(Road::Layer(m) | Road::Kerb(m)) => m.clone(),
+            Some(Road::Junction { name, .. }) => name.clone(),
+            _ => String::new(),
+        };
+        let unstated = crate::gis::gwsw::Unstated::by_source(&layer, |k| fields.get(k).cloned()).words().join(", ");
+        let row_key = (layer.clone(), klic_detail, library_key, material.clone(), unstated.clone());
+        let row = rows.entry(row_key.clone()).or_insert_with(|| {
+            let role = primary.as_ref().map(|p| p.role.clone()).or_else(|| nlcs::parse_layer(&layer).ok());
+            let mut r = Row { layer, material, unstated, klic_detail, ..Default::default() };
             if let Some(p) = role {
                 r.status = p.status.code().into();
                 r.discipline = p.discipline;
@@ -373,18 +1471,39 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             }
             r
         });
+        if let (Some(part), EntityType::Mesh(m)) = (part, e) {
+            let body = body(m);
+            row.count += 1;
+            match part {
+                Road::Kerb(_) => {
+                    row.length += body.length / f;
+                    *row.volume.get_or_insert_default() += body.volume / f.powi(3);
+                }
+                Road::Layer(_) => {
+                    row.area += body.area / (f * f);
+                    row.closed += 1;
+                    *row.volume.get_or_insert_default() += body.volume / f.powi(3);
+                }
+                Road::Junction { name, .. } => {
+                    row.area += plan_area(m) / (f * f);
+                    row.closed += 1;
+                    let tin = crate::civiel::terrein::Tin::of_mesh(m);
+                    for (other, _) in junctions.iter().filter(|(n, t)| *n != name && crate::civiel::terrein::surfaces_overlap(t, &tin)) {
+                        q.overlapping_junctions.push((other.clone(), name.clone()));
+                    }
+                    junctions.push((name, tin));
+                }
+                Road::Underside => {}
+            }
+            continue;
+        }
         let key = match e {
             EntityType::Hatch(_) if boundary_hatch(e).is_none() => None,
+            EntityType::Insert(i) => Some(block_key(i, f)),
             _ => shape_key(e, f),
         };
-        if let Some(key) = key {
-            let data = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                format!("{:?}", c.extended_data).hash(&mut h);
-                h.finish()
-            };
-            match seen.entry((c.layer.clone(), key, data)) {
+        if let Some(key) = &key {
+            match seen.entry((c.layer.clone(), key.clone(), hash_of_data(e))) {
                 std::collections::hash_map::Entry::Occupied(first) => {
                     row.duplicates += 1;
                     row.duplicate_length += len / f;
@@ -404,27 +1523,47 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             if p.unit() == "m2" { row.area += quantity; row.closed += 1; }
             continue;
         }
-        row.count += 1;
+        if is_symbol(e, &row.element, klic_detail, &fields) {
+            let pieces = usize::from(!symbols.continues(e, fields));
+            row.count += pieces;
+            row.symbols += pieces;
+            continue;
+        }
         row.length += len / f;
-        row.area += area / (f * f);
+        if fills.holes.contains(&c.handle) {
+            continue;
+        }
+        row.count += 1;
         if closed {
             row.closed += 1;
         }
+        if key.or_else(|| shape_key(e, f)).is_some_and(|key| counted_areas.before(row_key, areas::hashed(&(key, fills.left_out.get(&c.handle))), area)) {
+            on_another += 1;
+        } else {
+            row.area += (area - fills.hatched_within.get(&c.handle).unwrap_or(&0.0)).max(0.0) / (f * f);
+        }
     }
-    q.rows = rows.into_values().collect();
-    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element)));
+    q.past_edge = things.past_edge;
+    q.also_in_3d = bodies.also_flat.len();
+    q.on_another = on_another;
+    q.rows = rows.into_values().chain(things.rows).collect();
+    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.material, &a.unstated).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.material, &b.unstated)));
     q
 }
 
 pub fn per_object(q: &Quantities) -> Vec<Row> {
-    let mut m: BTreeMap<(String, String, String, String, String), Row> = BTreeMap::new();
-    for r in q.rows.iter().filter(|r| r.nlcs() && !r.annotation() && r.element != "T" && r.element != "M" && r.element != "L") {
-        let e = m.entry((r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone())).or_insert_with(|| Row {
-            layer: format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object),
+    let mut m: BTreeMap<_, Row> = BTreeMap::new();
+    for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && r.is_quantity()) {
+        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
+            layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
+            kind: r.kind.clone(),
+            rules: r.rules.clone(),
             status: r.status.clone(),
             discipline: r.discipline.clone(),
             group: r.group.clone(),
             object: r.object.clone(),
+            material: r.material.clone(),
+            unstated: r.unstated.clone(),
             element: String::new(),
             ..Default::default()
         });
@@ -433,7 +1572,9 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
         if !r.quantity_unit.is_empty() { e.quantity_unit = r.quantity_unit.clone(); }
         e.length += r.length;
         e.area += r.area;
+        if let Some(v) = r.volume { *e.volume.get_or_insert_default() += v; }
         e.closed += r.closed;
+        e.symbols += r.symbols;
         e.duplicates += r.duplicates;
         e.duplicate_length += r.duplicate_length;
         if r.element == "A" {
@@ -443,23 +1584,75 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
     m.into_values().collect()
 }
 
+fn without_material(r: &Row) -> String {
+    Row { material: String::new(), ..r.clone() }.object_label()
+}
+
+pub fn measured_together(rows: &[Row]) -> bool {
+    let kind = |r: &Row| (r.object_label(), r.status.clone());
+    rows.windows(2).all(|pair| kind(&pair[0]) == kind(&pair[1]))
+}
+
 pub fn csv(q: &Quantities) -> String {
-    let n = |v: f64| format!("{v:.2}").replace('.', ",");
-    let mut out = String::from("Laag;Status;Discipline;Hoofdgroep;Object;Element;Aantal;Gesloten;Lengte (m);Oppervlakte (m2);Dubbel getekend (niet meegeteld);Dubbel (m)\n");
-    for r in q.rows.iter().filter(|r| !r.annotation()) {
-        out.push_str(&format!("{};{};{};{};{};{};{};{};{};{};{};{}\n", r.layer, r.status, r.discipline, r.group, r.object_label(), r.element, r.count, r.closed, n(r.length), n(r.area), r.duplicates, n(r.duplicate_length)));
+    let looks = q.looks();
+    let dutch = looks.language == "nl";
+    let sep = if dutch { ";" } else { "," };
+    let field = |s: &str| if s.contains(sep) || s.contains('"') || s.contains('\n') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+    let n = |rule: Rule, v: f64| {
+        let text = format!("{:.2}", rule.converted(&looks, v));
+        if dutch { text.replace('.', ",") } else { text }
+    };
+    let (m, m2, m3) = if looks.feet() { ("ft", "ft2", "ft3") } else { ("m", "m2", "m3") };
+    let header = [
+        tr("Laag", "Layer").to_string(),
+        "Status".into(),
+        tr("Discipline", "Discipline").into(),
+        tr("Hoofdgroep", "Main group").into(),
+        "Object".into(),
+        "Element".into(),
+        tr("Aantal", "Count").into(),
+        tr("Gesloten", "Closed").into(),
+        format!("{} ({m})", tr("Lengte", "Length")),
+        format!("{} ({m2})", tr("Oppervlakte", "Area")),
+        tr("Dubbel getekend (niet meegeteld)", "Drawn twice (not counted)").into(),
+        format!("{} ({m})", tr("Dubbel", "Drawn twice")),
+        tr("Materiaal", "Material").into(),
+        format!("{} ({m3})", tr("Inhoud", "Volume")),
+    ];
+    let mut out = header.join(sep) + "\n";
+    for r in q.rows.iter().filter(|r| r.is_quantity()) {
+        let cells = [
+            field(&r.layer),
+            field(&r.status),
+            field(&r.discipline),
+            field(&r.group),
+            field(&without_material(r)),
+            field(&r.element),
+            r.count.to_string(),
+            r.closed.to_string(),
+            n(Rule::Length, r.length),
+            n(Rule::Area, r.area),
+            r.duplicates.to_string(),
+            n(Rule::Length, r.duplicate_length),
+            field(&r.material),
+            r.volume.map(|v| n(Rule::Area, looks.from_metres(v))).unwrap_or_default(),
+        ];
+        out.push_str(&cells.join(sep));
+        out.push('\n');
     }
     out
 }
 
-pub fn table(rows: &[Row], at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
+pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
     use ocs_plugin_api::host::codec::{Line, Text, Vector3};
+    const TEXT_MM: f64 = 2.5;
+    const TITLE_MM: f64 = 3.5;
     let obj = nlcs::object_by_name("AL", "TEKENBLAD_VERKLARING").or_else(|| nlcs::object_by_name("AL", "LEGENDA"));
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let cols = [0.0, 22.0, 102.0, 128.0, 150.0, 172.0];
-    let width = 190.0;
+    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0];
+    let width = 214.0;
     let row_h = 6.0;
     let mut g = Vec::new();
     let mut t = Vec::new();
@@ -471,29 +1664,38 @@ pub fn table(rows: &[Row], at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs:
             tx.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
             tx.alignment_point = Some(p(x, y));
         }
-        crate::tekenblad::text_pen(&mut e, mm);
+        if mm < TITLE_MM {
+            crate::tekenblad::text_pen(&mut e, mm);
+        }
         e.common_mut().layer = texts.name.clone();
         t.push(e);
     };
-    text(0.0, -4.0, "HOEVEELHEDENSTAAT", 3.5, false);
-    let header = ["code", "object", "status", "aantal", "lengte (m)", "opp. (m²)"];
+    text(0.0, -4.0, tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), TITLE_MM, false);
+    let header = [
+        "code".to_string(),
+        "object".into(),
+        "status".into(),
+        tr("aantal", "count").into(),
+        format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)),
+        format!("{} ({})", tr("opp.", "area"), Rule::Area.unit(looks)),
+    ];
     for (i, h) in header.iter().enumerate() {
         let right = i >= 3;
-        text(if right { cols.get(i + 1).copied().unwrap_or(width) - 2.0 } else { cols[i] + 2.0 }, row_h / 2.0, h, 1.8, right);
+        text(if right { cols.get(i + 1).copied().unwrap_or(width) - 2.0 } else { cols[i] + 2.0 }, row_h / 2.0, h, TEXT_MM, right);
     }
-    let n = |v: f64| if v > 0.0 { format!("{v:.2}").replace('.', ",") } else { "–".into() };
+    let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
     for (r, row) in rows.iter().enumerate() {
         let y = (r as f64 + 1.5) * row_h;
-        text(cols[0] + 2.0, y, &format!("{}-{}", row.group, row.status), 1.8, false);
+        text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, TEXT_MM, false);
         let mut label = row.object_label();
         if label.chars().count() > 42 {
             label = label.chars().take(41).collect::<String>() + "…";
         }
-        text(cols[1] + 2.0, y, &label, 1.8, false);
-        text(cols[2] + 2.0, y, status_label(&row.status), 1.8, false);
-        text(cols[4] - 2.0, y, &row.count.to_string(), 1.8, true);
-        text(cols[5] - 2.0, y, &n(row.length), 1.8, true);
-        text(width - 2.0, y, &n(row.area), 1.8, true);
+        text(cols[1] + 2.0, y, &label, TEXT_MM, false);
+        text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
+        text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
+        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
+        text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
     }
     let bottom = (rows.len() as f64 + 1.0) * row_h;
     let mut line = |x0: f64, y0: f64, x1: f64, y1: f64| {
@@ -510,19 +1712,20 @@ pub fn table(rows: &[Row], at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs:
     vec![(lines, g), (texts, t)]
 }
 
-pub fn status_label(code: &str) -> &'static str {
-    match code {
-        "B" => "bestaand",
-        "N" => "nieuw",
-        "T" => "tijdelijk",
-        "V" => "te verwijderen",
-        _ => "",
+pub fn status_label(status: &str) -> &str {
+    match status {
+        "B" => tr("bestaand", "existing"),
+        "N" => tr("nieuw", "new"),
+        "T" => tr("tijdelijk", "temporary"),
+        "V" => tr("te verwijderen", "to be removed"),
+        other => other,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ocs_plugin_api::host::codec::entities::BoundaryPathFlags;
     use ocs_plugin_api::host::codec::{Circle, LwPolyline, Vector2, Vector3};
 
     fn square(bulge: f64) -> EntityType {
@@ -546,6 +1749,12 @@ mod tests {
         assert!((a - (100.0 - PI * 12.5)).abs() < 1e-6, "{a}");
         let (l, a, _) = measure(&EntityType::Circle(Circle::from_center_radius(Vector3::new(0.0, 0.0, 0.0), 2.0)));
         assert!((l - 4.0 * PI).abs() < 1e-9 && (a - 4.0 * PI).abs() < 1e-9);
+        let mut two_halves = LwPolyline::new();
+        two_halves.add_point_with_bulge(Vector2::new(0.0, 0.0), 1.0);
+        two_halves.add_point_with_bulge(Vector2::new(10.0, 0.0), 1.0);
+        two_halves.is_closed = true;
+        let (l, a, _) = measure(&EntityType::LwPolyline(two_halves));
+        assert!((l - 10.0 * PI).abs() < 1e-9 && (a - 25.0 * PI).abs() < 1e-9);
     }
 
     #[test]
@@ -567,8 +1776,34 @@ mod tests {
         assert!((asfalt.area - 0.0002).abs() < 1e-9, "{}", asfalt.area);
         assert_eq!(asfalt.main().1, "m²");
         assert!(!q.rows[1].nlcs());
-        assert!(csv(&q).lines().nth(1).unwrap().starts_with("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;"));
+        assert!(csv(&q).lines().nth(1).unwrap().starts_with(crate::lang::tr("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;", "N-WE-VH-GESLOTENVERHARDING_ASFALT-G,N,WE,VH,Geslotenverharding asfalt,G,2,2,")));
         assert_eq!(per_object(&q).len(), 1);
+    }
+
+    #[test]
+    fn a_building_with_its_body_in_3d_is_one_building() {
+        let building = |mut e: EntityType, layer: &str, field: &str, id: &str| {
+            e.common_mut().layer = layer.into();
+            e.common_mut().extended_data.add_record(crate::bridge::object_data([(field, id.to_string())]));
+            e
+        };
+        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
+        let (roofs, walls) = ("B-WE-OG-BEBOUWING-G", "B-WE-OG-BEBOUWING_HOOFDGEBOUW-G");
+        let mut doc = CadDocument::new();
+        for (id, layers) in [("0505100000000001", [roofs, walls, walls]), ("0505100000000002", [walls, roofs, walls])] {
+            for layer in layers {
+                let _ = doc.add_entity(building(body(), layer, "identificatie", &format!("NL.IMBAG.Pand.{id}")));
+            }
+        }
+        let counted = |doc: &CadDocument| compute(doc, 1.0, None).rows.iter().map(|r| (r.layer.clone(), r.count)).collect::<Vec<_>>();
+        assert_eq!(counted(&doc), [(roofs.to_string(), 2)]);
+        let _ = doc.add_entity(building(square(0.0), roofs, "bag_pnd", "0505100000000001"));
+        assert_eq!(counted(&doc), [(roofs.to_string(), 2)]);
+        assert!((compute(&doc, 1.0, None).rows[0].area - 100.0).abs() < 1e-9);
+        let _ = doc.add_entity(building(square(0.0), "GIS-PAND", "identificatie", "0505100000000001"));
+        assert_eq!(counted(&doc), [(roofs.to_string(), 2), ("GIS-PAND".to_string(), 1)]);
+        let _ = doc.add_entity(building(square(20.0), "GIS-PAND", "identificatie", "0505100000000002"));
+        assert_eq!(per_object(&compute(&doc, 1.0, None)).iter().map(|r| r.count).sum::<usize>(), 2, "a building outlined outside the NLCS layers stays in the bill of quantities");
     }
 
     #[test]
@@ -623,6 +1858,156 @@ mod tests {
         let q = compute(&doc, 1.0, None);
         let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap();
         assert!(row.count == 1 && row.duplicates == 1 && (row.area - 1500.0).abs() < 1e-6, "{row:?}");
+    }
+
+    #[test]
+    fn a_hatch_inside_its_own_outline_counts_once() {
+        let at = [105_000.0, 194_000.0];
+        let round = |radius: f64, corners: usize| -> Vec<[f64; 2]> {
+            (0..corners).map(|i| i as f64 * 2.0 * PI / corners as f64).map(|t| [at[0] + radius * t.cos(), at[1] + radius * t.sin()]).collect()
+        };
+        let hatched = |rings: &[Vec<[f64; 2]>], layer: &str| {
+            let mut h = EntityType::Hatch(Box::new(crate::plannen::hatch(rings, true, 1.0)));
+            h.common_mut().layer = layer.into();
+            h
+        };
+        let on = |mut e: EntityType, layer: &str| {
+            e.common_mut().layer = layer.into();
+            e
+        };
+        let circle = |radius: f64| EntityType::Circle(Circle::from_center_radius(Vector3::new(at[0], at[1], 0.0), radius));
+        let mut ends = LwPolyline::new();
+        for (x, y, bulge) in [(-20.0, -5.0, 0.0), (20.0, -5.0, 1.0), (20.0, 5.0, 0.0), (-20.0, 5.0, 1.0)] {
+            ends.add_point_with_bulge(Vector2::new(at[0] + x, at[1] + y), bulge);
+        }
+        ends.is_closed = true;
+        let half = |x: f64, from: f64| (0..=32).map(move |i| from + i as f64 * PI / 32.0).map(move |t| [at[0] + x + 5.0 * t.cos(), at[1] + 5.0 * t.sin()]);
+        let around: Vec<[f64; 2]> = half(20.0, -PI / 2.0).chain(half(-20.0, PI / 2.0)).collect();
+        let square_ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        for layer in ["Design path", "N-WE-VH-ASFALT-G"] {
+            let cases = [
+                (vec![on(square(0.0), layer), hatched(&[square_ring.clone()], layer)], 100.0),
+                (vec![on(square(0.0), layer), hatched(&[vec![[0.0, 0.0], [4.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]], layer)], 100.0),
+                (vec![on(circle(10.0), layer), hatched(&[round(10.0, 64)], layer)], 100.0 * PI),
+                (vec![on(EntityType::LwPolyline(ends.clone()), layer), hatched(&[around.clone()], layer)], 400.0 + 25.0 * PI),
+                (vec![on(circle(10.0), layer), on(circle(4.0), layer), hatched(&[round(10.0, 64), round(4.0, 64)], layer)], 84.0 * PI),
+            ];
+            for (i, (drawn, area)) in cases.into_iter().enumerate() {
+                let mut doc = CadDocument::new();
+                for e in drawn {
+                    let _ = doc.add_entity(e);
+                }
+                let q = compute(&doc, 1.0, None);
+                assert!(q.rows.len() == 1 && q.rows[0].count == 1 && (q.rows[0].area - area).abs() < 1e-6, "{layer} {i}: {:?}", q.rows);
+            }
+        }
+    }
+
+    #[test]
+    fn different_areas_that_meet_stay_different() {
+        let outline = |ring: &[[f64; 2]]| {
+            let mut p = LwPolyline::new();
+            ring.iter().for_each(|c| p.add_point_with_bulge(Vector2::new(c[0], c[1]), 0.0));
+            p.is_closed = true;
+            p.common.layer = "Design path".into();
+            EntityType::LwPolyline(p)
+        };
+        let hatch = |rings: &[Vec<[f64; 2]>]| {
+            let mut h = crate::plannen::hatch(rings, true, 1.0);
+            for (path, written_by_the_command) in h.paths.iter_mut().zip([7, 22, 6]) {
+                path.flags = BoundaryPathFlags::from_bits(written_by_the_command);
+            }
+            h.common.layer = "Design path".into();
+            EntityType::Hatch(Box::new(h))
+        };
+        let block = |x: f64, y: f64, w: f64, h: f64| vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        let (here, beside) = (block(0.0, 0.0, 10.0, 10.0), block(10.0, 0.0, 10.0, 10.0));
+        let apart = block(30.0, 0.0, 8.0, 10.0);
+        let within = block(3.0, 3.0, 4.0, 4.0);
+        let pair = |other: &Vec<[f64; 2]>| vec![outline(&here), hatch(&[here.clone()]), outline(other), hatch(&[other.clone()])];
+        let cases = [
+            ("side by side", pair(&beside), 2, 200.0),
+            ("a hatch that leaves a corner of the outline out", vec![outline(&here), hatch(&[vec![[0.0, 0.0], [10.0, 0.0], [10.0, 9.0], [9.0, 10.0], [0.0, 10.0]]])], 2, 100.0),
+            ("a hatch over part of an outline", vec![outline(&here), hatch(&[block(0.0, 0.0, 4.0, 10.0)])], 2, 100.0),
+            ("a square cut in two", vec![outline(&here), hatch(&[block(0.0, 0.0, 4.0, 10.0)]), hatch(&[block(4.0, 0.0, 6.0, 10.0)])], 3, 100.0),
+            ("a hatch that runs past the outline", vec![outline(&here), hatch(&[block(5.0, 0.0, 10.0, 10.0)])], 2, 200.0),
+            ("an outline and its hatch within a larger outline", vec![outline(&here), outline(&within), hatch(&[within.clone()])], 2, 100.0),
+            ("hatched twice", vec![outline(&here), hatch(&[here.clone()]), hatch(&[here.clone()])], 1, 100.0),
+            ("an island", vec![outline(&here), outline(&within), hatch(&[here.clone(), within.clone()])], 1, 84.0),
+            ("one hatch over two areas, one hatched before", vec![outline(&here), outline(&apart), hatch(&[here.clone()]), hatch(&[here.clone(), apart.clone()])], 2, 180.0),
+            ("hatched around an island, then hatched whole", vec![outline(&here), hatch(&[here.clone(), within.clone()]), hatch(&[here.clone()])], 1, 100.0),
+        ];
+        for (name, drawn, count, area) in cases {
+            let mut doc = CadDocument::new();
+            for e in drawn {
+                let _ = doc.add_entity(e);
+            }
+            let q = compute(&doc, 1.0, None);
+            assert!(q.rows.len() == 1 && q.rows[0].count == count && (q.rows[0].area - area).abs() < 1e-6, "{name}: {:?}", q.rows);
+        }
+    }
+
+    #[test]
+    fn a_hatch_keeps_its_area_when_a_symbol_is_drawn_along_its_edge() {
+        let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let mut symbol = LwPolyline::from_points(corners.map(|[x, y]| Vector2::new(x, y)).to_vec());
+        symbol.is_closed = true;
+        symbol.common.layer = "N-WE-VH-GESLOTENVERHARDING_ASFALT-S".into();
+        let mut paving = crate::plannen::hatch(&[corners.to_vec()], true, 1.0);
+        paving.common.layer = "N-WE-VH-GESLOTENVERHARDING_ASFALT-A".into();
+        let mut doc = CadDocument::new();
+        for e in [EntityType::LwPolyline(symbol), EntityType::Hatch(Box::new(paving))] {
+            let _ = doc.add_entity(e);
+        }
+        let area: f64 = compute(&doc, 1.0, None).rows.iter().map(|row| row.area).sum();
+        assert!((area - 100.0).abs() < 1e-6, "{area}");
+    }
+
+    #[test]
+    fn both_parts_of_a_divided_area_count() {
+        type Bulging = Vec<(f64, f64, f64)>;
+        let outline = |ring: &Bulging| {
+            let mut p = LwPolyline::new();
+            ring.iter().for_each(|(x, y, bulge)| p.add_point_with_bulge(Vector2::new(*x, *y), *bulge));
+            p.is_closed = true;
+            p.common.layer = "Design path".into();
+            EntityType::LwPolyline(p)
+        };
+        let hatch = |rings: &[Bulging]| {
+            let corners: Vec<Vec<[f64; 2]>> = rings.iter().map(|ring| ring.iter().map(|(x, y, _)| [*x, *y]).collect()).collect();
+            let mut h = crate::plannen::hatch(&corners, true, 1.0);
+            for (path, ring) in h.paths.iter_mut().zip(rings) {
+                let Some(BoundaryEdge::Polyline(edge)) = path.edges.first_mut() else { panic!("no boundary") };
+                edge.vertices.iter_mut().zip(ring).for_each(|(corner, (_, _, bulge))| corner.z = *bulge);
+            }
+            h.common.layer = "Design path".into();
+            EntityType::Hatch(Box::new(h))
+        };
+        let circle = || {
+            let mut c = EntityType::Circle(Circle::from_center_radius(Vector3::new(0.0, 0.0, 0.0), 5.0));
+            c.common_mut().layer = "Design path".into();
+            c
+        };
+        let turned = |ring: &Bulging| -> Bulging { ring.iter().map(|(x, y, bulge)| (-x, -y, *bulge)).collect() };
+        let half = vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 0.0)];
+        let bed = vec![(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)];
+        let around_a_bed = vec![(0.0, 10.0, 0.0), (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (13.0, 10.0, 0.0), (13.0, -2.5, 0.0), (-3.0, -2.5, 0.0), (-3.0, 10.0, 0.0)];
+        let cases = [
+            ("two halves of a circle", vec![hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
+            ("a circle cut in two", vec![circle(), hatch(&[half.clone()]), hatch(&[turned(&half)])], 3, 25.0 * PI),
+            ("half a circle", vec![circle(), hatch(&[half.clone()])], 2, 25.0 * PI),
+            ("two halves, one with an outline", vec![outline(&half), hatch(&[half.clone()]), hatch(&[turned(&half)])], 2, 25.0 * PI),
+            ("a bed within an outline around three sides of it", vec![outline(&around_a_bed), hatch(&[around_a_bed.clone()]), hatch(&[bed])], 2, 200.0),
+            ("a circle hatched by its arcs, then with straight sides", vec![hatch(&[vec![(5.0, 0.0, 1.0), (-5.0, 0.0, 1.0)]]), hatch(&[(0..72).map(|i| f64::from(i) * PI / 36.0).map(|t| (5.0 * t.cos(), 5.0 * t.sin(), 0.0)).collect()])], 1, 25.0 * PI),
+        ];
+        for (name, drawn, count, area) in cases {
+            let mut doc = CadDocument::new();
+            for e in drawn {
+                let _ = doc.add_entity(e);
+            }
+            let q = compute(&doc, 1.0, None);
+            assert!(q.rows.len() == 1 && q.rows[0].count == count && (q.rows[0].area - area).abs() < 1e-3, "{name}: {:?}", q.rows);
+        }
     }
 
     #[test]
@@ -700,7 +2085,12 @@ mod tests {
             line((20.0, 0.0), (30.0004, 0.0), L),
             line((20.0, 0.0), (30.0, 0.0), "OTHER"),
             line((20.0, 0.0), (31.0, 0.0), L),
-        ] {
+        ].into_iter().enumerate().map(|(n, mut e)| {
+            let mut own = ocs_plugin_api::host::ExtendedDataRecord::new(identity::APP);
+            own.add_value(ocs_plugin_api::host::XDataValue::String(format!("oi.part={n}")));
+            e.common_mut().extended_data.add_record(own);
+            e
+        }) {
             let _ = doc.add_entity(e);
         }
         for id in ["KL1010.kabel_1", "KL1010.kabel_2"] {
@@ -715,7 +2105,7 @@ mod tests {
         assert!((r.duplicate_length - (40.0 + 10.0 + 10.0 + 10.0004)).abs() < 1e-3, "{}", r.duplicate_length);
         assert!((r.area - 100.0).abs() < 1e-9);
         assert!(q.duplicates_note().unwrap().contains(L));
-        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().ends_with(";4;70,00"));
+        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().ends_with(crate::lang::tr(";4;70,00;;", ",4,70.00,,")));
         assert_eq!(per_object(&q)[0].duplicates, 4);
     }
 }

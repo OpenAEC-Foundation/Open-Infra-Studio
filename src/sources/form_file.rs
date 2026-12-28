@@ -17,11 +17,15 @@ enum Node {
     StatusRule,
     Missing,
     Outside,
+    Together,
     Filter,
     Key,
     Coverage,
+    Edition,
     Limits,
     Tiles,
+    Catalogue,
+    Sheets,
     Encoding,
     Check,
     Sample,
@@ -53,13 +57,17 @@ impl Node {
             Node::StatusRule => shape::<form::StatusMapping>(value),
             Node::Status => shape::<std::collections::BTreeMap<String, crate::things::record::Status>>(value),
             Node::Outside => shape::<form::Outside>(value),
+            Node::Together => shape::<form::Together>(value),
             Node::Missing if value.is_object() => shape::<form::DeclaredEmpty>(value),
             Node::Missing => shape::<form::Missing>(value),
             Node::Filter => shape::<form::Filter>(value),
             Node::Key => shape::<form::Key>(value),
             Node::Coverage => shape::<form::Coverage>(value),
+            Node::Edition => shape::<form::Edition>(value),
             Node::Limits => shape::<form::Limits>(value),
             Node::Tiles => shape::<form::Tiles>(value),
+            Node::Catalogue => shape::<form::Catalogue>(value),
+            Node::Sheets => shape::<form::Sheets>(value),
             Node::Encoding => shape::<form::Encoding>(value),
             Node::Check => shape::<form::Check>(value),
             Node::Sample => shape::<form::Sample>(value),
@@ -86,11 +94,14 @@ impl Node {
     fn holds(self, key: &str, value: &Value) -> Option<Holds> {
         Some(match (self, key) {
             (Node::Form, "layers") => Holds::List(Node::Layer),
-            (Node::Form | Node::Layer, "filter") => Holds::List(Node::Filter),
+            (Node::Form | Node::Layer | Node::Sheets, "filter") => Holds::List(Node::Filter),
             (Node::Form, "key") => Holds::One(Node::Key),
             (Node::Form, "coverage") => Holds::One(Node::Coverage),
             (Node::Form, "limits") => Holds::One(Node::Limits),
-            (Node::Form, "tiles") => Holds::One(Node::Tiles),
+            (Node::Form, "alternatives") => Holds::List(Node::Edition),
+            (Node::Form | Node::Edition, "tiles") => Holds::One(Node::Tiles),
+            (Node::Form, "catalogue") => Holds::One(Node::Catalogue),
+            (Node::Form, "sheets") => Holds::One(Node::Sheets),
             (Node::Form, "encoding") => Holds::One(Node::Encoding),
             (Node::Form | Node::Layer, "meaning") => Holds::One(Node::Meaning),
             (Node::Form, "check") => Holds::One(Node::Check),
@@ -102,6 +113,7 @@ impl Node {
             (Node::Meaning, "properties") => Holds::Map(Node::PropertySource),
             (Node::Meaning, "evidence") => Holds::Map(Node::Evidence),
             (Node::PropertySource, "missing") => Holds::List(Node::Missing),
+            (Node::PropertySource, "otherwise") => Holds::One(Node::PropertySource),
             (Node::Check, "sample") => Holds::One(Node::Sample),
             (Node::Check, "expect") => Holds::One(Node::Expect),
             (Node::Expect, "values") => Holds::List(Node::Expected),
@@ -164,6 +176,7 @@ fn missing_fields(node: Node, object: &Map<String, Value>) -> Vec<(String, Value
 
 fn walk(node: Node, value: &Value, at: &str, p: &mut Problems) -> (bool, Value) {
     let node = match node {
+        Node::Missing if value.get("value").is_some() => Node::Together,
         Node::Missing if value.get("range").is_some() || value.get("where").is_some() => Node::Outside,
         other => other,
     };
@@ -266,6 +279,16 @@ fn short(value: &Value) -> String {
     if text.chars().count() > 60 { format!("{}…", text.chars().take(60).collect::<String>()) } else { text }
 }
 
+fn written(value: Value, kinds: &Kinds) -> serde_json::Result<form::Form> {
+    let mut form: form::Form = serde_json::from_value(value)?;
+    form.subject = form.subject_of_its_kinds(kinds).or(form.subject);
+    Ok(form)
+}
+
+pub fn accepted_before(text: &str, kinds: &Kinds) -> Option<form::Form> {
+    written(serde_json::from_str(text).ok()?, kinds).ok()
+}
+
 pub fn problems(text: &str, kinds: &Kinds) -> (Option<form::Form>, Vec<Problem>) {
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
@@ -289,7 +312,7 @@ pub fn problems(text: &str, kinds: &Kinds) -> (Option<form::Form>, Vec<Problem>)
         }
         return (None, found);
     }
-    match serde_json::from_value::<form::Form>(value) {
+    match written(value, kinds) {
         Ok(form) => {
             let problems = form.problems(kinds);
             (Some(form), problems)
@@ -314,6 +337,19 @@ pub fn digest_of(form: &Value) -> String {
 
 fn without_stamp(form: &Value) -> Value {
     let mut bare = form.clone();
+    if let Some(form) = bare.as_object_mut() {
+        for told in ["countries", "label", "finest"] {
+            form.remove(told);
+        }
+        if let Some(limits) = form.get_mut("limits").and_then(Value::as_object_mut) {
+            limits.remove("max_area");
+        }
+    }
+    for list in ["layers", "alternatives"] {
+        for named in bare.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
+            named.remove("label");
+        }
+    }
     if let Some(check) = bare.get_mut("check").and_then(Value::as_object_mut) {
         for stamp in ["by", "checked", "result", "digest"] {
             check.remove(stamp);

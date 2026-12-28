@@ -1,0 +1,215 @@
+{
+  "attribution": "source : Points eau incendie - Rennes Métropole (ODbL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-109",
+    "checked": "2026-12-26T17:37:36.772552745+01:00",
+    "digest": "687cb8f26ac882b3",
+    "expect": {
+      "values": [
+        {
+          "equals": "pillar",
+          "id": "2534",
+          "property": "hydrant_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "underground",
+          "id": "5520",
+          "property": "hydrant_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "2534",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "2537",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "2535",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "2538",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "removed",
+          "id": "2552",
+          "property": "status",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "33 objects, 7 pieces of evidence found",
+    "sample": {
+      "area": [
+        1342600,
+        7221900,
+        1343800,
+        7223000
+      ],
+      "crs": "EPSG:3948"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -2.2,
+      47.92,
+      -1.45,
+      48.36
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "fr-rennes-hydrant",
+  "label": {
+    "en": "Fire hydrants (Rennes)",
+    "nl": "Brandkranen (Rennes)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "type",
+          "op": "in",
+          "value": [
+            "Poteau incendie de 80mm",
+            "Poteau incendie de 100mm",
+            "Poteau incendie de 150mm",
+            "Bouche incendie de 100mm",
+            "Bouche incendie de 30m³/h"
+          ]
+        }
+      ],
+      "name": "sec_civile:deci_pei"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "geometry": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Cette couche de points localise les Points Eau Incendie (PEI)"
+      },
+      "identifier": {
+        "at": "field id_pei_rm",
+        "says": "id_pei_rm"
+      },
+      "kind": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Cette couche de points localise les Points Eau Incendie (PEI)"
+      },
+      "properties.hydrant_type": {
+        "at": "field type",
+        "says": "Poteau incendie de 100mm"
+      },
+      "quality": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "L'information de disponibilité consultable ici est une **disponibilité hydraulique**"
+      },
+      "status": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Les PEI mis en indisponibilité le sont par défaut d'une alimentation hydraulique permanente ou temporaire ou par la connaissance de travaux"
+      }
+    },
+    "identifier": [
+      "id_pei_rm"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "position"
+    ],
+    "kind": "hydrant",
+    "position": null,
+    "properties": {
+      "hydrant_type": {
+        "from": "type",
+        "map": {
+          "Bouche incendie de 100mm": "underground",
+          "Bouche incendie de 30m³/h": "underground",
+          "Poteau incendie de 100mm": "pillar",
+          "Poteau incendie de 150mm": "pillar",
+          "Poteau incendie de 80mm": "pillar"
+        }
+      }
+    },
+    "quality": {
+      "from": "etat",
+      "says": [
+        {
+          "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+          "says": "L'information de disponibilité consultable ici est une **disponibilité hydraulique**"
+        }
+      ]
+    },
+    "status": {
+      "field": "etat",
+      "map": {
+        "disponible": "existing",
+        "disponible non conforme": "existing",
+        "projet": "planned",
+        "à supprimer - travaux": "removed"
+      }
+    }
+  },
+  "name": {
+    "en": "Fire hydrants, Rennes Métropole",
+    "fr": "Poteaux et bouches incendie, Rennes Métropole"
+  },
+  "note": {
+    "en": "About 3 in 100 hydrants have the status 'not stated' and are drawn like existing ones: do not count on them, check on site. The supplier calls them unavailable (indisponible: no water, or works) or does not know (inconnu). Another 3 in 100 are 'disponible non conforme': there is water on them, but the supplier calls them not compliant. Select a hydrant to read the supplier's word for it. Available means that there is water on it, not that the fire service can use it. About one in six was placed by hand on an aerial photo; of more than half the supplier does not say how. The supplier also puts planned hydrants in this layer. Suction pits, tanks, ponds and streams for fire water are left out.",
+    "nl": "Ongeveer 3 op de 100 brandkranen hebben de status 'niet vermeld' en zijn getekend als bestaand: reken er niet op, kijk ter plaatse. De leverancier noemt ze niet beschikbaar (indisponible: geen water, of werkzaamheden) of weet het niet (inconnu). Nog eens 3 op de 100 zijn 'disponible non conforme': er staat water op, maar de leverancier noemt ze niet conform. Selecteer een brandkraan om het woord van de leverancier te lezen. Beschikbaar betekent dat er water op staat, niet dat de brandweer hem kan gebruiken. Ongeveer een op de zes is met de hand op een luchtfoto geplaatst; van meer dan de helft zegt de leverancier niet hoe. De leverancier zet ook geplande brandkranen in deze laag. Zuigputten, tanks, vijvers en beken voor bluswater staan er niet bij."
+  },
+  "provider": "Rennes Métropole",
+  "request_crs": "EPSG:3948",
+  "revision": 2,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+        "says": "Licence ODbL 1.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "These rights explicitly include commercial use, and do not exclude any field of endeavour."
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/odbl/1-0/",
+        "says": "Distribution, communication, display, lending, making available, or performance to the public by any means and in any form, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/fe9d23f2-d0a9-4852-a94b-7335bfc19893/formatters/xml",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://public.sig.rennesmetropole.fr/geoserver/ows?service=WFS"
+}

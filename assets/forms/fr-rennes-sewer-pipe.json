@@ -1,0 +1,5003 @@
+{
+  "attribution": "source : Collecteurs d'assainissement sur Rennes Métropole - Rennes Métropole (ODbL 1.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-pipes3",
+    "checked": "2026-12-22T18:50:47.431299586+01:00",
+    "digest": "4a7349922679c23e",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5720",
+          "equals": 32.5,
+          "id": "129863",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 32.19,
+          "id": "129863",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.2,
+          "id": "129863",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "foul",
+          "id": "129863",
+          "property": "system",
+          "tolerance": 0
+        },
+        {
+          "equals": "pvc",
+          "id": "129863",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 32.83,
+          "id": "129862",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 32.62,
+          "id": "129862",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.2,
+          "id": "129862",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "foul",
+          "id": "129862",
+          "property": "system",
+          "tolerance": 0
+        },
+        {
+          "equals": "pvc",
+          "id": "129862",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 31.85,
+          "id": "24244",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 31.48,
+          "id": "24244",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.5,
+          "id": "24244",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "storm",
+          "id": "24244",
+          "property": "system",
+          "tolerance": 0
+        },
+        {
+          "equals": "concrete",
+          "id": "24244",
+          "property": "material",
+          "tolerance": 0
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 31.72,
+          "id": "24246",
+          "property": "invert_start",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5720",
+          "equals": 31.48,
+          "id": "24246",
+          "property": "invert_end",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.4,
+          "id": "24246",
+          "property": "diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "storm",
+          "id": "24246",
+          "property": "system",
+          "tolerance": 0
+        },
+        {
+          "equals": "concrete",
+          "id": "24246",
+          "property": "material",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "94 objects, 15 pieces of evidence found",
+    "sample": {
+      "area": [
+        1345418,
+        7213773,
+        1345618,
+        7213973
+      ],
+      "crs": "EPSG:3948"
+    }
+  },
+  "countries": [
+    "FR"
+  ],
+  "coverage": {
+    "box": [
+      -2.07,
+      47.93,
+      -1.4,
+      48.35
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-pipes",
+  "form": 1,
+  "id": "fr-rennes-sewer-pipe",
+  "label": {
+    "en": "Sewer pipes with invert levels",
+    "fr": "Collecteurs d'assainissement (Rennes Métropole)",
+    "nl": "Rioolleidingen met b.o.b. (Rennes)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "classe",
+          "op": "in",
+          "value": [
+            "Collecteur",
+            "Branchement",
+            "Indéterminé",
+            "Trop-plein",
+            "Siphon"
+          ]
+        }
+      ],
+      "name": "res_humide:v_ass_conduite_mat"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id_ass_conduite",
+        "says": "id_ass_conduite"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "les collecteurs d'eaux usées, les collecteurs unitaires et les collecteurs d'eaux pluviales"
+      },
+      "properties.diameter": {
+        "at": "field section_horizontale",
+        "says": "section_horizontale"
+      },
+      "properties.diameter.unit": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://public.sig.rennesmetropole.fr/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=res_humide:v_ass_conduite_mat&count=300"
+            },
+            "by": "agent-pipes",
+            "objects": 300,
+            "on": "2026-12-22",
+            "result": "The crown level (z_generatrice_superieur_amont) minus the invert level (radier_amont), both in metres, equals section_horizontale read as millimetres plus the wall thickness (epaisseur_mm); the median wall is 0.02 m.",
+            "sample": {
+              "area": [
+                -1.96,
+                47.93,
+                -1.46,
+                48.31
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://public.sig.rennesmetropole.fr/geoserver/ows?service=WFS&version=2.0.0&request=GetFeature&typeNames=res_humide:v_ass_conduite_mat",
+              "unit": "m"
+            },
+            "by": "checker-pipes1",
+            "expect": [
+              -0.02,
+              0.02
+            ],
+            "objects": 3798,
+            "on": "2026-12-22",
+            "result": "Bruz only: the supplier's crown level minus invert level, in metres, equals section_horizontale plus epaisseur_mm, both read as millimetres, within 0.011 m for 3798 of 3798 pipes. The wall differs per pipe. The 60 rows are a random part of them; reference is crown minus invert minus wall.",
+            "rows": [
+              {
+                "id": "4298",
+                "reference": 0.9,
+                "value": 900
+              },
+              {
+                "id": "11734",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "129810",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "187608",
+                "reference": 0.155,
+                "value": 150
+              },
+              {
+                "id": "7102",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "111186",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "111965",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "124330",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "119492",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "122327",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "130549",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "7679",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "130493",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "189065",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "130454",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "104486",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "130499",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "112284",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "121558",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "122320",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "137871",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "105055",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "119493",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "32165",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "189439",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "129826",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "107105",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "190063",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "193236",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "193960",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "191617",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "222261",
+                "reference": 0.255,
+                "value": 250
+              },
+              {
+                "id": "131263",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "107090",
+                "reference": 0.5,
+                "value": 500
+              },
+              {
+                "id": "104987",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "121797",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "15485",
+                "reference": 0.118,
+                "value": 120
+              },
+              {
+                "id": "24579",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "189066",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "222187",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "193889",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "29780",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "2401",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "431",
+                "reference": 0.7,
+                "value": 700
+              },
+              {
+                "id": "222345",
+                "reference": 0.5,
+                "value": 500
+              },
+              {
+                "id": "33287",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "129673",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "103121",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "217062",
+                "reference": 0.255,
+                "value": 250
+              },
+              {
+                "id": "16157",
+                "reference": 0.5,
+                "value": 500
+              },
+              {
+                "id": "222420",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "24609",
+                "reference": 1.0,
+                "value": 1000
+              },
+              {
+                "id": "106140",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "130157",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "122948",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "127924",
+                "reference": 0.3,
+                "value": 300
+              },
+              {
+                "id": "192449",
+                "reference": 0.164,
+                "value": 160
+              },
+              {
+                "id": "105515",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "124320",
+                "reference": 0.2,
+                "value": 200
+              },
+              {
+                "id": "172744",
+                "reference": 0.155,
+                "value": 150
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.765,
+                48.01,
+                -1.735,
+                48.035
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.flow": {
+        "at": "field ecoulement",
+        "says": "Gravitaire"
+      },
+      "properties.invert_end": {
+        "at": "field radier_aval",
+        "says": "radier_aval"
+      },
+      "properties.invert_end.datum": {
+        "measured": {
+          "accuracy": 0.6,
+          "first": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "agent-pipes",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "The state terrain (IGN RGE ALTI, NGF-IGN69) at the last vertex minus the supplier's depth there (prof_aval), minus radier_aval: 35 of 36 pipes within 0.5 m.",
+            "rows": [
+              {
+                "id": "47929",
+                "reference": 39.25,
+                "value": 38.94
+              },
+              {
+                "id": "48090",
+                "reference": 33.9,
+                "value": 33.26
+              },
+              {
+                "id": "48456",
+                "reference": 46.96,
+                "value": 46.91
+              },
+              {
+                "id": "49126",
+                "reference": 33.19,
+                "value": 33.16
+              },
+              {
+                "id": "49562",
+                "reference": 49.3,
+                "value": 49.33
+              },
+              {
+                "id": "50199",
+                "reference": 41.91,
+                "value": 42.04
+              },
+              {
+                "id": "50266",
+                "reference": 42.76,
+                "value": 43.09
+              },
+              {
+                "id": "50494",
+                "reference": 111.96,
+                "value": 111.86
+              },
+              {
+                "id": "50511",
+                "reference": 109.44,
+                "value": 109.52
+              },
+              {
+                "id": "50559",
+                "reference": 105.12,
+                "value": 105.2
+              },
+              {
+                "id": "50584",
+                "reference": 103.93,
+                "value": 103.99
+              },
+              {
+                "id": "50602",
+                "reference": 103.39,
+                "value": 103.35
+              },
+              {
+                "id": "50881",
+                "reference": 44.86,
+                "value": 44.95
+              },
+              {
+                "id": "50906",
+                "reference": 39.39,
+                "value": 39.41
+              },
+              {
+                "id": "51048",
+                "reference": 43.75,
+                "value": 43.77
+              },
+              {
+                "id": "51073",
+                "reference": 35.83,
+                "value": 35.88
+              },
+              {
+                "id": "51235",
+                "reference": 108.31,
+                "value": 108.2
+              },
+              {
+                "id": "52060",
+                "reference": 71.26,
+                "value": 71.29
+              },
+              {
+                "id": "161348",
+                "reference": 37.17,
+                "value": 37.27
+              },
+              {
+                "id": "161353",
+                "reference": 38.67,
+                "value": 38.72
+              },
+              {
+                "id": "161384",
+                "reference": 35.69,
+                "value": 35.69
+              },
+              {
+                "id": "161410",
+                "reference": 45.45,
+                "value": 45.48
+              },
+              {
+                "id": "161420",
+                "reference": 41.35,
+                "value": 41.34
+              },
+              {
+                "id": "161448",
+                "reference": 48.46,
+                "value": 48.51
+              },
+              {
+                "id": "161454",
+                "reference": 46.44,
+                "value": 46.49
+              },
+              {
+                "id": "161469",
+                "reference": 55.18,
+                "value": 55.11
+              },
+              {
+                "id": "161484",
+                "reference": 46.09,
+                "value": 46
+              },
+              {
+                "id": "161512",
+                "reference": 34.75,
+                "value": 34.7
+              },
+              {
+                "id": "161520",
+                "reference": 34.75,
+                "value": 34.7
+              },
+              {
+                "id": "161551",
+                "reference": 43.21,
+                "value": 43.2
+              },
+              {
+                "id": "161556",
+                "reference": 41.32,
+                "value": 41.44
+              },
+              {
+                "id": "161589",
+                "reference": 46.03,
+                "value": 46.13
+              },
+              {
+                "id": "161600",
+                "reference": 43.31,
+                "value": 43.3
+              },
+              {
+                "id": "162027",
+                "reference": 41.62,
+                "value": 41.95
+              },
+              {
+                "id": "162391",
+                "reference": 38.82,
+                "value": 38.78
+              },
+              {
+                "id": "162466",
+                "reference": 44.31,
+                "value": 44.34
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.96,
+                47.93,
+                -1.46,
+                48.31
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "checker-pipes1",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 166,
+            "on": "2026-12-22",
+            "result": "Pacé only, none of the first rows: IGN terrain at the last vertex minus the supplier's depth there, against the invert level: 161 of 166 within 0.5 m.",
+            "rows": [
+              {
+                "id": "115266",
+                "reference": 32.16,
+                "value": 32.16
+              },
+              {
+                "id": "1481",
+                "reference": 32.37,
+                "value": 32.59
+              },
+              {
+                "id": "50875",
+                "reference": 32.37,
+                "value": 32.59
+              },
+              {
+                "id": "50904",
+                "reference": 34.42,
+                "value": 34.3
+              },
+              {
+                "id": "50905",
+                "reference": 39.86,
+                "value": 39.86
+              },
+              {
+                "id": "50907",
+                "reference": 39.39,
+                "value": 39.41
+              },
+              {
+                "id": "50908",
+                "reference": 38.26,
+                "value": 38.24
+              },
+              {
+                "id": "63294",
+                "reference": 35.1,
+                "value": 35.03
+              },
+              {
+                "id": "63296",
+                "reference": 34.37,
+                "value": 34.35
+              },
+              {
+                "id": "50909",
+                "reference": 43.65,
+                "value": 43.65
+              },
+              {
+                "id": "50910",
+                "reference": 43.23,
+                "value": 43.31
+              },
+              {
+                "id": "1996",
+                "reference": 41.8,
+                "value": 41.9
+              },
+              {
+                "id": "2034",
+                "reference": 40.53,
+                "value": 40.54
+              },
+              {
+                "id": "63290",
+                "reference": 38.81,
+                "value": 38.91
+              },
+              {
+                "id": "63299",
+                "reference": 35.69,
+                "value": 35.64
+              },
+              {
+                "id": "63300",
+                "reference": 35.1,
+                "value": 35.03
+              },
+              {
+                "id": "63293",
+                "reference": 35.64,
+                "value": 35.59
+              },
+              {
+                "id": "63289",
+                "reference": 35.64,
+                "value": 35.59
+              },
+              {
+                "id": "63303",
+                "reference": 38.11,
+                "value": 38.12
+              },
+              {
+                "id": "50896",
+                "reference": 42.73,
+                "value": 42.69
+              },
+              {
+                "id": "2048",
+                "reference": 40.36,
+                "value": 40.4
+              },
+              {
+                "id": "50882",
+                "reference": 42.68,
+                "value": 42.64
+              },
+              {
+                "id": "63613",
+                "reference": 34.25,
+                "value": 34.37
+              },
+              {
+                "id": "4608",
+                "reference": 35.53,
+                "value": 35.52
+              },
+              {
+                "id": "63628",
+                "reference": 36.82,
+                "value": 36.75
+              },
+              {
+                "id": "63629",
+                "reference": 39.19,
+                "value": 39.32
+              },
+              {
+                "id": "51060",
+                "reference": 40.11,
+                "value": 40.14
+              },
+              {
+                "id": "51071",
+                "reference": 36.83,
+                "value": 36.62
+              },
+              {
+                "id": "51063",
+                "reference": 42.79,
+                "value": 42.81
+              },
+              {
+                "id": "51062",
+                "reference": 42.69,
+                "value": 42.81
+              },
+              {
+                "id": "51075",
+                "reference": 36.59,
+                "value": 36.72
+              },
+              {
+                "id": "51047",
+                "reference": 43.35,
+                "value": 43.34
+              },
+              {
+                "id": "38513",
+                "reference": 38.07,
+                "value": 38.01
+              },
+              {
+                "id": "54965",
+                "reference": 57.98,
+                "value": 57.89
+              },
+              {
+                "id": "54966",
+                "reference": 57.06,
+                "value": 57
+              },
+              {
+                "id": "54967",
+                "reference": 57.06,
+                "value": 57
+              },
+              {
+                "id": "54968",
+                "reference": 55.48,
+                "value": 55.49
+              },
+              {
+                "id": "2061",
+                "reference": 36.61,
+                "value": 36.46
+              },
+              {
+                "id": "108132",
+                "reference": 36.83,
+                "value": 36.85
+              },
+              {
+                "id": "190716",
+                "reference": 33.45,
+                "value": 33.51
+              },
+              {
+                "id": "1491",
+                "reference": 32.89,
+                "value": 33.11
+              },
+              {
+                "id": "1492",
+                "reference": 32.52,
+                "value": 32.66
+              },
+              {
+                "id": "5935",
+                "reference": 33.37,
+                "value": 34.33
+              },
+              {
+                "id": "60219",
+                "reference": 42.98,
+                "value": 43
+              },
+              {
+                "id": "60224",
+                "reference": 43.45,
+                "value": 43.3
+              },
+              {
+                "id": "60226",
+                "reference": 43.42,
+                "value": 43.3
+              },
+              {
+                "id": "40316",
+                "reference": 46.22,
+                "value": 46.17
+              },
+              {
+                "id": "40342",
+                "reference": 35.42,
+                "value": 35.53
+              },
+              {
+                "id": "108213",
+                "reference": 44.41,
+                "value": 44.36
+              },
+              {
+                "id": "104044",
+                "reference": 43.21,
+                "value": 43.01
+              },
+              {
+                "id": "107872",
+                "reference": 40.01,
+                "value": 40.04
+              },
+              {
+                "id": "107870",
+                "reference": 37.78,
+                "value": 37.78
+              },
+              {
+                "id": "148558",
+                "reference": 35.62,
+                "value": 35.58
+              },
+              {
+                "id": "148656",
+                "reference": 34.55,
+                "value": 34.59
+              },
+              {
+                "id": "38496",
+                "reference": 40.44,
+                "value": 40.38
+              },
+              {
+                "id": "60176",
+                "reference": 40.44,
+                "value": 40.38
+              },
+              {
+                "id": "159119",
+                "reference": 43.49,
+                "value": 43.38
+              },
+              {
+                "id": "159138",
+                "reference": 42.44,
+                "value": 42.13
+              },
+              {
+                "id": "40329",
+                "reference": 45.18,
+                "value": 45.2
+              },
+              {
+                "id": "107871",
+                "reference": 42.91,
+                "value": 42.81
+              },
+              {
+                "id": "148510",
+                "reference": 43.22,
+                "value": 43.2
+              },
+              {
+                "id": "161634",
+                "reference": 36.28,
+                "value": 36.35
+              },
+              {
+                "id": "148417",
+                "reference": 31.42,
+                "value": 31.62
+              },
+              {
+                "id": "63276",
+                "reference": 37.73,
+                "value": 37.73
+              },
+              {
+                "id": "117677",
+                "reference": 42.86,
+                "value": 42.88
+              },
+              {
+                "id": "60169",
+                "reference": 42.38,
+                "value": 42.21
+              },
+              {
+                "id": "60179",
+                "reference": 40.91,
+                "value": 40.82
+              },
+              {
+                "id": "60180",
+                "reference": 41.34,
+                "value": 41.28
+              },
+              {
+                "id": "60182",
+                "reference": 45.31,
+                "value": 44.77
+              },
+              {
+                "id": "148557",
+                "reference": 37.36,
+                "value": 37.37
+              },
+              {
+                "id": "60171",
+                "reference": 38.28,
+                "value": 38.33
+              },
+              {
+                "id": "3420",
+                "reference": 34.42,
+                "value": 34.3
+              },
+              {
+                "id": "60186",
+                "reference": 38.78,
+                "value": 38.77
+              },
+              {
+                "id": "159193",
+                "reference": 39.0,
+                "value": 38.42
+              },
+              {
+                "id": "190962",
+                "reference": 38.59,
+                "value": 38.42
+              },
+              {
+                "id": "109246",
+                "reference": 43.86,
+                "value": 43.82
+              },
+              {
+                "id": "103390",
+                "reference": 48.76,
+                "value": 48.6
+              },
+              {
+                "id": "114900",
+                "reference": 43.14,
+                "value": 43.02
+              },
+              {
+                "id": "114901",
+                "reference": 44.42,
+                "value": 44.33
+              },
+              {
+                "id": "159185",
+                "reference": 42.46,
+                "value": 42.5
+              },
+              {
+                "id": "159201",
+                "reference": 43.31,
+                "value": 43.24
+              },
+              {
+                "id": "61368",
+                "reference": 47.5,
+                "value": 47.42
+              },
+              {
+                "id": "61375",
+                "reference": 47.63,
+                "value": 47.28
+              },
+              {
+                "id": "190960",
+                "reference": 43.75,
+                "value": 43.65
+              },
+              {
+                "id": "148426",
+                "reference": 38.93,
+                "value": 39.04
+              },
+              {
+                "id": "161350",
+                "reference": 36.81,
+                "value": 36.79
+              },
+              {
+                "id": "195123",
+                "reference": 33.88,
+                "value": 33.9
+              },
+              {
+                "id": "7836",
+                "reference": 34.19,
+                "value": 34.01
+              },
+              {
+                "id": "62643",
+                "reference": 32.55,
+                "value": 33.01
+              },
+              {
+                "id": "117679",
+                "reference": 33.43,
+                "value": 33.43
+              },
+              {
+                "id": "161584",
+                "reference": 32.63,
+                "value": 32.4
+              },
+              {
+                "id": "159182",
+                "reference": 42.99,
+                "value": 42.98
+              },
+              {
+                "id": "159183",
+                "reference": 42.99,
+                "value": 42.98
+              },
+              {
+                "id": "159184",
+                "reference": 42.46,
+                "value": 42.5
+              },
+              {
+                "id": "194945",
+                "reference": 45.91,
+                "value": 45.83
+              },
+              {
+                "id": "30236",
+                "reference": 55.38,
+                "value": 55.33
+              },
+              {
+                "id": "223233",
+                "reference": 54.06,
+                "value": 54.09
+              },
+              {
+                "id": "223234",
+                "reference": 54.0,
+                "value": 54.03
+              },
+              {
+                "id": "159117",
+                "reference": 45.62,
+                "value": 45.28
+              },
+              {
+                "id": "148549",
+                "reference": 45.57,
+                "value": 45.55
+              },
+              {
+                "id": "148599",
+                "reference": 37.18,
+                "value": 37.24
+              },
+              {
+                "id": "148601",
+                "reference": 36.3,
+                "value": 36.35
+              },
+              {
+                "id": "148602",
+                "reference": 36.19,
+                "value": 36.16
+              },
+              {
+                "id": "148603",
+                "reference": 36.24,
+                "value": 35.84
+              },
+              {
+                "id": "194871",
+                "reference": 38.29,
+                "value": 38.29
+              },
+              {
+                "id": "108202",
+                "reference": 36.08,
+                "value": 36.05
+              },
+              {
+                "id": "108200",
+                "reference": 36.7,
+                "value": 36.72
+              },
+              {
+                "id": "108207",
+                "reference": 43.61,
+                "value": 43.48
+              },
+              {
+                "id": "117680",
+                "reference": 44.21,
+                "value": 44.19
+              },
+              {
+                "id": "143070",
+                "reference": 44.54,
+                "value": 44.81
+              },
+              {
+                "id": "148296",
+                "reference": 41.32,
+                "value": 41.43
+              },
+              {
+                "id": "148410",
+                "reference": 32.84,
+                "value": 32.2
+              },
+              {
+                "id": "148435",
+                "reference": 56.47,
+                "value": 56.43
+              },
+              {
+                "id": "148436",
+                "reference": 58.49,
+                "value": 58.42
+              },
+              {
+                "id": "148428",
+                "reference": 42.3,
+                "value": 42.27
+              },
+              {
+                "id": "148429",
+                "reference": 39.94,
+                "value": 39.93
+              },
+              {
+                "id": "148451",
+                "reference": 56.6,
+                "value": 56.56
+              },
+              {
+                "id": "148452",
+                "reference": 57.37,
+                "value": 57.43
+              },
+              {
+                "id": "148453",
+                "reference": 57.37,
+                "value": 57.43
+              },
+              {
+                "id": "148469",
+                "reference": 35.71,
+                "value": 35.7
+              },
+              {
+                "id": "148465",
+                "reference": 33.87,
+                "value": 33.89
+              },
+              {
+                "id": "148552",
+                "reference": 42.33,
+                "value": 42.39
+              },
+              {
+                "id": "161351",
+                "reference": 36.98,
+                "value": 36.77
+              },
+              {
+                "id": "161352",
+                "reference": 36.6,
+                "value": 36.56
+              },
+              {
+                "id": "161562",
+                "reference": 37.32,
+                "value": 37.43
+              },
+              {
+                "id": "161579",
+                "reference": 36.14,
+                "value": 36.12
+              },
+              {
+                "id": "190747",
+                "reference": 35.02,
+                "value": 35.19
+              },
+              {
+                "id": "190748",
+                "reference": 36.37,
+                "value": 36.35
+              },
+              {
+                "id": "106482",
+                "reference": 56.68,
+                "value": 56.92
+              },
+              {
+                "id": "63191",
+                "reference": 33.1,
+                "value": 33.43
+              },
+              {
+                "id": "38503",
+                "reference": 36.91,
+                "value": 36.93
+              },
+              {
+                "id": "30270",
+                "reference": 55.48,
+                "value": 55.49
+              },
+              {
+                "id": "30273",
+                "reference": 57.04,
+                "value": 56.99
+              },
+              {
+                "id": "30271",
+                "reference": 57.02,
+                "value": 57.06
+              },
+              {
+                "id": "54963",
+                "reference": 58.58,
+                "value": 58.54
+              },
+              {
+                "id": "161344",
+                "reference": 36.26,
+                "value": 36.26
+              },
+              {
+                "id": "161345",
+                "reference": 35.99,
+                "value": 36
+              },
+              {
+                "id": "148258",
+                "reference": 43.24,
+                "value": 43.26
+              },
+              {
+                "id": "161346",
+                "reference": 39.7,
+                "value": 39.63
+              },
+              {
+                "id": "161347",
+                "reference": 38.51,
+                "value": 38.45
+              },
+              {
+                "id": "161349",
+                "reference": 37.05,
+                "value": 37.07
+              },
+              {
+                "id": "161354",
+                "reference": 37.91,
+                "value": 37.89
+              },
+              {
+                "id": "148411",
+                "reference": 32.44,
+                "value": 32.12
+              },
+              {
+                "id": "148412",
+                "reference": 32.11,
+                "value": 32.12
+              },
+              {
+                "id": "148413",
+                "reference": 31.99,
+                "value": 31.98
+              },
+              {
+                "id": "148422",
+                "reference": 44.47,
+                "value": 44.53
+              },
+              {
+                "id": "148423",
+                "reference": 42.27,
+                "value": 42.24
+              },
+              {
+                "id": "161338",
+                "reference": 37.69,
+                "value": 37.68
+              },
+              {
+                "id": "117054",
+                "reference": 35.36,
+                "value": 35.35
+              },
+              {
+                "id": "161383",
+                "reference": 35.36,
+                "value": 35.35
+              },
+              {
+                "id": "161387",
+                "reference": 34.5,
+                "value": 34.55
+              },
+              {
+                "id": "161388",
+                "reference": 33.97,
+                "value": 33.91
+              },
+              {
+                "id": "148427",
+                "reference": 37.8,
+                "value": 37.87
+              },
+              {
+                "id": "148467",
+                "reference": 32.14,
+                "value": 32.12
+              },
+              {
+                "id": "148468",
+                "reference": 31.93,
+                "value": 32
+              },
+              {
+                "id": "148555",
+                "reference": 40.47,
+                "value": 40.49
+              },
+              {
+                "id": "148556",
+                "reference": 39.53,
+                "value": 39.57
+              },
+              {
+                "id": "148505",
+                "reference": 44.74,
+                "value": 44.77
+              },
+              {
+                "id": "148506",
+                "reference": 42.33,
+                "value": 42.39
+              },
+              {
+                "id": "159118",
+                "reference": 45.54,
+                "value": 44.81
+              },
+              {
+                "id": "159136",
+                "reference": 42.7,
+                "value": 42.89
+              },
+              {
+                "id": "159137",
+                "reference": 42.64,
+                "value": 42.38
+              },
+              {
+                "id": "148530",
+                "reference": 35.4,
+                "value": 35.48
+              },
+              {
+                "id": "148527",
+                "reference": 34.27,
+                "value": 34.31
+              },
+              {
+                "id": "148528",
+                "reference": 33.45,
+                "value": 33.51
+              },
+              {
+                "id": "159169",
+                "reference": 38.38,
+                "value": 38.24
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.79,
+                48.14,
+                -1.76,
+                48.16
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.invert_end.unit": {
+        "measured": {
+          "accuracy": 0.6,
+          "first": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "agent-pipes",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "The state terrain (IGN RGE ALTI, NGF-IGN69) at the last vertex minus the supplier's depth there (prof_aval), minus radier_aval: 35 of 36 pipes within 0.5 m.",
+            "rows": [
+              {
+                "id": "47929",
+                "reference": 39.25,
+                "value": 38.94
+              },
+              {
+                "id": "48090",
+                "reference": 33.9,
+                "value": 33.26
+              },
+              {
+                "id": "48456",
+                "reference": 46.96,
+                "value": 46.91
+              },
+              {
+                "id": "49126",
+                "reference": 33.19,
+                "value": 33.16
+              },
+              {
+                "id": "49562",
+                "reference": 49.3,
+                "value": 49.33
+              },
+              {
+                "id": "50199",
+                "reference": 41.91,
+                "value": 42.04
+              },
+              {
+                "id": "50266",
+                "reference": 42.76,
+                "value": 43.09
+              },
+              {
+                "id": "50494",
+                "reference": 111.96,
+                "value": 111.86
+              },
+              {
+                "id": "50511",
+                "reference": 109.44,
+                "value": 109.52
+              },
+              {
+                "id": "50559",
+                "reference": 105.12,
+                "value": 105.2
+              },
+              {
+                "id": "50584",
+                "reference": 103.93,
+                "value": 103.99
+              },
+              {
+                "id": "50602",
+                "reference": 103.39,
+                "value": 103.35
+              },
+              {
+                "id": "50881",
+                "reference": 44.86,
+                "value": 44.95
+              },
+              {
+                "id": "50906",
+                "reference": 39.39,
+                "value": 39.41
+              },
+              {
+                "id": "51048",
+                "reference": 43.75,
+                "value": 43.77
+              },
+              {
+                "id": "51073",
+                "reference": 35.83,
+                "value": 35.88
+              },
+              {
+                "id": "51235",
+                "reference": 108.31,
+                "value": 108.2
+              },
+              {
+                "id": "52060",
+                "reference": 71.26,
+                "value": 71.29
+              },
+              {
+                "id": "161348",
+                "reference": 37.17,
+                "value": 37.27
+              },
+              {
+                "id": "161353",
+                "reference": 38.67,
+                "value": 38.72
+              },
+              {
+                "id": "161384",
+                "reference": 35.69,
+                "value": 35.69
+              },
+              {
+                "id": "161410",
+                "reference": 45.45,
+                "value": 45.48
+              },
+              {
+                "id": "161420",
+                "reference": 41.35,
+                "value": 41.34
+              },
+              {
+                "id": "161448",
+                "reference": 48.46,
+                "value": 48.51
+              },
+              {
+                "id": "161454",
+                "reference": 46.44,
+                "value": 46.49
+              },
+              {
+                "id": "161469",
+                "reference": 55.18,
+                "value": 55.11
+              },
+              {
+                "id": "161484",
+                "reference": 46.09,
+                "value": 46
+              },
+              {
+                "id": "161512",
+                "reference": 34.75,
+                "value": 34.7
+              },
+              {
+                "id": "161520",
+                "reference": 34.75,
+                "value": 34.7
+              },
+              {
+                "id": "161551",
+                "reference": 43.21,
+                "value": 43.2
+              },
+              {
+                "id": "161556",
+                "reference": 41.32,
+                "value": 41.44
+              },
+              {
+                "id": "161589",
+                "reference": 46.03,
+                "value": 46.13
+              },
+              {
+                "id": "161600",
+                "reference": 43.31,
+                "value": 43.3
+              },
+              {
+                "id": "162027",
+                "reference": 41.62,
+                "value": 41.95
+              },
+              {
+                "id": "162391",
+                "reference": 38.82,
+                "value": 38.78
+              },
+              {
+                "id": "162466",
+                "reference": 44.31,
+                "value": 44.34
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.96,
+                47.93,
+                -1.46,
+                48.31
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "checker-pipes1",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 166,
+            "on": "2026-12-22",
+            "result": "Pacé only, none of the first rows: IGN terrain at the last vertex minus the supplier's depth there, against the invert level: 161 of 166 within 0.5 m.",
+            "rows": [
+              {
+                "id": "115266",
+                "reference": 32.16,
+                "value": 32.16
+              },
+              {
+                "id": "1481",
+                "reference": 32.37,
+                "value": 32.59
+              },
+              {
+                "id": "50875",
+                "reference": 32.37,
+                "value": 32.59
+              },
+              {
+                "id": "50904",
+                "reference": 34.42,
+                "value": 34.3
+              },
+              {
+                "id": "50905",
+                "reference": 39.86,
+                "value": 39.86
+              },
+              {
+                "id": "50907",
+                "reference": 39.39,
+                "value": 39.41
+              },
+              {
+                "id": "50908",
+                "reference": 38.26,
+                "value": 38.24
+              },
+              {
+                "id": "63294",
+                "reference": 35.1,
+                "value": 35.03
+              },
+              {
+                "id": "63296",
+                "reference": 34.37,
+                "value": 34.35
+              },
+              {
+                "id": "50909",
+                "reference": 43.65,
+                "value": 43.65
+              },
+              {
+                "id": "50910",
+                "reference": 43.23,
+                "value": 43.31
+              },
+              {
+                "id": "1996",
+                "reference": 41.8,
+                "value": 41.9
+              },
+              {
+                "id": "2034",
+                "reference": 40.53,
+                "value": 40.54
+              },
+              {
+                "id": "63290",
+                "reference": 38.81,
+                "value": 38.91
+              },
+              {
+                "id": "63299",
+                "reference": 35.69,
+                "value": 35.64
+              },
+              {
+                "id": "63300",
+                "reference": 35.1,
+                "value": 35.03
+              },
+              {
+                "id": "63293",
+                "reference": 35.64,
+                "value": 35.59
+              },
+              {
+                "id": "63289",
+                "reference": 35.64,
+                "value": 35.59
+              },
+              {
+                "id": "63303",
+                "reference": 38.11,
+                "value": 38.12
+              },
+              {
+                "id": "50896",
+                "reference": 42.73,
+                "value": 42.69
+              },
+              {
+                "id": "2048",
+                "reference": 40.36,
+                "value": 40.4
+              },
+              {
+                "id": "50882",
+                "reference": 42.68,
+                "value": 42.64
+              },
+              {
+                "id": "63613",
+                "reference": 34.25,
+                "value": 34.37
+              },
+              {
+                "id": "4608",
+                "reference": 35.53,
+                "value": 35.52
+              },
+              {
+                "id": "63628",
+                "reference": 36.82,
+                "value": 36.75
+              },
+              {
+                "id": "63629",
+                "reference": 39.19,
+                "value": 39.32
+              },
+              {
+                "id": "51060",
+                "reference": 40.11,
+                "value": 40.14
+              },
+              {
+                "id": "51071",
+                "reference": 36.83,
+                "value": 36.62
+              },
+              {
+                "id": "51063",
+                "reference": 42.79,
+                "value": 42.81
+              },
+              {
+                "id": "51062",
+                "reference": 42.69,
+                "value": 42.81
+              },
+              {
+                "id": "51075",
+                "reference": 36.59,
+                "value": 36.72
+              },
+              {
+                "id": "51047",
+                "reference": 43.35,
+                "value": 43.34
+              },
+              {
+                "id": "38513",
+                "reference": 38.07,
+                "value": 38.01
+              },
+              {
+                "id": "54965",
+                "reference": 57.98,
+                "value": 57.89
+              },
+              {
+                "id": "54966",
+                "reference": 57.06,
+                "value": 57
+              },
+              {
+                "id": "54967",
+                "reference": 57.06,
+                "value": 57
+              },
+              {
+                "id": "54968",
+                "reference": 55.48,
+                "value": 55.49
+              },
+              {
+                "id": "2061",
+                "reference": 36.61,
+                "value": 36.46
+              },
+              {
+                "id": "108132",
+                "reference": 36.83,
+                "value": 36.85
+              },
+              {
+                "id": "190716",
+                "reference": 33.45,
+                "value": 33.51
+              },
+              {
+                "id": "1491",
+                "reference": 32.89,
+                "value": 33.11
+              },
+              {
+                "id": "1492",
+                "reference": 32.52,
+                "value": 32.66
+              },
+              {
+                "id": "5935",
+                "reference": 33.37,
+                "value": 34.33
+              },
+              {
+                "id": "60219",
+                "reference": 42.98,
+                "value": 43
+              },
+              {
+                "id": "60224",
+                "reference": 43.45,
+                "value": 43.3
+              },
+              {
+                "id": "60226",
+                "reference": 43.42,
+                "value": 43.3
+              },
+              {
+                "id": "40316",
+                "reference": 46.22,
+                "value": 46.17
+              },
+              {
+                "id": "40342",
+                "reference": 35.42,
+                "value": 35.53
+              },
+              {
+                "id": "108213",
+                "reference": 44.41,
+                "value": 44.36
+              },
+              {
+                "id": "104044",
+                "reference": 43.21,
+                "value": 43.01
+              },
+              {
+                "id": "107872",
+                "reference": 40.01,
+                "value": 40.04
+              },
+              {
+                "id": "107870",
+                "reference": 37.78,
+                "value": 37.78
+              },
+              {
+                "id": "148558",
+                "reference": 35.62,
+                "value": 35.58
+              },
+              {
+                "id": "148656",
+                "reference": 34.55,
+                "value": 34.59
+              },
+              {
+                "id": "38496",
+                "reference": 40.44,
+                "value": 40.38
+              },
+              {
+                "id": "60176",
+                "reference": 40.44,
+                "value": 40.38
+              },
+              {
+                "id": "159119",
+                "reference": 43.49,
+                "value": 43.38
+              },
+              {
+                "id": "159138",
+                "reference": 42.44,
+                "value": 42.13
+              },
+              {
+                "id": "40329",
+                "reference": 45.18,
+                "value": 45.2
+              },
+              {
+                "id": "107871",
+                "reference": 42.91,
+                "value": 42.81
+              },
+              {
+                "id": "148510",
+                "reference": 43.22,
+                "value": 43.2
+              },
+              {
+                "id": "161634",
+                "reference": 36.28,
+                "value": 36.35
+              },
+              {
+                "id": "148417",
+                "reference": 31.42,
+                "value": 31.62
+              },
+              {
+                "id": "63276",
+                "reference": 37.73,
+                "value": 37.73
+              },
+              {
+                "id": "117677",
+                "reference": 42.86,
+                "value": 42.88
+              },
+              {
+                "id": "60169",
+                "reference": 42.38,
+                "value": 42.21
+              },
+              {
+                "id": "60179",
+                "reference": 40.91,
+                "value": 40.82
+              },
+              {
+                "id": "60180",
+                "reference": 41.34,
+                "value": 41.28
+              },
+              {
+                "id": "60182",
+                "reference": 45.31,
+                "value": 44.77
+              },
+              {
+                "id": "148557",
+                "reference": 37.36,
+                "value": 37.37
+              },
+              {
+                "id": "60171",
+                "reference": 38.28,
+                "value": 38.33
+              },
+              {
+                "id": "3420",
+                "reference": 34.42,
+                "value": 34.3
+              },
+              {
+                "id": "60186",
+                "reference": 38.78,
+                "value": 38.77
+              },
+              {
+                "id": "159193",
+                "reference": 39.0,
+                "value": 38.42
+              },
+              {
+                "id": "190962",
+                "reference": 38.59,
+                "value": 38.42
+              },
+              {
+                "id": "109246",
+                "reference": 43.86,
+                "value": 43.82
+              },
+              {
+                "id": "103390",
+                "reference": 48.76,
+                "value": 48.6
+              },
+              {
+                "id": "114900",
+                "reference": 43.14,
+                "value": 43.02
+              },
+              {
+                "id": "114901",
+                "reference": 44.42,
+                "value": 44.33
+              },
+              {
+                "id": "159185",
+                "reference": 42.46,
+                "value": 42.5
+              },
+              {
+                "id": "159201",
+                "reference": 43.31,
+                "value": 43.24
+              },
+              {
+                "id": "61368",
+                "reference": 47.5,
+                "value": 47.42
+              },
+              {
+                "id": "61375",
+                "reference": 47.63,
+                "value": 47.28
+              },
+              {
+                "id": "190960",
+                "reference": 43.75,
+                "value": 43.65
+              },
+              {
+                "id": "148426",
+                "reference": 38.93,
+                "value": 39.04
+              },
+              {
+                "id": "161350",
+                "reference": 36.81,
+                "value": 36.79
+              },
+              {
+                "id": "195123",
+                "reference": 33.88,
+                "value": 33.9
+              },
+              {
+                "id": "7836",
+                "reference": 34.19,
+                "value": 34.01
+              },
+              {
+                "id": "62643",
+                "reference": 32.55,
+                "value": 33.01
+              },
+              {
+                "id": "117679",
+                "reference": 33.43,
+                "value": 33.43
+              },
+              {
+                "id": "161584",
+                "reference": 32.63,
+                "value": 32.4
+              },
+              {
+                "id": "159182",
+                "reference": 42.99,
+                "value": 42.98
+              },
+              {
+                "id": "159183",
+                "reference": 42.99,
+                "value": 42.98
+              },
+              {
+                "id": "159184",
+                "reference": 42.46,
+                "value": 42.5
+              },
+              {
+                "id": "194945",
+                "reference": 45.91,
+                "value": 45.83
+              },
+              {
+                "id": "30236",
+                "reference": 55.38,
+                "value": 55.33
+              },
+              {
+                "id": "223233",
+                "reference": 54.06,
+                "value": 54.09
+              },
+              {
+                "id": "223234",
+                "reference": 54.0,
+                "value": 54.03
+              },
+              {
+                "id": "159117",
+                "reference": 45.62,
+                "value": 45.28
+              },
+              {
+                "id": "148549",
+                "reference": 45.57,
+                "value": 45.55
+              },
+              {
+                "id": "148599",
+                "reference": 37.18,
+                "value": 37.24
+              },
+              {
+                "id": "148601",
+                "reference": 36.3,
+                "value": 36.35
+              },
+              {
+                "id": "148602",
+                "reference": 36.19,
+                "value": 36.16
+              },
+              {
+                "id": "148603",
+                "reference": 36.24,
+                "value": 35.84
+              },
+              {
+                "id": "194871",
+                "reference": 38.29,
+                "value": 38.29
+              },
+              {
+                "id": "108202",
+                "reference": 36.08,
+                "value": 36.05
+              },
+              {
+                "id": "108200",
+                "reference": 36.7,
+                "value": 36.72
+              },
+              {
+                "id": "108207",
+                "reference": 43.61,
+                "value": 43.48
+              },
+              {
+                "id": "117680",
+                "reference": 44.21,
+                "value": 44.19
+              },
+              {
+                "id": "143070",
+                "reference": 44.54,
+                "value": 44.81
+              },
+              {
+                "id": "148296",
+                "reference": 41.32,
+                "value": 41.43
+              },
+              {
+                "id": "148410",
+                "reference": 32.84,
+                "value": 32.2
+              },
+              {
+                "id": "148435",
+                "reference": 56.47,
+                "value": 56.43
+              },
+              {
+                "id": "148436",
+                "reference": 58.49,
+                "value": 58.42
+              },
+              {
+                "id": "148428",
+                "reference": 42.3,
+                "value": 42.27
+              },
+              {
+                "id": "148429",
+                "reference": 39.94,
+                "value": 39.93
+              },
+              {
+                "id": "148451",
+                "reference": 56.6,
+                "value": 56.56
+              },
+              {
+                "id": "148452",
+                "reference": 57.37,
+                "value": 57.43
+              },
+              {
+                "id": "148453",
+                "reference": 57.37,
+                "value": 57.43
+              },
+              {
+                "id": "148469",
+                "reference": 35.71,
+                "value": 35.7
+              },
+              {
+                "id": "148465",
+                "reference": 33.87,
+                "value": 33.89
+              },
+              {
+                "id": "148552",
+                "reference": 42.33,
+                "value": 42.39
+              },
+              {
+                "id": "161351",
+                "reference": 36.98,
+                "value": 36.77
+              },
+              {
+                "id": "161352",
+                "reference": 36.6,
+                "value": 36.56
+              },
+              {
+                "id": "161562",
+                "reference": 37.32,
+                "value": 37.43
+              },
+              {
+                "id": "161579",
+                "reference": 36.14,
+                "value": 36.12
+              },
+              {
+                "id": "190747",
+                "reference": 35.02,
+                "value": 35.19
+              },
+              {
+                "id": "190748",
+                "reference": 36.37,
+                "value": 36.35
+              },
+              {
+                "id": "106482",
+                "reference": 56.68,
+                "value": 56.92
+              },
+              {
+                "id": "63191",
+                "reference": 33.1,
+                "value": 33.43
+              },
+              {
+                "id": "38503",
+                "reference": 36.91,
+                "value": 36.93
+              },
+              {
+                "id": "30270",
+                "reference": 55.48,
+                "value": 55.49
+              },
+              {
+                "id": "30273",
+                "reference": 57.04,
+                "value": 56.99
+              },
+              {
+                "id": "30271",
+                "reference": 57.02,
+                "value": 57.06
+              },
+              {
+                "id": "54963",
+                "reference": 58.58,
+                "value": 58.54
+              },
+              {
+                "id": "161344",
+                "reference": 36.26,
+                "value": 36.26
+              },
+              {
+                "id": "161345",
+                "reference": 35.99,
+                "value": 36
+              },
+              {
+                "id": "148258",
+                "reference": 43.24,
+                "value": 43.26
+              },
+              {
+                "id": "161346",
+                "reference": 39.7,
+                "value": 39.63
+              },
+              {
+                "id": "161347",
+                "reference": 38.51,
+                "value": 38.45
+              },
+              {
+                "id": "161349",
+                "reference": 37.05,
+                "value": 37.07
+              },
+              {
+                "id": "161354",
+                "reference": 37.91,
+                "value": 37.89
+              },
+              {
+                "id": "148411",
+                "reference": 32.44,
+                "value": 32.12
+              },
+              {
+                "id": "148412",
+                "reference": 32.11,
+                "value": 32.12
+              },
+              {
+                "id": "148413",
+                "reference": 31.99,
+                "value": 31.98
+              },
+              {
+                "id": "148422",
+                "reference": 44.47,
+                "value": 44.53
+              },
+              {
+                "id": "148423",
+                "reference": 42.27,
+                "value": 42.24
+              },
+              {
+                "id": "161338",
+                "reference": 37.69,
+                "value": 37.68
+              },
+              {
+                "id": "117054",
+                "reference": 35.36,
+                "value": 35.35
+              },
+              {
+                "id": "161383",
+                "reference": 35.36,
+                "value": 35.35
+              },
+              {
+                "id": "161387",
+                "reference": 34.5,
+                "value": 34.55
+              },
+              {
+                "id": "161388",
+                "reference": 33.97,
+                "value": 33.91
+              },
+              {
+                "id": "148427",
+                "reference": 37.8,
+                "value": 37.87
+              },
+              {
+                "id": "148467",
+                "reference": 32.14,
+                "value": 32.12
+              },
+              {
+                "id": "148468",
+                "reference": 31.93,
+                "value": 32
+              },
+              {
+                "id": "148555",
+                "reference": 40.47,
+                "value": 40.49
+              },
+              {
+                "id": "148556",
+                "reference": 39.53,
+                "value": 39.57
+              },
+              {
+                "id": "148505",
+                "reference": 44.74,
+                "value": 44.77
+              },
+              {
+                "id": "148506",
+                "reference": 42.33,
+                "value": 42.39
+              },
+              {
+                "id": "159118",
+                "reference": 45.54,
+                "value": 44.81
+              },
+              {
+                "id": "159136",
+                "reference": 42.7,
+                "value": 42.89
+              },
+              {
+                "id": "159137",
+                "reference": 42.64,
+                "value": 42.38
+              },
+              {
+                "id": "148530",
+                "reference": 35.4,
+                "value": 35.48
+              },
+              {
+                "id": "148527",
+                "reference": 34.27,
+                "value": 34.31
+              },
+              {
+                "id": "148528",
+                "reference": 33.45,
+                "value": 33.51
+              },
+              {
+                "id": "159169",
+                "reference": 38.38,
+                "value": 38.24
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.79,
+                48.14,
+                -1.76,
+                48.16
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.invert_start": {
+        "at": "field radier_amont",
+        "says": "radier_amont"
+      },
+      "properties.invert_start.datum": {
+        "measured": {
+          "accuracy": 0.6,
+          "first": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "agent-pipes",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "The state terrain (IGN RGE ALTI, NGF-IGN69) at the first vertex minus the supplier's depth there (prof_amont), minus radier_amont: 35 of 36 pipes within 0.5 m.",
+            "rows": [
+              {
+                "id": "47929",
+                "reference": 38.04,
+                "value": 38.17
+              },
+              {
+                "id": "48090",
+                "reference": 34.59,
+                "value": 34.61
+              },
+              {
+                "id": "48456",
+                "reference": 46.95,
+                "value": 46.92
+              },
+              {
+                "id": "49126",
+                "reference": 33.8,
+                "value": 33.89
+              },
+              {
+                "id": "49562",
+                "reference": 49.96,
+                "value": 49.95
+              },
+              {
+                "id": "50199",
+                "reference": 43.48,
+                "value": 43.27
+              },
+              {
+                "id": "50266",
+                "reference": 43.52,
+                "value": 43.44
+              },
+              {
+                "id": "50494",
+                "reference": 112.8,
+                "value": 112.5
+              },
+              {
+                "id": "50511",
+                "reference": 110.3,
+                "value": 111.11
+              },
+              {
+                "id": "50559",
+                "reference": 105.83,
+                "value": 105.85
+              },
+              {
+                "id": "50584",
+                "reference": 104.7,
+                "value": 104.73
+              },
+              {
+                "id": "50602",
+                "reference": 104.17,
+                "value": 103.92
+              },
+              {
+                "id": "50881",
+                "reference": 46.79,
+                "value": 46.82
+              },
+              {
+                "id": "50906",
+                "reference": 39.86,
+                "value": 39.86
+              },
+              {
+                "id": "51048",
+                "reference": 44.26,
+                "value": 44.24
+              },
+              {
+                "id": "51073",
+                "reference": 36.45,
+                "value": 36.3
+              },
+              {
+                "id": "51235",
+                "reference": 108.47,
+                "value": 108.49
+              },
+              {
+                "id": "52060",
+                "reference": 72.18,
+                "value": 72.21
+              },
+              {
+                "id": "161348",
+                "reference": 38.35,
+                "value": 38.45
+              },
+              {
+                "id": "161353",
+                "reference": 39.03,
+                "value": 39.02
+              },
+              {
+                "id": "161384",
+                "reference": 35.99,
+                "value": 36
+              },
+              {
+                "id": "161410",
+                "reference": 46.76,
+                "value": 46.73
+              },
+              {
+                "id": "161420",
+                "reference": 43.14,
+                "value": 43.08
+              },
+              {
+                "id": "161448",
+                "reference": 50.53,
+                "value": 50.56
+              },
+              {
+                "id": "161454",
+                "reference": 47.0,
+                "value": 46.95
+              },
+              {
+                "id": "161469",
+                "reference": 55.68,
+                "value": 55.69
+              },
+              {
+                "id": "161484",
+                "reference": 46.23,
+                "value": 46.22
+              },
+              {
+                "id": "161512",
+                "reference": 35.17,
+                "value": 35.13
+              },
+              {
+                "id": "161520",
+                "reference": 34.88,
+                "value": 34.87
+              },
+              {
+                "id": "161551",
+                "reference": 43.7,
+                "value": 43.75
+              },
+              {
+                "id": "161556",
+                "reference": 41.83,
+                "value": 41.8
+              },
+              {
+                "id": "161589",
+                "reference": 46.57,
+                "value": 46.65
+              },
+              {
+                "id": "161600",
+                "reference": 45.12,
+                "value": 45.25
+              },
+              {
+                "id": "162027",
+                "reference": 42.51,
+                "value": 42.41
+              },
+              {
+                "id": "162391",
+                "reference": 38.92,
+                "value": 38.82
+              },
+              {
+                "id": "162466",
+                "reference": 45.49,
+                "value": 45.46
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.96,
+                47.93,
+                -1.46,
+                48.31
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "checker-pipes1",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 166,
+            "on": "2026-12-22",
+            "result": "Pacé only, none of the first rows: IGN terrain at the first vertex minus the supplier's depth there, against the invert level: 162 of 166 within 0.5 m.",
+            "rows": [
+              {
+                "id": "115266",
+                "reference": 32.33,
+                "value": 32.35
+              },
+              {
+                "id": "1481",
+                "reference": 34.42,
+                "value": 34.3
+              },
+              {
+                "id": "50875",
+                "reference": 32.52,
+                "value": 32.66
+              },
+              {
+                "id": "50904",
+                "reference": 36.4,
+                "value": 36.46
+              },
+              {
+                "id": "50905",
+                "reference": 40.33,
+                "value": 40.23
+              },
+              {
+                "id": "50907",
+                "reference": 41.37,
+                "value": 41.34
+              },
+              {
+                "id": "50908",
+                "reference": 39.39,
+                "value": 39.41
+              },
+              {
+                "id": "63294",
+                "reference": 35.86,
+                "value": 35.9
+              },
+              {
+                "id": "63296",
+                "reference": 34.95,
+                "value": 35.03
+              },
+              {
+                "id": "50909",
+                "reference": 44.59,
+                "value": 44.63
+              },
+              {
+                "id": "50910",
+                "reference": 43.65,
+                "value": 43.65
+              },
+              {
+                "id": "1996",
+                "reference": 43.23,
+                "value": 43.31
+              },
+              {
+                "id": "2034",
+                "reference": 41.8,
+                "value": 41.9
+              },
+              {
+                "id": "63290",
+                "reference": 40.23,
+                "value": 40.24
+              },
+              {
+                "id": "63299",
+                "reference": 35.89,
+                "value": 35.85
+              },
+              {
+                "id": "63300",
+                "reference": 35.69,
+                "value": 35.64
+              },
+              {
+                "id": "63293",
+                "reference": 38.1,
+                "value": 37.96
+              },
+              {
+                "id": "63289",
+                "reference": 38.11,
+                "value": 38.12
+              },
+              {
+                "id": "63303",
+                "reference": 40.36,
+                "value": 40.4
+              },
+              {
+                "id": "50896",
+                "reference": 43.74,
+                "value": 43.76
+              },
+              {
+                "id": "2048",
+                "reference": 42.68,
+                "value": 42.64
+              },
+              {
+                "id": "50882",
+                "reference": 44.86,
+                "value": 44.95
+              },
+              {
+                "id": "63613",
+                "reference": 35.13,
+                "value": 35.03
+              },
+              {
+                "id": "4608",
+                "reference": 36.82,
+                "value": 36.75
+              },
+              {
+                "id": "63628",
+                "reference": 36.98,
+                "value": 36.93
+              },
+              {
+                "id": "63629",
+                "reference": 39.92,
+                "value": 39.87
+              },
+              {
+                "id": "51060",
+                "reference": 40.93,
+                "value": 40.97
+              },
+              {
+                "id": "51071",
+                "reference": 36.51,
+                "value": 36.72
+              },
+              {
+                "id": "51063",
+                "reference": 43.35,
+                "value": 43.34
+              },
+              {
+                "id": "51062",
+                "reference": 43.12,
+                "value": 42.99
+              },
+              {
+                "id": "51075",
+                "reference": 36.83,
+                "value": 36.85
+              },
+              {
+                "id": "51047",
+                "reference": 43.75,
+                "value": 43.77
+              },
+              {
+                "id": "38513",
+                "reference": 38.28,
+                "value": 38.33
+              },
+              {
+                "id": "54965",
+                "reference": 58.2,
+                "value": 58.12
+              },
+              {
+                "id": "54966",
+                "reference": 57.98,
+                "value": 57.89
+              },
+              {
+                "id": "54967",
+                "reference": 57.26,
+                "value": 57.13
+              },
+              {
+                "id": "54968",
+                "reference": 57.04,
+                "value": 57
+              },
+              {
+                "id": "2061",
+                "reference": 38.26,
+                "value": 38.24
+              },
+              {
+                "id": "108132",
+                "reference": 37.68,
+                "value": 37.73
+              },
+              {
+                "id": "190716",
+                "reference": 33.6,
+                "value": 33.58
+              },
+              {
+                "id": "1491",
+                "reference": 33.31,
+                "value": 33.25
+              },
+              {
+                "id": "1492",
+                "reference": 33.45,
+                "value": 33.39
+              },
+              {
+                "id": "5935",
+                "reference": 34.72,
+                "value": 34.7
+              },
+              {
+                "id": "60219",
+                "reference": 43.14,
+                "value": 43.02
+              },
+              {
+                "id": "60224",
+                "reference": 43.5,
+                "value": 43.44
+              },
+              {
+                "id": "60226",
+                "reference": 43.86,
+                "value": 43.82
+              },
+              {
+                "id": "40316",
+                "reference": 46.46,
+                "value": 46.46
+              },
+              {
+                "id": "40342",
+                "reference": 36.08,
+                "value": 36.05
+              },
+              {
+                "id": "108213",
+                "reference": 46.31,
+                "value": 46.26
+              },
+              {
+                "id": "104044",
+                "reference": 44.36,
+                "value": 44.31
+              },
+              {
+                "id": "107872",
+                "reference": 42.79,
+                "value": 42.81
+              },
+              {
+                "id": "107870",
+                "reference": 39.95,
+                "value": 40.01
+              },
+              {
+                "id": "148558",
+                "reference": 37.36,
+                "value": 37.37
+              },
+              {
+                "id": "148656",
+                "reference": 35.9,
+                "value": 35.04
+              },
+              {
+                "id": "38496",
+                "reference": 40.86,
+                "value": 40.82
+              },
+              {
+                "id": "60176",
+                "reference": 41.99,
+                "value": 42.03
+              },
+              {
+                "id": "159119",
+                "reference": 44.87,
+                "value": 44.81
+              },
+              {
+                "id": "159138",
+                "reference": 42.44,
+                "value": 42.18
+              },
+              {
+                "id": "40329",
+                "reference": 45.92,
+                "value": 45.99
+              },
+              {
+                "id": "107871",
+                "reference": 45.18,
+                "value": 45.2
+              },
+              {
+                "id": "148510",
+                "reference": 43.51,
+                "value": 43.51
+              },
+              {
+                "id": "161634",
+                "reference": 36.75,
+                "value": 36.92
+              },
+              {
+                "id": "148417",
+                "reference": 31.81,
+                "value": 31.98
+              },
+              {
+                "id": "63276",
+                "reference": 38.81,
+                "value": 38.91
+              },
+              {
+                "id": "117677",
+                "reference": 43.24,
+                "value": 43.26
+              },
+              {
+                "id": "60169",
+                "reference": 42.79,
+                "value": 42.86
+              },
+              {
+                "id": "60179",
+                "reference": 41.34,
+                "value": 41.28
+              },
+              {
+                "id": "60180",
+                "reference": 42.01,
+                "value": 42.21
+              },
+              {
+                "id": "60182",
+                "reference": 45.35,
+                "value": 45.43
+              },
+              {
+                "id": "148557",
+                "reference": 39.53,
+                "value": 39.57
+              },
+              {
+                "id": "60171",
+                "reference": 38.78,
+                "value": 38.77
+              },
+              {
+                "id": "3420",
+                "reference": 35.16,
+                "value": 35.02
+              },
+              {
+                "id": "60186",
+                "reference": 41.75,
+                "value": 41.71
+              },
+              {
+                "id": "159193",
+                "reference": 42.25,
+                "value": 42.2
+              },
+              {
+                "id": "190962",
+                "reference": 40.62,
+                "value": 39.17
+              },
+              {
+                "id": "109246",
+                "reference": 44.37,
+                "value": 44.29
+              },
+              {
+                "id": "103390",
+                "reference": 48.72,
+                "value": 48.72
+              },
+              {
+                "id": "114900",
+                "reference": 43.23,
+                "value": 43.09
+              },
+              {
+                "id": "114901",
+                "reference": 44.94,
+                "value": 44.87
+              },
+              {
+                "id": "159185",
+                "reference": 42.63,
+                "value": 42.53
+              },
+              {
+                "id": "159201",
+                "reference": 43.8,
+                "value": 43.7
+              },
+              {
+                "id": "61368",
+                "reference": 48.16,
+                "value": 48.07
+              },
+              {
+                "id": "61375",
+                "reference": 47.5,
+                "value": 47.42
+              },
+              {
+                "id": "190960",
+                "reference": 44.44,
+                "value": 44.35
+              },
+              {
+                "id": "148426",
+                "reference": 39.43,
+                "value": 39.37
+              },
+              {
+                "id": "161350",
+                "reference": 37.05,
+                "value": 37.07
+              },
+              {
+                "id": "195123",
+                "reference": 34.6,
+                "value": 34.55
+              },
+              {
+                "id": "7836",
+                "reference": 34.46,
+                "value": 34.48
+              },
+              {
+                "id": "62643",
+                "reference": 33.4,
+                "value": 33.31
+              },
+              {
+                "id": "117679",
+                "reference": 33.76,
+                "value": 33.73
+              },
+              {
+                "id": "161584",
+                "reference": 33.88,
+                "value": 33.9
+              },
+              {
+                "id": "159182",
+                "reference": 43.28,
+                "value": 43.22
+              },
+              {
+                "id": "159183",
+                "reference": 43.31,
+                "value": 43.24
+              },
+              {
+                "id": "159184",
+                "reference": 43.75,
+                "value": 43.65
+              },
+              {
+                "id": "194945",
+                "reference": 47.86,
+                "value": 47.8
+              },
+              {
+                "id": "30236",
+                "reference": 55.48,
+                "value": 55.49
+              },
+              {
+                "id": "223233",
+                "reference": 54.29,
+                "value": 54.31
+              },
+              {
+                "id": "223234",
+                "reference": 53.88,
+                "value": 54.13
+              },
+              {
+                "id": "159117",
+                "reference": 46.09,
+                "value": 46.14
+              },
+              {
+                "id": "148549",
+                "reference": 46.45,
+                "value": 46.45
+              },
+              {
+                "id": "148599",
+                "reference": 37.85,
+                "value": 37.95
+              },
+              {
+                "id": "148601",
+                "reference": 37.18,
+                "value": 37.24
+              },
+              {
+                "id": "148602",
+                "reference": 36.37,
+                "value": 36.35
+              },
+              {
+                "id": "148603",
+                "reference": 36.19,
+                "value": 36.16
+              },
+              {
+                "id": "194871",
+                "reference": 38.48,
+                "value": 38.42
+              },
+              {
+                "id": "108202",
+                "reference": 37.78,
+                "value": 37.78
+              },
+              {
+                "id": "108200",
+                "reference": 37.52,
+                "value": 37.55
+              },
+              {
+                "id": "108207",
+                "reference": 43.79,
+                "value": 46.61
+              },
+              {
+                "id": "117680",
+                "reference": 44.01,
+                "value": 44
+              },
+              {
+                "id": "143070",
+                "reference": 45.62,
+                "value": 45.28
+              },
+              {
+                "id": "148296",
+                "reference": 42.86,
+                "value": 42.88
+              },
+              {
+                "id": "148410",
+                "reference": 32.63,
+                "value": 32.4
+              },
+              {
+                "id": "148435",
+                "reference": 56.6,
+                "value": 56.56
+              },
+              {
+                "id": "148436",
+                "reference": 58.19,
+                "value": 58.1
+              },
+              {
+                "id": "148428",
+                "reference": 43.23,
+                "value": 43.49
+              },
+              {
+                "id": "148429",
+                "reference": 42.16,
+                "value": 42.24
+              },
+              {
+                "id": "148451",
+                "reference": 57.37,
+                "value": 57.43
+              },
+              {
+                "id": "148452",
+                "reference": 57.72,
+                "value": 57.66
+              },
+              {
+                "id": "148453",
+                "reference": 58.49,
+                "value": 58.42
+              },
+              {
+                "id": "148469",
+                "reference": 37.8,
+                "value": 37.87
+              },
+              {
+                "id": "148465",
+                "reference": 35.21,
+                "value": 35.1
+              },
+              {
+                "id": "148552",
+                "reference": 42.61,
+                "value": 42.6
+              },
+              {
+                "id": "161351",
+                "reference": 36.81,
+                "value": 36.79
+              },
+              {
+                "id": "161352",
+                "reference": 36.98,
+                "value": 36.77
+              },
+              {
+                "id": "161562",
+                "reference": 37.55,
+                "value": 37.53
+              },
+              {
+                "id": "161579",
+                "reference": 37.32,
+                "value": 37.43
+              },
+              {
+                "id": "190747",
+                "reference": 35.62,
+                "value": 35.58
+              },
+              {
+                "id": "190748",
+                "reference": 37.96,
+                "value": 37.92
+              },
+              {
+                "id": "106482",
+                "reference": 57.04,
+                "value": 56.88
+              },
+              {
+                "id": "63191",
+                "reference": 34.36,
+                "value": 34.4
+              },
+              {
+                "id": "38503",
+                "reference": 39.48,
+                "value": 39.32
+              },
+              {
+                "id": "30270",
+                "reference": 58.17,
+                "value": 58.13
+              },
+              {
+                "id": "30273",
+                "reference": 57.82,
+                "value": 57.76
+              },
+              {
+                "id": "30271",
+                "reference": 58.42,
+                "value": 58.24
+              },
+              {
+                "id": "54963",
+                "reference": 59.09,
+                "value": 59.01
+              },
+              {
+                "id": "161344",
+                "reference": 36.6,
+                "value": 36.56
+              },
+              {
+                "id": "161345",
+                "reference": 36.4,
+                "value": 36.26
+              },
+              {
+                "id": "148258",
+                "reference": 44.18,
+                "value": 44.19
+              },
+              {
+                "id": "161346",
+                "reference": 41.32,
+                "value": 41.43
+              },
+              {
+                "id": "161347",
+                "reference": 39.45,
+                "value": 39.63
+              },
+              {
+                "id": "161349",
+                "reference": 37.17,
+                "value": 37.21
+              },
+              {
+                "id": "161354",
+                "reference": 38.67,
+                "value": 38.72
+              },
+              {
+                "id": "148411",
+                "reference": 32.84,
+                "value": 32.2
+              },
+              {
+                "id": "148412",
+                "reference": 32.44,
+                "value": 32.12
+              },
+              {
+                "id": "148413",
+                "reference": 32.11,
+                "value": 31.96
+              },
+              {
+                "id": "148422",
+                "reference": 46.35,
+                "value": 46.4
+              },
+              {
+                "id": "148423",
+                "reference": 44.3,
+                "value": 44.53
+              },
+              {
+                "id": "161338",
+                "reference": 39.95,
+                "value": 39.93
+              },
+              {
+                "id": "117054",
+                "reference": 37.69,
+                "value": 37.68
+              },
+              {
+                "id": "161383",
+                "reference": 35.69,
+                "value": 35.69
+              },
+              {
+                "id": "161387",
+                "reference": 35.49,
+                "value": 35.51
+              },
+              {
+                "id": "161388",
+                "reference": 34.5,
+                "value": 34.55
+              },
+              {
+                "id": "148427",
+                "reference": 38.93,
+                "value": 39.04
+              },
+              {
+                "id": "148467",
+                "reference": 33.87,
+                "value": 33.89
+              },
+              {
+                "id": "148468",
+                "reference": 32.14,
+                "value": 32.12
+              },
+              {
+                "id": "148555",
+                "reference": 41.67,
+                "value": 41.69
+              },
+              {
+                "id": "148556",
+                "reference": 40.47,
+                "value": 40.49
+              },
+              {
+                "id": "148505",
+                "reference": 45.57,
+                "value": 45.55
+              },
+              {
+                "id": "148506",
+                "reference": 44.74,
+                "value": 44.77
+              },
+              {
+                "id": "159118",
+                "reference": 47.08,
+                "value": 47.06
+              },
+              {
+                "id": "159136",
+                "reference": 43.49,
+                "value": 43.38
+              },
+              {
+                "id": "159137",
+                "reference": 42.7,
+                "value": 42.89
+              },
+              {
+                "id": "148530",
+                "reference": 36.28,
+                "value": 35.84
+              },
+              {
+                "id": "148527",
+                "reference": 34.5,
+                "value": 34.61
+              },
+              {
+                "id": "148528",
+                "reference": 34.27,
+                "value": 34.31
+              },
+              {
+                "id": "159169",
+                "reference": 38.29,
+                "value": 38.29
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.79,
+                48.14,
+                -1.76,
+                48.16
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.invert_start.unit": {
+        "measured": {
+          "accuracy": 0.6,
+          "first": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "agent-pipes",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 36,
+            "on": "2026-12-22",
+            "result": "The state terrain (IGN RGE ALTI, NGF-IGN69) at the first vertex minus the supplier's depth there (prof_amont), minus radier_amont: 35 of 36 pipes within 0.5 m.",
+            "rows": [
+              {
+                "id": "47929",
+                "reference": 38.04,
+                "value": 38.17
+              },
+              {
+                "id": "48090",
+                "reference": 34.59,
+                "value": 34.61
+              },
+              {
+                "id": "48456",
+                "reference": 46.95,
+                "value": 46.92
+              },
+              {
+                "id": "49126",
+                "reference": 33.8,
+                "value": 33.89
+              },
+              {
+                "id": "49562",
+                "reference": 49.96,
+                "value": 49.95
+              },
+              {
+                "id": "50199",
+                "reference": 43.48,
+                "value": 43.27
+              },
+              {
+                "id": "50266",
+                "reference": 43.52,
+                "value": 43.44
+              },
+              {
+                "id": "50494",
+                "reference": 112.8,
+                "value": 112.5
+              },
+              {
+                "id": "50511",
+                "reference": 110.3,
+                "value": 111.11
+              },
+              {
+                "id": "50559",
+                "reference": 105.83,
+                "value": 105.85
+              },
+              {
+                "id": "50584",
+                "reference": 104.7,
+                "value": 104.73
+              },
+              {
+                "id": "50602",
+                "reference": 104.17,
+                "value": 103.92
+              },
+              {
+                "id": "50881",
+                "reference": 46.79,
+                "value": 46.82
+              },
+              {
+                "id": "50906",
+                "reference": 39.86,
+                "value": 39.86
+              },
+              {
+                "id": "51048",
+                "reference": 44.26,
+                "value": 44.24
+              },
+              {
+                "id": "51073",
+                "reference": 36.45,
+                "value": 36.3
+              },
+              {
+                "id": "51235",
+                "reference": 108.47,
+                "value": 108.49
+              },
+              {
+                "id": "52060",
+                "reference": 72.18,
+                "value": 72.21
+              },
+              {
+                "id": "161348",
+                "reference": 38.35,
+                "value": 38.45
+              },
+              {
+                "id": "161353",
+                "reference": 39.03,
+                "value": 39.02
+              },
+              {
+                "id": "161384",
+                "reference": 35.99,
+                "value": 36
+              },
+              {
+                "id": "161410",
+                "reference": 46.76,
+                "value": 46.73
+              },
+              {
+                "id": "161420",
+                "reference": 43.14,
+                "value": 43.08
+              },
+              {
+                "id": "161448",
+                "reference": 50.53,
+                "value": 50.56
+              },
+              {
+                "id": "161454",
+                "reference": 47.0,
+                "value": 46.95
+              },
+              {
+                "id": "161469",
+                "reference": 55.68,
+                "value": 55.69
+              },
+              {
+                "id": "161484",
+                "reference": 46.23,
+                "value": 46.22
+              },
+              {
+                "id": "161512",
+                "reference": 35.17,
+                "value": 35.13
+              },
+              {
+                "id": "161520",
+                "reference": 34.88,
+                "value": 34.87
+              },
+              {
+                "id": "161551",
+                "reference": 43.7,
+                "value": 43.75
+              },
+              {
+                "id": "161556",
+                "reference": 41.83,
+                "value": 41.8
+              },
+              {
+                "id": "161589",
+                "reference": 46.57,
+                "value": 46.65
+              },
+              {
+                "id": "161600",
+                "reference": 45.12,
+                "value": 45.25
+              },
+              {
+                "id": "162027",
+                "reference": 42.51,
+                "value": 42.41
+              },
+              {
+                "id": "162391",
+                "reference": 38.92,
+                "value": 38.82
+              },
+              {
+                "id": "162466",
+                "reference": 45.49,
+                "value": 45.46
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.96,
+                47.93,
+                -1.46,
+                48.31
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld",
+              "datum": "EPSG:5720",
+              "unit": "m"
+            },
+            "by": "checker-pipes1",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 166,
+            "on": "2026-12-22",
+            "result": "Pacé only, none of the first rows: IGN terrain at the first vertex minus the supplier's depth there, against the invert level: 162 of 166 within 0.5 m.",
+            "rows": [
+              {
+                "id": "115266",
+                "reference": 32.33,
+                "value": 32.35
+              },
+              {
+                "id": "1481",
+                "reference": 34.42,
+                "value": 34.3
+              },
+              {
+                "id": "50875",
+                "reference": 32.52,
+                "value": 32.66
+              },
+              {
+                "id": "50904",
+                "reference": 36.4,
+                "value": 36.46
+              },
+              {
+                "id": "50905",
+                "reference": 40.33,
+                "value": 40.23
+              },
+              {
+                "id": "50907",
+                "reference": 41.37,
+                "value": 41.34
+              },
+              {
+                "id": "50908",
+                "reference": 39.39,
+                "value": 39.41
+              },
+              {
+                "id": "63294",
+                "reference": 35.86,
+                "value": 35.9
+              },
+              {
+                "id": "63296",
+                "reference": 34.95,
+                "value": 35.03
+              },
+              {
+                "id": "50909",
+                "reference": 44.59,
+                "value": 44.63
+              },
+              {
+                "id": "50910",
+                "reference": 43.65,
+                "value": 43.65
+              },
+              {
+                "id": "1996",
+                "reference": 43.23,
+                "value": 43.31
+              },
+              {
+                "id": "2034",
+                "reference": 41.8,
+                "value": 41.9
+              },
+              {
+                "id": "63290",
+                "reference": 40.23,
+                "value": 40.24
+              },
+              {
+                "id": "63299",
+                "reference": 35.89,
+                "value": 35.85
+              },
+              {
+                "id": "63300",
+                "reference": 35.69,
+                "value": 35.64
+              },
+              {
+                "id": "63293",
+                "reference": 38.1,
+                "value": 37.96
+              },
+              {
+                "id": "63289",
+                "reference": 38.11,
+                "value": 38.12
+              },
+              {
+                "id": "63303",
+                "reference": 40.36,
+                "value": 40.4
+              },
+              {
+                "id": "50896",
+                "reference": 43.74,
+                "value": 43.76
+              },
+              {
+                "id": "2048",
+                "reference": 42.68,
+                "value": 42.64
+              },
+              {
+                "id": "50882",
+                "reference": 44.86,
+                "value": 44.95
+              },
+              {
+                "id": "63613",
+                "reference": 35.13,
+                "value": 35.03
+              },
+              {
+                "id": "4608",
+                "reference": 36.82,
+                "value": 36.75
+              },
+              {
+                "id": "63628",
+                "reference": 36.98,
+                "value": 36.93
+              },
+              {
+                "id": "63629",
+                "reference": 39.92,
+                "value": 39.87
+              },
+              {
+                "id": "51060",
+                "reference": 40.93,
+                "value": 40.97
+              },
+              {
+                "id": "51071",
+                "reference": 36.51,
+                "value": 36.72
+              },
+              {
+                "id": "51063",
+                "reference": 43.35,
+                "value": 43.34
+              },
+              {
+                "id": "51062",
+                "reference": 43.12,
+                "value": 42.99
+              },
+              {
+                "id": "51075",
+                "reference": 36.83,
+                "value": 36.85
+              },
+              {
+                "id": "51047",
+                "reference": 43.75,
+                "value": 43.77
+              },
+              {
+                "id": "38513",
+                "reference": 38.28,
+                "value": 38.33
+              },
+              {
+                "id": "54965",
+                "reference": 58.2,
+                "value": 58.12
+              },
+              {
+                "id": "54966",
+                "reference": 57.98,
+                "value": 57.89
+              },
+              {
+                "id": "54967",
+                "reference": 57.26,
+                "value": 57.13
+              },
+              {
+                "id": "54968",
+                "reference": 57.04,
+                "value": 57
+              },
+              {
+                "id": "2061",
+                "reference": 38.26,
+                "value": 38.24
+              },
+              {
+                "id": "108132",
+                "reference": 37.68,
+                "value": 37.73
+              },
+              {
+                "id": "190716",
+                "reference": 33.6,
+                "value": 33.58
+              },
+              {
+                "id": "1491",
+                "reference": 33.31,
+                "value": 33.25
+              },
+              {
+                "id": "1492",
+                "reference": 33.45,
+                "value": 33.39
+              },
+              {
+                "id": "5935",
+                "reference": 34.72,
+                "value": 34.7
+              },
+              {
+                "id": "60219",
+                "reference": 43.14,
+                "value": 43.02
+              },
+              {
+                "id": "60224",
+                "reference": 43.5,
+                "value": 43.44
+              },
+              {
+                "id": "60226",
+                "reference": 43.86,
+                "value": 43.82
+              },
+              {
+                "id": "40316",
+                "reference": 46.46,
+                "value": 46.46
+              },
+              {
+                "id": "40342",
+                "reference": 36.08,
+                "value": 36.05
+              },
+              {
+                "id": "108213",
+                "reference": 46.31,
+                "value": 46.26
+              },
+              {
+                "id": "104044",
+                "reference": 44.36,
+                "value": 44.31
+              },
+              {
+                "id": "107872",
+                "reference": 42.79,
+                "value": 42.81
+              },
+              {
+                "id": "107870",
+                "reference": 39.95,
+                "value": 40.01
+              },
+              {
+                "id": "148558",
+                "reference": 37.36,
+                "value": 37.37
+              },
+              {
+                "id": "148656",
+                "reference": 35.9,
+                "value": 35.04
+              },
+              {
+                "id": "38496",
+                "reference": 40.86,
+                "value": 40.82
+              },
+              {
+                "id": "60176",
+                "reference": 41.99,
+                "value": 42.03
+              },
+              {
+                "id": "159119",
+                "reference": 44.87,
+                "value": 44.81
+              },
+              {
+                "id": "159138",
+                "reference": 42.44,
+                "value": 42.18
+              },
+              {
+                "id": "40329",
+                "reference": 45.92,
+                "value": 45.99
+              },
+              {
+                "id": "107871",
+                "reference": 45.18,
+                "value": 45.2
+              },
+              {
+                "id": "148510",
+                "reference": 43.51,
+                "value": 43.51
+              },
+              {
+                "id": "161634",
+                "reference": 36.75,
+                "value": 36.92
+              },
+              {
+                "id": "148417",
+                "reference": 31.81,
+                "value": 31.98
+              },
+              {
+                "id": "63276",
+                "reference": 38.81,
+                "value": 38.91
+              },
+              {
+                "id": "117677",
+                "reference": 43.24,
+                "value": 43.26
+              },
+              {
+                "id": "60169",
+                "reference": 42.79,
+                "value": 42.86
+              },
+              {
+                "id": "60179",
+                "reference": 41.34,
+                "value": 41.28
+              },
+              {
+                "id": "60180",
+                "reference": 42.01,
+                "value": 42.21
+              },
+              {
+                "id": "60182",
+                "reference": 45.35,
+                "value": 45.43
+              },
+              {
+                "id": "148557",
+                "reference": 39.53,
+                "value": 39.57
+              },
+              {
+                "id": "60171",
+                "reference": 38.78,
+                "value": 38.77
+              },
+              {
+                "id": "3420",
+                "reference": 35.16,
+                "value": 35.02
+              },
+              {
+                "id": "60186",
+                "reference": 41.75,
+                "value": 41.71
+              },
+              {
+                "id": "159193",
+                "reference": 42.25,
+                "value": 42.2
+              },
+              {
+                "id": "190962",
+                "reference": 40.62,
+                "value": 39.17
+              },
+              {
+                "id": "109246",
+                "reference": 44.37,
+                "value": 44.29
+              },
+              {
+                "id": "103390",
+                "reference": 48.72,
+                "value": 48.72
+              },
+              {
+                "id": "114900",
+                "reference": 43.23,
+                "value": 43.09
+              },
+              {
+                "id": "114901",
+                "reference": 44.94,
+                "value": 44.87
+              },
+              {
+                "id": "159185",
+                "reference": 42.63,
+                "value": 42.53
+              },
+              {
+                "id": "159201",
+                "reference": 43.8,
+                "value": 43.7
+              },
+              {
+                "id": "61368",
+                "reference": 48.16,
+                "value": 48.07
+              },
+              {
+                "id": "61375",
+                "reference": 47.5,
+                "value": 47.42
+              },
+              {
+                "id": "190960",
+                "reference": 44.44,
+                "value": 44.35
+              },
+              {
+                "id": "148426",
+                "reference": 39.43,
+                "value": 39.37
+              },
+              {
+                "id": "161350",
+                "reference": 37.05,
+                "value": 37.07
+              },
+              {
+                "id": "195123",
+                "reference": 34.6,
+                "value": 34.55
+              },
+              {
+                "id": "7836",
+                "reference": 34.46,
+                "value": 34.48
+              },
+              {
+                "id": "62643",
+                "reference": 33.4,
+                "value": 33.31
+              },
+              {
+                "id": "117679",
+                "reference": 33.76,
+                "value": 33.73
+              },
+              {
+                "id": "161584",
+                "reference": 33.88,
+                "value": 33.9
+              },
+              {
+                "id": "159182",
+                "reference": 43.28,
+                "value": 43.22
+              },
+              {
+                "id": "159183",
+                "reference": 43.31,
+                "value": 43.24
+              },
+              {
+                "id": "159184",
+                "reference": 43.75,
+                "value": 43.65
+              },
+              {
+                "id": "194945",
+                "reference": 47.86,
+                "value": 47.8
+              },
+              {
+                "id": "30236",
+                "reference": 55.48,
+                "value": 55.49
+              },
+              {
+                "id": "223233",
+                "reference": 54.29,
+                "value": 54.31
+              },
+              {
+                "id": "223234",
+                "reference": 53.88,
+                "value": 54.13
+              },
+              {
+                "id": "159117",
+                "reference": 46.09,
+                "value": 46.14
+              },
+              {
+                "id": "148549",
+                "reference": 46.45,
+                "value": 46.45
+              },
+              {
+                "id": "148599",
+                "reference": 37.85,
+                "value": 37.95
+              },
+              {
+                "id": "148601",
+                "reference": 37.18,
+                "value": 37.24
+              },
+              {
+                "id": "148602",
+                "reference": 36.37,
+                "value": 36.35
+              },
+              {
+                "id": "148603",
+                "reference": 36.19,
+                "value": 36.16
+              },
+              {
+                "id": "194871",
+                "reference": 38.48,
+                "value": 38.42
+              },
+              {
+                "id": "108202",
+                "reference": 37.78,
+                "value": 37.78
+              },
+              {
+                "id": "108200",
+                "reference": 37.52,
+                "value": 37.55
+              },
+              {
+                "id": "108207",
+                "reference": 43.79,
+                "value": 46.61
+              },
+              {
+                "id": "117680",
+                "reference": 44.01,
+                "value": 44
+              },
+              {
+                "id": "143070",
+                "reference": 45.62,
+                "value": 45.28
+              },
+              {
+                "id": "148296",
+                "reference": 42.86,
+                "value": 42.88
+              },
+              {
+                "id": "148410",
+                "reference": 32.63,
+                "value": 32.4
+              },
+              {
+                "id": "148435",
+                "reference": 56.6,
+                "value": 56.56
+              },
+              {
+                "id": "148436",
+                "reference": 58.19,
+                "value": 58.1
+              },
+              {
+                "id": "148428",
+                "reference": 43.23,
+                "value": 43.49
+              },
+              {
+                "id": "148429",
+                "reference": 42.16,
+                "value": 42.24
+              },
+              {
+                "id": "148451",
+                "reference": 57.37,
+                "value": 57.43
+              },
+              {
+                "id": "148452",
+                "reference": 57.72,
+                "value": 57.66
+              },
+              {
+                "id": "148453",
+                "reference": 58.49,
+                "value": 58.42
+              },
+              {
+                "id": "148469",
+                "reference": 37.8,
+                "value": 37.87
+              },
+              {
+                "id": "148465",
+                "reference": 35.21,
+                "value": 35.1
+              },
+              {
+                "id": "148552",
+                "reference": 42.61,
+                "value": 42.6
+              },
+              {
+                "id": "161351",
+                "reference": 36.81,
+                "value": 36.79
+              },
+              {
+                "id": "161352",
+                "reference": 36.98,
+                "value": 36.77
+              },
+              {
+                "id": "161562",
+                "reference": 37.55,
+                "value": 37.53
+              },
+              {
+                "id": "161579",
+                "reference": 37.32,
+                "value": 37.43
+              },
+              {
+                "id": "190747",
+                "reference": 35.62,
+                "value": 35.58
+              },
+              {
+                "id": "190748",
+                "reference": 37.96,
+                "value": 37.92
+              },
+              {
+                "id": "106482",
+                "reference": 57.04,
+                "value": 56.88
+              },
+              {
+                "id": "63191",
+                "reference": 34.36,
+                "value": 34.4
+              },
+              {
+                "id": "38503",
+                "reference": 39.48,
+                "value": 39.32
+              },
+              {
+                "id": "30270",
+                "reference": 58.17,
+                "value": 58.13
+              },
+              {
+                "id": "30273",
+                "reference": 57.82,
+                "value": 57.76
+              },
+              {
+                "id": "30271",
+                "reference": 58.42,
+                "value": 58.24
+              },
+              {
+                "id": "54963",
+                "reference": 59.09,
+                "value": 59.01
+              },
+              {
+                "id": "161344",
+                "reference": 36.6,
+                "value": 36.56
+              },
+              {
+                "id": "161345",
+                "reference": 36.4,
+                "value": 36.26
+              },
+              {
+                "id": "148258",
+                "reference": 44.18,
+                "value": 44.19
+              },
+              {
+                "id": "161346",
+                "reference": 41.32,
+                "value": 41.43
+              },
+              {
+                "id": "161347",
+                "reference": 39.45,
+                "value": 39.63
+              },
+              {
+                "id": "161349",
+                "reference": 37.17,
+                "value": 37.21
+              },
+              {
+                "id": "161354",
+                "reference": 38.67,
+                "value": 38.72
+              },
+              {
+                "id": "148411",
+                "reference": 32.84,
+                "value": 32.2
+              },
+              {
+                "id": "148412",
+                "reference": 32.44,
+                "value": 32.12
+              },
+              {
+                "id": "148413",
+                "reference": 32.11,
+                "value": 31.96
+              },
+              {
+                "id": "148422",
+                "reference": 46.35,
+                "value": 46.4
+              },
+              {
+                "id": "148423",
+                "reference": 44.3,
+                "value": 44.53
+              },
+              {
+                "id": "161338",
+                "reference": 39.95,
+                "value": 39.93
+              },
+              {
+                "id": "117054",
+                "reference": 37.69,
+                "value": 37.68
+              },
+              {
+                "id": "161383",
+                "reference": 35.69,
+                "value": 35.69
+              },
+              {
+                "id": "161387",
+                "reference": 35.49,
+                "value": 35.51
+              },
+              {
+                "id": "161388",
+                "reference": 34.5,
+                "value": 34.55
+              },
+              {
+                "id": "148427",
+                "reference": 38.93,
+                "value": 39.04
+              },
+              {
+                "id": "148467",
+                "reference": 33.87,
+                "value": 33.89
+              },
+              {
+                "id": "148468",
+                "reference": 32.14,
+                "value": 32.12
+              },
+              {
+                "id": "148555",
+                "reference": 41.67,
+                "value": 41.69
+              },
+              {
+                "id": "148556",
+                "reference": 40.47,
+                "value": 40.49
+              },
+              {
+                "id": "148505",
+                "reference": 45.57,
+                "value": 45.55
+              },
+              {
+                "id": "148506",
+                "reference": 44.74,
+                "value": 44.77
+              },
+              {
+                "id": "159118",
+                "reference": 47.08,
+                "value": 47.06
+              },
+              {
+                "id": "159136",
+                "reference": 43.49,
+                "value": 43.38
+              },
+              {
+                "id": "159137",
+                "reference": 42.7,
+                "value": 42.89
+              },
+              {
+                "id": "148530",
+                "reference": 36.28,
+                "value": 35.84
+              },
+              {
+                "id": "148527",
+                "reference": 34.5,
+                "value": 34.61
+              },
+              {
+                "id": "148528",
+                "reference": 34.27,
+                "value": 34.31
+              },
+              {
+                "id": "159169",
+                "reference": 38.29,
+                "value": 38.29
+              }
+            ],
+            "sample": {
+              "area": [
+                -1.79,
+                48.14,
+                -1.76,
+                48.16
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "properties.material": {
+        "at": "field materiau",
+        "says": "materiau"
+      },
+      "properties.system": {
+        "at": "field type_effluent",
+        "says": "Eaux pluviales"
+      },
+      "start": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld"
+            },
+            "by": "agent-pipes",
+            "objects": 180,
+            "on": "2026-12-22",
+            "result": "Ground at a line end minus prof_amont compared with radier_amont, for 180 gravity collectors: they agree within 0.5 m at the first vertex for 178 and at the last for 79. Of the 43 pipes whose ends differ more than 1 m in ground level, 43 fit at the first vertex and none at the last. 177 of 180 fall from radier_amont to radier_aval.",
+            "sample": {
+              "area": [
+                -1.96,
+                47.93,
+                -1.46,
+                48.31
+              ],
+              "crs": "EPSG:4326"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json?resource=ign_rge_alti_wld"
+            },
+            "by": "checker-pipes1",
+            "objects": 166,
+            "on": "2026-12-22",
+            "result": "Pacé only: ground minus prof_amont fits radier_amont within 0.5 m at the first vertex for 162 of 166 gravity pipes. Of the 50 whose ends differ more than 1 m in ground level, 50 fit at the first vertex and none at the last. 161 of 166 fall from radier_amont to radier_aval.",
+            "sample": {
+              "area": [
+                -1.79,
+                48.14,
+                -1.76,
+                48.16
+              ],
+              "crs": "EPSG:4326"
+            }
+          }
+        }
+      },
+      "status": {
+        "at": "field fonctionnement",
+        "says": "En service"
+      }
+    },
+    "identifier": [
+      "id_ass_conduite"
+    ],
+    "identity": "unknown",
+    "kind": "sewer_pipe",
+    "position": null,
+    "properties": {
+      "diameter": {
+        "from": "section_horizontale",
+        "missing": [
+          {
+            "field": "forme",
+            "values": [
+              "Dallot",
+              "Ovoide",
+              "Autre",
+              "Ovoide à cunettes"
+            ]
+          }
+        ],
+        "unit": "mm"
+      },
+      "flow": {
+        "from": "ecoulement",
+        "map": {
+          "Gravitaire": "gravity",
+          "Refoulement": "pressure"
+        }
+      },
+      "invert_end": {
+        "datum": "EPSG:5720",
+        "from": "radier_aval",
+        "range": [
+          12,
+          250
+        ],
+        "unit": "m"
+      },
+      "invert_start": {
+        "datum": "EPSG:5720",
+        "from": "radier_amont",
+        "range": [
+          12,
+          250
+        ],
+        "unit": "m"
+      },
+      "material": {
+        "from": "materiau",
+        "map": {
+          "Amiante ciment": "asbestos_cement",
+          "Béton": "concrete",
+          "Fonte ductile": "ductile_iron",
+          "Fonte grise": "cast_iron",
+          "Grès": "vitrified_clay",
+          "Maçonnerie": "masonry",
+          "PEHD": "pe",
+          "PRV": "grp",
+          "PVC": "pvc",
+          "Polypropylène": "pp"
+        }
+      },
+      "system": {
+        "from": "type_effluent",
+        "map": {
+          "Eaux pluviales": "storm",
+          "Eaux usées": "foul",
+          "Unitaire": "combined"
+        }
+      }
+    },
+    "start": "first_vertex",
+    "status": {
+      "field": "fonctionnement",
+      "map": {
+        "Abandonné": "disused",
+        "En service": "existing"
+      }
+    }
+  },
+  "name": {
+    "en": "Sewer pipes with invert levels, Rennes Métropole"
+  },
+  "provider": "Rennes Métropole",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/effd6340-46c8-4280-8b4f-f33ded584fa3/formatters/xml",
+        "says": "Licence ODbL 1.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/effd6340-46c8-4280-8b4f-f33ded584fa3/formatters/xml",
+        "says": "Réutilisation libre sous réserve de la mention obligatoire suivante"
+      },
+      "copies": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/effd6340-46c8-4280-8b4f-f33ded584fa3/formatters/xml",
+        "says": "Réutilisation libre sous réserve de la mention obligatoire suivante"
+      },
+      "public_sample": {
+        "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/effd6340-46c8-4280-8b4f-f33ded584fa3/formatters/xml",
+        "says": "Réutilisation libre sous réserve de la mention obligatoire suivante"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/effd6340-46c8-4280-8b4f-f33ded584fa3/formatters/xml",
+      "https://opendatacommons.org/licenses/odbl/1-0/"
+    ]
+  },
+  "url": "https://public.sig.rennesmetropole.fr/geoserver/ows"
+}

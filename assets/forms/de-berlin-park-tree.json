@@ -1,0 +1,188 @@
+{
+  "attribution": "Geoportal Berlin, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east11",
+    "checked": "2026-12-22T20:06:56.698844895+01:00",
+    "digest": "f1fe7a8c12ced351",
+    "expect": {
+      "values": [
+        {
+          "equals": "Tilia intermedia",
+          "id": "00008100_00154424",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 5.0,
+          "id": "00008100_00154424",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.78,
+          "id": "00008100_00154424",
+          "property": "trunk_circumference",
+          "tolerance": 0.0001
+        },
+        {
+          "equals": 10.0,
+          "id": "00008100_00154424",
+          "property": "height",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "389541.238 5819123.597",
+          "id": "00008100_00154444",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "20 objects, 10 pieces of evidence found",
+    "sample": {
+      "area": [
+        389500,
+        5819000,
+        389700,
+        5819200
+      ],
+      "crs": "EPSG:25833"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      13.07,
+      52.32,
+      13.78,
+      52.69
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-berlin-park-tree",
+  "label": {
+    "nl": "Bomen in parken en groen (Berlijn)"
+  },
+  "layers": [
+    {
+      "name": "baumbestand:anlagenbaeume"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Technischer Schlüssel"
+      },
+      "kind": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Anlagenbäume (Bäume in Grünanlagen"
+      },
+      "properties.crown_diameter": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Krone Durchmesser in m"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Krone Durchmesser in m"
+      },
+      "properties.height": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Baumhöhe in m"
+      },
+      "properties.height.unit": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Baumhöhe in m"
+      },
+      "properties.species": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Baumart (Botanisch)"
+      },
+      "properties.species.missing": {
+        "at": "page https://gdi.berlin.de/services/wfs/baumbestand?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=baumbestand:anlagenbaeume&COUNT=1&outputFormat=application/json&CQL_FILTER=art_bot%3D%27Unbekannt%27",
+        "says": "Unbekannt"
+      },
+      "properties.trunk_circumference": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Stamm Umfang in cm"
+      },
+      "properties.trunk_circumference.unit": {
+        "at": "page https://gdi.berlin.de/data/baumbestand/docs/Datenformatbeschreibung_Baeume.pdf",
+        "says": "Stamm Umfang in cm"
+      }
+    },
+    "identifier": [
+      "gisid"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "kronedurch",
+        "unit": "m"
+      },
+      "height": {
+        "from": "baumhoehe",
+        "unit": "m"
+      },
+      "species": {
+        "from": "art_bot",
+        "missing": [
+          "Unbekannt"
+        ]
+      },
+      "trunk_circumference": {
+        "from": "stammumfg",
+        "unit": "cm"
+      }
+    }
+  },
+  "name": {
+    "de": "Anlagenbäume (Berlin)",
+    "en": "Trees in parks and green areas (Berlin)"
+  },
+  "provider": "Senatsverwaltung für Mobilität, Verkehr, Klimaschutz und Umwelt Berlin",
+  "request_crs": "EPSG:25833",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gdi.berlin.de/services/wfs/baumbestand?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Datenlizenz Deutschland - Zero - Version 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gdi.berlin.de/services/wfs/baumbestand?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "url": "https://gdi.berlin.de/services/wfs/baumbestand"
+}

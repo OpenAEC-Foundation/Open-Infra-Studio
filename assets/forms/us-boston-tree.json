@@ -1,0 +1,209 @@
+{
+  "attribution": "City of Boston, BPRD Trees (PDDL)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-gap-85",
+    "checked": "2026-12-24T17:58:50.179828878+01:00",
+    "digest": "2dcf041464a362c3",
+    "expect": {
+      "count": [
+        401,
+        401
+      ],
+      "values": [
+        {
+          "equals": "Zelkova serrata",
+          "id": "578",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Tilia cordata",
+          "id": "2393",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Fraxinus pennsylvanica",
+          "id": "29027",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Pyrus calleryana",
+          "id": "28776",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": 0.1524,
+          "id": "578",
+          "property": "trunk_diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": 0.5334,
+          "id": "2393",
+          "property": "trunk_diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": 0.2286,
+          "id": "29027",
+          "property": "trunk_diameter",
+          "tolerance": 1e-06
+        },
+        {
+          "equals": 0.4572,
+          "id": "28776",
+          "property": "trunk_diameter",
+          "tolerance": 1e-06
+        }
+      ]
+    },
+    "result": "401 objects, 5 pieces of evidence found",
+    "sample": {
+      "area": [
+        -71.07649,
+        42.3411065,
+        -71.07102,
+        42.344411
+      ],
+      "crs": "EPSG:4326"
+    }
+  },
+  "countries": [
+    "US"
+  ],
+  "coverage": {
+    "box": [
+      -71.2,
+      42.22,
+      -70.98,
+      42.41
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "us-boston-tree",
+  "label": {
+    "en": "Public trees (Boston)",
+    "nl": "Openbare bomen (Boston)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "dbh",
+          "op": "!=",
+          "value": "0.00000000"
+        },
+        {
+          "field": "spp_bot",
+          "op": "!=",
+          "value": "Empty Pit/Planting Site"
+        },
+        {
+          "field": "spp_bot",
+          "op": "notstarts",
+          "value": "Scheduled Planting Site"
+        },
+        {
+          "field": "spp_bot",
+          "op": "!=",
+          "value": "Stump"
+        }
+      ],
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "unique id"
+      },
+      "kind": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "This includes both park and street trees."
+      },
+      "properties.species": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "botanical species name*"
+      },
+      "properties.trunk_diameter": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "DBH is the tree's diameter measured at 4.5 feet off the ground."
+      },
+      "properties.trunk_diameter.unit": {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "rounded to the nearest 0.1 inch"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "spp_com",
+      "dbh",
+      "dbh_range"
+    ],
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "species": {
+        "from": "spp_bot"
+      },
+      "trunk_diameter": {
+        "from": "dbh",
+        "unit": "in"
+      }
+    }
+  },
+  "name": {
+    "en": "Park and street trees of the Parks and Recreation Department, Boston"
+  },
+  "note": {
+    "en": "Only the street and park trees of the city's Parks and Recreation Department are here. Trees on private land are missing, and so are those of the Arnold Arboretum. Places where the city is going to plant a tree, empty tree pits and stumps are left out: ask the city about them before you dig there. The trunk diameter was measured 4.5 feet (1.37 m) above the ground. The height, the crown and the status of a tree are unknown.",
+    "nl": "Hier staan alleen de straat- en parkbomen van de gemeentelijke dienst Parks and Recreation. Bomen op privégrond ontbreken, net als die van het Arnold Arboretum. Plekken waar de stad een boom gaat planten, lege boomvakken en stobben zijn weggelaten: vraag de stad ernaar voordat je daar graaft. De stamdiameter is gemeten op 4,5 voet (1,37 m) boven de grond. De hoogte, de kroon en de status van een boom zijn onbekend."
+  },
+  "provider": "Boston Parks and Recreation Department",
+  "revision": 2,
+  "subject": "vegetation",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+        "says": "Open Data Commons Public Domain Dedication and License (PDDL)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "Recipients may use this work commercially"
+      },
+      "copies": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "freely share, modify, and use this work for any purpose and without any restrictions"
+      },
+      "public_sample": {
+        "at": "page https://opendatacommons.org/licenses/pddl/1-0/",
+        "says": "freely share, modify, and use this work for any purpose and without any restrictions"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://data.boston.gov/api/3/action/package_show?id=bprd-trees",
+      "https://opendatacommons.org/licenses/pddl/1-0/"
+    ]
+  },
+  "url": "https://services.arcgis.com/sFnw0xNflSi8J0uh/arcgis/rest/services/BPRD_Trees/FeatureServer"
+}

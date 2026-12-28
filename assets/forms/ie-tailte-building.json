@@ -1,0 +1,123 @@
+{
+  "attribution": "© Tailte Éireann, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-see-second",
+    "checked": "2026-12-22T19:16:14.277520917+01:00",
+    "digest": "45ed8aa28a6e2ed2",
+    "expect": {
+      "values": [
+        {
+          "equals": "715836.922 734076.437999999",
+          "id": "7f2197d1-488a-448d-bb36-adca5af114bb",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "715880.418 733992.343",
+          "id": "3db3d1db-eb7b-41f2-ae76-c90d1185b478",
+          "property": "position",
+          "tolerance": 0.05
+        }
+      ]
+    },
+    "result": "39 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        715800,
+        734000,
+        716000,
+        734200
+      ],
+      "crs": "EPSG:2157"
+    }
+  },
+  "countries": [
+    "IE"
+  ],
+  "coverage": {
+    "box": [
+      -10.7,
+      51.3,
+      -5.9,
+      55.5
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-seeurope",
+  "form": 1,
+  "id": "ie-tailte-building",
+  "label": {
+    "nl": "Gebouwen (Ierland)"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field GUID",
+        "says": "GUID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "A permanent roofed construction, currently or formerly intended for shelter."
+      },
+      "status": {
+        "at": "layer",
+        "says": "A building under construction is included as a building, if it is apparent that, on completion, it will meet the definition for a building."
+      }
+    },
+    "identifier": [
+      "GUID"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {},
+    "status": {
+      "all": "unknown"
+    }
+  },
+  "name": {
+    "en": "Buildings (Ireland)"
+  },
+  "provider": "Tailte Éireann",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/cd14d445bb6d4af586f4edcfa01da895?f=json",
+        "says": "Tailte Éireann content published as open data is licenced under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/cd14d445bb6d4af586f4edcfa01da895?f=json",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services-eu1.arcgis.com/FH5XCsx8rYXqnjF5/arcgis/rest/services/Buildings/FeatureServer"
+}

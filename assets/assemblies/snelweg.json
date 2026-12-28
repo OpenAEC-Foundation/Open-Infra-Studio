@@ -1,6 +1,7 @@
 {
   "naam": "snelweg",
   "omschrijving": "Halfverharding van een 2×2-autosnelweg zoals het sjabloon 'snelweg' van Open Infra: 7,00 + 3,50 m verharding, berm 2,00 m, verkanting 5 %",
+  "omschrijving_en": "Half pavement of a 2×2 motorway like the template 'snelweg' of Open Infra: 7.00 + 3.50 m pavement, shoulder 2.00 m, superelevation 5 %",
   "bronnen": ["Het sjabloon 'snelweg' van Open Infra (2026.44); maten zijn schattingen, toets ze aan de ROA (Richtlijn Ontwerp Autosnelwegen, Rijkswaterstaat)"],
   "talud": 3, "ingraving": 2, "reikwijdte": 60, "verkanting": 5, "uitrol": 30,
   "beide": [

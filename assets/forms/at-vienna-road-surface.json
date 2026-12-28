@@ -1,0 +1,174 @@
+{
+  "attribution": "Datenquelle: Stadt Wien – data.wien.gv.at",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-three",
+    "checked": "2026-12-22T20:02:55.237954132+01:00",
+    "digest": "ec2f86a14057e724",
+    "expect": {
+      "values": [
+        {
+          "equals": "2983.941 341232.181",
+          "id": "4006283132",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "parking",
+          "id": "4006283132",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": "2678.7972 340993.1419",
+          "id": "4005487276",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "parking",
+          "id": "4005487276",
+          "property": "function",
+          "tolerance": 0
+        },
+        {
+          "equals": "2848.5851 341061.9274",
+          "id": "4007522986",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
+          "equals": "parking",
+          "id": "4007522986",
+          "property": "function",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "66 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        2600,
+        340900,
+        3000,
+        341300
+      ],
+      "crs": "EPSG:31256"
+    }
+  },
+  "countries": [
+    "AT"
+  ],
+  "coverage": {
+    "box": [
+      16.18,
+      48.11,
+      16.58,
+      48.33
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "at-vienna-road-surface",
+  "label": {
+    "nl": "Wegvlakken: rijbaan, parkeren, oversteken (Wenen)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "F_KLASSE",
+          "op": "in",
+          "value": [
+            21,
+            22,
+            26,
+            30,
+            32,
+            33
+          ]
+        }
+      ],
+      "name": "ogdwien:FMZKVERKEHR1OGD"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://www.wien.gv.at/stadtentwicklung/stadtvermessung/pdf/fmzk-attribute-wertebereiche.pdf",
+        "says": "Eindeutiger Flächenbezug"
+      },
+      "kind": {
+        "at": "page https://www.wien.gv.at/stadtentwicklung/stadtvermessung/pdf/fmzk-attribute-wertebereiche.pdf",
+        "says": "Fahrbahn (Haupt-, Nebenfahrbahn, Autobahn, Radweg)"
+      },
+      "properties.function": {
+        "at": "page https://www.wien.gv.at/stadtentwicklung/stadtvermessung/pdf/fmzk-attribute-wertebereiche.pdf",
+        "says": "Klasseneinteilung der Bodennutzung"
+      }
+    },
+    "identifier": [
+      "FMZK_ID"
+    ],
+    "identity": "unknown",
+    "kind": "road_surface",
+    "properties": {
+      "function": {
+        "from": "F_KLASSE",
+        "map": {
+          "21": "carriageway",
+          "22": "traffic_island",
+          "30": "crossing",
+          "33": "parking"
+        }
+      }
+    }
+  },
+  "name": {
+    "de": "Fahrbahnen und Verkehrsflächen, FMZK Wien",
+    "en": "Road surfaces: carriageways, parking, crossings (Vienna, Austria)"
+  },
+  "provider": "Stadt Wien, MA 41 - Stadtvermessung",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.data.gv.at/api/hub/search/datasets/7cf0da04-1f77-4321-929e-78172c74aa0b",
+        "says": "https://creativecommons.org/licenses/by/4.0/deed.de"
+      },
+      {
+        "at": "page https://digitales.wien.gv.at/ogd-nutzungsbedingungen/",
+        "says": "kommerziell nutzen"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.data.gv.at/api/hub/search/datasets/7cf0da04-1f77-4321-929e-78172c74aa0b",
+      "https://digitales.wien.gv.at/ogd-nutzungsbedingungen/",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://data.wien.gv.at/daten/geo"
+}

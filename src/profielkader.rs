@@ -4,14 +4,20 @@ use crate::nlcs;
 
 pub type Bounds = [f64; 4];
 
+pub fn kind_of_label<'a>(value: impl Fn(&str) -> Option<&'a str>) -> Option<&'a str> {
+    value("vingerafdruk").and(value("label"))
+}
+
+fn is_part_of_a_profile<'a>(value: impl Fn(&str) -> Option<&'a str>) -> bool {
+    value("rol") == Some("profiel") || value("ontwerpprofiel").is_some() || matches!(kind_of_label(value), Some("pvi" | "hellingen"))
+}
+
 pub fn is_profile_data(data: &std::collections::BTreeMap<String, String>) -> bool {
-    data.get("rol").is_some_and(|v| v == "profiel") || data.contains_key("ontwerpprofiel")
+    is_part_of_a_profile(|key| data.get(key).map(String::as_str))
 }
 
 pub fn is_profile_graphics(e: &EntityType) -> bool {
-    e.common().extended_data.get_record(crate::bridge::XDATA_APP).is_some_and(|r| {
-        r.values.iter().any(|v| matches!(v, ocs_plugin_api::host::XDataValue::String(s) if s == "rol=profiel" || s.starts_with("ontwerpprofiel=")))
-    })
+    is_part_of_a_profile(|key| crate::object_data::value(e, key))
 }
 
 pub struct Frames(Vec<Bounds>);

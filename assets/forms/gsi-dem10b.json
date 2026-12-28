@@ -1,68 +1,50 @@
 {
-  "form": 1,
-  "revision": 1,
-  "provider": "Geospatial Information Authority of Japan (国土地理院)",
-  "subject": "height",
-  "coverage": {
-    "box": [
-      122.9,
-      24.0,
-      154.0,
-      45.6
-    ]
-  },
   "attribution": "GSI Japan elevation tiles (国土地理院)",
-  "delivery": "heights",
-  "technique": "height_tiles",
-  "id": "gsi-dem10b",
-  "name": {
-    "en": "GSI DEM10B elevation tiles (10 m, all Japan)",
-    "nl": "GSI DEM10B hoogtetegels (10 m, heel Japan)"
-  },
-  "url": "https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png",
   "cell": 9.554628535647032,
-  "layers": [
-    {
-      "name": "tiles",
-      "meaning": {
-        "properties": {
-          "height": {
-            "band": 1,
-            "unit": "m"
-          }
-        },
-        "model": "ground",
-        "evidence": {
-          "properties.height": {
-            "says": "ピクセルの画素値（RGB値）から、当該ピクセル座標の標高値が算出できます。",
-            "at": "page https://maps.gsi.go.jp/development/demtile.html"
-          },
-          "properties.height.unit": {
-            "says": "標高データは小数点第二位までデータとして入っている（単位はm）。",
-            "at": "page https://maps.gsi.go.jp/development/demtile.html"
-          },
-          "model": {
-            "says": "元となる標高モデルデータ標高点の値は、地表面の測定値に基づいているため、構造物（建物、高架橋等）の高さを反映したものではありません。",
-            "at": "page https://maps.gsi.go.jp/development/hyokochi.html"
-          }
-        }
-      }
-    }
-  ],
-  "tiles": {
-    "min_zoom": 0,
-    "max_zoom": 14
-  },
-  "encoding": {
-    "rgb24": {
-      "signed": true,
-      "scale": 0.01,
-      "offset": 0.0,
-      "nodata": 8388608
-    }
-  },
-  "filled_by": "filler",
   "check": {
+    "by": "opus-check-gsi-dem10b",
+    "checked": "2026-12-22T14:50:10.313128753+01:00",
+    "digest": "b36fb809e77f8ff8",
+    "expect": {
+      "values": [
+        {
+          "equals": 9.11,
+          "id": "139.746566 35.657680",
+          "layer": "tiles",
+          "property": "height",
+          "tolerance": 0.02
+        },
+        {
+          "equals": 21.39,
+          "id": "139.744163 35.659075",
+          "layer": "tiles",
+          "property": "height",
+          "tolerance": 0.02
+        },
+        {
+          "equals": 19.56,
+          "id": "139.744678 35.658447",
+          "layer": "tiles",
+          "property": "height",
+          "tolerance": 0.02
+        },
+        {
+          "equals": 20.37,
+          "id": "139.743476 35.659563",
+          "layer": "tiles",
+          "property": "height",
+          "tolerance": 0.02
+        },
+        {
+          "equals": 13.73,
+          "id": "139.747338 35.657680",
+          "layer": "tiles",
+          "property": "height",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "15 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         139.7434,
@@ -71,24 +53,113 @@
         35.6596
       ],
       "crs": "EPSG:4326"
-    },
-    "expect": {
-      "values": []
     }
   },
+  "countries": [
+    "JP"
+  ],
+  "coverage": {
+    "box": [
+      122.9,
+      20.4,
+      154.0,
+      45.6
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "rgb24": {
+      "nodata": 8388608,
+      "offset": 0.0,
+      "scale": 0.01,
+      "signed": true
+    }
+  },
+  "filled_by": "filler",
+  "form": 1,
+  "id": "gsi-dem10b",
+  "label": {
+    "en": "Ground heights, 10 m",
+    "nl": "Maaiveldhoogte, 10 m"
+  },
+  "layers": [
+    {
+      "meaning": {
+        "evidence": {
+          "model": {
+            "at": "page https://maps.gsi.go.jp/development/hyokochi.html",
+            "says": "元となる標高モデルデータ標高点の値は、地表面の測定値に基づいているため、構造物（建物、高架橋等）の高さを反映したものではありません。"
+          },
+          "properties.height": {
+            "at": "page https://maps.gsi.go.jp/development/demtile.html",
+            "says": "ピクセルの画素値（RGB値）から、当該ピクセル座標の標高値が算出できます。"
+          },
+          "properties.height.unit": {
+            "at": "page https://maps.gsi.go.jp/development/demtile.html",
+            "says": "標高データは小数点第二位までデータとして入っている（単位はm）。"
+          }
+        },
+        "model": "ground",
+        "properties": {
+          "height": {
+            "band": 1,
+            "unit": "m"
+          }
+        }
+      },
+      "name": "tiles"
+    }
+  ],
+  "name": {
+    "en": "GSI DEM10B elevation tiles (10 m, all Japan)",
+    "nl": "GSI DEM10B hoogtetegels (10 m, heel Japan)"
+  },
+  "provider": "Geospatial Information Authority of Japan (国土地理院)",
+  "revision": 1,
+  "subject": "height",
+  "technique": "height_tiles",
   "terms": {
-    "read": [
-      "https://maps.gsi.go.jp/development/ichiran.html"
-    ],
-    "commercial": "unclear",
-    "automated": "unclear",
-    "copies": "unclear",
-    "public_sample": "unclear",
     "applies": [
       {
-        "says": "地理院タイルは、 国土地理院コンテンツ利用規約 に従って利用できます。",
-        "at": "page https://maps.gsi.go.jp/development/ichiran.html"
+        "at": "page https://maps.gsi.go.jp/development/ichiran.html",
+        "says": "地理院タイルは、 国土地理院コンテンツ利用規約 に従って利用できます。"
+      },
+      {
+        "at": "page https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html",
+        "says": "本サイトのコンテンツには特段の記載が無い限り 公共データ利用規約（第1.0 版） （PDL1.0）が適用されています。"
       }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://maps.gsi.go.jp/development/ichiran.html",
+        "says": "地理院タイルをウェブサイトやソフトウェア、アプリケーション上でリアルタイムに読み込んで利用する場合、地理院タイルは出典の明示のみで申請不要でご利用いただけます。"
+      },
+      "commercial": {
+        "at": "page https://www.digital.go.jp/resources/open_data/public_data_license_v1.0",
+        "says": "商用利用も可能です。"
+      },
+      "copies": {
+        "at": "page https://www.digital.go.jp/resources/open_data/public_data_license_v1.0",
+        "says": "複製、公衆送信、翻訳・変形等の翻案等、自由に利用できます"
+      },
+      "public_sample": {
+        "at": "page https://www.digital.go.jp/resources/open_data/public_data_license_v1.0",
+        "says": "複製、公衆送信、翻訳・変形等の翻案等、自由に利用できます"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://maps.gsi.go.jp/development/ichiran.html",
+      "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html",
+      "https://www.digital.go.jp/resources/open_data/public_data_license_v1.0"
     ]
-  }
+  },
+  "tiles": {
+    "max_zoom": 14,
+    "min_zoom": 1
+  },
+  "url": "https://cyberjapandata.gsi.go.jp/xyz/dem_png/{z}/{x}/{y}.png"
 }

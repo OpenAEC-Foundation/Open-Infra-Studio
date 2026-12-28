@@ -2,6 +2,11 @@
   "form": 1,
   "id": "pdok-luchtfoto-rd",
   "revision": 1,
+  "label": {
+    "en": "Aerial photo",
+    "nl": "Luchtfoto"
+  },
+  "finest": 0.08,
   "name": {
     "en": "PDOK aerial photo, current (Netherlands, RD)"
   },
@@ -67,6 +72,7 @@
   "tiles": {
     "matrix_set": "EPSG:28992"
   },
+  "countries": ["NL"],
   "delivery": "image",
   "filled_by": "filler",
   "check": {

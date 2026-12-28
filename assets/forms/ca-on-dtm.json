@@ -1,0 +1,168 @@
+{
+  "attribution": "Contains information licensed under the Open Government Licence – Ontario.",
+  "axis_order": "auto",
+  "cell": 0.5,
+  "check": {
+    "by": "checker-na3",
+    "checked": "2026-12-22T19:45:53.528235816+01:00",
+    "digest": "499abcb5b4c58d22",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:6647",
+          "equals": 179.84,
+          "id": "-9.15373e+06 5.2287e+06",
+          "layer": "image",
+          "property": "height",
+          "tolerance": 0.1
+        },
+        {
+          "datum": "EPSG:6647",
+          "equals": 179.72,
+          "id": "-9.15365e+06 5.22881e+06",
+          "layer": "image",
+          "property": "height",
+          "tolerance": 0.1
+        },
+        {
+          "datum": "EPSG:6647",
+          "equals": 179.56,
+          "id": "-9.15358e+06 5.22875e+06",
+          "layer": "image",
+          "property": "height",
+          "tolerance": 0.1
+        }
+      ]
+    },
+    "result": "40401 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        -9153802,
+        5228627,
+        -9153502,
+        5228927
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "CA"
+  ],
+  "coverage": {
+    "box": [
+      -95.2,
+      41.6,
+      -74.3,
+      56.9
+    ]
+  },
+  "delivery": "heights",
+  "encoding": {
+    "band": {
+      "index": 1,
+      "offset": 0.0,
+      "scale": 1.0
+    }
+  },
+  "filled_by": "agent-na-wide",
+  "form": 1,
+  "id": "ca-on-dtm",
+  "label": {
+    "en": "Terrain model (Ontario)",
+    "nl": "Hoogtemodel 0,5 m (Ontario)"
+  },
+  "layers": [
+    {
+      "name": "image"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "model": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/ae2f11bd9e0e473080a4c5ded9ff93da?f=json",
+        "says": "bare-earth terrain derived from a classified lidar point cloud"
+      },
+      "properties.height": {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/ae2f11bd9e0e473080a4c5ded9ff93da?f=json",
+        "says": "a raster representing the bare-earth terrain"
+      },
+      "properties.height.datum": {
+        "at": "page https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/Elevation/Ontario_DTM_LidarDerived/ImageServer",
+        "except": {
+          "against": {
+            "address": "https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-1m/8_2-mosaic-1m-dtm.tif",
+            "datum": "EPSG:6647"
+          },
+          "by": "checker-na1",
+          "objects": 32,
+          "on": "2026-12-22",
+          "result": "The owner's user guide (Table 4) puts project LEAP 2009 in CGVD28. At 32 places LEAP 2009 is a median 0.36 m higher than the national HRDEM model in CGVD2013, while the newer projects on top agree with it within 0.01 m (median). LEAP 2009 is what the service answers where newer projects have no data: 5 of 38 random LEAP tiles in the east, mostly water of the Bay of Quinte and the St. Lawrence, and also land, for example around -8529947 5454780 (EPSG:3857).",
+          "sample": {
+            "area": [
+              -76.8,
+              43.8,
+              -75.5,
+              44.9
+            ],
+            "crs": "EPSG:4326"
+          }
+        },
+        "says": "LatestVCSWkid(6647)"
+      },
+      "properties.height.unit": {
+        "at": "page https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/Elevation/Ontario_DTM_LidarDerived/ImageServer",
+        "says": "LatestVCSWkid(6647)"
+      }
+    },
+    "identity": "unknown",
+    "model": "ground",
+    "position": null,
+    "properties": {
+      "height": {
+        "band": 1,
+        "datum": "EPSG:6647",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "en": "Terrain model from lidar 0.5 m, Ontario"
+  },
+  "provider": "Ontario Ministry of Natural Resources",
+  "revision": 1,
+  "subject": "height",
+  "technique": "arcgis_image",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/776819a7a0de42f3b75e40527cc36a0a?f=json",
+        "says": "Open Government Licence"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.ontario.ca/page/open-government-licence-ontario",
+        "says": "including for commercial purposes"
+      },
+      "copies": {
+        "at": "page https://www.ontario.ca/page/open-government-licence-ontario",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose"
+      },
+      "public_sample": {
+        "at": "page https://www.ontario.ca/page/open-government-licence-ontario",
+        "says": "Copy, modify, publish, translate, adapt, distribute or otherwise use the Information in any medium, mode or format for any lawful purpose"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/776819a7a0de42f3b75e40527cc36a0a?f=json",
+      "https://www.ontario.ca/page/open-government-licence-ontario"
+    ]
+  },
+  "url": "https://ws.geoservices.lrc.gov.on.ca/arcgis5/rest/services/Elevation/Ontario_DTM_LidarDerived/ImageServer"
+}

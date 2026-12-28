@@ -1,0 +1,157 @@
+{
+  "attribution": "Københavns Kommune, opendata.dk (CC BY 4.0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east26",
+    "checked": "2026-12-22T21:21:39.783309044+01:00",
+    "digest": "bc68cdf99d1bf769",
+    "expect": {
+      "values": [
+        {
+          "equals": "bin",
+          "id": "756",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "bin",
+          "id": "4590",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "bin",
+          "id": "4675",
+          "property": "furniture_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "723721.374 6175135.389",
+          "id": "756",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "16 objects, 4 pieces of evidence found",
+    "sample": {
+      "area": [
+        723571,
+        6174985,
+        723871,
+        6175285
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DK"
+  ],
+  "coverage": {
+    "box": [
+      12.44,
+      55.6,
+      12.74,
+      55.74
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "dk-copenhagen-bin",
+  "label": {
+    "nl": "Afvalbakken (Kopenhagen)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "status",
+          "op": "=",
+          "value": "IDrift"
+        }
+      ],
+      "name": "k101:affaldskurve_puma"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field id",
+        "says": "id"
+      },
+      "kind": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=affaldskurve",
+        "says": "Affaldskurve driftet af Københavns Kommune."
+      },
+      "properties.furniture_type": {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=affaldskurve",
+        "says": "Affaldskurve driftet af Københavns Kommune."
+      },
+      "status": {
+        "at": "field status",
+        "says": "IDrift"
+      }
+    },
+    "identifier": [
+      "id"
+    ],
+    "identity": "unknown",
+    "kind": "furniture",
+    "position": null,
+    "properties": {
+      "furniture_type": {
+        "value": "bin"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "da": "Affaldskurve (København)",
+    "en": "Litter bins (Copenhagen)"
+  },
+  "provider": "Københavns Kommune",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://admin.opendata.dk/api/3/action/package_show?id=affaldskurve",
+        "says": "Creative Commons Attribution 4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://admin.opendata.dk/api/3/action/package_show?id=affaldskurve",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "url": "https://wfs-kbhkort.kk.dk/k101/ows"
+}

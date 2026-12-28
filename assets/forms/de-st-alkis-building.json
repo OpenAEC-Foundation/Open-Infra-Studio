@@ -1,0 +1,138 @@
+{
+  "attribution": "© GeoBasis-DE / LVermGeo ST, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east5",
+    "checked": "2026-12-22T19:36:07.388528915+01:00",
+    "digest": "3cc514fd42ad9da7",
+    "expect": {
+      "values": [
+        {
+          "equals": "679072.247 5777014.843",
+          "id": "DESTLIKA0006rnBjBL",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "679130.252 5777082.388",
+          "id": "DESTLIKA0004lRaABL",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "679125.444 5777019.064",
+          "id": "DESTLIKA0004lRaCBL",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "36 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        679000,
+        5777000,
+        679150,
+        5777150
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      9.55,
+      50.83,
+      14.32,
+      53.11
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-st-alkis-building",
+  "label": {
+    "nl": "Gebouwen (Saksen-Anhalt, ALKIS)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "gebnutzbez",
+          "op": "=",
+          "value": "Gebäude"
+        }
+      ],
+      "name": "ave:GebaeudeBauwerk"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "GebaeudeBauwerk: OID des ALKIS-Gebäudes/Bauwerks + Suffix „BL“"
+      },
+      "kind": {
+        "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
+        "says": "beinhaltet alle flächenförmigen Objekte, die auch für die zentrale Bereitstellung der Hausumringe Deutschland über die ZSHH aufbereitet werden"
+      },
+      "status": {
+        "at": "page https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_ALKIS_WFS_OpenData/guest?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0",
+        "says": "Das Liegenschaftskataster wird in elektronischer Form im Amtlichen Liegenschaftskatasterinformationssystem (ALKIS) geführt"
+      }
+    },
+    "identifier": [
+      "oid"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "position": null,
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "de": "Gebäude (Sachsen-Anhalt, ALKIS)",
+    "en": "Buildings (Saxony-Anhalt, ALKIS)"
+  },
+  "provider": "Landesamt für Vermessung und Geoinformation Sachsen-Anhalt (LVermGeo)",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "wfs",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html",
+        "says": "Datenlizenz Deutschland"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.lvermgeo.sachsen-anhalt.de/de/gdp-open-data.html",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_ALKIS_WFS_OpenData/guest"
+}

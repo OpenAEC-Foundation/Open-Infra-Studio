@@ -69,9 +69,9 @@ fn live_units_take_precedence_over_the_tab_cache() {
     let target = bridge::Target { sender: Arc::new(NoWrites), tab_id: 120025, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || {
         let mut host = IdleHost { insunits: Some(4), ..Default::default() };
-        assert_eq!(bridge::units(&mut host, 120025), 1000.0);
+        assert_eq!(bridge::units_told(&mut host, 120025), Some(1000.0));
         host.insunits = Some(6);
-        assert_eq!(bridge::units(&mut host, 120025), 1.0, "attach mag de oude factor niet terugzetten");
+        assert_eq!(bridge::units_told(&mut host, 120025), Some(1.0), "attach mag de oude factor niet terugzetten");
     });
 }
 
@@ -128,7 +128,7 @@ fn geodata_adoption_keeps_the_first_commands_reply_id() {
 #[test]
 fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    struct Writer { sites: Arc<std::sync::Mutex<Vec<Site>>>, done: mpsc::Sender<()> }
+    struct Writer { tab_id: u64, sites: Arc<std::sync::Mutex<Vec<Site>>>, asked: Arc<std::sync::Mutex<Vec<u64>>>, done: mpsc::Sender<()> }
     impl PluginRequestSender for Writer {
         fn request(&self, req: Q) -> Result<A, PluginRequestError> {
             Ok(match req {
@@ -141,6 +141,13 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
                     }
                     A::XRecordUpdateResult(Ok(Handle::from(1u64)))
                 }
+                Q::ListXRecords { .. } => A::XRecordNames(Ok(Vec::new())),
+                Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
+                Q::QueryEntities { .. } => {
+                    self.asked.lock().unwrap().push(self.tab_id);
+                    A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None }))
+                }
+                Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
                 Q::PushInfo(_) => { self.done.send(()).unwrap(); A::Ok }
                 Q::BeginUndoGroup { .. } | Q::EndUndoGroup => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
@@ -154,7 +161,8 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     let (done, finished) = mpsc::channel();
     let first = Arc::new(std::sync::Mutex::new(Vec::new()));
     let second = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let drawing = |tab_id, sites| bridge::Target { sender: Arc::new(Writer { sites, done: done.clone() }), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let drawing = |tab_id, sites| bridge::Target { sender: Arc::new(Writer { tab_id, sites, asked: asked.clone(), done: done.clone() }), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     let mut site = Site::default();
     site.label = "Project A".into();
     let mut host = IdleHost::default();
@@ -174,6 +182,7 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
     assert_eq!(written[0].width, 100.0);
     assert_eq!(written[0].height, 50.0);
     assert!(second.lock().unwrap().is_empty(), "A's gebied kwam in B");
+    assert_eq!(*asked.lock().unwrap(), [120010], "whether the drawing is still empty was asked of another drawing than A");
 }
 
 #[test]

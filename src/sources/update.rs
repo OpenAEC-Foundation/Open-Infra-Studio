@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::sources::meaning::{Geometry as Meant, Thing};
+use crate::sources::meaning::{same_text, undotted, Geometry as Meant, Thing};
+use crate::things::kinds::without_revision;
 use crate::things::record::{Reason, Status, Value};
 
 pub type XY = [f64; 2];
@@ -93,7 +94,7 @@ fn nothing(v: Option<&Value>) -> bool {
     match v {
         None => true,
         Some(Value::Unknown(Reason::Absent | Reason::DeclaredEmpty | Reason::Sentinel)) => true,
-        Some(Value::Text(t)) | Some(Value::Term(t)) => t.trim().is_empty(),
+        Some(Value::Text(t)) => t.trim().is_empty(),
         _ => false,
     }
 }
@@ -109,7 +110,7 @@ pub fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
     match (a, b) {
         (Some(Value::Number(x)), Some(Value::Number(y))) => close(*x, *y),
         (Some(Value::Elevation(x)), Some(Value::Elevation(y))) => x.datum() == y.datum() && close(x.metres(), y.metres()),
-        (Some(Value::Text(x)), Some(Value::Text(y))) | (Some(Value::Term(x)), Some(Value::Term(y))) => x.trim() == y.trim(),
+        (Some(Value::Text(x)), Some(Value::Text(y))) => same_text(x, y),
         (Some(Value::Table(x)), Some(Value::Table(y))) => x == y,
         (Some(Value::Unknown(x)), Some(Value::Unknown(y))) => x == y,
         _ => false,
@@ -153,13 +154,6 @@ fn tidy(ring: &[XY], closed: bool, tolerance: f64) -> Vec<XY> {
     out
 }
 
-fn segment_distance(p: XY, a: XY, b: XY) -> f64 {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let len = dx * dx + dy * dy;
-    let t = if len == 0.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len).clamp(0.0, 1.0) };
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
-}
-
 fn to_outline(p: XY, outline: &[(Vec<XY>, bool)]) -> f64 {
     let mut best = f64::INFINITY;
     for (ring, closed) in outline {
@@ -169,7 +163,7 @@ fn to_outline(p: XY, outline: &[(Vec<XY>, bool)]) -> f64 {
         }
         let n = if *closed { ring.len() } else { ring.len() - 1 };
         for i in 0..n {
-            best = best.min(segment_distance(p, ring[i], ring[(i + 1) % ring.len()]));
+            best = best.min(crate::gis::vector::segment_distance(p, ring[i], ring[(i + 1) % ring.len()]));
         }
     }
     best
@@ -226,6 +220,22 @@ pub fn anchor(s: &Shape) -> XY {
     all.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n])
 }
 
+pub fn shifted_together(moves: &[(XY, XY)], metre: f64) -> bool {
+    const TURNED_OR_SCALED: f64 = 0.1;
+    let middle = |of: &dyn Fn(&(XY, XY)) -> XY| {
+        [0, 1].map(|axis| {
+            let mut values: Vec<f64> = moves.iter().map(|m| of(m)[axis]).collect();
+            values.sort_by(f64::total_cmp);
+            values.get(values.len() / 2).copied().unwrap_or_default()
+        })
+    };
+    let shift = |(from, to): &(XY, XY)| [to[0] - from[0], to[1] - from[1]];
+    let away = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let (common, centre) = (middle(&shift), middle(&|m| m.0));
+    let together = moves.iter().filter(|m| away(shift(m), common) <= metre + TURNED_OR_SCALED * away(m.0, centre)).count();
+    together * 2 > moves.len()
+}
+
 pub fn extent(s: &Shape) -> [f64; 4] {
     rings(s).into_iter().flat_map(|(r, _)| r).fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])])
 }
@@ -234,24 +244,28 @@ fn place_key(s: &Supplied) -> String {
     let grid = |x: f64| (x * 100.0).round() as i64;
     let mut parts: Vec<Vec<(i64, i64)>> = rings(&s.shape).into_iter().map(|(r, c)| canonical(&tidy(&r, c, 0.005), c).into_iter().map(|p| (grid(p[0]), grid(p[1]))).collect()).collect();
     parts.sort();
-    format!("{}|{parts:?}", s.kind)
+    format!("{}|{parts:?}", without_revision(&s.kind))
 }
 
 fn content_key(s: &Supplied) -> String {
-    let mut out = format!("{}|{:?}", s.kind, s.status);
+    let mut out = without_revision(&s.kind).to_string();
     for (name, v) in &s.properties {
         if nothing(Some(v)) {
             continue;
         }
         let said = match v {
             Value::Number(n) => format!("{n:.9e}"),
-            Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum()),
-            Value::Text(t) | Value::Term(t) => t.trim().to_string(),
+            Value::Elevation(e) => format!("{:.9e}@{:?}", e.metres(), e.datum().map(|d| d.to_string())),
+            Value::Text(t) => undotted(t).to_string(),
             other => format!("{other:?}"),
         };
         out.push_str(&format!("|{name}={said}"));
     }
     out
+}
+
+fn content_and_status_key(s: &Supplied) -> String {
+    format!("{:?}|{}", s.status, content_key(s))
 }
 
 fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, Option<usize>> {
@@ -262,7 +276,40 @@ fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, O
     by
 }
 
+fn alone_together(old: &[Supplied], new: &[Supplied], old_left: &[usize], new_left: &[usize], tolerance: f64) -> Vec<(usize, usize)> {
+    let cell = tolerance.max(0.01);
+    let corner = |s: &Supplied| [0, 1].map(|axis| (extent(&s.shape)[axis] / cell).floor() as i64);
+    let mut by_corner: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+    for &j in new_left {
+        by_corner.entry(corner(&new[j])).or_default().push(j);
+    }
+    let same_place = |i: usize, j: usize| without_revision(&old[i].kind) == without_revision(&new[j].kind) && moved(&old[i].shape, &new[j].shape, tolerance).is_none();
+    let together: Vec<(usize, usize)> = old_left
+        .iter()
+        .flat_map(|&i| {
+            let [column, row] = corner(&old[i]);
+            let around = (column - 1..=column + 1).flat_map(move |c| (row - 1..=row + 1).map(move |r| [c, r]));
+            around.filter_map(|at| by_corner.get(&at)).flatten().copied().filter(move |&j| same_place(i, j)).map(move |j| (i, j)).collect::<Vec<_>>()
+        })
+        .collect();
+    let (mut of_old, mut of_new): (HashMap<usize, usize>, HashMap<usize, usize>) = Default::default();
+    for (i, j) in &together {
+        *of_old.entry(*i).or_default() += 1;
+        *of_new.entry(*j).or_default() += 1;
+    }
+    together.into_iter().filter(|(i, j)| of_old[i] == 1 && of_new[j] == 1).collect()
+}
+
 const NEAR: f64 = 10.0;
+
+fn near(a: &Supplied, b: &Supplied) -> bool {
+    let (p, q) = (anchor(&a.shape), anchor(&b.shape));
+    (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
+}
+
+fn near_with_a_status_not_stated(a: &Supplied, b: &Supplied) -> bool {
+    near(a, b) && [a, b].iter().any(|s| s.status == Status::Unknown)
+}
 
 pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64) -> Comparison {
     let mut c = Comparison::default();
@@ -298,34 +345,32 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
             if lasting(n, &count).is_some() { c.added.push(j) } else { new_left.push(j) }
         }
     }
-    let stages: [&dyn Fn(&Supplied) -> String; 3] = [&|s| format!("{}#{}", place_key(s), content_key(s)), &place_key, &content_key];
-    for (stage, key) in stages.iter().enumerate() {
+    let same_place = |content: fn(&Supplied) -> String| move |s: &Supplied| format!("{}#{}", place_key(s), content(s));
+    type Key<'a> = &'a dyn Fn(&Supplied) -> String;
+    let alike = |key: Key, joins: fn(&Supplied, &Supplied) -> bool, old_left: &[usize], new_left: &[usize]| -> Vec<(usize, usize)> {
         let a = unique(old_left.iter().map(|&i| (i, key(&old[i]))));
         let b = unique(new_left.iter().map(|&j| (j, key(&new[j]))));
-        let mut matched = Vec::new();
-        for (k, i) in &a {
-            if let (Some(i), Some(Some(j))) = (i, b.get(k)) {
-                let near = stage < 2 || {
-                    let (p, q) = (anchor(&old[*i].shape), anchor(&new[*j].shape));
-                    (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
-                };
-                if near {
-                    matched.push((*i, *j));
-                }
-            }
-        }
-        for (i, j) in matched {
-            c.pairs.push((i, j, differences(&old[i], &new[j], tolerance)));
-            old_left.retain(|x| *x != i);
-            new_left.retain(|x| *x != j);
-        }
+        a.iter().filter_map(|(k, i)| Some(((*i)?, (*b.get(k)?)?))).filter(|(i, j)| joins(&old[*i], &new[*j])).collect()
+    };
+    let same_key = |_: &Supplied, _: &Supplied| true;
+    type Stage<'a> = &'a dyn Fn(&[usize], &[usize]) -> Vec<(usize, usize)>;
+    let stages: [Stage; 6] = [
+        &|a, b| alike(&same_place(content_and_status_key), same_key, a, b),
+        &|a, b| alike(&same_place(content_key), same_key, a, b),
+        &|a, b| alike(&place_key, same_key, a, b),
+        &|a, b| alone_together(old, new, a, b, tolerance),
+        &|a, b| alike(&content_and_status_key, near, a, b),
+        &|a, b| alike(&content_key, near_with_a_status_not_stated, a, b),
+    ];
+    for stage in stages {
+        let matched = stage(&old_left, &new_left);
+        let (joined_old, joined_new): (HashSet<usize>, HashSet<usize>) = matched.iter().copied().unzip();
+        c.pairs.extend(matched.into_iter().map(|(i, j)| (i, j, differences(&old[i], &new[j], tolerance))));
+        old_left.retain(|i| !joined_old.contains(i));
+        new_left.retain(|j| !joined_new.contains(j));
     }
     for &j in &new_left {
-        let q = anchor(&new[j].shape);
-        let contested = old_left.iter().any(|&i| {
-            let p = anchor(&old[i].shape);
-            old[i].kind == new[j].kind && (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
-        });
+        let contested = old_left.iter().any(|&i| without_revision(&old[i].kind) == without_revision(&new[j].kind) && near(&old[i], &new[j]));
         if contested { c.unmatched_new.push(j) } else { c.added.push(j) }
     }
     c.unmatched_old = old_left;

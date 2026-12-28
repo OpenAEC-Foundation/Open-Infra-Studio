@@ -109,13 +109,9 @@ def check(root, layer, status):
 
     def inspect(command, label, expected):
         obj, = command("GIS_INFRA_INSPECT INSTANCE=main", label)["objects"]
-        report = root / "revision_hoeveelheden.csv"
-        report.unlink(missing_ok=True)
-        command("GIS_QUANTITIES_CSV", "report_" + label)
-        with report.open(encoding="utf-8-sig", newline="") as stream:
-            row, = csv.DictReader(stream, delimiter=";")
-        assert row["Laag"] == layer and row["Status"] == status and row["Aantal"] == "1", row
-        assert float(row["Lengte (m)"].replace(",", ".")) == obj["quantity"] == expected, obj
+        row, = quantities(command, root / "revision.dwg", "report_" + label)
+        assert row["layer"] == layer and row["status"] == status and row["count"] == "1", row
+        assert float(row["length"].replace(",", ".")) == obj["quantity"] == expected, obj
         assert obj["placement"]["status"] == status, obj
         return obj
 
@@ -141,18 +137,24 @@ def check(root, layer, status):
     print(layer, "passed")
 
 
+QUANTITY_COLUMNS = ("layer", "status", "discipline", "group", "object", "element", "count", "closed", "length", "area")
+
+
 def quantities(command, path, name):
-    report = path.with_name(path.stem + "_hoeveelheden.csv")
-    report.unlink(missing_ok=True)
+    in_either_language = [path.with_name(path.stem + end) for end in ("_hoeveelheden.csv", "_quantities.csv")]
+    for report in in_either_language:
+        report.unlink(missing_ok=True)
     command("GIS_QUANTITIES_CSV", name + "_quantities")
+    report, = filter(Path.exists, in_either_language)
     with report.open(encoding="utf-8-sig", newline="") as stream:
-        return list(csv.DictReader(stream, delimiter=";"))
+        head = stream.readline()
+        return list(csv.DictReader(stream, QUANTITY_COLUMNS, restkey="double", delimiter=";" if ";" in head else ","))
 
 
 def check_pipes(command, path, name, count, length):
     rows = quantities(command, path, name)
-    assert sum(int(row["Aantal"]) for row in rows) == count, rows
-    assert sum(float(row["Lengte (m)"].replace(",", ".")) for row in rows) == length, rows
+    assert sum(int(row["count"]) for row in rows) == count, rows
+    assert sum(float(row["length"].replace(",", ".")) for row in rows) == length, rows
     out = path.with_name(name + ".ifc")
     command(f"GIS_IFC BESTAND={out}", name + "_export")
     assert out.read_text(encoding="utf-8").count("=IFCPIPESEGMENT(") == count
@@ -305,7 +307,7 @@ def separate_networks(root):
     with drawing(root, original) as (send, command):
         rows = quantities(command, original, "first")
         placements = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
-        assert sum(int(row["Aantal"]) for row in rows) == len(placements), rows
+        assert sum(int(row["count"]) for row in rows) == len(placements), rows
         original_handles = {e["handle"] for e in send("query")["entities"]}
         send("run", cmd="LINE 20,20 21,22 ")
         extra, = {e["handle"] for e in send("query")["entities"]} - original_handles
@@ -693,6 +695,12 @@ def updated_sewer_keeps_its_ids(root):
         redone = sewer_objects(send)
         assert redone == after_enlarge, ("redo", after_enlarge, redone)
         assert sewer_ids(export_ifc(command, root / "redone.ifc", "redone")[0]) == issued
+        send("run", cmd="CIV_SEWER PUNTEN=5,15;35,15 ID=at-once")
+        command("CIV_SEWER PUNTEN=5,25;35,25", "at-once-too", part=None)
+        drawn = sewer_objects(send)
+        assert len(drawn) == len(NETWORK) + 6, ("two at once share a number", drawn)
+        command("CIV_SEWER PUNTEN=5,28;143723,440774", "far", success=False, part=None)
+        assert sewer_objects(send) == drawn
 
 
 def inserted_manhole(root):
@@ -1041,7 +1049,7 @@ def corridor_drawn_again(root):
         unhauled = {e["handle"] for e in send("query")["entities"]}
         haul_undone = command(f"CIV_MASS_HAUL AS={axis}", "haul_undone", part=None)
         hauled = {e["handle"] for e in send("query")["entities"]} - unhauled
-        reopened_run = command(f"CIV_CORRIDOR AS={axis} SJABLOON=weg FREQUENTIE=10 DWARSPROFIELEN=ja", "reopened", part=None)
+        reopened_run = command(f"CIV_CORRIDOR AS={axis}", "reopened", part=None)
         reopened = corridor_of(send, axis)
         reopened_ids = sorted(oi_ids(send, reopened).values())
         total = len(send("query")["entities"]) - len(hauled)
@@ -1052,6 +1060,8 @@ def corridor_drawn_again(root):
         command(f"CIV_DESIGN_PROFILE AS={strip} PVI=0:10.5;50:10.5", "strip_design", part=None)
         for n, (a, b) in enumerate(((0, 23), (17, 40))):
             command(f"CIV_CORRIDOR AS={strip} SJABLOON=weg FREQUENTIE=10 VAN={a} TOT={b}", f"strip{n}", part=None)
+            redrawn = command(f"CIV_CORRIDOR AS={strip}" + (f" VAN={a} TOT={b}" if n else ""), f"strip{n}_again", part=None)
+            assert (redrawn["van"], redrawn["tot"], redrawn["vervangen"] > 0) == (a, b, True), ("a stretch drawn again stays that stretch", redrawn)
         command(f"CIV_MASS_HAUL AS={strip} BRON=CORRIDOR", "strip_haul", success=False, part=None)
         overlap = json.loads((root / "OpenCADStudio" / "open-infra" / "api" / "strip_haul.json").read_text(encoding="utf-8"))["message"]
     old = root / "before-runs.dwg"
@@ -1099,6 +1109,22 @@ def corridor_drawn_again(root):
     assert existing_after == existing_corridor and existing_corridor and not existing_corridor & first, ("the corridor of the existing road changed", existing_corridor, existing_after)
     assert undone == before, ("one undo brings back the earlier corridor", len(before), len(undone))
     assert len(reopened) == len(first) and reopened_ids == first_ids and total == len(now), (len(reopened), total, len(now))
+
+
+def gullies_left_by_the_kerb(root):
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,15;55,15 NAAM=Weg", "axis", part=None)["as"]
+        command(f"CIV_LONG_PROFILE AS={axis}", "length", part=None)
+        command(f"CIV_DESIGN_PROFILE AS={axis} PVI=0:10.5;50:10.5", "design", part=None)
+        command(f"CIV_CORRIDOR AS={axis} PROFIELTYPE=stadsstraat RIJSTROOK=2.5", "street", part=None)
+        for name, y in (("left", 17.5), ("right", 12.5), ("carriageway", 15.5)):
+            command(f"GIS_INFRA_PLACE ITEM=slokop AT=30,{y} LENGTH=0.45 WIDTH=0.45", name)
+        named = {}
+        for lane in (2.75, 2.35, 2.5):
+            command(f"CIV_CORRIDOR AS={axis} RIJSTROOK={lane}", "street_again", part=None)
+            named[lane] = len(command("CIV_PROFILES_UPDATE CONTROLE", "check", part=None).get("naast_band", []))
+    assert named == {2.75: 2, 2.35: 2, 2.5: 0}, ("the check names the gullies the kerb moved away from", named)
 
 
 def grading_drawn_again(root):
@@ -1404,7 +1430,7 @@ def compared_versions(root):
         command(f"CIV_COMPARE MET={returned}", "again", part=None)
         redrawn = overlay_entities(send)
         ifc = export_ifc(command, root / "U1.ifc", "ifc")[0]
-        quantity_layers = {row["Laag"] for row in quantities(command, issued, "q")}
+        quantity_layers = {row["layer"] for row in quantities(command, issued, "q")}
         command(f"CIV_COMPARE MET={returned_gwsw}", "gwsw", part=None)
         via_gwsw = compared(root, "gwsw")
         command("CIV_COMPARE WISSEN=ja", "clear", part=None)
@@ -1447,6 +1473,19 @@ def compared_versions(root):
     assert unrelated["geen_gedeelde_identiteit"] and not unrelated["rijen"], unrelated["telling"]
 
 
+def sheets_belong_to_their_axis(root):
+    with drawing(root) as (send, command):
+        on_local_ground(root, command)
+        axis = command("CIV_ALIGNMENT PI=5,10;55,10 NAAM=Blad", "axis", part=None)["as"]
+        beside = command(f"CIV_ALIGNMENT_OFFSET AS={axis} VERSCHUIVING=3", "offset", part=None)["lijnen"][0]
+        sheets = command(f"CIV_SHEETS AS={axis} FORMAAT=A3 SCHAAL=1:200", "sheets", part=None)["layouts"]
+        finished = {e["handle"] for e in send("query")["entities"]}
+        others = command(f"CIV_SHEETS AS={beside} FORMAAT=A3 SCHAAL=1:200", "others", part=None)["layouts"]
+        gone = finished - {e["handle"] for e in send("query")["entities"]}
+        layouts = [l["name"] for l in send("layouts")["layouts"]]
+    assert sheets and others and not gone and set(sheets + others) <= set(layouts), ("the sheets of one line leave those of another alone", sheets, others, len(gone), layouts)
+
+
 def sheet_active_draws_in_model(root):
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -1461,16 +1500,21 @@ def sheet_active_draws_in_model(root):
         send("select", handles=[axis])
         sheets = command("CIV_SHEETS FORMAAT=A3 SCHAAL=1:100", "sheets", part=None)
         on_sheets = {space for h, space in spaces().items() if h not in ahead and h not in drawn}
+        frames = lambda: sorted(str(e["vertices"]) for e in send("query")["entities"] if e["layer"].endswith("PROFIELBALK-G") and e["space"] == "*Model_Space")
+        first_frames = frames()
+        command(f"CIV_SHEETS AS={axis} FORMAAT=A3 SCHAAL=1:100", "sheets_again", part=None)
+        second_frames = frames()
     assert drawn and set(drawn.values()) == {"*Model_Space"}, ("a model command on a sheet draws in model space", drawn)
     assert stays == "Layout1", ("the person stays on the sheet", stays)
+    assert first_frames and second_frames == first_frames, ("a sheet set made again leaves its profiles where they were", first_frames[:2], second_frames[:2])
     assert len(sheets["layouts"]) > 1 and len(on_sheets - {"*Model_Space"}) == len(sheets["layouts"]), ("the sheet set draws on its sheets", sheets["layouts"], on_sheets)
 
 
-SHEETS = (sheet_active_draws_in_model,)
+SHEETS = (sheets_belong_to_their_axis, sheet_active_draws_in_model)
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,
-            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions)
+            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions, gullies_left_by_the_kerb)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 

@@ -1,9 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::riool::{Materiaal, Net, Stelsel};
 use crate::gis::site::Metric;
 use crate::gis::crs::XY;
+use crate::lang::tr;
+use crate::output;
 
 pub const FILES: [&str; 10] = ["Knooppunt", "Verbinding", "Profiel", "Kunstwerk", "Oppervlak", "Debiet", "Verloop", "Nwrw", "ItObject", "Meta"];
 
@@ -33,6 +36,7 @@ fn sewage(s: Stelsel) -> &'static str {
         Stelsel::Dwa => "DWA",
         Stelsel::Hwa | Stelsel::Itr => "HWA",
         Stelsel::Gwa => "GMD",
+        Stelsel::Drainage | Stelsel::Druk | Stelsel::Vacuum | Stelsel::NietOpgegeven => "",
     }
 }
 
@@ -80,29 +84,38 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
         let id = &manholes[k];
         for (i, p) in net.putten.iter().enumerate() {
             let q = rd(p.xy)?;
-            let rect = p.maat[1] > 0.0;
+            let (shape, breadth, length) = match p.maat {
+                Some([breadth, length]) if length > 0.0 => ("RHK", n(breadth, 0), n(length, 0)),
+                Some([breadth, _]) => ("RND", n(breadth, 0), n(breadth, 0)),
+                None => Default::default(),
+            };
             let bottom = net.bob_laagst(i);
             knp.push_str(&format!(
-                "{};{};{};{};{};;{};RES;;BET;{};{};{:.0};{:.0};INS;;{};;;{}\n",
+                "{};{};{};{};{};;{};RES;;BET;{};{};{};{};INS;;{};;;{}\n",
                 id[i],
                 field(&net.naam),
                 field(&p.naam),
                 n(q[0], 2),
                 n(q[1], 2),
                 p.direct_ground().map(|v| n(v, 2)).unwrap_or_default(),
-                if rect { "RHK" } else { "RND" },
+                shape,
                 bottom.map(|v| n(v, 2)).unwrap_or_default(),
-                p.maat[0],
-                if rect { p.maat[1] } else { p.maat[0] },
+                breadth,
+                length,
                 if p.bestaand { "ACT" } else { "ONT" },
-                field(&format!("{} {}", p.stelsel.code(), p.maat_text())),
+                field(&format!("{} {}", p.stelsel.told(), p.maat_text())),
             ));
         }
         for (i, l) in net.leidingen.iter().enumerate() {
-            let pro = format!("{}{:.0}", material(l.materiaal), l.dn);
-            profiles.entry(pro.clone()).or_insert_with(|| {
-                format!("{pro};{};RND;{:.0};;;;{}\n", material(l.materiaal), l.materiaal.binnen(l.dn), field(&format!("{} DN {:.0}", l.materiaal.label(), l.dn)))
-            });
+            let (pro, size, note) = match &l.vorm {
+                None => (format!("{}{:.0}", material(l.materiaal), l.dn), format!("RND;{:.0};", l.materiaal.binnen(l.dn)), format!("{} DN {:.0}", l.materiaal.label(), l.dn)),
+                Some(vorm) => {
+                    let height = vorm.hoogte.map(|h| n(h, 0)).unwrap_or_default();
+                    let shape = if vorm.hydx().is_empty() { &vorm.soort } else { vorm.hydx() };
+                    (format!("{}{shape}{:.0}x{height}", material(l.materiaal), l.dn), format!("{};{:.0};{height}", vorm.hydx(), l.dn), l.label())
+                }
+            };
+            profiles.entry(pro.clone()).or_insert_with(|| format!("{pro};{};{size};;;{}\n", material(l.materiaal), field(&note)));
             vrb.push_str(&format!(
                 "{};{};{};{};{};{};{};OPN;{};{};;{};{};;;;;{}\n",
                 pipes[k][i],
@@ -110,13 +123,13 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 id[l.naar],
                 if l.stelsel == Stelsel::Itr { "ITR" } else { "GSL" },
                 pipes[k][i],
-                n(l.bob_van, 2),
-                n(l.bob_naar, 2),
+                l.bob_van.map(|z| n(z, 2)).unwrap_or_default(),
+                l.bob_naar.map(|z| n(z, 2)).unwrap_or_default(),
                 n(net.lengte(i), 2),
                 sewage(l.stelsel),
                 pro,
                 if l.bestaand { "ACT" } else { "ONT" },
-                field(&l.label()),
+                field(&if l.stelsel.is_given() { l.label() } else { format!("{} {} {}", l.label(), l.gwsw_soort(), l.stelsel.told()) }),
             ));
         }
     }
@@ -136,13 +149,33 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
 
 pub fn write(dir: &Path, tables: &BTreeMap<&'static str, String>) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let mut out = Vec::new();
+    let mut complete = Vec::new();
     for name in FILES {
         let path = dir.join(format!("{name}.csv"));
-        std::fs::write(&path, tables.get(name).map(String::as_str).unwrap_or("")).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.push(path);
+        let mut out = output::create(&path)?;
+        out.write_all(tables.get(name).map(String::as_str).unwrap_or("").as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        complete.push(out.complete()?);
     }
-    Ok(out)
+    publish(complete)
+}
+
+fn publish(complete: Vec<output::Complete>) -> Result<Vec<PathBuf>, String> {
+    let mut new: Vec<PathBuf> = Vec::new();
+    for file in complete {
+        match file.publish() {
+            Ok(path) => new.push(path),
+            Err(e) if new.is_empty() => return Err(e),
+            Err(e) => {
+                let names = new.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ");
+                return Err(format!(
+                    "{e}. {} {names}. {}",
+                    tr("Alleen deze bestanden zijn nieuw:", "Only these files are new:"),
+                    tr("Exporteer opnieuw voordat je de set gebruikt.", "Export again before you use the set.")
+                ));
+            }
+        }
+    }
+    Ok(new)
 }
 
 pub fn today() -> String {
@@ -165,13 +198,13 @@ mod tests {
     use super::*;
 
     fn net() -> Net {
-        let mut a = Put::new("P1".into(), Metric::from_metres([100.0, 200.0]), Stelsel::Dwa, [1000.0, 0.0]);
+        let mut a = Put::new("P1".into(), Metric::from_metres([100.0, 200.0]), Stelsel::Dwa, Some([1000.0, 0.0]));
         a.maaiveld = Some(1.25);
-        let mut b = Put::new("P2".into(), Metric::from_metres([140.0, 200.0]), Stelsel::Dwa, [800.0, 800.0]);
+        let mut b = Put::new("P2".into(), Metric::from_metres([140.0, 200.0]), Stelsel::Dwa, Some([800.0, 800.0]));
         b.maaiveld = Some(1.10);
         let mut l = Leiding::new(0, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa);
-        l.bob_van = -0.40;
-        l.bob_naar = -0.52;
+        l.bob_van = Some(-0.40);
+        l.bob_naar = Some(-0.52);
         Net { naam: "Riool 1".into(), putten: vec![a, b], leidingen: vec![l], ..Net::default() }
     }
 
@@ -244,8 +277,8 @@ mod tests {
         assert_unique_ids(&t);
         let mut c = net();
         c.putten[0].naam = "P;1".into();
-        c.putten.push(Put::new("P 1".into(), Metric::from_metres([100.0, 210.0]), Stelsel::Dwa, [1000.0, 0.0]));
-        c.putten.push(Put::new("P 1-P2".into(), Metric::from_metres([100.0, 220.0]), Stelsel::Dwa, [1000.0, 0.0]));
+        c.putten.push(Put::new("P 1".into(), Metric::from_metres([100.0, 210.0]), Stelsel::Dwa, Some([1000.0, 0.0])));
+        c.putten.push(Put::new("P 1-P2".into(), Metric::from_metres([100.0, 220.0]), Stelsel::Dwa, Some([1000.0, 0.0])));
         c.leidingen.push(Leiding::new(2, 1, 250.0, Materiaal::Pvc, Stelsel::Dwa));
         let t = tables(&[&c], &|p| Ok(p.metres()), "04/11/2026", "").unwrap();
         assert_unique_ids(&t);

@@ -1,0 +1,131 @@
+{
+  "attribution": "Freie und Hansestadt Hamburg, Behörde für Verkehr und Mobilitätswende, dl-de/by-2-0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-east3",
+    "checked": "2026-12-22T19:36:34.762323461+01:00",
+    "digest": "b5710e530b876fe1",
+    "expect": {
+      "values": [
+        {
+          "equals": "564782.258 5935620.804",
+          "id": "49a4594f-afc8-4563-b9f7-f0096ad1fe70",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "564767.120 5935776.247",
+          "id": "110b6716-a47d-4175-9667-92f6dbba3d62",
+          "property": "position",
+          "tolerance": 0.02
+        },
+        {
+          "equals": "564671.230 5935724.174",
+          "id": "9a545925-4149-4e7b-853f-93557fdaa0c4",
+          "property": "position",
+          "tolerance": 0.02
+        }
+      ]
+    },
+    "result": "13 objects, 2 pieces of evidence found",
+    "sample": {
+      "area": [
+        564600,
+        5935600,
+        564800,
+        5935800
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      8.3,
+      53.3,
+      10.4,
+      54.05
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-east",
+  "form": 1,
+  "id": "de-hamburg-street-light",
+  "label": {
+    "nl": "Straatverlichting (Hamburg)"
+  },
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "inhalt",
+          "op": "=",
+          "value": "Lampe"
+        }
+      ],
+      "name": "punkte"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://api.hamburg.de/datasets/v1/feinkartierung_strasse/collections/punkte/schema?f=json",
+        "says": "Global-ID"
+      },
+      "kind": {
+        "at": "page https://metaver.de/csw?Service=CSW&Request=GetRecordById&Version=2.0.2&id=A02FCB1D-8B20-4937-BC9A-235D736B8569&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full",
+        "says": "Zu den Punktobjekten gehören: Pflanzkübel, Lampe, Hängelampe"
+      }
+    },
+    "identifier": [
+      "globalid"
+    ],
+    "identity": "unknown",
+    "kind": "street_light",
+    "position": null
+  },
+  "name": {
+    "de": "Straßenlampen (Hamburg)",
+    "en": "Street lights (Hamburg)"
+  },
+  "provider": "Freie und Hansestadt Hamburg, Behörde für Verkehr und Mobilitätswende",
+  "request_crs": "EPSG:25832",
+  "revision": 1,
+  "subject": "roads",
+  "technique": "ogcapi_features",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://metaver.de/csw?Service=CSW&Request=GetRecordById&Version=2.0.2&id=A02FCB1D-8B20-4937-BC9A-235D736B8569&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full",
+        "says": "Datenlizenz Deutschland Namensnennung 2.0"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "dürfen für die kommerzielle und nicht kommerzielle Nutzung"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/by-2-0",
+        "says": "vervielfältigt, ausgedruckt, präsentiert, verändert, bearbeitet sowie an Dritte übermittelt werden"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://metaver.de/csw?Service=CSW&Request=GetRecordById&Version=2.0.2&id=A02FCB1D-8B20-4937-BC9A-235D736B8569&outputSchema=http://www.isotc211.org/2005/gmd&elementSetName=full",
+      "https://www.govdata.de/dl-de/by-2-0"
+    ]
+  },
+  "url": "https://api.hamburg.de/datasets/v1/feinkartierung_strasse"
+}

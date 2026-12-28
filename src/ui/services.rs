@@ -52,7 +52,7 @@ impl Caps {
             _ => return row.bbox.map(|b| catalog::covers(b, point)),
         };
         let mut outside = Some(false);
-        for name in row.name.split(',') {
+        for name in menu.caps.names(row.name) {
             match menu.caps.layers.iter().find(|l| l.name == name).and_then(|l| l.bbox) {
                 Some(b) if catalog::covers(b, point) => return Some(true),
                 None => outside = None,

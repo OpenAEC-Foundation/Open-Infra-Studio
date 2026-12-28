@@ -22,7 +22,7 @@ Beschikbare opdrachten en MCP-tools:
 | --- | --- | --- |
 | `GIS_PLAN_SEARCH X=100000 Y=400000` | `planning_search` | Zoekt op een RD-punt; zonder punt op de projectlocatie |
 | `GIS_PLAN_IMPORT PLAN=<plan-ID>` | `planning_import` | Haalt een gekozen plan op en plaatst de geometrie |
-| `GIS_PLAN_GML "C:/data/plan.gml"` | `planning_gml` | Importeert lokaal zonder sleutel |
+| `GIS_PLAN_GML "C:/data/plan.gml" [EPSG:code]` | `planning_gml` | Importeert lokaal zonder sleutel; `EPSG:code` gaat voor op het stelsel dat het bestand noemt |
 
 Een sleutel hoort uitsluitend in het sessieveld of de lokale procesomgeving, nooit in een opdrachtargument.
 

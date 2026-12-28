@@ -1,0 +1,101 @@
+{
+  "attribution": "Datenquelle: basemap.at",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-ceuk-nine",
+    "checked": "2026-12-22T21:19:26.031540176+01:00",
+    "digest": "60969543f938d21b",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/19/184254/284628.jpeg",
+          "id": "1718610.144 5953603.696 1718686.581 5953680.133",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        1718610.144,
+        5953603.696,
+        1718686.581,
+        5953680.133
+      ],
+      "crs": "EPSG:3857"
+    }
+  },
+  "countries": [
+    "AT"
+  ],
+  "coverage": {
+    "box": [
+      9.4,
+      46.3,
+      17.2,
+      49.05
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-ceuk",
+  "form": 1,
+  "id": "at-basemap-orthophoto",
+  "label": {
+    "nl": "Luchtfoto van de negen deelstaten, 29 cm, op sommige plekken 15 cm (Oostenrijk)"
+  },
+  "layers": [
+    {
+      "name": "bmaporthofoto30cm"
+    }
+  ],
+  "limits": {},
+  "meaning": null,
+  "name": {
+    "de": "basemap.at Orthofoto",
+    "en": "Orthophoto of the nine provinces, 29 cm, 15 cm in areas of detail (Austria, basemap.at)"
+  },
+  "provider": "basemap.at, geoland.at",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wmts",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://basemap.at/en/",
+        "says": "100% official geodata of austrian administrations"
+      },
+      {
+        "at": "page https://basemap.at/en/",
+        "says": "According to the Open Government Data License Austria, CC-BY 4.0 , basemap.at can be used for any purpose, even commercially"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://basemap.at/en/",
+        "says": "basemap.at can be used for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://basemap.at/en/",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "tiles": {
+    "format": "image/jpeg",
+    "matrix_set": "google3857"
+  },
+  "url": "https://mapsneu.wien.gv.at/basemapneu/1.0.0/WMTSCapabilities.xml"
+}

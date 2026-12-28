@@ -1,0 +1,1723 @@
+{
+  "attribution": "Données SITG",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west9",
+    "checked": "2026-12-22T13:54:09.741837752+01:00",
+    "digest": "73f4cf10202cb9b8",
+    "expect": {
+      "values": [
+        {
+          "datum": "EPSG:5728",
+          "equals": 413.442,
+          "id": "23636233585517200171",
+          "layer": "0",
+          "property": "cover_level",
+          "tolerance": 0.001
+        },
+        {
+          "datum": "EPSG:5728",
+          "equals": 412.81,
+          "id": "23636233585517200171",
+          "layer": "0",
+          "property": "invert_level",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.63,
+          "id": "23636233585517200171",
+          "property": "depth",
+          "tolerance": 0.001
+        },
+        {
+          "equals": "2327",
+          "id": "23636233585517200171",
+          "property": "number",
+          "tolerance": 0
+        }
+      ]
+    },
+    "result": "81 objects, 16 pieces of evidence found",
+    "sample": {
+      "area": [
+        2504326,
+        1122101,
+        2504566,
+        1122341
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      5.95,
+      46.12,
+      6.32,
+      46.37
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "ch-geneve-manhole",
+  "label": {
+    "en": "Manholes with depth",
+    "nl": "Rioolputten met diepte"
+  },
+  "layers": [
+    {
+      "name": "0"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Identifiant unique de l'objet"
+      },
+      "kind": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Les regards, chambres de visite ont pour fonctions l'accès au réseau d'assainissement"
+      },
+      "properties.cover_level": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Altitude du couvercle, en mètres"
+      },
+      "properties.cover_level.datum": {
+        "measured": {
+          "accuracy": 0.6,
+          "first": {
+            "against": {
+              "address": "https://api3.geo.admin.ch/rest/services/height",
+              "datum": "EPSG:5728",
+              "said": {
+                "at": "page https://www.swisstopo.admin.ch/en/height-model-swissalti3d",
+                "says": "LV95 LN02"
+              },
+              "unit": "m"
+            },
+            "by": "agent-west",
+            "expect": [
+              -0.4,
+              0.4
+            ],
+            "objects": 70,
+            "on": "2026-12-22",
+            "result": "The swisstopo height (LN02) at the manhole minus ALTITUDE_COUVERCLE, for 70 open manholes with a surveyed position, drawn at random from three areas of the canton: median 0.02 m, 68 within 0.4 m.",
+            "rows": [
+              {
+                "id": "23634227526468437501",
+                "reference": 405.8,
+                "value": 405.459
+              },
+              {
+                "id": "75227070742812",
+                "reference": 400.5,
+                "value": 400.71
+              },
+              {
+                "id": "75227070743997",
+                "reference": 400.6,
+                "value": 400.72
+              },
+              {
+                "id": "75227160679277",
+                "reference": 397.1,
+                "value": 397.11
+              },
+              {
+                "id": "23637666355394021758",
+                "reference": 424.7,
+                "value": 424.69
+              },
+              {
+                "id": "75227160680636",
+                "reference": 389.2,
+                "value": 389.1
+              },
+              {
+                "id": "23635107906222944843",
+                "reference": 373.6,
+                "value": 373.53
+              },
+              {
+                "id": "23634227526466875001",
+                "reference": 405.3,
+                "value": 405.365
+              },
+              {
+                "id": "75227070743996",
+                "reference": 399.6,
+                "value": 399.54
+              },
+              {
+                "id": "23637666328460884011",
+                "reference": 426.4,
+                "value": 426.16
+              },
+              {
+                "id": "23636656932895570573",
+                "reference": 373.7,
+                "value": 373.75
+              },
+              {
+                "id": "270000027",
+                "reference": 375.8,
+                "value": 375.76
+              },
+              {
+                "id": "2700000856",
+                "reference": 375.7,
+                "value": 375.71
+              },
+              {
+                "id": "75227070726197",
+                "reference": 417.0,
+                "value": 417.76
+              },
+              {
+                "id": "23634221564222071732",
+                "reference": 424.4,
+                "value": 424.334
+              },
+              {
+                "id": "75227010736137",
+                "reference": 403.0,
+                "value": 403.08
+              },
+              {
+                "id": "75227070734992",
+                "reference": 411.2,
+                "value": 411.23
+              },
+              {
+                "id": "23635500917871418636",
+                "reference": 385.3,
+                "value": 385.07
+              },
+              {
+                "id": "23635231332562392831",
+                "reference": 375.4,
+                "value": 375.45
+              },
+              {
+                "id": "23636564578516932925",
+                "reference": 377.2,
+                "value": 377.23
+              },
+              {
+                "id": "9917694207532305518",
+                "reference": 404.3,
+                "value": 404.32
+              },
+              {
+                "id": "23633837611212500000",
+                "reference": 377.7,
+                "value": 377.69
+              },
+              {
+                "id": "23639191845284057351",
+                "reference": 373.9,
+                "value": 373.88
+              },
+              {
+                "id": "23636233585514420012",
+                "reference": 413.8,
+                "value": 413.766
+              },
+              {
+                "id": "75227070743994",
+                "reference": 399.6,
+                "value": 399.46
+              },
+              {
+                "id": "23638987123611122609",
+                "reference": 378.6,
+                "value": 378.58
+              },
+              {
+                "id": "75227070744002",
+                "reference": 399.7,
+                "value": 399.58
+              },
+              {
+                "id": "23638646905385877006",
+                "reference": 376.2,
+                "value": 376.1
+              },
+              {
+                "id": "23635252032890572105",
+                "reference": 373.8,
+                "value": 373.75
+              },
+              {
+                "id": "27000004144",
+                "reference": 377.5,
+                "value": 377.45
+              },
+              {
+                "id": "23634227526467500001",
+                "reference": 405.7,
+                "value": 405.673
+              },
+              {
+                "id": "23638350590995107218",
+                "reference": 393.5,
+                "value": 393.43
+              },
+              {
+                "id": "75227160681042",
+                "reference": 375.1,
+                "value": 375.15
+              },
+              {
+                "id": "27000001206",
+                "reference": 380.8,
+                "value": 380.69
+              },
+              {
+                "id": "27000005995",
+                "reference": 371.8,
+                "value": 371.73
+              },
+              {
+                "id": "23633837739746718751",
+                "reference": 375.1,
+                "value": 375.0
+              },
+              {
+                "id": "23633833349732968751",
+                "reference": 373.8,
+                "value": 373.74
+              },
+              {
+                "id": "27000005915",
+                "reference": 373.8,
+                "value": 373.81
+              },
+              {
+                "id": "23636233585513569964",
+                "reference": 412.1,
+                "value": 412.118
+              },
+              {
+                "id": "23638647499501651539",
+                "reference": 375.3,
+                "value": 375.38
+              },
+              {
+                "id": "23638647525098046266",
+                "reference": 375.6,
+                "value": 375.48
+              },
+              {
+                "id": "75227070742820",
+                "reference": 400.8,
+                "value": 400.75
+              },
+              {
+                "id": "75227010736136",
+                "reference": 403.4,
+                "value": 403.24
+              },
+              {
+                "id": "23638963129852849129",
+                "reference": 373.6,
+                "value": 373.64
+              },
+              {
+                "id": "23635500917875162643",
+                "reference": 377.9,
+                "value": 377.84
+              },
+              {
+                "id": "23634227526469218751",
+                "reference": 405.1,
+                "value": 405.12
+              },
+              {
+                "id": "27000005925",
+                "reference": 374.7,
+                "value": 374.6
+              },
+              {
+                "id": "75227160679275",
+                "reference": 399.6,
+                "value": 399.61
+              },
+              {
+                "id": "23638963122091733918",
+                "reference": 373.2,
+                "value": 373.26
+              },
+              {
+                "id": "75227070742810",
+                "reference": 401.5,
+                "value": 401.58
+              },
+              {
+                "id": "75227070742814",
+                "reference": 399.5,
+                "value": 399.18
+              },
+              {
+                "id": "23635191594692580717",
+                "reference": 374.0,
+                "value": 374.02
+              },
+              {
+                "id": "75227070735777",
+                "reference": 407.6,
+                "value": 407.75
+              },
+              {
+                "id": "23636233585514930041",
+                "reference": 414.4,
+                "value": 414.421
+              },
+              {
+                "id": "75227160676169",
+                "reference": 430.5,
+                "value": 430.44
+              },
+              {
+                "id": "27000003423",
+                "reference": 373.9,
+                "value": 373.91
+              },
+              {
+                "id": "75227070735006",
+                "reference": 399.9,
+                "value": 399.79
+              },
+              {
+                "id": "23635252031360649129",
+                "reference": 374.5,
+                "value": 374.45
+              },
+              {
+                "id": "75227070742811",
+                "reference": 402.0,
+                "value": 402.1
+              },
+              {
+                "id": "75227070726201",
+                "reference": 416.8,
+                "value": 416.82
+              },
+              {
+                "id": "23636518631402980894",
+                "reference": 425.1,
+                "value": 425.08
+              },
+              {
+                "id": "23636568101334692407",
+                "reference": 401.7,
+                "value": 401.7
+              },
+              {
+                "id": "23633833334799687500",
+                "reference": 373.6,
+                "value": 373.53
+              },
+              {
+                "id": "23636518631402824310",
+                "reference": 423.8,
+                "value": 423.76
+              },
+              {
+                "id": "75227070726202",
+                "reference": 417.2,
+                "value": 417.18
+              },
+              {
+                "id": "9917694207323751926",
+                "reference": 404.7,
+                "value": 404.73
+              },
+              {
+                "id": "75227070735000",
+                "reference": 406.0,
+                "value": 405.19
+              },
+              {
+                "id": "75227070727149",
+                "reference": 419.9,
+                "value": 419.99
+              },
+              {
+                "id": "75227070734997",
+                "reference": 403.7,
+                "value": 403.71
+              },
+              {
+                "id": "23634414876518437501",
+                "reference": 433.3,
+                "value": 433.25
+              }
+            ],
+            "sample": {
+              "area": [
+                2493000,
+                1115000,
+                2505500,
+                1123500
+              ],
+              "crs": "EPSG:2056"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://api3.geo.admin.ch/rest/services/height",
+              "datum": "EPSG:5728",
+              "said": {
+                "at": "page https://www.swisstopo.admin.ch/en/height-model-swissalti3d",
+                "says": "LV95 LN02"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west7",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "The swisstopo height (LN02) at the manhole minus ALTITUDE_COUVERCLE, for open manholes with a surveyed position. 60 objects in the north of the canton: median 0.07 m, 56 within 0.5 m.",
+            "rows": [
+              {
+                "id": "23634009740387500001",
+                "reference": 429.7,
+                "value": 429.68
+              },
+              {
+                "id": "23634575742711633883",
+                "reference": 429.4,
+                "value": 429.487
+              },
+              {
+                "id": "75227470009650",
+                "reference": 394.5,
+                "value": 394.46
+              },
+              {
+                "id": "23632924397872812500",
+                "reference": 401.9,
+                "value": 401.89
+              },
+              {
+                "id": "23633226953709785000",
+                "reference": 406.8,
+                "value": 406.75
+              },
+              {
+                "id": "23633235691414375000",
+                "reference": 398.9,
+                "value": 398.05
+              },
+              {
+                "id": "23632920986031562500",
+                "reference": 428.0,
+                "value": 427.93
+              },
+              {
+                "id": "23633541292569977042",
+                "reference": 419.8,
+                "value": 419.71
+              },
+              {
+                "id": "23633241532299531250",
+                "reference": 423.9,
+                "value": 423.83
+              },
+              {
+                "id": "23632923772161295169",
+                "reference": 400.1,
+                "value": 400.08
+              },
+              {
+                "id": "23633235712967031250",
+                "reference": 388.1,
+                "value": 388.14
+              },
+              {
+                "id": "23633234600700625000",
+                "reference": 386.4,
+                "value": 385.95
+              },
+              {
+                "id": "23632832983090781250",
+                "reference": 414.6,
+                "value": 414.5
+              },
+              {
+                "id": "23633102352255625000",
+                "reference": 465.4,
+                "value": 465.41
+              },
+              {
+                "id": "23633119946989375000",
+                "reference": 419.7,
+                "value": 419.64
+              },
+              {
+                "id": "23632951360807343750",
+                "reference": 432.0,
+                "value": 431.73
+              },
+              {
+                "id": "23633101600826269235",
+                "reference": 382.4,
+                "value": 381.72
+              },
+              {
+                "id": "23637756880599114903",
+                "reference": 374.2,
+                "value": 374.11
+              },
+              {
+                "id": "23636173284822812501",
+                "reference": 385.3,
+                "value": 385.28
+              },
+              {
+                "id": "75227060830357",
+                "reference": 422.8,
+                "value": 422.84
+              },
+              {
+                "id": "23635309282144394660",
+                "reference": 396.8,
+                "value": 396.71
+              },
+              {
+                "id": "23634859736652307957",
+                "reference": 424.6,
+                "value": 424.57
+              },
+              {
+                "id": "23635042390783750001",
+                "reference": 404.9,
+                "value": 404.67
+              },
+              {
+                "id": "23635042272925312501",
+                "reference": 399.4,
+                "value": 399.38
+              },
+              {
+                "id": "23635279623001468420",
+                "reference": 407.7,
+                "value": 407.74
+              },
+              {
+                "id": "75227060830293",
+                "reference": 426.2,
+                "value": 426.39
+              },
+              {
+                "id": "23633258205509299873",
+                "reference": 384.6,
+                "value": 384.36
+              },
+              {
+                "id": "23633100032840779256",
+                "reference": 398.6,
+                "value": 398.61
+              },
+              {
+                "id": "23636071901781718751",
+                "reference": 408.8,
+                "value": 408.72
+              },
+              {
+                "id": "23636398710706406489",
+                "reference": 435.1,
+                "value": 435.12
+              },
+              {
+                "id": "23632920262239218750",
+                "reference": 427.3,
+                "value": 427.22
+              },
+              {
+                "id": "23634986748490468751",
+                "reference": 401.3,
+                "value": 401.19
+              },
+              {
+                "id": "23634986748493906251",
+                "reference": 389.7,
+                "value": 388.25
+              },
+              {
+                "id": "23632822472713437500",
+                "reference": 430.1,
+                "value": 429.1
+              },
+              {
+                "id": "23634986748510000000",
+                "reference": 406.8,
+                "value": 406.75
+              },
+              {
+                "id": "23635809289182812501",
+                "reference": 417.6,
+                "value": 417.51
+              },
+              {
+                "id": "23635809371413125001",
+                "reference": 407.7,
+                "value": 407.68
+              },
+              {
+                "id": "23632833681469689531",
+                "reference": 377.8,
+                "value": 377.83
+              },
+              {
+                "id": "23632914092753125000",
+                "reference": 378.5,
+                "value": 378.36
+              },
+              {
+                "id": "23636335537418151523",
+                "reference": 454.1,
+                "value": 454.19
+              },
+              {
+                "id": "23636335538028972599",
+                "reference": 454.2,
+                "value": 454.21
+              },
+              {
+                "id": "23636622520724598015",
+                "reference": 404.5,
+                "value": 404.48
+              },
+              {
+                "id": "23632919500852500000",
+                "reference": 423.8,
+                "value": 423.62
+              },
+              {
+                "id": "23632822677335000000",
+                "reference": 377.6,
+                "value": 377.94
+              },
+              {
+                "id": "23632920987188125000",
+                "reference": 427.3,
+                "value": 426.85
+              },
+              {
+                "id": "23632834569216093750",
+                "reference": 421.8,
+                "value": 421.7
+              },
+              {
+                "id": "23634430280959531250",
+                "reference": 405.3,
+                "value": 405.09
+              },
+              {
+                "id": "23634430280966250000",
+                "reference": 406.8,
+                "value": 406.7
+              },
+              {
+                "id": "23634430280948281250",
+                "reference": 404.5,
+                "value": 404.48
+              },
+              {
+                "id": "23633241645960781250",
+                "reference": 423.2,
+                "value": 423.13
+              },
+              {
+                "id": "23632708348982031250",
+                "reference": 409.3,
+                "value": 409.28
+              },
+              {
+                "id": "23633231979031875000",
+                "reference": 419.8,
+                "value": 419.68
+              },
+              {
+                "id": "23632948753380468750",
+                "reference": 431.4,
+                "value": 431.3
+              },
+              {
+                "id": "23632923773513013919",
+                "reference": 399.2,
+                "value": 399.21
+              },
+              {
+                "id": "23633098956893879256",
+                "reference": 393.8,
+                "value": 393.78
+              },
+              {
+                "id": "23633065270871406250",
+                "reference": 431.2,
+                "value": 431.13
+              },
+              {
+                "id": "23632919392359843750",
+                "reference": 407.6,
+                "value": 407.51
+              },
+              {
+                "id": "23638133507807656398",
+                "reference": 422.1,
+                "value": 421.88
+              },
+              {
+                "id": "23632949611935312500",
+                "reference": 431.0,
+                "value": 430.94
+              },
+              {
+                "id": "23636555819381671544",
+                "reference": 422.4,
+                "value": 422.31
+              }
+            ],
+            "sample": {
+              "area": [
+                2496000,
+                1124000,
+                2512900,
+                1135600
+              ],
+              "crs": "EPSG:2056"
+            }
+          }
+        }
+      },
+      "properties.cover_level.unit": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Altitude du couvercle, en mètres"
+      },
+      "properties.depth": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Profondeur, en mètres"
+      },
+      "properties.depth.unit": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Profondeur, en mètres"
+      },
+      "properties.invert_level": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Altitude du fil d'eau, en mètres sur mer"
+      },
+      "properties.invert_level.datum": {
+        "measured": {
+          "accuracy": 0.6,
+          "first": {
+            "against": {
+              "address": "https://api3.geo.admin.ch/rest/services/height",
+              "datum": "EPSG:5728",
+              "said": {
+                "at": "page https://www.swisstopo.admin.ch/en/height-model-swissalti3d",
+                "says": "LV95 LN02"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west7",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "The swisstopo height (LN02) at the manhole minus its PROFONDEUR, minus ALTITUDE_FIL_EAU_M, for open manholes with a surveyed position. 60 objects in the north of the canton: median 0.05 m, 54 within 0.5 m.",
+            "rows": [
+              {
+                "id": "23634009740387500001",
+                "reference": 426.96,
+                "value": 426.94
+              },
+              {
+                "id": "23634575742711633883",
+                "reference": 218.4,
+                "value": 427.31
+              },
+              {
+                "id": "75227470009650",
+                "reference": 392.52,
+                "value": 392.48
+              },
+              {
+                "id": "23632924397872812500",
+                "reference": 399.06,
+                "value": 399.05
+              },
+              {
+                "id": "23633226953709785000",
+                "reference": 405.8,
+                "value": 405.75
+              },
+              {
+                "id": "23633235691414375000",
+                "reference": 398.32,
+                "value": 397.47
+              },
+              {
+                "id": "23632920986031562500",
+                "reference": 425.59,
+                "value": 425.96
+              },
+              {
+                "id": "23633541292569977042",
+                "reference": 416.8,
+                "value": 416.71
+              },
+              {
+                "id": "23633241532299531250",
+                "reference": 423.14,
+                "value": 423.07
+              },
+              {
+                "id": "23632923772161295169",
+                "reference": 397.85,
+                "value": 397.83
+              },
+              {
+                "id": "23633235712967031250",
+                "reference": 387.1,
+                "value": 387.14
+              },
+              {
+                "id": "23633234600700625000",
+                "reference": 385.13,
+                "value": 384.68
+              },
+              {
+                "id": "23632832983090781250",
+                "reference": 410.46,
+                "value": 410.36
+              },
+              {
+                "id": "23633102352255625000",
+                "reference": 464.04,
+                "value": 464.05
+              },
+              {
+                "id": "23633119946989375000",
+                "reference": 418.9,
+                "value": 418.84
+              },
+              {
+                "id": "23632951360807343750",
+                "reference": 430.6,
+                "value": 430.33
+              },
+              {
+                "id": "23633101600826269235",
+                "reference": 380.25,
+                "value": 379.57
+              },
+              {
+                "id": "23637756880599114903",
+                "reference": 370.6,
+                "value": 370.51
+              },
+              {
+                "id": "23636173284822812501",
+                "reference": 381.48,
+                "value": 381.46
+              },
+              {
+                "id": "75227060830357",
+                "reference": 418.94,
+                "value": 419.02
+              },
+              {
+                "id": "23635309282144394660",
+                "reference": 394.68,
+                "value": 394.59
+              },
+              {
+                "id": "23634859736652307957",
+                "reference": 423.14,
+                "value": 423.11
+              },
+              {
+                "id": "23635042390783750001",
+                "reference": 401.57,
+                "value": 401.34
+              },
+              {
+                "id": "23635042272925312501",
+                "reference": 398.74,
+                "value": 398.72
+              },
+              {
+                "id": "23635279623001468420",
+                "reference": 404.43,
+                "value": 407.47
+              },
+              {
+                "id": "75227060830293",
+                "reference": 416.92,
+                "value": 417.11
+              },
+              {
+                "id": "23633258205509299873",
+                "reference": 383.33,
+                "value": 383.09
+              },
+              {
+                "id": "23633100032840779256",
+                "reference": 397.0,
+                "value": 397.01
+              },
+              {
+                "id": "23636071901781718751",
+                "reference": 405.79,
+                "value": 405.71
+              },
+              {
+                "id": "23636398710706406489",
+                "reference": 433.0,
+                "value": 433.02
+              },
+              {
+                "id": "23632920262239218750",
+                "reference": 425.05,
+                "value": 424.97
+              },
+              {
+                "id": "23634986748490468751",
+                "reference": 397.63,
+                "value": 397.52
+              },
+              {
+                "id": "23634986748493906251",
+                "reference": 386.98,
+                "value": 385.53
+              },
+              {
+                "id": "23632822472713437500",
+                "reference": 426.41,
+                "value": 425.41
+              },
+              {
+                "id": "23634986748510000000",
+                "reference": 403.02,
+                "value": 402.97
+              },
+              {
+                "id": "23635809289182812501",
+                "reference": 413.13,
+                "value": 413.04
+              },
+              {
+                "id": "23635809371413125001",
+                "reference": 404.6,
+                "value": 404.58
+              },
+              {
+                "id": "23632833681469689531",
+                "reference": 375.77,
+                "value": 375.8
+              },
+              {
+                "id": "23632914092753125000",
+                "reference": 376.09,
+                "value": 375.95
+              },
+              {
+                "id": "23636335537418151523",
+                "reference": 450.02,
+                "value": 450.11
+              },
+              {
+                "id": "23636335538028972599",
+                "reference": 452.63,
+                "value": 452.64
+              },
+              {
+                "id": "23636622520724598015",
+                "reference": 402.12,
+                "value": 402.1
+              },
+              {
+                "id": "23632919500852500000",
+                "reference": 422.73,
+                "value": 422.55
+              },
+              {
+                "id": "23632822677335000000",
+                "reference": 375.14,
+                "value": 375.48
+              },
+              {
+                "id": "23632920987188125000",
+                "reference": 425.56,
+                "value": 425.11
+              },
+              {
+                "id": "23632834569216093750",
+                "reference": 419.11,
+                "value": 419.55
+              },
+              {
+                "id": "23634430280959531250",
+                "reference": 403.69,
+                "value": 403.48
+              },
+              {
+                "id": "23634430280966250000",
+                "reference": 405.12,
+                "value": 405.06
+              },
+              {
+                "id": "23634430280948281250",
+                "reference": 401.59,
+                "value": 401.57
+              },
+              {
+                "id": "23633241645960781250",
+                "reference": 422.75,
+                "value": 422.68
+              },
+              {
+                "id": "23632708348982031250",
+                "reference": 407.87,
+                "value": 407.85
+              },
+              {
+                "id": "23633231979031875000",
+                "reference": 416.98,
+                "value": 416.86
+              },
+              {
+                "id": "23632948753380468750",
+                "reference": 428.78,
+                "value": 428.68
+              },
+              {
+                "id": "23632923773513013919",
+                "reference": 396.49,
+                "value": 396.5
+              },
+              {
+                "id": "23633098956893879256",
+                "reference": 391.64,
+                "value": 391.62
+              },
+              {
+                "id": "23633065270871406250",
+                "reference": 430.32,
+                "value": 430.25
+              },
+              {
+                "id": "23632919392359843750",
+                "reference": 404.97,
+                "value": 404.88
+              },
+              {
+                "id": "23638133507807656398",
+                "reference": 420.6,
+                "value": 420.66
+              },
+              {
+                "id": "23632949611935312500",
+                "reference": 428.81,
+                "value": 429.08
+              },
+              {
+                "id": "23636555819381671544",
+                "reference": 419.53,
+                "value": 419.44
+              }
+            ],
+            "sample": {
+              "area": [
+                2496000,
+                1124000,
+                2512900,
+                1135600
+              ],
+              "crs": "EPSG:2056"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://api3.geo.admin.ch/rest/services/height",
+              "datum": "EPSG:5728",
+              "said": {
+                "at": "page https://www.swisstopo.admin.ch/en/height-model-swissalti3d",
+                "says": "LV95 LN02"
+              },
+              "unit": "m"
+            },
+            "by": "checker-west9",
+            "expect": [
+              -0.5,
+              0.5
+            ],
+            "objects": 80,
+            "on": "2026-12-22",
+            "result": "The swisstopo height (LN02) at the manhole minus its PROFONDEUR, minus ALTITUDE_FIL_EAU_M, for open manholes with a surveyed position. 80 objects drawn at random in the south and west of the canton, none left out: median 0.055 m, 77 within 0.5 m.",
+            "rows": [
+              {
+                "id": "23637166828702525913",
+                "reference": 418.72,
+                "value": 418.54
+              },
+              {
+                "id": "23633187197200781250",
+                "reference": 383.49,
+                "value": 383.5
+              },
+              {
+                "id": "75227050736613",
+                "reference": 433.77,
+                "value": 432.7
+              },
+              {
+                "id": "75227180737738",
+                "reference": 416.89,
+                "value": 416.87
+              },
+              {
+                "id": "23632929644108739385",
+                "reference": 424.79,
+                "value": 424.69
+              },
+              {
+                "id": "23633747826542970157",
+                "reference": 432.68,
+                "value": 432.5
+              },
+              {
+                "id": "75227080722858",
+                "reference": 380.1,
+                "value": 380.13
+              },
+              {
+                "id": "23633894899194740748",
+                "reference": 375.8,
+                "value": 375.77
+              },
+              {
+                "id": "23633734216964200082",
+                "reference": 436.64,
+                "value": 436.51
+              },
+              {
+                "id": "75227080723014",
+                "reference": 378.02,
+                "value": 377.89
+              },
+              {
+                "id": "75227370720861",
+                "reference": 369.74,
+                "value": 369.92
+              },
+              {
+                "id": "23632884113917417500",
+                "reference": 425.12,
+                "value": 425.05
+              },
+              {
+                "id": "75227180737437",
+                "reference": 431.16,
+                "value": 431.1
+              },
+              {
+                "id": "23637478612755260231",
+                "reference": 413.6,
+                "value": 413.45
+              },
+              {
+                "id": "23637380999176873470",
+                "reference": 370.36,
+                "value": 370.38
+              },
+              {
+                "id": "23637389746299041386",
+                "reference": 422.32,
+                "value": 421.92
+              },
+              {
+                "id": "75227060827113",
+                "reference": 393.86,
+                "value": 393.78
+              },
+              {
+                "id": "23637438074191336891",
+                "reference": 393.19,
+                "value": 393.14
+              },
+              {
+                "id": "75227370716161",
+                "reference": 405.34,
+                "value": 405.21
+              },
+              {
+                "id": "75227450694313",
+                "reference": 474.88,
+                "value": 474.69
+              },
+              {
+                "id": "75227450694099",
+                "reference": 425.11,
+                "value": 425.04
+              },
+              {
+                "id": "75227450693937",
+                "reference": 426.12,
+                "value": 426.08
+              },
+              {
+                "id": "75227450694518",
+                "reference": 421.41,
+                "value": 421.3
+              },
+              {
+                "id": "75227450694110",
+                "reference": 471.46,
+                "value": 471.43
+              },
+              {
+                "id": "75227370718168",
+                "reference": 400.54,
+                "value": 400.39
+              },
+              {
+                "id": "23634577436064236047",
+                "reference": 388.82,
+                "value": 388.78
+              },
+              {
+                "id": "75227450695840",
+                "reference": 425.09,
+                "value": 425.06
+              },
+              {
+                "id": "23634900710687968751",
+                "reference": 375.31,
+                "value": 375.25
+              },
+              {
+                "id": "75227361011851",
+                "reference": 413.93,
+                "value": 413.87
+              },
+              {
+                "id": "75227060827850",
+                "reference": 382.11,
+                "value": 382.04
+              },
+              {
+                "id": "23634036416786671552",
+                "reference": 417.55,
+                "value": 417.49
+              },
+              {
+                "id": "23634656157765204068",
+                "reference": 408.16,
+                "value": 407.95
+              },
+              {
+                "id": "23635151097455245007",
+                "reference": 403.3,
+                "value": 403.29
+              },
+              {
+                "id": "75227450693810",
+                "reference": 424.9,
+                "value": 424.81
+              },
+              {
+                "id": "23634853030102859638",
+                "reference": 414.66,
+                "value": 414.59
+              },
+              {
+                "id": "75227080723033",
+                "reference": 379.2,
+                "value": 379.28
+              },
+              {
+                "id": "23633069651036217418",
+                "reference": 452.38,
+                "value": 450.12
+              },
+              {
+                "id": "23632720759367500000",
+                "reference": 428.87,
+                "value": 429.05
+              },
+              {
+                "id": "23635845718562297842",
+                "reference": 457.36,
+                "value": 457.33
+              },
+              {
+                "id": "23635845718564955924",
+                "reference": 454.22,
+                "value": 454.17
+              },
+              {
+                "id": "75227080723169",
+                "reference": 389.99,
+                "value": 390.0
+              },
+              {
+                "id": "23638066857256503483",
+                "reference": 415.02,
+                "value": 415.87
+              },
+              {
+                "id": "23636960380001889684",
+                "reference": 399.7,
+                "value": 399.73
+              },
+              {
+                "id": "75227080723155",
+                "reference": 382.77,
+                "value": 382.76
+              },
+              {
+                "id": "23632724858644375000",
+                "reference": 467.74,
+                "value": 467.62
+              },
+              {
+                "id": "23632865651624843750",
+                "reference": 440.07,
+                "value": 440.08
+              },
+              {
+                "id": "23632693866718906250",
+                "reference": 419.36,
+                "value": 419.36
+              },
+              {
+                "id": "23635811245138086635",
+                "reference": 409.11,
+                "value": 408.99
+              },
+              {
+                "id": "23634266445210000001",
+                "reference": 418.99,
+                "value": 418.91
+              },
+              {
+                "id": "23632860621869062500",
+                "reference": 440.58,
+                "value": 440.54
+              },
+              {
+                "id": "23636362435510903522",
+                "reference": 400.0,
+                "value": 400.04
+              },
+              {
+                "id": "23632866513396250000",
+                "reference": 391.53,
+                "value": 391.85
+              },
+              {
+                "id": "23633040462306093750",
+                "reference": 434.52,
+                "value": 434.37
+              },
+              {
+                "id": "23636008224352456047",
+                "reference": 424.55,
+                "value": 424.47
+              },
+              {
+                "id": "23632700011490156250",
+                "reference": 408.94,
+                "value": 408.79
+              },
+              {
+                "id": "272000001209",
+                "reference": 445.62,
+                "value": 445.56
+              },
+              {
+                "id": "23636518631402355821",
+                "reference": 347.73,
+                "value": 347.67
+              },
+              {
+                "id": "23636518631402668360",
+                "reference": 394.44,
+                "value": 394.52
+              },
+              {
+                "id": "75227170488791",
+                "reference": 399.15,
+                "value": 399.07
+              },
+              {
+                "id": "23632949548181093750",
+                "reference": 389.65,
+                "value": 389.54
+              },
+              {
+                "id": "23634478933187500001",
+                "reference": 375.87,
+                "value": 375.9
+              },
+              {
+                "id": "23636929014844922512",
+                "reference": 424.67,
+                "value": 424.53
+              },
+              {
+                "id": "23637811121451764240",
+                "reference": 421.28,
+                "value": 421.29
+              },
+              {
+                "id": "23638361777024715900",
+                "reference": 400.83,
+                "value": 400.76
+              },
+              {
+                "id": "75227160680536",
+                "reference": 384.28,
+                "value": 384.11
+              },
+              {
+                "id": "23632822610880764626",
+                "reference": 449.31,
+                "value": 449.35
+              },
+              {
+                "id": "23632699832100312500",
+                "reference": 421.2,
+                "value": 421.11
+              },
+              {
+                "id": "23638228508414063609",
+                "reference": 424.09,
+                "value": 424.09
+              },
+              {
+                "id": "23638409288930967044",
+                "reference": 379.63,
+                "value": 379.61
+              },
+              {
+                "id": "75227140002398",
+                "reference": 457.91,
+                "value": 457.89
+              },
+              {
+                "id": "2700000600",
+                "reference": 418.49,
+                "value": 418.42
+              },
+              {
+                "id": "2700000679",
+                "reference": 401.14,
+                "value": 401.12
+              },
+              {
+                "id": "2700000321",
+                "reference": 416.69,
+                "value": 416.64
+              },
+              {
+                "id": "23634505545936055404",
+                "reference": 413.48,
+                "value": 413.47
+              },
+              {
+                "id": "75227330810409",
+                "reference": 418.37,
+                "value": 418.41
+              },
+              {
+                "id": "75227330810406",
+                "reference": 418.49,
+                "value": 418.52
+              },
+              {
+                "id": "23639020397280057433",
+                "reference": 403.42,
+                "value": 403.51
+              },
+              {
+                "id": "23639155637231205189",
+                "reference": 439.2,
+                "value": 439.15
+              },
+              {
+                "id": "75227430099578",
+                "reference": 419.84,
+                "value": 419.78
+              },
+              {
+                "id": "27000005871",
+                "reference": 372.13,
+                "value": 372.11
+              }
+            ],
+            "sample": {
+              "area": [
+                2485000,
+                1109000,
+                2513000,
+                1124000
+              ],
+              "crs": "EPSG:2056"
+            }
+          }
+        }
+      },
+      "properties.invert_level.unit": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Altitude du fil d'eau, en mètres sur mer"
+      },
+      "properties.manhole_type": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Fonction de la chambre. Le plus souvent : visite."
+      },
+      "properties.material": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Matériau: - Béton - Béton armé - Béton préfabriqué"
+      },
+      "properties.number": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Nom usuel de l'objet, le plus souvent un numéro unique sur une commune"
+      },
+      "properties.number.missing": {
+        "at": "field NOM_OBJET_USUEL",
+        "says": "-"
+      },
+      "properties.system": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Contenu: - Eaux usées - Eaux mélangées - Eaux pluviales - Eaux de drainage"
+      },
+      "status": {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Les regards, chambres de visite ont pour fonctions l'accès au réseau d'assainissement"
+      }
+    },
+    "identifier": [
+      "ID_OBJET_UNIQUE"
+    ],
+    "identity": "unknown",
+    "kind": "manhole",
+    "position": null,
+    "properties": {
+      "cover_level": {
+        "datum": "EPSG:5728",
+        "from": "ALTITUDE_COUVERCLE",
+        "range": [
+          300,
+          560
+        ],
+        "unit": "m"
+      },
+      "depth": {
+        "from": "PROFONDEUR",
+        "range": [
+          0.01,
+          30
+        ],
+        "unit": "m"
+      },
+      "invert_level": {
+        "datum": "EPSG:5728",
+        "from": "ALTITUDE_FIL_EAU_M",
+        "range": [
+          300,
+          560
+        ],
+        "unit": "m"
+      },
+      "manhole_type": {
+        "from": "FONCTION",
+        "map": {
+          "Visite": "inspection"
+        }
+      },
+      "material": {
+        "from": "MATERIAU",
+        "map": {
+          "Béton": "concrete",
+          "Béton armé": "reinforced_concrete",
+          "Béton préfabriqué": "concrete",
+          "PVC": "pvc"
+        }
+      },
+      "number": {
+        "from": "NOM_OBJET_USUEL",
+        "missing": [
+          "-",
+          " "
+        ]
+      },
+      "system": {
+        "from": "CONTENU",
+        "map": {
+          "Eaux mélangées": "combined",
+          "Eaux pluviales": "storm",
+          "Eaux usées": "foul"
+        }
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Sewer manholes of the canton of Geneva with cover level, invert and depth",
+    "fr": "Réseau d'assainissement, regards et chambres (Genève)"
+  },
+  "provider": "République et canton de Genève (SITG)",
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://sitg.ge.ch/donnees/rae-regard-chambre",
+        "says": "Niveau d'accès A - Accès libre"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "Vous pouvez utiliser ce jeu de données à des fins commerciales."
+      },
+      "copies": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "vous pouvez reproduire, copier, transmettre, diffuser, publier, adapter, modifier, transformer, combiner le jeu de données"
+      },
+      "public_sample": {
+        "at": "page https://sitg.ge.ch/ressources/conditions-utilisation-donnees",
+        "says": "vous pouvez reproduire, copier, transmettre, diffuser, publier, adapter, modifier, transformer, combiner le jeu de données"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://sitg.ge.ch/donnees/rae-regard-chambre",
+      "https://sitg.ge.ch/ressources/conditions-utilisation-donnees"
+    ]
+  },
+  "url": "https://vector.sitg.ge.ch/arcgis/rest/services/RAE_REGARD_CHAMBRE/FeatureServer"
+}

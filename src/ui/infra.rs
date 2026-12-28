@@ -21,14 +21,7 @@ pub struct InfraPage {
     own: String,
     confirm: bool,
     update: String,
-    message: String,
-}
-fn run(command: String) {
-    crate::bridge::spawn_command(move || {
-        if let Err(e) = crate::bridge::execute(&command) {
-            crate::bridge::error(&e);
-        }
-    });
+    outcome: super::library::Outcome,
 }
 impl InfraPage {
     pub fn page(&mut self, ui: &mut egui::Ui) {
@@ -44,7 +37,7 @@ impl InfraPage {
                 .selected_text(if self.category.is_empty() {
                     tr("Alle thema's", "All themes")
                 } else {
-                    &self.category
+                    infra::in_words(&self.category)
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
@@ -56,7 +49,7 @@ impl InfraPage {
                         let categories: std::collections::BTreeSet<_> =
                             items.iter().map(|i| &i.category).collect();
                         for c in categories {
-                            ui.selectable_value(&mut self.category, c.clone(), c);
+                            ui.selectable_value(&mut self.category, c.clone(), infra::in_words(c));
                         }
                     }
                 });
@@ -77,7 +70,7 @@ impl InfraPage {
             ui.vertical(|ui|{
                 ui.set_width(260.);ui.label(format!("{} {}",list.len(),tr("onderdelen","items")));
                 egui::ScrollArea::vertical().id_salt("infra-list").max_height(620.).show(ui,|ui|{
-                    for item in &list{if ui.selectable_label(self.selected==item.id,format!("{}\n{}",item.name(),item.category)).clicked(){self.selected=item.id.clone();self.p=Placement::default();self.confirm=false;}}
+                    for item in &list{if ui.selectable_label(self.selected==item.id,format!("{}\n{}",item.name(),infra::in_words(&item.category))).clicked(){self.selected=item.id.clone();self.p=Placement::default();self.confirm=false;}}
                 });
             });
             ui.separator();
@@ -88,7 +81,7 @@ impl InfraPage {
                 egui::ScrollArea::vertical().id_salt("infra-settings").max_height(470.).show(ui,|ui|{
                     egui::Grid::new("infra-params").num_columns(3).show(ui,|ui|{
                         for param in &item.parameters{
-                            ui.label(&param.label);let val=self.p.values.entry(param.key.clone()).or_insert(param.default);
+                            ui.label(infra::in_words(&param.label));let val=self.p.values.entry(param.key.clone()).or_insert(param.default);
                             ui.add(egui::DragValue::new(val).range(param.min..=param.max).speed(if param.unit=="m/m"{0.001}else{0.01}));ui.label(&param.unit);ui.end_row();
                         }
                     });
@@ -96,10 +89,10 @@ impl InfraPage {
                         ui.label(tr("Status","Status"));for status in ["B","N","T","V"]{ui.selectable_value(&mut self.p.status,status.into(),status);}
                         ui.label(tr("Plotschaal 1:","Plot scale 1:"));ui.add(egui::DragValue::new(&mut self.p.scale).range(1.0..=100000.));
                     });
-                    if !item.material.is_empty(){ui.label(format!("{}: {}",tr("Materiaal","Material"),item.material));}
+                    if !item.material.is_empty(){ui.label(format!("{}: {}",tr("Materiaal","Material"),infra::in_words(&item.material)));}
                     if let Some(obj)=crate::nlcs::object(item.object_id){ui.label(format!("NLCS: {} / {} / {}",obj.group,obj.name,item.element));}
-                    for layer in &item.layers{ui.label(format!("{} · {:.0} mm",layer.material,layer.thickness*1000.));}
-                    for warning in &item.conflicts{ui.colored_label(Color32::YELLOW,warning);}
+                    for layer in &item.layers{ui.label(format!("{} · {:.0} mm",infra::in_words(&layer.material),layer.thickness*1000.));}
+                    for warning in &item.conflicts{ui.colored_label(Color32::YELLOW,infra::in_words(warning));}
                     if !item.conflicts.is_empty(){ui.checkbox(&mut self.confirm,tr("Bronverschillen beoordeeld; gekozen waarden gebruiken","Source differences reviewed; use chosen values"));}
                     ui.collapsing(tr("Bronnen en geometrie","Sources and geometry"),|ui|{
                         ui.label(tr("Eigen schematische geometrie; geen officiële symboolvorm of technische dimensionering.","Custom schematic geometry; no official symbol shape or engineering design."));
@@ -119,26 +112,29 @@ impl InfraPage {
                     });
                     let allowed=item.conflicts.is_empty()||self.confirm;
                     ui.horizontal_wrapped(|ui|{
-                        if ui.add_enabled(allowed,egui::Button::new(tr("In tekening aanwijzen","Pick in drawing"))).clicked(){run(self.command(item,false));self.message=tr("Wijs punten aan in de tekening; Enter voltooit de plaatsing.","Pick points in the drawing; Enter completes placement.").into();}
-                        if ui.add_enabled(allowed&&(!self.at.trim().is_empty()||!self.connect.trim().is_empty()),egui::Button::new(tr("Plaatsen / aansluiten","Place / connect"))).clicked(){run(self.command(item,true));self.message=tr("Plaatsingsopdracht verstuurd; resultaat verschijnt in de CAD-opdrachtregel.","Placement sent; the CAD command line reports the result.").into();}
+                        if ui.add_enabled(allowed,egui::Button::new(tr("In tekening aanwijzen","Pick in drawing"))).clicked(){let what_to_do=match item.kind.as_str(){"line"|"area"=>tr("Klik de hoekpunten in de tekening; Enter voltooit de plaatsing.","Click the vertices in the drawing; Enter completes placement."),_=>tr("Klik in de tekening de plaats en daarna de richting; Enter voltooit de plaatsing.","Click the position and then the direction in the drawing; Enter completes placement.")};self.place(ui,what_to_do,self.arguments(item,false));}
+                        if ui.add_enabled(allowed&&(!self.at.trim().is_empty()||!self.connect.trim().is_empty()),egui::Button::new(tr("Plaatsen / aansluiten","Place / connect"))).clicked(){self.place(ui,tr("Plaatsingsopdracht verstuurd; resultaat verschijnt in de CAD-opdrachtregel.","Placement sent; the CAD command line reports the result."),self.arguments(item,true));}
                     });
                     ui.collapsing(tr("Bestaand object bijwerken","Update an existing object"),|ui|{
                         ui.label(tr("Instantie-ID; gebruik hetzelfde onderdeeltype","Instance ID; use the same item type"));ui.text_edit_singleline(&mut self.update);
                         if ui.add_enabled(!self.update.trim().is_empty()&&allowed,egui::Button::new(tr("Parameters en aangesloten onderdelen bijwerken","Update parameters and connected objects"))).clicked(){
-                            let mut cmd=format!("GIS_INFRA_UPDATE INSTANCE={}",self.update.trim());
+                            let mut cmd=format!("INSTANCE={}",self.update.trim());
                             for(k,v)in &self.p.values{cmd.push_str(&format!(" {}={v}",k.to_uppercase()));}
                             if !self.path.trim().is_empty(){cmd.push_str(&format!(" PATH={}",self.path.trim()));}
-                            run(cmd);
+                            infra::commands::update(crate::civiel::api::Args::parse(&cmd));
                         }
                     });
-                    if !self.message.is_empty(){ui.label(&self.message);}
+                    self.outcome.show(ui);
                 });
             });
         });
     }
-    fn command(&self, item: &infra::Item, explicit: bool) -> String {
+    fn place(&self, ui: &egui::Ui, what_to_do: &str, arguments: String) {
+        self.outcome.run(ui, what_to_do, move || infra::commands::place_by_hand(&arguments));
+    }
+    fn arguments(&self, item: &infra::Item, explicit: bool) -> String {
         let mut cmd = format!(
-            "GIS_INFRA_PLACE ITEM={} STATUS={} SCALE={}",
+            "ITEM={} STATUS={} SCALE={}",
             item.id, self.p.status, self.p.scale
         );
         for (k, v) in &self.p.values {

@@ -1,0 +1,34 @@
+{
+  "kind": "manhole",
+  "revision": 4,
+  "name": {"en": "Manhole", "nl": "Put", "fr": "Regard"},
+  "shape": "point",
+  "subject": "utilities",
+  "properties": {
+    "number": {"type": "text", "name": {"en": "Number", "nl": "Putnummer"}, "words": [["number", "nummer", "numero", "name", "naam", "nom", "nombre", "label", "code", "ref", "reference"]]},
+    "system": {"type": "term", "terms": ["combined", "foul", "storm"], "names": {
+      "en": {"combined": "combined", "foul": "foul", "storm": "storm"},
+      "nl": {"combined": "gemengd", "foul": "DWA", "storm": "HWA"}
+    }, "name": {"en": "System", "nl": "Stelsel"}, "words": [["system", "systeme", "stelsel", "network", "reseau"]]},
+    "manhole_type": {"type": "term", "terms": ["inspection", "pumping", "overflow", "blind"], "names": {
+      "en": {"inspection": "inspection", "pumping": "pumping chamber", "overflow": "overflow chamber", "blind": "blind"},
+      "nl": {"inspection": "inspectieput", "pumping": "pompput", "overflow": "overstortput", "blind": "blinde put"}
+    }, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "kind", "category", "categorie", "function", "functie", "fonction"]], "against": ["material", "materiaal", "cover", "deksel"]},
+    "cover_level": {"quantity": "elevation", "name": {"en": "Cover level", "nl": "Dekselhoogte"}, "words": [["cover", "lid", "deksel", "toplev", "top", "rim", "tampon", "deckel", "tapa"], ["level", "lev", "niveau", "peil", "elevation", "elev", "cote", "rl", "hoogte", "height"]], "against": ["accuracy", "precision", "nauwkeurigheid", "quality", "kwaliteit", "type", "shape"]},
+    "invert_level": {"quantity": "elevation", "name": {"en": "Invert level", "nl": "Binnenonderkant"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "rasante", "il", "bottom", "bodem"], ["level", "lev", "niveau", "peil", "elevation", "elev", "cote", "rl", "hoogte", "height"]], "against": ["accuracy", "precision", "nauwkeurigheid", "quality", "kwaliteit"]},
+    "depth": {"quantity": "length", "name": {"en": "Depth", "nl": "Diepte"}, "words": [["depth", "diepte", "profondeur", "tiefe", "profundidad", "profondita"]], "against": ["accuracy", "precision", "nauwkeurigheid"]},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "size"]], "against": ["cover", "deksel", "lid", "pipe", "leiding"]},
+    "outline": {"type": "term", "terms": ["round", "square", "rectangular"], "names": {"en": {"round": "round", "square": "square", "rectangular": "rectangular"}, "nl": {"round": "rond", "square": "vierkant", "rectangular": "rechthoekig"}}, "name": {"en": "Shape", "nl": "Vorm"}, "words": [["shape", "vorm", "forme", "form", "forma"]], "against": ["cover", "deksel", "lid", "tampon", "deckel", "tapa"]},
+    "width": {"quantity": "length", "possible": [0.1, 30.0], "name": {"en": "Width", "nl": "Breedte"}, "words": [["width", "breedte", "largeur", "breite", "ancho", "larghezza"]], "against": ["cover", "deksel", "lid", "pipe", "leiding"]},
+    "length": {"quantity": "length", "possible": [0.1, 30.0], "name": {"en": "Length", "nl": "Lengte"}, "words": [["length", "lengte", "longueur", "lange", "largo", "lunghezza"]], "against": ["cover", "deksel", "lid", "pipe", "leiding"]},
+    "rotation": {"quantity": "angle", "name": {"en": "Direction of the length", "nl": "Richting van de lengte"}, "words": [["bearing", "rotation", "orientation", "direction", "richting", "orientatie", "hoek", "angle", "azimuth", "draaiing"]], "against": ["pipe", "leiding", "flow", "stroming"]},
+    "material": {"type": "term", "terms": ["concrete", "reinforced_concrete", "masonry", "pe", "pp", "grp", "pvc", "cast_iron", "steel"], "names": {
+      "en": {"concrete": "concrete", "reinforced_concrete": "RC", "masonry": "brick or masonry", "pe": "PE", "pp": "PP", "grp": "GRP", "pvc": "PVC", "cast_iron": "cast iron", "steel": "steel"},
+      "nl": {"concrete": "beton", "reinforced_concrete": "gewapend beton", "masonry": "metselwerk", "pe": "PE", "pp": "PP", "grp": "GVK", "pvc": "PVC", "cast_iron": "gietijzer", "steel": "staal"}
+    }, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale"]]}
+  },
+  "plan": [{"recipe": "outline"}, {"recipe": "label", "text": "{number}"}],
+  "section": {"recipe": "point_vertical", "top": "cover_level", "bottom": "invert_level", "size": "diameter", "outline": "outline", "width": "width", "length": "length", "rotation": "rotation"},
+  "count": [{"rule": "count", "by": ["manhole_type", "system", "status", "material"]}],
+  "ifc": {"class": "IfcDistributionChamberElement", "predefined": "MANHOLE", "body": "point_vertical"}
+}

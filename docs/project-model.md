@@ -124,6 +124,10 @@ it can restore a fully declared result without relabelling an old drawing.
 The [sewer checks](civiel-riolering.md#civ_sewer_check) compare a saved
 network against the terrain and the pipes it actually crosses.
 
+A sewer that takes all its levels from a road design has no reference of its
+own: `oi.height.v1.follows=ground` says it stands in the reference of the
+ground under that design.
+
 **Library objects.** [The library reader](../src/library/infra/host.rs)
 checks the version, item, instance, part and shape. A primary also needs a
 valid placement, unit and quantity. Quantities use the current geometry

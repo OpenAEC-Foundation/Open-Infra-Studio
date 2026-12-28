@@ -3,8 +3,8 @@
 [Our vision](vision.md) · [Onze visie](vision.nl.md)
 
 [![Release](https://img.shields.io/github/v/release/OpenAEC-Foundation/Open-Infra-Studio?label=release)](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/latest)
-[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.52-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
-[![Plugin API](https://img.shields.io/badge/plugin%20API-81-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
+[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.53-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
+[![Plugin API](https://img.shields.io/badge/plugin%20API-108-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
 [![NLCS](https://img.shields.io/badge/NLCS-5.02-98c379)](https://www.nlcs.nl)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0--only-lightgrey)](LICENSE)
 
@@ -17,7 +17,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 **Worldwide:**
 
 - **GIS workbench**, modelled on the FreeCAD GIS(2BIM) workbench. Set the project location anywhere in the world, in any EPSG or ESRI coordinate system, all built in. Then pull aerial photos, WMS/WFS/XYZ layers and OpenStreetMap straight into the DWG.
-- **Civil design (second ribbon tab "Civiel")**, after Hakan Seven's FreeCAD Road workbench. It covers:
+- **Civil design (second ribbon tab "Civil design", in Dutch "Civiel")**, after Hakan Seven's FreeCAD Road workbench. It covers:
   - survey points and LandXML;
   - terrain (TIN, contours, height analysis);
   - alignments with stationing;
@@ -64,7 +64,7 @@ Open Infra Studio brings GIS and civil design into one DWG through two free, ope
 | | |
 |---|---|
 | **Coordinate systems** | every EPSG and ESRI code (about 10,700) with about 2,200 datum transformations, built in, offline |
-| **Service catalogue** | 612 checked public services (430 WMS, 136 WFS, 46 XYZ) in 45 countries, Europe, Africa and worldwide, searchable by place, theme and coordinate system, plus built-in presets and your own servers |
+| **Service catalogue** | 611 checked public services (430 WMS, 135 WFS, 46 XYZ) in 45 countries, Europe, Africa and worldwide, searchable by place, theme and coordinate system, plus built-in presets and your own servers |
 | **3D city models** | CityGML 1.0–3.0 and CityJSON 1.x/2.0 import, reprojected and filtered to the project area while reading |
 | **Historical maps** | Topotijdreis (every Dutch topographic map 1815–2014) and HisGIS 1832 cadastral maps, via map tile caches and XYZ tiles |
 | **Map backgrounds** | 5: OpenStreetMap, PDOK BRT (standard and grey), PDOK aerial photo, Sentinel-2 |
@@ -136,14 +136,14 @@ See the [library guide](docs/infra-bibliotheek.md), [complete item inventory](do
 ### Language and Dutch modules
 
 - **Language:** English or Dutch. Open Infra Studio follows Open CAD Studio's interface language (`language` in its `settings.json`; with "system" the system locale, as the host does) and falls back to English. A choice made in the workbench (NL / EN in the navigation column) overrides that.
-- **Dutch modules on/off:** next to the language choice. Off removes the Netherlands group from the GIS ribbon and the Dutch 3D menu from the Civiel ribbon, for users elsewhere. Both are stored in `<config>/OpenCADStudio/open-infra/settings.json` (`language`, `netherlands`) and take effect after a restart.
+- **Dutch modules on/off:** next to the language choice. Off removes the Netherlands group from the GIS ribbon and the Dutch 3D menu from the Civil design ribbon, for users elsewhere. Both are stored in `<config>/OpenCADStudio/open-infra/settings.json` (`language`, `netherlands`) and take effect after a restart.
 - **Icons:** the workbench windows have their own icon in the taskbar (a map pin for GIS, a profile for Civiel).
 
 ## Service browser: WMS, WFS and tiles worldwide
 
 The page **Services wereldwijd / Services worldwide** (ribbon button in *Kaarten & data*, command `GIS_SERVICES`) searches one catalogue:
 - the 19 built-in presets;
-- 612 checked public services without an API key from GIS2BIM's worldwide list ([`assets/servers/world.json`](assets/servers/world.json));
+- 611 checked public services without an API key from GIS2BIM's worldwide list ([`assets/servers/world.json`](assets/servers/world.json));
 - your own servers.
 
 What it offers:
@@ -179,16 +179,16 @@ Combined WMS maps have a short code at the end of their drawing layer and group 
 
 You can save several choices from the same service. Use `GIS_SERVICES` to find their IDs. If an older profile gave them the same ID, the first keeps it and the others get unused numeric suffixes. Opening the list leaves the file untouched. The next edit to your server list saves the separate IDs.
 
-## The Civiel tab (civil design)
+## The Civil design tab
 
-A second plugin, `openaec.open-infra-civiel`, adds the ribbon tab **"Open Infra — Civiel"**. It shares the engine and the project location with the GIS tab. Everything goes on NLCS layers.
+A second plugin, `openaec.open-infra-civiel`, adds the ribbon tab **"Civil design"** (in Dutch "Civiel"). It shares the engine and the project location with the GIS tab. Everything goes on NLCS layers.
 
 | Group | Tools | What they do |
 |---|---|---|
 | Punten (points) | **Punten importeren** (import points) · Punt plaatsen (place point) · [Hoogtereferentie (height reference)](docs/civiel-uitwisseling.md#height-references) · Punten exporteren (export points) · LandXML | PNEZD/PENZD/CSV import detects the separator, decimal comma and north/east order. Points on `OG-HOOGTEPUNT` carry the number, height, code and any declared vertical datum. Clicked points get their ground height from the TIN or AHN. LandXML 1.x brings in points, surfaces and alignments (lines, curves, clothoid spirals). |
 | Oppervlak (surface) | **TIN maken** (create TIN) · Hoogtelijnen · Hoogteanalyse (height analysis) · Grondverzet (earthworks) | A TIN (Delaunay, longest-edge filter) from points, 3D lines, contour lines or AHN, as 3D faces on `OG-TRIANGULATIE`: status **B** for existing ground, **N** for a design. Then: exact contours on the TIN; elevation bands as filled areas bounded by those contours, with each band's plan area in the legend; cut and fill between design (N) and existing (B), or against a level. |
 | As (alignment) | **As maken** (create alignment) · As verschuiven (offset alignment) · Station / offset | An alignment from a polyline or from points of intersection with curve radii (*by layout*). It gets stationing `0+100` on `AM-KILOMETRERING`, tangent points BB/EB/HP on `AM-TANGENTPUNT` and radius labels. Then: offset lines; station and offset of any point. |
-| Profielen (profiles) | **Lengteprofiel** (length profile) · Ontwerpprofiel (design profile) · Dwarsprofielen (cross sections) | Length profile over the [existing ground](docs/civiel-uitwisseling.md#one-existing-ground) (the TIN, else AHN), with stationing, heights and an alignment band. Where surveys overlap along the axis, the one on top in the order gives the height, and the profile names them in order. The design profile comes from PVIs or a line drawn in the profile: parabolic vertical curves (crest and sag, with L and R), and grade labels. Cross sections along the alignment in a grid of views. |
+| Profielen (profiles) | **Lengteprofiel** (length profile) · Ontwerpprofiel (design profile) · Dwarsprofielen (cross sections) | Length profile over the [existing ground](docs/civiel-uitwisseling.md#one-existing-ground) (the TIN, else AHN), with stationing, heights and an alignment band. Where surveys overlap along the axis, the one on top in the order gives the height, and the profile names them in order. The design profile comes from PVIs or a line drawn in the profile: parabolic vertical curves (crest and sag, with L and R), and grade labels. Cross sections along the alignment in a grid of views. Where a section cuts a KLIC cable, pipe or casing it shows a ring at the usual cover depth per network type, marked *diepte aangenomen* (depth assumed). |
 | 3D model | **CityGML/JSON** · **View** ▾ (terrain + aerial photo, see-through ground, water level) · **3D Netherlands** ▾ | Open 3D city models (CityGML, CityJSON) from anywhere; the terrain of any place in the world with its aerial or satellite photo; make the ground transparent to look at cables, pipes and soil columns beneath. The Dutch menu: the whole 3D model in one go, 3D BAG, BGT in 3D, KLIC in 3D, BRO CPTs in 3D, water level. See below. |
 | Corridor | **Corridor** | An assembly swept along the alignment and its design profile (or a level). Assemblies: *weg*, *fietspad*, *snelweg*, *dijk* (road, cycle path, motorway, dike); lane and shoulder widths, cross slopes, fill/cut slopes, crest and superelevation in curves (with runoff) are all adjustable. The corridor builds: daylight to the ground; a design TIN (status N); 3D feature lines (asphalt edge, shoulder, toe and crest of slope); cut and fill per section with average-end-area volumes and a mass balance (CSV); optional section views with the design. |
 | 3D-model (3D model) | **3D BAG** · Terrein + luchtfoto (terrain + aerial photo) · BGT naar 3D (BGT to 3D) | See below. |
@@ -218,7 +218,7 @@ Survey codes to linework and symbols, parcels, water drops, catchments and ponds
 | **Terrein + luchtfoto** (`CIV_AERIAL_TERRAIN [CEL=] [FOTO=]`) | The ground of the project area as a 3D surface, anywhere in the world. Each cell takes the colour of the photo beneath it, quantised to a palette, with one mesh per colour; gaps (water, under buildings) are filled from their lowest neighbour. Heights: AHN in the Netherlands (cells of 2 m by default), elsewhere the Terrain Tiles mosaic, mostly US-government data (NASA SRTM, USGS 3DEP and GMTED2010, NOAA ETOPO; cells of 10 m by default, 5 m at best). Photo (`FOTO=auto`): the PDOK aerial photo (8 cm) in the Netherlands, the USGS National Map imagery (public domain) in the United States, and Sentinel-2 cloudless by EOX (10 m, the 2016 mosaic under CC BY 4.0) elsewhere. `FOTO=pdok`, `usgs`, `sentinel2` or `sentinel2-2017` … `sentinel2-2025` chooses one; the later Sentinel-2 years are CC BY-NC-SA 4.0 (non-commercial), and the command says so. Tested at Half Dome (Yosemite) and the Matterhorn. |
 | **3D BAG** (`CIV_BAG3D`) | Every building from the [3D BAG](https://3dbag.nl) (TU Delft, CC BY 4.0) in LoD 1.2, 1.3 or 2.2, with BAG id, year of construction and height as object data. `STIJL=mooi` ("nice", the default): crisp planes, each roof in its colour on the aerial photo, walls by year of construction, monuments in stone, windows per storey and a plinth into the ground. `STIJL=maquette`: a white architectural model. `STIJL=realistisch` or `nlcs`: two plain colours, or the layer colours. |
 | **Waterpeil** (water level, `CIV_WATER_LEVEL PEIL=<m NAP>`) | A water surface at a level over the project area: what floods, and which share of the area lies lower (AHN ground). Again with another level moves the same surface. |
-| **KLIC in 3D** (`CIV_KLIC3D [<delivery>] [VERGROOT=1]`) | The cables and pipes of a KLIC delivery as 3D tubes under the AHN ground, in IMKL colours on their NLCS layers: at the depth the delivery gives, otherwise at the usual cover depth per network type (data and low voltage 0.6 m, medium voltage and gas 0.8 m, water 1.0 m, high voltage 1.2 m, gravity sewer 2.0 m). The diameter comes from the delivery where present. Ducts and cable beds are grey sleeves; appurtenances are short columns. The object data says whether the depth came from the delivery or was assumed. Without a file, the delivery imported last on the GIS tab is used. `VERGROOT=` thickens the tubes for overview pictures. |
+| **KLIC in 3D** (`CIV_KLIC3D [<delivery>] [VERGROOT=1]`) | The cables and pipes of a KLIC delivery as 3D tubes under the AHN ground, in IMKL colours on their NLCS layers, at the usual cover depth per network type (data and low voltage 0.6 m, medium voltage and gas 0.8 m, water 1.0 m, high voltage 1.2 m, gravity sewer 2.0 m; for a casing shared by several networks the deepest of theirs). The diameter comes from the delivery, with its unit; a pipe without a usable one gets an assumed thickness per network type, and the answer says how many. Ducts and cable beds are grey sleeves; appurtenances are short columns. The depth is assumed: depths in the delivery are counted and named in the answer, not used yet. Without a file, the delivery that is in this drawing is used; when there are several, or its file is gone, the command asks for the file. Where no ground height is known within 80 m the cable is not drawn: a text stands there, and the answer names the network operator and theme. `VERGROOT=` thickens the tubes for overview pictures. |
 | **Maaiveld doorzichtig** (see-through ground, `CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT]`) | Makes every ground surface (terrain, BGT in 3D, water, TIN) transparent, so cables, pipes and soil columns can be seen beneath it from any angle. Buildings stay solid unless `ALLES` is given; `UIT` makes the ground opaque again. |
 | **CityGML/JSON** (`CIV_CITYGML <file> [STIJL=]`) | A 3D city model from a file: CityGML 1.0, 2.0 or 3.0 (`.gml`, `.xml`), IMGeo/BGT GML, CityJSON 1.x/2.0 (`.city.json`) or CityJSONSeq (`.city.jsonl`). The file's coordinate system (EPSG codes, RD + NAP 7415, the German AdV names such as `ETRS89_UTM32*DE_DHHN2016_NH`) is transformed to the project location, and only objects in the project area are kept while reading. Buildings get roof and wall meshes on the NLCS building layers, in the same styles as the 3D BAG (walls by year of construction when the file has it); the highest LoD per object is used. Roads, green, water, bridges, tunnels and land use go to the NLCS layer of their BGT counterpart, relief (TIN) to the triangulation layer. 2D objects (IMGeo) are made 3D like `CIV_BGT3D`: draped on the AHN, water at its level, buildings extruded. Tested with the NRW LoD2 tiles (Cologne, 56–97 MB, 1,600–4,500 buildings in 1–2 s) and 3D BAG CityJSON. |
 | **BGT naar 3D** (`CIV_BGT3D`) | The whole BGT of the project area in 3D, on its NLCS layers. Areas are draped on the ground: the edges every 3 m, a grid inside, and holes respected. Buildings and walls are extruded to the AHN surface, water lies at its level, bridges at deck height, lines are draped, and posts and trees become 3D symbols (trees with a round crown). Colours are natural by default (asphalt, paving, grass, water…); `KLEUR=nlcs` uses the layer colours. |
@@ -239,10 +239,9 @@ An agent built this 1.2 × 1.0 km model of Dordrecht city centre through the MCP
 - a 1.2 km ring road and a 0.9 km dike as corridors, with 178 cross sections. Their earthworks from the sections and from the design TIN against the existing ground agree within 1 %.
 
 **Large drawings:**
-- Open CAD Studio limits individual plugin messages to 64 MB.
-- Open Infra Studio sends entities in batches under that limit and draws 3D objects as light MESH entities.
+- Open Infra Studio sends entities in batches of less than 64 MB and draws 3D objects as light MESH entities.
 - It keeps an object index in the drawing (`OPENINFRA/INDEX`: terrains, alignments, profiles, corridors, survey points), so the civil commands fetch what they need by handle at any drawing size.
-- The NLCS check and quantities use a shared view of the drawing. From Open CAD Studio v2026.44 onward the view grows with the drawing. We verified both reports on v2026.49 with the default settings. If the view is temporarily unavailable, run the command again.
+- The NLCS check, quantities, the GeoPackage and GeoJSON export and the copy with GEODATA read the whole drawing, with its layer properties and draw order, at any size.
 - **Open CAD Studio v2026.42 and v2026.43** use a fixed 16 MiB view by default. For large drawings such as Dordrecht, set the environment variable `OCS_V4_SNAPSHOT_SEGMENT_SIZE=268435456` before starting Open CAD Studio to use a 256 MiB view.
 
 ## Subsurface: CPTs and boreholes from the BRO
@@ -253,7 +252,7 @@ The BRO (Basisregistratie Ondergrond, the successor of DINOloket) holds the Dutc
 
 | | |
 |---|---|
-| **Sonderingen 3D** (`CIV_CPT3D`, Civiel → 3D-model) | Every CPT and borehole in the project area becomes a vertical column from its surface level (m NAP) down: 12 sides for a CPT, 8 for a borehole, radius 0.4 m. Each soil layer is its own mesh in a conventional colour: sand yellow, silty sand pale yellow, silt/loam grey-green, clay green, peat brown, gravel orange, made ground grey. Beside each CPT, qc (red, east, 0.1 m per MPa) and Rf (blue, west, 0.25 m per %) are drawn as 3D lines. A plan symbol with the BRO id, surface level and end depth goes with each column. |
+| **Sonderingen 3D** (`CIV_CPT3D`, Civil design → 3D model) | Every CPT and borehole in the project area becomes a vertical column from its surface level (m NAP) down: 12 sides for a CPT, 8 for a borehole, radius 0.4 m. Each soil layer is its own mesh in a conventional colour: sand yellow, silty sand pale yellow, silt/loam grey-green, clay green, peat brown, gravel orange, made ground grey. Beside each CPT, qc (red, east, 0.1 m per MPa) and Rf (blue, west, 0.25 m per %) are drawn as 3D lines. A plan symbol with the BRO id, surface level and end depth goes with each column. |
 | **Sonderingen en boringen (BRO)** (`GIS_Q_CPT`, GIS → BGT · BRK · KLIC) | Only the plan symbols and labels, without fetching the measurements: a quick overview of what has been tested. |
 
 - **Soil type from a CPT:** each sample is classified with Robertson's (2010) soil behaviour type index, Isbt = √((3.47 − log₁₀(qc/pa))² + (log₁₀ Rf + 1.22)²), with pa = 0.1 MPa:
@@ -323,7 +322,7 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
 - **BGT:** current objects from the PDOK OGC API (`eind_registratie IS NULL`). Each object is mapped to the most specific NLCS-BGT rule, using function, physical appearance and plus attributes. Street names and house numbers are placed at their BGT rotation.
 - **Cadastral map (BRK):** parcel boundaries on `KG-GRENS_PERCEEL`, and parcel numbers at their BRK rotation.
 - **KLIC:**
-  - IMKL 2.0 deliveries are read with OpenAEC's [`klic2geo`](https://github.com/OpenAEC-Foundation/crates-warehouse).
+  - IMKL 2.0 deliveries are read in full: what is not drawn is named in the answer, with its kind, its number and the reason.
   - Each theme goes on its KL or RI object.
   - Cables and pipes get labels such as `G-LD Stedin 160 mm PVC`, with duplicates on parallel cables left out.
   - IMKL theme colours can be used instead of the NLCS colours.
@@ -402,7 +401,7 @@ GIS_SHEET Situatie bestaand - BGT, kadaster en kabels en leidingen
 
 ## IFC 4.3 export
 
-**GIS → Output → IFC 4x3**, **Civiel → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. The MCP tool is `ifc_export`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
+**GIS → Output → IFC 4x3**, **Civil design → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. The MCP tool is `ifc_export`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
 
 | In the drawing | In IFC 4.3 |
 |---|---|
@@ -437,7 +436,7 @@ Open CAD Studio itself opens and saves the drawing (DWG and DXF, R13 to 2018) an
 | Kind | Formats | Command |
 |---|---|---|
 | **Vector GIS** | GeoJSON (`.geojson`, `.json`) · Shapefile (`.shp` with `.dbf`, `.shx`, `.prj`) · GeoPackage (`.gpkg`, all layers, one drawing layer each, or pick one) · KML (`.kml`) · KMZ (`.kmz`) · GPX (`.gpx`) · GML (`.gml`, `.xml`) · CSV, TXT and TSV with coordinate columns (`x`/`y`, `lon`/`lat`) | `GIS_FILE <file>`, or *Maps & data → Files*; attributes become object data |
-| **Rasters and height grids** | GeoTIFF (`.tif`, `.tiff`), both images and float32 height grids · ASCII grid (`.asc`) · JPEG and PNG (`.jpg`, `.jpeg`, `.png`) with a world file (`.jgw`, `.pgw`, `.wld`) and `.prj` | `GIS_FILE <file>`; images go behind the vectors |
+| **Rasters and height grids** | GeoTIFF (`.tif`, `.tiff`), both images and float32 height grids, placed by themselves or by a world file (`.tfw`, `.wld`) · ASCII grid (`.asc`) · JPEG and PNG (`.jpg`, `.jpeg`, `.png`) with a world file (`.jgw`, `.pgw`, `.wld`) and `.prj` | `GIS_FILE <file>`; images go behind the vectors |
 | **Point clouds** | LAS and LAZ (`.las`, `.laz`), CRS from the file | `GIS_FILE <file>`; written to `.rcs` and attached |
 | **Survey points** | PNEZD, PENZD, NEZD and ENZD in `.csv`, `.txt`, `.xyz`, `.pnt` or `.asc`; separator, decimal comma and north/east order are detected | `CIV_POINTS_IMPORT` |
 | **LandXML** | LandXML 1.x (`.xml`, `.landxml`): points (CgPoints), surfaces (TIN), alignments with lines, arcs and clothoids | `CIV_LANDXML` |
@@ -454,8 +453,8 @@ Beside the drawing, unless the command is given a path.
 | **Point cloud** | `.rcs`, attached to the drawing | `GIS_POINT_CLOUD`, LAS/LAZ import |
 | **Survey points** | CSV as PENZD (default), PNEZD, NEZD or ENZD: `punten.csv` | `CIV_POINTS_EXPORT` |
 | **Mass balance** | CSV per corridor: `corridor_<name>.csv` | `CIV_CORRIDOR` |
-| **Quantities** | CSV: `hoeveelheden.csv`, or a table in the drawing. Double-drawn elements (the same shape on the same layer to the millimetre, either direction, with the same object data) count once and are listed; the window can select the copies. | `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE` |
-| **NLCS check** | Markdown report: `nlcs-controle.md` | `GIS_NLCS_REPORT` |
+| **Quantities** | CSV: `quantities.csv` (`hoeveelheden.csv` in Dutch), or a table in the drawing. Double-drawn elements (the same shape on the same layer to the millimetre, either direction, with the same object data) count once and are listed; the window can select the copies. | `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE` |
+| **NLCS check** | Markdown report: `nlcs-check.md` (`nlcs-controle.md` in Dutch) | `GIS_NLCS_REPORT` |
 | **NLCS++ delivery** | V12.1 XML `nlcspp.xml` and the check `nlcspp-controle.md` | `GIS_NLCSPP_EXPORT`, `GIS_NLCSPP_CHECK` |
 | **Geodata** | GeoPackage (project CRS; points, lines, areas) or GeoJSON (WGS 84), every element with its layer, NLCS meaning and object data: `export.gpkg`. What a length profile, cross section, design profile or sewer profile draws is a view, not an object in the world: they mark it in its object data (`rol=profiel`), and it stays out, as it does from the quantities. Profile graphics of a drawing made before that mark are exported as before; the message names, by handle, what lies in a profile frame (`AL-PROFIELBALK`) without the mark, so the profile can be made again. Opening such a file in Open Infra puts the drawing back (see below). | `GIS_EXPORT`, Output → Export |
 | **Sewer for hydraulic models** | GWSW-HydX: the ten CSV files in `<sewer>_hydx/` | `CIV_SEWER_EXPORT FORMAAT=HYDX` |
@@ -467,7 +466,7 @@ Beside the drawing, unless the command is given a path.
 
 GeoJSON writes longitude and latitude only. Current project heights in metres stay in one feature attribute: a number for a point, an array for a line, or an array per ring for a polygon. The order follows the geometry positions. The collection member `openaec:project_z_property` names that attribute. The default is `openaec:project_z`; if object data already uses it, the exporter chooses the first unused numbered name for the whole file. Existing object attributes remain intact. These are project heights (NAP when the project uses NAP), without a vertical datum transformation. The existing reader imports XY geometry; earlier height attributes remain available as object data after import and re-export. GeoPackage keeps its original project coordinates and heights.
 
-**Back from geodata.** An export carries a marker (GeoPackage metadata, or the GeoJSON member `openinfra`) with the format version, the project CRS, the style of each layer and the definitions of the linetypes used. Besides the geometry it writes what GIS cannot hold: text height and angle (`teksthoogte`, `teksthoek`), and in one JSON field `cad_extra` the element's own colour, linetype and lineweight when not ByLayer, the exact shape of arcs, circles, ellipses, polylines with bulges or widths, texts (with an MTEXT's background mask), symbols and hatches (pattern, island style, double pattern), and any object data whose name an export field takes. Opening the file with *Maps & data → Files* or `GIS_FILE_IMPORT` recognises it, also an export from before the marker by its `laag`, `cad_type` and `cad_handle` fields when they fit every element (otherwise it is read as plain GIS data, as before), and puts every element back on its own layer with that layer's style (else the NLCS style of its name), as the kind it was, with its object data: every field the export did not make itself. The restore is one undo step, including the linetypes and survey symbol blocks it adds. A layer the drawing already has keeps its style; where that differs from the export, the restored elements carry the exported style themselves and the message names the layer. A symbol whose block the drawing lacks becomes a small circle with the block name in its object data. Restored into a project in another CRS, the exact shapes are approximated and the message says so: arcs and circles pass through their transformed points, ellipses become polylines, sizes and angles follow the local scale and rotation. An element whose geometry was edited elsewhere comes back at its edited coordinates, rebuilt from them; the export keeps a check of each geometry (`xy_controle`) to tell. An edited arc or circle stays one only while its points still lie on one circle, a ring added to anything but a hatch comes back as its own element, and a moved text keeps its alignment. Elements come back in the drawing's draw order, also one set with DRAWORDER or HATCHTOBACK (`volgorde`). `GIS_FILE_IMPORT <file> EPSG:code` with an explicit CRS reads the file as plain GIS data in that CRS. The import page can still do a plain GIS import instead; that leaves out the fields made only for the restore (`cad_extra`, a text's `teksthoogte` and `teksthoek`), so they take none of the 40 object attributes, and keeps the object data the export set apart under its own name where that is free again. Splines come back as polylines; heights in a GeoJSON export come back from its height attribute. NLCS++ deliveries carry none of these round-trip fields.
+**Back from geodata.** An export carries a marker (GeoPackage metadata, or the GeoJSON member `openinfra`) with the format version, the project CRS, the style of each layer and the definitions of the linetypes used. Besides the geometry it writes what GIS cannot hold: text height and angle (`teksthoogte`, `teksthoek`), and in one JSON field `cad_extra` the element's own colour, linetype and lineweight when not ByLayer, the exact shape of arcs, circles, ellipses, polylines with bulges or widths, texts (with an MTEXT's background mask), symbols and hatches (pattern, island style, double pattern), and any object data whose name an export field takes. Under `rest` it writes whatever else an element holds that its geometry and these fields do not give back, such as the attribute values of a symbol, a spline, a thickness, a transparency and the data other programs attached to it. The message of the export names the kinds that geodata does not have, such as dimensions and meshes. Opening the file with *Maps & data → Files* or `GIS_FILE_IMPORT` recognises it, also an export from before the marker by its `laag`, `cad_type` and `cad_handle` fields when they fit every element (otherwise it is read as plain GIS data, as before), and puts every element back on its own layer with that layer's style (else the NLCS style of its name), as the kind it was, with its object data: every field the export did not make itself. The restore is one undo step, including the linetypes and survey symbol blocks it adds. A layer the drawing already has keeps its style; where that differs from the export, the restored elements carry the exported style themselves and the message names the layer. A symbol whose block the drawing lacks becomes a small circle with the block name and the attribute values in its object data. Restored into a project in another CRS, the exact shapes are approximated and the message says so: arcs and circles pass through their transformed points, ellipses and splines become polylines, sizes and angles follow the local scale and rotation. An element whose geometry was edited elsewhere comes back at its edited coordinates, rebuilt from them; the export keeps a check of each geometry (`xy_controle`) to tell. An edited arc or circle stays one only while its points still lie on one circle, a hole added to anything but a hatch comes back as its own element that stays part of its area, so the next export writes one area with a hole, and a moved text keeps its alignment. Elements come back in the drawing's draw order, also one set with DRAWORDER or HATCHTOBACK (`volgorde`). `GIS_FILE_IMPORT <file> EPSG:code` with an explicit CRS reads the file as plain GIS data in that CRS. The import page can still do a plain GIS import instead; that leaves out the fields made only for the restore (`cad_extra`, a text's `teksthoogte` and `teksthoek`), so they take none of the 40 object attributes, and keeps the object data the export set apart under its own name where that is free again. An edited spline comes back as a polyline; heights in a GeoJSON export come back from its height attribute. NLCS++ deliveries carry none of these round-trip fields.
 
 Import keeps at most 40 object attributes and truncates each `key=value` record to 255 bytes; longer height arrays can therefore be incomplete after import.
 
@@ -487,7 +486,7 @@ Import keeps at most 40 object attributes and truncates each `key=value` record 
 | **Vector tiles (MVT)** | OpenFreeMap z14 tiles, OpenMapTiles schema | OpenStreetMap themes |
 | **Overpass API** | OSM JSON | OpenStreetMap land use, cables, pipelines and fences, and the other themes when the tiles are unavailable |
 | **Geocoding** | PDOK Locatieserver and Nominatim (JSON) | address and place search |
-| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids | the most accurate datum transformation where it needs a grid |
+| **PROJ grid CDN** (cdn.proj.org) | GeoTIFF correction grids, triangle files (JSON) of Norway and Finland | the most accurate datum transformation where it needs a grid |
 
 ### Not yet
 
@@ -509,8 +508,8 @@ For the command line, scripts and automation:
 | AHN | `GIS_AHN` (page), `GIS_SPOT_HEIGHTS`, `GIS_CONTOURS`, `GIS_PROFILE`, `GIS_POINT_CLOUD` |
 | NLCS | `GIS_NLCS_CHECK`, `GIS_NLCS_REPORT`, `GIS_NLCS_REPAIR`, `GIS_QUANTITIES`, `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE`, `GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]` |
 | IFC 4.3 | `GIS_IFC`, `CIV_IFC` `[BESTAND=<pad>] [SELECTIE] [TEKST=nee]` |
-| Civiel tab | `CIV_POINTS_IMPORT`, `CIV_POINT`, `CIV_POINTS_EXPORT`, `CIV_LANDXML`, `CIV_TIN`, `CIV_TERRAIN_ORDER`, `CIV_CONTOURS`, `CIV_ELEVATION_ANALYSIS`, `CIV_VOLUME`, `CIV_ALIGNMENT`, `CIV_ALIGNMENT_OFFSET`, `CIV_STATION`, `CIV_LONG_PROFILE`, `CIV_DESIGN_PROFILE`, `CIV_CROSS_SECTIONS`, `CIV_CORRIDOR`, `CIV_BAG3D`, `CIV_AERIAL_TERRAIN`, `CIV_BGT3D`, `CIV_WATER_LEVEL`, `CIV_CITYGML`, `CIV_KLIC3D`, `CIV_SEE_THROUGH`, `CIV_CPT3D`, `CIV_3DMODEL`, `CIV_INFO`, `CIV_SETTINGS` |
-| Imports | `GIS_IMPORT_REMOVE` (pick an element of the import), `GIS_IMPORT_REMOVE LIST`, `GIS_IMPORT_REMOVE <id>`: removes only what that import drew |
+| Civil design tab | `CIV_POINTS_IMPORT`, `CIV_POINT`, `CIV_POINTS_EXPORT`, `CIV_LANDXML`, `CIV_TIN`, `CIV_TERRAIN_ORDER`, `CIV_CONTOURS`, `CIV_ELEVATION_ANALYSIS`, `CIV_VOLUME`, `CIV_ALIGNMENT`, `CIV_ALIGNMENT_OFFSET`, `CIV_STATION`, `CIV_LONG_PROFILE`, `CIV_DESIGN_PROFILE`, `CIV_CROSS_SECTIONS`, `CIV_CORRIDOR`, `CIV_BAG3D`, `CIV_AERIAL_TERRAIN`, `CIV_BGT3D`, `CIV_WATER_LEVEL`, `CIV_CITYGML`, `CIV_KLIC3D`, `CIV_SEE_THROUGH`, `CIV_CPT3D`, `CIV_3DMODEL`, `CIV_INFO`, `CIV_SETTINGS` |
+| Imports | `GIS_IMPORT_REMOVE` (pick an element of the import), `GIS_IMPORT_REMOVE LIST`, `GIS_IMPORT_REMOVE <id>`: removes only what that import drew. `GIS_IMPORT_REMOVE FOLDERS` takes the folder names of a PC out of an older drawing |
 | Help | `GIS_HELP`, `CIV_HELP` |
 
 Command names are English. The older Dutch names of the same commands keep working as aliases, so existing scripts, macros and agents run unchanged; [`src/commands.rs`](src/commands.rs) lists every alias with the command it runs.
@@ -563,7 +562,7 @@ src/gis/          host-free engine: crs (EPSG table, proj4rs projections), shift
                   servers, catalog (service search), caps (WMS/WFS GetCapabilities),
                   geocode, raster (GetMap/XYZ + reprojection), wfs, osm (themes, Overpass), openfreemap + mvt
                   (OpenStreetMap vector tiles), vector (GeoJSON + clipping),
-                  ogcapi (OGC API Features), bgt (PDOK BGT), klic (IMKL via klic2geo),
+                  ogcapi (OGC API Features), bgt (PDOK BGT), klic + imkl (KLIC delivery, IMKL),
                   ahn (WCS height grids, contours, profiles), pointcloud (COPC over HTTP, .rcs writer),
                   bro (BRO CPTs and boreholes, soil classification)
 src/nlcs.rs       NLCS 5.02 tables, layer names and styles, BGT/KLIC → NLCS mapping
@@ -574,16 +573,17 @@ src/emit.rs       engine output → DWG entities (LWPOLYLINE, TEXT, CIRCLE, IMAG
 src/bridge.rs     host requests from worker/window threads, NLCS layers and linetypes, site in the DWG
 src/import.rs     import flows shared by the window and the ribbon quick buttons
 src/ui/           workbench window (egui), runs in the plugin process beside the CAD window
-src/lib.rs        manifest, ribbon, commands (GIS_*), click interaction (Gebied, Punt info)
+src/lib.rs        the GIS plugin's manifest, ribbon, commands (GIS_*), click interaction (Gebied, Punt info)
 src/civiel/       civil engine: landmeten (points), terrein (TIN, contours, analysis, earthwork),
                   as_profiel (alignments, profiles, sections), corridor, landxml, model3d (3D BAG,
                   photo terrain, BGT in 3D), ondergrond (BRO columns), api (arguments, JSON results)
 src/gis/bag3d.rs  3D BAG client (CityJSON 2.0), rasterbestand.rs (GeoTIFF, ASC, world files, LAS/LAZ)
+gis/              the GIS plugin's entry points, on the shared engine
 civiel/           the Civiel plugin: its ribbon tab and CIV_ commands, on the shared engine
 mcp/              MCP server for AI agents
 ```
 
-The repository is a Cargo workspace with two plugins. The GIS plugin is the root crate, with its entry points behind the default feature `plugin`. The Civiel plugin links the same crate without that feature. Build them with separate `cargo build -p …` runs; `scripts/install.sh` does both.
+The repository is a Cargo workspace: the root crate `open-infra` is the engine, and the two plugins, `open-infra-gis` in `gis/` and `open-infra-civiel` in `civiel/`, link it. `cargo build` builds the engine once and both plugins; `scripts/install.sh` also installs them. To try a change in Open CAD Studio, `scripts/install.sh try` builds and installs plugins that run close to release speed and build again much sooner after an edit. Releases and speed measurements use the release profile.
 
 Open CAD Studio runs plugins out-of-process and has no dialog API for plugins, so the plugin opens its own window. Network work runs on worker threads, so the CAD window stays responsive and the plugin call timeout is never reached.
 
@@ -593,7 +593,8 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
-| v2026.52 (API 81) | [v2026.52.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.0) |
+| v2026.53 (API 108) | [v2026.53.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.0) |
+| v2026.52 (API 81) | [v2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5) |
 | v2026.51 (API 66) | [v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |
 | v2026.48 (API 33) | [v2026.49.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.0) |
@@ -627,7 +628,7 @@ python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Stu
 python3 tests/e2e/service_layers.py                 # offline WMS and WFS import and DWG reopen using OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
 ```
 
-For repeated clean builds, `./scripts/build.sh --locked -p open-infra` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
+For repeated clean builds, `./scripts/build.sh --locked -p open-infra-gis` uses `sccache` when it is available on `PATH`. This also applies to `--release`; opt out with `RUSTC_WRAPPER= ./scripts/build.sh --release`. An explicit `RUSTC_WRAPPER` value, including an empty value, takes precedence. See the [local compiler-cache measurements](docs/lokale-compiler-cache.md) for the measured benefit, first-fill cost and scope.
 
 The test set in [`tests/`](tests) covers 16 locations: Dutch cities, a polder, the Vaalserberg, the Wadden, and cities across the border and worldwide. It also covers 30 places around the Dutch border, real BGT attributes and a KLIC delivery. It found and fixed several problems:
 - the coordinate system for Antwerp and Aachen;
@@ -636,9 +637,9 @@ The test set in [`tests/`](tests) covers 16 locations: Dutch cities, a polder, t
 - AHN5 gaps;
 - one IMKL colour.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.52 release tag. `scripts/check_host_api.py` checks this against the latest release.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.53 release tag. `scripts/check_host_api.py` checks that this is a released host and that the rest of the build matches it.
 
-A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. If the plugins fail to build or test against the new host, it opens as a draft that shows the failure. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
+A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a draft pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. Its text says what to check in the new host before it is marked ready, and shows the failure if the plugins do not build or pass their tests against it. Until it merges, `main` stays on its own host and can still release for it. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
 
 For development against a local Open CAD Studio checkout, add a `.cargo/config.toml` (not committed):
 
@@ -654,7 +655,7 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 
 ## Data sources and licences
 
-- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). Credit the source; the title block does this for the imports.
+- PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). The outline of the Netherlands in the program is the national border of the BRK, simplified to 100 m. The outline of the United States is the nation file of the US Census Bureau (cartographic boundaries 2023, public domain), simplified to 1 km and widened over sea. The outlines of France, Great Britain, Belgium, Switzerland with Liechtenstein, and Germany with Denmark come from Natural Earth (1:10m, public domain), simplified to 200 m and widened by 0.1 degree over sea, no further than the nearest coast is theirs. Credit the source; the title block does this for the imports.
 - AHN (Actueel Hoogtebestand Nederland): open data (CC0). Height grids come via the PDOK WCS, point clouds from Het Waterschapshuis' object storage.
 - NLCS tables and the NLCS-BGT mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
 - OpenStreetMap: © OpenStreetMap contributors (ODbL), via Overpass, Nominatim and the OSM tile server. Follow their usage policies (light, interactive use).
@@ -665,6 +666,8 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 - GWSW-HydX column codes as in the test set of `nens/hydxlib` (Stichting RIONED, GWSW-Hyd).
 - 3D BAG: 3D geoinformation group, TU Delft, CC BY 4.0 (api.3dbag.nl).
 - Aerial photos: Beeldmateriaal.nl via PDOK, CC BY 4.0.
+- Every source form in [`assets/forms`](assets/forms) keeps a few of the supplier's own values as proof that it reads them right. Those values stay the supplier's and under the supplier's licence, which the form records under `terms` with the page it stands on. For some that is a share-alike licence: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) for São Paulo (GeoSampa), Córdoba in Argentina (IDECOR), the Dutch water authorities and Sopó in Colombia (Alcaldía de Sopó, Cundinamarca); [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) for Paris, Rennes Métropole and the benches of Métropole de Lyon.
+- The parish corners kept as proof in [`lisbon-parish.json`](assets/forms/lisbon-parish.json): Fonte: Direção-Geral do Território (DGT), CAOP, a selection of 60 corners, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - BRO cone penetration tests and boreholes (Basisregistratie Ondergrond, TNO): open data (CC0), via publiek.broservices.nl.
 
 Licence: GPL-3.0-only ([LICENSE](LICENSE)), the same as the Open CAD Studio plugin API.

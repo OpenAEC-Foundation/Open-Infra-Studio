@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('host_api', ROOT / 'scripts/check_host_api.py')
@@ -75,3 +76,14 @@ class HostApiTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, name):
                     gate.check(self.root, REV, self.host, API, RUSTC)
                 p.write_text(original)
+
+    def test_main_stays_on_its_host_after_a_newer_release(self):
+        commits = {'v2099.2': 'a' * 40, 'v2099.1': REV}
+        releases = [{'tag_name': tag, 'prerelease': False} for tag in commits]
+        with mock.patch.object(gate, 'gh', lambda path: releases if path.startswith('releases')
+                               else {'sha': commits[path.removeprefix('commits/')]}), \
+                mock.patch.object(gate, 'host_at', lambda ref: {'revision': commits[ref]}):
+            self.assertEqual(gate.pinned_host(self.root), {'release': 'v2099.1', 'revision': REV})
+            del releases[1]
+            with self.assertRaisesRegex(ValueError, 'not a released host'):
+                gate.pinned_host(self.root)

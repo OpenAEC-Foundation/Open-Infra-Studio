@@ -1,0 +1,100 @@
+{
+  "attribution": "Fonte: Direção-Geral do Território (DGT), CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west21",
+    "checked": "2026-12-22T19:17:00.841131960+01:00",
+    "digest": "d9038696329354ff",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://cartografia.dgterritorio.gov.pt/wms/ortos2018?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Ortos2018-RGB&STYLES=&CRS=EPSG:3763&BBOX=-88000,-105000,-87744,-104744&WIDTH=512&HEIGHT=512&FORMAT=image/jpeg",
+          "id": "-88000 -105000 -87744 -104744",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        -88000,
+        -105000,
+        -87744,
+        -104744
+      ],
+      "crs": "EPSG:3763"
+    }
+  },
+  "countries": [
+    "PT"
+  ],
+  "coverage": {
+    "box": [
+      -9.6,
+      36.9,
+      -6.1,
+      42.2
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "pt-dgt-ortho-2018",
+  "label": {
+    "en": "Aerial photo 2018 (mainland Portugal)",
+    "nl": "Luchtfoto 2018 (Portugal, vasteland)"
+  },
+  "layers": [
+    {
+      "name": "Ortos2018-RGB"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Orthophotos of mainland Portugal 2018 (25 cm)",
+    "pt": "Ortofotos 25 cm - Portugal Continental - 2018"
+  },
+  "provider": "Direção-Geral do Território",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://snig.dgterritorio.gov.pt/rndg/srv/api/records/daf5479d-29c8-4e0c-b7b8-0e1791891186/formatters/xml",
+        "says": "Licença de utilização - CC-BY-4.0"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "The Licensor authorizes You to exercise the Licensed Rights in all media and formats whether now known or hereafter created, and to make technical modifications necessary to do so."
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "grants You a worldwide, royalty-free, non-sublicensable, non-exclusive, irrevocable license to exercise the Licensed Rights in the Licensed Material"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/legalcode.en",
+        "says": "reproduce and Share the Licensed Material, in whole or in part"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/daf5479d-29c8-4e0c-b7b8-0e1791891186/formatters/xml",
+      "https://creativecommons.org/licenses/by/4.0/legalcode.en"
+    ]
+  },
+  "tiles": {
+    "format": "image/jpeg"
+  },
+  "url": "https://cartografia.dgterritorio.gov.pt/wms/ortos2018"
+}

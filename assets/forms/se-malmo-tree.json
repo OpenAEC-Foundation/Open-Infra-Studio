@@ -1,0 +1,235 @@
+{
+  "attribution": "Malmö stad (CC0)",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-nord6",
+    "checked": "2026-12-22T18:59:05.170853300+01:00",
+    "digest": "dda49e74e7c3117b",
+    "expect": {
+      "count": [
+        185,
+        191
+      ],
+      "values": [
+        {
+          "equals": 5.0,
+          "id": "248295",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 8.1,
+          "id": "172220",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 6.4,
+          "id": "177984",
+          "property": "crown_diameter",
+          "tolerance": 0.001
+        },
+        {
+          "equals": 0.81,
+          "id": "248295",
+          "property": "trunk_diameter",
+          "tolerance": 0.0001
+        },
+        {
+          "equals": 0.26,
+          "id": "172220",
+          "property": "trunk_diameter",
+          "tolerance": 0.0001
+        },
+        {
+          "equals": 0.3,
+          "id": "177984",
+          "property": "trunk_diameter",
+          "tolerance": 0.0001
+        },
+        {
+          "equals": "Populus nigra 'Plantierensis'",
+          "id": "248295",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Populus nigra 'Plantierensis'",
+          "id": "172220",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "Sorbus intermedia",
+          "id": "177984",
+          "property": "species",
+          "tolerance": 0
+        },
+        {
+          "equals": "369150.55 6161822.59",
+          "id": "248295",
+          "property": "position",
+          "tolerance": 0.5
+        },
+        {
+          "equals": "369142.05 6161828.20",
+          "id": "172220",
+          "property": "position",
+          "tolerance": 0.5
+        }
+      ]
+    },
+    "result": "188 objects, 9 pieces of evidence found",
+    "sample": {
+      "area": [
+        368823,
+        6161521,
+        369223,
+        6161921
+      ],
+      "crs": "EPSG:3006"
+    }
+  },
+  "countries": [
+    "SE"
+  ],
+  "coverage": {
+    "box": [
+      12.84,
+      55.48,
+      13.22,
+      55.66
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-nordics",
+  "form": 1,
+  "id": "se-malmo-tree",
+  "label": {
+    "en": "Trees (Malmö)",
+    "nl": "Bomen (Malmö)"
+  },
+  "layers": [
+    {
+      "name": "trad.geojson"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "identifierare för individuellt träd"
+      },
+      "kind": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "Individuella träd belägna på allmän platsmark i Malmö stad"
+      },
+      "properties.crown_diameter": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "[anges i meter]"
+      },
+      "properties.crown_diameter.unit": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "[anges i meter]"
+      },
+      "properties.species": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "[vetenskapligt namn]"
+      },
+      "properties.species.missing": {
+        "at": "field vetenskapligt namn",
+        "says": "Okänd"
+      },
+      "properties.trunk_diameter": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "[anges i centimeter]"
+      },
+      "properties.trunk_diameter.unit": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "[anges i centimeter]"
+      },
+      "status": {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "Individuella träd belägna på allmän platsmark i Malmö stad"
+      }
+    },
+    "identifier": [
+      "objnr"
+    ],
+    "identity": "unknown",
+    "kind": "tree",
+    "position": null,
+    "properties": {
+      "crown_diameter": {
+        "from": "krondiameter",
+        "range": [
+          0.1,
+          60
+        ],
+        "unit": "m"
+      },
+      "species": {
+        "from": "vetenskapligt namn",
+        "missing": [
+          "Okänd"
+        ]
+      },
+      "trunk_diameter": {
+        "from": "stamdiameter",
+        "range": [
+          0.005,
+          6
+        ],
+        "unit": "cm"
+      }
+    },
+    "status": {
+      "all": "existing"
+    }
+  },
+  "name": {
+    "en": "Trees of Malmö",
+    "sv": "Träd i Malmö"
+  },
+  "provider": "Malmö stad",
+  "revision": 1,
+  "subject": "vegetation",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+        "says": "Creative Commons CCZero"
+      }
+    ],
+    "automated": "yes",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "automated": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        "says": "in any current or future medium and for any number of copies"
+      },
+      "commercial": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        "says": "for any purpose whatsoever, including without limitation commercial, advertising or promotional purposes"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        "says": "in any current or future medium and for any number of copies"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+        "says": "in any current or future medium and for any number of copies"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://opendata-api.malmo.se/api/3/action/package_show?id=0d9523fd-40da-4e6f-8a90-981f61034ff3",
+      "https://creativecommons.org/publicdomain/zero/1.0/legalcode.en"
+    ]
+  },
+  "url": "https://opendata-api.malmo.se/dataset/0d9523fd-40da-4e6f-8a90-981f61034ff3/resource/1fc8d406-9bd2-481d-9b80-885cd5e3655c/download/trad.geojson"
+}

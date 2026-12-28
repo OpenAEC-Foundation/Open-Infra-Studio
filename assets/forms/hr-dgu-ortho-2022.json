@@ -1,0 +1,96 @@
+{
+  "attribution": "Državna geodetska uprava, DOF 2022./23. Sadrži informacije tijela javne vlasti u skladu s Otvorenom dozvolom, https://data.gov.hr/otvorena-dozvola",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-west14",
+    "checked": "2026-12-22T14:17:58.366449619+01:00",
+    "digest": "47f6a2770550448e",
+    "expect": {
+      "values": [
+        {
+          "equals": "https://geoportal.dgu.hr/services/inspire/orthophoto_lidar_2022_2023/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=OI.OrthoimageCoverage&STYLES=&CRS=EPSG:3765&BBOX=459000,5074000,459256,5074256&WIDTH=512&HEIGHT=512&FORMAT=image/png",
+          "id": "459000 5074000 459256 5074256",
+          "property": "image",
+          "tolerance": 24.0
+        }
+      ]
+    },
+    "result": "1 objects, 0 pieces of evidence found",
+    "sample": {
+      "area": [
+        459000,
+        5074000,
+        459256,
+        5074256
+      ],
+      "crs": "EPSG:3765"
+    }
+  },
+  "countries": [
+    "HR"
+  ],
+  "coverage": {
+    "box": [
+      13.41,
+      42.33,
+      19.24,
+      46.57
+    ]
+  },
+  "delivery": "image",
+  "filled_by": "agent-west",
+  "form": 1,
+  "id": "hr-dgu-ortho-2022",
+  "label": {
+    "en": "Aerial photo, with watermark",
+    "nl": "Luchtfoto, met watermerk"
+  },
+  "layers": [
+    {
+      "name": "OI.OrthoimageCoverage"
+    }
+  ],
+  "limits": {},
+  "name": {
+    "en": "Croatia orthophoto 25 cm (2022-2023), with watermark",
+    "hr": "Digitalni ortofoto 2022./23. (s vodenim žigom)"
+  },
+  "provider": "Državna geodetska uprava",
+  "revision": 1,
+  "subject": "aerial",
+  "technique": "wms",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://geoportal.dgu.hr/services/inspire/orthophoto_lidar_2022_2023/wms?service=WMS&request=GetCapabilities&version=1.3.0",
+        "says": "Uvjeti korištenja podataka za ponovnu uporabu u skladu su s otvorenom dozvolom dostupnom na poveznici: https://data.gov.hr/otvorena-dozvola."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf",
+        "says": "may be exploited both commercially and non-commercially"
+      },
+      "copies": {
+        "at": "page https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf",
+        "says": "reproduced, distributed and made available to third persons"
+      },
+      "public_sample": {
+        "at": "page https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf",
+        "says": "reproduced, distributed and made available to third persons"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://geoportal.dgu.hr/services/inspire/orthophoto_lidar_2022_2023/wms?service=WMS&request=GetCapabilities&version=1.3.0",
+      "https://web.dzs.hr/Hrv/about_us/Legals/Open%20Licence.pdf"
+    ]
+  },
+  "tiles": {
+    "format": "image/png"
+  },
+  "url": "https://geoportal.dgu.hr/services/inspire/orthophoto_lidar_2022_2023/wms"
+}

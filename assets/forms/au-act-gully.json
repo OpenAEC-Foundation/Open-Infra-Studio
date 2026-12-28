@@ -1,0 +1,2875 @@
+{
+  "attribution": "© Australian Capital Territory, CC BY 4.0",
+  "axis_order": "auto",
+  "check": {
+    "by": "checker-bo-four",
+    "checked": "2026-12-22T19:08:20.168485584+01:00",
+    "digest": "b4ebde0ece51cfcc",
+    "expect": {
+      "count": [
+        112,
+        170
+      ],
+      "values": [
+        {
+          "datum": "EPSG:5711",
+          "equals": 598.77,
+          "id": "SMP12906",
+          "property": "grate_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 1.79,
+          "id": "SMP12906",
+          "property": "depth",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 570.729,
+          "id": "SMP91110",
+          "property": "grate_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 0.911,
+          "id": "SMP91110",
+          "property": "depth",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 571.494,
+          "id": "SMP91158",
+          "property": "grate_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 1.237,
+          "id": "SMP91158",
+          "property": "depth",
+          "tolerance": 0.0005
+        },
+        {
+          "datum": "EPSG:5711",
+          "equals": 575.44,
+          "id": "SMP12875",
+          "property": "grate_level",
+          "tolerance": 0.0005
+        },
+        {
+          "equals": 1.04,
+          "id": "SMP12875",
+          "property": "depth",
+          "tolerance": 0.0005
+        }
+      ]
+    },
+    "result": "141 objects, 11 pieces of evidence found",
+    "sample": {
+      "area": [
+        694000,
+        6096000,
+        694800,
+        6096800
+      ],
+      "crs": "EPSG:7855"
+    }
+  },
+  "coverage": {
+    "box": [
+      148.76,
+      -35.93,
+      149.4,
+      -35.12
+    ]
+  },
+  "delivery": "objects",
+  "filled_by": "agent-asia-oceania",
+  "form": 1,
+  "id": "au-act-gully",
+  "layers": [
+    {
+      "filter": [
+        {
+          "field": "ASSET_SUB_TYPE",
+          "op": "in",
+          "value": [
+            "R SUMP",
+            "QS SUMP",
+            "QD SUMP",
+            "PLANTATION SUMP",
+            "GRATED SUMP",
+            "PD SUMP",
+            "KERB INLET SUMP",
+            "PS SUMP",
+            "MEDIAN GULLY PIT",
+            "SPECIAL INLET STRUCTURE",
+            "LINTEL SUMP",
+            "DROP INLET STRUCTURE",
+            "TABLE DRAIN GULLY PIT",
+            "R-TYPE SUMP"
+          ]
+        }
+      ],
+      "name": "2"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "field ASSET_ID",
+        "says": "ASSET_ID"
+      },
+      "kind": {
+        "at": "layer",
+        "says": "This point dataset shows the locations of Stormwater Sumps in the Australian Capital Territory"
+      },
+      "properties.depth": {
+        "at": "field DEPTH",
+        "says": "DEPTH"
+      },
+      "properties.depth.defined": {
+        "at": "field DEPTH",
+        "says": "DEPTH"
+      },
+      "properties.depth.missing": {
+        "measured": {
+          "first": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_Sump_Assets/FeatureServer/2",
+              "unit": "m"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "median depth of the five nearest sumps within 150 m minus DEPTH lies within 1 m for 28 of 30 sumps with another depth and for 3 of 30 sumps whose DEPTH is 0; of the 232 zeros in the layer 221 have no SURFACE_LEVEL either",
+            "rows": [
+              {
+                "id": "SMP91638",
+                "reference": 1.51,
+                "value": 0
+              },
+              {
+                "id": "SMP91566",
+                "reference": 1.34,
+                "value": 0
+              },
+              {
+                "id": "SMP02760",
+                "reference": 1.348,
+                "value": 0
+              },
+              {
+                "id": "SMP02838",
+                "reference": 1,
+                "value": 0
+              },
+              {
+                "id": "SMP87394",
+                "reference": 1.494,
+                "value": 0
+              },
+              {
+                "id": "SMP90262",
+                "reference": 1.4,
+                "value": 0
+              },
+              {
+                "id": "SMP92068",
+                "reference": 1.854,
+                "value": 0
+              },
+              {
+                "id": "SMP65720",
+                "reference": 1,
+                "value": 0
+              },
+              {
+                "id": "SMP17825",
+                "reference": 1.77,
+                "value": 0
+              },
+              {
+                "id": "SMP36015",
+                "reference": 0.95,
+                "value": 0
+              },
+              {
+                "id": "SMP90954",
+                "reference": 1.07,
+                "value": 0
+              },
+              {
+                "id": "SMP91553",
+                "reference": 1.521,
+                "value": 0
+              },
+              {
+                "id": "SMP91631",
+                "reference": 1.273,
+                "value": 0
+              },
+              {
+                "id": "SMP91636",
+                "reference": 1.192,
+                "value": 0
+              },
+              {
+                "id": "SMP92035",
+                "reference": 1.48,
+                "value": 0
+              },
+              {
+                "id": "SMP91634",
+                "reference": 1.192,
+                "value": 0
+              },
+              {
+                "id": "SMP92046",
+                "reference": 1.29,
+                "value": 0
+              },
+              {
+                "id": "SMP92027",
+                "reference": 1.3,
+                "value": 0
+              },
+              {
+                "id": "SMP92019",
+                "reference": 1.3,
+                "value": 0
+              },
+              {
+                "id": "SMP92056",
+                "reference": 1.25,
+                "value": 0
+              },
+              {
+                "id": "SMP90952",
+                "reference": 1.08,
+                "value": 0
+              },
+              {
+                "id": "SMP90955",
+                "reference": 1.07,
+                "value": 0
+              },
+              {
+                "id": "SMP89426",
+                "reference": 1.07,
+                "value": 0
+              },
+              {
+                "id": "SMP91538",
+                "reference": 1.427,
+                "value": 0
+              },
+              {
+                "id": "SMP90958",
+                "reference": 1.22,
+                "value": 0
+              },
+              {
+                "id": "SMP05070",
+                "reference": 1.854,
+                "value": 0
+              },
+              {
+                "id": "SMP92057",
+                "reference": 1.25,
+                "value": 0
+              },
+              {
+                "id": "SMP92044",
+                "reference": 1.48,
+                "value": 0
+              },
+              {
+                "id": "SMP03379",
+                "reference": 1.58,
+                "value": 0
+              },
+              {
+                "id": "SMP92036",
+                "reference": 1.48,
+                "value": 0
+              },
+              {
+                "id": "SMP79063",
+                "reference": 1.1,
+                "value": 2.89
+              },
+              {
+                "id": "SMP67892",
+                "reference": 1.02,
+                "value": 1.24
+              },
+              {
+                "id": "SMP66508",
+                "reference": 2.39,
+                "value": 2.25
+              },
+              {
+                "id": "SMP93446",
+                "reference": 1,
+                "value": 1.25
+              },
+              {
+                "id": "SMP82544",
+                "reference": 1.48,
+                "value": 1.95
+              },
+              {
+                "id": "SMP81856",
+                "reference": 1.68,
+                "value": 0.53
+              },
+              {
+                "id": "SMP91061",
+                "reference": 1.028,
+                "value": 0.879
+              },
+              {
+                "id": "SMP79210",
+                "reference": 1.81,
+                "value": 1.65
+              },
+              {
+                "id": "SMP68018",
+                "reference": 0.85,
+                "value": 1.21
+              },
+              {
+                "id": "SMP77364",
+                "reference": 1.683,
+                "value": 1.6
+              },
+              {
+                "id": "SMP90776",
+                "reference": 1.09,
+                "value": 1.045
+              },
+              {
+                "id": "SMP65333",
+                "reference": 1.33,
+                "value": 1.59
+              },
+              {
+                "id": "SMP77696",
+                "reference": 1.87,
+                "value": 1.52
+              },
+              {
+                "id": "SMP87714",
+                "reference": 1.56,
+                "value": 1.4
+              },
+              {
+                "id": "SMP64773",
+                "reference": 1.88,
+                "value": 1.9
+              },
+              {
+                "id": "SMP64806",
+                "reference": 1.48,
+                "value": 1.55
+              },
+              {
+                "id": "SMP77567",
+                "reference": 1.94,
+                "value": 1.88
+              },
+              {
+                "id": "SMP00601",
+                "reference": 1.2,
+                "value": 1.2
+              },
+              {
+                "id": "SMP06115",
+                "reference": 1.23,
+                "value": 0.72
+              },
+              {
+                "id": "SMP94432",
+                "reference": 1.283,
+                "value": 1.414
+              },
+              {
+                "id": "SMP65313",
+                "reference": 0.71,
+                "value": 0.65
+              },
+              {
+                "id": "SMP77742",
+                "reference": 1.48,
+                "value": 1.28
+              },
+              {
+                "id": "SMP90783",
+                "reference": 1.05,
+                "value": 1.283
+              },
+              {
+                "id": "SMP94449",
+                "reference": 1.07,
+                "value": 0.842
+              },
+              {
+                "id": "SMP12882",
+                "reference": 0.96,
+                "value": 0.86
+              },
+              {
+                "id": "SMP79127",
+                "reference": 1.69,
+                "value": 1.28
+              },
+              {
+                "id": "SMP82055",
+                "reference": 1.67,
+                "value": 1.67
+              },
+              {
+                "id": "SMP12875",
+                "reference": 1.25,
+                "value": 1.04
+              },
+              {
+                "id": "SMP66883",
+                "reference": 1.55,
+                "value": 1.64
+              },
+              {
+                "id": "SMP06277",
+                "reference": 1.22,
+                "value": 0.99
+              }
+            ],
+            "sample": {
+              "area": [
+                670000,
+                6070000,
+                710000,
+                6110000
+              ],
+              "crs": "EPSG:7855"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_Sump_Assets/FeatureServer/2",
+              "unit": "m"
+            },
+            "by": "checker-bo-one",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "other sumps than in first: median depth of the five nearest sumps within 150 m minus DEPTH lies within 1 m for 29 of 30 sumps with another depth and for 2 of 30 sumps whose DEPTH is 0",
+            "rows": [
+              {
+                "id": "SMP24347",
+                "reference": 0.6,
+                "value": 0
+              },
+              {
+                "id": "SMP92024",
+                "reference": 1.23,
+                "value": 0
+              },
+              {
+                "id": "SMP92031",
+                "reference": 1.35,
+                "value": 0
+              },
+              {
+                "id": "SMP91546",
+                "reference": 1.521,
+                "value": 0
+              },
+              {
+                "id": "SMP91539",
+                "reference": 1.427,
+                "value": 0
+              },
+              {
+                "id": "SMP91577",
+                "reference": 1.22,
+                "value": 0
+              },
+              {
+                "id": "SMP91641",
+                "reference": 1.51,
+                "value": 0
+              },
+              {
+                "id": "SMP91621",
+                "reference": 1.306,
+                "value": 0
+              },
+              {
+                "id": "SMP92047",
+                "reference": 1.29,
+                "value": 0
+              },
+              {
+                "id": "SMP90951",
+                "reference": 1.553,
+                "value": 0
+              },
+              {
+                "id": "SMP92039",
+                "reference": 1.48,
+                "value": 0
+              },
+              {
+                "id": "SMP05016",
+                "reference": 1.37,
+                "value": 0
+              },
+              {
+                "id": "SMP12062",
+                "reference": 1.004,
+                "value": 0
+              },
+              {
+                "id": "SMP92037",
+                "reference": 1.48,
+                "value": 0
+              },
+              {
+                "id": "SMP91640",
+                "reference": 1.044,
+                "value": 0
+              },
+              {
+                "id": "SMP36018",
+                "reference": 0.956,
+                "value": 0
+              },
+              {
+                "id": "SMP90959",
+                "reference": 1.22,
+                "value": 0
+              },
+              {
+                "id": "SMP91551",
+                "reference": 1.427,
+                "value": 0
+              },
+              {
+                "id": "SMP03831",
+                "reference": 1.7,
+                "value": 0
+              },
+              {
+                "id": "SMP92058",
+                "reference": 1.25,
+                "value": 0
+              },
+              {
+                "id": "SMP91617",
+                "reference": 1.502,
+                "value": 0
+              },
+              {
+                "id": "SMP92023",
+                "reference": 1.23,
+                "value": 0
+              },
+              {
+                "id": "SMP36014",
+                "reference": 1.677,
+                "value": 0
+              },
+              {
+                "id": "SMP91567",
+                "reference": 1.367,
+                "value": 0
+              },
+              {
+                "id": "SMP91554",
+                "reference": 1.521,
+                "value": 0
+              },
+              {
+                "id": "SMP91599",
+                "reference": 2.039,
+                "value": 0
+              },
+              {
+                "id": "SMP91559",
+                "reference": 1.42,
+                "value": 0
+              },
+              {
+                "id": "SMP92060",
+                "reference": 1.25,
+                "value": 0
+              },
+              {
+                "id": "SMP39618",
+                "reference": 1.48,
+                "value": 0
+              },
+              {
+                "id": "SMP91575",
+                "reference": 1.22,
+                "value": 0
+              },
+              {
+                "id": "SMP88342",
+                "reference": 1.81,
+                "value": 1.4
+              },
+              {
+                "id": "SMP32454",
+                "reference": 1.37,
+                "value": 1.57
+              },
+              {
+                "id": "SMP23527",
+                "reference": 1.41,
+                "value": 1.44
+              },
+              {
+                "id": "SMP34758",
+                "reference": 1.44,
+                "value": 1.43
+              },
+              {
+                "id": "SMP88095",
+                "reference": 1.524,
+                "value": 0.6
+              },
+              {
+                "id": "SMP16513",
+                "reference": 1.2,
+                "value": 1.38
+              },
+              {
+                "id": "SMP34875",
+                "reference": 1.21,
+                "value": 1.49
+              },
+              {
+                "id": "SMP08419",
+                "reference": 2.08,
+                "value": 0.91
+              },
+              {
+                "id": "SMP38898",
+                "reference": 1.55,
+                "value": 1.5
+              },
+              {
+                "id": "SMP32049",
+                "reference": 1.29,
+                "value": 1.29
+              },
+              {
+                "id": "SMP85303",
+                "reference": 1.57,
+                "value": 0.93
+              },
+              {
+                "id": "SMP17434",
+                "reference": 1.39,
+                "value": 1.67
+              },
+              {
+                "id": "SMP24214",
+                "reference": 1.29,
+                "value": 0.95
+              },
+              {
+                "id": "SMP65527",
+                "reference": 1.23,
+                "value": 1.4
+              },
+              {
+                "id": "SMP34677",
+                "reference": 1.26,
+                "value": 1.15
+              },
+              {
+                "id": "SMP55231",
+                "reference": 1.382,
+                "value": 1.62
+              },
+              {
+                "id": "SMP65414",
+                "reference": 1.5,
+                "value": 1.35
+              },
+              {
+                "id": "SMP29058",
+                "reference": 1.99,
+                "value": 1.78
+              },
+              {
+                "id": "SMP56521",
+                "reference": 1.36,
+                "value": 1.49
+              },
+              {
+                "id": "SMP16546",
+                "reference": 1.2,
+                "value": 1.65
+              },
+              {
+                "id": "SMP08530",
+                "reference": 1.74,
+                "value": 1.55
+              },
+              {
+                "id": "SMP32910",
+                "reference": 1.4,
+                "value": 1.4
+              },
+              {
+                "id": "SMP29079",
+                "reference": 1.9,
+                "value": 1.4
+              },
+              {
+                "id": "SMP55605",
+                "reference": 1.27,
+                "value": 1.22
+              },
+              {
+                "id": "SMP32921",
+                "reference": 1.32,
+                "value": 1.29
+              },
+              {
+                "id": "SMP57082",
+                "reference": 1.35,
+                "value": 1.42
+              },
+              {
+                "id": "SMP92762",
+                "reference": 1.04,
+                "value": 1.729
+              },
+              {
+                "id": "SMP57393",
+                "reference": 1.62,
+                "value": 1.82
+              },
+              {
+                "id": "SMP23533",
+                "reference": 1.2,
+                "value": 1.79
+              },
+              {
+                "id": "SMP08252",
+                "reference": 0.82,
+                "value": 1.34
+              }
+            ],
+            "sample": {
+              "area": [
+                670000,
+                6070000,
+                710000,
+                6110000
+              ],
+              "crs": "EPSG:7855"
+            }
+          }
+        }
+      },
+      "properties.depth.unit": {
+        "measured": {
+          "accuracy": 0.05,
+          "first": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_Sump_Assets/FeatureServer/2",
+              "unit": "m"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -0.05,
+              0.05
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "the sump's own SURFACE_LEVEL minus INVERT_LEVEL (both with unit Metre) minus DEPTH lies within 0.05 m for 59 of 60; in the whole layer for 55157 of 56349 sumps that give all three",
+            "rows": [
+              {
+                "id": "SMP94482",
+                "reference": 1.57,
+                "value": 1.57
+              },
+              {
+                "id": "SMP79151",
+                "reference": 0.81,
+                "value": 1.81
+              },
+              {
+                "id": "SMP88321",
+                "reference": 2.444,
+                "value": 2.4
+              },
+              {
+                "id": "SMP90296",
+                "reference": 1.407,
+                "value": 1.407
+              },
+              {
+                "id": "SMP30399",
+                "reference": 1.53,
+                "value": 1.53
+              },
+              {
+                "id": "SMP61383",
+                "reference": 1.43,
+                "value": 1.43
+              },
+              {
+                "id": "SMP67061",
+                "reference": 1.37,
+                "value": 1.37
+              },
+              {
+                "id": "SMP94233",
+                "reference": 1.849,
+                "value": 1.849
+              },
+              {
+                "id": "SMP05111",
+                "reference": 10.14,
+                "value": 10.14
+              },
+              {
+                "id": "SMP81606",
+                "reference": 1.54,
+                "value": 1.54
+              },
+              {
+                "id": "SMP06168",
+                "reference": 1.89,
+                "value": 1.89
+              },
+              {
+                "id": "SMP67036",
+                "reference": 1.32,
+                "value": 1.32
+              },
+              {
+                "id": "SMP67025",
+                "reference": 1.29,
+                "value": 1.29
+              },
+              {
+                "id": "SMP66901",
+                "reference": 1.8,
+                "value": 1.8
+              },
+              {
+                "id": "SMP04474",
+                "reference": 1.27,
+                "value": 1.27
+              },
+              {
+                "id": "SMP91169",
+                "reference": 1.987,
+                "value": 1.987
+              },
+              {
+                "id": "SMP00228",
+                "reference": 0.82,
+                "value": 0.82
+              },
+              {
+                "id": "SMP81860",
+                "reference": 1.14,
+                "value": 1.14
+              },
+              {
+                "id": "SMP88056",
+                "reference": 1.324,
+                "value": 1.324
+              },
+              {
+                "id": "SMP66574",
+                "reference": 1.4,
+                "value": 1.4
+              },
+              {
+                "id": "SMP65332",
+                "reference": 1.32,
+                "value": 1.32
+              },
+              {
+                "id": "SMP79208",
+                "reference": 1.82,
+                "value": 1.81
+              },
+              {
+                "id": "SMP91147",
+                "reference": 1.08,
+                "value": 1.08
+              },
+              {
+                "id": "SMP67064",
+                "reference": 1.56,
+                "value": 1.56
+              },
+              {
+                "id": "SMP79225",
+                "reference": 1.72,
+                "value": 1.72
+              },
+              {
+                "id": "SMP65753",
+                "reference": 1.64,
+                "value": 1.65
+              },
+              {
+                "id": "SMP82438",
+                "reference": 1.21,
+                "value": 1.21
+              },
+              {
+                "id": "SMP45429",
+                "reference": 1.02,
+                "value": 1.02
+              },
+              {
+                "id": "SMP13015",
+                "reference": 1.07,
+                "value": 1.07
+              },
+              {
+                "id": "SMP67022",
+                "reference": 1.34,
+                "value": 1.34
+              },
+              {
+                "id": "SMP77693",
+                "reference": 1.98,
+                "value": 1.98
+              },
+              {
+                "id": "SMP61127",
+                "reference": 1.72,
+                "value": 1.72
+              },
+              {
+                "id": "SMP00578",
+                "reference": 1.0,
+                "value": 1
+              },
+              {
+                "id": "SMP04524",
+                "reference": 1.1,
+                "value": 1.1
+              },
+              {
+                "id": "SMP94435",
+                "reference": 1.067,
+                "value": 1.067
+              },
+              {
+                "id": "SMP67012",
+                "reference": 2.18,
+                "value": 2.18
+              },
+              {
+                "id": "SMP67023",
+                "reference": 1.3,
+                "value": 1.3
+              },
+              {
+                "id": "SMP89735",
+                "reference": 2.662,
+                "value": 2.662
+              },
+              {
+                "id": "SMP00191",
+                "reference": 1.07,
+                "value": 1.07
+              },
+              {
+                "id": "SMP12718",
+                "reference": 1.26,
+                "value": 1.26
+              },
+              {
+                "id": "SMP77953",
+                "reference": 2.54,
+                "value": 2.54
+              },
+              {
+                "id": "SMP66869",
+                "reference": 1.19,
+                "value": 1.2
+              },
+              {
+                "id": "SMP76067",
+                "reference": 1.25,
+                "value": 1.25
+              },
+              {
+                "id": "SMP91086",
+                "reference": 1.443,
+                "value": 1.443
+              },
+              {
+                "id": "SMP77719",
+                "reference": 1.49,
+                "value": 1.49
+              },
+              {
+                "id": "SMP60413",
+                "reference": 1.62,
+                "value": 1.62
+              },
+              {
+                "id": "SMP91057",
+                "reference": 1.119,
+                "value": 1.119
+              },
+              {
+                "id": "SMP65763",
+                "reference": 1.4,
+                "value": 1.4
+              },
+              {
+                "id": "SMP82422",
+                "reference": 1.33,
+                "value": 1.33
+              },
+              {
+                "id": "SMP77946",
+                "reference": 1.81,
+                "value": 1.81
+              },
+              {
+                "id": "SMP87796",
+                "reference": 1.28,
+                "value": 1.28
+              },
+              {
+                "id": "SMP90980",
+                "reference": 1.06,
+                "value": 1.06
+              },
+              {
+                "id": "SMP79740",
+                "reference": 2.31,
+                "value": 2.31
+              },
+              {
+                "id": "SMP04883",
+                "reference": 1.54,
+                "value": 1.54
+              },
+              {
+                "id": "SMP05107",
+                "reference": 4.67,
+                "value": 4.67
+              },
+              {
+                "id": "SMP66966",
+                "reference": 1.93,
+                "value": 1.93
+              },
+              {
+                "id": "SMP90109",
+                "reference": 0.63,
+                "value": 0.63
+              },
+              {
+                "id": "SMP90466",
+                "reference": 1.002,
+                "value": 1.002
+              },
+              {
+                "id": "SMP79767",
+                "reference": 1.78,
+                "value": 1.78
+              },
+              {
+                "id": "SMP06281",
+                "reference": 1.8,
+                "value": 1.8
+              }
+            ],
+            "sample": {
+              "area": [
+                690000,
+                6092000,
+                698000,
+                6100000
+              ],
+              "crs": "EPSG:7855"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_Sump_Assets/FeatureServer/2",
+              "unit": "m"
+            },
+            "by": "checker-bo-one",
+            "expect": [
+              -0.05,
+              0.05
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "the sump's own SURFACE_LEVEL minus INVERT_LEVEL minus DEPTH lies within 0.05 m for 60 of 60; in this area for 10420 of 10459 sumps that give all three; DEPTH_UNIT says Metre",
+            "rows": [
+              {
+                "id": "SMP34147",
+                "reference": 1.22,
+                "value": 1.22
+              },
+              {
+                "id": "SMP39042",
+                "reference": 1.38,
+                "value": 1.38
+              },
+              {
+                "id": "SMP56650",
+                "reference": 1.45,
+                "value": 1.45
+              },
+              {
+                "id": "SMP33205",
+                "reference": 1.34,
+                "value": 1.33
+              },
+              {
+                "id": "SMP40880",
+                "reference": 1.69,
+                "value": 1.69
+              },
+              {
+                "id": "SMP08641",
+                "reference": 1.1,
+                "value": 1.1
+              },
+              {
+                "id": "SMP45974",
+                "reference": 1.47,
+                "value": 1.47
+              },
+              {
+                "id": "SMP65496",
+                "reference": 1.22,
+                "value": 1.22
+              },
+              {
+                "id": "SMP93598",
+                "reference": 1.03,
+                "value": 1.03
+              },
+              {
+                "id": "SMP37134",
+                "reference": 2.07,
+                "value": 2.07
+              },
+              {
+                "id": "SMP55411",
+                "reference": 1.4,
+                "value": 1.4
+              },
+              {
+                "id": "SMP34231",
+                "reference": 1.81,
+                "value": 1.8
+              },
+              {
+                "id": "SMP48707",
+                "reference": 1.399,
+                "value": 1.399
+              },
+              {
+                "id": "SMP16786",
+                "reference": 1.03,
+                "value": 1.03
+              },
+              {
+                "id": "SMP32019",
+                "reference": 1.37,
+                "value": 1.37
+              },
+              {
+                "id": "SMP49410",
+                "reference": 1.44,
+                "value": 1.44
+              },
+              {
+                "id": "SMP09188",
+                "reference": 1.44,
+                "value": 1.44
+              },
+              {
+                "id": "SMP17414",
+                "reference": 1.39,
+                "value": 1.38
+              },
+              {
+                "id": "SMP32654",
+                "reference": 1.22,
+                "value": 1.21
+              },
+              {
+                "id": "SMP56007",
+                "reference": 1.85,
+                "value": 1.85
+              },
+              {
+                "id": "SMP39095",
+                "reference": 1.39,
+                "value": 1.39
+              },
+              {
+                "id": "SMP17111",
+                "reference": 1.78,
+                "value": 1.78
+              },
+              {
+                "id": "SMP17496",
+                "reference": 1.53,
+                "value": 1.53
+              },
+              {
+                "id": "SMP41241",
+                "reference": 1.2,
+                "value": 1.2
+              },
+              {
+                "id": "SMP23540",
+                "reference": 1.2,
+                "value": 1.2
+              },
+              {
+                "id": "SMP29481",
+                "reference": 1.63,
+                "value": 1.63
+              },
+              {
+                "id": "SMP63071",
+                "reference": 1.2,
+                "value": 1.2
+              },
+              {
+                "id": "SMP32200",
+                "reference": 1.82,
+                "value": 1.81
+              },
+              {
+                "id": "SMP32563",
+                "reference": 1.37,
+                "value": 1.36
+              },
+              {
+                "id": "SMP46364",
+                "reference": 1.43,
+                "value": 1.43
+              },
+              {
+                "id": "SMP32801",
+                "reference": 2.06,
+                "value": 2.06
+              },
+              {
+                "id": "SMP34427",
+                "reference": 1.98,
+                "value": 1.98
+              },
+              {
+                "id": "SMP41370",
+                "reference": 1.57,
+                "value": 1.57
+              },
+              {
+                "id": "SMP55846",
+                "reference": 1.18,
+                "value": 1.18
+              },
+              {
+                "id": "SMP17246",
+                "reference": 1.6,
+                "value": 1.59
+              },
+              {
+                "id": "SMP41517",
+                "reference": 1.56,
+                "value": 1.56
+              },
+              {
+                "id": "SMP09553",
+                "reference": 1.53,
+                "value": 1.52
+              },
+              {
+                "id": "SMP37107",
+                "reference": 1.18,
+                "value": 1.18
+              },
+              {
+                "id": "SMP23696",
+                "reference": 1.35,
+                "value": 1.35
+              },
+              {
+                "id": "SMP80308",
+                "reference": 1.67,
+                "value": 1.67
+              },
+              {
+                "id": "SMP55476",
+                "reference": 1.21,
+                "value": 1.21
+              },
+              {
+                "id": "SMP17485",
+                "reference": 1.51,
+                "value": 1.5
+              },
+              {
+                "id": "SMP55981",
+                "reference": 1.33,
+                "value": 1.33
+              },
+              {
+                "id": "SMP55529",
+                "reference": 1.21,
+                "value": 1.21
+              },
+              {
+                "id": "SMP16536",
+                "reference": 1.2,
+                "value": 1.2
+              },
+              {
+                "id": "SMP85901",
+                "reference": 0.6,
+                "value": 0.6
+              },
+              {
+                "id": "SMP80647",
+                "reference": 1.18,
+                "value": 1.18
+              },
+              {
+                "id": "SMP38998",
+                "reference": 1.5,
+                "value": 1.5
+              },
+              {
+                "id": "SMP17337",
+                "reference": 1.86,
+                "value": 1.85
+              },
+              {
+                "id": "SMP16413",
+                "reference": 1.28,
+                "value": 1.28
+              },
+              {
+                "id": "SMP16193",
+                "reference": 0.84,
+                "value": 0.84
+              },
+              {
+                "id": "SMP55288",
+                "reference": 1.44,
+                "value": 1.44
+              },
+              {
+                "id": "SMP34242",
+                "reference": 1.52,
+                "value": 1.51
+              },
+              {
+                "id": "SMP57354",
+                "reference": 2.53,
+                "value": 2.53
+              },
+              {
+                "id": "SMP33336",
+                "reference": 0.91,
+                "value": 0.91
+              },
+              {
+                "id": "SMP33368",
+                "reference": 1.46,
+                "value": 1.46
+              },
+              {
+                "id": "SMP56352",
+                "reference": 1.46,
+                "value": 1.46
+              },
+              {
+                "id": "SMP34502",
+                "reference": 1.32,
+                "value": 1.32
+              },
+              {
+                "id": "SMP08175",
+                "reference": 1.24,
+                "value": 1.23
+              },
+              {
+                "id": "SMP49296",
+                "reference": 0.89,
+                "value": 0.89
+              }
+            ],
+            "sample": {
+              "area": [
+                686000,
+                6078000,
+                694000,
+                6086000
+              ],
+              "crs": "EPSG:7855"
+            }
+          }
+        }
+      },
+      "properties.grate_level": {
+        "at": "field SURFACE_LEVEL",
+        "says": "SURFACE_LEVEL"
+      },
+      "properties.grate_level.datum": {
+        "measured": {
+          "accuracy": 1.1,
+          "first": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3",
+              "datum": "EPSG:5711",
+              "said": {
+                "at": "page https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3/query?where=RL_DATUM%3D%27AHD71%27&outFields=RL_DATUM,REDUCED_LEVEL&resultRecordCount=1&f=json",
+                "says": "AHD71"
+              },
+              "unit": "m"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "level of the ACT survey control mark (RL_DATUM AHD71) nearest to the sump, at most 12 m away, minus SURFACE_LEVEL lies within 1 m for 59 of 60 sumps, median 0.01 m",
+            "rows": [
+              {
+                "id": "SMP81577",
+                "reference": 611.581,
+                "value": 611.59
+              },
+              {
+                "id": "SMP79151",
+                "reference": 618.166,
+                "value": 617.18
+              },
+              {
+                "id": "SMP91088",
+                "reference": 567.094,
+                "value": 567.17
+              },
+              {
+                "id": "SMP13001",
+                "reference": 574.33,
+                "value": 574.43
+              },
+              {
+                "id": "SMP04474",
+                "reference": 570.498,
+                "value": 570.64
+              },
+              {
+                "id": "SMP60848",
+                "reference": 610.446,
+                "value": 610.49
+              },
+              {
+                "id": "SMP79175",
+                "reference": 605.194,
+                "value": 604.97
+              },
+              {
+                "id": "SMP62558",
+                "reference": 597.14,
+                "value": 597.22
+              },
+              {
+                "id": "SMP91975",
+                "reference": 576.579,
+                "value": 576.6
+              },
+              {
+                "id": "SMP64788",
+                "reference": 607.417,
+                "value": 607.12
+              },
+              {
+                "id": "SMP65708",
+                "reference": 595.682,
+                "value": 595.42
+              },
+              {
+                "id": "SMP77748",
+                "reference": 614.445,
+                "value": 614.77
+              },
+              {
+                "id": "SMP06388",
+                "reference": 612.185,
+                "value": 611.3
+              },
+              {
+                "id": "SMP79232",
+                "reference": 600.12,
+                "value": 599.34
+              },
+              {
+                "id": "SMP77568",
+                "reference": 615.737,
+                "value": 615.56
+              },
+              {
+                "id": "SMP94897",
+                "reference": 570.1,
+                "value": 570.289
+              },
+              {
+                "id": "SMP88079",
+                "reference": 611.136,
+                "value": 611.101
+              },
+              {
+                "id": "SMP79736",
+                "reference": 593.261,
+                "value": 593.08
+              },
+              {
+                "id": "SMP64681",
+                "reference": 612.264,
+                "value": 611.77
+              },
+              {
+                "id": "SMP91044",
+                "reference": 568.12,
+                "value": 568.179
+              },
+              {
+                "id": "SMP06215",
+                "reference": 599.785,
+                "value": 599.78
+              },
+              {
+                "id": "SMP61388",
+                "reference": 594.396,
+                "value": 594.13
+              },
+              {
+                "id": "SMP81606",
+                "reference": 604.122,
+                "value": 604.7
+              },
+              {
+                "id": "SMP64790",
+                "reference": 606.859,
+                "value": 606.73
+              },
+              {
+                "id": "SMP79174",
+                "reference": 605.194,
+                "value": 605.47
+              },
+              {
+                "id": "SMP64696",
+                "reference": 603.788,
+                "value": 603.92
+              },
+              {
+                "id": "SMP91132",
+                "reference": 573.109,
+                "value": 573.039
+              },
+              {
+                "id": "SMP04884",
+                "reference": 611.097,
+                "value": 611.45
+              },
+              {
+                "id": "SMP73729",
+                "reference": 608.462,
+                "value": 608.18
+              },
+              {
+                "id": "SMP74195",
+                "reference": 565.722,
+                "value": 565.69
+              },
+              {
+                "id": "SMP06401",
+                "reference": 587.683,
+                "value": 587.6
+              },
+              {
+                "id": "SMP45433",
+                "reference": 567.218,
+                "value": 567.2
+              },
+              {
+                "id": "SMP79061",
+                "reference": 565.879,
+                "value": 565.6
+              },
+              {
+                "id": "SMP81948",
+                "reference": 565.485,
+                "value": 565.3
+              },
+              {
+                "id": "SMP88062",
+                "reference": 608.974,
+                "value": 608.593
+              },
+              {
+                "id": "SMP12900",
+                "reference": 571.797,
+                "value": 571.76
+              },
+              {
+                "id": "SMP12774",
+                "reference": 574.206,
+                "value": 575.16
+              },
+              {
+                "id": "SMP81595",
+                "reference": 608.123,
+                "value": 608.2
+              },
+              {
+                "id": "SMP64796",
+                "reference": 613.353,
+                "value": 612.93
+              },
+              {
+                "id": "SMP60861",
+                "reference": 610.942,
+                "value": 610.77
+              },
+              {
+                "id": "SMP91157",
+                "reference": 573.123,
+                "value": 573.149
+              },
+              {
+                "id": "SMP61374",
+                "reference": 598.129,
+                "value": 598.32
+              },
+              {
+                "id": "SMP62535",
+                "reference": 601.933,
+                "value": 601.85
+              },
+              {
+                "id": "SMP77370",
+                "reference": 568.298,
+                "value": 568.52
+              },
+              {
+                "id": "SMP79743",
+                "reference": 597.957,
+                "value": 598.49
+              },
+              {
+                "id": "SMP77592",
+                "reference": 610.521,
+                "value": 613.76
+              },
+              {
+                "id": "SMP61380",
+                "reference": 596.902,
+                "value": 597.24
+              },
+              {
+                "id": "SMP60877",
+                "reference": 613.769,
+                "value": 613.79
+              },
+              {
+                "id": "SMP04878",
+                "reference": 600.457,
+                "value": 600.54
+              },
+              {
+                "id": "SMP81580",
+                "reference": 611.581,
+                "value": 611.5
+              },
+              {
+                "id": "SMP88048",
+                "reference": 606.606,
+                "value": 606.599
+              },
+              {
+                "id": "SMP64804",
+                "reference": 608.15,
+                "value": 608.1
+              },
+              {
+                "id": "SMP64677",
+                "reference": 603.788,
+                "value": 603.78
+              },
+              {
+                "id": "SMP65699",
+                "reference": 592.225,
+                "value": 592.41
+              },
+              {
+                "id": "SMP62610",
+                "reference": 564.694,
+                "value": 564.73
+              },
+              {
+                "id": "SMP67819",
+                "reference": 567.75,
+                "value": 567.96
+              },
+              {
+                "id": "SMP61445",
+                "reference": 596.668,
+                "value": 596.66
+              },
+              {
+                "id": "SMP06291",
+                "reference": 608.15,
+                "value": 608.4
+              },
+              {
+                "id": "SMP06217",
+                "reference": 599.785,
+                "value": 599.35
+              },
+              {
+                "id": "SMP77351",
+                "reference": 567.439,
+                "value": 567.64
+              }
+            ],
+            "sample": {
+              "area": [
+                690000,
+                6092000,
+                698000,
+                6100000
+              ],
+              "crs": "EPSG:7855"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3",
+              "datum": "EPSG:5711",
+              "said": {
+                "at": "page https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3/query?where=RL_DATUM%3D%27AHD71%27&outFields=RL_DATUM,REDUCED_LEVEL&resultRecordCount=1&f=json",
+                "says": "AHD71"
+              },
+              "unit": "m"
+            },
+            "by": "checker-bo-one",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "level of the ACT survey control mark (RL_DATUM AHD71) nearest to the sump, at most 12 m away, minus SURFACE_LEVEL lies within 1 m for 55 of 60 sumps, median -0.02 m",
+            "rows": [
+              {
+                "id": "SMP32520",
+                "reference": 608.263,
+                "value": 610.49
+              },
+              {
+                "id": "SMP09523",
+                "reference": 620.441,
+                "value": 620.51
+              },
+              {
+                "id": "SMP40911",
+                "reference": 582.825,
+                "value": 582.77
+              },
+              {
+                "id": "SMP32613",
+                "reference": 576.955,
+                "value": 591.29
+              },
+              {
+                "id": "SMP46406",
+                "reference": 598.101,
+                "value": 597.68
+              },
+              {
+                "id": "SMP33805",
+                "reference": 611.639,
+                "value": 611.58
+              },
+              {
+                "id": "SMP34959",
+                "reference": 624.34,
+                "value": 625.68
+              },
+              {
+                "id": "SMP50935",
+                "reference": 595.551,
+                "value": 595.62
+              },
+              {
+                "id": "SMP09359",
+                "reference": 640.098,
+                "value": 639.79
+              },
+              {
+                "id": "SMP16197",
+                "reference": 656.848,
+                "value": 657.31
+              },
+              {
+                "id": "SMP34415",
+                "reference": 620.01,
+                "value": 620.01
+              },
+              {
+                "id": "SMP41272",
+                "reference": 615.326,
+                "value": 615.36
+              },
+              {
+                "id": "SMP34686",
+                "reference": 611.682,
+                "value": 611.87
+              },
+              {
+                "id": "SMP32480",
+                "reference": 591.97,
+                "value": 592.07
+              },
+              {
+                "id": "SMP15854",
+                "reference": 684.805,
+                "value": 684.9
+              },
+              {
+                "id": "SMP60735",
+                "reference": 668.415,
+                "value": 667.82
+              },
+              {
+                "id": "SMP38646",
+                "reference": 615.23,
+                "value": 615.18
+              },
+              {
+                "id": "SMP41561",
+                "reference": 622.86,
+                "value": 622.85
+              },
+              {
+                "id": "SMP56371",
+                "reference": 634.232,
+                "value": 633.79
+              },
+              {
+                "id": "SMP33343",
+                "reference": 583.274,
+                "value": 582.97
+              },
+              {
+                "id": "SMP17291",
+                "reference": 638.218,
+                "value": 638.38
+              },
+              {
+                "id": "SMP21069",
+                "reference": 645.088,
+                "value": 645.14
+              },
+              {
+                "id": "SMP08387",
+                "reference": 644.859,
+                "value": 645.71
+              },
+              {
+                "id": "SMP06943",
+                "reference": 626.961,
+                "value": 627.04
+              },
+              {
+                "id": "SMP57104",
+                "reference": 613.901,
+                "value": 613.92
+              },
+              {
+                "id": "SMP29456",
+                "reference": 670.344,
+                "value": 670.6
+              },
+              {
+                "id": "SMP34663",
+                "reference": 645.156,
+                "value": 645.62
+              },
+              {
+                "id": "SMP17282",
+                "reference": 635.331,
+                "value": 635.28
+              },
+              {
+                "id": "SMP09350",
+                "reference": 628.854,
+                "value": 628.98
+              },
+              {
+                "id": "SMP34323",
+                "reference": 614.067,
+                "value": 614.21
+              },
+              {
+                "id": "SMP56639",
+                "reference": 605.695,
+                "value": 605.75
+              },
+              {
+                "id": "SMP32056",
+                "reference": 597.005,
+                "value": 597.19
+              },
+              {
+                "id": "SMP23898",
+                "reference": 600.956,
+                "value": 600.6
+              },
+              {
+                "id": "SMP32346",
+                "reference": 597.324,
+                "value": 597.23
+              },
+              {
+                "id": "SMP32067",
+                "reference": 602.232,
+                "value": 601.96
+              },
+              {
+                "id": "SMP41259",
+                "reference": 610.561,
+                "value": 610.53
+              },
+              {
+                "id": "SMP08213",
+                "reference": 615.571,
+                "value": 615.48
+              },
+              {
+                "id": "SMP33856",
+                "reference": 605.625,
+                "value": 605.44
+              },
+              {
+                "id": "SMP23675",
+                "reference": 608.053,
+                "value": 608.54
+              },
+              {
+                "id": "SMP29504",
+                "reference": 680.014,
+                "value": 678.29
+              },
+              {
+                "id": "SMP40765",
+                "reference": 593.541,
+                "value": 593.49
+              },
+              {
+                "id": "SMP85352",
+                "reference": 572.383,
+                "value": 572.59
+              },
+              {
+                "id": "SMP53314",
+                "reference": 608.61,
+                "value": 608.62
+              },
+              {
+                "id": "SMP56196",
+                "reference": 609.871,
+                "value": 609.59
+              },
+              {
+                "id": "SMP55256",
+                "reference": 628.92,
+                "value": 629.06
+              },
+              {
+                "id": "SMP16235",
+                "reference": 646.497,
+                "value": 647.04
+              },
+              {
+                "id": "SMP09520",
+                "reference": 613.725,
+                "value": 613.73
+              },
+              {
+                "id": "SMP16874",
+                "reference": 655.692,
+                "value": 655.82
+              },
+              {
+                "id": "SMP17263",
+                "reference": 645.332,
+                "value": 645.19
+              },
+              {
+                "id": "SMP39094",
+                "reference": 630.713,
+                "value": 630.87
+              },
+              {
+                "id": "SMP49277",
+                "reference": 599.502,
+                "value": 599.46
+              },
+              {
+                "id": "SMP16992",
+                "reference": 650.547,
+                "value": 649.57
+              },
+              {
+                "id": "SMP41351",
+                "reference": 591.95,
+                "value": 591.97
+              },
+              {
+                "id": "SMP16989",
+                "reference": 650.547,
+                "value": 649.68
+              },
+              {
+                "id": "SMP33789",
+                "reference": 612.698,
+                "value": 612.86
+              },
+              {
+                "id": "SMP16489",
+                "reference": 667.487,
+                "value": 668.77
+              },
+              {
+                "id": "SMP46226",
+                "reference": 644.565,
+                "value": 644.55
+              },
+              {
+                "id": "SMP17323",
+                "reference": 638.218,
+                "value": 638.6
+              },
+              {
+                "id": "SMP08228",
+                "reference": 618.656,
+                "value": 619.52
+              },
+              {
+                "id": "SMP32730",
+                "reference": 579.128,
+                "value": 579.04
+              }
+            ],
+            "sample": {
+              "area": [
+                686000,
+                6078000,
+                694000,
+                6086000
+              ],
+              "crs": "EPSG:7855"
+            }
+          }
+        }
+      },
+      "properties.grate_level.defined": {
+        "at": "field SURFACE_LEVEL",
+        "says": "SURFACE_LEVEL"
+      },
+      "properties.grate_level.unit": {
+        "measured": {
+          "accuracy": 1.1,
+          "first": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3",
+              "datum": "EPSG:5711",
+              "said": {
+                "at": "page https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3/query?where=RL_DATUM%3D%27AHD71%27&outFields=RL_DATUM,REDUCED_LEVEL&resultRecordCount=1&f=json",
+                "says": "AHD71"
+              },
+              "unit": "m"
+            },
+            "by": "agent-asia-oceania",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "level of the ACT survey control mark (RL_DATUM AHD71) nearest to the sump, at most 12 m away, minus SURFACE_LEVEL lies within 1 m for 59 of 60 sumps, median 0.01 m",
+            "rows": [
+              {
+                "id": "SMP81577",
+                "reference": 611.581,
+                "value": 611.59
+              },
+              {
+                "id": "SMP79151",
+                "reference": 618.166,
+                "value": 617.18
+              },
+              {
+                "id": "SMP91088",
+                "reference": 567.094,
+                "value": 567.17
+              },
+              {
+                "id": "SMP13001",
+                "reference": 574.33,
+                "value": 574.43
+              },
+              {
+                "id": "SMP04474",
+                "reference": 570.498,
+                "value": 570.64
+              },
+              {
+                "id": "SMP60848",
+                "reference": 610.446,
+                "value": 610.49
+              },
+              {
+                "id": "SMP79175",
+                "reference": 605.194,
+                "value": 604.97
+              },
+              {
+                "id": "SMP62558",
+                "reference": 597.14,
+                "value": 597.22
+              },
+              {
+                "id": "SMP91975",
+                "reference": 576.579,
+                "value": 576.6
+              },
+              {
+                "id": "SMP64788",
+                "reference": 607.417,
+                "value": 607.12
+              },
+              {
+                "id": "SMP65708",
+                "reference": 595.682,
+                "value": 595.42
+              },
+              {
+                "id": "SMP77748",
+                "reference": 614.445,
+                "value": 614.77
+              },
+              {
+                "id": "SMP06388",
+                "reference": 612.185,
+                "value": 611.3
+              },
+              {
+                "id": "SMP79232",
+                "reference": 600.12,
+                "value": 599.34
+              },
+              {
+                "id": "SMP77568",
+                "reference": 615.737,
+                "value": 615.56
+              },
+              {
+                "id": "SMP94897",
+                "reference": 570.1,
+                "value": 570.289
+              },
+              {
+                "id": "SMP88079",
+                "reference": 611.136,
+                "value": 611.101
+              },
+              {
+                "id": "SMP79736",
+                "reference": 593.261,
+                "value": 593.08
+              },
+              {
+                "id": "SMP64681",
+                "reference": 612.264,
+                "value": 611.77
+              },
+              {
+                "id": "SMP91044",
+                "reference": 568.12,
+                "value": 568.179
+              },
+              {
+                "id": "SMP06215",
+                "reference": 599.785,
+                "value": 599.78
+              },
+              {
+                "id": "SMP61388",
+                "reference": 594.396,
+                "value": 594.13
+              },
+              {
+                "id": "SMP81606",
+                "reference": 604.122,
+                "value": 604.7
+              },
+              {
+                "id": "SMP64790",
+                "reference": 606.859,
+                "value": 606.73
+              },
+              {
+                "id": "SMP79174",
+                "reference": 605.194,
+                "value": 605.47
+              },
+              {
+                "id": "SMP64696",
+                "reference": 603.788,
+                "value": 603.92
+              },
+              {
+                "id": "SMP91132",
+                "reference": 573.109,
+                "value": 573.039
+              },
+              {
+                "id": "SMP04884",
+                "reference": 611.097,
+                "value": 611.45
+              },
+              {
+                "id": "SMP73729",
+                "reference": 608.462,
+                "value": 608.18
+              },
+              {
+                "id": "SMP74195",
+                "reference": 565.722,
+                "value": 565.69
+              },
+              {
+                "id": "SMP06401",
+                "reference": 587.683,
+                "value": 587.6
+              },
+              {
+                "id": "SMP45433",
+                "reference": 567.218,
+                "value": 567.2
+              },
+              {
+                "id": "SMP79061",
+                "reference": 565.879,
+                "value": 565.6
+              },
+              {
+                "id": "SMP81948",
+                "reference": 565.485,
+                "value": 565.3
+              },
+              {
+                "id": "SMP88062",
+                "reference": 608.974,
+                "value": 608.593
+              },
+              {
+                "id": "SMP12900",
+                "reference": 571.797,
+                "value": 571.76
+              },
+              {
+                "id": "SMP12774",
+                "reference": 574.206,
+                "value": 575.16
+              },
+              {
+                "id": "SMP81595",
+                "reference": 608.123,
+                "value": 608.2
+              },
+              {
+                "id": "SMP64796",
+                "reference": 613.353,
+                "value": 612.93
+              },
+              {
+                "id": "SMP60861",
+                "reference": 610.942,
+                "value": 610.77
+              },
+              {
+                "id": "SMP91157",
+                "reference": 573.123,
+                "value": 573.149
+              },
+              {
+                "id": "SMP61374",
+                "reference": 598.129,
+                "value": 598.32
+              },
+              {
+                "id": "SMP62535",
+                "reference": 601.933,
+                "value": 601.85
+              },
+              {
+                "id": "SMP77370",
+                "reference": 568.298,
+                "value": 568.52
+              },
+              {
+                "id": "SMP79743",
+                "reference": 597.957,
+                "value": 598.49
+              },
+              {
+                "id": "SMP77592",
+                "reference": 610.521,
+                "value": 613.76
+              },
+              {
+                "id": "SMP61380",
+                "reference": 596.902,
+                "value": 597.24
+              },
+              {
+                "id": "SMP60877",
+                "reference": 613.769,
+                "value": 613.79
+              },
+              {
+                "id": "SMP04878",
+                "reference": 600.457,
+                "value": 600.54
+              },
+              {
+                "id": "SMP81580",
+                "reference": 611.581,
+                "value": 611.5
+              },
+              {
+                "id": "SMP88048",
+                "reference": 606.606,
+                "value": 606.599
+              },
+              {
+                "id": "SMP64804",
+                "reference": 608.15,
+                "value": 608.1
+              },
+              {
+                "id": "SMP64677",
+                "reference": 603.788,
+                "value": 603.78
+              },
+              {
+                "id": "SMP65699",
+                "reference": 592.225,
+                "value": 592.41
+              },
+              {
+                "id": "SMP62610",
+                "reference": 564.694,
+                "value": 564.73
+              },
+              {
+                "id": "SMP67819",
+                "reference": 567.75,
+                "value": 567.96
+              },
+              {
+                "id": "SMP61445",
+                "reference": 596.668,
+                "value": 596.66
+              },
+              {
+                "id": "SMP06291",
+                "reference": 608.15,
+                "value": 608.4
+              },
+              {
+                "id": "SMP06217",
+                "reference": 599.785,
+                "value": 599.35
+              },
+              {
+                "id": "SMP77351",
+                "reference": 567.439,
+                "value": 567.64
+              }
+            ],
+            "sample": {
+              "area": [
+                690000,
+                6092000,
+                698000,
+                6100000
+              ],
+              "crs": "EPSG:7855"
+            }
+          },
+          "repeated": {
+            "against": {
+              "address": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3",
+              "datum": "EPSG:5711",
+              "said": {
+                "at": "page https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_SURVEY_CONTROL_MARK_CURRENT_View/FeatureServer/3/query?where=RL_DATUM%3D%27AHD71%27&outFields=RL_DATUM,REDUCED_LEVEL&resultRecordCount=1&f=json",
+                "says": "AHD71"
+              },
+              "unit": "m"
+            },
+            "by": "checker-bo-one",
+            "expect": [
+              -1,
+              1
+            ],
+            "objects": 60,
+            "on": "2026-12-22",
+            "result": "level of the ACT survey control mark (RL_DATUM AHD71) nearest to the sump, at most 12 m away, minus SURFACE_LEVEL lies within 1 m for 55 of 60 sumps, median -0.02 m",
+            "rows": [
+              {
+                "id": "SMP32520",
+                "reference": 608.263,
+                "value": 610.49
+              },
+              {
+                "id": "SMP09523",
+                "reference": 620.441,
+                "value": 620.51
+              },
+              {
+                "id": "SMP40911",
+                "reference": 582.825,
+                "value": 582.77
+              },
+              {
+                "id": "SMP32613",
+                "reference": 576.955,
+                "value": 591.29
+              },
+              {
+                "id": "SMP46406",
+                "reference": 598.101,
+                "value": 597.68
+              },
+              {
+                "id": "SMP33805",
+                "reference": 611.639,
+                "value": 611.58
+              },
+              {
+                "id": "SMP34959",
+                "reference": 624.34,
+                "value": 625.68
+              },
+              {
+                "id": "SMP50935",
+                "reference": 595.551,
+                "value": 595.62
+              },
+              {
+                "id": "SMP09359",
+                "reference": 640.098,
+                "value": 639.79
+              },
+              {
+                "id": "SMP16197",
+                "reference": 656.848,
+                "value": 657.31
+              },
+              {
+                "id": "SMP34415",
+                "reference": 620.01,
+                "value": 620.01
+              },
+              {
+                "id": "SMP41272",
+                "reference": 615.326,
+                "value": 615.36
+              },
+              {
+                "id": "SMP34686",
+                "reference": 611.682,
+                "value": 611.87
+              },
+              {
+                "id": "SMP32480",
+                "reference": 591.97,
+                "value": 592.07
+              },
+              {
+                "id": "SMP15854",
+                "reference": 684.805,
+                "value": 684.9
+              },
+              {
+                "id": "SMP60735",
+                "reference": 668.415,
+                "value": 667.82
+              },
+              {
+                "id": "SMP38646",
+                "reference": 615.23,
+                "value": 615.18
+              },
+              {
+                "id": "SMP41561",
+                "reference": 622.86,
+                "value": 622.85
+              },
+              {
+                "id": "SMP56371",
+                "reference": 634.232,
+                "value": 633.79
+              },
+              {
+                "id": "SMP33343",
+                "reference": 583.274,
+                "value": 582.97
+              },
+              {
+                "id": "SMP17291",
+                "reference": 638.218,
+                "value": 638.38
+              },
+              {
+                "id": "SMP21069",
+                "reference": 645.088,
+                "value": 645.14
+              },
+              {
+                "id": "SMP08387",
+                "reference": 644.859,
+                "value": 645.71
+              },
+              {
+                "id": "SMP06943",
+                "reference": 626.961,
+                "value": 627.04
+              },
+              {
+                "id": "SMP57104",
+                "reference": 613.901,
+                "value": 613.92
+              },
+              {
+                "id": "SMP29456",
+                "reference": 670.344,
+                "value": 670.6
+              },
+              {
+                "id": "SMP34663",
+                "reference": 645.156,
+                "value": 645.62
+              },
+              {
+                "id": "SMP17282",
+                "reference": 635.331,
+                "value": 635.28
+              },
+              {
+                "id": "SMP09350",
+                "reference": 628.854,
+                "value": 628.98
+              },
+              {
+                "id": "SMP34323",
+                "reference": 614.067,
+                "value": 614.21
+              },
+              {
+                "id": "SMP56639",
+                "reference": 605.695,
+                "value": 605.75
+              },
+              {
+                "id": "SMP32056",
+                "reference": 597.005,
+                "value": 597.19
+              },
+              {
+                "id": "SMP23898",
+                "reference": 600.956,
+                "value": 600.6
+              },
+              {
+                "id": "SMP32346",
+                "reference": 597.324,
+                "value": 597.23
+              },
+              {
+                "id": "SMP32067",
+                "reference": 602.232,
+                "value": 601.96
+              },
+              {
+                "id": "SMP41259",
+                "reference": 610.561,
+                "value": 610.53
+              },
+              {
+                "id": "SMP08213",
+                "reference": 615.571,
+                "value": 615.48
+              },
+              {
+                "id": "SMP33856",
+                "reference": 605.625,
+                "value": 605.44
+              },
+              {
+                "id": "SMP23675",
+                "reference": 608.053,
+                "value": 608.54
+              },
+              {
+                "id": "SMP29504",
+                "reference": 680.014,
+                "value": 678.29
+              },
+              {
+                "id": "SMP40765",
+                "reference": 593.541,
+                "value": 593.49
+              },
+              {
+                "id": "SMP85352",
+                "reference": 572.383,
+                "value": 572.59
+              },
+              {
+                "id": "SMP53314",
+                "reference": 608.61,
+                "value": 608.62
+              },
+              {
+                "id": "SMP56196",
+                "reference": 609.871,
+                "value": 609.59
+              },
+              {
+                "id": "SMP55256",
+                "reference": 628.92,
+                "value": 629.06
+              },
+              {
+                "id": "SMP16235",
+                "reference": 646.497,
+                "value": 647.04
+              },
+              {
+                "id": "SMP09520",
+                "reference": 613.725,
+                "value": 613.73
+              },
+              {
+                "id": "SMP16874",
+                "reference": 655.692,
+                "value": 655.82
+              },
+              {
+                "id": "SMP17263",
+                "reference": 645.332,
+                "value": 645.19
+              },
+              {
+                "id": "SMP39094",
+                "reference": 630.713,
+                "value": 630.87
+              },
+              {
+                "id": "SMP49277",
+                "reference": 599.502,
+                "value": 599.46
+              },
+              {
+                "id": "SMP16992",
+                "reference": 650.547,
+                "value": 649.57
+              },
+              {
+                "id": "SMP41351",
+                "reference": 591.95,
+                "value": 591.97
+              },
+              {
+                "id": "SMP16989",
+                "reference": 650.547,
+                "value": 649.68
+              },
+              {
+                "id": "SMP33789",
+                "reference": 612.698,
+                "value": 612.86
+              },
+              {
+                "id": "SMP16489",
+                "reference": 667.487,
+                "value": 668.77
+              },
+              {
+                "id": "SMP46226",
+                "reference": 644.565,
+                "value": 644.55
+              },
+              {
+                "id": "SMP17323",
+                "reference": 638.218,
+                "value": 638.6
+              },
+              {
+                "id": "SMP08228",
+                "reference": 618.656,
+                "value": 619.52
+              },
+              {
+                "id": "SMP32730",
+                "reference": 579.128,
+                "value": 579.04
+              }
+            ],
+            "sample": {
+              "area": [
+                686000,
+                6078000,
+                694000,
+                6086000
+              ],
+              "crs": "EPSG:7855"
+            }
+          }
+        }
+      },
+      "properties.gully_type": {
+        "at": "field ASSET_SUB_TYPE",
+        "says": "KERB INLET SUMP"
+      }
+    },
+    "identifier": [
+      "ASSET_ID"
+    ],
+    "identity": "unknown",
+    "keep": [
+      "ASSET_ID",
+      "ASSET_SUB_TYPE",
+      "PIT_TYPE",
+      "LID_TYPE",
+      "LID_SIZE",
+      "SURFACE_LEVEL",
+      "INVERT_LEVEL",
+      "DEPTH",
+      "OWNERSHIP",
+      "SUBURB"
+    ],
+    "kind": "gully",
+    "properties": {
+      "depth": {
+        "from": "DEPTH",
+        "missing": [
+          0
+        ],
+        "range": [
+          0,
+          15
+        ],
+        "unit": "m"
+      },
+      "grate_level": {
+        "datum": "EPSG:5711",
+        "from": "SURFACE_LEVEL",
+        "range": [
+          400,
+          2000
+        ],
+        "unit": "m"
+      },
+      "gully_type": {
+        "from": "ASSET_SUB_TYPE",
+        "map": {
+          "GRATED SUMP": "grated_inlet",
+          "KERB INLET SUMP": "kerb_inlet"
+        }
+      }
+    }
+  },
+  "name": {
+    "en": "Stormwater sumps of Canberra (ACT Government)"
+  },
+  "revision": 1,
+  "subject": "utilities",
+  "technique": "arcgis_layer",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.arcgis.com/sharing/rest/content/items/ebaa35dba98545588f8a7d6df1035e51?f=json",
+        "says": "Creative Commons By Attribution 4.0 (Australian Capital Territory)"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "for any purpose, even commercially"
+      },
+      "copies": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      },
+      "public_sample": {
+        "at": "page https://creativecommons.org/licenses/by/4.0/",
+        "says": "copy and redistribute the material in any medium or format"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.arcgis.com/sharing/rest/content/items/ebaa35dba98545588f8a7d6df1035e51?f=json",
+      "https://www.actmapi.act.gov.au/terms-and-conditions",
+      "https://creativecommons.org/licenses/by/4.0/"
+    ]
+  },
+  "url": "https://services1.arcgis.com/E5n4f1VY84i0xSjy/arcgis/rest/services/ACTGOV_Sump_Assets/FeatureServer"
+}

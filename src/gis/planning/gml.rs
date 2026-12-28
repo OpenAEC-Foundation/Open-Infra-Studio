@@ -18,7 +18,7 @@ pub fn is_imro(text: &str) -> bool {
 
 fn attribute_value(node: Node, depth: usize) -> Result<Value, String> {
     if depth > 64 {
-        return Err("IMRO-attributen te diep genest".into());
+        return Err(crate::lang::tr("IMRO-attributen te diep genest", "IMRO attributes nested too deep").into());
     }
     let mut values = Map::new();
     for attribute in node.attributes() {
@@ -92,7 +92,7 @@ fn coords(
     depth: usize,
 ) -> Result<Vec<[f64; 2]>, String> {
     if depth > 64 {
-        return Err("GML-coördinaten te diep genest".into());
+        return Err(crate::lang::tr("GML-coördinaten te diep genest", "GML coordinates nested too deep").into());
     }
     if let Some(href) = node
         .attributes()
@@ -100,14 +100,14 @@ fn coords(
         .map(|a| a.value())
     {
         let id = href.strip_prefix('#').ok_or(
-            "GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan",
+            crate::lang::tr("GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan", "GML refers to geometry outside the file; provide a self-contained GML file"),
         )?;
         if !seen.insert(id.into()) {
-            return Err("kringverwijzing in GML".into());
+            return Err(crate::lang::tr("kringverwijzing in GML", "circular reference in GML").into());
         }
         let out = coords(
             *ids.get(id)
-                .ok_or_else(|| format!("ontbrekende GML-geometrie {id}"))?,
+                .ok_or_else(|| crate::lang::tr_format!("ontbrekende GML-geometrie {id}", "missing GML geometry {id}"))?,
             ids,
             seen,
             depth + 1,
@@ -124,18 +124,18 @@ fn coords(
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(2);
         if !(2..=3).contains(&dimension) {
-            return Err("onbekende GML-coördinaatdimensie".into());
+            return Err(crate::lang::tr("onbekende GML-coördinaatdimensie", "unknown GML coordinate dimension").into());
         }
         let nums = text
             .split(|c: char| c.is_whitespace() || c == ',')
             .filter(|s| !s.is_empty())
             .map(|s| {
                 s.parse::<f64>()
-                    .map_err(|_| "ongeldig GML-coördinaat".to_string())
+                    .map_err(|_| crate::lang::tr("ongeldig GML-coördinaat", "invalid GML coordinate").to_string())
             })
             .collect::<Result<Vec<_>, _>>()?;
         if nums.len() % dimension != 0 || nums.iter().any(|n| !n.is_finite()) {
-            return Err("onvolledige of niet-eindige GML-coördinaten".into());
+            return Err(crate::lang::tr("onvolledige of niet-eindige GML-coördinaten", "GML coordinates incomplete or not finite").into());
         }
         return Ok(nums.chunks(dimension).map(|v| [v[0], v[1]]).collect());
     }
@@ -162,9 +162,9 @@ fn curve<'a, 'i>(node: Node<'a, 'i>, walk: &mut Walk<'a, 'i, '_>) -> Result<Opti
         &|n| -> Result<_, CurveError> { coords(n, ids, &mut HashSet::new(), 0).map_err(CurveError::Invalid) },
         &|href| {
             let id = href.strip_prefix('#').ok_or_else(|| {
-                CurveError::Invalid("GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan".into())
+                CurveError::Invalid(crate::lang::tr("GML bevat externe geometriereferentie; lever een zelfstandig GML-bestand aan", "GML refers to geometry outside the file; provide a self-contained GML file").into())
             })?;
-            ids.get(id).copied().ok_or_else(|| CurveError::Invalid(format!("ontbrekende GML-geometrie {id}")))
+            ids.get(id).copied().ok_or_else(|| CurveError::Invalid(crate::lang::tr_format!("ontbrekende GML-geometrie {id}", "missing GML geometry {id}")))
         },
         walk.metres,
     );
@@ -186,7 +186,7 @@ fn geometry<'a, 'i>(
 ) -> Result<Option<Value>, String> {
     let ids = walk.ids;
     if depth > 64 {
-        return Err("GML-geometrie te diep genest".into());
+        return Err(crate::lang::tr("GML-geometrie te diep genest", "GML geometry nested too deep").into());
     }
     if let Some(href) = node
         .attributes()
@@ -195,13 +195,13 @@ fn geometry<'a, 'i>(
     {
         let id = href
             .strip_prefix('#')
-            .ok_or("externe GML-geometriereferentie wordt niet automatisch opgehaald")?;
+            .ok_or(crate::lang::tr("externe GML-geometriereferentie wordt niet automatisch opgehaald", "an external GML geometry reference is not fetched automatically"))?;
         if !seen.insert(id.into()) {
-            return Err("kringverwijzing in GML".into());
+            return Err(crate::lang::tr("kringverwijzing in GML", "circular reference in GML").into());
         }
         let g = geometry(
             *ids.get(id)
-                .ok_or_else(|| format!("ontbrekende GML-geometrie {id}"))?,
+                .ok_or_else(|| crate::lang::tr_format!("ontbrekende GML-geometrie {id}", "missing GML geometry {id}"))?,
             walk,
             seen,
             depth + 1,
@@ -227,7 +227,7 @@ fn geometry<'a, 'i>(
             .count()
             != 1
         {
-            return Err("IMRO-polygoon moet één buitenring bevatten".into());
+            return Err(crate::lang::tr("IMRO-polygoon moet één buitenring bevatten", "an IMRO polygon must have exactly one outer ring").into());
         }
         let mut drawable = true;
         for boundary in boundaries {
@@ -236,7 +236,7 @@ fn geometry<'a, 'i>(
                 continue;
             };
             if points.len() < 4 || points.first() != points.last() {
-                return Err("IMRO bevat een ongesloten polygoonring".into());
+                return Err(crate::lang::tr("IMRO bevat een ongesloten polygoonring", "IMRO contains a polygon ring that is not closed").into());
             }
             rings.push(points);
         }
@@ -244,7 +244,7 @@ fn geometry<'a, 'i>(
             return Ok(None);
         }
         if rings.is_empty() {
-            return Err("IMRO-polygoon heeft geen grenzen".into());
+            return Err(crate::lang::tr("IMRO-polygoon heeft geen grenzen", "IMRO polygon has no boundaries").into());
         }
         return Ok(Some(json!({"type":"Polygon","coordinates":rings})));
     }
@@ -284,25 +284,25 @@ pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
             .map(|a| a.value().to_string())
         {
             if ids.insert(id.clone(), n).is_some() {
-                return Err(format!("dubbel GML-ID {id}"));
+                return Err(crate::lang::tr_format!("dubbel GML-ID {id}", "duplicate GML id {id}"));
             }
         }
     }
     let mut crs = None;
-    for s in doc.descendants().filter_map(|n| n.attribute("srsName")) {
+    for s in doc.descendants().filter(|_| source.chosen.is_none()).filter_map(|n| n.attribute("srsName")) {
         let code = s.rsplit([':', '/']).next().unwrap_or("");
         if !code.chars().all(|c| c.is_ascii_digit()) || code.is_empty() {
-            return Err("GML: onbekend coördinatenstelsel".into());
+            return Err(crate::lang::tr("GML: onbekend coördinatenstelsel", "GML: unknown coordinate system").into());
         }
         let code = format!("EPSG:{code}");
         if crs.as_ref().is_some_and(|c| c != &code) {
-            return Err("GML bevat verschillende coördinatenstelsels".into());
+            return Err(crate::lang::tr("GML bevat verschillende coördinatenstelsels", "the GML contains different coordinate systems").into());
         }
         crs = Some(code);
     }
     let crs = Source { fallback: None, ..source }
         .resolve(crs.as_deref())
-        .ok_or("GML mist srsName; bepaal het bronstelsel vóór import")?;
+        .ok_or(crate::lang::tr("GML mist srsName; bepaal het bronstelsel vóór import", "GML has no srsName; determine the source system before importing"))?;
     let metres = metres_once(Some(crs.clone()));
     let mut objects = vec![];
     let mut warnings = vec![];
@@ -384,7 +384,7 @@ pub fn parse_in(text: &str, source: Source) -> Result<Data, String> {
         });
     }
     if objects.is_empty() {
-        return Err(crate::gis::files::report("Geen IMRO-planobjecten met geometrie gevonden".into(), &warnings));
+        return Err(crate::gis::files::report(crate::lang::tr("Geen IMRO-planobjecten met geometrie gevonden", "No IMRO plan objects with geometry found").into(), &warnings));
     }
     if let [(id, status, date)] = &plans[..] {
         for object in &mut objects {

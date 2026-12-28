@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use open_infra::gis::crs::{self, Transformer};
 use open_infra::gis::site::Site;
-use open_infra::gis::{bgt, geocode, klic, osm, pointcloud, raster, servers, terrain, vector};
+use open_infra::gis::{bgt, geocode, osm, pointcloud, raster, servers, terrain, vector};
 use open_infra::{basisdata, nlcs, tekenblad};
 
 #[derive(Clone, Debug)]
@@ -207,48 +207,10 @@ fn bgt_kenmerken_naar_nlcs() {
     assert!(lagen.len() >= 15, "te weinig onderscheid: {lagen:?}");
 }
 
-fn klic_voorbeeld() -> Option<PathBuf> {
-    let p = std::env::var("OPEN_INFRA_KLIC").map(PathBuf::from).unwrap_or_else(|_| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../GIS2BIM/supportfiles/Sandbox/KLIC/Levering_21O072584_1.zip")
-    });
-    p.exists().then_some(p)
-}
-
-#[test]
-fn klic_levering_naar_nlcs_en_imkl() {
-    let Some(p) = klic_voorbeeld() else {
-        println!("KLIC-voorbeeld niet gevonden; zet OPEN_INFRA_KLIC of clone GIS2BIM naast deze map");
-        return;
-    };
-    let lev = klic::read(&p).unwrap();
-    assert_eq!(lev.meldnummer, "21O072584");
-    assert_eq!(lev.features.len(), 538);
-    let mut fout = Vec::new();
-    for f in &lev.features {
-        let (t, k) = (klic::thema(f), klic::kind(f));
-        match nlcs::klic_object(t, k) {
-            Some(obj) if obj.group == "KL" || obj.group == "RI" => {}
-            other => fout.push(format!("{t}/{k}: {:?}", other.map(|o| format!("{} {}", o.group, o.name)))),
-        }
-        if nlcs::imkl_rgb(t) == nlcs::imkl_rgb("overig") {
-            fout.push(format!("{t}: geen IMKL-themakleur"));
-        }
-        for p in f.lines.iter().flat_map(|(l, _)| l.iter()).chain(f.points.iter()) {
-            if !(104_700.0..105_100.0).contains(&p[0]) || !(425_200.0..425_450.0).contains(&p[1]) {
-                fout.push(format!("{t}/{k}: punt {p:?} buiten het leveringsgebied"));
-                break;
-            }
-        }
-    }
-    fout.dedup();
-    assert!(fout.is_empty(), "\n{}", fout.join("\n"));
-    assert!(lev.features.iter().any(|f| klic::label(f).starts_with("W Evides")));
-}
-
 #[test]
 fn hoogtelijnen_en_profiel_op_een_dijk() {
     let (w, h, cel) = (120usize, 80usize, 0.5);
-    let mut g = terrain::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h] };
+    let mut g = terrain::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h], beside: None };
     for r in 0..h {
         let y = g.y1 - (r as f64 + 0.5) * cel;
         let afstand = (y - 400_020.0).abs();
@@ -297,9 +259,9 @@ fn tekenblad_kiest_het_formaat() {
 #[test]
 fn nap_notatie() {
     use open_infra::hoogte::nap;
-    assert_eq!(nap(2.434, 2), "+2,43");
-    assert_eq!(nap(-6.1, 2), "-6,10");
-    assert_eq!(nap(322.5, 1), "+322,5");
+    assert_eq!(nap(2.434, 2), open_infra::lang::tr("+2,43", "+2.43"));
+    assert_eq!(nap(-6.1, 2), open_infra::lang::tr("-6,10", "-6.10"));
+    assert_eq!(nap(322.5, 1), open_infra::lang::tr("+322,5", "+322.5"));
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -321,7 +283,7 @@ struct Regel {
 
 fn netwerkprobleem(e: &str) -> bool {
     let e = e.to_ascii_lowercase();
-    ["timeout", "timed out", "429", "502", "503", "504", "overbelast", "too many", "connection", "dns", "niet bereikbaar"].iter().any(|k| e.contains(k))
+    ["timeout", "timed out", "429", "502", "503", "504", "overbelast", "overloaded", "too many", "connection", "dns", "niet bereikbaar", "cannot be reached"].iter().any(|k| e.contains(k))
 }
 
 struct Rapport {
@@ -537,7 +499,7 @@ fn locaties_online() {
             let path = pointcloud::write_rcs(&std::env::temp_dir(), &format!("open-infra-{}", l.id), &c.xyz, &pointcloud::colours(&c, pointcloud::Colouring::Classification), &c.intensity)?;
             let grootte = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             let _ = std::fs::remove_file(&path);
-            let terugval = if c.fallback_tiles > 0 { format!(", {} tegel(s) uit AHN4", c.fallback_tiles) } else { String::new() };
+            let terugval = format!(", {}", c.editions.name());
             Ok((c.xyz.len(), format!("klassen {klassen:?}, .rcs {} kB{terugval}", grootte / 1024)))
         });
 
@@ -552,4 +514,42 @@ fn locaties_online() {
     let waarschuwingen = rapport.regels.iter().filter(|r| r.status == Status::Netwerk).count();
     println!("{} controles, {} fouten, {waarschuwingen} waarschuwingen (overbelaste diensten)", rapport.regels.len(), fouten.len());
     assert!(fouten.is_empty(), "\n{}", fouten.join("\n"));
+}
+
+#[test]
+fn a_place_decides_country_and_system_until_somebody_chooses_one() {
+    use open_infra::gis::site::Place;
+    use open_infra::localisation::Region::{self, International, Netherlands, UnitedStates};
+
+    let place = |site: &mut Site, lon, lat, still_open| site.place(Place::Degrees { lon, lat, country: "" }, still_open).unwrap();
+    for (name, lon, lat, region, crs) in [
+        ("Berlin", 13.40, 52.52, International, "EPSG:25833"),
+        ("Dordrecht", 4.669, 51.815, Netherlands, "EPSG:28992"),
+        ("Washington", -77.0365, 38.8977, UnitedStates, "EPSG:32618"),
+        ("Detroit", -83.0458, 42.3314, UnitedStates, "EPSG:32617"),
+        ("Windsor", -83.037, 42.304, International, "EPSG:32617"),
+        ("San Diego", -117.1611, 32.7157, UnitedStates, "EPSG:32611"),
+        ("Tijuana", -117.02, 32.51, International, "EPSG:32611"),
+        ("Vancouver", -123.12, 49.28, International, "EPSG:32610"),
+        ("Toronto", -79.38, 43.65, International, "EPSG:32617"),
+        ("Montreal", -73.57, 45.50, International, "EPSG:32618"),
+        ("Anchorage", -149.90, 61.22, UnitedStates, "EPSG:32606"),
+        ("Honolulu", -157.86, 21.31, UnitedStates, "EPSG:32604"),
+        ("San Juan", -66.10, 18.45, UnitedStates, "EPSG:32619"),
+    ] {
+        for own_country in [Region::Netherlands, Region::UnitedStates] {
+            let mut site = Site::for_region(own_country);
+            place(&mut site, lon, lat, true);
+            assert_eq!((site.region, site.crs.as_str()), (region, crs), "{name}");
+        }
+    }
+
+    let mut drawn_in = Site::default();
+    place(&mut drawn_in, 13.40, 52.52, false);
+    assert_eq!(drawn_in.crs, "EPSG:28992", "a drawing with something in it keeps its system");
+
+    let mut chosen = Site::default();
+    chosen.choose_crs("EPSG:3857").unwrap();
+    place(&mut chosen, 13.40, 52.52, true);
+    assert_eq!(chosen.crs, "EPSG:3857", "a system somebody chose stays");
 }
