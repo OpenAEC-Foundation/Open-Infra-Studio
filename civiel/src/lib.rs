@@ -771,11 +771,6 @@ struct HeightPointCmd {
     handle: ocs_plugin_api::host::codec::Handle,
 }
 
-fn edit_lock() -> &'static Mutex<()> {
-    static L: OnceLock<Mutex<()>> = OnceLock::new();
-    L.get_or_init(|| Mutex::new(()))
-}
-
 impl InteractiveCommand for HeightPointCmd {
     fn prompt(&self) -> String {
         tr("Grondwerk: klik een hoogtepunt op de kantlijn [Enter = klaar]", "Grading: click a height point on the feature line [Enter = done]").into()
@@ -783,7 +778,6 @@ impl InteractiveCommand for HeightPointCmd {
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let h = self.handle;
         job_after_pick(tr("Hoogtepunt", "Height point"), move |_| {
-            let _one = edit_lock().lock().unwrap_or_else(|e| e.into_inner());
             let o = civiel::settings();
             let at = civiel::Ctx::new(&o)?.from_drawing([pt[0], pt[1]]);
             grading::edit_feature(&o, Some(h), grading::EditArgs::Insert { at, z: None })

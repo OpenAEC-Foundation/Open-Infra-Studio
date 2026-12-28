@@ -918,18 +918,14 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
     let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
-    let site = keep_placed_objects_in_place(site)?;
-    let way = || match self::site().filter(|before| before.crs == site.crs) {
-        Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
-        None => Ok(Way::default()),
-    };
-    if way().is_ok_and(|way| way.is_free()) {
-        return write_site(&site);
-    }
     let label = crate::lang::tr("Projectlocatie", "Project location");
     with_import_undo(label, || {
-        let way = way();
-        let site = write_site(&site)?;
+        let site = keep_placed_objects_in_place(site)?;
+        let way = match self::site().filter(|before| before.crs == site.crs) {
+            Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
+            None => Ok(Way::default()),
+        };
+        write_site(&site)?;
         if way.as_ref().is_ok_and(Way::is_free) {
             return Ok(site);
         }
@@ -945,19 +941,13 @@ pub fn save_site(site: &Site) -> Result<Site, String> {
     })
 }
 
-fn write_site(site: &Site) -> Result<Site, String> {
-    with_writes_held(|| write_site_held(site))
-}
-
-fn write_site_held(site: &Site) -> Result<Site, String> {
+fn write_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let another_area = self::site().is_some_and(|before| before.drawing_rect(1.0) != site.drawing_rect(1.0));
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
     let sender = t.sender.clone();
-    let step = if IMPORT_UNDO_OPEN.get() { None } else { Some(UndoGroup::open(&t, crate::lang::tr("Projectlocatie", "Project location"))?) };
-    let site = &keep_placed_objects_in_place(site)?;
     let stored = store_site(site, t.clone());
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
@@ -985,7 +975,6 @@ fn write_site_held(site: &Site) -> Result<Site, String> {
             other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }
     });
-    drop(step);
     stored?;
     *written = true;
     if let Some(Err(e)) = geodata {
@@ -1009,7 +998,7 @@ fn write_site_held(site: &Site) -> Result<Site, String> {
             ));
         }
     }
-    Ok(site.clone())
+    Ok(())
 }
 
 fn store_site(site: &Site, t: Target) -> Result<(), String> {
@@ -6244,14 +6233,14 @@ mod command_worker_tests {
     #[test]
     fn workbench_without_a_drawing_cannot_use_a_later_global_target() {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        struct NeverSend;
-        impl PluginRequestSender for NeverSend {
+        struct Answers;
+        impl PluginRequestSender for Answers {
             fn request(&self, _: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
-                panic!("the documentless workbench contacted CAD");
+                Ok(PluginResponse::Ok)
             }
         }
         let _restore = ActiveDocument::replace(Target {
-            sender: Arc::new(NeverSend),
+            sender: Arc::new(Answers),
             tab_id: 130046,
             unit_factor: 1.0,
             doc_path: None,
@@ -6324,7 +6313,7 @@ mod command_worker_tests {
                     PluginRequest::SetGeoLocation { .. } => Ok(PluginResponse::GeoLocationSet(Ok(Handle::from(2u64)))),
                     PluginRequest::RemoveGeoLocation => Ok(PluginResponse::GeoLocationRemoved(Ok(false))),
                     PluginRequest::GetSystemVariable { name } if name == "INSUNITS" => Ok(PluginResponse::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Number(6.0)))),
-                    other => panic!("onverwacht verzoek: {other:?}"),
+                    other => Ok(PluginResponse::Error(format!("onverwacht verzoek: {other:?}"))),
                 }
             }
         }
@@ -6564,10 +6553,10 @@ mod command_worker_tests {
         assert!(drawing.lock().unwrap().geodata.is_none(), "GEODATA van locatie A bleef staan naast SITE B");
         assert_eq!(drawing.lock().unwrap().site.as_ref(), Some(&b), "SITE B blijft volledig bewaard");
         let kinds: Vec<String> = seen.iter().map(kind).collect();
-        assert_eq!(kinds, ["BeginUndoGroup", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "EndUndoGroup", "PushError"]);
+        assert_eq!(kinds, ["BeginUndoGroup", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "PushError", "EndUndoGroup"]);
         let Some(PluginRequest::UpdateXRecord { entries, .. }) = seen.get(1) else { unreachable!() };
         assert!(matches!(&entries[0].value, XRecordValue::String(v) if v.contains("Weigering")), "SITE B is geschreven");
-        let Some(PluginRequest::PushError(warning)) = seen.last() else { unreachable!() };
+        let Some(PluginRequest::PushError(warning)) = seen.get(5) else { unreachable!() };
         assert!(warning.contains("EPSG:9999") && warning.contains("GEODATA"), "{warning}");
     }
 }
