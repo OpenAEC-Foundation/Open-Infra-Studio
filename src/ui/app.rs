@@ -1044,6 +1044,7 @@ pub struct App {
     placed: bool,
     saved_draft_base: Option<Site>,
     has_site: bool,
+    storing_site: Option<Job<String>>,
     message: Option<(bool, String)>,
     map: MapView,
     fit_pending: bool,
@@ -1580,6 +1581,7 @@ impl App {
             placed: false,
             saved_draft_base: site,
             fit_pending: true,
+            storing_site: None,
             message: None,
             loc: LocationPage::default(),
             raster: RasterPage { server: None, menu: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, question: None },
@@ -1634,6 +1636,14 @@ impl App {
             Ok(()) => self.placed = true,
             Err(e) => self.err(e),
         }
+    }
+
+    pub(super) fn store_site(&mut self, site: Site, stored: &'static str) {
+        self.hold_until_stored(move || bridge::save_site(&site).map(|_| stored.into()));
+    }
+
+    fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
+        self.storing_site = Some(Job::spawn(tr("Projectlocatie opslaan…", "Storing the project location…"), move |_| stored()));
     }
 
     pub(super) fn sync_site(&mut self, site: Option<Site>) {
@@ -2601,23 +2611,20 @@ impl App {
     }
 
     fn apply_location(&mut self) {
-        let mut site = self.draft.clone();
-        let placed = self.placed;
+        let (draft, placed) = (self.draft.clone(), self.placed);
         let (origin_scale, aerial) = (self.loc.geo_origin.then_some(self.nlcs.scale), self.loc.aerial);
+        let (tell, told) = std::sync::mpsc::channel();
+        self.hold_until_stored(move || told.recv().map_err(|_| tr("Opslaan mislukt.", "Save failed.").to_string())?);
         self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
-            if placed {
-                site.use_crs(&site.crs.clone())?;
+            let stored = store_draft(draft, placed);
+            let _ = tell.send(stored.as_ref().map(|(_, says)| says.clone()).map_err(String::clone));
+            let (site, says) = stored?;
+            if origin_scale.is_none() && !aerial {
+                return Ok(says);
             }
-            let site = bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
-            let [width, height] = site.rounded_size_in_metres();
-            let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
-            out.extend(site.outside_caution());
-            out.extend(site.position_caution(&crs::Placement::current()));
-            if origin_scale.is_some() || aerial {
-                let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
-                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?);
-            }
-            Ok(out.join(" "))
+            let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
+            let placed = import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?;
+            Ok(std::iter::once(says).chain(placed).collect::<Vec<_>>().join(" "))
         }));
     }
 
@@ -2948,15 +2955,8 @@ impl App {
                             } else {
                                 s.set_size_in_metres(((b[2] - b[0]) + 40.0).ceil(), ((b[3] - b[1]) + 40.0).ceil());
                                 s.label = format!("KLIC {}", lev.meldnummer);
-                                match bridge::save_site(&s) {
-                                    Ok(s) => {
-                                        self.draft = s;
-                                        self.fit_pending = true;
-                                        self.nlcs.fetched = None;
-                                        self.ok(tr("Importgebied aangepast aan de KLIC-levering.", "Import area updated to match the KLIC delivery."));
-                                    }
-                                    Err(e) => self.err(e),
-                                }
+                                self.nlcs.fetched = None;
+                                self.store_site(s, tr("Importgebied aangepast aan de KLIC-levering.", "Import area updated to match the KLIC delivery."));
                             }
                         }
                     }
@@ -4198,6 +4198,18 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
     picked
 }
 
+fn store_draft(mut site: Site, placed: bool) -> Result<(Site, String), String> {
+    if placed {
+        site.use_crs(&site.crs.clone())?;
+    }
+    let site = bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
+    let [width, height] = site.rounded_size_in_metres();
+    let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
+    out.extend(site.outside_caution());
+    out.extend(site.position_caution(&crs::Placement::current()));
+    Ok((site, out.join(" ")))
+}
+
 fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
     let before = *aci;
     let name = ACI_CHOICES.iter().find(|(a, _, _)| a == aci).map(|(_, nl, en)| tr(nl, en)).unwrap_or("?");
@@ -4211,6 +4223,14 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
+        match poll(&mut self.storing_site) {
+            Some(Ok(stored)) => {
+                self.reload_site();
+                self.ok(stored);
+            }
+            Some(Err(e)) => self.err(e),
+            None => {}
+        }
         let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
         self.raster_polled(now.as_ref());
@@ -4309,6 +4329,10 @@ impl App {
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
+            if self.storing_site.is_some() {
+                ui.horizontal(|ui| job_status(ui, &self.storing_site));
+                return;
+            }
             let said = match &self.message {
                 Some((true, m)) => RichText::new(crate::typed::keeping_its_spaces(m)).color(OK_GREEN),
                 Some((false, m)) => RichText::new(crate::typed::keeping_its_spaces(m)).color(ERR_RED),
@@ -4318,6 +4342,9 @@ impl App {
             egui::ScrollArea::vertical().id_salt(("said", said.text())).max_height(highest).min_scrolled_height(highest).auto_shrink([false, true]).show(ui, |ui| ui.add(egui::Label::new(said).wrap()));
         });
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.storing_site.is_some() {
+                ui.disable();
+            }
             let has_actions = matches!(self.tab, Tab::Location | Tab::Raster | Tab::Wfs | Tab::Osm | Tab::Pdok | Tab::Nlcs | Tab::Ahn | Tab::Controle | Tab::Hoeveelheden | Tab::Civiel | Tab::Services | Tab::Compare);
             if has_actions {
                 egui::Panel::bottom("actions").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 8))).show(ui, |ui| match self.tab {
@@ -4364,7 +4391,9 @@ impl App {
                 }
             });
         });
-        self.limit_questions(ui.ctx());
+        if self.storing_site.is_none() {
+            self.limit_questions(ui.ctx());
+        }
     }
 }
 
