@@ -1633,7 +1633,7 @@ fn same_variant(a: &EntityType, b: &EntityType) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record, placed: &Placed, view: Uuid, becomes_another: bool) -> (Vec<EntityType>, Vec<EntityType>, Vec<Handle>, Vec<LayerSpec>) {
+fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record, placed: &Placed, view: Uuid) -> (Vec<EntityType>, Vec<EntityType>, Vec<Handle>, Vec<LayerSpec>) {
     if here.frozen.contains(&view) {
         return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     }
@@ -1643,10 +1643,8 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
     let (mut adds, mut layers) = (followed.add, followed.layers);
     let is_text = |e: &EntityType| matches!(e, EntityType::Text(_));
     let labelled = shown.iter().any(is_text);
-    let filled = !shown.iter().all(is_text);
     for d in plan::views(kind, looks, t.id, view, place::status_of(r), placed, &value) {
-        let missing = if is_text(&d.entity) { !labelled } else { becomes_another && !filled };
-        if shown.is_empty() || missing {
+        if shown.is_empty() || is_text(&d.entity) && !labelled {
             layers.push(d.layer);
             adds.push(d.entity);
         }
@@ -1862,7 +1860,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     for e in updates.iter_mut().chain(adds.iter_mut()) {
         node.onto(e)?;
     }
-    let (vu, va, vr, vl) = redrawn_views(here, t, &kind, looks, &r, &placed, view, becomes_another);
+    let (vu, va, vr, vl) = redrawn_views(here, t, &kind, looks, &r, &placed, view);
     updates.extend(vu);
     adds.extend(va);
     removes.extend(vr);
@@ -2250,7 +2248,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         w.adds = built.shapes.into_iter().map(|(_, _, e)| e).collect();
         w.layers = vec![built.layer];
         if !t.views.is_empty() {
-            let (updates, adds, removes, layers) = redrawn_views(&here, t, &kind, &looks, &r, &built.placed, view.0, false);
+            let (updates, adds, removes, layers) = redrawn_views(&here, t, &kind, &looks, &r, &built.placed, view.0);
             w.updates = updates;
             w.adds.extend(adds);
             w.removes = removes;
