@@ -109,6 +109,22 @@ impl Seg {
         Some(Seg::Spiral { a: p0, dir, len, k0, k1 })
     }
 
+    fn split_where_it_changes_direction(self) -> Vec<Seg> {
+        const SHORTEST: f64 = 1e-9;
+        let straight_at = |len: f64, k0: f64, k1: f64| len * k0 / (k0 - k1);
+        match self {
+            Seg::Spiral { a, dir, len, k0, k1 } if k0 * k1 < 0.0 && (SHORTEST..len - SHORTEST).contains(&straight_at(len, k0, k1)) => {
+                let to_straight = straight_at(len, k0, k1);
+                let (middle, heading) = self.at(to_straight);
+                vec![
+                    Seg::Spiral { a, dir, len: to_straight, k0, k1: 0.0 },
+                    Seg::Spiral { a: middle, dir: heading, len: len - to_straight, k0: 0.0, k1 },
+                ]
+            }
+            _ => vec![self],
+        }
+    }
+
     fn gives_way_at_an_end(&self) -> f64 {
         match self {
             Seg::Line { .. } => self.length() / 2.0,
@@ -285,6 +301,23 @@ pub struct Mark {
 
 impl Alignment {
     pub fn from_entity(e: &EntityType) -> Option<Alignment> {
+        let segs: Vec<Seg> = Self::segs_as_drawn(e)?.into_iter().flat_map(Seg::split_where_it_changes_direction).collect();
+        let name = line_name(e);
+        let start = super::data_value(e, "beginstation").and_then(|s| s.replace(',', ".").parse().ok()).unwrap_or(0.0);
+        Some(Alignment { name, start, segs })
+    }
+
+    pub fn seg_numbers(e: &EntityType) -> Vec<String> {
+        let drawn = Self::segs_as_drawn(e).unwrap_or_default();
+        let end = drawn.len().to_string();
+        let numbers = drawn.into_iter().enumerate().flat_map(|(i, seg)| {
+            let second_half = (seg.split_where_it_changes_direction().len() == 2).then(|| format!("{i}b"));
+            std::iter::once(i.to_string()).chain(second_half)
+        });
+        numbers.chain([end]).collect()
+    }
+
+    fn segs_as_drawn(e: &EntityType) -> Option<Vec<Seg>> {
         let segs = match e {
             EntityType::Line(l) => vec![Seg::Line { a: [l.start.x, l.start.y], b: [l.end.x, l.end.y] }],
             EntityType::Arc(a) => {
@@ -309,12 +342,7 @@ impl Alignment {
             _ => return None,
         };
         let segs: Vec<Seg> = segs.into_iter().filter(|s| s.length() > 1e-9).collect();
-        if segs.is_empty() {
-            return None;
-        }
-        let name = line_name(e);
-        let start = super::data_value(e, "beginstation").and_then(|s| s.replace(',', ".").parse().ok()).unwrap_or(0.0);
-        Some(Alignment { name, start, segs })
+        (!segs.is_empty()).then_some(segs)
     }
 
     fn runs_along(&self, other: &Alignment) -> bool {
@@ -2494,6 +2522,35 @@ mod tests {
             }
         }
         assert_eq!(Alignment::from_entity(&scaled).unwrap().segs.iter().filter(|g| matches!(g, Seg::Spiral { .. })).count(), 0);
+    }
+
+    #[test]
+    fn a_curve_drawn_as_one_that_changes_direction_keeps_its_line_and_turns_its_cant() {
+        use crate::civiel::{landxml, spoor, uitwisseling};
+        let drawn = |segs: Vec<Seg>| {
+            let (line, data) = Alignment { name: "as".into(), start: 100.0, segs }.to_polyline_data(0.001);
+            let pairs: Vec<(&str, String)> = data.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+            let mut e = EntityType::LwPolyline(line);
+            e.common_mut().extended_data.add_record(record(&pairs));
+            Alignment::from_entity(&e).unwrap()
+        };
+        for (len, first, last) in [(60.0, 80.0, -40.0), (60.0, -80.0, 40.0), (60.0, 40.0, -80.0), (80.0, 100.0, -100.0), (50.0, 80.0, 40.0), (90.0, 20.0, 15.0)] {
+            let curve = Seg::Spiral { a: [155_000.0, 463_000.0], dir: 2.4, len, k0: 1.0 / first, k1: 1.0 / last };
+            let axis = uitwisseling::Axis { name: "as".into(), start: 100.0, segs: drawn(vec![curve.clone()]).segs, ground: None, design: None };
+            let text = landxml::write(&uitwisseling::Model { axes: vec![axis], ..Default::default() }, &landxml::Stamp::now()).unwrap();
+            let read = landxml::parse(&text).unwrap();
+            assert!(read.warnings.is_empty(), "{first} to {last}: {:?}", read.warnings);
+            let line = Alignment { name: "as".into(), start: 0.0, segs: read.alignments[0].segs.clone() };
+            assert!((line.length() - len).abs() < 1e-4, "{first} to {last}: {} m", line.length());
+            for i in 0..=20 {
+                let along = len * f64::from(i) / 20.0;
+                let (was, is) = (curve.at(along).0, line.at(along).0);
+                assert!((was[0] - is[0]).hypot(was[1] - is[1]) < 1e-3, "{first} to {last} at {along}: {was:?} {is:?}");
+            }
+        }
+        let cant = spoor::cant_segments(&drawn(vec![Seg::Spiral { a: [0.0, 0.0], dir: 0.0, len: 120.0, k0: 1.0 / 800.0, k1: -1.0 / 800.0 }]), 1.0, "100;100");
+        assert_eq!(cant.iter().map(|c| (c.len, c.side)).collect::<Vec<_>>(), [(60.0, 1.0), (60.0, -1.0)]);
+        assert_eq!((cant[0].d1, cant[1].d0), (0.0, 0.0));
     }
 
     #[test]

@@ -21,7 +21,7 @@ and against the series x = l·Σ(−1)ⁿ l⁴ⁿ/((4n+1)(2n)! 2²ⁿ), y = l·�
 - offset lines (`CIV_ALIGNMENT_OFFSET`): the parallel of a clothoid is no clothoid, so it is drawn as arcs through points at the offset;
 - length profiles (the alignment band slopes along a clothoid and is labelled with A), cross sections, corridors (the superelevation follows the curvature along the clothoid), LandXML import.
 
-**In the drawing.** Open CAD Studio has no spiral entity. An axis stays one polyline: each clothoid becomes circular arcs through points on it, split until no arc strays more than 1 mm from it (in a metre drawing). The polyline's object data (XDATA `OPENINFRA`) carries one record per clothoid: `spiraal<n>=<first vertex>;<last vertex>;<L>;<k0>;<k1>`. Reading the axis back replaces those arcs by the exact clothoid. The record is relative to the vertices, so moving or rotating the axis keeps it valid. When the polyline was scaled or edited so that the clothoid no longer fits its vertices, the record is ignored and the arcs stay (within 1 mm).
+**In the drawing.** Open CAD Studio has no spiral entity. An axis stays one polyline: each clothoid becomes circular arcs through points on it, split until no arc strays more than 1 mm from it (in a metre drawing). The polyline's object data (XDATA `OPENINFRA`) carries one record per clothoid: `spiraal<n>=<first vertex>;<last vertex>;<L>;<k0>;<k1>`. Reading the axis back replaces those arcs by the exact clothoid. The record is relative to the vertices, so moving or rotating the axis keeps it valid. When the polyline was scaled or edited so that the clothoid no longer fits its vertices, the record is ignored and the arcs stay (within 1 mm). An axis saved with one clothoid that changes direction keeps it that way in the drawing, on the same line and stations. Labels, profiles, cant, superelevation, LandXML and IFC use it as two clothoids that meet at the inflection.
 
 ### `CIV_ALIGNMENT` with clothoids
 
@@ -66,9 +66,9 @@ Each clothoid is labelled `A = … · L = …` on the inside of the bend; the JS
 
 ### LandXML
 
-`<Spiral>` elements of LandXML 1.x become real clothoids: the start point, the length, the curvature from `radiusStart` to `radiusEnd` (`INF` is straight), signed by `rot`, and the direction that makes the curve reach its end point. A curve that does not fit its own start, end and PI by more than 5 mm is named in the reply.
+`<Spiral>` elements of LandXML 1.x become real clothoids: the start point, the length, the curvature from `radiusStart` to `radiusEnd` (`INF` is straight), signed by `rot`, and the direction towards the PI. When the curve does not reach its end point that way, or there is no PI, it gets the direction that does. The reply names a curve that lies more than 2 cm beside its own start, end and PI, and a line that bends at the start or end of a curve by more than 2 cm. It also names a curve from a file of an earlier version of Open Infra that did not write the change of direction: export that file from the drawing again.
 
-The export writes a clothoid as a `<Spiral>`. One that changes direction becomes two that meet at `INF`. A clothoid that would lie more than 1 mm beside the original stops the export, and the reply names it.
+The export writes a clothoid as a `<Spiral>`. LandXML cannot hold a clothoid that changes direction, so it becomes two that meet at `INF`. A clothoid that would lie more than 1 mm beside the original stops the export, and the reply names it.
 
 ### IFC 4.3
 
