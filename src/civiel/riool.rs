@@ -318,6 +318,14 @@ impl Put {
         self.maaiveld.filter(|_| self.maaiveld_schatting_m.is_none())
     }
 
+    pub(super) fn delivered_ground(&self) -> Option<f64> {
+        self.direct_ground().filter(|_| !self.takes_ground_from_terrain())
+    }
+
+    fn takes_ground_from_terrain(&self) -> bool {
+        self.bestaand && !self.maaiveld_vast
+    }
+
     pub fn gwsw_naam(&self) -> &str {
         gwsw_naam(&self.naam, self.bron_naam.as_deref())
     }
@@ -1693,12 +1701,19 @@ pub(super) fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
 }
 
 #[derive(Clone)]
+struct Returned {
+    manhole: usize,
+    status_known: bool,
+}
+
+#[derive(Clone)]
 pub struct Gelezen {
     pub net: Net,
     pub handles: Vec<Handle>,
     pub put_handles: Vec<Option<Handle>>,
     pub leiding_handles: Vec<Option<Handle>>,
-    pub changes: Vec<String>,
+    changes: Vec<String>,
+    returned: Vec<Returned>,
     pub referentie: Referentie,
     pub verhang_auto: Vec<bool>,
     laid: Net,
@@ -1708,11 +1723,32 @@ pub struct Gelezen {
 impl Gelezen {
     fn new(net: Net, referentie: Referentie, verhang_auto: Vec<bool>) -> Gelezen {
         let (puts, pipes) = (net.putten.len(), net.leidingen.len());
-        Gelezen { net, handles: Vec::new(), put_handles: vec![None; puts], leiding_handles: vec![None; pipes], changes: Vec::new(), referentie, verhang_auto, laid: Net::default(), choose_anew: true }
+        Gelezen { net, handles: Vec::new(), put_handles: vec![None; puts], leiding_handles: vec![None; pipes], changes: Vec::new(), returned: Vec::new(), referentie, verhang_auto, laid: Net::default(), choose_anew: true }
     }
 
     fn is_surveyed(&self) -> bool {
-        !self.net.leidingen.is_empty() && self.net.leidingen.iter().all(|l| l.bestaand)
+        !self.net.leidingen.is_empty() && self.net.leidingen.iter().all(|l| l.bestaand) && self.net.putten.iter().all(|p| p.bestaand)
+    }
+
+    fn changes(&self) -> Vec<String> {
+        self.changes.iter().cloned().chain(self.returned.iter().map(|back| self.told(back))).collect()
+    }
+
+    fn told(&self, back: &Returned) -> String {
+        let put = &self.net.putten[back.manhole];
+        let mut told = vec![match (back.status_known, put.bestaand) {
+            (true, true) => t!("bestaande put {} gewist: komt terug", "existing manhole {} deleted: comes back", put.naam),
+            (true, false) => t!("put {} gewist: komt terug", "manhole {} deleted: comes back", put.naam),
+            (false, true) => t!("put {} gewist: komt terug als bestaand, zijn eigen status staat niet meer in de tekening", "manhole {} deleted: comes back as existing, its own status is no longer in the drawing", put.naam),
+            (false, false) => t!("put {} gewist: komt terug als nieuw werk, zijn eigen status staat niet meer in de tekening", "manhole {} deleted: comes back as new work, its own status is no longer in the drawing", put.naam),
+        }];
+        if put.maat.is_none() {
+            told.push(gwsw::told(gwsw::SIZE_NOT_GIVEN).into());
+        }
+        if put.takes_ground_from_terrain() {
+            told.push(tr("maaiveld uit het terrein", "ground level from the terrain").into());
+        }
+        told.join(", ")
     }
 
     fn laid_on(&self, ctx: &Ctx, tins: &mut super::levering::Ground) -> super::LaidOn {
@@ -1784,7 +1820,7 @@ pub(super) fn outdated(ctx: &Ctx, terrains: &Terrains, designs: &[(String, Vec<s
     let mut out = Vec::new();
     for g in lees(terrains.doc, ctx) {
         let mut why: Vec<String> = Vec::new();
-        if !g.changes.is_empty() {
+        if !g.changes().is_empty() {
             why.push(tr("putten of strengen verplaatst of verwijderd", "manholes or pipes moved or deleted").into());
         }
         let mut ground = match terrains.ground(g.referentie.statuses()) {
@@ -1840,6 +1876,12 @@ fn joined_names(names: &BTreeSet<String>) -> String {
     names.iter().cloned().collect::<Vec<_>>().join("+")
 }
 
+fn status_on_label(es: &[&EntityType], manhole: &str) -> Option<nlcs::Status> {
+    es.iter()
+        .filter(|e| e.common().layer.contains("PUTNUMMER") && matches!(e, EntityType::Text(text) if text.value == manhole))
+        .find_map(|e| nlcs::Status::from_code(e.common().layer.split('-').next()?))
+}
+
 fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     let handles: Vec<Handle> = es.iter().map(|e| e.common().handle).collect();
     let mut net = Net { naam, ..Net::default() };
@@ -1847,6 +1889,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     let mut recorded: Vec<Option<Metric>> = Vec::new();
     let mut moved: Vec<bool> = Vec::new();
     let mut changes = Vec::new();
+    let mut returned = Vec::new();
     let mut referentie = Referentie::Auto;
     let rol = |e: &EntityType| data_value(e, "rol").unwrap_or_default();
     for e in es.iter().filter(|e| rol(e) == "put") {
@@ -1927,8 +1970,8 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     for name in &missing {
         let ins: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.1 == name).map(|(i, _)| i).collect();
         let outs: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.0 == name).map(|(i, _)| i).collect();
-        let existing = ins.iter().chain(&outs).find(|&&i| raw[i].2.bestaand).map(|&i| raw[i].2.stelsel);
-        if existing.is_none() && ins.len() == 1 && outs.len() == 1 {
+        let beside_existing = ins.iter().chain(&outs).find(|&&i| raw[i].2.bestaand).map(|&i| raw[i].2.stelsel);
+        if beside_existing.is_none() && ins.len() == 1 && outs.len() == 1 {
             let (a, b) = (ins[0], outs[0]);
             let down = raw[b].clone();
             let up = &mut raw[a];
@@ -1951,15 +1994,14 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         } else {
             let at = raw.iter().find_map(|r| if &r.0 == name { r.3.map(|e| e.0) } else if &r.1 == name { r.3.map(|e| e.1) } else { None });
             if let Some(at) = at {
-                let st = existing.or_else(|| raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel)).unwrap_or(Stelsel::Dwa);
-                net.putten.push(Put { bestaand: existing.is_some(), ..Put::new(name.clone(), at, st, None) });
+                let st = beside_existing.or_else(|| raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel)).unwrap_or(Stelsel::Dwa);
+                let labelled = status_on_label(es, name);
+                let bestaand = beside_existing.is_some() && labelled.map_or_else(|| ins.iter().chain(&outs).all(|&i| raw[i].2.bestaand), |status| status == nlcs::Status::B);
+                returned.push(Returned { manhole: net.putten.len(), status_known: beside_existing.is_none() || labelled.is_some() });
+                net.putten.push(Put { bestaand, ..Put::new(name.clone(), at, st, None) });
                 put_handles.push(None);
                 recorded.push(Some(at));
                 moved.push(false);
-                changes.push(match existing {
-                    Some(_) => t!("bestaande put {} gewist: komt terug, {}, maaiveld uit het terrein", "existing manhole {} deleted: comes back, {}, ground level from the terrain", name, gwsw::told(gwsw::SIZE_NOT_GIVEN)),
-                    None => t!("put {} gewist: komt terug, {}", "manhole {} deleted: comes back, {}", name, gwsw::told(gwsw::SIZE_NOT_GIVEN)),
-                });
             }
         }
     }
@@ -1994,7 +2036,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     for (p, was) in laid.putten.iter_mut().zip(&recorded).zip(&moved).filter_map(|((p, was), moved)| moved.then_some((p, *was))) {
         p.xy = was.unwrap_or(p.xy);
     }
-    Gelezen { net, handles, put_handles, leiding_handles, changes, referentie, verhang_auto, laid, choose_anew: false }
+    Gelezen { net, handles, put_handles, leiding_handles, changes, returned, referentie, verhang_auto, laid, choose_anew: false }
 }
 
 pub fn leiding_object(kind: &str, s: Stelsel, mat: Materiaal, dn: f64, vorm: Option<&Vorm>) -> String {
@@ -3046,13 +3088,16 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let mut standing = lees(&doc, &ctx);
     let everything = !targeted && names.is_empty();
     let (existing, nets): (Vec<Gelezen>, Vec<Gelezen>) = standing.iter().cloned().partition(|g| everything && g.is_surveyed());
-    let existing: Vec<String> = existing.into_iter().map(|g| if g.changes.is_empty() { g.net.naam } else { t!("{} (in de tekening gewijzigd: {})", "{} (changed in the drawing: {})", g.net.naam, g.changes.join(", ")) }).collect();
-    let left_alone = (!existing.is_empty()).then(|| t!(
-        "Bestaand riool blijft zoals het is ingemeten: {}. Wil je het toch bijwerken, selecteer het of geef RIOOL=<naam>.",
-        "An existing sewer stays as it was surveyed: {}. To update it all the same, select it or give RIOOL=<name>.",
-        first_few(&existing)
+    let (untouched, changed): (Vec<Gelezen>, Vec<Gelezen>) = existing.into_iter().partition(|g| g.changes().is_empty());
+    let changed: Vec<String> = changed.iter().map(|g| t!("{} (in de tekening gewijzigd: {})", "{} (changed in the drawing: {})", g.net.naam, g.changes().join(", "))).collect();
+    let untouched: Vec<String> = untouched.into_iter().map(|g| g.net.naam).collect();
+    let named: Vec<String> = changed.iter().cloned().chain((!untouched.is_empty()).then(|| first_few(&untouched))).collect();
+    let left_alone = (!named.is_empty()).then(|| t!(
+        "Bestaand riool is niet bijgewerkt: {}. Wil je het toch bijwerken, selecteer het of geef RIOOL=<naam>.",
+        "An existing sewer is not updated: {}. To update it all the same, select it or give RIOOL=<name>.",
+        named.join("; ")
     ));
-    api::note("bestaand_ongewijzigd", existing);
+    api::note("bestaand_niet_bijgewerkt", changed.into_iter().chain(untouched).collect::<Vec<_>>());
     if let (true, Some(left_alone)) = (nets.is_empty(), &left_alone) {
         return Ok(left_alone.clone());
     }
@@ -3069,8 +3114,10 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let terrains = Terrains::of(&doc);
     for mut g in chosen {
         progress(t!("{} bijwerken …", "Updating {} …", g.net.naam));
-        let mut changes = std::mem::take(&mut g.changes);
-        changes.extend(apply(&ctx, &mut g, &w)?);
+        let applied = apply(&ctx, &mut g, &w)?;
+        let changes: Vec<String> = g.changes().into_iter().chain(applied).collect();
+        g.changes.clear();
+        g.returned.clear();
         let mut ground = Grond::new(&ctx, &terrains, &g)?;
         let mut warnings = match ground.lay_again(&mut g, opt.step.max(0.5)) {
             Ok(warnings) => warnings,
@@ -3136,7 +3183,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         all_warnings.extend(warnings);
     }
     if msgs.is_empty() && !skipped.is_empty() {
-        return Err(skipped.join("; "));
+        return Err(skipped.into_iter().chain(left_alone).collect::<Vec<_>>().join(". "));
     }
     api::note("bob_verschoven", all_moved);
     all_warnings.extend(skipped);
@@ -3417,8 +3464,8 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     let doc = super::document(&["riool", "rioolprofiel", "tin"], &[])?;
     let mut chosen = choose(lees(&doc, &ctx), &names, false)?;
     let g = chosen.remove(0);
-    if !g.changes.is_empty() {
-        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE RIOOL={} uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={} first", g.net.naam, g.changes.join(", "), api::quoted(&g.net.naam)));
+    if !g.changes().is_empty() {
+        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE RIOOL={} uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={} first", g.net.naam, g.changes().join(", "), api::quoted(&g.net.naam)));
     }
     let from = put_index(&g.net, van.as_deref())?;
     let to = put_index(&g.net, naar.as_deref())?;
@@ -3734,8 +3781,8 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         if let Some((xy, why)) = ground.design_elsewhere(&net) {
             add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: tr("ontwerp ligt elders", "design lies elsewhere").into() });
         }
-        if !g.changes.is_empty() {
-            add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE RIOOL={} uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={}", g.changes.join(", "), api::quoted(&g.net.naam)), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
+        if !g.changes().is_empty() {
+            add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE RIOOL={} uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={}", g.changes().join(", "), api::quoted(&g.net.naam)), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
         }
         let share = net.aandeel();
         if flow.is_some() && !share.splits_at.is_empty() {
@@ -4108,14 +4155,14 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
         for (i, p) in net.putten.iter().enumerate() {
             let network = network_with(net, p.stelsel, &p.stelsel_iri).filter(|key| says_its_system(key, MANHOLE, p.stelsel));
             let st = stelsel_of(net, p.stelsel, network, &mut o.stelsels);
-            let depth = p.direct_ground().zip(net.bob_laagst(i)).map(|(g, b)| ((g - b) * 1000.0).round()).filter(|h| (500.0..=4000.0).contains(h));
+            let depth = p.delivered_ground().zip(net.bob_laagst(i)).map(|(g, b)| ((g - b) * 1000.0).round()).filter(|h| (500.0..=4000.0).contains(h));
             o.putten.push(gwsw::OroxPut {
                 subject: subjects.putten[n][i].clone(),
                 naam: p.gwsw_naam().into(),
                 klasse: MANHOLE.into(),
                 stelsel: st,
                 xy: rd(p.xy)?,
-                maaiveld: p.direct_ground(),
+                maaiveld: p.delivered_ground(),
                 maat: p.maat,
                 hoogte: depth,
                 materiaal: None,
@@ -4242,8 +4289,8 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
     let (_turn, names) = Turn::wait_for_the_sewers_meant(&ctx, naam, tr("Riool exporteren", "Export sewer"))?;
     let doc = super::document(&["riool"], &[])?;
     let chosen = choose(lees(&doc, &ctx), &names, true)?;
-    if let Some(g) = chosen.iter().find(|g| !g.changes.is_empty()) {
-        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE RIOOL={} uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={} first", g.net.naam, g.changes.join(", "), api::quoted(&g.net.naam)));
+    if let Some(g) = chosen.iter().find(|g| !g.changes().is_empty()) {
+        return Err(t!("{} is in de tekening gewijzigd ({}): voer eerst CIV_SEWER_UPDATE RIOOL={} uit", "{} was changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={} first", g.net.naam, g.changes().join(", "), api::quoted(&g.net.naam)));
     }
     let nets: Vec<&Net> = chosen.iter().map(|g| &g.net).collect();
     let abroad = abroad(&ctx, &nets)?;
@@ -4295,6 +4342,15 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
             let estimates = net.putten.iter().filter(|p| p.maaiveld_schatting_m.is_some()).count();
             if estimates > 0 {
                 warnings.push(t!("{} — geschat maaiveld weggelaten bij {} put(ten)", "{} — estimated ground omitted for {} manhole(s)", net.naam, estimates));
+            }
+            let not_measured: Vec<String> = net.putten.iter().filter(|p| p.takes_ground_from_terrain() && p.direct_ground().is_some()).map(|p| p.naam.clone()).collect();
+            if !not_measured.is_empty() {
+                warnings.push(t!(
+                    "{} — maaiveld weggelaten bij bestaande put {}: het komt uit het terrein en is niet gemeten; geef het met PUTNR= en MAAIVELD=",
+                    "{} — ground level omitted for existing manhole {}: it comes from the terrain and was not measured; give it with PUTNR= and MAAIVELD=",
+                    net.naam,
+                    first_few(&not_measured)
+                ));
             }
         }
     }
