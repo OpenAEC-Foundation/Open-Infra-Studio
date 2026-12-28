@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -9,7 +10,7 @@ use crate::gis::crs::{self, Transformer, XY};
 use crate::gis::site::envelope;
 use crate::lang::{tr, tr_format};
 use crate::sources::detail::{size, strips, Detail, Unit, Why};
-use crate::sources::fetch::{Area, Fault, Server};
+use crate::sources::fetch::{Area, Fault, Heard, Server};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning, Model};
 use crate::sources::{apart, store};
 
@@ -427,6 +428,23 @@ fn never() -> bool {
     false
 }
 
+thread_local! { static HEARD_IN_THIS_COMMAND: RefCell<Option<HashMap<String, Heard>>> = const { RefCell::new(None) }; }
+
+pub(crate) fn in_command<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<HashMap<String, Heard>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HEARD_IN_THIS_COMMAND.set(self.0.take());
+        }
+    }
+    let _restore = Restore(HEARD_IN_THIS_COMMAND.replace(Some(HashMap::new())));
+    f()
+}
+
+fn heard_in_this_command(source: &Form) -> Option<Heard> {
+    HEARD_IN_THIS_COMMAND.with_borrow_mut(|sources| Some(sources.as_mut()?.entry(source.id.clone()).or_default().clone()))
+}
+
 impl Ground {
     pub fn open(form: &Form, layer: Option<&str>, key: Option<&str>) -> Result<Ground, String> {
         if form.delivery != Delivery::Heights {
@@ -437,7 +455,7 @@ impl Ground {
             None => form.layers.first().ok_or_else(|| tr("de bron heeft geen laag", "the source has no layer").to_string())?,
         };
         let key = key.map(str::to_owned);
-        let coverage = Server::new(form, layer, key.as_deref(), &never).coverage()?;
+        let coverage = Server::new(form, layer, key.as_deref(), &never).ending_at_silence(heard_in_this_command(form)).coverage()?;
         let crs = form.crs.clone().unwrap_or_else(|| coverage.crs());
         crs::ensure(&crs)?;
         let meaning = form.meaning(&layer.name);
@@ -503,14 +521,14 @@ impl Ground {
 
     fn fetch_ahead(&mut self, wanted: &[Wanted], cell: f64) {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
-        let server = Server::new(&self.form, &layer, self.key.as_deref(), &never);
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), &never).ending_at_silence(heard_in_this_command(&self.form));
         let step = wanted.first().map_or(cell, |first| self.step(first.bbox, cell));
         self.coverage.fetch_ahead(&server, wanted, step);
     }
 
     fn read_tiles(&mut self, bbox: [f64; 4], cell: f64, tiles: &BTreeSet<Tile>) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
-        let server = Server::new(&self.form, &layer, self.key.as_deref(), &never);
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), &never).ending_at_silence(heard_in_this_command(&self.form));
         let step = self.step(bbox, cell);
         let pieces = server.heights_on(tiles, self.coverage.as_mut(), bbox, step)?;
         Ok(self.in_metres(pieces))
@@ -561,7 +579,7 @@ impl Ground {
 
     fn read_once(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
-        let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled);
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled).ending_at_silence(heard_in_this_command(&self.form));
         let metres_per_unit = crs::metres_per_unit(&self.crs).unwrap_or(f64::INFINITY);
         let mut left = READS;
         loop {

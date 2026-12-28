@@ -1045,8 +1045,8 @@ enum Fields<'a> {
 const LEVELS: [&str; 3] = ["bob_van", "bob_naar", "verhang"];
 
 const MANHOLE_LEVEL_INPUTS: [&str; 5] = ["maaiveld", "maaiveld_vast", "bob_vast", "bestaand", "referentie"];
-const PIPE_LEVEL_INPUTS: [&str; 8] = ["van", "naar", "diameter", "materiaal", "dekking_min", "verhang_min", "verhang_auto", "bestaand"];
-const INCOMING_LEVEL_INPUTS: [&str; 4] = ["naar", "diameter", "materiaal", "bob_naar"];
+const PIPE_LEVEL_INPUTS: [&str; 10] = ["van", "naar", "diameter", "vorm", "hoogte_leiding", "materiaal", "dekking_min", "verhang_min", "verhang_auto", "bestaand"];
+const INCOMING_LEVEL_INPUTS: [&str; 5] = ["naar", "diameter", "hoogte_leiding", "materiaal", "bob_naar"];
 
 fn own_levels(before: &Side, after: &Side, rows: &mut [Row]) {
     if rows.iter().any(|r| r.kind == "terrein" && r.change != Change::Unchanged) {
@@ -1299,8 +1299,8 @@ impl FieldInfo {
     }
 }
 
-const FIELD_ORDER: [&str; 32] = [
-    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "breedte_put", "lengte_put", "vorm", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
+const FIELD_ORDER: [&str; 33] = [
+    "riool", "put", "leiding", "as", "van", "naar", "stelsel", "diameter", "materiaal", "afmeting", "breedte_put", "lengte_put", "vorm", "hoogte_leiding", "bestaand", "bob_vast", "maaiveld_vast", "maaiveld", "dekking_min",
     "verhang_min", "verhang_auto", "bob_van", "bob_naar", "verhang", "bob_laagst", "diepte", "lengte", "lengte_m", "dekking_van", "dekking_naar", "dekking_berekend", "binnendiameter", "wanddikte",
 ];
 
@@ -1328,6 +1328,7 @@ fn field_info(key: &str) -> FieldInfo {
         "afmeting" => i("afmeting", "size", Unit::Text),
         "breedte_put" => i("breedte", "width", Unit::Mm),
         "lengte_put" => i("lengte", "length", Unit::Mm),
+        "hoogte_leiding" => i("hoogte", "height", Unit::Mm),
         "vorm" => i("vorm", "shape", Unit::Text),
         "lengte" | "lengte_m" => i("lengte", "length", Unit::Metre),
         "beginstation" => i("beginstation", "start station", Unit::Metre),

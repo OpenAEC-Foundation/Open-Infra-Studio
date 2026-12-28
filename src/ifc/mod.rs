@@ -18,6 +18,7 @@ use crate::gis::site::Site;
 use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
+use crate::profielkader::kind_of_label;
 use crate::object_data::DrawingPoint;
 use crate::things::views::ifc::{self as things_ifc, Measure, Plan, Solid};
 use alignment::{HSeg, VKind, VSeg};
@@ -566,7 +567,8 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
             && !is_mesh
             && matches!(geo, Geo::Curve { .. })
             && ln.element == "G"
-            && ["verschuiving_m", "corridor", "ontwerpprofiel"].iter().all(|k| get(data, k).is_none()) =>
+            && ["verschuiving_m", "corridor"].iter().all(|k| get(data, k).is_none())
+            && kind_of_label(|key| get(data, key)).is_none() =>
         {
             Class { role: Role::Axis, ..class("IfcAlignment", None, ot) }
         }
@@ -1032,7 +1034,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let item = match (geo, e) {
             (Geo::Curve { pts, closed: false, .. }, _) if pts.len() >= 2 => {
                 let (Some(b0), Some(b1)) = (num("bob_van").or_else(|| num("bob_beginpunt_leiding")), num("bob_eindpunt_leiding").or_else(|| num("bob_naar"))) else { return Ok(None) };
-                let inner = num("binnendiameter").or_else(|| num("breedte_leiding")).filter(|d| *d > 10.0).map(|d| d / 1000.0);
+                let inner = num("binnendiameter").or_else(|| num("breedte_leiding")).or_else(|| num("diameter")).filter(|d| *d > 10.0).map(|d| d / 1000.0);
                 let Some(d) = inner else { return Ok(None) };
                 let t = num("wanddikte").unwrap_or(0.0).max(0.0) / 1000.0;
                 let (a, b) = (pts[0], pts[pts.len() - 1]);
@@ -1121,7 +1123,7 @@ impl<'a, W: Write> Exporter<'a, W> {
     fn run(&mut self, opt: &Options, report: &mut Report) -> io::Result<()> {
         let mut heights = HeightReferences::default();
         let doc = self.src.doc;
-        let terrains = crate::civiel::terrein::TerrainGroups::new(doc);
+        let terrains = crate::civiel::terrein::TerrainGroups::with(doc, &self.ids);
         let fr = self.fr;
         let frames: Vec<[f64; 4]> = doc
             .model_space_entities()
@@ -1183,16 +1185,16 @@ impl<'a, W: Write> Exporter<'a, W> {
                 },
                 None => (nlcs::parse_layer(&layer).ok(), None),
             };
-            let data = attributes(fields);
-            if get(&data, "ontwerpprofiel").is_some() {
+            if crate::profielkader::is_profile_data(&fields) {
                 skip("profiel- en dwarsprofielweergave");
                 continue;
             }
+            let data = attributes(fields);
             if get(&data, "bladen").is_some() {
                 skip("tekenblad en profielkader");
                 continue;
             }
-            if opt.no_texts && get(&data, "label").is_some() && get(&data, "vingerafdruk").is_some() {
+            if opt.no_texts && kind_of_label(|key| get(&data, key)).is_some() {
                 skip("tekst");
                 continue;
             }
@@ -1361,6 +1363,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             }
         }
         let mut cuts: Vec<(usize, Id, Uuid)> = Vec::new();
+        let pavements: Vec<(usize, [f64; 4])> = groups.iter().enumerate().filter(|(_, g)| g.class.ifc == "IfcPavement").map(|(i, g)| (i, g.bbox)).collect();
         let hosts: Vec<Option<usize>> = groups
             .iter()
             .map(|g| {
@@ -1368,12 +1371,11 @@ impl<'a, W: Write> Exporter<'a, W> {
                     return None;
                 }
                 let c = [(g.bbox[0] + g.bbox[2]) / 2.0, (g.bbox[1] + g.bbox[3]) / 2.0];
-                groups
+                pavements
                     .iter()
-                    .enumerate()
-                    .filter(|(_, p)| p.class.ifc == "IfcPavement" && c[0] >= p.bbox[0] && c[0] <= p.bbox[2] && c[1] >= p.bbox[1] && c[1] <= p.bbox[3])
-                    .min_by(|a, b| area(&a.1.bbox).total_cmp(&area(&b.1.bbox)))
-                    .map(|(i, _)| i)
+                    .filter(|(_, b)| c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3])
+                    .min_by(|a, b| area(&a.1).total_cmp(&area(&b.1)))
+                    .map(|(i, _)| *i)
             })
             .collect();
         for (g, host) in groups.iter_mut().zip(&hosts) {
@@ -1389,6 +1391,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut strata: BTreeMap<String, (Vec<Id>, String, Uuid)> = BTreeMap::new();
         let mut roads: BTreeMap<String, Vec<Id>> = BTreeMap::new();
         let mut joins: Vec<(usize, String)> = Vec::new();
+        let road_surfaces: Vec<(&String, &Merged)> = groups.iter().filter(|s| s.class.role == Role::Terrain).filter_map(|s| s.road.as_ref().zip(s.merged.as_ref())).collect();
         for (gi, g) in groups.iter().enumerate() {
             if g.road.is_some() || g.handles.len() != 1 {
                 continue;
@@ -1397,9 +1400,8 @@ impl<'a, W: Write> Exporter<'a, W> {
             let Some(v) = p.vertices.first() else { continue };
             let q = fr.p(v.position.x, v.position.y, v.position.z);
             let key = ((q[0] * 1000.0).round() as i64, (q[1] * 1000.0).round() as i64, (q[2] * 1000.0).round() as i64);
-            let on = groups.iter().find(|s| s.class.role == Role::Terrain && s.road.is_some() && s.merged.as_ref().is_some_and(|m| m.index.contains_key(&key)));
-            if let Some(r) = on.and_then(|s| s.road.clone()) {
-                joins.push((gi, r));
+            if let Some((road, _)) = road_surfaces.iter().find(|(_, m)| m.index.contains_key(&key)) {
+                joins.push((gi, (*road).clone()));
             }
         }
         for (gi, r) in joins {

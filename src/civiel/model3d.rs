@@ -1155,7 +1155,7 @@ impl GroundOfObjects {
 
     fn told(&self) -> String {
         let by_kind = |kinds: &BTreeMap<String, usize>| kinds.iter().map(|(kind, n)| format!("{n}× {kind}")).collect::<Vec<_>>().join(", ");
-        let mut told = told_of_the_ground(self.with_ground_nearby, 0);
+        let mut told = told_of_the_ground(self.with_ground_nearby);
         if !self.not_fetched.is_empty() {
             let (kinds, why) = (by_kind(&self.not_fetched), self.bron.error().unwrap_or_default());
             told.push_str(&crate::lang::tr_format!(" LET OP: niet getekend, want de hoogten zijn niet opgehaald: {kinds}. Wat er al stond, is niet gewijzigd. Probeer het later opnieuw ({why}).", " NOTE: not drawn, because the heights were not fetched: {kinds}. What was already there was not changed. Try again later ({why})."));
@@ -1757,6 +1757,18 @@ impl PathOnTheGround {
 }
 
 const NEARBY_M: f64 = 80.0;
+const BELOW_AN_APPURTENANCE_M: f64 = 0.3;
+const BETWEEN_TWO_TEXTS_MM: f64 = 80.0;
+const NOT_IN_3D: &str = "niet_in_3d";
+const NO_GROUND_KNOWN: &str = "binnen 80 m is geen maaiveldhoogte bekend";
+
+fn raised_to(z: f64, mut text: EntityType) -> EntityType {
+    if let EntityType::Text(text) = &mut text {
+        text.insertion_point.z = z;
+        text.alignment_point = Some(text.insertion_point);
+    }
+    text
+}
 
 enum Nearest {
     Ground(f64),
@@ -1807,23 +1819,60 @@ impl NearestGround {
     }
 }
 
-fn told_of_the_ground(nearby: usize, unknown: usize) -> String {
+fn told_of_the_ground(nearby: usize) -> String {
     let mut told = String::new();
     if nearby > 0 {
         told.push_str(&crate::lang::tr_format!(" LET OP: maaiveld (deels) niet gemeten, bijvoorbeeld onder een gebouw; daar is een gemeten hoogte in de buurt gebruikt: {nearby}.", " NOTE: ground (partly) not measured, under a building for example; a measured height nearby is used there: {nearby}."));
     }
-    if unknown > 0 {
-        told.push_str(&crate::lang::tr_format!(" LET OP: geen maaiveldhoogte, dus gerekend vanaf 0 m NAP: {unknown}.", " NOTE: no ground height, so counted from 0 m NAP: {unknown}."));
-    }
     told
 }
 
-pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
+fn hangs_from_nap(entity: &EntityType) -> bool {
+    const ROUNDING_M: f64 = 1e-6;
+    let (EntityType::Mesh(mesh), Some(target)) = (entity, crate::bridge::target()) else { return false };
+    let depth = crate::object_data::value(entity, "diepte_m").and_then(|depth| depth.parse::<f64>().ok()).unwrap_or(0.0);
+    let levels = [-depth, -depth - BELOW_AN_APPURTENANCE_M];
+    mesh.vertices.iter().any(|v| levels.iter().any(|level| (v.z / target.unit_factor - level).abs() < ROUNDING_M))
+}
+
+struct Gap {
+    from: usize,
+    to: usize,
+}
+
+fn gaps(known: &[bool]) -> Vec<Gap> {
+    let stands = |at: usize| known[at] && (at > 0 && known[at - 1] || known.get(at + 1) == Some(&true));
+    let mut gaps: Vec<Gap> = Vec::new();
+    for at in (0..known.len()).filter(|&at| !stands(at)) {
+        match gaps.last_mut().filter(|gap| gap.to + 1 == at) {
+            Some(gap) => gap.to = at,
+            None => gaps.push(Gap { from: at, to: at }),
+        }
+    }
+    gaps
+}
+
+impl Gap {
+    fn length(&self, line: &[XY]) -> f64 {
+        line[self.from.saturating_sub(1)..=(self.to + 1).min(line.len() - 1)].windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+    }
+
+    fn told_at(&self, last: usize, both_ends_apart: bool) -> Vec<usize> {
+        match (self.from > 0, self.to < last) {
+            (true, true) if both_ends_apart => vec![self.from - 1, self.to + 1],
+            (true, false) => vec![self.from - 1],
+            (false, true) => vec![self.to + 1],
+            _ => vec![(self.from + self.to) / 2],
+        }
+    }
+}
+
+pub fn klic3d(opt: &super::CivielOptions, file: &crate::klic_file::KlicFile, scale: f64, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::gis::{imkl, klic};
     let ctx = Ctx::new(opt)?;
     let site = ctx.site.clone().ok_or(crate::lang::tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)"))?;
     progress(crate::lang::tr("KLIC-levering lezen…", "Reading the KLIC delivery…").into());
-    let lev = klic::read(path)?;
+    let lev = file.read()?;
     let mut bron = super::hoogtebron(&ctx)?;
     let to = rd_to_drawing(&ctx)?;
     let f = ctx.f;
@@ -1832,7 +1881,8 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     let (mut tubes, mut points, mut metres) = (0usize, 0usize, 0.0f64);
     let mut drawn = klic::Drawn::default();
     let mut widths = klic::Widths::default();
-    let (mut with_ground_nearby, mut without_ground) = (0usize, 0usize);
+    let mut with_ground_nearby = 0usize;
+    let text_height = opt.nlcs.paper(1.8, f);
     let mut nearest = NearestGround::default();
     let mut left_out: HashMap<ObjectKey, LeftOut> = HashMap::new();
     let mut per_theme: std::collections::BTreeMap<String, usize> = Default::default();
@@ -1863,6 +1913,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         let colour = Some(if casing { Color::Rgb { r: 150, g: 150, b: 150 } } else { Color::Rgb { r: cr, g: cg, b: cb } });
         let mut pairs: Vec<(String, String)> = vec![("bron".into(), "KLIC 3D".into()), ("meldnummer".into(), lev.meldnummer.clone())];
         pairs.extend(klic::attributes(feat));
+        let of_the_object = pairs.clone();
         if position == klic::Position::Underground {
             pairs.push(("diepte_m".into(), format!("{depth:.2}")));
         }
@@ -1877,16 +1928,16 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         if !feat.lines.is_empty() {
             pairs.push(("dikte_bron".into(), if width.is_some() { "diameter uit de levering" } else { "aangenomen (gebruikelijke dikte)" }.into()));
         }
-        let d = record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
         let mut m = MeshBuilder::default();
-        let (mut nearby, mut unknown, mut not_fetched) = (false, false, false);
-        let (mut metres_here, mut points_here) = (0.0f64, 0usize);
+        let (mut nearby, mut not_fetched) = (false, false);
+        let (mut metres_here, mut metres_missing, mut points_here) = (0.0f64, 0.0f64, 0usize);
+        let mut told_here: Vec<(P3, f64)> = Vec::new();
         let mut path = PathOnTheGround::default();
         let mut ground_at = |p: XY| {
             let measured = smooth_ground(&mut bron, p, f);
             not_fetched |= measured.is_none() && bron.could_not_read_ground(p);
             if not_fetched {
-                return (0.0, 0.0);
+                return (None, 0.0);
             }
             let ground = measured.or_else(|| match nearest.to(&mut bron, p, area, f) {
                 Nearest::Ground(z) => Some(z),
@@ -1897,8 +1948,7 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
                 }
             });
             nearby |= measured.is_none() && ground.is_some();
-            unknown |= ground.is_none();
-            (ground.unwrap_or(0.0), measured.unwrap_or(0.0))
+            (ground, measured.unwrap_or(0.0))
         };
         for (line, _) in &feat.lines {
             let pts: Vec<XY> = line.iter().filter_map(|p| to(*p)).collect();
@@ -1907,26 +1957,67 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
                     continue;
                 }
                 let dense = densify(&part, 1.0 * f, false);
-                metres_here += dense.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>() / f;
-                let ground: Vec<(f64, f64)> = dense.iter().map(|p| ground_at(*p)).collect();
-                let line3: Vec<P3> = dense.iter().zip(&ground).map(|(p, (ground, _))| [p[0], p[1], (ground + if position == klic::Position::Underground { -depth - r } else { r }) * f]).collect();
-                tube(&mut m, &line3, r * f);
+                let ground: Vec<(Option<f64>, f64)> = dense.iter().map(|p| ground_at(*p)).collect();
+                let line3: Vec<P3> = dense.iter().zip(&ground).map(|(p, (ground, _))| [p[0], p[1], ground.map_or(0.0, |ground| (ground + if position == klic::Position::Underground { -depth - r } else { r }) * f)]).collect();
+                let gaps = gaps(&ground.iter().map(|(ground, _)| ground.is_some()).collect::<Vec<_>>());
+                let last = dense.len() - 1;
+                let mut from = 0;
+                for gap in &gaps {
+                    tube(&mut m, &line3[from..gap.from], r * f);
+                    from = gap.to + 1;
+                    let missing = gap.length(&dense);
+                    metres_missing += missing / f;
+                    for at in gap.told_at(last, missing > opt.nlcs.paper(BETWEEN_TWO_TEXTS_MM, f)) {
+                        let (a, b) = (dense[at.saturating_sub(1)], dense[(at + 1).min(last)]);
+                        told_here.push((line3[at], (b[1] - a[1]).atan2(b[0] - a[0])));
+                    }
+                }
+                tube(&mut m, &line3[from..], r * f);
+                metres_here += dense.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f64>() / f - gaps.iter().map(|gap| gap.length(&dense)).sum::<f64>() / f;
                 path.lines.push(dense.into_iter().zip(ground.into_iter().map(|(_, measured)| measured)).collect());
             }
         }
         for p in feat.points.iter().filter_map(|p| to(*p)).filter(|p| crate::gis::vector::inside(*p, area)) {
-            let (g, measured) = ground_at(p);
+            let (ground, measured) = ground_at(p);
             path.points.push((p, measured));
-            let (bottom, top) = if position == klic::Position::Underground { (g - depth - 0.3, g - 0.05) } else { (g, g + 0.5) };
+            let Some(g) = ground else {
+                told_here.push(([p[0], p[1], 0.0], 0.0));
+                continue;
+            };
+            let (bottom, top) = if position == klic::Position::Underground { (g - depth - BELOW_AN_APPURTENANCE_M, g - 0.05) } else { (g, g + 0.5) };
             column(&mut m, [p[0], p[1], bottom * f], [p[0], p[1], top * f], 0.25 * scale * f);
             points_here += 1;
         }
-        if m.is_empty() {
+        if m.is_empty() && told_here.is_empty() && !not_fetched {
             continue;
         }
+        if !told_here.is_empty() {
+            pairs.push((NOT_IN_3D.into(), if metres_missing > 0.0 { format!("{metres_missing:.0} m, {NO_GROUND_KNOWN}") } else { NO_GROUND_KNOWN.into() }));
+        }
+        let d = record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>());
         if not_fetched {
             drawn.without_heights(feat);
-            left_out.extend(crate::bridge::object_key(&d).map(|key| (key, LeftOut::HeightsNotFetched)));
+            if let Some((kind, id)) = crate::bridge::object_key(&d) {
+                left_out.extend([kind, Some(NOT_IN_3D.to_owned())].map(|kind| ((kind, id.clone()), LeftOut::HeightsNotFetched)));
+            }
+            continue;
+        }
+        if let Some((id, old)) = klic::attr(feat, "gmlId").and_then(|id| standing.get_key_value(id)) {
+            drawn_then.entry(id.clone()).or_insert_with(|| old.iter().flat_map(|old| path.drawn_before_records(old, scale, f)).collect());
+        }
+        if !told_here.is_empty() {
+            drawn.without_ground(feat, metres_missing, !m.is_empty());
+            let layer = nlcs::layer(obj, opt.nlcs.status, &opt.nlcs.discipline, Element::T);
+            let says = crate::lang::tr_format!("Niet in 3D, geen maaiveldhoogte bekend: {}", "Not in 3D, no ground height known: {}", klic::label(feat));
+            let of_the_text = record(&of_the_object.iter().map(|(key, value)| (key.as_str(), value.clone())).chain([("objecttype", NOT_IN_3D.to_owned()), (NOT_IN_3D, NO_GROUND_KNOWN.to_owned())]).collect::<Vec<_>>());
+            out.put(&layer, told_here.iter().map(|(at, angle)| {
+                let (angle, beside) = (crate::emit::readable(*angle), text_height * 0.9);
+                let spot = [at[0] - angle.sin() * beside, at[1] + angle.cos() * beside];
+                raised_to(at[2], crate::emit::text(spot, &says, text_height, angle, &layer.name, Some(&of_the_text)))
+            }));
+        }
+        if m.is_empty() {
+            left_out.extend(crate::bridge::object_key(&d).map(|key| (key, LeftOut::NoGroundKnown)));
             continue;
         }
         metres += metres_here;
@@ -1935,20 +2026,17 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
             tubes += 1;
             widths.add(feat);
         }
-        if let Some((id, old)) = klic::attr(feat, "gmlId").and_then(|id| standing.get_key_value(id)) {
-            drawn_then.entry(id.clone()).or_insert_with(|| old.iter().flat_map(|old| path.drawn_before_records(old, scale, f)).collect());
-        }
         drawn.add(feat);
         with_ground_nearby += nearby as usize;
-        without_ground += unknown as usize;
         *per_theme.entry(thema.to_string()).or_default() += 1;
         out.put(&layer, m.finish(&layer.name, colour, Some(&d)));
     }
     let told_of_the_failure = drawn.told_without_heights(&bron.error().unwrap_or_default());
-    if per_theme.is_empty() && !told_of_the_failure.is_empty() {
+    let told_without_ground = drawn.told_without_ground();
+    if out.is_empty() && !told_of_the_failure.is_empty() {
         return Err(crate::lang::tr_format!("KLIC {} in 3D: niets getekend.{told_of_the_failure}", "KLIC {} in 3D: nothing was drawn.{told_of_the_failure}", lev.meldnummer));
     }
-    if per_theme.is_empty() {
+    if out.is_empty() {
         return Err(crate::lang::tr_format!("KLIC {}: geen kabels of leidingen in het projectgebied.{}", "KLIC {}: no cables or pipes in the project area.{}", lev.meldnummer, lev.lies_elsewhere(&site)?));
     }
     progress(crate::lang::tr("KLIC in 3D tekenen…", "Drawing the KLIC in 3D…").into());
@@ -1966,9 +2054,11 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
         unrecorded,
         on_its_earlier_layer: klic_unrecorded::on_its_earlier_layer,
         left_out,
+        lies_at_no_height: hangs_from_nap,
         ..Delivery::placed(ctx.position("EPSG:28992"))
     };
     let refreshed = out.refresh_credited(&label, "KLIC", [format!("KLIC-levering {} (Kadaster)", lev.meldnummer), bron.attribution().to_owned()], &delivery)?;
+    crate::klic_file::remember(&lev);
     let n = refreshed.in_drawing();
     super::api::note("leidingen", tubes);
     super::api::note("appurtenances", points);
@@ -1979,14 +2069,15 @@ pub fn klic3d(opt: &super::CivielOptions, path: &std::path::Path, scale: f64, pr
     super::api::note("objecten_in_levering", lev.with_a_place());
     let themes: Vec<String> = per_theme.iter().map(|(k, v)| format!("{v}× {}", klic::theme_label(k))).collect();
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}); diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{told_of_the_failure}{}{}{} — {n} elementen.{told_of_the_search}", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}); depth ASSUMED: the usual cover per theme, the deepest where there are several.{told_of_the_failure}{}{}{} — {n} entities.{told_of_the_search}",
+        "KLIC {} in 3D: {} van de {} objecten getekend: {tubes} kabels/leidingen ({:.0} m) en {points} appurtenances ({}). Gelezen uit {}. Diepte AANGENOMEN: de gebruikelijke dekking per thema, bij meer thema's de diepste.{told_without_ground}{told_of_the_failure}{}{}{} — {n} elementen.{told_of_the_search}", "KLIC {} in 3D: {} of the {} objects drawn: {tubes} cables/pipes ({:.0} m) and {points} appurtenances ({}). Read from {}. Depth ASSUMED: the usual cover per theme, the deepest where there are several.{told_without_ground}{told_of_the_failure}{}{}{} — {n} entities.{told_of_the_search}",
         lev.meldnummer,
         drawn.total(),
         lev.with_a_place(),
         metres,
         themes.join(", "),
+        lev.source.file_name().unwrap_or_default().to_string_lossy(),
         widths.told(),
-        told_of_the_ground(with_ground_nearby, without_ground),
+        told_of_the_ground(with_ground_nearby),
         lev.told(&drawn, klic::View::Model),
     )))
 }

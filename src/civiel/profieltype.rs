@@ -208,6 +208,64 @@ fn defaults(kind: PartKind) -> (Option<f64>, f64) {
     }
 }
 
+pub fn written(assembly: &Assembly) -> Value {
+    let code = |id: NlcsId| crate::nlcs::object(id).map(|object| format!("{}-{}", object.group, object.name));
+    let target = |target: &Target| match target {
+        Target::Offset(x) | Target::Level(x) => Value::from(*x),
+        Target::Ground => Value::from("maaiveld"),
+        Target::Line(name) => Value::from(name.clone()),
+    };
+    let layer = |layer: &Layer| {
+        let mut fields = serde_json::json!({"materiaal": layer.material, "dikte": layer.thickness, "rol": if layer.bound { "verharding" } else { "fundering" }});
+        fields["nlcs"] = code(layer.nlcs).into();
+        fields
+    };
+    let part = |part: &Part| {
+        let kerb = part.kind == PartKind::Kerb;
+        let ditch = part.ditch.filter(|_| part.kind == PartKind::Ditch);
+        let mut fields = serde_json::json!({
+            "type": part.kind.name(),
+            "naam": part.name,
+            "breedte": part.width,
+            "helling": part.slope * 100.0,
+            "opstand": kerb.then_some(part.upstand),
+            "hoogte": kerb.then_some(part.height),
+            "schuinte": kerb.then_some(part.batter),
+            "nlcs": code(part.surface),
+            "bodembreedte": ditch.map(|ditch| ditch.bottom),
+            "diepte": ditch.map(|ditch| ditch.depth),
+            "bodempeil": ditch.and_then(|ditch| ditch.level),
+            "talud_binnen": ditch.map(|ditch| ditch.inner),
+            "talud_buiten": ditch.map(|ditch| ditch.outer),
+            "breedte_doel": part.width_target.as_ref().map(target),
+            "hoogte_doel": part.level_target.as_ref().map(target),
+            "helling_min": part.slope_min * 100.0,
+            "helling_max": part.slope_max * 100.0,
+        });
+        if !part.layers.is_empty() {
+            fields["lagen"] = part.layers.iter().map(layer).collect();
+        }
+        if let Some(condition) = part.condition {
+            fields["als"] = serde_json::json!({"type": if condition.cut { "ingraving" } else { "ophoging" }, "min": condition.min, "max": condition.max.is_finite().then_some(condition.max)});
+        }
+        fields
+    };
+    let sides = assembly.sides.each_ref().map(|side| side.iter().map(part).collect::<Vec<_>>());
+    let [left, right] = sides;
+    serde_json::json!({
+        "naam": assembly.name,
+        "omschrijving": assembly.description,
+        "bronnen": assembly.sources,
+        "talud": assembly.fill,
+        "ingraving": assembly.cut,
+        "reikwijdte": assembly.reach,
+        "verkanting": assembly.superelevation * 100.0,
+        "uitrol": assembly.runoff,
+        "links": left,
+        "rechts": right,
+    })
+}
+
 fn part(p: &PartFile, ups: &BTreeMap<String, (String, Vec<Layer>)>, both: bool) -> Result<Part, String> {
     let kind = PartKind::parse(&p.kind).ok_or_else(|| {
         trf!("type '{}' bestaat niet; kies {}", "type '{}' does not exist; choose {}", p.kind, PartKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>().join(", "))
@@ -358,7 +416,7 @@ pub fn list() -> Vec<Entry> {
         let assembly = parse(&text).map_err(|e| format!("{}: {e}", path.display()));
         let name = match &assembly {
             Ok(a) => a.name.clone(),
-            Err(_) => path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default(),
+            Err(_) => Some(preset_name(&text)).filter(|name| !name.is_empty()).or_else(|| path.file_stem().map(|s| s.to_string_lossy().to_lowercase())).unwrap_or_default(),
         };
         out.push(Entry { name, file: Some(path), assembly, text });
     }
@@ -372,20 +430,36 @@ pub fn list() -> Vec<Entry> {
 }
 
 pub fn find(name: &str) -> Result<Assembly, String> {
-    find_in(name, std::env::var("OPENAEC_BEHEERD").as_deref() == Ok("1"))
+    look_up(name)?.ok_or_else(|| unknown(name))
 }
 
-fn find_in(name: &str, managed: bool) -> Result<Assembly, String> {
+pub fn look_up(name: &str) -> Result<Option<Assembly>, String> {
+    look_in(name, std::env::var("OPENAEC_BEHEERD").as_deref() == Ok("1"))
+}
+
+pub fn unknown(name: &str) -> String {
+    let told = trf!("profieltype '{}' bestaat niet; kies {} (of zet een .json in {})", "assembly '{}' does not exist; choose {} (or put a .json in {})", name.trim(), names().join(", "), user_dir().display());
+    match told_unreadable() {
+        mistakes if mistakes.is_empty() => told,
+        mistakes => format!("{told}.{mistakes}"),
+    }
+}
+
+pub fn told_unreadable() -> String {
+    let mistakes: Vec<String> = list().into_iter().filter_map(|entry| entry.assembly.err()).collect();
+    if mistakes.is_empty() {
+        return String::new();
+    }
+    trf!(" Niet te lezen, dus niet meegezocht: {}.", " Could not be read, so not searched: {}.", mistakes.join("; "))
+}
+
+fn look_in(name: &str, managed: bool) -> Result<Option<Assembly>, String> {
     let n = name.trim();
     if n.to_lowercase().ends_with(".json") && !managed && Path::new(n).exists() {
         let text = std::fs::read_to_string(n).map_err(|e| format!("{n}: {e}"))?;
-        return parse(&text).map_err(|e| format!("{n}: {e}"));
+        return parse(&text).map(Some).map_err(|e| format!("{n}: {e}"));
     }
-    let all = list();
-    match all.into_iter().find(|e| e.name == n.to_lowercase()) {
-        Some(e) => e.assembly,
-        None => Err(trf!("profieltype '{}' bestaat niet; kies {} (of zet een .json in {})", "assembly '{}' does not exist; choose {} (or put a .json in {})", n, names().join(", "), user_dir().display())),
-    }
+    list().into_iter().find(|e| e.name == n.to_lowercase()).map(|e| e.assembly).transpose()
 }
 
 pub fn names() -> Vec<String> {
@@ -584,10 +658,9 @@ mod tests {
         let file = dir.join("buiten.json");
         std::fs::write(&file, PRESETS[0]).unwrap();
         let path = file.to_string_lossy().to_string();
-        assert!(find_in(&path, false).is_ok());
-        let err = find_in(&path, true).err().expect("managed mode read a file");
-        assert!(err.contains("buiten.json"), "{err}");
-        assert!(find_in("weg", true).is_ok());
+        assert!(look_in(&path, false).is_ok_and(|found| found.is_some()));
+        assert!(look_in(&path, true).is_ok_and(|found| found.is_none()), "managed mode read a file");
+        assert!(look_in("weg", true).is_ok_and(|found| found.is_some()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
