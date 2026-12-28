@@ -1,3 +1,86 @@
+**New in 2026.53.0 — Open CAD Studio v2026.53**
+
+**This version is only for Open CAD Studio v2026.53, and that program refuses our earlier versions.** Do you stay with v2026.52? Then keep [2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5).
+
+- **After you update Open CAD Studio, the tabs GIS and Civiel are gone at first. Your drawings are intact.** The window **Plugins** opens by itself. Scroll down to **Incompatible** ("Onverenigbaar"): both plugins stand there. Open CAD Studio fetches the new version by itself. Leave the window open for a minute and click **Restart** ("Opnieuw starten") at Open Infra. Do you see only **Uninstall** ("Verwijderen")? Do not click it: the new version is not there yet. Close the program and start it again.
+
+**Repaired**
+
+- **Sewers from GWSW are no longer all counted as round** (#406). A pipe you take over keeps its shape, width and height. The check counts a rectangular pipe, and an egg-shaped one of 2:3, with its own area: a rectangular pipe of 2000×1000 mm had twice its real capacity. For any other shape it says that velocity and capacity were not checked. GWSW, HydX and CSV give the shape and both sizes, and sections draw it.
+- **A settled pipe no longer cuts a sewer in two** (#406). A pipe whose end lies a little higher than its start was turned round, and what comes after it was then checked on its own water only: 33 instead of 100 l/s in a test. It now keeps its direction when the water has no other way, and the check reports the adverse slope. The answer names every pipe that was turned.
+- **`BOB=` on a pipe from GWSW does what the answer says** (#406). Before, the pipe kept its measured level. It now becomes a design pipe, and the answer names the measured levels it had. When there is nothing to change, the answer says that and why.
+- **A fixed level with `BOB=` no longer makes a sewer pipe dive** (#406). Its other end comes no deeper than without `BOB=`, unless the minimum slope asks for it, and the answer says how much cover is missing.
+- **`CIV_KLIC3D` without a file draws the delivery of this drawing** (#420). It took the file this computer had read last, which could be that of another project. It now also knows a delivery you placed with the button. With several deliveries in the drawing, or a file that is gone or holds another delivery, it draws nothing and says why.
+- **KLIC in 3D where no ground height is known** (#420). A cable hung from 0 m NAP there. Now only the part with a known ground is drawn. A text in the drawing marks where the cable stops, and the answer names it. **Do not take such a gap for empty ground.**
+- **The bill of quantities no longer leaves out a road when you erased its axis and kept the road body** (#410, #415), except in one rare case under the known faults below.
+- **The IFC of a road with a design line has one alignment again** (#414, #418). Every point of the design line came along as an alignment of 3 m.
+- **A road keeps the cross section it was drawn with** (#417). With a cross-section type of your own, a junction with that road or drawing the road again was refused on another computer. A junction now also follows the widths you gave with the road, and takes the road body at the crossing, not the one that was drawn last.
+
+**What to do in drawings you already have.** Opening a drawing moves nothing by itself.
+
+- **Typing a command with a space in it:** start the line with `>`, for example `>GIS_IMPORT_REMOVE LIST`. The commands in these notes are written without it. The space bar works as Enter in Open CAD Studio.
+- **Do triangles of a road or a terrain lie over your colours or your photo?** Open CAD Studio v2026.53 draws surfaces in plan view in another order. The objects themselves are unchanged. What you draw with this version is right by itself.
+  - **A road design:** click the axis, the middle red line, type `CIV_CORRIDOR` and press Enter. **Did you give the road its level with `NIVEAU=` or `BOVEN=`, and does the axis have a design profile? Then use the way without our commands.** `CIV_CORRIDOR` would take the levels of the design profile.
+  - **An aerial photo with a terrain, without a road design:** place the photo again. Importing the terrain again does not help.
+  - **Without our commands:** type `QSELECT`, press Enter, choose the object type **Mesh** ("Maas") and click the button that selects them. Then type `DRAWORDER` and press Enter twice. Objects on a locked layer are skipped.
+- **Sewers from GWSW:** an older drawing does not hold the shape of a pipe, nor which pipes were turned. Load the GWSW data and take the sewer over again. The steps are under 2026.52.4 below; they take away what you changed in that sewer yourself.
+- **KLIC in 3D:** the first time in an existing drawing, `CIV_KLIC3D` asks for the file, because the program has not kept yet where it is. Give it with the command, such as `CIV_KLIC3D "C:\KLIC\delivery.zip"`, or place the delivery again. Did you use `VERGROOT=` before? Give it again, otherwise the cables come back at their normal size and depth. Draw the 3D again to take out cables that hang from 0 m NAP.
+- **IFC of a road with a design line:** export it again.
+- **The bill of quantities:** place it again when you erased the axis of a road.
+- **A road with a cross-section type of your own:** draw the road body again on the computer that has the type. From then on the drawing holds it.
+
+**Better**
+
+- **Every import says in which coordinate system the data came** (#404): delivered in the system of the drawing, converted and how precisely, or not known and read as that of your project. **"Not known" is worth a look:** the program then cannot tell whether the data lies in its place.
+- **Faster in long projects** (#399, #402), measured on 5 km: the IFC takes 6 s (was 11), a terrain from 1.7 million points 17 s (was 24), and updating the profiles with ten sewers 8 s (was 14).
+- **Importing survey points is more than twice as fast**, because Open CAD Studio v2026.53 writes our data faster: 20,000 points take about 11 s (was 26 to 29).
+- **The view stays where it is when you fetch the only map in the drawing again** (#403). A zoning plan with parts around your project area comes into view.
+
+**Different in Open CAD Studio v2026.53 itself**
+
+- **KLIC in 3D seen from above can show the colour of another cable.** Where objects lie on each other in plan view, Open CAD Studio shows the one that was drawn last, not the highest one. Do not read from the colour which cable lies on top: turn the view, or click the object and look at its layer.
+- **When you open a drawing sheet, the tab Indeling (Layout) of Open CAD Studio comes to the front.** Click GIS or Civiel to go back to our buttons.
+- **Letters look a little different, and a text can be a few percent narrower or wider than before**, up to 7% on the sheet we measured. Every text on that sheet still fits. In a bill of quantities the longest name now just crosses its column line. The numbers are the same.
+
+**Known faults, not repaired yet**
+
+- **The depths in a KLIC delivery are not used.** In 3D and in sections every depth is assumed. Planned and out-of-use objects lie on the same layers as what is in use; the status is in the object data, and on the label where there is one.
+- **Removing one import can take objects of another one out, and the answer does not say so.** It happens when two imports overlap: two KLIC deliveries, two BGT areas, or two files with the same name from different folders. The program draws an object that is in both once, and it goes when you remove the import that drew it. In our tests:
+  - two KLIC deliveries that held the same cables: 407 of the 423 elements of the second one were gone in the plan, and all 344 in 3D;
+  - two BGT areas that overlap: 4 of the 7 elements of the second one were gone, in the plan and in 3D. When the second import was the same area fetched again with one new road, 6 of 7 in the plan;
+  - two files with the same name: 4 of 8.
+
+  The answer of `GIS_IMPORT_REMOVE` only says that other work on the same layers stays, and `GIS_IMPORT_REMOVE LIST` does not always show the second import. **What you can do now:** did you just remove it? Press Ctrl+Z and everything is back. Otherwise, after you remove an import, import everything else that lies in that area again before you use the drawing. For what was in 3D, type `CIV_KLIC3D` or `CIV_BGT3D` again too. In every one of these tests the second import was then complete again, with nothing double.
+- **Take over GWSW draws a bent sewer straight, and does not say so.** `CIV_SEWER_GWSW` replaces every imported pipe by a straight line from manhole to manhole. In a test of 500 × 500 m in Utrecht, 270 of the 873 imported pipes had a bend. After taking over, 142 pipes lay more than 0.5 m from their real place, 43 more than 2 m and 10 more than 5 m; the largest error was 13.1 m, on a pressure main. **Do not check a design, a clash or a distance against a sewer you took over.** The lines that `GIS_Q_GWSW` draws are in the right place.
+  - **What you can do now:** take the sewer over in a copy of your drawing, and keep the drawing with the imported lines for the place. Already taken over? Load the GWSW data in a new drawing with the same project location, and use those lines for the place.
+- **Pipes from `GIS_Q_GWSW` lie at height 0 in the drawing.** Properties and `LIST` give elevation 0.0000. That is not their level; the sections do use the right one.
+- **`CIV_SEWER` a second time over the same line lays a second sewer on the first one, and says only "connected to" it.** The sewer check then divides the flow over the two pipes, so a pipe that is too small can pass: in a test with 40 l/s the check gave 1 fault before, and 0 with the pipes drawn twice. A sewer export holds the pipes twice as well; the bill of quantities counts them once. **What you can do now:** press Ctrl+Z right after it, once. Did you notice it later? Erase one of the two pipes everywhere they lie on each other, type `CIV_SEWER_UPDATE`, and run the check again.
+- **`CIV_SEWER_CHECK` can check another sewer than you asked for when its name has a space.** `RIOOL=GWSW HWA` checks the sewer "GWSW", and nothing says so. In a test that gave 0 errors, where "GWSW HWA" has 17. **Put the name in quotes:** `>CIV_SEWER_CHECK RIOOL="GWSW HWA"`. The names that the program gives to a sewer it takes over from GWSW can have a space.
+- **Quantities count egg-shaped sewers from GWSW as round pipes of the same width**, on the layer of the round pipe. Shape, width and height are right in the data of each pipe.
+- **In the centre of Utrecht most manholes from GWSW come in twice**, because the data of another municipality holds a copy of them. The text under 2026.52.3 below has a line that takes them out.
+- **The bill of quantities still leaves a road out in one case** (#427): the axis is erased, one of the edge lines of the road body as well, and the body has cross sections far apart. **Keep the axis in the drawing**, or make the body with cross sections closer together, such as `FREQUENTIE=10`.
+- **A last pipe that rises keeps the direction it has in GWSW.** The program cannot tell whether it has settled or was drawn the wrong way. The answer names it, and the check reports the adverse slope. Look at those pipes yourself.
+- **In an IFC the body of a sewer pipe that is not round is still round**, with the width as diameter. Do not use that body for a clash check.
+- **Outside the Netherlands, areas you import with a fill lie over your own work.** The fill prints opaque: in a test a text and a line were gone in the PDF wherever a building lay. **What you can do now:** select the imported hatches, type `DRAWORDER` and choose **Back**. Then the text was readable in the PDF again. In a drawing for the Netherlands the fill is an open pattern and the text stays readable.
+- **`CIV_COMPARE` says too little about loose lines and texts.** Something you moved counts as one removed and one new, without the distance, and the CSV leaves it out. In a test a bench moved by 2 m gave 1 new and 1 removed. The outlines that the command draws show both places. We know no way round it yet.
+- **Quantities give the outline of an area as a length, in the CSV and in the table in the drawing.** An area of 20 × 5 m stands there with length 50.00 and area 100.00, so do not add up the column **Length** just like that. In the CSV the column **Closed** is above 0 there; the table has nothing that shows it. When lines and areas lie on one layer they share a row and the two are added up: with a line of 30 m the table gave 80.00 m, and nothing says so. **What you can do now:** use only the area for areas, and keep lines and areas on layers of their own. The message of `GIS_QUANTITIES` itself is right.
+- **Street names over an aerial photo are almost gone in a PDF.** The BGT import locks their layer, and Open CAD Studio prints a locked layer faded. **Unlock the layer of the street names before you print** (its name ends in `BEBOUWING_STRAATNAAM-T`). They are then black, and still hard to read over dark roofs and water.
+- **Quantities can still count a hatched area wrong in a few cases**, without a word:
+  - **A ring cut in two, with each half hatched:** 91.11 for 65.97 m². Give both halves a closed outline and erase the two circles.
+  - **Two hatches that overlap inside one outline**, or an island hatched as well as the whole around it: the overlap can count twice. Select only the outline and tick **Selected entities only**.
+  - **An outline cut by a line, with an island in one part:** the island can stay in the area.
+  - **A circle you hatched by selecting it, without its outline:** 0.1% too low.
+- **LandXML: the import leaves things out of a file without a word, and volumes can then be wrong** (#251, #428, #430, #431, #432).
+  - **Terrain:** only the first group of triangles (`Faces`) of a surface is read, and a triangle that names a point the file does not have is left out. In a test 1 of 2 triangles came in, and the cut was 50 m³ instead of 167. **Compare the number of triangles in the answer with that in the file before you calculate with it.**
+  - **A point number that is in a surface twice:** the last one counts. In a test the cut became 3,500 m³ instead of 167. The number of triangles does not show this. Let the maker of the file take out the double number.
+  - **A void in the source data of a surface** is not cut out when the triangles of the file still cover it. The volume then counts that part too.
+  - **Alignments:** the vertical design and the station equations are not read. After a station equation the stations in the drawing are not those of the file: 20 m apart in the case reported to us. The route itself is right.
+  - **Export:** the file names no coordinate system when the drawing has no project location. Set the project location first; then it does. The number (`oID`) that an alignment had in the file you imported does not come back.
+- **The aerial photo does not go along when you move the drawing or its folder.** Open the drawing in its new place and add the photo again.
+- **Parking bays along a polyline with an arc** follow its corner points, not the arc.
+
+If you come from an older version, read the notes below as well.
+
 **New in 2026.52.5 — Open CAD Studio v2026.52**
 
 - **Cross sections and long sections draw the sewers they meet** (#393). Up to v2026.52.4 both left out every sewer, from GWSW and your own, and did not say so. Each sewer now stands at its own invert level, with its system, size, material and level beside it. A sewer whose level is not known is not drawn at a guessed depth: the message and a line under the drawing say how many are missing and why. Manholes are not drawn. A long section that is drawn again keeps every level at its height on the paper, so a design line in it still reads right. **Draw the sections again that you use to judge what lies in the ground**, as described below.
@@ -46,37 +129,7 @@
 - **Sheets as PDF** (#396): when a file cannot be written, the program says so within seconds, and it no longer reports success while an old PDF is still there.
 - **Text in a drawing in feet** could come out about three times too small when a command started while the drawing was still opening (#389).
 
-**Known faults, not repaired yet**
-
-- **The depths in a KLIC delivery are not used.** In 3D and in sections every depth is assumed. Planned and out-of-use objects lie on the same layers as what is in use; the status is in the object data, and on the label where there is one.
-- **Removing one import can take objects of another one out, and the answer does not say so.** It happens when two imports overlap: two KLIC deliveries, two BGT areas, or two files with the same name from different folders. The program draws an object that is in both once, and it goes when you remove the import that drew it. In our tests:
-  - two KLIC deliveries that held the same cables: 407 of the 423 elements of the second one were gone in the plan, and all 344 in 3D;
-  - two BGT areas that overlap: 4 of the 7 elements of the second one were gone, in the plan and in 3D. When the second import was the same area fetched again with one new road, 6 of 7 in the plan;
-  - two files with the same name: 4 of 8.
-
-  The answer of `GIS_IMPORT_REMOVE` only says that other work on the same layers stays, and `GIS_IMPORT_REMOVE LIST` does not always show the second import. **What you can do now:** did you just remove it? Press Ctrl+Z and everything is back. Otherwise, after you remove an import, import everything else that lies in that area again before you use the drawing. For what was in 3D, type `CIV_KLIC3D` or `CIV_BGT3D` again too. In every one of these tests the second import was then complete again, with nothing double.
-- **Take over GWSW draws a bent sewer straight, and does not say so.** `CIV_SEWER_GWSW` replaces every imported pipe by a straight line from manhole to manhole. In a test of 500 × 500 m in Utrecht, 270 of the 873 imported pipes had a bend. After taking over, 142 pipes lay more than 0.5 m from their real place, 43 more than 2 m and 10 more than 5 m; the largest error was 13.1 m, on a pressure main. **Do not check a design, a clash or a distance against a sewer you took over.** The lines that `GIS_Q_GWSW` draws are in the right place.
-  - **What you can do now:** take the sewer over in a copy of your drawing, and keep the drawing with the imported lines for the place. Already taken over? Load the GWSW data in a new drawing with the same project location, and use those lines for the place.
-- **`CIV_IFC` writes extra alignments when the road has a design line** (#414). Every point of the design line becomes an `IfcAlignment` of its own, 3 m long, so a road of 100 m with two points has three alignments and a total of 106 m. The alignment of the road itself keeps its length. **What you can do now:** take only the alignment with the name of your road, and leave out those with `rol` = `profiel` in `OpenInfra_ObjectData`.
-- **Pipes from `GIS_Q_GWSW` lie at height 0 in the drawing.** Properties and `LIST` give elevation 0.0000. That is not their level; the sections do use the right one.
-- **The sewer check can still pass a pipe that is too small when a pipe has settled.** `CIV_SEWER_GWSW` turns a gravity pipe round whose end lies more than 1 mm higher than its start. The text under 2026.52.3 below says how to see it and what to do.
-- **`CIV_SEWER_UPDATE` with `PUTNR=` and `BOB=` does nothing to a sewer from GWSW**, although the answer names the new invert. Pipes taken over keep their levels.
-- **A fixed level with `BOB=` can make a sewer pipe much too steep, so that it ends too deep, and the answer does not say so.** It happens when the level leaves too little cover just behind the manhole: with `CIV_SEWER_UPDATE PUTNR=… BOB=…` in a sewer you designed here, and in a sewer taken over from GWSW once the pipe itself is changed too, for example with `DIAMETER=`. The program then gives the whole pipe the slope that its first metres need. In a test a pipe of 60 m with `BOB=` 1.00 m too high at its first manhole ended at −0.56 m; without it the end lay at +0.95 m. **Look at the level at the other end of the pipe before you go on.**
-  - **What you can do now:** give `BOB=AUTO` for that manhole, or a lower level that leaves enough cover. Both worked in our tests. `BOB=` at the other manhole as well, or `VERHANG=` on the pipe, does not help. `BOB=AUTO` does not bring back the measured level of a pipe you took over.
-- **The sewer check counts every pipe from GWSW as round**, with the width as diameter. A wide, low rectangular pipe that is too small can pass, and a GWSW export says round. Look at the shape before you take the sewer over, and work out those pipes yourself.
-- **`CIV_SEWER_CHECK` can check another sewer than you asked for when its name has a space.** `RIOOL=GWSW HWA` checks the sewer "GWSW", and nothing says so. In a test that gave 0 errors, where "GWSW HWA" has 17. **Put the name in quotes:** `>CIV_SEWER_CHECK RIOOL="GWSW HWA"`. The names that the program gives to a sewer it takes over from GWSW can have a space.
-- **Quantities count egg-shaped sewers from GWSW as round pipes of the same width**, on the layer of the round pipe. Shape, width and height are right in the data of each pipe.
-- **In the centre of Utrecht most manholes from GWSW come in twice**, because the data of another municipality holds a copy of them. The text under 2026.52.3 below has a line that takes them out.
-- **The bill of quantities can leave a road out when you have erased its axis and kept the road body** (#410). It happens when another axis passes through every point where the body has a cross section. In the case reported to us a road of 100 m, with cross sections only at its two ends, was left out: 101.07 m for 201.07 m. **Keep the axis in the drawing**, or make the body with cross sections closer together, such as `FREQUENTIE=10`: with either the total was right.
-- **Quantities can still count a hatched area wrong in a few cases**, without a word:
-  - **A ring cut in two, with each half hatched:** 91.11 for 65.97 m². Give both halves a closed outline and erase the two circles.
-  - **Two hatches that overlap inside one outline**, or an island hatched as well as the whole around it: the overlap can count twice. Select only the outline and tick **Selected entities only**.
-  - **An outline cut by a line, with an island in one part:** the island can stay in the area.
-  - **A circle you hatched by selecting it, without its outline:** 0.1% too low.
-- **The aerial photo does not go along when you move the drawing or its folder.** Open the drawing in its new place and add the photo again.
-- **Parking bays along a polyline with an arc** follow its corner points, not the arc.
-
-If you come from an older version, read the notes below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
+**Known faults of 2026.52.5:** see the [page of 2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5). What is still not repaired stands at the top here.
 
 **New in 2026.52.4 — Open CAD Studio v2026.52**
 
@@ -146,36 +199,7 @@ If you come from an older version, read the notes below as well. In the Plugin M
 - **A supplier's server that refuses** is left alone for a while, and the message says until when (#348).
 - **A drawing in feet from v2026.52.0** says once how to read its numbers (#294). `GIS_SITE` refuses another coordinate system when the drawing already holds objects.
 
-**Known faults, not repaired yet**
-
-- **The depths in a KLIC delivery are not used.** In 3D and in sections every depth is assumed. Planned and out-of-use objects lie on the same layers as what is in use; the status is in the object data, and on the label where there is one.
-- **Repaired in 2026.52.5: after you draw a long section again on lower ground, the design line in it can stand at the wrong height.** It happens when the new ground makes the section start at a lower level. The line stays where it was on the paper while the levels beside it change, and nothing says so. In a test a design at +10.50 m then read +6.70 m. The labels of the line itself still say +10.50, and the design is still right: the road body, the volumes and the LandXML export keep +10.50. **Do not select that line to click Design profile again:** the design itself then becomes +6.70 m, and with it the next road body and its volumes.
-  - **What you can do now:** compare the design line with its own labels each time a long section was drawn again, also after `CIV_PROFILES_UPDATE`. If they differ, draw a new line at the right height in the section, select that one and click **Design profile**. The old line then goes away.
-- **Removing one import can take objects of another one out, and the answer does not say so.** It happens when two imports overlap: two KLIC deliveries, two BGT areas, or two files with the same name from different folders. The program draws an object that is in both once, and it goes when you remove the import that drew it. In our tests:
-  - two KLIC deliveries that held the same cables: 407 of the 423 elements of the second one were gone in the plan, and all 344 in 3D;
-  - two BGT areas that overlap: 4 of the 7 elements of the second one were gone, in the plan and in 3D. When the second import was the same area fetched again with one new road, 6 of 7 in the plan;
-  - two files with the same name: 4 of 8.
-
-  The answer of `GIS_IMPORT_REMOVE` only says that other work on the same layers stays, and `GIS_IMPORT_REMOVE LIST` does not always show the second import. **What you can do now:** after you remove an import, import everything else that lies in that area again before you use the drawing. For what was in 3D, type `CIV_KLIC3D` or `CIV_BGT3D` again too. In every one of these tests the second import was then complete again, with nothing double.
-- **Take over GWSW draws a bent sewer straight, and does not say so.** `CIV_SEWER_GWSW` replaces every imported pipe by a straight line from manhole to manhole. In a test of 500 × 500 m in Utrecht, 270 of the 873 imported pipes had a bend. After taking over, 142 pipes lay more than 0.5 m from their real place, 43 more than 2 m and 10 more than 5 m; the largest error was 13.1 m, on a pressure main. **Do not check a design, a clash or a distance against a sewer you took over.** The lines that `GIS_Q_GWSW` draws are in the right place.
-  - **What you can do now:** take the sewer over in a copy of your drawing, and keep the drawing with the imported lines for the place. Already taken over? Load the GWSW data in a new drawing with the same project location, and use those lines for the place.
-- **The sewer check can still pass a pipe that is too small when a pipe has settled.** `CIV_SEWER_GWSW` turns a gravity pipe round whose end lies more than 1 mm higher than its start. The text under 2026.52.3 below says how to see it and what to do.
-- **`CIV_SEWER_UPDATE` with `PUTNR=` and `BOB=` does nothing to a sewer from GWSW**, although the answer names the new invert. Pipes taken over keep their levels.
-- **A fixed level with `BOB=` can make a sewer pipe much too steep, so that it ends too deep, and the answer does not say so.** It happens when the level leaves too little cover just behind the manhole: with `CIV_SEWER_UPDATE PUTNR=… BOB=…` in a sewer you designed here, and in a sewer taken over from GWSW once the pipe itself is changed too, for example with `DIAMETER=`. The program then gives the whole pipe the slope that its first metres need. In a test a pipe of 60 m with `BOB=` 1.00 m too high at its first manhole ended at −0.56 m; without it the end lay at +0.95 m. **Look at the level at the other end of the pipe before you go on.**
-  - **What you can do now:** give `BOB=AUTO` for that manhole, or a lower level that leaves enough cover. Both worked in our tests. `BOB=` at the other manhole as well, or `VERHANG=` on the pipe, does not help. `BOB=AUTO` does not bring back the measured level of a pipe you took over.
-- **The sewer check counts every pipe from GWSW as round**, with the width as diameter. A wide, low rectangular pipe that is too small can pass, and a GWSW export says round. Look at the shape before you take the sewer over, and work out those pipes yourself.
-- **`CIV_SEWER_CHECK` can check another sewer than you asked for when its name has a space.** `RIOOL=GWSW HWA` checks the sewer "GWSW", and nothing says so. In a test that gave 0 errors, where "GWSW HWA" has 17. **Put the name in quotes:** `>CIV_SEWER_CHECK RIOOL="GWSW HWA"`. The names that the program gives to a sewer it takes over from GWSW can have a space.
-- **Quantities can still count a hatched area wrong in a few cases**, without a word. Most of these are repaired in 2026.52.5:
-  - **Two areas of the same size next to each other, where only one has a closed outline**, such as the two halves of a ring or a circle: they can count as one area. Give both a closed outline and erase the lines that were there, such as the two circles of the ring.
-  - **An outline crossed by another line, with a hatch in only a part of it**, as you get when you hatch by picking a point: the hatch counts on top of the outline, so the area is too high, as in 2026.52.3. Select only the outline and tick **Selected entities only**.
-  - **A closed 3D polyline with a hatch in it** still counts twice, as before. Select only the outline and tick **Selected entities only**.
-  - **An area that you hatched twice.** Hatched first round an island and then whole, the island stays out of the area: erase the hatch round the island. A circle hatched once by picking a point and once by selecting it counts double after you erase the circle: erase one of the two hatches.
-  - **A hatch on the layer of its outline, but with the layer name in lower case**, counts beside the outline. Select the hatch, type `CHPROP`, then `LA` and the name of the layer as the outline has it.
-- **In the centre of Utrecht most manholes from GWSW come in twice**, because the data of another municipality holds a copy of them. The text under 2026.52.3 below has a line that takes them out.
-- **Quantities count egg-shaped sewers from GWSW as round pipes of the same width**, on the layer of the round pipe. Shape, width and height are right in the data of each pipe.
-- **The aerial photo does not go along when you move the drawing or its folder.** Open the drawing in its new place and add the photo again. **The drawing sheet can leave out the source of the photo:** write it in the title block yourself.
-
-If you come from an older version, read the notes below as well. In the Plugin Manager, click **Update** once: it renews the GIS and the Civiel plugin together. Then restart Open CAD Studio.
+**Known faults of 2026.52.4:** see the [page of 2026.52.4](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.4). What is still not repaired stands at the top here.
 
 **New in 2026.52.3 — Open CAD Studio v2026.52**
 
@@ -437,11 +461,11 @@ If you come from an older version, read the notes below as well. In the Plugin M
 - **MCP over HTTP** (#101): binding outside loopback requires a token. Requests check Host, Origin and JSON content type; loopback detection no longer resolves hostnames twice. External deployments must set `OI_MCP_TOKEN` and any required `OI_MCP_HOSTS` or `OI_MCP_ORIGINS` entries.
 - **Known limitations** (#115 and the fixes above): review follow-ups are recorded in `knownbugs.md`.
 
-Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.52** (plugin API 81), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
+Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.53** (plugin API 108), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
 
 **Installing**
 
-1. Update Open CAD Studio to [v2026.52](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.52) or a newer version with the same plugin compatibility.
+1. Update Open CAD Studio to [v2026.53](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.53) or a newer version with the same plugin compatibility.
 2. **GIS plugin:** in Open CAD Studio, run `PLUGINS` (Plugin Manager), pick **Open Infra Studio** from the list (or choose *Add a repository* and enter `OpenAEC-Foundation/Open-Infra-Studio`), pick this release and click *Install*. By hand: put `openaec.open-infra-<platform>` and `plugin.toml` from this release in `<config>/OpenCADStudio/plugins/openaec.open-infra/`.
 3. **Civiel plugin:** unzip `open-infra-civiel-<platform>.zip` into `<config>/OpenCADStudio/plugins/`. That gives the folder `openaec.open-infra-civiel` with its library and `plugin.toml`.
 4. Restart Open CAD Studio. The ribbon shows the tabs **GIS** and **Civiel**.
