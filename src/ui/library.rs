@@ -60,7 +60,7 @@ impl Outcome {
                 Ok(what_to_do) => (what_to_do, Color32::from_rgb(152, 195, 121)),
                 Err(e) => (e, Color32::from_rgb(224, 108, 117)),
             };
-            ui.label(RichText::new(text).color(color));
+            ui.label(RichText::new(crate::typed::keeping_its_spaces(text)).color(color));
         }
     }
 }

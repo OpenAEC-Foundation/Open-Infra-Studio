@@ -124,8 +124,7 @@ fn file_of(verb: &str) -> Option<FileKind<'static>> {
 }
 
 fn line_for_a_chosen_file(verb: &str) -> String {
-    let asking = if verb == "CIV_LANDXML" { "VRAAG=JA " } else { "" };
-    format!("{verb} {asking}{}", api::CHOSEN_FILE)
+    if verb == "CIV_LANDXML" { format!("{verb} VRAAG=JA") } else { verb.to_string() }
 }
 
 fn choose_file(host: &mut dyn HostApi, verb: &str) -> Result<(), String> {
@@ -142,7 +141,7 @@ fn file_tool(id: &'static str, label: &'static str, icon: IconKind, big: bool) -
         label,
         icon,
         event: ModuleEvent::PluginFileDialog {
-            command: line_for_a_chosen_file(verb),
+            command: format!("{} {}", line_for_a_chosen_file(verb), api::CHOSEN_FILE),
             title: wanted.title.into(),
             filter_name: wanted.kind.into(),
             extensions: wanted.extensions.iter().map(|e| e.to_string()).collect(),
@@ -854,7 +853,14 @@ impl InteractiveCommand for PickRoads {
         CommandStep::NeedPoint
     }
     fn on_object_pick(&mut self, handle: ocs_plugin_api::host::codec::Handle, _: [f64; 3]) -> CommandStep {
-        let picked = api::handle_text(handle);
+        let road = bridge::partial_document(&[handle], 1).and_then(|doc| as_profiel::axis(&doc, Some(handle)));
+        let picked = match road {
+            Ok((_, axis, _)) => api::handle_text(axis),
+            Err(why) => {
+                bridge::push_error(&why);
+                return CommandStep::NeedPoint;
+            }
+        };
         if self.picked.contains(&picked) {
             bridge::push_error(tr("die as is al gekozen", "that axis is already chosen"));
             return CommandStep::NeedPoint;

@@ -1217,10 +1217,11 @@ pub fn reply(ok: bool, msg: &str) {
 }
 
 pub fn split_id(cmd: &str) -> (String, Option<String>) {
+    let (typed, file) = cmd.split_once(crate::civiel::api::CHOSEN_FILE).unwrap_or((cmd, ""));
     let mut id = None;
-    let rest: Vec<&str> = cmd
-        .split_whitespace()
-        .filter(|w| match w.split_once('=') {
+    let rest: String = typed
+        .split_inclusive(char::is_whitespace)
+        .filter(|w| match w.trim_end().split_once('=') {
             Some((k, v)) if k.eq_ignore_ascii_case("ID") => {
                 id = crate::civiel::api::Args::parse(&format!("ID={v}")).id();
                 false
@@ -1228,7 +1229,9 @@ pub fn split_id(cmd: &str) -> (String, Option<String>) {
             _ => true,
         })
         .collect();
-    (rest.join(" "), id)
+    let (verb, rest) = rest.trim().split_once(char::is_whitespace).unwrap_or((rest.trim(), ""));
+    let line: Vec<&str> = [verb, rest.trim_start(), file.trim()].into_iter().filter(|part| !part.is_empty()).collect();
+    (line.join(" "), id)
 }
 
 pub fn ensure_layer(name: &str, color: Color) {

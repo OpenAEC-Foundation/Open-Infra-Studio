@@ -497,10 +497,10 @@ impl FilesPage {
 
     fn status(&self, ui: &mut egui::Ui) {
         if let Some((ok, m)) = &self.message {
-            ui.label(RichText::new(m).color(if *ok { Color32::from_rgb(152, 195, 121) } else { Color32::from_rgb(224, 108, 117) }));
+            ui.label(RichText::new(crate::typed::keeping_its_spaces(m)).color(if *ok { Color32::from_rgb(152, 195, 121) } else { Color32::from_rgb(224, 108, 117) }));
         }
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("{} GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=…]", tr("Commando:", "Command:"))).small().monospace().weak());
+        ui.label(RichText::new(format!("{} >GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=…]", tr("Commando:", "Command:"))).small().monospace().weak());
     }
 }
 

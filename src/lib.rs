@@ -206,7 +206,7 @@ impl CadModule for GisModule {
                             label: tr("Bestand openen", "Open file"),
                             icon: I_FILE,
                             event: ModuleEvent::PluginFileDialog {
-                                command: "GIS_FILE".into(),
+                                command: format!("GIS_FILE {}", civiel::api::CHOSEN_FILE),
                                 title: tr("Geodatabestand openen", "Open a geodata file").into(),
                                 filter_name: "GeoJSON, Shapefile, GeoPackage, KML/KMZ, GPX, GML, CSV, GeoTIFF, ASC, JPG/PNG + world file, LAS/LAZ, E57, PLY, PTS, XYZ".into(),
                                 extensions: gis::files::EXTENSIONS.iter().chain(gis::rasterbestand::EXTENSIONS.iter()).map(|e| e.to_string()).collect(),
@@ -306,7 +306,7 @@ impl CadModule for GisModule {
                     label: tr("DWG importeren", "Import DWG"),
                     icon: I_FILE,
                     event: ModuleEvent::PluginFileDialog {
-                        command: "GIS_DWG_IMPORT".into(),
+                        command: format!("GIS_DWG_IMPORT {}", civiel::api::CHOSEN_FILE),
                         title: tr("DWG of DXF importeren als project", "Import a DWG or DXF as a project").into(),
                         filter_name: "DWG, DXF".into(),
                         extensions: vec!["dwg".into(), "dxf".into()],

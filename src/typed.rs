@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
 use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand};
 
-use crate::{bridge, lang::tr};
+use crate::{bridge, civiel::api::CHOSEN_FILE, lang::tr};
 
 pub struct FileKind<'a> {
     pub title: &'a str,
@@ -55,7 +55,7 @@ impl InteractiveCommand for FileQuestion {
             bridge::push_error(tr("er is geen bestand gekozen", "no file was chosen"));
             return CommandStep::Done;
         }
-        CommandStep::Dispatch(format!("{} {file}", self.line_before_the_file))
+        CommandStep::Dispatch(format!("{} {CHOSEN_FILE}{file}", self.line_before_the_file))
     }
 }
 
@@ -80,7 +80,10 @@ pub fn keeping_its_spaces(message: &str) -> Cow<'_, str> {
 }
 
 fn is_an_argument(word: &str) -> bool {
-    let bare = word.trim_start_matches(['[', '(']);
+    if word.starts_with('[') || word.starts_with("x,y") {
+        return true;
+    }
+    let bare = word.trim_start_matches('(');
     bare.starts_with(['<', '"']) || bare.contains('=') || (bare.len() > 1 && bare.trim_end_matches([',', '.', ';', ':', ')']).chars().all(|c| c.is_ascii_uppercase()))
         || bare.starts_with(|c: char| c == '-' || c.is_ascii_digit())
 }

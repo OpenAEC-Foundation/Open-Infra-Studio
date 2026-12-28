@@ -4310,8 +4310,8 @@ impl App {
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             let said = match &self.message {
-                Some((true, m)) => RichText::new(m).color(OK_GREEN),
-                Some((false, m)) => RichText::new(m).color(ERR_RED),
+                Some((true, m)) => RichText::new(crate::typed::keeping_its_spaces(m)).color(OK_GREEN),
+                Some((false, m)) => RichText::new(crate::typed::keeping_its_spaces(m)).color(ERR_RED),
                 None => RichText::new(tr("Klaar.", "Ready.")).weak(),
             };
             let highest = ui.ctx().content_rect().height() * MOST_OF_THE_WINDOW_FOR_AN_ANSWER;
