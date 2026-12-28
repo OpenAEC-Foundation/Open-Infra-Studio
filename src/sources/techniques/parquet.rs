@@ -1037,6 +1037,7 @@ impl Technique for Reader {
             ..Field::default()
         });
         Ok(Offered {
+            objects_in: None,
             name: server.layer.name.clone(),
             title: collection["title"].as_str().unwrap_or_else(|| called(first)).to_owned(),
             description: collection["description"].as_str().unwrap_or_default().to_owned(),

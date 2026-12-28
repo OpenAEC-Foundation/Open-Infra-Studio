@@ -328,10 +328,20 @@ pub fn why_not_finished(form: &Form, text: &str, saved: bool) -> Option<String> 
     why_not_checked(form, text).or_else(|| (!saved).then(|| format!("{} GIS_FORM_SAVE FORM={}", tr("Gecontroleerd, maar nog niet opgeslagen:", "Checked, but not saved yet:"), form.id)))
 }
 
+fn around(objects: Option<[f64; 4]>) -> Option<Area> {
+    let [w, s, e, n] = objects?;
+    Some(Area { crs: "EPSG:4326".into(), bbox: [w - 0.002, s - 0.0015, e + 0.002, n + 0.0015] })
+}
+
 fn middle_of(extent: Option<[f64; 4]>) -> Option<Area> {
     let [w, s, e, n] = extent?;
     let (x, y) = ((w + e) / 2.0, (s + n) / 2.0);
-    Some(Area { crs: "EPSG:4326".into(), bbox: [x - 0.002, y - 0.0015, x + 0.002, y + 0.0015] })
+    around(Some([x, y, x, y]))
+}
+
+fn as_given(area: &Area) -> String {
+    let sides: Vec<String> = area.bbox.iter().map(|side| format!("{side:.4}")).collect();
+    format!("AREA={},{}", sides.join(","), area.crs)
 }
 
 fn normal(text: &str) -> String {
@@ -1738,7 +1748,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     }
     let area = match given {
         Some(area) => area,
-        None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
+        None => here.clone().or_else(|| around(described.objects_in)).or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
     let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
     let key = store::key_at(&spot.url);
@@ -1747,7 +1757,8 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         delivery = sharper;
     }
     if let Some(why) = delivery.nothing_here() {
-        return Err(Failed { message: format!("{why} {}", tr("Geef met AREA=… een gebied waar objecten liggen: het formulier wordt uit een voorbeeld geschreven.", "Give an area with objects by AREA=…: the form is written from a sample.")), data: json!({"area": area, "extent": described.extent}) });
+        let there = around(described.objects_in).map(|area| format!(" {} {}.", tr("Objecten liggen bijvoorbeeld in", "There are objects in, for example,"), as_given(&area))).unwrap_or_default();
+        return Err(Failed { message: format!("{why} {}{there}", tr("Geef met AREA=… een gebied waar objecten liggen: het formulier wordt uit een voorbeeld geschreven.", "Give an area with objects by AREA=…: the form is written from a sample.")), data: json!({"area": area, "extent": described.extent}) });
     }
     if let Some(short) = delivery.short.iter().find(|s| matches!(s, fetch::Short::Failed { error: fetch::Fault::Axes(_) })) {
         form.questions.push(question("axis_order", short.says(), Vec::new()));

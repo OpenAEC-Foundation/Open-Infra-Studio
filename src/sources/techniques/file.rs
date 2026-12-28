@@ -34,6 +34,7 @@ pub(super) const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
 const SMALL: u64 = 20 * 1024 * 1024;
 const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
+const ENOUGH_FOR_A_SAMPLE: usize = 10;
 pub(super) const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
 const ABOUT: &str = "about.json";
 
@@ -580,6 +581,15 @@ fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
         return;
     }
     items.iter().for_each(|item| extent(item, into));
+}
+
+fn around_the_first(sample: &[Json]) -> Option<[f64; 4]> {
+    let boxes: Vec<[f64; 4]> = sample.iter().filter_map(|feature| bounds(&feature["geometry"])).collect();
+    let first = *boxes.first()?;
+    let reach = |b: &[f64; 4]| [first[0] - b[0], first[1] - b[1], b[2] - first[2], b[3] - first[3]].into_iter().fold(0.0, f64::max);
+    let mut nearest = boxes;
+    nearest.sort_by(|a, b| reach(a).total_cmp(&reach(b)));
+    nearest.into_iter().take(ENOUGH_FOR_A_SAMPLE).reduce(around_both)
 }
 
 pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
@@ -1465,6 +1475,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
         name: opening.layer.name.clone(),
         title: opening.layer.name.clone(),
         extent: bbox.and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
+        objects_in: around_the_first(&sample).and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
         crs: vec![code.clone()],
         storage: Some(code),
         fields: fields(&sample),

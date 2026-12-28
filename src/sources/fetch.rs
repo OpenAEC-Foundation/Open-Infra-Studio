@@ -361,6 +361,8 @@ pub struct Offered {
     pub crs: Vec<String>,
     pub storage: Option<String>,
     pub extent: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objects_in: Option<[f64; 4]>,
     pub fields: Vec<Field>,
     pub identifier: Option<String>,
     pub count: Option<u64>,

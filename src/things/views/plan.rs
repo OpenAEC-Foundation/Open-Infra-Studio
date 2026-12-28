@@ -58,7 +58,8 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         out.push_str(&match found {
             _ if opening.is_some() && unit.is_none() => size(&draft::number).map(|size| with_unit(&size, "m")).unwrap_or_default(),
             _ if opening.is_some() => size(&across).unwrap_or_default(),
-            Value::Number(_) | Value::Elevation(_) if unit.is_none() => draft::says(&found, kind.property(name)),
+            Value::Number(n) if told.is_some_and(|told| unit.is_none() && names_the_unit(rest, told.unit_for_people())) => across(told.map_or(n, |told| told.for_people(n))),
+            Value::Number(_) | Value::Elevation(_) if unit.is_none() => draft::says(&found, told),
             Value::Number(n) => across(n),
             Value::Elevation(e) => super::level(in_the_unit(e.metres()), language),
             Value::Text(t) => told.map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
@@ -70,6 +71,10 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn names_the_unit(after: &str, unit: &str) -> bool {
+    !unit.is_empty() && after.trim_start().strip_prefix(unit).is_some_and(|further| !further.starts_with(char::is_alphanumeric))
 }
 
 fn datum_words(level: &Value, language: &str) -> String {
