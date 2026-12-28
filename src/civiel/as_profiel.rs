@@ -1028,7 +1028,6 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axis_t = ctx.layer("AM", "AS", Element::T)?;
     let mut out = Out::default();
-    let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, &[], &mut out)?;
     let revised_h = revised.as_ref().map(|r| r.0);
     let old: Option<EntityType> = match revised_h {
         Some(h) => match doc.get_entity(h) {
@@ -1037,6 +1036,9 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         },
         None => None,
     };
+    let chosen_last = |line: &EntityType| super::ontwerpcriteria::session().is_some_and(|choice| guideline_of(line).is_some_and(|(_, on_line)| on_line == choice.text()));
+    let guideline = input_axis.as_ref().and_then(|(h, _)| doc.get_entity(*h)).filter(|_| !old.as_ref().is_some_and(chosen_last)).and_then(guideline_of);
+    let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
     let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
@@ -1280,13 +1282,18 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
     Ok((found, missing))
 }
 
+fn guideline_of(line: &EntityType) -> Option<(String, String)> {
+    let key = super::ontwerpcriteria::KEY;
+    super::data_value(line, key).map(|choice| (key.to_owned(), choice))
+}
+
 pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
+    let kept = if guideline_of(&new).is_none() { guideline_of(old) } else { None };
     let mut e = new;
     *e.common_mut() = old.common().clone();
     if let Some(mut d) = data {
-        let guideline = super::data_value(old, super::ontwerpcriteria::KEY).map(|choice| format!("{}={choice}", super::ontwerpcriteria::KEY));
-        d.values.extend(guideline.map(ocs_plugin_api::host::XDataValue::String));
+        d.values.extend(kept.map(|(key, choice)| ocs_plugin_api::host::XDataValue::String(format!("{key}={choice}"))));
         e.common_mut().extended_data.upsert_record(d);
     }
     e
