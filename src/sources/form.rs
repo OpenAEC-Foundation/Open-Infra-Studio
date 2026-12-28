@@ -1035,6 +1035,10 @@ pub fn series_claims(name: &str, series: &Series) -> Vec<String> {
 }
 
 impl Meaning {
+    pub fn kinds_named(&self) -> impl Iterator<Item = &String> {
+        self.kind.iter().chain(self.kind_from.iter().flat_map(|from| from.map.values()))
+    }
+
     fn own_datums<'a>(&'a self, claim: &str) -> impl Iterator<Item = Datum> + 'a {
         let source = claim.strip_prefix("properties.").and_then(|rest| rest.strip_suffix(".datum")).and_then(|name| self.properties.get(name));
         source.into_iter().flat_map(|s| s.datum.iter().chain(s.datum_map.values())).filter_map(|d| Datum::written(d)).filter(|d| d.code().is_none())
@@ -1493,6 +1497,7 @@ const REVISIONS_BEFORE_CHECKS_NAMED_THEM: [(&str, u32); 16] = [("boundary", 3), 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Revisions {
     Checked,
+    Drawn,
     Newest,
 }
 
@@ -1511,7 +1516,7 @@ impl Form {
     }
 
     fn kinds_named(&self) -> impl Iterator<Item = &String> {
-        self.meaning.iter().chain(self.layers.iter().filter_map(|l| l.meaning.as_ref())).flat_map(|m| m.kind.iter().chain(m.kind_from.iter().flat_map(|f| f.map.values())))
+        self.meaning.iter().chain(self.layers.iter().filter_map(|l| l.meaning.as_ref())).flat_map(Meaning::kinds_named)
     }
 
     fn kinds_named_mut(&mut self) -> impl Iterator<Item = &mut String> {
@@ -1528,9 +1533,16 @@ impl Form {
         revision.map(|revision| format!("{kind}@{revision}"))
     }
 
+    fn drawn_with(&self, kind: &str, known: &Kinds) -> Option<String> {
+        let meanings = || self.meaning.iter().chain(self.layers.iter().filter_map(|layer| layer.meaning.as_ref()));
+        let holds_what_is_read = |stored: &&Kind| meanings().filter(|meaning| meaning.kinds_named().any(|named| named == kind)).flat_map(|meaning| meaning.properties.keys()).all(|name| stored.property(name).is_some());
+        known.stored_in_the_drawing(kind).filter(holds_what_is_read).max_by_key(|stored| stored.revision).map(Kind::id)
+    }
+
     pub(super) fn with_its_kinds(mut self, known: &Kinds, revisions: Revisions) -> Form {
         let named: Vec<String> = self.kinds_named().map(|kind| {
-            self.checked_with(kind).filter(|id| revisions == Revisions::Checked && known.get(id).is_some()).unwrap_or_else(|| kind.clone())
+            let drawn = if revisions == Revisions::Drawn { self.drawn_with(kind, known) } else { None };
+            drawn.or_else(|| self.checked_with(kind)).filter(|id| revisions != Revisions::Newest && known.get(id).is_some()).unwrap_or_else(|| kind.clone())
         }).collect();
         self.kinds = known.only(named.iter().map(String::as_str));
         self.subject = self.subject_of_its_kinds().or(self.subject);
@@ -1722,6 +1734,17 @@ impl Form {
 
     pub fn layer(&self, name: &str) -> Option<&Layer> {
         self.layers.iter().find(|l| l.name == name)
+    }
+
+    pub fn same_dataset(&self, other: &Form) -> bool {
+        let address = |form: &Form| {
+            let url = form.url.trim();
+            let bare = url.split_once("://").map_or(url, |(_, rest)| rest).trim_end_matches('/');
+            let (host, path) = bare.split_at(bare.find('/').unwrap_or(bare.len()));
+            format!("{}{path}", host.to_lowercase())
+        };
+        let asks_for = |wanted: &Layer| self.layer(&wanted.name).is_some_and(|own| own.asset == wanted.asset);
+        self.technique == other.technique && address(self) == address(other) && other.layers.iter().all(asks_for)
     }
 
     pub fn same_owner(&self, page: &str) -> bool {

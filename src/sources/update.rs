@@ -240,11 +240,23 @@ pub fn extent(s: &Shape) -> [f64; 4] {
     rings(s).into_iter().flat_map(|(r, _)| r).fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |e, p| [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])])
 }
 
-fn place_key(s: &Supplied) -> String {
+fn outline_key(s: &Supplied) -> String {
     let grid = |x: f64| (x * 100.0).round() as i64;
     let mut parts: Vec<Vec<(i64, i64)>> = rings(&s.shape).into_iter().map(|(r, c)| canonical(&tidy(&r, c, 0.005), c).into_iter().map(|p| (grid(p[0]), grid(p[1]))).collect()).collect();
     parts.sort();
-    format!("{}|{parts:?}", without_revision(&s.kind))
+    format!("{parts:?}")
+}
+
+fn place_key(s: &Supplied) -> String {
+    format!("{}|{}", without_revision(&s.kind), outline_key(s))
+}
+
+fn number_and_outline_key(s: &Supplied) -> String {
+    format!("{}|{}", s.identifier.as_deref().unwrap_or_default(), outline_key(s))
+}
+
+fn same_kind(a: &Supplied, b: &Supplied) -> bool {
+    without_revision(&a.kind) == without_revision(&b.kind)
 }
 
 fn content_key(s: &Supplied) -> String {
@@ -276,14 +288,14 @@ fn unique<'a>(items: impl Iterator<Item = (usize, String)>) -> HashMap<String, O
     by
 }
 
-fn alone_together(old: &[Supplied], new: &[Supplied], old_left: &[usize], new_left: &[usize], tolerance: f64) -> Vec<(usize, usize)> {
+fn alone_together(old: &[Supplied], new: &[Supplied], old_left: &[usize], new_left: &[usize], tolerance: f64, joins: fn(&Supplied, &Supplied) -> bool) -> Vec<(usize, usize)> {
     let cell = tolerance.max(0.01);
     let corner = |s: &Supplied| [0, 1].map(|axis| (extent(&s.shape)[axis] / cell).floor() as i64);
     let mut by_corner: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
     for &j in new_left {
         by_corner.entry(corner(&new[j])).or_default().push(j);
     }
-    let same_place = |i: usize, j: usize| without_revision(&old[i].kind) == without_revision(&new[j].kind) && moved(&old[i].shape, &new[j].shape, tolerance).is_none();
+    let same_place = |i: usize, j: usize| joins(&old[i], &new[j]) && moved(&old[i].shape, &new[j].shape, tolerance).is_none();
     let together: Vec<(usize, usize)> = old_left
         .iter()
         .flat_map(|&i| {
@@ -305,6 +317,10 @@ const NEAR: f64 = 10.0;
 fn near(a: &Supplied, b: &Supplied) -> bool {
     let (p, q) = (anchor(&a.shape), anchor(&b.shape));
     (p[0] - q[0]).hypot(p[1] - q[1]) <= NEAR
+}
+
+fn numbered(a: &Supplied, b: &Supplied) -> bool {
+    a.identifier.is_some() && b.identifier.is_some()
 }
 
 fn near_with_a_status_not_stated(a: &Supplied, b: &Supplied) -> bool {
@@ -352,15 +368,17 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
         let b = unique(new_left.iter().map(|&j| (j, key(&new[j]))));
         a.iter().filter_map(|(k, i)| Some(((*i)?, (*b.get(k)?)?))).filter(|(i, j)| joins(&old[*i], &new[*j])).collect()
     };
-    let same_key = |_: &Supplied, _: &Supplied| true;
+    let of_any_kind = |_: &Supplied, _: &Supplied| true;
     type Stage<'a> = &'a dyn Fn(&[usize], &[usize]) -> Vec<(usize, usize)>;
-    let stages: [Stage; 6] = [
-        &|a, b| alike(&same_place(content_and_status_key), same_key, a, b),
-        &|a, b| alike(&same_place(content_key), same_key, a, b),
-        &|a, b| alike(&place_key, same_key, a, b),
-        &|a, b| alone_together(old, new, a, b, tolerance),
+    let stages: [Stage; 8] = [
+        &|a, b| alike(&same_place(content_and_status_key), same_kind, a, b),
+        &|a, b| alike(&same_place(content_key), same_kind, a, b),
+        &|a, b| alike(&place_key, same_kind, a, b),
+        &|a, b| alone_together(old, new, a, b, tolerance, same_kind),
         &|a, b| alike(&content_and_status_key, near, a, b),
         &|a, b| alike(&content_key, near_with_a_status_not_stated, a, b),
+        &|a, b| alike(&number_and_outline_key, numbered, a, b),
+        &|a, b| alone_together(old, new, a, b, tolerance, of_any_kind),
     ];
     for stage in stages {
         let matched = stage(&old_left, &new_left);
@@ -370,7 +388,7 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
         new_left.retain(|j| !joined_new.contains(j));
     }
     for &j in &new_left {
-        let contested = old_left.iter().any(|&i| without_revision(&old[i].kind) == without_revision(&new[j].kind) && near(&old[i], &new[j]));
+        let contested = old_left.iter().any(|&i| same_kind(&old[i], &new[j]) && near(&old[i], &new[j]));
         if contested { c.unmatched_new.push(j) } else { c.added.push(j) }
     }
     c.unmatched_old = old_left;

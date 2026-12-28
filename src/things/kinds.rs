@@ -192,6 +192,10 @@ impl AtLeast {
     }
 }
 
+pub fn another_kind(one: &str, other: &str) -> bool {
+    without_revision(one) != without_revision(other)
+}
+
 pub fn with_unit(number: &str, unit: &str) -> String {
     match unit {
         "" => number.to_owned(),
@@ -201,6 +205,32 @@ pub fn with_unit(number: &str, unit: &str) -> String {
 }
 
 impl Property {
+    pub fn means_the_same_as(&self, other: &Property) -> bool {
+        (self.value_type(), self.quantity, self.unit) == (other.value_type(), other.quantity, other.unit)
+    }
+
+    fn is_words(&self) -> bool {
+        matches!(self.value_type(), ValueType::Text | ValueType::Term)
+    }
+
+    pub fn told_as(&self) -> String {
+        let what = match (self.value_type(), self.quantity) {
+            (ValueType::Text, _) => tr("tekst", "text"),
+            (ValueType::Term, _) => tr("een woord uit een lijst", "a word from a list"),
+            (ValueType::Table, _) => tr("een tabel", "a table"),
+            (_, Some(Quantity::Length)) => tr("een lengte", "a length"),
+            (_, Some(Quantity::Elevation)) => tr("een hoogte", "an elevation"),
+            (_, Some(Quantity::Area)) => tr("een oppervlakte", "an area"),
+            (_, Some(Quantity::Angle)) => tr("een hoek", "an angle"),
+            (_, Some(Quantity::Flow)) => tr("een debiet", "a flow"),
+            _ => tr("een getal", "a number"),
+        };
+        match self.unit_for_people() {
+            "" => what.to_owned(),
+            unit => format!("{what} ({unit})"),
+        }
+    }
+
     pub fn tells_a_date(&self) -> bool {
         self.words.iter().flatten().any(|word| word == "date")
     }
@@ -689,6 +719,12 @@ impl Kind {
         }
     }
 
+    pub fn carried(&self, before: Option<&Kind>, name: &str, value: &Value) -> Option<Value> {
+        let was = before.and_then(|kind| kind.property(name));
+        let fits = matches!(value, Value::Unknown(_)) || was.zip(self.property(name)).is_none_or(|(was, now)| was.means_the_same_as(now) || was.is_words() && now.is_words());
+        (fits && self.property(name).is_some() && self.holds(name, value)).then(|| value.clone())
+    }
+
     pub fn describes(&self, record: &Record) -> bool {
         record.properties.iter().all(|(name, values)| values.iter().all(|(_, value)| self.holds(name, value)))
             && record.relations.iter().all(|(role, _)| self.relations.contains_key(role))
@@ -1108,10 +1144,17 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Program,
+    BesideTheForm,
+    Drawing,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Known {
     kind: Arc<Kind>,
-    beside_the_form: bool,
+    place: Place,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1157,7 +1200,7 @@ impl Kinds {
             return Err(format!("{} · {}", kind.id(), tr("een revisie verandert nooit; geef een nieuwe revisie", "a revision never changes; give a new revision")));
         }
         if self.get(&kind.id()).is_none() {
-            self.0.push(Known { kind: Arc::new(kind), beside_the_form: false });
+            self.0.push(Known { kind: Arc::new(kind), place: Place::Program });
         }
         Ok(())
     }
@@ -1168,16 +1211,28 @@ impl Kinds {
         self
     }
 
-    pub fn beside_the_form(mut self) -> Kinds {
-        self.0.iter_mut().for_each(|known| known.beside_the_form = true);
+    fn at(mut self, place: Place) -> Kinds {
+        self.0.iter_mut().for_each(|known| known.place = place);
         self
+    }
+
+    pub fn beside_the_form(self) -> Kinds {
+        self.at(Place::BesideTheForm)
+    }
+
+    pub fn of_the_drawing(self) -> Kinds {
+        self.at(Place::Drawing)
+    }
+
+    pub fn stored_in_the_drawing<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Kind> {
+        self.0.iter().filter(move |known| known.place == Place::Drawing && known.kind.kind == kind).map(|known| known.kind.as_ref())
     }
 
     pub fn only<'a>(&self, references: impl IntoIterator<Item = &'a str>) -> Kinds {
         let mut named = Kinds::default();
         for known in references.into_iter().filter_map(|reference| self.found(reference)) {
             if named.get(&known.kind.id()).is_none() {
-                named.0.push(Known { beside_the_form: false, ..known.clone() });
+                named.0.push(Known { place: Place::Program, ..known.clone() });
             }
         }
         named
@@ -1194,7 +1249,7 @@ impl Kinds {
     fn found(&self, reference: &str) -> Option<&Known> {
         match reference.split_once('@') {
             Some((kind, revision)) => self.0.iter().find(|k| k.kind.kind == kind && revision.parse() == Ok(k.kind.revision)),
-            None => self.0.iter().filter(|k| k.kind.kind == reference).max_by_key(|k| (k.beside_the_form, k.kind.revision)),
+            None => self.0.iter().filter(|k| k.kind.kind == reference).max_by_key(|k| (k.place == Place::BesideTheForm, k.kind.revision)),
         }
     }
 
