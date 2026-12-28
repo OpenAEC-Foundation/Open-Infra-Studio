@@ -1664,13 +1664,14 @@ impl Replacement {
 }
 
 pub fn revise(terrain: &str, replaces: &str) -> Result<String, String> {
+    let label = tr("Terreinrevisie", "Terrain revision");
+    bridge::open_step(label)?;
     let doc = super::document(&["tin", "as"], &[])?;
     let deliveries = Deliveries::read(&doc)?;
     let new = deliveries.find(&doc, terrain)?;
     current_existing(new)?;
     let plan = Replacement::plan(&doc, &deliveries, replaces, &[&new.tin])?;
     let first = new.first;
-    let label = tr("Terreinrevisie", "Terrain revision");
     bridge::with_import_undo(label, || {
         let mut edits = Edits::default();
         let text = plan.apply(&doc, &deliveries, &[first], &mut edits)?;
@@ -1680,6 +1681,8 @@ pub fn revise(terrain: &str, replaces: &str) -> Result<String, String> {
 }
 
 pub fn reorder(terrain: &str, other: &str, above: bool) -> Result<String, String> {
+    let label = tr("Terreinvolgorde", "Terrain order");
+    bridge::open_step(label)?;
     let doc = super::document(&["tin"], &[])?;
     let deliveries = Deliveries::read(&doc)?;
     let d = deliveries.find(&doc, terrain)?;
@@ -1697,7 +1700,6 @@ pub fn reorder(terrain: &str, other: &str, above: bool) -> Result<String, String
     let mut edits = Edits::default();
     edits.renumber(&doc, &deliveries, &renumbered);
     edits.number(&doc, &deliveries, d, rank[0]);
-    let label = tr("Terreinvolgorde", "Terrain order");
     bridge::with_import_undo(label, || edits.write(label))?;
     let names: Vec<&str> = list.iter().rev().map(|s| match s {
         Slot::Old(s) => s.name.as_str(),
@@ -1715,6 +1717,8 @@ pub fn reorder(terrain: &str, other: &str, above: bool) -> Result<String, String
 }
 
 pub fn restore(terrain: &str) -> Result<String, String> {
+    let label = tr("Terrein weer actueel", "Terrain current again");
+    bridge::open_step(label)?;
     let doc = super::document(&["tin"], &[])?;
     let deliveries = Deliveries::read(&doc)?;
     let old = deliveries.find(&doc, terrain)?;
@@ -1731,7 +1735,6 @@ pub fn restore(terrain: &str) -> Result<String, String> {
         e.common_mut().layer = layer;
         edit(e, &[REPLACED_BY, REPLACED_BY_ID, ORDER], &[(ORDER, format!("{}", rank[0]))]);
     });
-    let label = tr("Terrein weer actueel", "Terrain current again");
     bridge::with_import_undo(label, || edits.write(label))?;
     let at = list.iter().position(|s| matches!(s, Slot::New(_))).unwrap_or(0);
     let near = |range: &[Slot]| -> Vec<String> {

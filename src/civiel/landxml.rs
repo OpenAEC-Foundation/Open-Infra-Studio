@@ -248,6 +248,8 @@ fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<crs::Position
 }
 
 const JOINED: f64 = 0.001;
+const SHARP_BEND: f64 = 0.02;
+const STEPS_LOST_TO_ROUNDING: f64 = 3.0;
 const NAMED: usize = 5;
 
 fn first_few<T: AsRef<str>>(items: &[T], between: &str) -> String {
@@ -496,16 +498,70 @@ fn left_out_of(al: roxmltree::Node, geom: roxmltree::Node, unit: f64) -> Vec<Str
     said
 }
 
-fn gaps_in(segs: &[Seg], start: f64) -> Vec<String> {
+fn rounded_to(values: &[f64], unit: f64) -> f64 {
+    (2..=5).map(|decimals| 10f64.powi(-decimals)).find(|step| values.iter().all(|v| {
+        let steps = v / unit / step;
+        (steps - steps.round()).abs() < 1e-3
+    })).map_or(0.0, |step| step * unit)
+}
+
+struct Joint {
+    station: f64,
+    gap: f64,
+    bend: f64,
+    bend_shows: bool,
+    turns_against: bool,
+}
+
+fn joints_in(segs: &[Seg], start: f64, rounding: f64) -> Vec<Joint> {
     let mut station = start;
-    segs.windows(2).filter_map(|pair| {
-        let (end, next) = (pair[0].at(pair[0].length()).0, pair[1].at(0.0).0);
+    segs.windows(2).map(|pair| {
+        let ((end, heading), (next, next_heading)) = (pair[0].at(pair[0].length()), pair[1].at(0.0));
         let gap = (next[0] - end[0]).hypot(next[1] - end[1]);
+        let turn = next_heading - heading;
+        let bend = turn.sin().atan2(turn.cos()).abs();
+        let beside_spiral = pair.iter().any(|seg| matches!(seg, Seg::Spiral { .. }));
         station += pair[0].length();
-        let at = station;
+        let bend_shows = beside_spiral && bend * pair[0].length().min(pair[1].length()) > rounding.max(SHARP_BEND);
+        let turns_against = beside_spiral && pair[0].curvature(pair[0].length()) * pair[1].curvature(0.0) < 0.0;
+        let joint = Joint { station, gap, bend, bend_shows, turns_against };
         station += gap;
-        (gap > JOINED).then(|| trf!("{} m op {}", "{} m at {}", n4(gap).with_decimal_mark(), super::station(at)))
+        joint
     }).collect()
+}
+
+fn spiral_of<'a, 'i>(g: roxmltree::Node<'a, 'i>, a: XY, b: XY, before: Option<&Seg>, fits_within: f64, unit: f64, points: &NamedPoints<'a, 'i>) -> Result<(Seg, f64), String> {
+    let len = number_attr(g, "length", unit)?.unwrap_or_else(|| (b[0] - a[0]).hypot(b[1] - a[1]));
+    if !len.is_finite() || len <= 0.0 { return Err(crate::lang::tr("ongeldige spiraallengte", "invalid spiral length").into()); }
+    let left = if g.attribute("rot") == Some("cw") { -1.0 } else { 1.0 };
+    let k = |attr: &str| -> Result<f64, String> {
+        match g.attribute(attr).map(str::trim) {
+            None => Ok(0.0),
+            Some(v) if v.eq_ignore_ascii_case("INF") || v.eq_ignore_ascii_case("-INF") || v.eq_ignore_ascii_case("+INF") => Ok(0.0),
+            Some(_) => Ok(number_attr(g, attr, unit)?.filter(|r| r.abs() > 1e-9).map(|r| left / r).unwrap_or(0.0)),
+        }
+    };
+    let (k0, k1) = (k("radiusStart")?, k("radiusEnd")?);
+    let reach = super::as_profiel::clothoid_local(k0, (k1 - k0) / len, len);
+    let chord = [b[0] - a[0], b[1] - a[1]];
+    let to_end = chord[1].atan2(chord[0]) - reach[1].atan2(reach[0]);
+    if !to_end.is_finite() || !k0.is_finite() || !k1.is_finite() { return Err(crate::lang::tr("niet-eindige spiraalgegevens", "spiral data is not finite").into()); }
+    let from_end = |dir: f64| {
+        let (sin, cos) = dir.sin_cos();
+        (reach[0] * cos - reach[1] * sin - chord[0]).hypot(reach[0] * sin + reach[1] * cos - chord[1])
+    };
+    let along_tangent = en(child(g, "PI"), unit, points)?.map(|pi| [pi[0] - a[0], pi[1] - a[1]]).filter(|to_pi| to_pi[0].hypot(to_pi[1]) > 1e-9).map(|to_pi| {
+        let toward_pi = to_pi[1].atan2(to_pi[0]);
+        let dir = if (toward_pi - to_end).cos() >= 0.0 { toward_pi } else { toward_pi + PI };
+        (dir, (dir - to_end).sin().abs() * to_pi[0].hypot(to_pi[1]).min(len))
+    });
+    let toward_pi = along_tangent.map(|(dir, _)| dir).filter(|dir| from_end(*dir) <= fits_within);
+    let dir = match (toward_pi, before.map(|seg| seg.at(seg.length()).1)) {
+        (Some(toward_pi), Some(heading)) if (toward_pi - heading).cos() >= (to_end - heading).cos() => toward_pi,
+        _ => to_end,
+    };
+    let misfit = along_tangent.map_or(0.0, |(_, beside)| beside).max(from_end(to_end));
+    Ok((Seg::Spiral { a, dir, len, k0, k1 }, misfit))
 }
 
 pub fn parse(text: &str) -> Result<LandXml, String> {
@@ -562,11 +618,19 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         out.surface_dates.push(surface_dates(surf, &out.dates));
         out.surfaces.push((name, faces));
     }
+    let by_open_infra = child(root, "Application").is_some_and(|program| program.attribute("name") == Some("Open Infra"));
     for al in root.descendants().filter(|n| n.is_element() && local(n) == "Alignment") {
         let parsed = (|| -> Result<(), String> {
         let geom = child(al, "CoordGeom").ok_or(crate::lang::tr("er staat geen lijn in (CoordGeom)", "it holds no line (CoordGeom)"))?;
         let mut segs = Vec::new();
         let mut spirals = 0;
+        let named_places: Vec<XY> = geom.children().filter(|g| matches!(local(g), "Line" | "Curve" | "Spiral"))
+            .flat_map(|g| ["Start", "PI", "Center", "End"].map(|place| en(child(g, place), unit, &points).ok().flatten())).flatten().collect();
+        let rounding = STEPS_LOST_TO_ROUNDING * rounded_to(named_places.as_flattened(), unit);
+        let fits_within = rounding.max(JOINED);
+        let mut doubtful: Vec<usize> = Vec::new();
+        let mut misfits: Vec<(f64, f64)> = Vec::new();
+        let mut turned_one_way: Vec<f64> = Vec::new();
         for g in geom.children().filter(|c| c.is_element()) {
             if !matches!(local(&g), "Line" | "Curve" | "Spiral") { continue; }
             let start = en(child(g, "Start"), unit, &points)?;
@@ -590,28 +654,21 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                     segs.push(Seg::Arc { c, r, a0, sweep });
                 }
                 ("Spiral", Some(a), Some(b)) => {
-                    let len = number_attr(g, "length", unit)?.unwrap_or_else(|| (b[0] - a[0]).hypot(b[1] - a[1]));
-                    if !len.is_finite() || len <= 0.0 { return Err(crate::lang::tr("ongeldige spiraallengte", "invalid spiral length").into()); }
-                    let left = if g.attribute("rot") == Some("cw") { -1.0 } else { 1.0 };
-                    let k = |attr: &str| -> Result<f64, String> {
-                        match g.attribute(attr).map(str::trim) {
-                            None => Ok(0.0),
-                            Some(v) if v.eq_ignore_ascii_case("INF") || v.eq_ignore_ascii_case("-INF") || v.eq_ignore_ascii_case("+INF") => Ok(0.0),
-                            Some(_) => Ok(number_attr(g, attr, unit)?.filter(|r| r.abs() > 1e-9).map(|r| left / r).unwrap_or(0.0)),
-                        }
-                    };
-                    let (k0, k1) = (k("radiusStart")?, k("radiusEnd")?);
-                    let turn = if k0 * k1 >= 0.0 { (k0 + k1).abs() / 2.0 * len } else { (k0 * k0 + k1 * k1) / (2.0 * (k0.abs() + k1.abs())) * len };
-                    if turn > 2.0 * PI { return Err(crate::lang::tr("overgangsboog draait meer dan een volle slag", "spiral turns more than a full circle").into()); }
-                    let dir = match en(child(g, "PI"), unit, &points)? {
-                        Some(pi) if (pi[0] - a[0]).hypot(pi[1] - a[1]) > 1e-9 => (pi[1] - a[1]).atan2(pi[0] - a[0]),
-                        _ => {
-                            let l = super::as_profiel::clothoid_local(k0, (k1 - k0) / len, len);
-                            (b[1] - a[1]).atan2(b[0] - a[0]) - l[1].atan2(l[0])
-                        }
-                    };
-                    if !dir.is_finite() || !k0.is_finite() || !k1.is_finite() { return Err(crate::lang::tr("niet-eindige spiraalgegevens", "spiral data is not finite").into()); }
-                    segs.push(Seg::Spiral { a, dir, len, k0, k1 });
+                    let (spiral, misfit) = spiral_of(g, a, b, segs.last(), fits_within, unit, &points)?;
+                    if let Seg::Spiral { len, k0, k1, .. } = spiral {
+                        let turn = if k0 * k1 >= 0.0 { (k0 + k1).abs() / 2.0 * len } else { (k0 * k0 + k1 * k1) / (2.0 * (k0.abs() + k1.abs())) * len };
+                        if turn > 2.0 * PI { return Err(crate::lang::tr("overgangsboog draait meer dan een volle slag", "spiral turns more than a full circle").into()); }
+                    }
+                    let along: f64 = segs.iter().map(Seg::length).sum();
+                    let bends_one_way = matches!(spiral, Seg::Spiral { k0, k1, .. } if k0 * k1 > 0.0);
+                    if by_open_infra && bends_one_way && (child(g, "PI").is_none() || misfit > fits_within) {
+                        turned_one_way.push(along);
+                        doubtful.push(segs.len());
+                    } else if misfit > fits_within {
+                        misfits.push((along, misfit));
+                        doubtful.push(segs.len());
+                    }
+                    segs.push(spiral);
                     spirals += 1;
                 }
                 _ => {}
@@ -621,7 +678,44 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         let name = al.attribute("name").unwrap_or("As").to_string();
         let start = number_attr(al, "staStart", unit)?.unwrap_or(0.0);
         out.warnings.extend(left_out_of(al, geom, unit).into_iter().map(|what| trf!("as {}: {}", "alignment {}: {}", name, what)));
-        let gaps = gaps_in(&segs, start);
+        if !misfits.is_empty() {
+            let named: Vec<String> = misfits.iter().map(|(along, off)| trf!("{} m bij {}", "{} m at {}", format!("{off:.3}").with_decimal_mark(), super::station(start + along))).collect();
+            out.warnings.push(trf!(
+                "as {}: een overgangsboog past niet op zijn eigen punten, dus de getekende lijn kan ernaast liggen: {}; controleer de stralen en de draairichting (rot) in het bestand",
+                "alignment {}: a transition curve does not fit its own points, so the line drawn can lie beside the right one: {}; check the radii and the direction (rot) in the file",
+                name,
+                first_few(&named, ", ")
+            ));
+        }
+        if !turned_one_way.is_empty() {
+            out.warnings.push(trf!(
+                "as {}: de overgangsboog bij {} komt uit een oudere versie van Open Infra, die niet meeschreef dat de boog van richting wisselt; de getekende lijn klopt daar niet. Exporteer het bestand opnieuw uit de tekening",
+                "alignment {}: the transition curve at {} comes from an older version of Open Infra, which did not write that the curve changes direction; the line drawn is wrong there. Export the file from the drawing again",
+                name,
+                first_few(&turned_one_way.iter().map(|along| super::station(start + along)).collect::<Vec<_>>(), ", ")
+            ));
+        }
+        let joints = joints_in(&segs, start, rounding);
+        let against: Vec<String> = joints.iter().filter(|joint| joint.turns_against).map(|joint| super::station(joint.station)).collect();
+        if !against.is_empty() {
+            out.warnings.push(trf!(
+                "as {}: een overgangsboog draait bij {} de andere kant op dan de boog waar hij op aansluit, dus de getekende lijn ligt daar waarschijnlijk naast de goede; controleer het teken van de stralen en de draairichting (rot) in het bestand",
+                "alignment {}: at {} a transition curve turns the other way than the curve it joins, so the line drawn there probably lies beside the right one; check the sign of the radii and the direction (rot) in the file",
+                name,
+                first_few(&against, ", ")
+            ));
+        }
+        let beside_doubtful = |joint: usize| doubtful.contains(&joint) || doubtful.contains(&(joint + 1));
+        let bends: Vec<String> = joints.iter().enumerate().filter(|(i, joint)| joint.bend_shows && !beside_doubtful(*i)).map(|(_, joint)| trf!("{}° bij {}", "{}° at {}", format!("{:.2}", joint.bend.to_degrees()).with_decimal_mark(), super::station(joint.station))).collect();
+        if !bends.is_empty() {
+            out.warnings.push(trf!(
+                "as {}: de lijn knikt aan het begin of einde van een overgangsboog: {}; controleer de stralen en de draairichting (rot) in het bestand",
+                "alignment {}: the line bends sharply at the start or end of a transition curve: {}; check the radii and the direction (rot) in the file",
+                name,
+                first_few(&bends, ", ")
+            ));
+        }
+        let gaps: Vec<String> = joints.iter().filter(|joint| joint.gap > JOINED).map(|joint| trf!("{} m op {}", "{} m at {}", n4(joint.gap).with_decimal_mark(), super::station(joint.station))).collect();
         if !gaps.is_empty() {
             out.warnings.push(trf!("as {}: de delen sluiten niet aan; een rechte vult het gat: {}", "alignment {}: the parts do not meet; a straight line fills the gap: {}", name, first_few(&gaps, ", ")));
         }
@@ -763,7 +857,15 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
     for a in &x.alignments {
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect() };
-        let (poly, spiral_data) = al.to_polyline_data(JOINED * ctx.f);
+        let found = match &axes_doc {
+            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(ctx.opt.nlcs.status))?.0,
+            None => None,
+        };
+        let old = match &found {
+            Some((h, _)) => crate::bridge::entities(&[*h])?.into_iter().flatten().next(),
+            None => None,
+        };
+        let (poly, spiral_data) = al.clone().in_the_pieces_of(old.as_ref()).to_polyline_data(JOINED * ctx.f);
         let mut pairs = vec![("as", a.name.clone()), ("beginstation", format!("{:.3}", a.start)), ("lengte_m", format!("{:.3}", al.length() / ctx.f)), ("bron", file.clone())];
         pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
         let d = record(&pairs);
@@ -773,14 +875,6 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;
         c.linetype_scale = ctx.k;
         c.extended_data.add_record(d);
-        let found = match &axes_doc {
-            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(ctx.opt.nlcs.status))?.0,
-            None => None,
-        };
-        let old = match &found {
-            Some((h, _)) => crate::bridge::entities(&[*h])?.into_iter().flatten().next(),
-            None => None,
-        };
         match (old, found) {
             (Some(old), Some(found)) => {
                 let h = found.0;
@@ -985,7 +1079,7 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
         }
         Seg::Spiral { len, k0, k1, .. } => {
             let (start, end) = (seg.at(0.0), seg.at(*len));
-            let radius = |k: f64| if k.abs() < 1e-12 { "INF".to_string() } else { n4(1.0 / k.abs()) };
+            let radius = |k: f64| if k.abs() < 1e-12 { "INF".to_string() } else { n6(1.0 / k.abs()) };
             let k = if k1.abs() >= k0.abs() { *k1 } else { *k0 };
             let (d0, d1) = ([start.1.cos(), start.1.sin()], [end.1.cos(), end.1.sin()]);
             let det = d0[0] * d1[1] - d0[1] * d1[0];
@@ -996,7 +1090,7 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
             });
             out.push_str(&format!(
                 "        <Spiral length=\"{}\" radiusStart=\"{}\" radiusEnd=\"{}\" rot=\"{}\" spiType=\"clothoid\" staStart=\"{}\"><Start>{}</Start>{}<End>{}</End></Spiral>\n",
-                n4(*len),
+                n6(*len),
                 radius(*k0),
                 radius(*k1),
                 if k > 0.0 { "ccw" } else { "cw" },
@@ -1031,7 +1125,50 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
     }
 }
 
-pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
+fn spiral_in(written: &str) -> Result<Seg, String> {
+    let doc = crate::xmldoc::parse(written, false)?;
+    let (g, nowhere) = (doc.root_element(), NamedPoints::default());
+    match (en(child(g, "Start"), 1.0, &nowhere)?, en(child(g, "End"), 1.0, &nowhere)?) {
+        (Some(a), Some(b)) => spiral_of(g, a, b, None, JOINED, 1.0, &nowhere).map(|(spiral, _)| spiral),
+        _ => Err(crate::lang::tr("begin- of eindpunt ontbreekt", "the start or end point is missing").into()),
+    }
+}
+
+fn largest_shift(was: &Seg, is: &Seg) -> f64 {
+    const STEPS: usize = 64;
+    let along = |seg: &Seg, i: usize| seg.at(seg.length() * i as f64 / STEPS as f64).0;
+    (0..=STEPS).map(|i| (along(was, i), along(is, i))).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).fold((was.length() - is.length()).abs(), f64::max)
+}
+
+fn coord_geom(axis: &super::uitwisseling::Axis) -> Result<String, String> {
+    let mut geometry = String::new();
+    let mut station = axis.start;
+    for seg in &axis.segs {
+        let mut written = String::new();
+        if n4(seg.length()) != "0" {
+            coord_geom_segment(&mut written, seg, station);
+        }
+        if matches!(seg, Seg::Spiral { .. }) && !written.is_empty() {
+            let refused = |why: String| trf!(
+                "as {}: de overgangsboog van {} m bij {} kan niet goed in LandXML worden geschreven ({}); er is niets geschreven. Exporteer de andere onderdelen door ze te selecteren",
+                "alignment {}: the transition curve of {} m at {} cannot be written right in LandXML ({}); nothing was written. Export the other parts by selecting them",
+                axis.name,
+                n4(seg.length()).with_decimal_mark(),
+                super::station(station),
+                why
+            );
+            let shift = largest_shift(seg, &spiral_in(&written).map_err(refused)?);
+            if shift > JOINED {
+                return Err(refused(trf!("de lijn zou {} m verschuiven", "the line would shift {} m", format!("{shift:.3}").with_decimal_mark())));
+            }
+        }
+        geometry.push_str(&written);
+        station += seg.length();
+    }
+    Ok(geometry)
+}
+
+pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> Result<String, String> {
     let mut x = String::new();
     x.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     x.push_str(&format!(
@@ -1127,13 +1264,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         x.push_str("  <Alignments name=\"Assen\">\n");
         for a in &m.axes {
             x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\">\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start)));
-            let mut station = a.start;
-            for seg in &a.segs {
-                if n4(seg.length()) != "0" {
-                    coord_geom_segment(&mut x, seg, station);
-                }
-                station += seg.length();
-            }
+            x.push_str(&coord_geom(a)?);
             x.push_str("      </CoordGeom>\n");
             if a.ground.is_some() || a.design.as_ref().is_some_and(|p| p.len() >= 2) {
                 x.push_str(&format!("      <Profile name=\"{}\" staStart=\"{}\">\n", esc(&a.name), n4(a.start)));
@@ -1180,7 +1311,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         x.push_str("  </PlanFeatures>\n");
     }
     x.push_str("</LandXML>\n");
-    x
+    Ok(x)
 }
 
 pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all: bool, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1192,7 +1323,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     }
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("landxml.xml"));
     progress(tr("LandXML schrijven…", "Writing LandXML…").into());
-    let text = write(&m, &Stamp::now());
+    let text = write(&m, &Stamp::now())?;
     let path = crate::output::write(&path, &text)?;
     use serde_json::json;
     use super::api::note as api;
@@ -1522,7 +1653,7 @@ mod tests {
     #[test]
     fn exports_and_reads_back() {
         let m = super::super::uitwisseling::sample_model();
-        let text = write(&m, &Stamp { date: "2026-10-29".into(), time: "12:00:00".into() });
+        let text = write(&m, &Stamp { date: "2026-10-29".into(), time: "12:00:00".into() }).unwrap();
         assert!(text.contains("epsgCode=\"28992\"") && text.contains("verticalDatum=\"NAP\""));
         assert!(text.contains("<Project name=\"Dordrecht &amp; co\"/>"));
         assert!(text.contains("<CgPoint name=\"101\" code=\"PUT\">425316.5 104886.25 1.2345</CgPoint>"), "{text}");

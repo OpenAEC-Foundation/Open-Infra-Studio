@@ -1355,34 +1355,7 @@ fn extent(coordinates: &Json, through: &dyn Fn([f64; 2]) -> Option<[f64; 2]>, in
     items.iter().for_each(|item| extent(item, through, into));
 }
 
-pub fn rounding(features: &[Json], crs: &str) -> f64 {
-    const ENOUGH: usize = 20_000;
-    fn points(coordinates: &Json, into: &mut Vec<[f64; 2]>) {
-        let Some(items) = coordinates.as_array() else { return };
-        if let [x, y, ..] = items.as_slice() {
-            if let Some(p) = x.as_f64().zip(y.as_f64()) {
-                into.push([p.0, p.1]);
-                return;
-            }
-        }
-        for item in items {
-            if into.len() >= ENOUGH {
-                return;
-            }
-            points(item, into);
-        }
-    }
-    let mut found = Vec::new();
-    for feature in features {
-        if found.len() >= ENOUGH {
-            break;
-        }
-        points(&feature["geometry"]["coordinates"], &mut found);
-    }
-    crs::rounding(&found, crs)
-}
-
-pub fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
+pub(super) fn meets(e: [f64; 4], b: [f64; 4]) -> bool {
     e[0] <= b[2] && e[2] >= b[0] && e[1] <= b[3] && e[3] >= b[1]
 }
 

@@ -287,6 +287,7 @@ struct Move {
     by: XY,
 }
 
+#[derive(Default)]
 pub(crate) struct Way(Vec<Move>);
 
 fn shift(moves: Vec<Move>, label: &str) -> Result<Vec<String>, String> {

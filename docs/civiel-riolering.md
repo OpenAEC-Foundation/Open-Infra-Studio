@@ -44,9 +44,11 @@ A run whose last (or first) point lies in a manhole of another network joins tha
 
 Without arguments it picks up what was changed in the drawing:
 - a manhole moved (its circle), or a pipe end dragged: the manhole follows;
-- a manhole deleted with one pipe in and one out: the two pipes become one; otherwise the manhole comes back;
+- a manhole deleted with one pipe in and one out: the two design pipes become one; otherwise the manhole comes back. Existing pipes are never joined. A manhole beside one comes back with the status its number label still shows; without that label it comes back as existing when all its pipes are, and otherwise as new work, and the reply says so. A manhole that comes back has no size ("size not given", until you give it with `PUT=`), and its ground level is read from the terrain (`MAAIVELD=` gives it the measured one again);
 - a pipe deleted: the network loses it;
 - edited object data on a pipe or manhole (diameter, material, levels).
+
+A sewer of existing manholes and pipes only is not updated. The reply names it, those changed in the drawing first, also when only a pipe was erased and its labels are still there; select it or give `RIOOL=<name>` to update it all the same.
 
 Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - one manhole, `PUTNR=P103`: `BOB=` (fixed invert of the pipe that starts there, `AUTO` frees it; refused at a manhole where no gravity pipe starts), `MAAIVELD=` (fixed ground level, `AUTO` frees it), `PUT=` (size);
@@ -133,12 +135,12 @@ The Dutch GWSW and HydX exports expect NAP. A conflicting declared reference sto
   - on every manhole and pipe its `StatusFunctioneren`: `InOntwerp` for a design, `InGebruik` for an existing object;
   - for design pipes also `Inwinning` → `WijzeVanInwinning Plan_Ontwerp` on both BOBs, and `Schatting` on each BOB of an existing pipe that was estimated (`bob_van_geschat`, `bob_naar_geschat`);
   - objects belong to their system through `gwsw:isPartOf`.
-  The export omits both `Maaiveldhoogte` and the derived `HoogtePut` where the ground level is an estimate.
+  The export omits both `Maaiveldhoogte` and the derived `HoogtePut` where the ground level is an estimate, and at an existing manhole that was erased and came back, until `MAAIVELD=` gives its level (`maaiveld_vervangen=ja`).
 
   **Subjects.** Every subject comes from the identity of what it describes, never from its place in the file or the file's name: a manhole or pipe is `<urn:uuid:…>` with its `oi.id` (the UUID behind its IFC GlobalId, so the GWSW subject and the GlobalId name the same object); its parts (orientation, `Punt`, `Lijn`, pipe ends, levels, values, status) are `urn:uuid:` UUIDs derived from the object's UUID and the part's class; a network is `urn:uuid:` derived from the drawing's UUID and the network's name and system. An object read from another party's GWSW keeps the IRI that file gave it, and so does its network, each object its own: two networks of one system in one CIV_SEWER network stay two. A network that has only a label (a PDOK `stelsel`, a blank node) is `urn:uuid:` derived from the drawing's UUID and that label with its delivery. A network's GWSW class comes from its own pipes, else its manholes. The first export that needs the drawing's UUID issues it and asks to save the drawing, since the network subjects depend on it: Open Infra does not rename another party's objects. The parts of such an object get Open Infra's own subjects. A copy made in the drawing is another object and gets its own subject. An export issues the identities it uses (like `CIV_IFC`), so a second export after a change differs from the first only in what changed: after a larger diameter, the triples of that pipe and the levels it moves.
 
   An OroX file written before this version named its subjects by position (`:Inspectieput_1`) under a namespace from the file name (`http://sparql.gwsw.nl/bim/<file>#`). Those IRIs are not linked to the drawing's objects: read back, such a file counts as another party's file, its objects keep those IRIs from then on, and the drawing they were exported from does not know them. Export again from that drawing to get subjects that follow its objects.
-- **GWSW-HydX** writes a directory of tables. It leaves `MVD_NIV` empty at a manhole with an estimated ground level. `STA_OBJ` says `ACT` for an existing object and `ONT` for a design (GWSW `StatusObjectColl`). HydX has no place for a persistent id: `UNI_IDE` is the file's own row number, ten characters at most, made from the names.
+- **GWSW-HydX** writes a directory of tables. It leaves `MVD_NIV` empty in the same cases. `STA_OBJ` says `ACT` for an existing object and `ONT` for a design (GWSW `StatusObjectColl`). HydX has no place for a persistent id: `UNI_IDE` is the file's own row number, ten characters at most, made from the names.
 - **CSV** writes `<name>_putten.csv` (manhole, system, X, Y, ground level, size, lowest BOB, depth) and `<name>_leidingen.csv` (pipe, from, to, system, material, nominal, inner diameter, wall, length, BOB from and to, slope, smallest cover, the design rules). X and Y are in RD, or in the project CRS for a sewer outside the Netherlands; the column names say which. Both tables use semicolons and a decimal comma. The added height reference column stays empty when no common reference is known for that network. The last manhole column gives the distance in metres to the ground used for an estimate. A blank distance means no estimate was used.
 
 The estimate distance runs to the ground sample itself, even when another
@@ -211,7 +213,7 @@ The layers are those the GWSW import (`src/gis/gwsw.rs`) chooses, from the syste
 | Flow direction | `<SYS>_STROMINGSRICHTING` (G) | an arrow halfway |
 
 Every entity of a network carries the object data (XDATA `OPENINFRA`) `riool=<name>` and `rol=put|leiding|label`. Manholes and pipes carry the whole design, so later commands rebuild the network from the drawing alone:
-- manhole: `put`, `stelsel`, `x`, `y` (project coordinates), `maaiveld`, `maaiveld_vast`, `bob_vast`, `bob_laagst`, `diepte`, `afmeting`, `vorm`, `type`, `bestaand`, `referentie`, `bron_naam` (the number a GWSW file gave it, when the takeover added a suffix);
+- manhole: `put`, `stelsel`, `x`, `y` (project coordinates), `maaiveld`, `maaiveld_vast`, `maaiveld_vervangen`, `bob_vast`, `bob_laagst`, `diepte`, `afmeting`, `vorm`, `type`, `bestaand`, `referentie`, `bron_naam` (the number a GWSW file gave it, when the takeover added a suffix);
 - pipe: `leiding`, `van`, `naar`, `stelsel`, `type` (GWSW class), `diameter`, `materiaal`, `wanddikte`, `binnendiameter`, `bob_van`, `bob_naar`, `lengte`, `verhang`, `dekking_van`, `dekking_naar`, `dekking_min`, `verhang_min`, `verhang_auto`, `bestaand`, `bob_van_geschat`, `bob_naar_geschat`, `bob_naar_gemeten` (the end of a design pipe that keeps its measured level);
 - both, when taken over from GWSW: `stelsel_uri` (the source network's IRI, or `[delivery] label`).
 
