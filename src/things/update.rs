@@ -27,6 +27,7 @@ use crate::nlcs::LayerSpec;
 use crate::sources::detail::StandsThere;
 use crate::sources::fetch::{self, Area, Fault};
 use crate::sources::form::{Form, Identity, Part};
+use crate::sources::rounded::Rounded;
 use crate::sources::{meaning, series};
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
 
@@ -141,6 +142,7 @@ struct Now {
     outcome: meaning::Outcome,
     placement: Placement,
     transform: Transformer,
+    rounded: Rounded,
     news: Vec<Supplied>,
 }
 
@@ -887,7 +889,9 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
                 let transform = form.placing(layer, &placement, crs::Served { crs: &crs_new, stored: stored.as_deref() }, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
-                transform.rounded_to(fetch::rounding(&kept, &crs_new));
+                let read_from: Vec<&Json> = outcome.things.iter().map(|t| &kept[t.row]).collect();
+                let rounded = Rounded::of(&read_from, &crs_new, &|i| outcome.things[i].identifier.clone().or_else(|| meaning::id(&read_from[i]["id"])));
+                transform.rounded_to(rounded.metres);
                 let mut news = Vec::with_capacity(outcome.things.len());
                 for t in &outcome.things {
                     let shape = compare::shape_of(t, &|x, y| transform.apply([x, y]))?;
@@ -897,7 +901,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 if let Some(shortfall) = placement.shortfall(&site.crs) {
                     return Err(format!("{form_id} · {shortfall}"));
                 }
-                Ok(Now { kept, left, outcome, placement, transform, news })
+                Ok(Now { kept, left, outcome, placement, transform, rounded, news })
             };
             if old_list.iter().any(Old::number_lost) {
                 numbers_under_another_name(&mut old_list, &read_now((features.clone(), Vec::new()), &mut timings)?, &meaning_of.identifier, tol);
@@ -973,7 +977,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 }
                 notes.push(format!("{form_id}: {} {}.", tr("de bron geeft hier nu bij geen enkel object een waarde voor:", "the source now gives no value for any object here for:"), absent_fields.iter().map(String::as_str).collect::<Vec<_>>().join(", ")));
             }
-            let Compared { now: Now { kept: kept_features, left, outcome, placement, transform, news }, found: mut c } = looked;
+            let Compared { now: Now { kept: kept_features, left, outcome, placement, transform, rounded, news }, found: mut c } = looked;
             c.added.retain(|&j| news[j].identifier.as_ref().is_none_or(|id| !traced_ids.contains(id)));
             c.unmatched_new.retain(|&j| news[j].identifier.as_ref().is_none_or(|id| !traced_ids.contains(id)));
             if outcome.things.is_empty() && left.is_empty() {
@@ -1149,11 +1153,13 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if !c.unmatched_new.is_empty() {
                 notes.push(format!("{form_id}: {}: {}.", tr("bij de bron niet eenduidig aan een object in de tekening te koppelen en niet als nieuw gemeld", "at the source not unambiguously matched to an object in the drawing and not reported as new"), objects(c.unmatched_new.len())));
             }
-            let noted = placement.note(&site.crs).map(|note| form.with_position_doubt(layer, note));
-            if let Some(position) = &noted {
+            let accuracy = transform.accuracy();
+            let noted = placement.note(&site.crs);
+            let worth_a_note = noted.is_some() || rounded.worst(accuracy) > accuracy.metres();
+            let position = form.with_position_doubt(layer, rounded.beside(noted.unwrap_or_else(|| accuracy.describe()), accuracy));
+            if worth_a_note {
                 notes.push(format!("{form_id}: {position}"));
             }
-            let position = noted.unwrap_or_else(|| form.with_position_doubt(layer, transform.accuracy().describe()));
             if !stable {
                 notes.push(format!("{form_id}: {}", if meaning_of.proven_stable() {
                     tr("objecten zijn op inhoud en plaats gevolgd, omdat deze uitgave van het formulier een ander kenmerk gebruikt dan de tekening bewaart", "objects were followed by content and place, because this revision of the form uses another identifier than the drawing keeps")

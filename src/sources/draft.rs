@@ -6,7 +6,7 @@ use crate::lang::tr;
 use crate::gis::crs;
 use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
-use crate::sources::{meaning, techniques};
+use crate::sources::{meaning, rounded, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
 use crate::things::kinds::{with_unit, Kind, Property, ValueType};
@@ -177,7 +177,7 @@ pub fn distinct(sample: &[Json], field: &str, offered: &[String]) -> Vec<String>
 const ROUNDED: f64 = 0.05;
 
 pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(String, fetch::Delivery)> {
-    let blur = fetch::rounding(&delivery.features, &delivery.crs);
+    let blur = rounded::metres(&delivery.features, &delivery.crs);
     if blur <= ROUNDED || request.form.request_crs.as_ref().is_some_and(|c| *c == delivery.crs) {
         return None;
     }
@@ -188,6 +188,6 @@ pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(
     grids.into_iter().find_map(|grid| {
         let asked = Form { request_crs: Some(grid.clone()), ..request.form.clone() };
         let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, large: true, cancelled: request.cancelled, progress: request.progress }).ok()?;
-        (found.features.len() == delivery.features.len() && fetch::rounding(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
+        (found.features.len() == delivery.features.len() && rounded::metres(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
     })
 }
