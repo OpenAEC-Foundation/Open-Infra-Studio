@@ -425,7 +425,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it; not needed when the address has only one"),
             k("dataset", "DATASET", Ty::Text, "Page of the dataset at its portal, for its title, owner and terms; not needed when the address itself lies on the portal"),
             k("crs", "CRS", Ty::Text, "EPSG:code of a file that does not say which coordinate system it is in"),
-            req(k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS")),
+            req(k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS, or the path of the file of a kind of your own")),
             req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
             k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),
@@ -443,12 +443,12 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_CHECK",
-        doc: "Check a form as somebody who did not fill it in: every piece of evidence is read again where it says it stands, the sample is fetched and read, and every expected value compared. A passed check is written into the form. All faults come at once.",
+        doc: "Check a form as somebody who did not fill it in: every piece of evidence is read again where it says it stands, the sample is fetched and read, and every expected value compared. A passed check is written into the form, with the revisions of the kinds it was checked with. All faults come at once.",
         args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), req(k("by", "BY", Ty::Text, "Who checks; not who filled it in")), k("values", "VALUES", Ty::Text, "Path of a file with the expected values, outside the git folder; only for a form whose expected values have no equals")],
     },
     Cmd {
         name: "GIS_FORM_SAVE",
-        doc: "Save a checked form, unchanged since its check, to the own sources; from then on the Sources panel offers it to be placed.",
+        doc: "Save a checked form, unchanged since its check, to the own sources; from then on the Sources panel offers it to be placed. The kinds of its own come along.",
         args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
     },
     Cmd {

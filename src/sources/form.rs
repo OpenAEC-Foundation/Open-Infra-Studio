@@ -1301,6 +1301,8 @@ pub struct Check {
     pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kinds: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1383,6 +1385,8 @@ pub struct Form {
     pub questions: Vec<Question>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+    #[serde(skip)]
+    pub kinds: Kinds,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1456,6 +1460,27 @@ pub fn subjects() -> Vec<Subject> {
 
 pub const WORLD: &str = "world";
 
+const REVISIONS_BEFORE_CHECKS_NAMED_THEM: [(&str, u32); 16] = [("boundary", 3), ("building", 2), ("culvert", 3), ("fence", 3), ("footway", 2), ("groundwater_tube", 2), ("gully", 2), ("kerb", 2), ("manhole", 5), ("rail_track", 2), ("road_surface", 2),
+    ("sewer_pipe", 3), ("street_light", 2), ("survey_mark", 2), ("tree", 7), ("wall", 2)];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Revisions {
+    Checked,
+    Newest,
+}
+
+pub struct RenamedKind {
+    pub from: String,
+    pub to: String,
+}
+
+impl RenamedKind {
+    pub fn says(&self) -> String {
+        format!("{} · {} {}. {}", self.from, tr("deze naam betekent hier al iets anders; de soort van deze bron staat er nu naast als", "this name already means something else here; the kind of this source now stands beside it as"), self.to,
+            tr("Er is niets overschreven en je hoeft niets te doen. Is het een verbetering van dezelfde soort, geef haar dan een hogere revision.", "Nothing was overwritten and there is nothing you need to do. If it is an improvement of the same kind, give it a higher revision."))
+    }
+}
+
 pub fn folder_and_file(url: &str) -> (&str, &str) {
     let path = &url[..url.find(['?', '#']).unwrap_or(url.len())];
     path.rsplit_once('/').unwrap_or(("", path))
@@ -1470,13 +1495,83 @@ impl Form {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
     }
 
-    pub fn about(&self, kinds: &Kinds) -> Option<Subject> {
+    fn kinds_named(&self) -> impl Iterator<Item = &String> {
+        self.meaning.iter().chain(self.layers.iter().filter_map(|l| l.meaning.as_ref())).flat_map(|m| m.kind.iter().chain(m.kind_from.iter().flat_map(|f| f.map.values())))
+    }
+
+    fn kinds_named_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        self.meaning.iter_mut().chain(self.layers.iter_mut().filter_map(|l| l.meaning.as_mut())).flat_map(|m| m.kind.iter_mut().chain(m.kind_from.iter_mut().flat_map(|f| f.map.values_mut())))
+    }
+
+    fn checked_with(&self, kind: &str) -> Option<String> {
+        let check = self.check.as_ref().filter(|check| check.digest.is_some() && !kind.contains('@'))?;
+        let revision = if check.kinds.is_empty() {
+            Some(REVISIONS_BEFORE_CHECKS_NAMED_THEM.iter().find(|(named, _)| *named == kind).map_or(1, |(_, revision)| *revision))
+        } else {
+            check.kinds.keys().filter_map(|id| id.split_once('@')).filter(|(named, _)| *named == kind).filter_map(|(_, revision)| revision.parse().ok()).max()
+        };
+        revision.map(|revision| format!("{kind}@{revision}"))
+    }
+
+    pub(super) fn with_its_kinds(mut self, known: &Kinds, revisions: Revisions) -> Form {
+        let named: Vec<String> = self.kinds_named().map(|kind| {
+            self.checked_with(kind).filter(|id| revisions == Revisions::Checked && known.get(id).is_some()).unwrap_or_else(|| kind.clone())
+        }).collect();
+        self.kinds = known.only(named.iter().map(String::as_str));
+        self.subject = self.subject_of_its_kinds().or(self.subject);
+        self
+    }
+
+    pub fn has_the_kinds_of_its_check(&self) -> bool {
+        let stamped = self.check.as_ref().map(|check| &check.kinds).filter(|kinds| !kinds.is_empty());
+        self.kinds_named().all(|kind| self.kinds.get(kind).is_some()) && match stamped {
+            Some(stamped) => *stamped == self.digests_of_its_kinds(),
+            None => Kinds::shipped().is_ok_and(|shipped| self.kinds.iter().all(|kind| shipped.get(&kind.id()) == Some(kind))),
+        }
+    }
+
+    pub fn digests_of_its_kinds(&self) -> BTreeMap<String, String> {
+        self.kinds.iter().map(|kind| (kind.id(), kind.digest())).collect()
+    }
+
+    pub fn naming_exact_kinds(&self) -> Form {
+        let mut form = self.clone();
+        for kind in form.kinds_named_mut() {
+            if let Some(known) = self.kinds.get(kind) {
+                *kind = known.id();
+            }
+        }
+        form
+    }
+
+    pub fn among(&self, here: &Kinds) -> (Form, Vec<RenamedKind>) {
+        let named: BTreeMap<String, Kind> = self.kinds.iter().map(|kind| (kind.id(), here.under_a_free_name(kind))).filter(|(id, named)| *id != named.id()).collect();
+        if named.is_empty() {
+            return (self.clone(), Vec::new());
+        }
+        let mut form = self.naming_exact_kinds();
+        for kind in form.kinds_named_mut() {
+            if let Some(free) = named.get(kind) {
+                *kind = free.id();
+            }
+        }
+        let kinds = self.kinds.iter().map(|kind| named.get(&kind.id()).unwrap_or(kind).clone()).collect();
+        form.kinds = Kinds::default().with(kinds).unwrap_or_default();
+        (form, named.into_iter().map(|(from, to)| RenamedKind { from, to: to.id() }).collect())
+    }
+
+    pub fn own_kinds_over_the_program(&self) -> Vec<String> {
+        let shipped = Kinds::shipped().unwrap_or_default();
+        self.kinds.iter().filter(|kind| shipped.another_meaning_of(kind).is_some()).map(|kind| {
+            format!("{} · {}", kind.id(), tr("het programma heeft onder deze naam een andere beschrijving; gebruikt is die van jou, niet die van het programma.", "the program has another description under this name; yours was used, not the program's."))
+        }).collect()
+    }
+
+    pub fn about(&self) -> Option<Subject> {
         if self.delivery != Delivery::Objects {
             return self.subject;
         }
-        let meanings = self.meaning.iter().chain(self.layers.iter().filter_map(|l| l.meaning.as_ref()));
-        let named = meanings.flat_map(|m| m.kind.iter().chain(m.kind_from.iter().flat_map(|f| f.map.values())));
-        let mut subjects = named.filter_map(|kind| kinds.get(kind)?.subject);
+        let mut subjects = self.kinds_named().filter_map(|kind| self.kinds.get(kind)?.subject);
         let first = subjects.next();
         if subjects.all(|s| Some(s) == first) { first.or(self.subject) } else { self.subject.or(first) }
     }
@@ -1602,9 +1697,9 @@ impl Form {
         self.layer(layer)?.meaning.as_ref().or(self.meaning.as_ref())
     }
 
-    pub(super) fn subject_of_its_kinds(&self, kinds: &Kinds) -> Option<Subject> {
+    fn subject_of_its_kinds(&self) -> Option<Subject> {
         let meanings = self.layers.iter().filter_map(|layer| layer.meaning.as_ref().or(self.meaning.as_ref()));
-        let mut subjects = meanings.filter_map(|meaning| possible_kinds(meaning, kinds).ok()).flatten().map(|kind| kind.subject);
+        let mut subjects = meanings.filter_map(|meaning| possible_kinds(meaning, &self.kinds).ok()).flatten().map(|kind| kind.subject);
         let first = subjects.next()??;
         subjects.all(|subject| subject == Some(first)).then_some(first)
     }
@@ -1669,12 +1764,12 @@ impl Form {
         self.meaning(layer).is_some_and(Meaning::numbered_by_own_id) && crate::sources::techniques::find(&self.technique).is_ok_and(|t| !t.own_ids_last())
     }
 
-    pub fn validate(&self, kinds: &Kinds) -> Result<(), String> {
-        let problems = self.problems(kinds);
+    pub fn validate(&self) -> Result<(), String> {
+        let problems = self.problems(&self.kinds);
         if problems.is_empty() { Ok(()) } else { Err(said(&problems)) }
     }
 
-    pub fn problems(&self, kinds: &Kinds) -> Vec<Problem> {
+    pub fn problems(&self, known: &Kinds) -> Vec<Problem> {
         let mut p = Problems::default();
         if self.form != 1 {
             p.add("form", self.form.to_string(), "1");
@@ -1851,7 +1946,7 @@ impl Form {
                 p.add(format!("{at}.identity"), format!("stable_across_deliveries {} \"{OWN_ID}\"", tr("bij", "with")), tr("unique_in_delivery: deze dienst geeft elke rij een nieuw nummer zodra de leverancier de dataset vervangt", "unique_in_delivery: this service gives every row a new number once the supplier replaces the dataset"));
             }
             match (self.delivery, self.meaning(&layer.name)) {
-                (Delivery::Objects, Some(meaning)) => check_objects(&at, meaning, kinds, &mut p),
+                (Delivery::Objects, Some(meaning)) => check_objects(&at, meaning, &self.kinds, known, &mut p),
                 (Delivery::Heights, Some(meaning)) => check_heights(&at, meaning, &mut p),
                 (Delivery::Image, None) | (Delivery::Points, _) => {}
                 (Delivery::Image, Some(meaning)) if meaning.position.is_some() && *meaning == (Meaning { position: meaning.position.clone(), evidence: meaning.evidence.clone(), ..Meaning::default() }) => check_claims(&at, meaning, &mut p),
@@ -1868,12 +1963,12 @@ impl Form {
             }
         }
         if let Some(check) = &self.check {
-            self.check_check(check, kinds, &mut p);
+            self.check_check(check, &mut p);
         }
         p.list()
     }
 
-    fn check_check(&self, check: &Check, kinds: &Kinds, p: &mut Problems) {
+    fn check_check(&self, check: &Check, p: &mut Problems) {
         if check.by.as_ref().is_some_and(|b| b.trim().is_empty()) {
             p.add("check.by", tr("leeg", "empty"), tr("wie controleerde, of weglaten", "who checked, or leave it out"));
         }
@@ -1916,7 +2011,7 @@ impl Form {
                 p.add(format!("{here}.layer"), format!("«{layer}»"), tr("een laag van dit formulier met een betekenis", "a layer of this form with a meaning"));
                 continue;
             };
-            let possible = possible_kinds(meaning, kinds).unwrap_or_default();
+            let possible = possible_kinds(meaning, &self.kinds).unwrap_or_default();
             if !possible.is_empty() && !["status", "position"].contains(&expected.property.as_str()) && !possible.iter().any(|k| k.property(&expected.property).is_some()) {
                 let known: BTreeSet<&String> = possible.iter().flat_map(|k| k.properties.keys()).collect();
                 p.add(format!("{here}.property"), format!("«{}»", expected.property), format!("{} {}", tr("één van", "one of"), known.into_iter().cloned().collect::<Vec<_>>().join(", ")));
@@ -1982,7 +2077,7 @@ fn tells_gone(field: &str, term: &str) -> bool {
     gone(&term) || gone(&field) && YES.contains(&term.as_str())
 }
 
-fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
+fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, known: &Kinds, p: &mut Problems) {
     if let Some(status) = &meaning.status {
         let priority = matches!(status, StatusSource::Priority(_));
         if priority && status.rules().is_empty() {
@@ -2005,7 +2100,7 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, p: &mut Problems) {
             }
         }
     }
-    let known_kinds = || format!("{} {}", tr("één van", "one of"), kinds.ids().join(", "));
+    let known_kinds = || format!("{} {}. {}", tr("één van", "one of"), known.ids().join(", "), tr("Een eigen soort leg je naast het formulier, als kinds/<soort>@1.json; neem die map mee als je het formulier kopieert", "Put a kind of your own beside the form, as kinds/<kind>@1.json; take that folder along when you copy the form"));
     let possible: Vec<&Kind> = match (&meaning.kind, &meaning.kind_from) {
         (Some(_), Some(_)) => {
             p.add(format!("{at}.kind_from"), tr("naast kind", "beside kind"), tr("kind of kind_from, niet allebei", "kind or kind_from, not both"));

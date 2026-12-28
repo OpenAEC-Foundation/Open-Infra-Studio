@@ -8,7 +8,6 @@ use serde_json::Value as Json;
 
 use super::{redraw, spawn, Apply, Panel, PANEL};
 use crate::sources::draft;
-use crate::sources::forms::kinds;
 use crate::bridge::{self, Target};
 use crate::gis::site::Site;
 use crate::lang::tr;
@@ -115,7 +114,7 @@ fn left_out(form: &Form) -> Vec<String> {
 
 fn words(form: &Form) -> Words {
     let language = draft::language();
-    let kind = form.layers.iter().find_map(|l| form.meaning(&l.name)).and_then(|m| m.kind.clone()).and_then(|k| kinds().get(&k).cloned());
+    let kind = form.layers.iter().find_map(|l| form.meaning(&l.name)).and_then(|m| m.kind.clone()).and_then(|k| form.kinds.get(&k).cloned());
     Words { name: form.called(language).to_owned(), kind, left_out: left_out(form) }
 }
 
@@ -311,8 +310,7 @@ pub fn place_now(host: &mut dyn HostApi) {
         }
         let layers = layers_of(&form);
         let words = words(&form);
-        let kinds = copies::kinds()?;
-        let request = place::Request { other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers, area, incomplete: true, again: false };
+        let request = place::Request { other_revisions: copies::other_revisions(&form, &copies::kinds()?)?, form, layers, area, incomplete: true, again: false, said: Vec::new() };
         Ok((request, things::setting(&target, &site)?, words))
     });
     let (request, setting, words) = match prepared {
@@ -467,6 +465,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     }
     lines.extend(crate::things::place::unfinished(report).into_iter().map(|said| (TextStyle::Warning, said)));
     lines.extend(crate::things::place::nothing_here(report).into_iter().chain(crate::things::place::said_of_the_file(report)).map(|why| (TextStyle::Warning, why)));
+    lines.extend(crate::things::place::said_of_the_kinds(report).into_iter().map(|said| (TextStyle::Normal, said)));
     lines.extend(crate::things::place::measured_series(report).into_iter().map(|said| (TextStyle::Normal, said)));
     if let Some(late) = report["views_follow"].as_str() {
         lines.push((TextStyle::Warning, format!("{late}.")));

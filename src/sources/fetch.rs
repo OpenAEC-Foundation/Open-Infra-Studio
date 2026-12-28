@@ -761,7 +761,7 @@ impl<'a> Server<'a> {
     }
 
     pub fn shape(&self) -> Option<Shape> {
-        let kinds = form::possible_kinds(self.form.meaning(&self.layer.name)?, crate::sources::forms::kinds()).ok()?;
+        let kinds = form::possible_kinds(self.form.meaning(&self.layer.name)?, &self.form.kinds).ok()?;
         kinds.first().map(|kind| kind.shape)
     }
 

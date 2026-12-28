@@ -828,8 +828,7 @@ pub fn any_form() -> bool {
 pub fn named(name: &str) -> Result<Option<Form>, String> {
     let file = std::path::Path::new(name);
     if file.is_file() && any_form() {
-        let text = std::fs::read_to_string(file).map_err(|e| format!("{name}: {e}"))?;
-        let form = Form::parse(&text, crate::sources::forms::kinds())?;
+        let form = crate::sources::store::from_file(file)?;
         return Ok((form.delivery == Delivery::Heights).then_some(form));
     }
     Ok(forms().into_iter().find(|f| f.id == name))

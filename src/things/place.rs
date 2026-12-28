@@ -31,12 +31,12 @@ pub const DELIVERY_PATH: &[&str] = &["OPENINFRA", "DELIVERY"];
 
 pub struct Request {
     pub form: Form,
-    pub kinds: Kinds,
     pub layers: Vec<String>,
     pub area: Area,
     pub incomplete: bool,
     pub again: bool,
     pub other_revisions: Vec<Form>,
+    pub said: Vec<String>,
 }
 
 pub struct Setting {
@@ -77,6 +77,7 @@ pub struct Prepared {
     plan_view: (Uuid, bool),
     looks: Looks,
     again: bool,
+    said: Vec<String>,
     timings: BTreeMap<&'static str, u64>,
 }
 
@@ -535,7 +536,18 @@ fn unknowns(things: &[Ready]) -> BTreeMap<String, BTreeMap<String, usize>> {
     out
 }
 
+fn layers_of_new_kinds(used: &BTreeMap<String, Kind>, layers: &BTreeMap<String, LayerSpec>) -> Vec<String> {
+    let shipped = Kinds::shipped().unwrap_or_default();
+    used.values().filter(|kind| shipped.get(&kind.kind).is_none()).map(|kind| {
+        let own = format!("{}-", kind.kind.to_uppercase());
+        let names: Vec<&str> = layers.values().map(|spec| spec.name.as_str()).filter(|name| name.starts_with(&own)).collect();
+        format!("{} · {} {}", kind.kind, tr("een soort die het programma niet kent; staat op een laag met haar eigen naam:", "a kind the program does not know; it stands on a layer with its own name:"), names.join(", "))
+    }).collect()
+}
+
 pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Prepared, String> {
+    let (form, renamed) = request.form.among(&copies::kinds()?);
+    let request = Request { form, ..request };
     let mut timings = BTreeMap::new();
     let t0 = Instant::now();
     let form_id = format!("{}@{}", request.form.id, request.form.revision);
@@ -600,7 +612,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
-        let outcome = meaning::objects(&request.form, layer, &request.kinds, &delivery.features)?;
+        let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         report["measured_series"] = json!(measured.lines());
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
@@ -640,7 +652,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             if cancelled() {
                 return Err(cancelled_text());
             }
-            let Some(kind) = request.kinds.get(&thing.kind) else { continue };
+            let Some(kind) = request.form.kinds.get(&thing.kind) else { continue };
             let delivered = std::mem::take(&mut features[thing.row]);
             let whole_row = content(&request.form, layer, &delivered);
             let in_other_revisions = request.other_revisions.iter().map(|other| InRevision::of(other, &request.form, layer, &delivered)).collect();
@@ -774,7 +786,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
     timings.insert("prepare_ms", t0.elapsed().as_millis() as u64);
-    Ok(Prepared { form: request.form, other_revisions: request.other_revisions, kinds: used.into_values().collect(), layers: layers.into_values().collect(), deliveries, plan_view: setting.plan_view, looks: setting.looks, again: request.again, timings })
+    let said = request.said.into_iter().chain(renamed.iter().map(|kind| kind.says())).chain(layers_of_new_kinds(&used, &layers)).collect();
+    Ok(Prepared { said, form: request.form, other_revisions: request.other_revisions, kinds: used.into_values().collect(), layers: layers.into_values().collect(), deliveries, plan_view: setting.plan_view, looks: setting.looks, again: request.again, timings })
 }
 
 impl Prepared {
@@ -943,6 +956,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         "elsewhere": elsewhere.iter().map(|(layer, metres)| json!({"layer": layer, "metres": metres})).collect::<Vec<_>>(),
         "refused": p.deliveries.iter().map(|d| d.report["refused"].as_u64().unwrap_or(0)).sum::<u64>(),
         "standard": p.looks.standard,
+        "kinds_said": p.said,
         "layers": p.deliveries.iter().map(|d| d.report.clone()).collect::<Vec<_>>(),
     });
     if placed == 0 && p.deliveries.iter().any(|d| d.report["held_back"].is_string()) {
@@ -1153,6 +1167,10 @@ pub fn left_out_for_being_empty(report: &Json) -> Vec<String> {
     }).collect()
 }
 
+pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
+    distinct(report["kinds_said"].as_array().into_iter().flatten().filter_map(Json::as_str))
+}
+
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     distinct(["earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
@@ -1231,6 +1249,7 @@ pub fn says(report: &Json) -> String {
     if let Some(late) = report["views_follow"].as_str() {
         parts.push(late.to_string());
     }
+    parts.extend(said_of_the_kinds(report));
     parts.extend(nothing_here(report));
     parts.extend(refused(report));
     parts.extend(left_out_for_being_empty(report));

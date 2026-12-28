@@ -5,6 +5,7 @@ use ocs_plugin_api::host::XRecordEntry;
 use super::journal::Named;
 use super::kinds::{Kind, Kinds};
 use crate::bridge;
+use crate::lang::tr;
 use crate::sources::form::Form;
 use crate::sources::form_file::accepted_before;
 
@@ -28,16 +29,20 @@ pub fn kind(kind: &Kind) -> Result<Named, String> {
     Ok(named(kind.id(), &serde_json::to_string(kind).map_err(|e| e.to_string())?))
 }
 
-pub fn definitions(ids: &BTreeSet<&str>) -> Result<Vec<Named>, String> {
+pub fn definitions(ids: &BTreeSet<&str>, brought: Kinds) -> Result<Vec<Named>, String> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let known = kinds()?;
-    ids.iter().filter_map(|id| known.get(id)).map(kind).collect()
+    let known = kinds()?.beneath(brought);
+    ids.iter().map(|id| known.get(id).ok_or_else(|| format!("{id}: {}", tr("de uitleg van deze soort ontbreekt; er is niets veranderd", "the definition of this kind is missing; nothing was changed"))).and_then(kind)).collect()
 }
 
 pub fn form(form: &Form) -> Result<Named, String> {
-    Ok(named(format!("{}@{}", form.id, form.revision), &serde_json::to_string(form).map_err(|e| e.to_string())?))
+    let mut drawn = form.naming_exact_kinds();
+    if let Some(check) = &mut drawn.check {
+        check.kinds.clear();
+    }
+    Ok(named(format!("{}@{}", form.id, form.revision), &serde_json::to_string(&drawn).map_err(|e| e.to_string())?))
 }
 
 pub fn kinds_here() -> Result<Vec<Kind>, String> {
@@ -49,11 +54,7 @@ fn parsed(records: Vec<Named>) -> Vec<Kind> {
 }
 
 pub fn kinds_of(records: Vec<Named>) -> Result<Kinds, String> {
-    let mut known = Kinds::shipped()?;
-    for kind in parsed(records) {
-        known = known.with(vec![kind])?;
-    }
-    Ok(known)
+    Ok(Kinds::shipped()?.beneath(Kinds::default().with(parsed(records))?))
 }
 
 pub fn kinds() -> Result<Kinds, String> {
