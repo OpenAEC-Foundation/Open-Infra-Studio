@@ -8,6 +8,7 @@ use crate::gis::bag3d::{self, Building, Clearance, Kind, Lod, Model, Underpass};
 use crate::lang::{tr, tr_format};
 pub use crate::object_data::BUILDING_APP;
 
+const ROOM_FOR_A_VALUE: usize = 220;
 const FLAT_BELOW_DEGREES: f64 = 4.0;
 
 const LABELS: [(&str, &str, &str); 32] = [
@@ -99,12 +100,23 @@ fn origin(clearance: Clearance) -> String {
     }
 }
 
+fn whole_within(room: usize, told: Vec<String>) -> String {
+    let all = told.join("; ");
+    if all.len() <= room {
+        return all;
+    }
+    let shown = (0..told.len()).rev().map(|shown| (shown, told[..shown].join("; "))).find(|(_, text)| text.len() <= room);
+    let (shown, text) = shown.unwrap_or_default();
+    let more = told.len() - shown;
+    format!("{text}{}", tr_format!(" en nog {more}", " and {more} more"))
+}
+
 fn underpasses(b: &Building) -> String {
     let mut told: Vec<(f64, String)> = b.underpasses.iter().filter_map(|u| Some((u.height?, format!("{} m, {}", metres(u.height?), origin(u.clearance))))).collect();
     told.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     told.dedup_by(|a, b| a.1 == b.1);
     match told.is_empty() {
-        false => told.into_iter().map(|(_, said)| said).collect::<Vec<_>>().join("; "),
+        false => whole_within(ROOM_FOR_A_VALUE, told.into_iter().map(|(_, said)| said).collect()),
         true if b.attributes["b3_bevat_overbouw"] == true => tr("ja, hoogte niet in dit model", "yes, height not in this model").into(),
         true => String::new(),
     }

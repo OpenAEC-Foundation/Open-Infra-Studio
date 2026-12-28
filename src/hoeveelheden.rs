@@ -78,7 +78,7 @@ impl Row {
         }
         if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "T" && self.bodies * 2 <= self.count {
+        } else if self.length > 0.0 && self.element != "T" && self.bodies * 2 < self.count {
             (self.length, "m")
         } else {
             (self.count as f64, "st")
