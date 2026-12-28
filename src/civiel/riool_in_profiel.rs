@@ -160,9 +160,12 @@ fn shape_of(term: &str) -> Option<&'static str> {
     })
 }
 
+fn size_mm(e: &EntityType, key: &str) -> Option<f64> {
+    num(e, key).filter(|mm| SIZES_MM.contains(mm))
+}
+
 fn size_as_imported(e: &EntityType, material: Option<Materiaal>) -> (String, Option<Bore>) {
-    let size = |key: &str| num(e, key).filter(|mm| SIZES_MM.contains(mm));
-    let (width, height) = (size("breedte_leiding"), size("hoogte_leiding"));
+    let (width, height) = (size_mm(e, "breedte_leiding"), size_mm(e, "hoogte_leiding"));
     let term = data_value(e, "vorm_leiding").filter(|term| !term.trim().is_empty());
     let shape = term.as_deref().and_then(shape_of);
     let is_round = shape == Some("round") || term.is_none() && height.is_none_or(|height| Some(height) == width);
@@ -171,6 +174,11 @@ fn size_as_imported(e: &EntityType, material: Option<Materiaal>) -> (String, Opt
         let inside = material.map_or(mm, |material| material.binnen(mm)) / 1000.0;
         return (format!("ø{mm:.0}"), Some(Bore::new("round", inside, inside)));
     }
+    size_with_a_shape(term, width, height)
+}
+
+fn size_with_a_shape(term: Option<String>, width: Option<f64>, height: Option<f64>) -> (String, Option<Bore>) {
+    let shape = term.as_deref().and_then(shape_of);
     let name = match shape {
         Some("egg") => tr("eivormig", "egg-shaped").to_string(),
         Some("box") => tr("rechthoekig", "rectangular").to_string(),
@@ -184,8 +192,12 @@ fn size_as_imported(e: &EntityType, material: Option<Materiaal>) -> (String, Opt
 }
 
 fn size_as_drawn(e: &EntityType) -> (String, Option<Bore>) {
-    let nominal = num(e, "diameter").filter(|mm| SIZES_MM.contains(mm));
-    let inside = num(e, "binnendiameter").filter(|mm| SIZES_MM.contains(mm)).or(nominal);
+    let nominal = size_mm(e, "diameter");
+    let (shape, height) = (data_value(e, "vorm"), size_mm(e, "hoogte_leiding"));
+    if shape.is_some() || height.is_some() {
+        return size_with_a_shape(shape, nominal, height);
+    }
+    let inside = size_mm(e, "binnendiameter").or(nominal);
     (nominal.map(|mm| format!("ø{mm:.0}")).unwrap_or_default(), inside.map(|mm| Bore::new("round", mm / 1000.0, mm / 1000.0)))
 }
 

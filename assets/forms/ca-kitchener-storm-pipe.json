@@ -2,82 +2,82 @@
   "attribution": "Contains information licensed under the Open Government Licence - The Corporation of the City of Kitchener.",
   "axis_order": "auto",
   "check": {
-    "by": "checker-sanitary",
-    "checked": "2026-12-22T12:31:59.355143286+01:00",
-    "digest": "d615df99cd7c2cc1",
+    "by": "checker-gap-106",
+    "checked": "2026-12-26T16:42:37.484872237+01:00",
+    "digest": "e98bd012e23d72ad",
     "expect": {
       "values": [
         {
           "equals": 326.41,
           "id": "206209",
           "property": "invert_start",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 326.307,
           "id": "206209",
           "property": "invert_end",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.6,
           "id": "206209",
           "property": "inside_diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 325.91,
           "id": "206379",
           "property": "invert_start",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 324.728,
           "id": "206379",
           "property": "invert_end",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 1.8,
           "id": "206379",
           "property": "inside_diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 332.937,
           "id": "3052598",
           "property": "invert_start",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 332.786,
           "id": "3052598",
           "property": "invert_end",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.6,
           "id": "3052598",
           "property": "inside_diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.6,
           "id": "206209",
           "property": "diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 1.8,
           "id": "206379",
           "property": "diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         },
         {
           "equals": 0.6,
           "id": "3052598",
           "property": "diameter",
-          "tolerance": 1e-6
+          "tolerance": 1e-06
         }
       ]
     },
@@ -92,6 +92,9 @@
       "crs": "EPSG:4326"
     }
   },
+  "countries": [
+    "CA"
+  ],
   "coverage": {
     "box": [
       -80.59,
@@ -104,6 +107,10 @@
   "filled_by": "agent-north-america",
   "form": 1,
   "id": "ca-kitchener-storm-pipe",
+  "label": {
+    "en": "Storm sewers, round",
+    "nl": "Regenwaterriolen, rond"
+  },
   "layers": [
     {
       "filter": [
@@ -335,17 +342,16 @@
       }
     }
   },
-  "label": {
-    "en": "Storm sewers, round",
-    "nl": "Regenwaterriolen, rond"
-  },
-  "countries": ["CA"],
   "name": {
     "en": "Round storm sewer pipes, Kitchener"
   },
+  "note": {
+    "en": "Culverts and box pipes are missing: only round sewer pipes are drawn. On 22 December 2026 that left out 53 rectangular and oval pipes, often the large ones (up to 5 m wide), and 418 culverts, 166 of them under driveways. Pipes from street gullies to the sewer are missing: the city does not count them as sewers. A pipe with status unknown can be an old one that is no longer there: the city also has the words historic and unknown. For the type stub (19 pipes) it is unknown whether it runs by gravity. The city gives an accuracy of 1 m and says the data does not replace a survey.",
+    "nl": "Duikers en kokers ontbreken: alleen ronde rioolbuizen zijn getekend. Op 22 december 2026 liet dat 53 rechthoekige en ovale buizen weg, vaak de grote (tot 5 m breed), en 418 duikers, waarvan 166 onder inritten. Leidingen van straatkolken naar het riool ontbreken: de stad telt ze niet als riool. Een buis met status onbekend kan een oude zijn die er niet meer ligt: de stad kent ook de woorden historic en unknown. Bij het soort stub (19 buizen) is onbekend of het vrijverval is. De stad geeft een nauwkeurigheid van 1 m en zegt dat de gegevens geen inmeting vervangen."
+  },
   "provider": "City of Kitchener",
   "request_crs": "EPSG:26917",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "arcgis_layer",
   "terms": {
