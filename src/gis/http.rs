@@ -134,6 +134,7 @@ pub struct Error {
     pub firewall: bool,
     pub unanswered: bool,
     pub unasked: bool,
+    pub nothing_there: bool,
     pub retry_after: Option<u64>,
     pub silence: Duration,
     said: String,
@@ -141,8 +142,12 @@ pub struct Error {
 }
 
 impl Error {
+    pub(super) fn nothing_there(says: &str) -> Error {
+        Error { nothing_there: true, ..says.into() }
+    }
+
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
@@ -159,6 +164,7 @@ impl Error {
             firewall: status != 429 && is_firewall_page(body),
             unanswered: false,
             unasked: false,
+            nothing_there: false,
             retry_after: None,
             silence: Duration::ZERO,
             without_markup: markup.then(|| says(start(&without_tags(body)))),
@@ -210,7 +216,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 

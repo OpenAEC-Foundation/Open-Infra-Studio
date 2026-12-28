@@ -339,7 +339,6 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
         chosen.push(i);
     }
     let mut passes = 0;
-    let mut capped = false;
     let margin = 1e-8 * (bbox[2] - bbox[0]).hypot(bbox[3] - bbox[1]);
     let mut former: Vec<[usize; 3]> = Vec::new();
     let mut holes: Vec<bool> = Vec::new();
@@ -402,8 +401,8 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
         }
         let mut add: Vec<(f64, usize)> = worst.into_iter().filter(|(e, i)| *i != usize::MAX && *e > tol).collect();
         let room = max_points.saturating_sub(chosen.len());
-        capped |= add.len() > room;
-        let done = add.is_empty() || room <= max_points / 200;
+        let capped = add.len() > room;
+        let done = add.is_empty() || capped && room <= max_points / 200;
         if done {
             let triangles: Vec<[usize; 3]> = tris.iter().zip(&holes).filter(|(_, h)| !**h).map(|(t, _)| *t).collect();
             if triangles.is_empty() {

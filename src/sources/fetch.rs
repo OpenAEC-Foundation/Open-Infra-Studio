@@ -1960,6 +1960,18 @@ impl Counted {
         let objects = self.objects.map(|n| format!("{n} {}", tr("objecten", "objects")));
         objects.into_iter().chain(self.size_says()).collect::<Vec<_>>().join("; ")
     }
+
+    pub fn told(&self, several: bool, area: &str) -> String {
+        let only_when_fetched = tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.");
+        let still_to_fetch = tr("nodig; nog op te halen:", "from the source; still to fetch:");
+        match (self.objects, self.bytes.zip(self.coming)) {
+            (Some(n), Some((whole, coming))) => format!("{n} {} {area}. {} {}{}, {still_to_fetch} {}.", tr("objecten in", "objects in"), tr("Daarvoor is", "That takes"), if several { tr("hoogstens ", "at most ") } else { "" }, megabytes(whole), megabytes(coming)),
+            (Some(n), None) => format!("{} {n} {} {area}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"),
+                if self.before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" }),
+            (None, Some((whole, coming))) => format!("{only_when_fetched} {} {} {still_to_fetch} {}.", tr("Daarvoor is minstens", "That takes at least"), megabytes(whole), megabytes(coming)),
+            (None, None) => only_when_fetched.into(),
+        }
+    }
 }
 
 pub fn megabytes(bytes: u64) -> String {
@@ -2088,6 +2100,16 @@ pub fn count(request: Request) -> Result<Counted, Fault> {
         Err(Fault::Large { bytes, .. }) => Ok(Counted { bytes: Some(bytes), coming: Some(bytes), ..Counted::default() }),
         counted => counted,
     }
+}
+
+pub fn count_layers(form: &Form, layers: &[String], area: &Area, key: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Counted, Fault> {
+    let together = Together::of(layers);
+    let mut total: Option<Counted> = None;
+    for layer in layers {
+        let counted = count(Request { form, layer, together: &together, area: area.clone(), key, most: None, large: false, cancelled, progress: &|_| {} })?;
+        total = Some(total.map_or(counted, |sum| sum.with(counted)));
+    }
+    Ok(total.unwrap_or_default())
 }
 
 fn counted(request: Request) -> Result<Counted, Fault> {

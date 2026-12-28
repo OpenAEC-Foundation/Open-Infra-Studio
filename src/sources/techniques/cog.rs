@@ -440,6 +440,7 @@ impl Coverage for Files {
         let mut pieces = Vec::new();
         let mut elsewhere: Option<Turned> = None;
         let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
+        let metres_per_height = heights::metres_per_height(server.form, server.layer).unwrap_or(1.0);
         for url in self.urls(server, b)? {
             if server.cancelled() {
                 return Err(Fault::Cancelled);
@@ -451,7 +452,7 @@ impl Coverage for Files {
                     return Err(Fault::Failed(format!("{url} · {}", tr("dit blad ligt niet waar de index het aanwijst; noem het stelsel van de bladen in sheets.sheet_crs", "this sheet does not lie where the index points; name the system of the sheets in sheets.sheet_crs"))));
                 }
                 if let Some(before) = elsewhere.take_if(|turned| its.as_ref() != Some(&turned.its)) {
-                    pieces.extend(before.back(b, cell)?);
+                    pieces.extend(before.back(b, cell, metres_per_height)?);
                 }
                 let (into, b, cell) = match its {
                     None => (&mut pieces, b, cell),
@@ -470,7 +471,7 @@ impl Coverage for Files {
             }
         }
         if let Some(last) = elsewhere {
-            pieces.extend(last.back(b, cell)?);
+            pieces.extend(last.back(b, cell, metres_per_height)?);
         }
         Ok(pieces)
     }
@@ -512,9 +513,9 @@ impl Turned {
         Ok(Turned { its, to_sheet, from_sheet, b: [around[0] - margin, around[1] - margin, around[2] + margin, around[3] + margin], cell, raws: Vec::new() })
     }
 
-    fn back(self, b: [f64; 4], cell: f64) -> Result<Option<Raw>, Fault> {
+    fn back(self, b: [f64; 4], cell: f64, metres_per_height: f64) -> Result<Option<Raw>, Fault> {
         let metres_per_unit = crs::metres_per_unit(&self.its).unwrap_or(f64::INFINITY);
-        let raws: Vec<Raw> = self.raws.into_iter().map(|raw| raw.without_unnamed_marker().without_voids_at_zero(metres_per_unit)).collect();
+        let raws: Vec<Raw> = self.raws.into_iter().map(|raw| raw.without_voids(metres_per_height, metres_per_unit)).collect();
         let mut filled = Vec::new();
         for raw in &raws {
             let [w, s, e, n] = envelope(raw.at.bbox(), &self.from_sheet)?;

@@ -276,7 +276,7 @@ pub(crate) fn update(target: bridge::Target, site: Option<Site>, reply: Option<c
         return refuse(tr("Er wordt al een bron geplaatst; GIS_SOURCE STOP breekt die af.", "A source is already being placed; GIS_SOURCE STOP cancels it."));
     };
     let name = a.str("FORM").unwrap_or_default().to_owned();
-    let asked = Again { resolution, large: image::large(a), estimate: crate::things::yes(a, "ESTIMATE") || crate::things::yes(a, "SCHATTING") };
+    let asked = Again { resolution, large: image::large(a), estimate: crate::things::estimate(a) };
     let target = target.clone();
     std::thread::spawn(move || {
         bridge::with_command_context(target, Some(here.clone()), reply, || {
@@ -351,5 +351,20 @@ fn again(site: &Site, name: &str, asked: &Again) -> Result<String, String> {
     for (_, wish) in wishes.iter().filter(|(agreed, _)| !agreed) {
         wish.detail(site)?.confirmed(false)?;
     }
-    Ok(wishes.into_iter().map(|(_, wish)| wish.lay(site)).collect::<Result<Vec<_>, _>>()?.join(" "))
+    let all = wishes.len();
+    let (mut replaced, mut kept) = (Vec::new(), Vec::new());
+    for (_, wish) in wishes {
+        match wish.lay(site) {
+            Ok(says) => replaced.push(says),
+            Err(why) => kept.push(why),
+        }
+        if crate::things::stopping() {
+            break;
+        }
+    }
+    match (replaced.len(), kept.is_empty()) {
+        (n, _) if n == all => Ok(replaced.join(" ")),
+        (0, false) => Err(kept.join(" ")),
+        (n, _) => Err([tr_format!("Vernieuwd: {n} van de {all} geplaatste stukken. De rest staat er nog zoals het was.", "Renewed: {n} of the {all} placed pieces. The rest stands as it was."), kept.join(" "), tr("Over wat vernieuwd is:", "About what was renewed:").to_owned(), replaced.join(" ")].iter().filter(|said| !said.is_empty()).cloned().collect::<Vec<_>>().join(" ")),
+    }
 }

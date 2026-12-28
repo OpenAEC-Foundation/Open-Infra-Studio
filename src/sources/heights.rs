@@ -28,6 +28,7 @@ const DOUBTFUL_ZERO_SHARE: f64 = 0.01;
 const CLOSE: f64 = 0.95;
 pub const MOST_CELLS: f64 = 4_500_000.0;
 const MANY_CELLS: f64 = 18_000_000.0;
+const MOST_CELLS_PICKED_FROM: f64 = 36_000_000.0;
 const BYTES_PER_HEIGHT: f64 = 4.0;
 const METRES_PER_DEGREE: f64 = 111_320.0;
 const PIXELS_BESIDE: f64 = 4.0;
@@ -96,7 +97,20 @@ impl Raw {
         if self.names_empty { 0 } else { self.z.iter().filter(|z| **z == 0.0).count() }
     }
 
-    pub(super) fn without_unnamed_marker(mut self) -> Raw {
+    fn times(mut self, factor: f64) -> Raw {
+        if factor != 1.0 {
+            self.z.iter_mut().for_each(|z| *z = (f64::from(*z) * factor) as f32);
+        }
+        self
+    }
+
+    pub(super) fn without_voids(mut self, metres_per_height: f64, metres_per_unit: f64) -> Raw {
+        let judged = self.clone().times(metres_per_height).without_unnamed_marker().without_voids_at_zero(metres_per_unit);
+        self.z.iter_mut().zip(&judged.z).filter(|(_, judged)| judged.is_nan()).for_each(|(z, _)| *z = f32::NAN);
+        Raw { names_empty: judged.names_empty, ..self }
+    }
+
+    fn without_unnamed_marker(mut self) -> Raw {
         let mut seen: HashMap<u32, usize> = HashMap::new();
         for z in self.z.iter().copied().filter(|z| impossible(*z)) {
             *seen.entry(z.to_bits()).or_default() += 1;
@@ -145,7 +159,7 @@ impl Raw {
         PIT_WALL_METRES.max((PIT_WALL_STEEPNESS * self.at.dx.max(self.at.dy) * metres_per_unit) as f32)
     }
 
-    pub(super) fn without_voids_at_zero(mut self, metres_per_unit: f64) -> Raw {
+    fn without_voids_at_zero(mut self, metres_per_unit: f64) -> Raw {
         let wall = self.wall(metres_per_unit);
         let mut seen = vec![false; self.z.len()];
         for start in 0..self.z.len() {
@@ -347,6 +361,10 @@ pub fn band(form: &Form, layer: &Layer) -> u32 {
     form.meaning(&layer.name).and_then(|m| m.properties.get("height")).and_then(|p| p.band).unwrap_or(1)
 }
 
+pub fn metres_per_height(form: &Form, layer: &Layer) -> Option<f64> {
+    Some(form.meaning(&layer.name)?.properties.get("height")?.unit?.to_si())
+}
+
 pub fn nodata(form: &Form) -> Vec<f64> {
     match &form.encoding {
         Some(form::Encoding::Band(b)) => b.nodata.iter().flat_map(|empty| empty.values()).copied().collect(),
@@ -463,8 +481,8 @@ impl Ground {
         let measured = meaning.map(|m| m.evidence.iter().filter(|(c, e)| e.measured.is_some() && !unproven.contains(*c)).map(|(c, _)| c.clone()).collect()).unwrap_or_default();
         let height = meaning.and_then(|m| m.properties.get("height"));
         let unit_known = !unproven.contains("properties.height.unit");
-        let factor = match height.and_then(|h| h.unit) {
-            Some(unit) if unit_known => unit.to_si(),
+        let factor = match metres_per_height(form, layer) {
+            Some(factor) if unit_known => factor,
             _ => return Err(format!("{} · {}", form.id, tr("de eenheid van de hoogtes is niet bewezen: geef properties.height.unit met het bewijs van de leverancier", "the unit of the heights is not proven: give properties.height.unit with the supplier's evidence"))),
         };
         let datum = height.and_then(|h| h.datum.as_deref()).and_then(form::epsg).filter(|_| !unproven.contains("properties.height.datum"));
@@ -510,13 +528,7 @@ impl Ground {
     }
 
     fn in_metres(&self, pieces: Vec<Raw>) -> Vec<Raw> {
-        let mut pieces: Vec<Raw> = pieces.into_iter().map(Raw::without_unnamed_marker).collect();
-        if self.factor != 1.0 {
-            for piece in &mut pieces {
-                piece.z.iter_mut().for_each(|v| *v = (f64::from(*v) * self.factor) as f32);
-            }
-        }
-        pieces
+        pieces.into_iter().map(|piece| piece.times(self.factor).without_unnamed_marker()).collect()
     }
 
     fn fetch_ahead(&mut self, wanted: &[Wanted], cell: f64) {
@@ -737,6 +749,12 @@ impl Ground {
         let reading = match needed {
             _ if split => Reading { read: 1, every: wished as u32 },
             needed if needed <= finest => Reading { read: finest as u32, every: (wished / finest) as u32 },
+            _ if asked.is_some() => {
+                let coarse_enough = (w * h / MOST_CELLS_PICKED_FROM).sqrt().max(1.0);
+                let (finest, wished) = (finest as u32, wished as u32);
+                let read = (finest..=wished).find(|read| wished % read == 0 && f64::from(*read) >= coarse_enough).unwrap_or(wished);
+                Reading { read, every: wished / read }
+            }
             _ => Reading { read: wished.max(needed) as u32, every: 1 },
         };
         let used = native * f64::from(reading.read * reading.every);
@@ -1030,7 +1048,7 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
             return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(&e));
         }
     };
-    let estimate = crate::things::yes(a, "ESTIMATE") || crate::things::yes(a, "SCHATTING");
+    let estimate = crate::things::estimate(a);
     std::thread::spawn(move || {
         crate::bridge::with_command_context(target, Some(site.clone()), reply, || {
             let outcome = if estimate { seen(&wish, &site) } else { lay(&site, wish, &choice) };

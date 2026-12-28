@@ -297,7 +297,7 @@ pub fn of(prefix: &str) -> impl Iterator<Item = &'static Cmd> + '_ {
 
 const AXIS: Arg = k("axis", "AS", Ty::Handle, "Handle of the axis (alignment); empty: the selection");
 const GROUND: Arg = k("ground", "GROND", Ty::Handle, "Handle of a mesh of the existing ground when several surveys overlap; the selection is then the design");
-const ESTIMATE: Arg = k("estimate", "ESTIMATE", Ty::Bool, "Heights and images: true says how fine and how much it would be, and fetches nothing");
+const ESTIMATE: Arg = k("estimate", "ESTIMATE", Ty::Bool, "true: say how much it would be, for heights and images also how fine, and place nothing. GIS_UPDATE: heights and images only");
 const LARGE: Arg = k("large", "LARGE", Ty::Bool, "true fetches a very large request that was held back");
 const REPLACES: Arg = k("replaces", "VERVANGT", Ty::Text, "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for the default order");
 const ABOVE: Arg = k("above", "BOVEN", Ty::Text, "Put the new existing ground directly above this terrain (name or handle) instead of in the default order");

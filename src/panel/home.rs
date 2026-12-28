@@ -12,7 +12,7 @@ use crate::sources::forms::kinds;
 use crate::bridge::{self, Target};
 use crate::gis::site::Site;
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Counted, Request};
+use crate::sources::fetch::{self, Area};
 use crate::sources::form::{Delivery, Form, Op};
 use crate::sources::store::{self, Kept};
 use crate::sources::{heights, image};
@@ -161,13 +161,7 @@ pub fn typed_resolution(panel: &Panel) -> Result<Option<f64>, String> {
 }
 
 fn refuse_detail(host: &mut dyn HostApi, why: String) {
-    {
-        let mut panel = PANEL.lock().unwrap();
-        if let Some(detail) = panel.detail.as_mut() {
-            detail.lighter = None;
-        }
-        panel.counted = Some((TextStyle::Warning, why));
-    }
+    PANEL.lock().unwrap().counted = Some((TextStyle::Warning, why));
     redraw(Some(host));
 }
 
@@ -201,6 +195,9 @@ pub fn count_now(host: &mut dyn HostApi) {
     let (kept, at) = {
         let mut panel = PANEL.lock().unwrap();
         panel.counted = None;
+        if let Some(detail) = panel.detail.as_mut() {
+            detail.lighter = None;
+        }
         (chosen(&panel), panel.area)
     };
     let Some(kept) = kept.filter(|k| k.finished) else { return redraw(Some(host)) };
@@ -223,29 +220,15 @@ pub fn count_now(host: &mut dyn HostApi) {
     }
     let key = store::own_key(&kept.id).released();
     spawn(Some(host), tr("Vragen hoeveel het er zijn…", "Asking how many there are…").into(), move |cancelled| {
-        let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
-            let mut total: Option<Counted> = None;
-            let mut failed = None;
+        let counted = store::open(&kept.id).and_then(|(form, _)| {
             let layers = layers_of(&form);
-            let together = fetch::Together::of(&layers);
-            for layer in &layers {
-                match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, large: false, cancelled, progress: &|_| {} }) {
-                    Ok(counted) => total = Some(total.map_or(counted, |sum| sum.with(counted))),
-                    Err(e) => failed = Some(e.message()),
-                }
-            }
-            (total.unwrap_or_default(), failed, layers.len() > 1)
+            let counted = fetch::count_layers(&form, &layers, &area, key.as_deref(), cancelled).map_err(|e| e.message())?;
+            Ok((counted, layers.len() > 1))
         });
         Box::new(move |panel: &mut Panel| {
-            let only_when_fetched = tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.");
             panel.counted = Some(match counted {
-                Ok((_, Some(e), ..)) | Err(e) => (TextStyle::Warning, e),
-                Ok((Counted { objects: Some(n), bytes: Some(whole), coming: Some(coming), .. }, None, several)) => (TextStyle::Normal, format!("{n} {} {}. {} {}{}, {} {}.", tr("objecten in", "objects in"), area_name(at),
-                    tr("Daarvoor is", "That takes"), if several { tr("hoogstens ", "at most ") } else { "" }, fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
-                Ok((Counted { objects: Some(n), before_filter, .. }, None, _)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
-                    if before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" })),
-                Ok((Counted { objects: None, bytes: Some(whole), coming: Some(coming), .. }, None, _)) => (TextStyle::Muted, format!("{only_when_fetched} {} {} {} {}.", tr("Daarvoor is minstens", "That takes at least"), fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
-                Ok((Counted { objects: None, .. }, None, ..)) => (TextStyle::Muted, only_when_fetched.into()),
+                Ok((counted, several)) => (if counted.objects.is_some() { TextStyle::Normal } else { TextStyle::Muted }, counted.told(several, area_name(at))),
+                Err(e) => (TextStyle::Warning, e),
             });
         }) as Apply
     });

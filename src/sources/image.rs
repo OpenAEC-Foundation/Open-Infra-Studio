@@ -286,7 +286,7 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             return crate::bridge::with_command_context(target, Some(site), reply, || crate::bridge::error(&e));
         }
     };
-    let estimate = crate::things::yes(a, "ESTIMATE") || crate::things::yes(a, "SCHATTING");
+    let estimate = crate::things::estimate(a);
     std::thread::spawn(move || {
         crate::bridge::with_command_context(target, Some(site.clone()), reply, || {
             let outcome = if estimate { seen(&wish, &site) } else { lay(&site, wish, &|m| crate::bridge::post_info(&m)) };
@@ -381,7 +381,8 @@ fn fetch_parts(server: &Server, placement: &Placement, parts: &[Site], resolutio
     for (i, part) in parts.iter().enumerate() {
         let told = |said: String| progress(if parts.len() > 1 { format!("{} {}/{}: {said}", tr("Beeld", "Image"), i + 1, parts.len()) } else { said });
         let asked = Asked { placement, site: part, resolution, out_dir, progress: &told };
-        match fetch(server, &asked) {
+        match server.pictures(&asked).map_err(String::from) {
+            Ok(pictured) if pictured.images.is_empty() => empty += surface(part),
             Ok(pictured) => {
                 whole.images.extend(pictured.images);
                 if whole.legends.is_empty() {
@@ -390,7 +391,6 @@ fn fetch_parts(server: &Server, placement: &Placement, parts: &[Site], resolutio
                 for note in pictured.notes {
                     match note {
                         Note::Gaps { share } => empty += share * surface(part),
-                        Note::Blank => {}
                         note if !whole.notes.contains(&note) => whole.notes.push(note),
                         _ => {}
                     }
@@ -404,7 +404,7 @@ fn fetch_parts(server: &Server, placement: &Placement, parts: &[Site], resolutio
         }
     }
     match refused {
-        Some(why) if whole.images.is_empty() => return Err(why),
+        why if whole.images.is_empty() => return Err(why.unwrap_or_else(|| nothing_says().into())),
         Some(why) => whole.notes.push(Note::PartMissing { why }),
         None if raster::all_blank(&whole.images) => whole.notes.push(Note::Blank),
         None => {}

@@ -206,6 +206,7 @@ pub struct WmsImport {
     pub image: PlacedImage,
     pub parts: u32,
     pub missing: Vec<u32>,
+    pub nothing_there: usize,
 }
 
 pub(crate) fn raster_size(span: [f64; 2], resolution: f64) -> [u32; 2] {
@@ -595,7 +596,7 @@ fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bo
         return Err(another_size().into());
     }
     if photo && (width > 1 || height > 1) && shows_nothing(&img) {
-        return Err(blank_says().into());
+        return Err(Error::nothing_there(blank_says()));
     }
     Ok(img)
 }
@@ -635,7 +636,8 @@ fn import_wms_mosaic(
     let tiles: Vec<(u32, WmsTile)> = (1..).zip(requests.tiles()).collect();
     let parts = tiles.len() as u32;
     let mut missing = Vec::new();
-    let mut last_error = None;
+    let mut nothing_there = 0;
+    let mut last_error: Option<Error> = None;
     let mut mosaic = RgbaImage::new(source_px[0], source_px[1]);
     let mut done = 0;
     side_by_side(CONNECTIONS, tiles, |(_, tile)| {
@@ -656,7 +658,8 @@ fn import_wms_mosaic(
             }
             Err(err) => {
                 missing.push(part);
-                last_error = Some(err);
+                nothing_there += usize::from(err.nothing_there);
+                last_error = last_error.take().filter(|earlier| !earlier.nothing_there).or(Some(err));
             }
         }
         Ok(Vec::new())
@@ -672,7 +675,7 @@ fn import_wms_mosaic(
     }
     let jpeg = opt.format == "image/jpeg" && missing.is_empty() && px.iter().all(|&n| n <= u16::MAX.into());
     let path = save_unless_there(&mosaic, out_dir, &slug(&layer.name), jpeg)?;
-    Ok(WmsImport { image: PlacedImage::of(&mosaic, path, bbox), parts, missing })
+    Ok(WmsImport { image: PlacedImage::of(&mosaic, path, bbox), parts, missing, nothing_there })
 }
 
 const ORIGIN: f64 = std::f64::consts::PI * 6_378_137.0;
