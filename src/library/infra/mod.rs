@@ -12,6 +12,8 @@ use std::{
     sync::OnceLock,
 };
 
+const DRAWN_WITHOUT_A_HEIGHT: [&str; 8] = ["pipe", "line", "bend", "tee", "reducer", "valve", "check", "vent"];
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Parameter {
     pub key: String,
@@ -75,8 +77,23 @@ impl Item {
             })
             .unwrap_or(0.0)
     }
-    fn is_ordered_by(&self, key: &str) -> bool {
-        !matches!((self.kind.as_str(), key), (_, "slope") | ("area", "length" | "width") | ("line" | "profile", "length"))
+    fn is_ordered_by(&self, p: &Placement, parameter: &Parameter) -> bool {
+        match (self.kind.as_str(), parameter.key.as_str()) {
+            (_, "slope") | ("area", "length" | "width") | ("line" | "profile", "length") => false,
+            (_, "height") => !DRAWN_WITHOUT_A_HEIGHT.contains(&self.shape.as_str()),
+            _ => self.changes_the_shape(p, parameter),
+        }
+    }
+    fn changes_the_shape(&self, p: &Placement, parameter: &Parameter) -> bool {
+        let farthest = if parameter.default < parameter.max { parameter.max } else { parameter.min };
+        let other = if self.is_usual(p, parameter) { farthest } else { parameter.default };
+        let mut changed = p.clone();
+        changed.values.insert(parameter.key.clone(), other);
+        let drawn = |p: &Placement| geometry::build_at(self, p, 1.0).ok().and_then(|built| serde_json::to_string(&(built.parts, built.ports)).ok());
+        drawn(p) != drawn(&changed)
+    }
+    fn is_usual(&self, p: &Placement, parameter: &Parameter) -> bool {
+        (self.value(p, &parameter.key) - parameter.default).abs() < 1e-9
     }
     fn needs_no_size(&self, key: &str) -> bool {
         let is_told_by_size = matches!(self.category.as_str(), "verharding" | "banden" | "inrichting") || key == "diameter";
@@ -84,25 +101,45 @@ impl Item {
     }
     pub fn as_ordered(&self, p: &Placement) -> String {
         use crate::lang::tr;
-        let is_told = |parameter: &&Parameter| {
-            let is_usual = (self.value(p, &parameter.key) - parameter.default).abs() < 1e-9;
-            self.is_ordered_by(&parameter.key) && !(is_usual && self.needs_no_size(&parameter.key))
-        };
         let number = |value: f64| {
             let value = ((value * 1000.0).round() / 1000.0).to_string();
             if tr("nl", "en") == "nl" { value.replace('.', ",") } else { value }
         };
-        let told: Vec<&Parameter> = self.parameters.iter().filter(is_told).collect();
+        let mut name = words::Numbered::of(self.name());
+        let ordered: Vec<&Parameter> = if self.parameters.iter().all(|parameter| self.is_usual(p, parameter) && self.needs_no_size(&parameter.key)) {
+            Vec::new()
+        } else {
+            self.parameters.iter().filter(|parameter| self.is_ordered_by(p, parameter)).collect()
+        };
+        let mut told: Vec<&Parameter> = Vec::new();
+        for parameter in ordered {
+            let value = self.value(p, &parameter.key);
+            let sizes = if parameter.unit == "m" { vec![1000.0, 1.0] } else { vec![1.0] };
+            let is_in_the_name = sizes.into_iter().any(|k| name.puts_in_place_of(parameter.default * k, &number(value * k)));
+            if !is_in_the_name && !(self.is_usual(p, parameter) && self.needs_no_size(&parameter.key)) {
+                told.push(parameter);
+            }
+        }
         let across = |key: &str| self.kind == "line" && matches!(key, "width" | "height");
         let has_both = told.iter().filter(|parameter| across(&parameter.key)).count() == 2;
         let cross_section = has_both.then(|| format!("{}×{} mm", number(self.value(p, "width") * 1000.0), number(self.value(p, "height") * 1000.0)));
         let sizes = told.into_iter().filter(|parameter| !(has_both && across(&parameter.key))).map(|parameter| {
             let value = self.value(p, &parameter.key);
-            let label = if self.kind == "area" && parameter.key == "height" { tr("dikte", "thickness").to_owned() } else { words::in_words(&parameter.label).to_lowercase() };
-            let (value, unit) = if parameter.unit == "m" && value < 1.0 { (value * 1000.0, "mm") } else { (value, parameter.unit.as_str()) };
-            format!("{label} {} {unit}", number(value))
+            let (label, sign) = match (self.kind.as_str(), parameter.key.as_str()) {
+                ("area", "height") => (tr("dikte", "thickness").to_owned(), ""),
+                ("line", "diameter") => (String::new(), "Ø"),
+                (_, "diameter") => (tr("aansluiting", "connection").to_owned(), "Ø"),
+                _ => (words::in_words(&parameter.label).to_lowercase(), ""),
+            };
+            let (value, unit) = match parameter.unit.as_str() {
+                "m" if value < 1.0 => (value * 1000.0, " mm"),
+                "m" => (value, " m"),
+                "deg" => (value, "°"),
+                _ => (value, " mm"),
+            };
+            format!("{label} {sign}{}{unit}", number(value)).trim_start().to_owned()
         });
-        std::iter::once(self.name().to_owned()).chain(cross_section).chain(sizes).collect::<Vec<_>>().join(", ")
+        std::iter::once(name.told()).chain(cross_section).chain(sizes).collect::<Vec<_>>().join(", ")
     }
     pub fn validate(&self, p: &Placement) -> Result<(), String> {
         if !p.instance.is_empty()

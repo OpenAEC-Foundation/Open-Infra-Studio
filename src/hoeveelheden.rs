@@ -7,7 +7,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
-use crate::civiel::riool::Materiaal;
+use crate::civiel::riool::{Materiaal, Vorm};
 use crate::lang::{tr, tr_format};
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
@@ -43,6 +43,8 @@ pub struct Row {
     pub rules: Vec<Rule>,
 }
 
+const SHORTEST_NAME: usize = 5;
+
 impl Row {
     fn is_thing(&self) -> bool {
         !self.kind.is_empty()
@@ -73,6 +75,17 @@ impl Row {
             self.layer.clone()
         };
         [object.as_str(), &self.unstated, &self.material].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" – ")
+    }
+    fn label_within(&self, most: usize) -> String {
+        let label = self.object_label();
+        let first_size = label.find(|letter: char| letter.is_ascii_digit()).filter(|_| label.chars().count() > most);
+        let (name, sizes) = label.split_at(first_size.and_then(|at| label[..at].rfind(", ").or_else(|| label[..at].rfind(' '))).unwrap_or(label.len()));
+        let room = most.saturating_sub(sizes.chars().count());
+        match (label.chars().count() <= most, room > SHORTEST_NAME) {
+            (true, _) => label,
+            (_, true) => format!("{}…{sizes}", name.chars().take(room - 1).collect::<String>().trim_end()),
+            _ => label.chars().take(most - 1).chain(['…']).collect(),
+        }
     }
     pub fn main(&self) -> (f64, &'static str) {
         match self.quantity_unit.as_str() {
@@ -1414,18 +1427,26 @@ fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
     if told("riool").is_none() || told("bestaand") == Some("ja") {
         return String::new();
     }
+    let number = |key: &str| told(key).and_then(|value| value.parse::<f64>().ok());
+    let shape = number("diameter").and_then(|across| Vorm::unless_round(told("vorm").unwrap_or_default(), across, number("hoogte_leiding")));
     let layer_ends_in = |across: &str| nlcs::parse_layer(layer).is_ok_and(|named| named.object.ends_with(&format!("_{across}")));
-    let is_told_by_the_layer = told("hoogte_leiding").is_none() && told("diameter").is_some_and(layer_ends_in);
-    match told("rol") {
-        Some("leiding") if is_told_by_the_layer => String::new(),
+    let size = match told("rol") {
+        Some("leiding") if shape.is_none() && told("diameter").is_some_and(layer_ends_in) => return String::new(),
         Some("leiding") => {
-            let material = told("materiaal").and_then(Materiaal::parse).map(Materiaal::label);
-            let size = told("diameter").map(|across| told("hoogte_leiding").map_or_else(|| format!("Ø{across} mm"), |high| format!("{across}×{high} mm")));
-            material.map(str::to_owned).into_iter().chain(size).collect::<Vec<_>>().join(" ")
+            let material = told("materiaal").and_then(Materiaal::parse).map(|material| material.label().to_owned());
+            let named = shape.as_ref().filter(|shape| !shape.soort.is_empty()).map(|shape| shape.told().to_owned());
+            let size = told("diameter").map(|across| match (&shape, told("hoogte_leiding")) {
+                (None, _) => format!("Ø{across} mm"),
+                (Some(_), Some(high)) => format!("{across}×{high} mm"),
+                (Some(_), None) => format!("{across} mm"),
+            });
+            [material, named, size].into_iter().flatten().collect::<Vec<_>>().join(" ")
         }
         Some("put") => told("afmeting").filter(|size| size.starts_with(|first: char| first.is_ascii_digit())).map(|size| if size.contains('x') { format!("{} mm", size.replace('x', "×")) } else { format!("Ø{size} mm") }).unwrap_or_default(),
         _ => String::new(),
-    }
+    };
+    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| nlcs::humanize(&named.object));
+    if size.is_empty() { size } else { format!("{object} – {size}") }
 }
 
 fn explains_a_sewer(e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
@@ -1572,9 +1593,9 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         let material = match &part {
             Some(Road::Layer(m) | Road::Kerb(m)) => m.clone(),
             Some(Road::Junction { name, .. }) => name.clone(),
-            _ => sewer_as_ordered(&layer, &fields),
+            _ => String::new(),
         };
-        let product = primary.as_ref().map(host::Primary::as_ordered).unwrap_or_default();
+        let product = primary.as_ref().map_or_else(|| sewer_as_ordered(&layer, &fields), host::Primary::as_ordered);
         let unstated = crate::gis::gwsw::Unstated::by_source(&layer, |k| fields.get(k).cloned()).words().join(", ");
         let row_key = (layer.clone(), klic_detail, library_key, product.clone(), material.clone(), unstated.clone());
         let row = rows.entry(row_key.clone()).or_insert_with(|| {
@@ -1725,7 +1746,7 @@ fn without_material(r: &Row) -> String {
 }
 
 pub fn measured_together(rows: &[Row]) -> bool {
-    let kind = |r: &Row| (r.object_label(), r.status.clone());
+    let kind = |r: &Row| (Row { product: String::new(), ..r.clone() }.object_label(), r.status.clone());
     rows.windows(2).all(|pair| kind(&pair[0]) == kind(&pair[1]))
 }
 
@@ -1826,11 +1847,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     for (r, row) in rows.iter().enumerate() {
         let y = (r as f64 + 1.5) * row_h;
         text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, TEXT_MM, false);
-        let mut label = row.object_label();
-        if label.chars().count() > 42 {
-            label = label.chars().take(41).collect::<String>() + "…";
-        }
-        text(cols[1] + 2.0, y, &label, TEXT_MM, false);
+        text(cols[1] + 2.0, y, &row.label_within(42), TEXT_MM, false);
         text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
         text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
         text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
