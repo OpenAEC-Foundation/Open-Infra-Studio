@@ -116,7 +116,7 @@ fn short(id: Uuid) -> String {
 
 pub fn buildings_near(v: &Vehicle, s: &Swept, unit_factor: f64) -> Result<Vec<Shown>, String> {
     let bounds = around(outlines(v, s).into_iter().flatten().map(|p| p.map(|c| c * unit_factor)));
-    let near = bridge::query(serde_json::json!({"xdata_app": bridge::XDATA_APP, "layout": "Model", "bounds": bounds}))?;
+    let near = bridge::query(serde_json::json!({"layout": "Model", "bounds": bounds}))?;
     Ok(views::with_their_models(&bridge::document_of(near, &[])))
 }
 

@@ -854,10 +854,9 @@ pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>,
 fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<Datum, usize> {
     let mut datums = BTreeMap::new();
     for (s, kind) in of {
-        for name in kind.section.iter().flat_map(|section| elevations(section, kind)) {
-            if let Some(d) = datum_of(&s.record, kind, &name) {
-                *datums.entry(d).or_default() += 1;
-            }
+        let named = kind.section.iter().flat_map(|section| elevations(section, kind)).filter_map(|name| datum_of(&s.record, kind, &name));
+        for d in named.chain(s.model.as_ref().and_then(|model| model.datum)) {
+            *datums.entry(d).or_default() += 1;
         }
     }
     datums
