@@ -66,7 +66,9 @@ Each clothoid is labelled `A = … · L = …` on the inside of the bend; the JS
 
 ### LandXML
 
-`<Spiral>` elements of LandXML 1.x become real clothoids: the start point, the direction towards the spiral's PI (or, without a PI, the direction that makes the chord fit), the length and the curvature from `radiusStart` to `radiusEnd` (`INF` is straight), signed by `rot`. Export of clothoids to LandXML is added when the export branch is merged.
+`<Spiral>` elements of LandXML 1.x become real clothoids: the start point, the length, the curvature from `radiusStart` to `radiusEnd` (`INF` is straight), signed by `rot`, and the direction that makes the curve reach its end point. A curve that does not fit its own start, end and PI by more than 5 mm is named in the reply.
+
+The export writes a clothoid as a `<Spiral>`. One that changes direction becomes two that meet at `INF`. A clothoid that would lie more than 1 mm beside the original stops the export, and the reply names it.
 
 ### IFC 4.3
 
