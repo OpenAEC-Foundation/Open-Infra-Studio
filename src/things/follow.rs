@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::record::{self, Read};
 use super::shape::{self, Ring};
-use super::views::spots::{self, Standing};
+use super::views::spots::{self, Arrived, Standing};
 use super::views;
 use super::kinds::Kinds;
 use super::behind::{self, Behind, Dotted};
@@ -378,7 +378,7 @@ struct Index {
     drawing: HashMap<Uuid, BTreeSet<Handle>>,
     print: HashMap<Handle, u64>,
     terrain: BTreeMap<Handle, (u64, Arc<EntityType>)>,
-    labels: HashMap<Handle, Standing>,
+    standing: HashMap<Handle, Standing>,
 }
 
 impl Index {
@@ -399,8 +399,8 @@ impl Index {
             self.drawing.entry(v).or_default().insert(h);
         }
         match Standing::of(e) {
-            Some(label) => self.labels.insert(h, label),
-            None => self.labels.remove(&h),
+            Some(standing) => self.standing.insert(h, standing),
+            None => self.standing.remove(&h),
         };
         let (thing, view) = thing_of(e)?;
         self.of.insert(h, (thing, view));
@@ -412,7 +412,7 @@ impl Index {
     }
 
     fn forget(&mut self, h: Handle) {
-        self.labels.remove(&h);
+        self.standing.remove(&h);
         self.print.remove(&h);
         self.terrain.remove(&h);
         if let Some((thing, _)) = self.of.remove(&h) {
@@ -950,15 +950,26 @@ fn absorb(tab: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn labels_apart(tab: u64, looks: &views::Looks, drawn: &HashMap<Handle, EntityType>, update: &mut [EntityType], add: &mut [EntityType], remove: &[Handle]) {
-    let mut anew: Vec<spots::Anew> = update.iter_mut().filter_map(|e| {
+fn labels_apart(tab: u64, looks: &views::Looks, drawn: &mut HashMap<Handle, EntityType>, update: &mut Vec<EntityType>, add: &mut [EntityType], remove: &[Handle]) {
+    let mut arrived = Arrived::default();
+    drawn.values().for_each(|e| arrived.see(e));
+    let mut elsewhere = remove.to_vec();
+    for e in update.iter_mut() {
+        elsewhere.push(e.common().handle);
         let before = drawn.get(&e.common().handle);
-        spots::anew(e, before)
-    }).collect();
-    anew.extend(add.iter_mut().filter_map(|e| spots::anew(e, None)));
-    let tabs = TABS.lock().unwrap();
-    let standing = tabs.get(&tab).and_then(|t| t.index.as_ref()).into_iter().flat_map(|index| &index.labels);
-    spots::apart(looks, anew, remove, standing.map(|(h, label)| (*h, *label)));
+        arrived.add(e, before);
+    }
+    add.iter_mut().for_each(|e| arrived.add(e, None));
+    let standing: Vec<(Handle, Standing)> = TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).into_iter().flat_map(|index| &index.standing).map(|(h, s)| (*h, *s)).collect();
+    let mut read = Vec::new();
+    let moved = spots::apart(looks, arrived, &elsewhere, standing, |handles| {
+        read = bridge::entities(handles).unwrap_or_default().into_iter().flatten().collect();
+        read.clone()
+    });
+    for label in read {
+        drawn.entry(label.common().handle).or_insert(label);
+    }
+    update.extend(moved);
 }
 
 fn correct(tab: u64, drawn: &HashMap<Handle, EntityType>, due: &mut BTreeSet<Uuid>) -> Vec<Handle> {
@@ -1653,7 +1664,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             if index.of.get(h).is_some_and(|(_, view)| !view) {
                 index.print.insert(*h, bridge::print_of(e));
             }
-            index.labels.extend(Standing::of(e).map(|label| (*h, label)));
+            index.standing.extend(Standing::of(e).map(|standing| (*h, standing)));
         }
     }
     let views_changed: HashSet<Handle> = changed.iter().filter(|h| drawn.get(h).is_some_and(|e| crate::identity::view_of(e).is_some())).copied().collect();
@@ -1765,9 +1776,11 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         add.extend(f.add);
         layers.extend(f.layers);
     }
-    labels_apart(tab, &looks, &drawn, &mut update, &mut add, &remove);
     let handed_over = handed.len();
     update.extend(handed);
+    if !setup.frozen {
+        labels_apart(tab, &looks, &mut drawn, &mut update, &mut add, &remove);
+    }
     if !setup.frozen {
         let shapes: HashMap<Uuid, Vec<&EntityType>> = {
             let tabs = TABS.lock().unwrap();

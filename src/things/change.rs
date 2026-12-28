@@ -400,9 +400,9 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
                 Some(placed) => {
                     let mut removes: Vec<Handle> = t.views.iter().filter_map(|h| d.entity(h)).filter(|e| plan_view(e)).map(|e| e.common().handle).collect();
                     removes.extend(went_with_copy(d, from, &placed));
-                    let replaced = removes.iter().filter_map(|h| d.doc.get_entity(*h)).find(|e| views::spots::put_anew(e, None));
+                    let replaced = removes.iter().filter_map(|h| d.doc.get_entity(*h)).find(|e| crate::identity::marks_of(e).is_some_and(|m| !m.hand));
                     let mut fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, &|n| r.value(&kind, n));
-                    for (label, before) in fresh.iter_mut().map(|v| &mut v.entity).filter(|e| views::spots::put_anew(e, None)).zip(replaced) {
+                    for (label, before) in fresh.iter_mut().map(|v| &mut v.entity).filter(|e| crate::identity::marks_of(e).is_some()).zip(replaced) {
                         *label = views::spots::lowered(label, views::spots::lines_below(before, label));
                     }
                     layers.extend(fresh.iter().map(|v| v.layer.clone()));
@@ -430,6 +430,15 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
     let mut entities = shapes;
     entities.extend(views_now);
     Ok(Write { id: t.id, base_rev, record: Some(r), entities, adds, removes, layers, patch, views })
+}
+
+fn labels_apart(d: &Drawing, writes: &mut [Write]) -> Result<(), String> {
+    let looks = views::looks(crate::basisdata::NlcsOptions::default().scale)?;
+    let moved = views::spots::apart_in_writes(&looks, &d.doc, &d.frozen, writes.iter_mut().map(|w| (&mut w.entities, &mut w.adds, w.removes.as_slice())));
+    if let Some(first) = writes.first_mut() {
+        first.entities.extend(moved);
+    }
+    Ok(())
 }
 
 fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Followed), String> {
@@ -688,14 +697,16 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
     let d = Drawing::read_with(Some(ids), false)?;
     let mut writes = Vec::new();
     let mut adopted = Vec::new();
+    let mut designed: Vec<String> = Vec::new();
     for id in ids {
         let t = d.thing(id)?;
-        adopted.extend(adoption(t));
-        writes.push(rewrite(&d, t, |r, kind| {
+        let mut never_measured = false;
+        let written = rewrite(&d, t, |r, kind| {
             Ok(match &what {
                 Set::Property(property, raw) => {
                     let value = typed(kind, property, raw, r.datum())?;
-                    if r.never_measured(kind, property) {
+                    never_measured = r.never_measured(kind, property);
+                    if never_measured {
                         return Err(format!("{property} = {raw} · {}", tr("deze waarde is ontworpen, niet gemeten; een status van een meting hoort er niet bij", "this value is designed, not measured; the status of a measurement does not belong to it")));
                     }
                     let old = r.set(property, layer, value.clone());
@@ -711,8 +722,26 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
                     old.map(|old| Patch { property: property.clone(), layer: own, old: Some(old), new: None })
                 }).collect(),
             })
-        })?);
+        });
+        match written {
+            Err(_) if never_measured && ids.len() > 1 => designed.push(id.to_string()),
+            written => {
+                writes.push(written?);
+                adopted.extend(adoption(t));
+            }
+        }
     }
+    designed.sort();
+    let left_out = (!designed.is_empty()).then(|| format!(
+        "{} {}: {}",
+        count(designed.len()),
+        tr("niet gewijzigd, want de waarde is ontworpen en niet gemeten; een status van een meting hoort er niet bij", "not changed, because the value is designed, not measured; the status of a measurement does not belong to it"),
+        designed.join(", ")
+    ));
+    if writes.is_empty() {
+        return Err(left_out.unwrap_or_default());
+    }
+    labels_apart(&d, &mut writes)?;
     let views: usize = writes.iter().map(|w| w.views).sum::<usize>();
     let n = writes.len();
     let rev = writes.first().and_then(|w| w.record.as_ref()).map(|r| r.rev).filter(|_| n == 1);
@@ -721,7 +750,10 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
     if !adopted.is_empty() {
         says = format!("{}. {says}", adopted_says(&adopted));
     }
-    Ok(followed.tell(json!({"things": n, "change": seq, "seq": seq, "rev": rev, "views": views, "adopted": adopted.len()}), says))
+    if let Some(left_out) = left_out {
+        says = format!("{says}. {left_out}");
+    }
+    Ok(followed.tell(json!({"things": n, "change": seq, "seq": seq, "rev": rev, "views": views, "adopted": adopted.len(), "left_out": designed}), says))
 }
 
 pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
@@ -1021,6 +1053,7 @@ pub fn answer(question: &str, answer: &str, ids: &HashSet<Uuid>) -> Result<(Json
             _ => let_go(&d, t),
         });
     }
+    labels_apart(&d, &mut writes)?;
     let n = writes.len();
     let (seq, followed) = commit(tr("Open Infra: vraag beantwoorden", "Open Infra: answer a question"), Cause::Answer, writes)?;
     let word = answers(question).into_iter().find(|(c, _)| *c == answer).map(|(_, w)| w).unwrap_or_default();

@@ -20,6 +20,8 @@ pub enum Placed {
     Areas(Vec<Vec<Vec<XY>>>),
 }
 
+pub const LIFT_ABOVE_A_LINE: f64 = 0.8;
+
 pub struct Drawn {
     pub layer: LayerSpec,
     pub entity: EntityType,
@@ -108,7 +110,7 @@ fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, pla
             let (mid, a) = crate::emit::label_spot(longest)?;
             let r = crate::emit::readable(a);
             let side = if kind.shape == Shape::Area { a } else { r };
-            let lift = height * 0.8;
+            let lift = height * LIFT_ABOVE_A_LINE;
             ([mid[0] - side.sin() * lift, mid[1] + side.cos() * lift], r, false)
         }
         Placed::Areas(polygons) => {
