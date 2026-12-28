@@ -152,8 +152,9 @@ impl Error {
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
         let host = host_of(url);
+        let overloaded = matches!(status, 502..=504);
         let answer = match status {
-            502..=504 => crate::lang::tr_format!("{host} is nu te druk of even niet bereikbaar (HTTP {status}); probeer het later opnieuw", "{host} is too busy or cannot be reached right now (HTTP {status}); try again later"),
+            _ if overloaded => crate::lang::tr_format!("{host} is nu te druk of even niet bereikbaar (HTTP {status}); probeer het later opnieuw", "{host} is too busy or cannot be reached right now (HTTP {status}); try again later"),
             _ => crate::lang::tr_format!("HTTP {status} van {host}", "HTTP {status} from {host}"),
         };
         let says = |detail: String| match detail.trim() {
@@ -172,8 +173,8 @@ impl Error {
             nothing_there: false,
             retry_after: None,
             silence: Duration::ZERO,
-            without_markup: markup.then(|| says(start(&without_tags(body)))),
-            said: says(explained.unwrap_or_else(|| start(body))),
+            without_markup: markup.then(|| if overloaded { answer.clone() } else { says(start(&without_tags(body))) }),
+            said: says(explained.unwrap_or_else(|| if overloaded && markup { String::new() } else { start(body) })),
         }
     }
 
