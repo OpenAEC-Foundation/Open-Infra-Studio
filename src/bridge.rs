@@ -3654,7 +3654,7 @@ fn give_their_new_values(layers: &mut ImportLayers, label: &str, handed: &Handed
         }).collect();
     keep_their_own_values(imports, &renewed);
     layers.unlock(renewed.iter().map(|values| values.after.common().layer.clone()))?;
-    entity_batches(renewed.into_iter().map(|values| values.after).collect(), |batch| update_in_place(label, batch).map(drop))
+    entity_batches(renewed.into_iter().map(|values| values.after).collect(), |batch| update_entities(label, batch).map(drop))
 }
 
 pub(crate) fn told_of_missing_contact_details(elements: usize) -> String {
