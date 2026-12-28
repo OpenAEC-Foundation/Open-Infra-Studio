@@ -217,11 +217,11 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<(usize, HashMap<usize, Vec
             }
             Change::Changed | Change::Followed => {
                 let layer = if r.change == Change::Changed { &changed } else { &followed };
-                if let Some(s) = after {
-                    out.put(i, layer, lines(s, layer));
-                }
                 if let Some(s) = before {
                     out.put(i, &old, lines(s, &old));
+                }
+                if let Some(s) = after {
+                    out.put(i, layer, lines(s, layer));
                 }
                 if let (Some(m), Some(s)) = (r.moved, before) {
                     if let Some(c) = s.centre() {
