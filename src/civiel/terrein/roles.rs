@@ -277,7 +277,8 @@ pub(super) fn constrained(
     units_per_metre: f64,
 ) -> Result<Tin, String> {
     let xy_tol = 0.001 * units_per_metre;
-    let z_tol = 1e-8 * units_per_metre;
+    let same_point_z_tol = 1e-8 * units_per_metre;
+    let breakline_z_tol = 0.05 * units_per_metre;
     let mut mesh = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
     let mut vertices: Vec<P3> = Vec::new();
     let mut ids = HashMap::new();
@@ -289,7 +290,7 @@ pub(super) fn constrained(
         }
         if let Some(&i) = ids.get(&key(p)) {
             let q: P3 = vertices[i];
-            if (q[2] - p[2]).abs() > z_tol {
+            if (q[2] - p[2]).abs() > same_point_z_tol {
                 return Err(format!(
                     "{}: {}, {}",
                     tr("strijdige hoogtes", "conflicting heights"),
@@ -340,10 +341,10 @@ pub(super) fn constrained(
                 }
                 return Err(format!("{reason}: {}", line.name));
             }
-            check_heights(&by_axis, pair[0], pair[1], xy_tol, z_tol)?;
+            check_heights(&by_axis, pair[0], pair[1], xy_tol, breakline_z_tol)?;
             let mesh_segment = [vertices[a.index()], vertices[b.index()]];
             if edges.len() > 1 && mesh_segment != pair {
-                check_heights(&by_axis, mesh_segment[0], mesh_segment[1], 0., z_tol)?;
+                check_heights(&by_axis, mesh_segment[0], mesh_segment[1], 0., breakline_z_tol)?;
             }
             for h in edges {
                 let e = mesh.directed_edge(h);
