@@ -13,7 +13,7 @@ use crate::import_drawing::Drawing;
 use crate::dwg;
 
 #[test]
-fn partially_readable_landxml_keeps_the_complete_original_success_message() {
+fn partially_readable_landxml_names_what_it_skipped() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/landxml/partial.xml");
     let parsed = landxml::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!((parsed.points.len(), parsed.warnings.len()), (1, 1));
@@ -50,7 +50,56 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
     assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
-    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen. Het coördinatenstelsel van het bestand is niet bekend.", "partial.xml: 1 points — 3 entities. The coordinate system of the file is not known."));
+    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen. Let op: punten overgeslagen: bad (ongeldig getal 'bad'). Het coördinatenstelsel van het bestand is niet bekend.", "partial.xml: 1 points — 3 entities. Note: points skipped: bad (invalid number 'bad'). The coordinate system of the file is not known."));
+}
+
+#[test]
+fn a_landxml_says_what_it_leaves_out_and_its_curves_survive_the_export() {
+    let path = std::env::temp_dir().join(format!("ois-landxml-left-out-{}.xml", std::process::id()));
+    let text = r#"<LandXML><Units><Metric linearUnit="meter"/></Units>
+        <Surfaces>
+          <Surface name="Ground"><SourceData><Boundaries><Boundary bndType="void"><PntList2D>5700005 420002 5700005 420006 5700012 420006 5700012 420002</PntList2D></Boundary></Boundaries></SourceData>
+            <Definition surfType="TIN"><Pnts><P id="1">5700000 420000 1</P><P id="2">5700000 420010 1</P><P id="3">5700010 420000 1</P><P id="4">5700010 420010 1</P></Pnts>
+            <Faces><F>1 2 3</F></Faces><Faces><F>2 4 3</F></Faces></Definition></Surface>
+          <Surface name="Doubtful"><Definition surfType="TIN"><Pnts><P id="1">5700000 420000 1</P><P id="2">5700000 420010 1</P><P id="3">5700010 420000 1</P><P id="03">5700010 420000 101</P></Pnts>
+            <Faces><F>1 2 3</F></Faces></Definition></Surface>
+        </Surfaces>
+        <Alignments>
+          <Alignment name="Road"><CoordGeom>
+            <Spiral length="10" radiusStart="INF" radiusEnd="100" rot="ccw"><Start>5700000 420000</Start><PI>5700000 420005</PI><End>5700000.167 420009.998</End></Spiral>
+            <Line><Start>5700000.167 420009.998</Start><End>5700001.2 420020</End></Line></CoordGeom>
+            <Profile name="P"><ProfAlign name="Design"><PVI>0 1</PVI><PVI>20 2</PVI></ProfAlign></Profile></Alignment>
+          <Alignment name="Ramp"><CoordGeom>
+            <Curve rot="ccw"><Start>5700000 420010</Start><Center>5700000 420000</Center><End>5699999.999 420010.0009</End></Curve>
+            <Line><Start>5699999.999 420010.0009</Start><End>5699980 420010.0009</End></Line></CoordGeom></Alignment>
+        </Alignments></LandXML>"#;
+    std::fs::write(&path, text).unwrap();
+    let given = landxml::parse(text).unwrap();
+    let drawing = Arc::new(Drawing::default());
+    let target = bridge::Target { sender: drawing.clone(), tab_id: 73010, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let options = CivielOptions::default();
+    let (said, ctx) = bridge::with_command_context(target, None, None, || {
+        (landxml::import(&path, &options, &Choice::Default, &[], &|_| {}).unwrap(), Ctx::new(&options).unwrap())
+    });
+    std::fs::remove_file(path).unwrap();
+    for left_out in [open_infra::lang::tr("20,0 m²", "20.0 m²"), "Doubtful", "Design"] {
+        assert!(said.contains(left_out), "{left_out}: {said}");
+    }
+
+    let mut doc = CadDocument::new();
+    for e in drawing.entities.lock().unwrap().drain(..) {
+        doc.add_entity(e).unwrap();
+    }
+    let doc = dwg::reopen(doc);
+    let model = uitwisseling::gather_from(&ctx, &doc, &uitwisseling::Scope::everything(), &[], &mut uitwisseling::Ground::new(Box::new(|_| None)), &|_| {}).unwrap();
+    let back = landxml::parse(&landxml::write(&model, &landxml::Stamp::now())).unwrap();
+    assert_eq!((back.surfaces.len(), back.surfaces[0].1.len(), back.alignments.len()), (1, 2, 2));
+    for alignment in &given.alignments {
+        let again = back.alignments.iter().find(|a| a.name == alignment.name).unwrap();
+        assert_eq!((again.segs.len(), again.spirals), (2, alignment.spirals), "{}: {:?}", alignment.name, again.segs);
+        let (was, is) = (&alignment.segs[0], &again.segs[0]);
+        assert!((is.length() - was.length()).abs() < 0.001 && (is.curvature(5.0) - was.curvature(5.0)).abs() < 1e-5, "{}: {was:?} came back as {is:?}", alignment.name);
+    }
 }
 
 #[test]
