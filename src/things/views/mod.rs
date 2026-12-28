@@ -192,6 +192,17 @@ fn shapes_drawn_as(object: &nlcs::Object) -> impl Iterator<Item = kinds::Shape> 
     drawn.iter().filter(move |(layer, _)| names(layer, &name)).map(|(_, shape)| *shape)
 }
 
+const GROUPS_OF_LINEAR_OBJECTS: [&str; 10] = ["AM", "BV", "FV", "GR", "IE", "KL", "OV", "RI", "VH", "VW"];
+const GROUPS_OF_NETWORKS: [&str; 3] = ["KL", "OV", "RI"];
+
+fn lies_along_a_line(object: &nlcs::Object) -> bool {
+    GROUPS_OF_LINEAR_OBJECTS.contains(&object.group.as_str()) && object.has_a_linetype_of_its_group()
+}
+
+fn is_a_part_of_a_network(object: &nlcs::Object, network: &nlcs::Object) -> bool {
+    GROUPS_OF_NETWORKS.contains(&object.group.as_str()) && lies_along_a_line(network) && object.has_a_linetype() && !lies_along_a_line(object)
+}
+
 pub fn is_a_line_by_nature(object: &nlcs::Object) -> bool {
     let mut looked_at = Some(object);
     while let Some(object) = looked_at {
@@ -199,10 +210,14 @@ pub fn is_a_line_by_nature(object: &nlcs::Object) -> bool {
         if object.is_filled() || shapes.peek().is_some() {
             return !object.is_filled() && shapes.all(|shape| shape == kinds::Shape::Line);
         }
-        if object.has_its_own_linetype() {
+        let parent = object.parent.and_then(nlcs::object);
+        if lies_along_a_line(object) && parent.is_none_or(|parent| !object.has_the_linetypes_of(parent)) {
             return true;
         }
-        looked_at = object.parent.and_then(nlcs::object);
+        if parent.is_some_and(|network| is_a_part_of_a_network(object, network)) {
+            return false;
+        }
+        looked_at = parent;
     }
     false
 }

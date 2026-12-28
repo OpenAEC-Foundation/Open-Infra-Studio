@@ -183,8 +183,20 @@ impl Object {
         self.element.split('/').any(|element| element == "A")
     }
 
-    pub fn has_its_own_linetype(&self) -> bool {
-        self.styles[..3].iter().any(|style| style.linetype.split_once('-').is_some_and(|(group, _)| group.len() == 2))
+    fn linetypes(&self) -> impl Iterator<Item = &str> {
+        self.styles.iter().map(|style| style.linetype.as_str())
+    }
+
+    pub fn has_a_linetype(&self) -> bool {
+        self.linetypes().any(|linetype| !linetype.is_empty())
+    }
+
+    pub fn has_a_linetype_of_its_group(&self) -> bool {
+        self.linetypes().any(|linetype| linetype.split_once('-').is_some_and(|(group, _)| group == self.group))
+    }
+
+    pub fn has_the_linetypes_of(&self, other: &Object) -> bool {
+        self.linetypes().eq(other.linetypes())
     }
 }
 

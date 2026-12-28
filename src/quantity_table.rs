@@ -18,6 +18,7 @@ pub(crate) struct Counted {
 struct Table {
     layers: Vec<(crate::nlcs::LayerSpec, Vec<EntityType>)>,
     rows: usize,
+    left_out: Option<String>,
 }
 
 fn label() -> &'static str {
@@ -30,7 +31,7 @@ impl Table {
         let counted = hoeveelheden::compute(&bridge::snapshot()?, unit, selected);
         let rows = hoeveelheden::per_object(&counted);
         let k = crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit;
-        Ok(Table { layers: hoeveelheden::table(&rows, &counted.looks(), at, k, "XX"), rows: rows.len() })
+        Ok(Table { layers: hoeveelheden::table(&rows, &counted.looks(), at, k, "XX"), rows: rows.len(), left_out: hoeveelheden::left_out_per_object(&counted) })
     }
 
     fn drawn(&self) -> impl Iterator<Item = &EntityType> {
@@ -54,14 +55,15 @@ pub(crate) fn place(at: [f64; 2]) -> Result<String, String> {
     let whole_drawing = selected.is_empty();
     let table = Table::count(at, (!whole_drawing).then_some(&selected))?;
     let rows = table.rows;
+    let left_out = table.left_out.as_ref().map(|said| format!(" {said}.")).unwrap_or_default();
     if rows == 0 {
-        return Err(tr("geen objecten of elementen op NLCS-lagen", "no objects and nothing on NLCS layers").into());
+        return Err(format!("{}.{left_out}", tr("geen objecten of elementen op NLCS-lagen", "no objects and nothing on NLCS layers")).trim_end_matches('.').into());
     }
     bridge::with_import_undo(label(), || beside::placed(table.place(whole_drawing)?))?;
     Ok(if whole_drawing {
-        tr_format!("Hoeveelhedenstaat: {rows} regels. Na elke import telt hij opnieuw. Heb je zelf iets getekend of gewist, teken de staat dan opnieuw.", "Bill of quantities: {rows} rows. It is counted again after every import. After drawing or erasing something yourself, draw the table again.")
+        tr_format!("Hoeveelhedenstaat: {rows} regels. Na elke import telt hij opnieuw. Heb je zelf iets getekend of gewist, teken de staat dan opnieuw.{left_out}", "Bill of quantities: {rows} rows. It is counted again after every import. After drawing or erasing something yourself, draw the table again.{left_out}")
     } else {
-        tr_format!("Hoeveelhedenstaat: {rows} regels, van de selectie van nu.", "Bill of quantities: {rows} rows, of what is selected now.")
+        tr_format!("Hoeveelhedenstaat: {rows} regels, van de selectie van nu.{left_out}", "Bill of quantities: {rows} rows, of what is selected now.{left_out}")
     })
 }
 

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType, Insert, Mesh};
@@ -7,7 +7,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
 use crate::things::record::{self, Read, Status};
@@ -48,6 +48,9 @@ impl Row {
     pub fn nlcs(&self) -> bool {
         !self.group.is_empty()
     }
+    fn has_an_object(&self) -> bool {
+        self.nlcs() || self.is_thing()
+    }
     fn words(&self) -> bool {
         self.quantity_unit.is_empty() && matches!(self.element.as_str(), "T" | "M" | "L")
     }
@@ -79,22 +82,18 @@ impl Row {
         }
         if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0 && !self.lines_by_nature) {
             (self.area, "m²")
-        } else if self.length_of_lines() > 0.0 && self.element != "T" {
-            (self.length_of_lines(), "m")
+        } else if self.length > 0.0 && self.element != "T" {
+            (self.length, "m")
         } else {
             (self.count as f64, "st")
         }
-    }
-
-    pub fn length_of_lines(&self) -> f64 {
-        self.length - self.perimeter
     }
 
     pub fn told(&self, looks: &Looks) -> String {
         let amount = |rule: Rule| {
             let metres = match rule {
                 Rule::Count => self.count as f64,
-                Rule::Length => self.length_of_lines(),
+                Rule::Length => self.length,
                 Rule::Area => self.area,
             };
             format!("{} {}", rule.formatted(looks, metres), rule.unit(looks))
@@ -1027,6 +1026,10 @@ impl<'a> Drawn<'a> {
         Drawn { round: None, handle, reach: ring_measure(&edge.ring, true).0 / 2.0, edge, around }
     }
 
+    fn length(&self) -> f64 {
+        2.0 * self.reach
+    }
+
     fn is_same_as(&self, other: &Drawn, f: f64) -> bool {
         self.is_followed_by(&other.edge, f) || other.is_followed_by(&self.edge, f)
     }
@@ -1080,9 +1083,8 @@ fn hash_of_data(e: &EntityType) -> u64 {
     h.finish()
 }
 
-fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
+fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a EntityType>, f: f64, filled: &HashSet<Handle>, found: &mut Fills) {
     let area = |h: Handle| doc.get_entity(h).map_or(0.0, |e| measure(e).1);
-    let filled: HashSet<Handle> = found.net.keys().copied().collect();
     for hole in areas::holes(doc, entities, f) {
         if !filled.contains(&hole.outline) {
             let ring = doc.get_entity(hole.handle).and_then(closed_ring).unwrap_or_default();
@@ -1095,6 +1097,7 @@ fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a Enti
 
 struct Area<'a> {
     object: &'a [String; 4],
+    hatch: Handle,
     edge: Drawn<'a>,
     counted_by: Handle,
     islands: Vec<Drawn<'a>>,
@@ -1103,6 +1106,10 @@ struct Area<'a> {
 impl Area<'_> {
     fn filled(&self) -> f64 {
         without(self.islands.iter().map(|island| island.edge.area), self.edge.edge.area)
+    }
+
+    fn edges_without_an_outline(&self) -> f64 {
+        std::iter::once(&self.edge).chain(&self.islands).filter(|edge| edge.handle == self.hatch).map(Drawn::length).sum()
     }
 }
 
@@ -1190,6 +1197,7 @@ struct Fills {
     holes: HashSet<Handle>,
     hatched_within: HashMap<Handle, f64>,
     hatched: HashMap<Handle, f64>,
+    without_an_outline: HashMap<Handle, f64>,
 }
 
 impl Fills {
@@ -1226,7 +1234,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
             by_object.entry(object_drawn_by(e)).or_default().push(drawn);
         }
     }
-    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new() };
+    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new(), without_an_outline: HashMap::new() };
     let mut parts: Vec<Area> = Vec::new();
     let mut outlined: HashMap<Handle, usize> = HashMap::new();
     let mut without_outline: HashMap<_, Vec<([f64; 4], usize)>> = HashMap::new();
@@ -1242,7 +1250,10 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
             };
             on.into_iter().filter(|(outline, _)| counts_it(*outline)).collect()
         };
-        let measured = |edge: Edge, on: &[(Handle, f64)]| Drawn::by_hatch(*handle, Edge { area: on.first().map_or(edge.area, |(_, area)| *area), ..edge });
+        let measured = |edge: Edge, on: &[(Handle, f64)]| match on.first() {
+            Some((outline, area)) => Drawn::by_hatch(*outline, Edge { area: *area, ..edge }),
+            None => Drawn::by_hatch(*handle, edge),
+        };
         let loose = without_outline.entry((object, is_symbol)).or_default();
         let filled = filled_by(h);
         found.hatched.insert(*handle, area_of(&filled));
@@ -1279,7 +1290,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
                     own += 1;
                 }
             }
-            parts.push(Area { object, edge, counted_by: free.unwrap_or(*handle), islands: left_open });
+            parts.push(Area { object, hatch: *handle, edge, counted_by: free.unwrap_or(*handle), islands: left_open });
         }
         if own == 0 && areas > 0 {
             found.drawn_twice.insert(*handle);
@@ -1289,6 +1300,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
     }
     for part in &parts {
         let has_outline = outlined.contains_key(&part.counted_by);
+        *found.without_an_outline.entry(part.counted_by).or_default() += part.edges_without_an_outline();
         if has_outline || partly.contains(&part.counted_by) {
             *found.net.entry(part.counted_by).or_default() += part.filled();
         }
@@ -1418,7 +1430,8 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         library_part(e, &fields).is_none() && is_symbol(e, &element, nlcs::is_klic_detail(layer, &fields), &fields)
     };
     let mut fills = fills(loose.iter().copied(), counts_as_a_symbol, f);
-    take_off_holes(doc, loose.iter().copied(), f, &mut fills);
+    let filled: HashSet<Handle> = fills.net.keys().copied().collect();
+    take_off_holes(doc, loose.iter().copied(), f, &filled, &mut fills);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
     let mut counted_areas = areas::Counted::default();
     let mut on_another = things.on_another;
@@ -1536,9 +1549,11 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.symbols += pieces;
             continue;
         }
-        row.length += len / f;
-        if closed && !row.lines_by_nature {
-            row.perimeter += len / f;
+        let goes_around_an_area = closed && (matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || !row.lines_by_nature);
+        if goes_around_an_area {
+            row.perimeter += (len + fills.without_an_outline.get(&c.handle).unwrap_or(&0.0)) / f;
+        } else {
+            row.length += len / f;
         }
         if fills.holes.contains(&c.handle) {
             continue;
@@ -1547,6 +1562,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if closed {
             row.closed += 1;
         }
+        let area = if goes_around_an_area || filled.contains(&c.handle) { area } else { 0.0 };
         if key.or_else(|| shape_key(e, f)).is_some_and(|key| counted_areas.before(row_key, areas::hashed(&(key, fills.left_out.get(&c.handle))), area)) {
             on_another += 1;
         } else {
@@ -1561,9 +1577,17 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     q
 }
 
+pub fn left_out_per_object(q: &Quantities) -> Option<String> {
+    const NAMED: usize = 3;
+    let layers: BTreeSet<&str> = q.rows.iter().filter(|r| r.is_quantity() && !r.has_an_object()).map(|r| r.layer.as_str()).collect();
+    let named = layers.iter().take(NAMED).copied().collect::<Vec<_>>().join(", ");
+    let more = if layers.len() > NAMED { format!(" (+{})", layers.len() - NAMED) } else { String::new() };
+    (!layers.is_empty()).then(|| tr_format!("Niet in deze lijst, want geen NLCS-laag: {named}{more}. Het CSV-bestand heeft ze wel", "Not in this list, because not on an NLCS layer: {named}{more}. The CSV file does have them"))
+}
+
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
-    for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && r.is_quantity()) {
+    for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity()) {
         let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
             layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
@@ -1643,7 +1667,7 @@ pub fn csv(q: &Quantities) -> String {
             field(&r.element),
             r.count.to_string(),
             r.closed.to_string(),
-            n(Rule::Length, r.length_of_lines()),
+            n(Rule::Length, r.length),
             n(Rule::Area, r.area),
             r.duplicates.to_string(),
             n(Rule::Length, r.duplicate_length),
@@ -1709,7 +1733,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         text(cols[1] + 2.0, y, &label, TEXT_MM, false);
         text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
         text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
-        text(cols[5] - 2.0, y, &n(Rule::Length, row.length_of_lines()), TEXT_MM, true);
+        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
         text(cols[6] - 2.0, y, &n(Rule::Length, row.perimeter), TEXT_MM, true);
         text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
     }
@@ -1863,7 +1887,7 @@ mod tests {
         assert!(measured.contains(&"B-OI-ZZ-GRENS_WERK-G") && measured.contains(&"B-OI-ZZ-GRENS-A"), "{measured:?}");
         let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap();
         assert!((row.area - 1500.0).abs() < 1e-6, "{row:?}");
-        assert!((row.length - 200.0).abs() < 1e-6, "{row:?}");
+        assert!((row.perimeter - 200.0).abs() < 1e-6, "{row:?}");
         let table = csv(&q);
         assert_eq!(table.lines().count(), 3, "the header and both boundaries: {table}");
         let objects: Vec<String> = per_object(&q).into_iter().filter(|r| !r.annotation()).map(|r| r.object).collect();
@@ -2028,7 +2052,7 @@ mod tests {
 
     #[test]
     fn what_goes_around_an_area_is_no_length_and_a_line_that_closes_stays_one() {
-        let around_an_area = ["VH-OPENVERHARDING_TEGEL", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL"].map(|object| (object, false));
+        let around_an_area = ["VH-OPENVERHARDING_TEGEL", "GK-BESCHOEIING_BETON", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL", "KG-GRENS_AANKOOP", "OB-PEILVAK", "RI-ITR_RESERVOIR_INFILTRATIERESERVOIR_WADI", "KL-GAS_STATION"].map(|object| (object, false));
         let a_line = ["VH-KANTOPSLUITING_TROTTOIRBAND", "VH-KANTOPSLUITING_INRITBAND", "IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", "GR-HAAG", "BV-GELEIDECONSTRUCTIE_GELEIDERAIL", "KL-ET_LS", "OG-HOOGTELIJN"].map(|object| (object, true));
         for (layer, line_by_nature) in around_an_area.into_iter().chain(a_line).map(|(object, line)| (format!("N-WE-{object}-G"), line)).chain([("PLATEAU".to_string(), false)]) {
             let mut doc = CadDocument::new();
@@ -2037,11 +2061,46 @@ mod tests {
             let _ = doc.add_entity(around);
             let only_closed = compute(&doc, 1.0, None);
             assert_eq!(only_closed.rows[0].main(), if line_by_nature { (40.0, "m") } else { (100.0, "m²") }, "{layer}");
-            let _ = doc.add_entity(line((0.0, 20.0), (30.0, 20.0), &layer));
+            let _ = doc.add_entity(line((0.0, 20.0), (1.235, 20.0), &layer));
             let row = &compute(&doc, 1.0, None).rows[0];
-            let (length, perimeter) = if line_by_nature { (70.0, 0.0) } else { (30.0, 40.0) };
-            assert!((row.length_of_lines() - length).abs() < 1e-9 && (row.perimeter - perimeter).abs() < 1e-9, "{row:?}");
+            let expected = if line_by_nature { (40.0 + 1.235, 0.0, 0.0) } else { (1.235, 40.0, 100.0) };
+            assert_eq!((row.length, row.perimeter, row.area), expected, "{layer}");
         }
+    }
+
+    #[test]
+    fn a_hatch_has_a_perimeter_with_and_without_a_drawn_outline() {
+        let ring = |from: f64, to: f64| vec![[from, from], [to, from], [to, to], [from, to]];
+        let outline = |ring: &[[f64; 2]]| {
+            let mut p = LwPolyline::new();
+            ring.iter().for_each(|at| p.add_point_with_bulge(Vector2::new(at[0], at[1]), 0.0));
+            p.is_closed = true;
+            EntityType::LwPolyline(p)
+        };
+        let (outer, inner) = (ring(0.0, 10.0), ring(4.0, 6.0));
+        let hatch = EntityType::Hatch(Box::new(crate::plannen::hatch(&[outer.clone(), inner.clone()], true, 1.0)));
+        for outlines in [vec![], vec![outline(&outer)], vec![outline(&inner)], vec![outline(&outer), outline(&inner)]] {
+            let mut doc = CadDocument::new();
+            let drawn = outlines.len();
+            for mut e in outlines.into_iter().chain([hatch.clone()]) {
+                e.common_mut().layer = "PLATEAU".into();
+                let _ = doc.add_entity(e);
+            }
+            let row = &compute(&doc, 1.0, None).rows[0];
+            assert!((row.perimeter - 48.0).abs() < 1e-9 && (row.area - 96.0).abs() < 1e-9 && row.length == 0.0, "{drawn} outlines: {row:?}");
+        }
+    }
+
+    #[test]
+    fn a_kerb_that_is_filled_keeps_its_area() {
+        let mut doc = CadDocument::new();
+        let corners = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        for (mut e, layer) in [(square(0.0), "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G"), (EntityType::Hatch(Box::new(crate::plannen::hatch(&[corners], true, 1.0))), "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND-A")] {
+            e.common_mut().layer = layer.into();
+            let _ = doc.add_entity(e);
+        }
+        let row = &per_object(&compute(&doc, 1.0, None))[0];
+        assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9, "{row:?}");
     }
 
     #[test]
@@ -2058,7 +2117,7 @@ mod tests {
             let only = HashSet::from([detail]);
             for q in [compute(&doc, 1.0, None), compute(&doc, 1.0, Some(&only))] {
                 let row = q.rows.iter().find(|r| r.layer == layer && !r.annotation()).expect("the detail outline");
-                assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
+                assert!((row.perimeter - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
                 for r in q.rows.iter().filter(|r| !std::ptr::eq(*r, row)) {
                     assert!(r.annotation(), "{r:?}");
                 }
@@ -2066,7 +2125,7 @@ mod tests {
                 assert_eq!(table.lines().count(), 2, "the header and the detail: {table}");
                 let objects: Vec<Row> = per_object(&q).into_iter().filter(|r| !r.annotation()).collect();
                 assert_eq!(objects.iter().map(|r| r.object.as_str()).collect::<Vec<_>>(), ["DETAIL1"]);
-                assert!((objects[0].length - 40.0).abs() < 1e-9 && (objects[0].area - 100.0).abs() < 1e-9, "{:?}", objects[0]);
+                assert!((objects[0].perimeter - 40.0).abs() < 1e-9 && (objects[0].area - 100.0).abs() < 1e-9, "{:?}", objects[0]);
             }
             let all = compute(&doc, 1.0, None);
             assert_eq!(all.rows.iter().filter(|r| r.annotation()).count(), 3, "the sheet line beside the outline, DETAIL3 and NAP");
@@ -2135,7 +2194,7 @@ mod tests {
         let q = compute(&doc, 1.0, None);
         let r = q.rows.iter().find(|r| r.layer == L).unwrap();
         assert_eq!((r.count, r.duplicates, q.duplicates.len()), (5, 4, 4), "{r:?}");
-        assert!((r.length - (40.0 + 10.0 + 11.0 + 20.0)).abs() < 1e-6, "{}", r.length);
+        assert!((r.perimeter - 40.0).abs() < 1e-6 && (r.length - (10.0 + 11.0 + 20.0)).abs() < 1e-6, "{r:?}");
         assert!((r.duplicate_length - (40.0 + 10.0 + 10.0 + 10.0004)).abs() < 1e-3, "{}", r.duplicate_length);
         assert!((r.area - 100.0).abs() < 1e-9);
         assert!(q.duplicates_note().unwrap().contains(L));

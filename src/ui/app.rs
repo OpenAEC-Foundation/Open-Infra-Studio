@@ -3632,7 +3632,7 @@ impl App {
                         ui.label(RichText::new(hoeveelheden::status_label(&r.status)).small());
                         ui.label(RichText::new(&r.layer).monospace().small().weak());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(r.count.to_string()));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length_of_lines() > 0.0 { shown(Counted::Length, r.length_of_lines()) } else { "–".into() }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { shown(Counted::Length, r.length) } else { "–".into() }));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.perimeter > 0.0 { shown(Counted::Length, r.perimeter) } else { "–".into() }));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Counted::Area, r.area) } else { "–".into() }));
                         ui.label(RichText::new(r.told(&looks)).strong());
@@ -3643,7 +3643,7 @@ impl App {
                     ui.label("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(rows.iter().map(|r| r.count).sum::<usize>().to_string()).strong()));
                     let one_kind = hoeveelheden::measured_together(&rows);
-                    for (rule, total) in [(Counted::Length, rows.iter().map(|r| r.length_of_lines()).sum::<f64>()), (Counted::Length, rows.iter().map(|r| r.perimeter).sum()), (Counted::Area, rows.iter().map(|r| r.area).sum())] {
+                    for (rule, total) in [(Counted::Length, rows.iter().map(|r| r.length).sum::<f64>()), (Counted::Length, rows.iter().map(|r| r.perimeter).sum()), (Counted::Area, rows.iter().map(|r| r.area).sum())] {
                         let cell = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(if one_kind { shown(rule, total) } else { "–".into() }).strong())).inner;
                         if !one_kind {
                             cell.on_hover_text(tr("Verschillende soorten kunnen op elkaar liggen. Filter op één soort, bijvoorbeeld op de laagnaam, voor het totaal daarvan.", "Different kinds can lie on top of each other. Filter on one kind, for example by its layer name, to see its total."));
@@ -3652,6 +3652,9 @@ impl App {
                     ui.end_row();
                 });
             });
+            if let Some(left_out) = hoeveelheden::left_out_per_object(&q).filter(|_| self.hoev.per_object) {
+                ui.label(RichText::new(format!("{left_out}.")).small());
+            }
             if let Some(note) = q.notes() {
                 ui.horizontal(|ui| {
                     ui.colored_label(WARN, format!("⚠ {note}."));
