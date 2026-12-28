@@ -1001,6 +1001,7 @@ mod tests {
                     PluginResponse::Handles(handles)
                 }
                 PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                 _ => PluginResponse::Ok,
             })
         }
