@@ -356,6 +356,12 @@ impl Deliveries {
         self.all.iter().find(|d| d.first == first)
     }
 
+    fn fetched_with(&self, doc: &CadDocument, one: &Delivery) -> Vec<&Delivery> {
+        let placed = |d: &Delivery| doc.get_entity(d.first).and_then(crate::sources::detail::Placed::read);
+        let Some(of) = placed(one) else { return Vec::new() };
+        self.current('B').filter(|d| d.first != one.first && placed(d).as_ref() == Some(&of)).collect()
+    }
+
     pub(crate) fn find(&self, doc: &CadDocument, what: &str) -> Result<&Delivery, String> {
         let what = what.trim();
         let exact: Vec<&Delivery> = self.all.iter().filter(|d| d.name == what).collect();
@@ -616,7 +622,7 @@ fn layered(top_first: &[&Delivery], area: Option<[f64; 4]>) -> (Vec<[P3; 3]>, Ve
     let mut faces = Vec::new();
     let mut from = Vec::new();
     let area = area.map(|b| ([b[0], b[1]], [b[2], b[3]]));
-    let all: Vec<Above> = top_first.iter().map(|d| Above::new(&d.tin)).collect();
+    let all: Vec<Above> = top_first.iter().map(|d| Above::new(&d.tin)).map(|above| if area.is_none() { above.with_outline() } else { above }).collect();
     for (i, d) in top_first.iter().enumerate() {
         let e = all[i].extent;
         let above: Vec<&Above> = all[..i].iter().filter(|a| boxes_meet(a.extent, e)).collect();
@@ -630,6 +636,12 @@ fn layered(top_first: &[&Delivery], area: Option<[f64; 4]>) -> (Vec<[P3; 3]>, Ve
         from.resize(faces.len(), i);
     }
     (faces, from)
+}
+
+fn within(inner: [f64; 4], outer: [f64; 4]) -> bool {
+    const ROUNDED: f64 = 0.01;
+    let near = ROUNDED * (outer[2] - outer[0]).max(outer[3] - outer[1]);
+    inner[0] >= outer[0] - near && inner[1] >= outer[1] - near && inner[2] <= outer[2] + near && inner[3] <= outer[3] + near
 }
 
 fn boxes_meet(a: [f64; 4], b: [f64; 4]) -> bool {
@@ -684,6 +696,15 @@ impl<'a> Above<'a> {
 
     fn outline(&self) -> Option<&Outline> {
         self.outline.get_or_init(|| Outline::of(self.tin)).as_ref()
+    }
+
+    fn outline_at_hand(&self) -> Option<&Outline> {
+        self.outline.get()?.as_ref()
+    }
+
+    fn with_outline(self) -> Above<'a> {
+        self.outline();
+        self
     }
 }
 
@@ -767,15 +788,15 @@ fn cover(poly: Vec<XY>, above: &[&Above], tol: Tolerance, depth: u32, pieces: &m
         if !boxes_meet(a.extent, [lo[0], lo[1], hi[0], hi[1]]) {
             continue;
         }
-        if side > 4.0 * a.tin.cell() {
-            if a.outline().is_some_and(|o| !o.reaches(lo, hi)) {
-                if a.tin.height(area_centroid(&poly).1).is_some() {
-                    return true;
-                }
-                continue;
+        let large_here = side > 4.0 * a.tin.cell();
+        let outline = if large_here { a.outline() } else { a.outline_at_hand() };
+        if outline.is_some_and(|o| !o.reaches(lo, hi)) {
+            if a.tin.height(area_centroid(&poly).1).is_some() {
+                return true;
             }
-            large = true;
+            continue;
         }
+        large |= large_here;
         near.push(a);
     }
     if near.is_empty() {
@@ -822,9 +843,10 @@ struct Tolerance {
 }
 
 const CUT_ONE_BY_ONE: usize = 12;
+const HALVED_IN_VAIN: u32 = 3;
 
-fn rest(poly: Vec<XY>, near: &[[XY; 3]], tol: Tolerance, depth: u32, pieces: &mut Vec<Vec<XY>>) -> bool {
-    if near.len() > CUT_ONE_BY_ONE && depth < 48 {
+fn rest(poly: Vec<XY>, near: &[[XY; 3]], tol: Tolerance, in_vain: u32, pieces: &mut Vec<Vec<XY>>) -> bool {
+    if near.len() > CUT_ONE_BY_ONE && in_vain < HALVED_IN_VAIN {
         let (lo, hi) = plan_box(&poly);
         let covers = |c: &[XY; 3]| {
             let (clo, chi) = plan_box(c);
@@ -840,7 +862,8 @@ fn rest(poly: Vec<XY>, near: &[[XY; 3]], tol: Tolerance, depth: u32, pieces: &mu
             if mine.is_empty() {
                 pieces.push(half);
             } else {
-                touched |= rest(half, &mine, tol, depth + 1, pieces);
+                let in_vain = if mine.len() < near.len() { 0 } else { in_vain + 1 };
+                touched |= rest(half, &mine, tol, in_vain, pieces);
             }
         }
         return touched;
@@ -1509,6 +1532,7 @@ pub(crate) struct Replacement {
 impl Replacement {
     fn plan(doc: &CadDocument, deliveries: &Deliveries, what: &str, new: &[&Tin]) -> Result<Replacement, String> {
         let mut old: Vec<(Handle, String)> = Vec::new();
+        let arriving = new.iter().map(|t| t.extent()).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
         for part in what.split(';').map(str::trim).filter(|p| !p.is_empty()) {
             let d = deliveries.find(doc, part)?;
             current_existing(d)?;
@@ -1519,8 +1543,10 @@ impl Replacement {
                     d.label()
                 ));
             }
-            if !old.iter().any(|(h, _)| *h == d.first) {
-                old.push((d.first, d.label()));
+            for d in std::iter::once(d).chain(deliveries.fetched_with(doc, d).into_iter().filter(|d| within(d.tin.extent(), arriving))) {
+                if !old.iter().any(|(h, _)| *h == d.first) {
+                    old.push((d.first, d.label()));
+                }
             }
         }
         if old.is_empty() {
@@ -1591,8 +1617,8 @@ impl Replacement {
             "{}; the old survey is on the V layers and no longer counts.",
             who.join("; ")
         );
-        let covers: Vec<Above> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.first == d.first)).map(|d| Above::new(&d.tin)).collect();
-        let earlier: Vec<Above> = olds.iter().map(|o| Above::new(&o.tin)).collect();
+        let covers: Vec<Above> = deliveries.current('B').filter(|d| !olds.iter().any(|o| o.first == d.first)).map(|d| Above::new(&d.tin).with_outline()).collect();
+        let earlier: Vec<Above> = olds.iter().map(|o| Above::new(&o.tin).with_outline()).collect();
         let mut bare = 0.0;
         for (i, d) in olds.iter().enumerate() {
             let e = earlier[i].extent;

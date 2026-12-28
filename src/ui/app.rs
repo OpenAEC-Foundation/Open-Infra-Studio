@@ -3620,9 +3620,9 @@ impl App {
         let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
-                egui::Grid::new("q").num_columns(7).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                    let (length, area) = (format!("{} ({})", tr("Lengte", "Length"), Counted::Length.unit(&looks)), format!("{} ({})", tr("Opp.", "Area"), Counted::Area.unit(&looks)));
-                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), &length, &area, tr("Hoofdmaat", "Main dimension")] {
+                egui::Grid::new("q").num_columns(8).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
+                    let (length, perimeter, area) = (format!("{} ({})", tr("Lengte", "Length"), Counted::Length.unit(&looks)), format!("{} ({})", tr("Omtrek", "Perimeter"), Counted::Length.unit(&looks)), format!("{} ({})", tr("Opp.", "Area"), Counted::Area.unit(&looks)));
+                    for h in ["Object", "Status", tr("Laag", "Layer"), tr("Aantal", "Count"), &length, &perimeter, &area, tr("Hoofdmaat", "Main dimension")] {
                         ui.label(RichText::new(h).small().strong().color(ACCENT));
                     }
                     ui.end_row();
@@ -3633,6 +3633,7 @@ impl App {
                         ui.label(RichText::new(&r.layer).monospace().small().weak());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(r.count.to_string()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.length > 0.0 { shown(Counted::Length, r.length) } else { "–".into() }));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.perimeter > 0.0 { shown(Counted::Length, r.perimeter) } else { "–".into() }));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Counted::Area, r.area) } else { "–".into() }));
                         ui.label(RichText::new(r.told(&looks)).strong());
                         ui.end_row();
@@ -3642,7 +3643,7 @@ impl App {
                     ui.label("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(rows.iter().map(|r| r.count).sum::<usize>().to_string()).strong()));
                     let one_kind = hoeveelheden::measured_together(&rows);
-                    for (rule, total) in [(Counted::Length, rows.iter().map(|r| r.length).sum::<f64>()), (Counted::Area, rows.iter().map(|r| r.area).sum())] {
+                    for (rule, total) in [(Counted::Length, rows.iter().map(|r| r.length).sum::<f64>()), (Counted::Length, rows.iter().map(|r| r.perimeter).sum()), (Counted::Area, rows.iter().map(|r| r.area).sum())] {
                         let cell = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(if one_kind { shown(rule, total) } else { "–".into() }).strong())).inner;
                         if !one_kind {
                             cell.on_hover_text(tr("Verschillende soorten kunnen op elkaar liggen. Filter op één soort, bijvoorbeeld op de laagnaam, voor het totaal daarvan.", "Different kinds can lie on top of each other. Filter on one kind, for example by its layer name, to see its total."));
@@ -3651,6 +3652,9 @@ impl App {
                     ui.end_row();
                 });
             });
+            if let Some(left_out) = hoeveelheden::left_out_per_object(&q).filter(|_| self.hoev.per_object) {
+                ui.label(RichText::new(format!("{left_out}.")).small());
+            }
             if let Some(note) = q.notes() {
                 ui.horizontal(|ui| {
                     ui.colored_label(WARN, format!("⚠ {note}."));
@@ -3664,7 +3668,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes; een arcering binnen een omtrek op dezelfde laag telt één keer. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts; a hatch inside an outline on the same layer counts once. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
+            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes; een arcering binnen een omtrek op dezelfde laag telt één keer. Lengte: lijnen, bogen, polylijnen, splines; wat rond een vlak ligt, staat onder Omtrek. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts; a hatch inside an outline on the same layer counts once. Length covers lines, arcs, polylines and splines; what goes around an area is under Perimeter. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
         });
     }
 
@@ -3784,7 +3788,7 @@ impl App {
             });
             group(&mut cols[1], tr("Profielen", "Profiles"), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(tr("Lengteprofiel: stap", "Longitudinal profile: step"));
+                    ui.label(tr("Lengteprofiel: stap", "Long section: step"));
                     num(ui, &mut o.step, 0.1, 50.0, 0.1, " m");
                     ui.label(tr("overhoging", "vertical exaggeration"));
                     num(ui, &mut o.exaggeration, 1.0, 50.0, 0.5, "×");
@@ -3807,7 +3811,7 @@ impl App {
                     ui.label(tr("per rij", "per row"));
                     ui.add(egui::DragValue::new(&mut o.per_row).range(1..=20));
                 });
-                ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Longitudinal profile or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the longitudinal profile and select it.")).small().weak());
+                ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Long section or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the long section and select it.")).small().weak());
             });
         });
         civiel::change_settings(&before, o);
@@ -3819,7 +3823,7 @@ impl App {
         button_bar(ui, |ui| {
             use civiel::{as_profiel, landmeten, terrein};
             for (label, f) in [
-                (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, &crate::civiel::levering::Choice::Default, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
+                (tr("TIN maken", "Create TIN"), (|opt, p| terrein::create(opt, terrein::TinSource::Auto, false, &crate::civiel::levering::Choice::Default, p)) as fn(&CivielOptions, &dyn Fn(String)) -> Result<String, String>),
                 (tr("Hoogtelijnen", "Contours"), |opt, p| terrein::contours(opt, terrein::Surface::Auto, p)),
                 (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| crate::civiel::hoogteanalyse::analysis(opt, terrein::Surface::Auto)),
                 (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, None, p)),
