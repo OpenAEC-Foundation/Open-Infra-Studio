@@ -1,4 +1,5 @@
 mod shown;
+pub(crate) use shown::{follow, Told};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -10,10 +11,9 @@ use crate::bridge;
 use crate::building_data::{self, BUILDING_APP};
 use crate::civiel::api::{self, Args};
 use crate::identity::{self, Identities};
-use crate::lang::{tr, tr_format};
+use crate::lang::{tr, tr_format, DecimalMark};
 use crate::things::kinds::{with_unit, Kinds, PlainUnit, Quantity};
 use crate::things::record::{self, Read};
-use crate::things::views;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
@@ -65,9 +65,15 @@ impl Property {
     }
 
     fn told(&self, n: f64) -> String {
-        let year = self.unit.is_empty() && n.fract() == 0.0;
-        with_unit(&if year { format!("{n:.0}") } else { views::number(n, crate::lang::code()) }, &self.unit)
+        let decimals = decimals_that_matter(n);
+        let written = format!("{n:.decimals$}");
+        let short = if written.contains('.') { written.trim_end_matches('0').trim_end_matches('.') } else { &written };
+        with_unit(&if short == "-0" { "0".into() } else { short.with_decimal_mark() }, &self.unit)
     }
+}
+
+fn decimals_that_matter(n: f64) -> usize {
+    if n.abs() < 1.0 { 4 } else { 2 }
 }
 
 #[derive(Debug)]
@@ -131,6 +137,10 @@ impl Objects {
         self.properties.retain(|_, properties| !properties.is_empty());
     }
 
+    fn fingerprint(&self) -> u64 {
+        identity::hash(&self.all.iter().map(|object| object.id.simple().to_string()).collect::<String>())
+    }
+
     pub(crate) fn count(&self) -> usize {
         self.all.len()
     }
@@ -157,9 +167,9 @@ impl Objects {
         }).collect()
     }
 
-    pub(crate) fn chosen(&self, asked: &str) -> Result<(String, String), String> {
-        let key = self.key_of(asked)?;
-        let group = self.properties.iter().find(|(_, properties)| properties.contains_key(&key)).map(|(group, _)| group.clone());
+    pub(crate) fn chosen(&self, asked: &str, group: Option<&str>) -> Result<(String, String), String> {
+        let key = self.key_of(asked, group)?;
+        let group = self.properties.iter().find(|(name, properties)| properties.contains_key(&key) && group.is_none_or(|group| group.eq_ignore_ascii_case(name))).map(|(group, _)| group.clone());
         Ok((group.unwrap_or_default(), key))
     }
 
@@ -241,21 +251,27 @@ impl Objects {
         }
     }
 
-    fn key_of(&self, asked: &str) -> Result<String, String> {
+    fn key_of(&self, asked: &str, group: Option<&str>) -> Result<String, String> {
         let plain = |text: &str| text.split('(').next().unwrap_or_default().replace('_', " ").trim().to_lowercase();
         let wanted = asked.trim().to_lowercase();
-        let all = || self.properties.values().flatten();
-        let mut found: BTreeSet<&String> = all().filter(|(key, _)| key.to_lowercase() == wanted).map(|(key, _)| key).collect();
-        if found.is_empty() {
-            found = all().filter(|(_, property)| property.name.to_lowercase() == wanted).map(|(key, _)| key).collect();
+        let within: Vec<_> = self.properties.iter().filter(|(name, _)| group.is_none_or(|group| group.eq_ignore_ascii_case(name))).collect();
+        if let (true, Some(group)) = (within.is_empty(), group) {
+            return Err(tr_format!("er zijn geen objecten '{group}'. Wel: {}", "there are no objects '{group}'. There is: {}", self.names()));
         }
+        let find = |fits: &dyn Fn(&String, &Property) -> bool| within.iter().flat_map(|(group, properties)| {
+            let by_key = properties.iter().find(|(key, _)| key.to_lowercase() == wanted);
+            let fitting = properties.iter().filter(|(key, property)| by_key.map_or_else(|| fits(key, property), |(own, _)| own == *key));
+            fitting.map(|(key, property)| (*group, key, property)).collect::<Vec<_>>()
+        }).collect::<Vec<_>>();
+        let mut found = find(&|_, property| property.name.to_lowercase() == wanted);
         if found.is_empty() {
-            found = all().filter(|(_, property)| plain(&property.name) == plain(asked)).map(|(key, _)| key).collect();
+            found = find(&|_, property| plain(&property.name) == plain(asked));
         }
-        match found.iter().collect::<Vec<_>>().as_slice() {
-            [key] => Ok((**key).clone()),
+        let different: BTreeSet<(&String, &String)> = found.iter().map(|(_, key, property)| (*key, &property.unit)).collect();
+        match different.iter().collect::<Vec<_>>().as_slice() {
+            [(key, _)] => Ok((*key).clone()),
             [] => Err(tr_format!("geen object heeft de eigenschap '{asked}'. Wel: {}", "no object has the property '{asked}'. There is: {}", self.names())),
-            several => Err(tr_format!("'{asked}' kan meer dan één eigenschap zijn: {}", "'{asked}' can be more than one property: {}", several.iter().map(|key| key.as_str()).collect::<Vec<_>>().join(", "))),
+            _ => Err(tr_format!("'{asked}' is niet bij alle objecten dezelfde eigenschap: {}. Kies met GROUP= welke objecten je bedoelt", "'{asked}' is not the same property for all objects: {}. Choose with GROUP= which objects you mean", found.iter().map(|(group, key, _)| format!("{group} ({key})")).collect::<Vec<_>>().join(", "))),
         }
     }
 
@@ -274,7 +290,8 @@ pub(crate) struct Found {
     pub(crate) words: Vec<(String, usize)>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct Asked {
     pub(crate) least: Option<f64>,
     pub(crate) most: Option<f64>,
@@ -282,7 +299,7 @@ pub(crate) struct Asked {
     pub(crate) word_for_word: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Question {
     pub(crate) group: Option<String>,
     pub(crate) key: String,
@@ -461,6 +478,7 @@ pub(crate) fn act(question: &Question, only_selected: bool, doing: Doing, at: Op
     let objects = objects(&doc, only_selected)?;
     let groups = matched(&objects, question);
     api::note("answer", groups.iter().map(Matched::data).collect::<Vec<_>>());
+    let asking = shown::Asking { question, selected: only_selected.then(|| objects.fingerprint()) };
     let mut answer = Answer { found: groups.iter().map(|group| group.told(&question.asked)).collect::<Vec<_>>().join(" "), ..Answer::default() };
     if groups.iter().all(|group| group.hits.is_empty()) {
         return Ok(answer);
@@ -468,12 +486,12 @@ pub(crate) fn act(question: &Question, only_selected: bool, doing: Doing, at: Op
     answer.done = match doing {
         Doing::Select => shown::select(&groups)?,
         Doing::Colour => {
-            let (told, legend) = shown::colour(&doc, &groups, &question.asked)?;
+            let (told, legend) = shown::colour(&doc, &groups, &asking)?;
             answer.legend = legend;
             told
         }
         Doing::Label => shown::label(&doc, &groups)?,
-        Doing::Table => shown::table(&doc, &groups, &question.asked, at)?,
+        Doing::Table => shown::table(&doc, &groups, &asking, at)?,
         Doing::Tell | Doing::Uncolour | Doing::Unlabel => String::new(),
     };
     Ok(answer)
@@ -498,7 +516,7 @@ pub(crate) fn command(a: &Args) -> Result<String, String> {
     let only_selected = only_selected(a);
     let key = match (a.str("PROPERTY"), doing) {
         (_, Doing::Uncolour | Doing::Unlabel) => String::new(),
-        (Some(property), _) => objects(&bridge::snapshot()?, only_selected)?.key_of(property)?,
+        (Some(property), _) => objects(&bridge::snapshot()?, only_selected)?.key_of(property, a.str("GROUP"))?,
         (None, Doing::Tell) => return Ok(listed(&objects(&bridge::snapshot()?, only_selected)?)),
         (None, _) => return Err(tr("geef PROPERTY=<naam>; zonder DO staat er welke er zijn", "give PROPERTY=<name>; without DO it tells which there are").into()),
     };
@@ -549,8 +567,8 @@ mod tests {
         assert_eq!(ask("woningen", &asked(None, &[])), [(2, 0, 1, 12.0, 4)]);
         assert_eq!(ask("gebouwhoogte_m", &asked(Some(15.0), &[])), [(1, 1, 1, 15.2, 3)]);
         assert_eq!(ask("vrije_hoogte_uit", &asked(None, &["aangenomen"])), [(1, 0, 0, 0.0, 1)]);
-        assert_eq!(objects.key_of(tr("woningen", "homes")).as_deref(), Ok("woningen"));
-        assert_eq!(objects.key_of(tr("Hoogte", "Height")).as_deref(), Ok("gebouwhoogte_m"));
+        assert_eq!(objects.key_of(tr("woningen", "homes"), None).as_deref(), Ok("woningen"));
+        assert_eq!(objects.key_of(tr("Hoogte", "Height"), None).as_deref(), Ok("gebouwhoogte_m"));
     }
 
     #[test]

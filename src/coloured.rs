@@ -42,6 +42,26 @@ pub fn own(e: &EntityType) -> Color {
     covered(e).unwrap_or(e.common().color)
 }
 
+pub fn is_covered(e: &EntityType) -> bool {
+    e.common().extended_data.get_record(APP).is_some_and(|record| field(record, "own").is_some())
+}
+
+pub fn shown(e: &EntityType) -> Option<Color> {
+    covered(e).map(|_| e.common().color)
+}
+
+pub fn is_a_swatch(e: &EntityType) -> bool {
+    e.common().extended_data.get_record(APP).is_some_and(|record| field(record, "swatch").is_some())
+}
+
+pub fn make_a_swatch(e: &mut EntityType, colour: Color) {
+    let mut record = ExtendedDataRecord::new(APP);
+    record.add_value(XDataValue::String(format!("swatch={}", written(colour))));
+    let common = e.common_mut();
+    common.color = colour;
+    common.extended_data.upsert_record(record);
+}
+
 pub fn cover(e: &mut EntityType, shown: Color) {
     let own = own(e);
     let mut record = ExtendedDataRecord::new(APP);

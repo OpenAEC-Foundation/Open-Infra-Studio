@@ -64,7 +64,7 @@ pub enum UiMsg {
     File(std::path::PathBuf, Option<String>),
     Run(Tab),
     Compare { path: std::path::PathBuf, draw: bool },
-    Property { property: Option<String>, only_selected: bool },
+    Property { property: Option<String>, group: Option<String>, only_selected: bool },
     AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
 }
 

@@ -19,7 +19,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{are_around_each_other, cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
@@ -2516,6 +2516,7 @@ fn finish_step() -> Result<(), String> {
     }
     if IMPORTED.take() {
         crate::quantity_table::follow();
+        crate::by_property::follow();
     }
     let due = CREDITS_DUE.take();
     if !due.is_empty() {
@@ -3328,6 +3329,12 @@ impl ImportRecord {
             });
             (handle, print)
         }).collect()
+    }
+
+    pub(crate) fn without(&self, staying: &HashSet<Handle>) -> ImportRecord {
+        let mut rest = self.clone();
+        rest.set_elements(&self.elements().into_iter().filter(|(handle, _)| !staying.contains(handle)).collect::<Vec<_>>());
+        rest
     }
 
     fn set_elements(&mut self, elements: &[(Handle, Option<(u64, usize)>)]) {
@@ -4311,7 +4318,7 @@ pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
     };
     let within = |inner: [f64; 4], outer: [f64; 4]| inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
     let frames = |layer: &str| all.iter().filter(|part| part.common().layer.contains(layer)).map(boxed).collect::<Vec<_>>();
-    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| refresh::are_around_each_other(*map, area)).collect();
+    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| are_around_each_other(*map, area)).collect();
     let sheets: Vec<_> = frames("TEKENBLAD_KADER").into_iter().filter(|sheet| maps.iter().any(|map| within(*map, *sheet))).collect();
     all.iter().filter(|part| sheets.iter().any(|sheet| within(boxed(part), *sheet))).cloned().collect()
 }

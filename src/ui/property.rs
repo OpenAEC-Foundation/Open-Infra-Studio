@@ -15,7 +15,7 @@ pub struct PropertyPage {
     known: Option<Known>,
     reading: Option<Job<Known>>,
     doing: Option<Job<Answer>>,
-    wanted: Option<String>,
+    wanted: Option<(String, Option<String>)>,
     only_selected: bool,
     find: String,
     chosen: Option<(String, String)>,
@@ -36,7 +36,7 @@ fn number(told: &str) -> Result<Option<f64>, String> {
 }
 
 impl PropertyPage {
-    pub(super) fn open(&mut self, property: Option<String>, only_selected: bool) {
+    pub(super) fn open(&mut self, property: Option<(String, Option<String>)>, only_selected: bool) {
         self.wanted = property;
         self.only_selected = only_selected;
         self.said = None;
@@ -57,8 +57,8 @@ impl PropertyPage {
         }
         match poll(&mut self.reading) {
             Some(Ok(known)) => {
-                if let Some(wanted) = self.wanted.take() {
-                    match known.all.chosen(&wanted) {
+                if let Some((property, group)) = self.wanted.take() {
+                    match known.all.chosen(&property, group.as_deref()) {
                         Ok(chosen) => self.choose(chosen),
                         Err(e) => self.said = Some(Err(e)),
                     }

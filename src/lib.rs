@@ -544,7 +544,7 @@ fn property_command(cmd: &str) {
     let a = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map_or("", |(_, rest)| rest));
     let for_the_window = a.is_empty() && !bridge::scripted() || a.str("DO").is_some_and(|told| told.eq_ignore_ascii_case("window"));
     if for_the_window && ui::open(ui::Tab::Property).is_ok() {
-        ui::send(ui::UiMsg::Property { property: a.str("PROPERTY").map(str::to_owned), only_selected: by_property::only_selected(&a) });
+        ui::send(ui::UiMsg::Property { property: a.str("PROPERTY").map(str::to_owned), group: a.str("GROUP").map(str::to_owned), only_selected: by_property::only_selected(&a) });
         return bridge::reply(true, lang::tr("Venster Op eigenschap geopend", "Window By property opened"));
     }
     let a = if for_the_window { a.without(&["DO"]) } else { a };

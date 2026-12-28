@@ -52,6 +52,14 @@ pub(crate) fn is_of_an_underpass(key: &str) -> bool {
     OF_AN_UNDERPASS.contains(&key)
 }
 
+pub(crate) fn once_left_out_a_no(key: &str) -> bool {
+    ["veranderd", "glasdak", "kas", "onderdoorgang"].contains(&key)
+}
+
+pub(crate) fn is_no_or_nothing(told: &str) -> bool {
+    ["", "nee", "no"].contains(&told)
+}
+
 pub(crate) fn meaning(key: &str) -> &'static str {
     match key {
         "kwaliteit" => tr("Wat de bron zelf van het model vindt.", "What the source itself says of the model."),

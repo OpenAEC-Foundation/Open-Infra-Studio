@@ -496,7 +496,7 @@ fn centre(rect: Rect) -> [f64; 2] {
     [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
 }
 
-pub(super) fn are_around_each_other(one: Rect, other: Rect) -> bool {
+pub(crate) fn are_around_each_other(one: Rect, other: Rect) -> bool {
     inside(centre(one), other) && inside(centre(other), one)
 }
 

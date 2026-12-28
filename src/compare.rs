@@ -586,7 +586,7 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
     let mut s = Shape {
         entity: entity_name(e).to_string(),
         layer: c.layer.clone(),
-        style: format!("{:?}|{}|{:?}", c.color, if c.linetype.is_empty() { "bylayer".into() } else { c.linetype.to_ascii_lowercase() }, c.line_weight),
+        style: format!("{:?}|{}|{:?}", crate::coloured::own(e), if c.linetype.is_empty() { "bylayer".into() } else { c.linetype.to_ascii_lowercase() }, c.line_weight),
         ..Default::default()
     };
     let ring = |pts: &[[f64; 3]], closed: bool| {
@@ -1476,6 +1476,7 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
         let same = match k.as_str() {
             "verhang" => same_slope(o, n, after.fields.get("lengte")),
             "bron" => same_value(info.unit, without_caveat(o), without_caveat(n)),
+            key if crate::building_data::once_left_out_a_no(key) && (o.is_empty() || n.is_empty()) => [o, n].iter().all(|told| crate::building_data::is_no_or_nothing(told)),
             _ => same_value(info.unit, o, n),
         };
         if same {

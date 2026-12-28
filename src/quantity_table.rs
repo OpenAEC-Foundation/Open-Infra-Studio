@@ -83,7 +83,7 @@ fn colour(colour: Color) -> String {
     }
 }
 
-fn look(there: &[EntityType]) -> Option<u64> {
+pub(crate) fn look(there: &[EntityType]) -> Option<u64> {
     const STEPS_PER_UNIT: f64 = 1e4;
     const BESIDE_A_HALF_STEP: f64 = 0.137;
     let [x, y] = corner(there)?;
@@ -97,6 +97,10 @@ fn look(there: &[EntityType]) -> Option<u64> {
                 from_the_corner(text.alignment_point.unwrap_or(text.insertion_point)), steps(text.height), steps(text.rotation), steps(text.width_factor), steps(text.oblique_angle),
                 text.horizontal_alignment as u8, text.vertical_alignment as u8, text.style.to_lowercase(), text.value,
             ),
+            EntityType::LwPolyline(line) => {
+                let corners = line.vertices.iter().map(|corner| from_the_corner(Vector3::new(corner.location.x, corner.location.y, 0.0))).collect::<Vec<_>>().join(" ");
+                format!("polyline {corners} {}", steps(line.constant_width))
+            }
             _ => return None,
         };
         let common = part.common();

@@ -1827,7 +1827,7 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
         if let EntityType::LwPolyline(swatch) = &mut swatch {
             swatch.constant_width = SWATCH_MM * k;
         }
-        swatch.common_mut().color = colour;
+        crate::coloured::make_a_swatch(&mut swatch, colour);
         g.push(swatch);
     }
     vec![(lines, g), (texts, t)]

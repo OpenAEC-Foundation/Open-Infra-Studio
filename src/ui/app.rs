@@ -1683,9 +1683,9 @@ impl App {
                     _ => {}
                 }
             }
-            UiMsg::Property { property, only_selected } => {
+            UiMsg::Property { property, group, only_selected } => {
                 self.tab = Tab::Property;
-                self.property.open(property, only_selected);
+                self.property.open(property.map(|property| (property, group)), only_selected);
             }
             UiMsg::Compare { path, draw } => {
                 self.tab = Tab::Compare;
