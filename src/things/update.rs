@@ -14,6 +14,7 @@ use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
 use super::views::plan::{self, Placed};
+use super::views::spots;
 use super::views::{self, Looks};
 use super::{change, copies, originals, place};
 use crate::bridge;
@@ -1508,6 +1509,11 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
     (followed.update, adds, followed.remove, layers)
 }
 
+fn labels_apart<'a>(here: &Here, looks: &Looks, writes: impl Iterator<Item = &'a mut Write>) -> Vec<EntityType> {
+    let read = |handles: &[Handle]| handles.iter().filter_map(|h| here.doc.get_entity(*h).cloned()).collect();
+    spots::apart_in_writes(looks, &here.doc, &here.frozen, writes.map(|w| (&mut w.updates, &mut w.adds, w.removes.as_slice())), spots::standing_in(&here.doc), read)
+}
+
 fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     let t = &g.things[j];
     Origin {
@@ -1805,6 +1811,10 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         LOOKED.lock().unwrap().insert(tab, look);
         return Ok((json!({"taken": 0, "asked": asked, "failed": failed, "says": says}), says));
     }
+    let moved = labels_apart(&here, &looks, writes.iter_mut());
+    if let Some(first) = writes.first_mut() {
+        first.updates.extend(moved);
+    }
     let mut puts: Vec<(Vec<String>, journal::Named)> = Vec::new();
     let mut added_bytes = 0usize;
     let ids: HashMap<(usize, usize), Uuid> = writes.iter().filter_map(|w| w.row.map(|r| (r, w.id))).collect();
@@ -2064,6 +2074,10 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             [] => tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.").to_string(),
         };
         return Ok(nothing_to_draw_again(without, unclear, beside_neighbours, says));
+    }
+    let moved = labels_apart(&here, &looks, writes.iter_mut().map(|(w, _)| w));
+    if let Some((first, _)) = writes.first_mut() {
+        first.updates.extend(moved);
     }
     let lost = writes.iter().filter(|(_, l)| *l).count();
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();
