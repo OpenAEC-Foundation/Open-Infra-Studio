@@ -306,26 +306,32 @@ pub struct Catalogue {
     pub extent: Option<String>,
 }
 
-fn in_a_file() -> String {
-    "file".to_owned()
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Sheets {
-    pub link: String,
+pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sheet_crs: Option<FieldMap<String>>,
-    #[serde(default = "in_a_file")]
-    pub technique: String,
+    pub ask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technique: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crs: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
+    #[serde(default, rename = "where", skip_serializing_if = "Vec::is_empty")]
+    pub only: Vec<Filter>,
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_crs: Option<FieldMap<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub filter: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -345,30 +351,6 @@ pub struct AnswerParts {
     pub total: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_is_capped: Option<String>,
-}
-
-impl Sheets {
-    pub fn index_of(&self, form: &Form) -> Form {
-        Form {
-            technique: self.technique.clone(),
-            layers: if self.layers.is_empty() { vec![Layer::default()] } else { self.layers.iter().map(|name| Layer { name: name.clone(), ..Layer::default() }).collect() },
-            filter: self.filter.clone(),
-            crs: self.crs.clone(),
-            request_crs: None,
-            axis_order: AxisOrder::Auto,
-            delivery: Delivery::Objects,
-            limits: Limits { max_pixels: None, ..form.limits.clone() },
-            alternatives: Vec::new(),
-            meaning: None,
-            tiles: None,
-            sheets: None,
-            answer: None,
-            catalogue: None,
-            encoding: None,
-            cell: None,
-            ..form.clone()
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1437,8 +1419,8 @@ pub struct Form {
     pub tiles: Option<Tiles>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalogue: Option<Catalogue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sheets: Option<Sheets>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub find: Vec<Step>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<AnswerParts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1512,7 +1494,7 @@ fn written_datum() -> &'static str {
     )
 }
 
-fn horizontal(code: &str) -> bool {
+pub(super) fn horizontal(code: &str) -> bool {
     code == "CRS:84" || epsg(code).is_some()
 }
 
@@ -1567,7 +1549,8 @@ impl Form {
         let editions = self.alternatives.iter().flat_map(|edition| edition.url.iter().chain(edition.tiles.iter().filter_map(|tiles| tiles.index.as_ref())));
         let index = self.tiles.iter().filter_map(|tiles| tiles.index.as_ref());
         let key = self.key.iter().flat_map(|key| &key.origins);
-        std::iter::once(&self.url).chain(editions).chain(index).chain(series).chain(key).cloned().collect()
+        let asked = self.find.iter().filter_map(|step| step.ask.as_ref());
+        std::iter::once(&self.url).chain(asked).chain(editions).chain(index).chain(series).chain(key).cloned().collect()
     }
 
     fn may_follow(&self, start: &str) -> bool {
@@ -2015,22 +1998,8 @@ impl Form {
         } else if self.answer.is_some() {
             p.add("answer", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), format!("{} {}", tr("alleen bij techniek", "only with technique"), crate::sources::techniques::AREA_IN_ADDRESS));
         }
-        if let Some(sheets) = &self.sheets {
-            if !["cog", "file"].contains(&self.technique.as_str()) || self.tiles.is_some() {
-                p.add("sheets", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres van de index", "only with technique cog (heights) or file (objects), without tiles; url is then the address of the index"));
-            }
-            if sheets.link.trim().is_empty() {
-                p.add("sheets.link", tr("leeg", "empty"), tr("het veld van de index met het adres van een blad, of een adres met {veld} erin", "the field of the index that holds the address of a sheet, or an address with {field} in it"));
-            }
-            if crate::sources::techniques::find(&sheets.technique).is_err() {
-                p.add("sheets.technique", format!("«{}»", sheets.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
-            }
-            if let Some(wrong) = sheets.sheet_crs.iter().flat_map(|s| s.map.values()).find(|c| !horizontal(c)) {
-                p.add("sheets.sheet_crs", format!("«{wrong}»"), "EPSG:nnnn");
-            }
-            if sheets.crs.as_ref().is_some_and(|c| !horizontal(c)) {
-                p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
-            }
+        if !self.find.is_empty() {
+            p.0.extend(crate::sources::find::faults(self));
         }
         let (folder, file) = folder_and_file(&self.url);
         if self.url.contains(NEWEST) && (self.technique != "file" || !file.contains(NEWEST) || folder.contains(NEWEST)) || self.technique == "file" && folder.contains('*') {

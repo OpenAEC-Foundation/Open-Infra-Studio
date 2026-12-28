@@ -730,6 +730,7 @@ pub struct Server<'a> {
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
+    near::show_where_it_reads(form);
     with_the_key(form, given).reading(own_file::of(form)).along(near::routes(form))
 }
 
@@ -1002,7 +1003,7 @@ impl<'a> Server<'a> {
             ("layers[].asset", !self.layer.asset.is_empty()),
             ("tiles", form.tiles.is_some() && !form.names_come_from_a_list()),
             ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
-            ("sheets", form.sheets.is_some() && form.technique != "file"),
+            ("find", !form.find.is_empty() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
             ("answer", form.answer.is_some() && form.technique != techniques::AREA_IN_ADDRESS),
             ("cell", form.cell.is_some()),
@@ -1086,7 +1087,7 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn wait(&self, span: Duration) -> Result<(), Fault> {
+    pub(crate) fn wait(&self, span: Duration) -> Result<(), Fault> {
         let until = Instant::now() + span;
         while Instant::now() < until {
             if (self.cancelled)() {
@@ -1231,7 +1232,7 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
+    pub(crate) fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
         let fetched = self.data(fetched)?;
         serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.clean(url)), tr("geen leesbare JSON", "no readable JSON"))))
     }

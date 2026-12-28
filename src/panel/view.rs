@@ -359,6 +359,9 @@ fn home(panel: &Panel, out: &mut Out) {
         if !about.is_empty() {
             out.controls.push(said(TextStyle::Muted, about.join(" · ")));
         }
+        if !kept.reads_from.is_empty() {
+            out.controls.push(said(TextStyle::Muted, format!("{} {}", tr("Leest van:", "Reads from:"), kept.reads_from.join(", "))));
+        }
         if let Some(note) = &kept.note {
             out.controls.push(said(TextStyle::Warning, note.clone()));
         }

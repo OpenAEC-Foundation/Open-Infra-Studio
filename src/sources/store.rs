@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::lang::tr;
 use crate::sources::form::{Delivery, Form, Subject};
-use crate::sources::{form_file, reader};
+use crate::sources::{form_file, near, reader};
 use crate::sources::forms::why_not_finished;
 use crate::things::kinds::{without_revision, Kind, Kinds};
 use crate::things::settle::settle;
@@ -35,6 +35,7 @@ pub struct Kept {
     pub words: String,
     pub terms: Option<String>,
     pub note: Option<String>,
+    pub reads_from: Vec<String>,
 }
 
 impl Kept {
@@ -45,6 +46,7 @@ impl Kept {
             name: form.called(language).to_owned(),
             words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
             id: form.id.clone(),
+            reads_from: if own { near::hosts(form).into_iter().collect() } else { Vec::new() },
             delivery: form.delivery,
             subject: form.about(),
             coverage: form.coverage.as_ref().map(|c| c.bbox),

@@ -84,7 +84,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         limits: Default::default(),
         tiles: listed.then(|| form::Tiles { index: Some(techniques::folder_of(&spot.url)), ..Default::default() }),
         catalogue: None,
-        sheets: None,
+        find: Vec::new(),
         answer: None,
         encoding: None,
         crs: None,

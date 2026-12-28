@@ -278,11 +278,11 @@ pub(crate) fn placing() -> Option<Placing> {
 }
 
 pub(crate) fn stopped() -> bool {
-    CANCEL.load(Ordering::SeqCst)
+    CANCEL.load(Ordering::SeqCst) || bridge::works_for_a_closed_drawing()
 }
 
 pub(crate) fn stopping() -> bool {
-    BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst) || stop_button().is_some_and(|stop| stop.load(Ordering::SeqCst))
+    BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst) || stop_button().is_some_and(|stop| stop.load(Ordering::SeqCst)) || bridge::works_for_a_closed_drawing()
 }
 
 pub(crate) fn unless_stopping() -> Result<(), String> {

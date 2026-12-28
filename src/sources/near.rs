@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -8,6 +8,7 @@ use crate::gis::routes::{self, Routes};
 use crate::lang::tr;
 use crate::sources::form::Form;
 use crate::sources::reader::{ReadFrom, Reader, Remembered};
+use crate::sources::store;
 
 pub(super) const PERMITTED: Remembered = Remembered("hosts.json");
 
@@ -17,6 +18,8 @@ struct Permitted {
     made_here: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     hosts: BTreeMap<String, Nearness>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    shown: BTreeSet<String>,
 }
 
 impl Permitted {
@@ -26,7 +29,7 @@ impl Permitted {
 
     fn of(form: &Form) -> Permitted {
         match &form.read_from {
-            ReadFrom::Typed { up_to, .. } => Permitted { made_here: true, hosts: host_of(&form.url).map(|host| (host, *up_to)).into_iter().filter(|(_, up_to)| *up_to > Nearness::Internet).collect() },
+            ReadFrom::Typed { up_to, .. } => Permitted { made_here: true, hosts: host_of(&form.url).map(|host| (host, *up_to)).into_iter().filter(|(_, up_to)| *up_to > Nearness::Internet).collect(), shown: BTreeSet::new() },
             _ => Reader::of(form).and_then(|reader| Permitted::known(&reader.key())).unwrap_or_default(),
         }
     }
@@ -55,6 +58,26 @@ pub fn routes(form: &Form) -> Routes {
             _ => None,
         },
         any_page: false,
+    }
+}
+
+pub fn hosts(form: &Form) -> BTreeSet<String> {
+    routes(form).hosts()
+}
+
+pub fn show_where_it_reads(form: &Form) {
+    if !matches!(form.read_from, ReadFrom::FormFile(_) | ReadFrom::Drawing(_)) {
+        return;
+    }
+    let (Some(reader), mut permitted, hosts) = (Reader::of(form), Permitted::of(form), hosts(form)) else { return };
+    let is_the_programs = || store::shipped().any(|shipped| shipped.id == form.id && self::hosts(shipped) == hosts);
+    if permitted.made_here || hosts.is_subset(&permitted.shown) || is_the_programs() {
+        return;
+    }
+    let listed = hosts.iter().cloned().collect::<Vec<_>>().join(", ");
+    permitted.shown.extend(hosts);
+    if permitted.write(&reader.key()).is_ok() {
+        crate::bridge::post_info(&format!("{} · {} {listed}", form.called(crate::sources::draft::language()), tr("dit formulier heb je niet zelf op deze computer gemaakt; het leest van:", "you did not make this form on this computer yourself; it reads from:")));
     }
 }
 

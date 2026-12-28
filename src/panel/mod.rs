@@ -166,7 +166,7 @@ where
     std::thread::spawn(move || {
         crate::things::this_thread_heeds(Some(cancel.clone()));
         let stop = cancel.clone();
-        let cancelled = move || stop.load(Ordering::SeqCst);
+        let cancelled = move || stop.load(Ordering::SeqCst) || crate::bridge::works_for_a_closed_drawing();
         let apply = work(&cancelled);
         {
             let mut panel = PANEL.lock().unwrap();

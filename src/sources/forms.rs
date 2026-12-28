@@ -1079,7 +1079,7 @@ fn save(reference: &str) -> Result<Json, Failed> {
     }
     let saved = store::save_checked(&form, &text).map_err(failed)?;
     Ok(json!({
-        "form": form.id, "revision": saved.form.revision, "saved": saved.path.display().to_string(), "checked_by": form.check.as_ref().and_then(|check| check.by.as_ref()), "filled_by": form.filled_by,
+        "form": form.id, "revision": saved.form.revision, "saved": saved.path.display().to_string(), "checked_by": form.check.as_ref().and_then(|check| check.by.as_ref()), "filled_by": form.filled_by, "reads_from": near::hosts(&form),
         "kinds": saved.kinds.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
         "kinds_said": saved.said,
     }))
@@ -1155,12 +1155,27 @@ fn unknown_because(reason: Reason) -> &'static str {
     }
 }
 
-fn map_sheets_help() -> Json {
+fn files_help() -> Json {
     json!({
         "name_with_the_corner": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
-        "index": "a source spread over many files, with an index that says which file covers which area: url = the address of the index, technique = how the sheets are read (cog for heights, file for objects), and \"sheets\": {\"link\": \"<the field of the index with the address of a sheet, or an address with {field} in it>\", \"technique\": \"<how the index is read: file (default), wfs, arcgis_layer, ogcapi_features …>\", \"layers\": [\"<the layers of the index, such as one per year; not needed for a file with one layer>\"], \"crs\": \"<only where the index does not say it>\", \"newest\": \"<field with the date or year; the newest sheet goes on top>\", \"filter\": [<as elsewhere, to choose a resolution, a system or an edition>]}. Heights need crs, the system the heights are given in; a sheet in another one is turned into it. A GeoTIFF names its own system; for .asc and .xyz sheets in more than one system give \"sheet_crs\": {\"field\": \"<field of the index>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}. A sheet may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the sheets of tiles.span",
+        "find": "a source where the file has to be asked for first: an index that says which file covers which area, a service that hands out a link, a file named in an answer. url = where the search starts, technique = how the file itself is read (cog for heights, file for objects), and \"find\": [steps]. The link of a step is the address of the next one; the link of the last step is the file. Examples: {\"find\": [{\"technique\": \"file\", \"link\": \"url\", \"newest\": \"year\"}]} for an index of outlines; {\"find\": [{\"rows\": \"result.resources\", \"where\": [{\"field\": \"name\", \"op\": \"=\", \"value\": \"trees.gpkg\"}], \"link\": \"url\"}]} for one file named in an answer; {\"find\": [{\"link\": \"data.url\", \"wait\": true}]} for a file the supplier first prepares; {\"find\": [{\"ask\": \"https://…/items?bbox={west},{south},{east},{north}\", \"rows\": \"features\", \"link\": \"assets[type=image/tiff].href\", \"extent\": \"bbox\", \"next\": \"links[rel=next].href\"}]} for a catalogue asked per area",
+        "find_step": {
+            "ask": "the address to ask; without it: url for the first step, the link of the step before for a later one. It may hold the area ({west} {south} {east} {north}, or {x} {y} {radius}, or {polygon}, in degrees unless crs says otherwise) and, from the second step on, {field} of the row before",
+            "technique": "only for an index that is a layer of objects, one per file, each lying where its file lies: how that layer is read (file, wfs, arcgis_layer, ogcapi_features …). Without it the answer is read as JSON",
+            "layers": ["with technique: the layers of the index, such as one per year; not needed for a file with one layer"],
+            "rows": "where the list of rows is in the answer, such as features or result.resources; without it the answer itself is the row or the list",
+            "where": ["which rows count, written as filter elsewhere: to choose a name, a resolution, a system or an edition"],
+            "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff",
+            "extent": "where the file lies: a field with west, south, east, north or with an outline, or four fields with commas between them in that order. Only files that touch the area are read",
+            "crs": "the system of the area in ask and of extent when that is not degrees; with technique only where the index does not say it",
+            "newest": "a field with a date or a year; the newest file goes on top",
+            "next": "where the answer names the address of its next page",
+            "wait": "true where the supplier first has to prepare the file: as long as the answer holds no link, it is asked again, 2 minutes at most",
+            "link_crs": "only for .asc and .xyz grids in more than one system: {\"field\": \"<field of the row>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}"
+        },
+        "files_found": "heights need crs, the system the heights are given in; a file in another one is turned into it. A GeoTIFF names its own system. A file may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the files of tiles.span. When a file is on a server of another owner, name that address in follows",
         "files_from_a_list": "objects in many files of one supplier, one per state or region, or in one file with a date or a version in its name: technique file, url with a * in the file name for the text that differs per file and {newest} for the date or the version, such as https://…/roads_*_{newest}.gpkg, and tiles.index = the address where the names are listed: the folder itself, a page or a feed. Of each file the newest is read. tiles.areas says where each file lies: {\"<the text at the *>\": [west, south, east, north] in degrees}; without it every file is looked into, at most 40. An object with the same identifier and the same shape in two files is drawn once. A file that cannot be read is named, and the delivery is then incomplete",
-        "many_files_in_one": "objects: a layer name with # stands for every file whose name differs only in its numbers (sheet_#.shp reads sheet_1.shp, sheet_2.shp …), in one zip or over the sheets of an index",
+        "many_files_in_one": "objects: a layer name with # stands for every file whose name differs only in its numbers (sheet_#.shp reads sheet_1.shp, sheet_2.shp …), in one zip or over the files a find names",
         "one_file_in_a_zip": "layers[].name says which file of the zip is read, for objects and for heights: its whole name, or a name with * for any text, such as *_Building.shp, *_dtm.tif or Data/*.gpkg/<layer>. Capitals make no difference. A name with * must fit exactly one file; if it fits none or more, the answer lists the names. The .dbf, .shx, .prj and .cpg beside a .shp come along. Heights from every grid in the zip together: any name that is no file name, such as file. From a large zip on a server that sends parts, only the chosen file is fetched",
     })
 }
@@ -1260,7 +1275,7 @@ fn kinds_answer() -> Json {
         "delivered_twice": "areas that equal another one in all but the identifier are taken as one by themselves. For points and lines the answer notes how many lie on an equal one (same-place); say layers[].one_per_place: true only when the supplier delivers one thing twice, not where two things can stand on one place, such as two lamps on a mast",
         "beyond_the_sample": "GIS_FORM_CHECK asks the service, outside the sample too, which words the mapped fields and the filters hold and which numbers and days lie below or above those of the sample. Give a word that means something its place in the map; a number that stands for nothing (999, 1900-01-01) belongs in missing. A word that stays out of the form stays unknown in the drawing",
         "large_areas": "the program splits an area by itself when the service refuses it, cuts it off or stays silent. limits.max_area (m2) is only needed when a service leaves things out of a large area without a sign",
-        "map_sheets": map_sheets_help(),
+        "files": files_help(),
         "techniques": techniques::names(),
         "updated": "{\"at\": \"https://… a JSON page of the supplier\", \"path\": \"dotted.path.0.to.the.date\"}: where the supplier gives the date of the data's last update, for sources whose service does not say it itself (ArcGIS and Socrata do). The credit line shows that date; without one it shows the day of fetching and calls it that",
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),
@@ -1890,6 +1905,7 @@ fn list() -> Json {
             "checked_by": form.check.as_ref().and_then(|c| c.by.as_ref()),
             "questions": form.questions.len(),
             "kinds": form.kinds.iter().map(Kind::id).collect::<Vec<_>>(),
+            "reads_from": near::hosts(&form),
             "reads_own_file": own_file::of(&form).map(|own| own.place.map_or_else(|why| why, |place| place.name())),
             "file": k.own.then(|| store::path_of(&k.id).ok()).flatten().map(|p| p.display().to_string()),
         })
@@ -1924,7 +1940,8 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
             + &data["left_out_by_the_filter"].as_array().into_iter().flatten().map(|l| format!(". {} {} {} {}{}", tr("Het filter laat weg:", "The filter leaves out"), l["objects"], tr("van de", "of"), l["of"],
                 if l["looked"] == "around-the-sample" { tr(" objecten rond het voorbeeld", " objects around the sample") } else { tr(" objecten in de hele laag", " objects in the whole layer") })).collect::<String>()
             + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
-        "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved")),
+        "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved"))
+            + &if count("reads_from") == 0 { String::new() } else { format!(". {} {}", tr("Het leest van:", "It reads from:"), data["reads_from"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")) },
         "GIS_FORM_FILE" => format!("{} {} {}. {}", text("form"), tr("leest op deze computer", "reads on this computer"), text("reads_own_file"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_ALLOW" => format!("{} {} {}. {}", text("form"), tr("mag op deze computer lezen van", "may read, on this computer, from"), text("may_read"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
@@ -1964,19 +1981,19 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
         "GIS_FORM_LIST" => answer(Ok(list()), tr("Eigen bronnen", "Own sources")),
         "GIS_FORM_FIND" | "GIS_FORM_DRAFT" | "GIS_FORM_TERMS" | "GIS_FORM_CHECK" | "GIS_FORM_SAVE" | "GIS_FORM_PAGE" => {
             crate::bridge::spawn_command(move || {
-                let none = || false;
+                let closed = crate::bridge::works_for_a_closed_drawing;
                 let outcome = match verb.as_str() {
                     "GIS_FORM_FIND" => match args.str("ADDRESS") {
                         Some(address) => find(address, args.str("SEARCH"), here, by_a_person),
                         None => Err(failed("ADDRESS=…")),
                     },
-                    "GIS_FORM_DRAFT" => draft_form(&args, here, by_a_person, &none),
+                    "GIS_FORM_DRAFT" => draft_form(&args, here, by_a_person, &closed),
                     "GIS_FORM_CHECK" => match (args.str("FORM"), args.str("BY").filter(|b| !b.trim().is_empty())) {
-                        (Some(reference), Some(by)) => check(reference, by, args.str("VALUES"), &none),
+                        (Some(reference), Some(by)) => check(reference, by, args.str("VALUES"), &closed),
                         _ => Err(failed(tr("FORM=<id of bestand> BY=<wie controleert>", "FORM=<id or file> BY=<who checks>"))),
                     },
                     "GIS_FORM_TERMS" => match args.str("FORM") {
-                        Some(reference) => terms_of(reference, &none),
+                        Some(reference) => terms_of(reference, &closed),
                         None => Err(failed("FORM=<id or file>")),
                     },
                     "GIS_FORM_SAVE" => match args.str("FORM") {

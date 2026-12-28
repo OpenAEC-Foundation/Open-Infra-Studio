@@ -49,6 +49,9 @@
   "crs": "EPSG:32188",
   "delivery": "objects",
   "filled_by": "agent-north-america",
+  "follows": [
+    "https://montreal-prod.storage.googleapis.com/"
+  ],
   "form": 1,
   "id": "ca-montreal-manhole",
   "layers": [

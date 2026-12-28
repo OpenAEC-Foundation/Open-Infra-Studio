@@ -143,7 +143,7 @@ fn heights_come_from_the_sheets_an_index_names_also_across_two_systems() {
     });
     let form = form(json!({
         "technique": "cog", "url": format!("{host}/index.geojson"), "delivery": "heights", "subject": "height", "crs": "EPSG:25832", "cell": CELL,
-        "sheets": {"link": "file", "sheet_crs": {"field": "zone", "map": {"32": "EPSG:25832", "33": "EPSG:25833"}}},
+        "find": [{"technique": "file", "link": "file", "link_crs": {"field": "zone", "map": {"32": "EPSG:25832", "33": "EPSG:25833"}}}],
         "meaning": {"model": "ground", "properties": {"height": {"unit": "m", "datum": "EPSG:7837", "band": 1}},
             "evidence": {"model": evidence("ground"), "properties.height": evidence("height"), "properties.height.unit": evidence("metres"), "properties.height.datum": evidence("DHHN2016")}}
     }));

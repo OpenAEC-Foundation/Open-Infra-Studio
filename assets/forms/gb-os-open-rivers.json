@@ -64,6 +64,9 @@
   "crs": "EPSG:27700",
   "delivery": "objects",
   "filled_by": "agent-ceuk",
+  "follows": [
+    "https://omseprd1stdstordownload.blob.core.windows.net/"
+  ],
   "form": 1,
   "id": "gb-os-open-rivers",
   "label": {

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,6 +47,7 @@ pub struct Fetched {
     pub content_crs: Option<String>,
     pub body: Vec<u8>,
     pub url: String,
+    pub retry_after: Option<u64>,
 }
 
 impl Fetched {
@@ -566,6 +567,13 @@ pub struct Caller {
     own: Option<OwnFile>,
     guessing: bool,
     way: Way,
+    signed: Option<Arc<Mutex<Signed>>>,
+}
+
+#[derive(Debug, Default)]
+struct Signed {
+    filed_under: BTreeMap<String, String>,
+    secrets: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -594,7 +602,7 @@ impl Way {
 }
 
 impl Caller {
-    pub const ANONYMOUS: Caller = Caller { credential: None, own: None, guessing: false, way: Way::AsTyped };
+    pub const ANONYMOUS: Caller = Caller { credential: None, own: None, guessing: false, way: Way::AsTyped, signed: None };
 
     pub fn no_nearer_than(up_to: Nearness) -> Caller {
         Caller { way: Way::NoNearerThan(up_to), ..Caller::ANONYMOUS }
@@ -609,7 +617,7 @@ impl Caller {
     }
 
     pub fn along(self, routes: Routes) -> Caller {
-        Caller { way: Way::Of(Arc::new(routes)), ..self }
+        Caller { way: Way::Of(Arc::new(routes)), signed: self.signed.or_else(|| Some(Arc::default())), ..self }
     }
 
     pub fn to_any_page(&self) -> Caller {
@@ -634,7 +642,24 @@ impl Caller {
     pub fn filed_under(&self, url: &str) -> String {
         match self.own.as_ref().and_then(|own| own.asked_for(url)) {
             Some(Ok(place)) => format!("file:{}", place.path.display()),
-            _ => url.to_owned(),
+            _ => self.signed().and_then(|signed| signed.filed_under.get(url).cloned()).unwrap_or_else(|| url.to_owned()),
+        }
+    }
+
+    fn signed(&self) -> Option<std::sync::MutexGuard<'_, Signed>> {
+        self.signed.as_ref().map(|signed| signed.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn note_signed(&self, url: &str) {
+        if let Some((mut signed, query)) = self.signed().zip(url.split_once('?').map(|(_, query)| query).filter(|_| is_signed(url))) {
+            signed.secrets.extend(std::iter::once(query).chain(signing_pairs(query).map(|(_, value)| value)).flat_map(|text| [text.to_owned(), crate::sources::recognise::decoded(text)]).filter(|text| text.len() >= SHORTEST_SIGNATURE));
+        }
+    }
+
+    pub fn file_signed(&self, url: &str, name: &str) {
+        self.note_signed(url);
+        if let Some(mut signed) = self.signed() {
+            signed.filed_under.insert(url.to_owned(), name.to_owned());
         }
     }
 
@@ -643,7 +668,11 @@ impl Caller {
     }
 
     pub fn clean(&self, text: &str) -> String {
-        self.credential.as_ref().map_or_else(|| text.to_owned(), |c| c.secret.hidden_in(text))
+        let without_key = self.credential.as_ref().map_or_else(|| text.to_owned(), |c| c.secret.hidden_in(text));
+        let Some(signed) = self.signed() else { return without_key };
+        let mut longest_first: Vec<&String> = signed.secrets.iter().collect();
+        longest_first.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+        longest_first.into_iter().fold(without_key, |text, secret| if text.contains(secret.as_str()) { text.replace(secret.as_str(), "…") } else { text })
     }
 
     pub fn is_secret_in(&self, text: &str) -> bool {
@@ -652,6 +681,11 @@ impl Caller {
 
     pub fn without_key(&self, url: &str) -> String {
         self.credential.as_ref().map_or_else(|| url.to_owned(), |c| c.taken_out_of(url))
+    }
+
+    pub fn to_be_kept(&self, url: &str) -> String {
+        let url = self.without_key(url);
+        if is_signed(&url) { url.split('?').next().unwrap_or_default().to_owned() } else { url }
     }
 
     fn cleaned(&self, error: Error) -> Error {
@@ -765,7 +799,10 @@ impl Caller {
             response.extensions_mut().insert(Asked { url: at.clone(), asking });
             let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308).then(|| said_in(&response, "location")).flatten();
             match onward {
-                Some(location) => next = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
+                Some(location) => {
+                    next = joined(&at, &location).ok_or_else(|| unreadable(&at))?;
+                    self.note_signed(&next);
+                }
                 None => return self.opened(response),
             }
         }
@@ -801,6 +838,7 @@ impl Caller {
         let status = response.status().as_u16();
         let content_type = said_in(&response, "content-type").unwrap_or_default().to_ascii_lowercase();
         let content_crs = said_in(&response, "content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
+        let retry_after = said_in(&response, "retry-after").and_then(|v| retry_after(&v, chrono::Utc::now()));
         let reached = self.reached(&response);
         let body = response.body_mut().with_config();
         let from = body.limit(if most.is_some() { u64::MAX } else { MAX_BODY }).reader();
@@ -811,7 +849,7 @@ impl Caller {
         if body.len() <= LARGEST_FIREWALL_PAGE && is_firewall_page(&String::from_utf8_lossy(&body)) {
             return Err(self.left_alone(&asked, self.refused(status, &reached, &decode_text(body))));
         }
-        Ok(Fetched { content_type, content_crs, body, url: reached })
+        Ok(Fetched { content_type, content_crs, body, url: reached, retry_after })
     }
 
     fn ask(&self, url: &str, headers: &[(&str, &str)]) -> Result<Response, Error> {
@@ -1056,6 +1094,20 @@ pub(super) fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, Erro
 
 pub(super) fn content_length(url: &str) -> Result<u64, Error> {
     Caller::ANONYMOUS.content_length(url)
+}
+
+const SHORTEST_SIGNATURE: usize = 12;
+
+fn signing_pairs(query: &str) -> impl Iterator<Item = (&str, &str)> {
+    let signs = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        ["signature", "credential", "token", "hmac"].iter().any(|word| name.contains(word)) || matches!(name.as_str(), "sig" | "policy" | "key-pair-id" | "hdnea" | "hdnts" | "awsaccesskeyid" | "googleaccessid")
+    };
+    query.split('&').filter_map(|pair| pair.split_once('=')).filter(move |(name, _)| signs(name))
+}
+
+pub fn is_signed(url: &str) -> bool {
+    url.split_once('?').is_some_and(|(_, query)| signing_pairs(query).any(|(_, value)| value.len() >= SHORTEST_SIGNATURE))
 }
 
 pub fn origin(url: &str) -> Option<String> {

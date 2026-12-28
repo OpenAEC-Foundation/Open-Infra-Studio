@@ -16,7 +16,7 @@ use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, flat};
 use crate::sources::form::Filter;
-use crate::sources::sheets::Index;
+use crate::sources::find::Finder;
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
 use crate::sources::{gml, recognise};
@@ -201,7 +201,7 @@ fn unreadable(head: &[u8]) -> Option<String> {
     Some(what.to_owned())
 }
 
-pub(super) fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     hex::encode(&ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref()[..12])
 }
 
@@ -362,9 +362,9 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let _ = std::fs::remove_dir_all(folder.join("unpacked"));
     let file = format!("data.{kind}");
     std::fs::rename(&partial, folder.join(&file)).map_err(fault)?;
-    let from = if got.from == url { got.from } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
+    let from = if got.from == url { server.caller().to_be_kept(&url) } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
     let about = About {
-        url: server.caller().without_key(&url),
+        url: server.caller().to_be_kept(&url),
         from,
         at: now(),
         size: got.size,
@@ -498,7 +498,7 @@ fn layers_called(server: &Server, url: &str) -> Result<(Copy, Vec<Layer>, String
                     found.push(Layer { name: name.clone(), path: path.clone(), table: None });
                 }
             }
-            Ok((Copy::of_taken(server.caller().without_key(url), &taken), found, taken.said))
+            Ok((Copy::of_taken(server.caller().to_be_kept(url), &taken), found, taken.said))
         }
         zipped::Source::Other(copy) => {
             copy.readable()?;
@@ -1056,7 +1056,12 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let first = listed_here(server, None)?.map(first_of).transpose()?;
+        let alone = !server.form.find.is_empty() && !Finder::stated(server.form, "").depends_on_the_area();
+        let first = match listed_here(server, None)? {
+            Some(listed) => Some(first_of(listed)?),
+            None if alone => found_here(server)?.and_then(|found| found.into_iter().next()),
+            None => None,
+        };
         let url = first.as_ref().unwrap_or(&server.form.url);
         let size = server.caller().content_length(url).ok();
         let cached = std::fs::read(folder_of(server, url).join(ABOUT)).is_ok();
@@ -1082,7 +1087,7 @@ impl Technique for Reader {
         if let Some(first) = listed_here(server, server.area.as_ref())?.map(first_of).transpose()? {
             return Ok(Offered { count: None, extent: None, ..described(server, &first)? });
         }
-        let Some(first) = sheets_here(server)? else {
+        let Some(first) = found_here(server)? else {
             let described = described(server, &server.form.url)?;
             return Ok(Offered { name: asked.unwrap_or_else(|| described.name.clone()), ..described });
         };
@@ -1109,7 +1114,7 @@ impl Technique for Reader {
             return Ok(Box::new(first?));
         }
         let mut several = several(server, &files_here(server)?)?;
-        several.whole = server.form.sheets.is_none() && several.parts.iter().all(|part| matches!(part, Delivered::Whole(_)));
+        several.whole = !Finder::stated(server.form, "").depends_on_the_area() && several.parts.iter().all(|part| matches!(part, Delivered::Whole(_)));
         Ok(Box::new(several))
     }
 
@@ -1156,7 +1161,7 @@ fn not_too_many(files: Vec<String>) -> Result<Vec<String>, Fault> {
 }
 
 fn files_here(server: &Server) -> Result<Vec<String>, Fault> {
-    let files = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
+    let files = found_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
     if files.is_empty() {
         return Err(names_no_file());
     }
@@ -1208,10 +1213,16 @@ pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String
     Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
 }
 
-fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
-    let Some(sheets) = &server.form.sheets else { return Ok(None) };
-    let area = server.area.clone().or_else(|| sample_of(server)).ok_or_else(|| tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area."))?;
-    Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(|links| Some(links.into_iter().map(|link| link.url).collect()))
+fn found_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
+    if server.form.find.is_empty() {
+        return Ok(None);
+    }
+    let area = server.area.clone().or_else(|| sample_of(server));
+    let mut finder = Finder::stated(server.form, area.as_ref().map_or("", |area| &area.crs));
+    if area.is_none() && finder.depends_on_the_area() {
+        return Err(tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area.").into());
+    }
+    finder.touching(server, area.map_or([0.0; 4], |area| area.bbox)).map(|found| Some(found.into_iter().map(|one| one.url).collect()))
 }
 
 enum Delivered<'a> {

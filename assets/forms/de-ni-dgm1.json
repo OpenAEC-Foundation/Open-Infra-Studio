@@ -51,6 +51,9 @@
     }
   },
   "filled_by": "agent-east",
+  "follows": [
+    "https://dgm1.s3.eu-de.cloud-object-storage.appdomain.cloud/"
+  ],
   "form": 1,
   "id": "de-ni-dgm1",
   "label": {
