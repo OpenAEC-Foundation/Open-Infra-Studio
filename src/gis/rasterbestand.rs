@@ -378,7 +378,7 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let file = super::raster::save_unless_there(&img, &dir, &name, false)?;
             let placed = PlacedImage::of(&img, file.clone(), bbox);
             let group = bridge::file_source(path);
-            let layer = bridge::gis_layer("GIS", &name);
+            let layer = bridge::file_layer(&group, &name)?;
             let label = format!("Raster {name}");
             let refreshed = bridge::with_import_undo(&label, || {
                 bridge::ensure_layer(&layer, ocs_plugin_api::host::codec::Color::ByLayer);
@@ -424,7 +424,7 @@ fn heights(site: &Site, grid: &Grid, (known, crs): (bool, &str), name: &str, gro
     let placement = super::crs::Placement::start();
     let (shade, sbbox) = to_site(&placement, site, shade, bbox, crs)?;
     let file = super::raster::save_unless_there(&shade, dir, &format!("{name}_relief"), false)?;
-    let relief_layer = bridge::gis_layer("GIS", &format!("{name} relief"));
+    let relief_layer = bridge::file_layer(group, &format!("{name} relief"))?;
     let mut ents = emit::images(site, &[PlacedImage::of(&shade, file, sbbox)], &relief_layer, f, 0);
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
     let levels = terrain::levels((lo, hi), interval);
@@ -540,7 +540,8 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     crate::civiel::api::note("crs", crs.clone());
     crate::civiel::api::note("rcs", file.to_string_lossy().into_owned());
     let p = file.to_string_lossy().into_owned();
-    let attached = bridge::attach_imported_cloud(&p, &bridge::gis_layer("GIS", stem), &bridge::file_source(path), None, placement.position_of_a_file(crs_from != "project", &crs, &site.crs))?;
+    let group = bridge::file_source(path);
+    let attached = bridge::attach_imported_cloud(&p, &bridge::file_layer(&group, stem)?, &group, None, placement.position_of_a_file(crs_from != "project", &crs, &site.crs))?;
     let thinned = if stride > 1 { crate::civiel::puntenwolk::trf!(", elke {}e", ", every {}th", stride) } else { String::new() };
     let summary = crate::civiel::puntenwolk::trf!(
         "{}: {} van {} punten ({} uit {}{}) gekoppeld als {}.",

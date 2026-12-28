@@ -1012,7 +1012,6 @@ mod tests {
                     placed.extend(entities);
                     PluginResponse::Handles(handles)
                 }
-                PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                 PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                 PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                 _ => PluginResponse::Ok,

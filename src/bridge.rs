@@ -4434,26 +4434,23 @@ impl Claims {
         }
     }
 
-    fn unique(&self) -> Result<Option<&String>, String> {
-        let first = self.own.first();
-        if self.own.len() > 1 || first.is_some_and(|s| self.other.contains(&normalize_name(s))) {
-            return Err(ambiguous_import());
-        }
-        Ok(first)
+    fn taken(&self, name: &str) -> bool {
+        self.other.contains(&normalize_name(name))
+    }
+
+    fn known(&self, plain: &str) -> Option<&String> {
+        self.own.get(plain).or_else(|| self.own.first().filter(|_| self.own.len() == 1))
     }
 
     fn resolve(&self, plain: &str, key: &str) -> Result<String, String> {
-        let occupied = self.other.contains(&normalize_name(plain));
-        if self.own.contains(plain) {
-            return if occupied { Err(ambiguous_import()) } else { Ok(plain.to_owned()) };
-        }
-        if !occupied && self.own.is_empty() {
+        let occupied = self.taken(plain);
+        if self.own.contains(plain) || !occupied && self.own.is_empty() {
             return Ok(plain.to_owned());
         }
         let mut available = (!occupied).then(|| plain.to_owned());
         for i in 0..32 {
             let name = coded(plain, &format!("{key}/{plain}/{i}"), 60);
-            if self.other.contains(&normalize_name(&name)) {
+            if self.taken(&name) {
                 continue;
             }
             if self.own.is_empty() || self.own.contains(&name) {
@@ -4487,42 +4484,21 @@ impl ImportNames {
             },
             ..Self::default()
         };
-        let matches = |group: &str, service: Option<&str>, contains: bool, count: usize| -> Result<bool, String> {
-            let Some((server, _)) = web else { return Ok(group == source) };
-            if group.split('-').next() != source.split('-').next() || service != Some(server) || !contains {
-                return Ok(false);
-            }
-            if count != 1 {
-                return Err(ambiguous_import());
-            }
-            Ok(true)
+        let matches = |group: &str, service: Option<&str>, asked: bool| match web {
+            Some((server, _)) => asked && service == Some(server) && group.split('-').next() == source.split('-').next(),
+            None => group == source,
         };
         let topic = web.map(|(_, topic)| topic).unwrap_or_default();
-        let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let listed = match request(PluginRequest::ListXRecords { dictionary_path: path.clone() })? {
-            PluginResponse::XRecordNames(Ok(names)) => names,
-            PluginResponse::XRecordNames(Err(e)) if e == format!("dictionary {:?} does not exist", SITE_DICT[0]) => Vec::new(),
-            PluginResponse::XRecordNames(Err(e)) => return Err(e),
-            _ => return Err(ambiguous_import()),
-        };
-        let imports: Vec<&str> = listed.iter().map(String::as_str).filter(|n| n.starts_with(IMPORT_RECORD)).collect();
-        for batch in imports.chunks(32) {
-            let mut fetched = xrecords_fetch(&path, batch).unwrap_or_default();
-            for &id in batch {
-                let json = fetched.remove(id).flatten().map(record_text).filter(|text| !text.is_empty())
-                    .or_else(|| json_record_read(id)).ok_or_else(ambiguous_import)?;
-                let record: ImportRecord = serde_json::from_str(&json).map_err(|_| ambiguous_import())?;
-                let same = matches(&record.source, record.service.as_deref(), record.asked.contains_key(topic), record.asked.len())?;
-                names.include(&record.source, same, record.layers.keys());
-            }
+        for record in ImportRecord::those_readable()? {
+            let same = matches(&record.source, record.service.as_deref(), record.asked.contains_key(topic));
+            names.include(&record.source, same, record.layers.keys());
         }
-        STEP_IMPORTS.with(|step| -> Result<(), String> {
+        STEP_IMPORTS.with(|step| {
             for ((group, service), write) in step.borrow().iter().flat_map(|step| &step.sources) {
-                let same = matches(group, service.as_deref(), write.asked.contains_key(topic), write.asked.len())?;
+                let same = matches(group, service.as_deref(), write.asked.contains_key(topic));
                 names.include(group, same, write.drawn_on.keys());
             }
-            Ok(())
-        })?;
+        });
         Ok(names)
     }
 
@@ -4534,24 +4510,30 @@ impl ImportNames {
     }
 
     pub(crate) fn layer(&self, name: &str) -> Result<String, String> {
+        if name.contains(char::is_whitespace) && !self.layers.own.contains(name) && self.layers.taken(name) {
+            return self.layers.resolve(&crate::emit::clean_name(name), &self.key);
+        }
         self.layers.resolve(name, &self.key)
     }
 
     pub(crate) fn can_adopt(&self, layer: &str) -> bool {
-        self.layers.own.is_empty() && !self.layers.other.contains(&normalize_name(layer))
+        self.layers.own.is_empty() && !self.layers.taken(layer)
     }
 
     pub(crate) fn web(&self, layer: &str, source: &str) -> Result<(String, String), String> {
-        match (self.layers.unique()?, self.sources.unique()?) {
-            (Some(old), Some(group)) => Ok((old.clone(), group.clone())),
-            (None, None) => Ok((self.layer(layer)?, self.sources.resolve(source.trim(), &self.key)?)),
-            _ => Err(ambiguous_import()),
-        }
+        let layer = self.layers.known(layer).map_or_else(|| self.layer(layer), |known| Ok(known.clone()))?;
+        let source = source.trim();
+        let group = self.sources.known(source).map_or_else(|| self.sources.resolve(source, &self.key), |known| Ok(known.clone()))?;
+        Ok((layer, group))
     }
 }
 
 pub(crate) fn gis_layer(prefix: &str, raw: &str) -> String {
     import_layer(&crate::emit::layer_name(prefix, raw), &crate::emit::spaced_layer_name(prefix, raw))
+}
+
+pub(crate) fn file_layer(source: &str, raw: &str) -> Result<String, String> {
+    ImportNames::read(source, None)?.layer(&gis_layer("GIS", raw))
 }
 
 pub(crate) fn map_layer(prefix: &str, raw: &str) -> (String, Option<String>) {
