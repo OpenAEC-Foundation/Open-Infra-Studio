@@ -7,11 +7,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::lang::tr;
-use crate::sources::form::{Delivery, Form, Subject};
+use crate::sources::form::{Delivery, Form, RenamedKind, Subject};
+use crate::sources::form_file;
+use crate::things::kinds::{Kind, Kinds};
 
 static SHIPPED: LazyLock<Vec<(Form, bool)>> = LazyLock::new(|| {
     let texts: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/forms.rs"));
-    texts.iter().filter_map(|(_, text)| Form::parse(text, crate::sources::forms::kinds()).ok().map(|form| { let checked = crate::sources::forms::checked(&form, text); (form, checked) })).collect()
+    let kinds = Kinds::shipped().unwrap_or_default();
+    texts.iter().filter_map(|(_, text)| Form::parse(text, &kinds).ok().map(|form| { let checked = crate::sources::forms::checked(&form, text); (form, checked) })).collect()
 });
 
 const BEFORE_THINGS: [&str; 2] = ["ahn4", "terrain-tiles"];
@@ -41,7 +44,7 @@ impl Kept {
             words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
             id: form.id.clone(),
             delivery: form.delivery,
-            subject: form.about(crate::sources::forms::kinds()),
+            subject: form.about(),
             coverage: form.coverage.as_ref().map(|c| c.bbox),
             key: form.key.as_ref().map(|k| k.name.clone()),
             terms: form.terms_note(),
@@ -60,6 +63,63 @@ fn folder(finished: bool) -> PathBuf {
 
 fn own_folders() -> impl Iterator<Item = bool> {
     [true, false].into_iter().filter(|_| crate::settings::things())
+}
+
+fn own_kind_files() -> PathBuf {
+    folder(true).join("kinds")
+}
+
+fn kinds_in(folder: &Path) -> (Kinds, Vec<String>) {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    let (mut kinds, mut unread) = (Kinds::default(), Vec::new());
+    for path in files {
+        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| Kind::parse(&text));
+        match read.and_then(|kind| kinds.clone().with(vec![kind])) {
+            Ok(more) => kinds = more,
+            Err(e) => unread.push(format!("{}: {e}", path.display())),
+        }
+    }
+    (kinds, unread)
+}
+
+pub fn own_kinds() -> (Kinds, Vec<String>) {
+    if crate::settings::things() { kinds_in(&own_kind_files()) } else { Default::default() }
+}
+
+pub fn kinds() -> Kinds {
+    Kinds::shipped().unwrap_or_default().beneath(own_kinds().0)
+}
+
+pub fn kinds_of_file(path: &Path) -> Result<Kinds, String> {
+    let whole = |path: &Path| path.canonicalize().ok();
+    let beside = whole(path).and_then(|path| path.parent().map(Path::to_owned));
+    let Some(beside) = beside.filter(|beside| ![true, false].into_iter().any(|finished| whole(&folder(finished)).as_ref() == Some(beside))) else { return Ok(kinds()) };
+    match kinds_in(&beside.join("kinds")) {
+        (theirs, unread) if unread.is_empty() => Ok(kinds().beneath(theirs.beside_the_form())),
+        (_, unread) => Err(unread.join("; ")),
+    }
+}
+
+pub fn from_file(path: &Path) -> Result<Form, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Form::parse(&text, &kinds_of_file(path)?)
+}
+
+pub fn is_checked_file(form: &Form, path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| crate::sources::forms::checked(form, &text))
+}
+
+pub(super) fn install(kinds_of_the_form: &Kinds) -> Result<Vec<PathBuf>, String> {
+    let here = kinds();
+    let new: Vec<(PathBuf, &Kind)> = kinds_of_the_form.iter().filter(|kind| here.get(&kind.id()).is_none()).map(|kind| (own_kind_files().join(format!("{}.json", kind.id())), kind)).collect();
+    if let Some((path, _)) = new.iter().find(|(path, _)| path.exists()) {
+        return Err(format!("{} · {}", path.display(), tr("dit bestand staat er al maar is niet als soort te lezen; herstel het of haal het weg", "this file is already there but cannot be read as a kind; repair it or remove it")));
+    }
+    for (path, kind) in &new {
+        write(path, kind)?;
+    }
+    Ok(new.into_iter().map(|(path, _)| path).collect())
 }
 
 fn file(id: &str, finished: bool) -> Result<PathBuf, String> {
@@ -90,15 +150,32 @@ fn write_bytes(path: &Path, json: &[u8]) -> Result<(), String> {
     std::fs::write(&temporary, json).and_then(|()| std::fs::rename(&temporary, path)).map_err(|e| e.to_string())
 }
 
-pub(super) fn save_checked(id: &str, text: &str) -> Result<PathBuf, String> {
-    let path = file(id, true)?;
-    write_bytes(&path, text.as_bytes())?;
-    let _ = std::fs::remove_file(file(id, false)?);
-    Ok(path)
+pub(super) struct Saved {
+    pub path: PathBuf,
+    pub kinds: Vec<PathBuf>,
+    pub renamed: Vec<RenamedKind>,
+}
+
+pub(super) fn save_checked(form: &Form, text: &str) -> Result<Saved, String> {
+    let path = file(&form.id, true)?;
+    let (mut own, renamed) = form.among(&kinds());
+    let installed = install(&own.kinds)?;
+    if renamed.is_empty() {
+        write_bytes(&path, text.as_bytes())?;
+    } else {
+        let digests = own.digests_of_its_kinds();
+        own.check.get_or_insert_default().kinds = digests;
+        let mut document = serde_json::to_value(&own).map_err(|e| e.to_string())?;
+        document["check"]["digest"] = form_file::digest_of(&document).into();
+        write(&path, &document)?;
+    }
+    let _ = std::fs::remove_file(file(&form.id, false)?);
+    Ok(Saved { path, kinds: installed, renamed })
 }
 
 pub fn keep(form: &Form) -> Result<PathBuf, String> {
     let path = file(&form.id, false)?;
+    install(&form.kinds)?;
     write(&path, form)?;
     Ok(path)
 }
@@ -135,11 +212,11 @@ fn finished(saved: bool, form: &Form, text: &str) -> bool {
 }
 
 pub fn open(id: &str) -> Result<(Form, bool), String> {
-    let mut own = None;
+    let (mut own, kinds) = (None, kinds());
     for saved in own_folders() {
         let path = file(id, saved)?;
         if let Ok(text) = std::fs::read_to_string(&path) {
-            match serde_json::from_str::<Form>(&text) {
+            match form_file::stored(&text, &kinds) {
                 Ok(form) if finished(saved, &form, &text) => return Ok((form, true)),
                 read => own = own.or(Some(read.map(|form| (form, false)).map_err(|e| format!("{} · {e}", path.display())))),
             }
@@ -190,7 +267,7 @@ pub fn delete(id: &str) -> Result<(), String> {
 }
 
 pub fn list() -> Vec<Kept> {
-    let mut kept = Vec::new();
+    let (mut kept, kinds) = (Vec::new(), kinds());
     for saved in own_folders() {
         let Ok(entries) = std::fs::read_dir(folder(saved)) else { continue };
         for entry in entries.flatten() {
@@ -198,7 +275,7 @@ pub fn list() -> Vec<Kept> {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Form>(&t).ok().map(|f| (f, t))) else { continue };
+            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| form_file::stored(&t, &kinds).ok().map(|f| (f, t))) else { continue };
             let finished = finished(saved, &form, &text);
             kept.push(Kept::of(&form, finished, true));
         }

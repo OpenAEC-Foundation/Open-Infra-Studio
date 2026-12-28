@@ -446,10 +446,10 @@ fn labels_apart(d: &Drawing, writes: &mut [Write]) -> Result<(), String> {
 }
 
 fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Followed), String> {
-    commit_with(label, cause, writes, || Ok(()))
+    commit_with(label, cause, writes, Kinds::default(), || Ok(()))
 }
 
-pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Followed), String> {
+pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, brought: Kinds, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Followed), String> {
     bridge::as_one_step(label, || {
         let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
         let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
@@ -472,10 +472,13 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
         let mut j = journal::read(&bridge::xrecords_read(&path(journal::PATH), &wanted)?)?;
         let person = super::person()?;
         let new_here = writes.iter().filter_map(|w| Some((w.id, w.record.as_ref()?.kind.as_str()))).filter(|(id, kind)| j.checkpoint.kind_of(id) != Some(*kind)).map(|(_, kind)| kind).collect();
-        let definitions = copies::definitions(&new_here)?;
+        let definitions = copies::definitions(&new_here, brought)?;
         let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
         let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
         bridge::open_step(label)?;
+        if !definitions.is_empty() {
+            bridge::xrecords_write(&path(copies::KIND_PATH), definitions)?;
+        }
         bridge::learn_model_space();
         super::follow::reindex(&in_place);
         let planned = match adds.is_empty() {
@@ -525,11 +528,8 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             });
             let mut update = in_place;
             update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
-            bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+            bridge::entity_batches(update, |batch| bridge::update_drawn(label, batch).map(drop))?;
             also()?;
-            if !definitions.is_empty() {
-                bridge::xrecords_write(&path(copies::KIND_PATH), definitions)?;
-            }
             bridge::xrecords_write(&path(journal::PATH), records)?;
             super::schema::state()?;
             let followed = match views.zip(view_added) {

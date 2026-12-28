@@ -48,6 +48,7 @@ pub fn slug(text: &str) -> String {
 pub fn start(spot: &Spot) -> Form {
     let listed = spot.technique == "file" && ["*", form::NEWEST].iter().any(|mark| form::folder_and_file(&spot.url).1.contains(mark));
     Form {
+        kinds: Default::default(),
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,

@@ -383,7 +383,7 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
         let crs = header.map(|h| h.crs.as_str()).filter(|c| !c.is_empty()).unwrap_or(fallback_crs);
         let transform = form.placing(layer, &Placement::default(), crs.into(), &site.crs)?;
         let features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
-        let outcome = meaning::objects(form, layer, &here.kinds, &features)?;
+        let outcome = meaning::objects(form, layer, &form.kinds, &features)?;
         for thing in outcome.things {
             let i = list[thing.row].0;
             let r = here.things[i].record.as_ref().ok_or("record")?;
@@ -559,7 +559,7 @@ pub(crate) fn placed_by_another_conversion(doc: &CadDocument, headers: &HashMap<
             let Some((_, entries)) = bridge::xrecords_read(&originals::path(&delivery), &[&originals::row_name(originals::row_of(row))])?.into_iter().next() else { continue };
             let Some((_, feature)) = originals::read_row(&entries)?.into_iter().nth(row as usize % originals::ROWS) else { continue };
             let feature = [serde_json::from_str(&feature).unwrap_or(Json::Null)];
-            let outcome = meaning::objects(form, layer, &kinds, &feature)?;
+            let outcome = meaning::objects(form, layer, &form.kinds, &feature)?;
             let Some(shape) = outcome.things.first().and_then(|t| compare::shape_of(t, &|x, y| transform.apply([x, y])).ok()) else { continue };
             apart.push(drawn_elsewhere(&drawn_corners(doc, thing), &shape, kind, &areas, &borders, metres).unwrap_or(0.0));
         }
@@ -604,7 +604,7 @@ fn status_value(s: Status) -> Value {
 pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<(Json, String), String> {
     let started = Instant::now();
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
-    let here = Here::read()?;
+    let mut here = Here::read()?;
     let mut timings: BTreeMap<&str, u64> = BTreeMap::from([("read_ms", started.elapsed().as_millis() as u64)]);
     let wanted = a.str("FORM");
     let project = project_area(&site);
@@ -629,10 +629,10 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         return Err(tr("Er staan geen objecten uit een bron in deze tekening.", "There are no objects from a source in this drawing.").into());
     }
     let file = match wanted.filter(|w| std::path::Path::new(w).is_file()) {
-        Some(f) => Some(Form::parse(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?, &here.kinds)?),
+        Some(f) => Some(crate::sources::store::from_file(std::path::Path::new(f))?),
         None => None,
     };
-    let named = |id: &str, layer: &str| -> Option<Result<Form, String>> {
+    let named = |here: &Here, id: &str, layer: &str| -> Option<Result<Form, String>> {
         if let Some(f) = &file {
             return (f.id == id).then(|| Ok(f.clone()));
         }
@@ -644,6 +644,14 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
     };
     let mut groups = Vec::new();
     let mut notes: Vec<String> = Vec::new();
+    for (form_id, layer) in members.keys() {
+        if let Some(Ok(form)) = named(&here, form_id, layer) {
+            let (form, renamed) = form.among(&here.kinds);
+            notes.extend(renamed.iter().filter(|kind| here.kinds.get(&kind.to).is_none()).map(|kind| format!("{form_id}: {}", kind.says())));
+            here.kinds = std::mem::take(&mut here.kinds).beneath(form.kinds);
+        }
+    }
+    let here = here;
     let mut failed: Vec<String> = Vec::new();
     let mut layers: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
     for (form_id, layer) in members.keys() {
@@ -652,8 +660,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
     let together: BTreeMap<&String, fetch::Together> = layers.into_iter().map(|(form_id, layers)| (form_id, fetch::Together::of(layers))).collect();
     for ((form_id, layer), list) in &members {
         let looked_at = (|| -> Result<Option<Group>, String> {
-            let Some(form) = named(form_id, layer) else { return Ok(None) };
-            let form = form?;
+            let Some(form) = named(&here, form_id, layer) else { return Ok(None) };
+            let (form, _) = form?.among(&here.kinds);
             if file.is_none() {
                 if let Some(drawn) = here.latest(form_id).filter(|drawn| drawn.revision < form.revision) {
                     let note = format!("{form_id}: {} {} {} {}", tr("deze tekening is gemaakt met uitgave", "this drawing was made with revision"), drawn.revision, tr("van dit formulier; er is gekeken met de nieuwere uitgave", "of this form; the newer revision was used, number"), form.revision);
@@ -736,7 +744,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
             let read_now = |(kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
                 let clock = Instant::now();
-                let mut outcome = meaning::objects(&form, layer, &here.kinds, &kept)?;
+                let mut outcome = meaning::objects(&form, layer, &form.kinds, &kept)?;
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
                 let transform = form.placing(layer, &placement, crs::Served { crs: &crs_new, stored: stored.as_deref() }, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
@@ -1761,7 +1769,10 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let started = Instant::now();
     let tab = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.tab_id;
     let look = LOOKED.lock().unwrap().remove(&tab).ok_or_else(|| tr("Kijk eerst wat er veranderd is: GIS_UPDATE.", "First look at what changed: GIS_UPDATE.").to_string())?;
-    let here = Here::read()?;
+    let mut here = Here::read()?;
+    for group in &look.groups {
+        here.kinds = std::mem::take(&mut here.kinds).beneath(group.form.kinds.clone());
+    }
     let read_ms = started.elapsed().as_millis() as u64;
     if here.journal.next != look.head {
         return Err(tr("De tekening is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The drawing changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
@@ -1914,7 +1925,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let label = tr("Open Infra: bijwerken uit de bron", "Open Infra: update from the source");
     let built_ms = started.elapsed().as_millis() as u64;
     let writes: Vec<change::Write> = writes.into_iter().map(Write::into_change).collect();
-    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied()), writes, || {
+    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied()), writes, here.kinds.clone(), || {
         let mut by_path: BTreeMap<Vec<String>, Vec<journal::Named>> = BTreeMap::new();
         for (p, named) in puts {
             by_path.entry(p).or_default().push(named);
@@ -1982,7 +1993,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         };
         let feature: Json = serde_json::from_str(&feature).map_err(|e| e.to_string())?;
-        let read = |layer: &str| -> Result<Option<meaning::Thing>, String> { Ok(meaning::objects(form, layer, &here.kinds, std::slice::from_ref(&feature))?.things.into_iter().next()) };
+        let read = |layer: &str| -> Result<Option<meaning::Thing>, String> { Ok(meaning::objects(form, layer, &form.kinds, std::slice::from_ref(&feature))?.things.into_iter().next()) };
         let recorded = Some(header.layer.clone()).filter(|l| !l.is_empty()).or_else(|| here.things.iter().filter_map(|o| o.record.as_ref()?.origin.as_ref()).find(|o| o.delivery == delivery).map(|o| o.layer.clone()));
         let read_as = match recorded {
             Some(layer) => read(&layer)?.map(|thing| (layer, thing)),
@@ -2098,7 +2109,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();
     let n = writes.len();
     let label = tr("Open Infra: opnieuw tekenen", "Open Infra: draw again");
-    let (seq, followed) = change::commit_with(label, Cause::Answer, writes.into_iter().map(Write::into_change).collect(), || Ok(()))?;
+    let (seq, followed) = change::commit_with(label, Cause::Answer, writes.into_iter().map(Write::into_change).collect(), Kinds::default(), || Ok(()))?;
     let mut says = format!("{} {}, {} ({} {seq})", tr("Opnieuw getekend uit de levering:", "Drawn again from the delivery:"), objects(n), tr("met correcties en ontwerp", "with corrections and design"), tr("wijziging", "change"));
     if lost > 0 {
         says.push_str(&format!(". {lost} {}", tr("hadden een zelf aangepaste vorm; die is niet bewaard en komt terug zoals geleverd", "had a shape you changed yourself; it was not kept and comes back as supplied")));

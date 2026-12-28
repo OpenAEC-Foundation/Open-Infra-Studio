@@ -1819,34 +1819,15 @@ pub(crate) struct Burst {
     pub deletes: Vec<(Vec<String>, String)>,
 }
 
-const HOST_ENTITY_BATCH: usize = 100_000;
+const HOST_ENTITY_BATCH: usize = 6_000;
 const HOST_XRECORD_BATCH: usize = 10_000;
 const HOST_HANDLE_BATCH: usize = 1_000_000;
-
-fn burst_batches(entities: Vec<EntityType>) -> Vec<Vec<EntityType>> {
-    let mut batches = Vec::new();
-    let mut chunk = Vec::new();
-    let mut bytes = 0;
-    for e in entities {
-        let size = estimated_size(&e);
-        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() == HOST_ENTITY_BATCH) {
-            batches.push(std::mem::take(&mut chunk));
-            bytes = 0;
-        }
-        bytes += size;
-        chunk.push(e);
-    }
-    if !chunk.is_empty() {
-        batches.push(chunk);
-    }
-    batches
-}
 
 fn burst_posts(b: Burst) -> Vec<PluginRequest> {
     let mut posts: Vec<PluginRequest> = b.linetypes.into_iter().map(|operation| PluginRequest::TableOperation { operation }).collect();
     posts.extend(b.layers.into_iter().map(PluginRequest::AddLayer));
-    posts.extend(burst_batches(b.entities).into_iter().map(PluginRequest::AddEntities));
-    posts.extend(burst_batches(b.replaced).into_iter().map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
+    posts.extend(batches(with_sizes(b.entities)).map(PluginRequest::AddEntities));
+    posts.extend(batches(with_sizes(b.replaced)).map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
     posts.extend(b.removes.chunks(HOST_HANDLE_BATCH).map(|handles| PluginRequest::RemoveEntities { handles: handles.to_vec() }));
     posts.extend(b.deletes.into_iter().map(|(dictionary_path, name)| PluginRequest::DeleteXRecord { dictionary_path, name }));
     posts.extend(b.creates.into_iter().map(|(dictionary_path, name, entries)| PluginRequest::CreateXRecord { dictionary_path, name, entries }));
@@ -2112,7 +2093,6 @@ pub fn select(handles: &[Handle]) -> Result<(), String> {
     if selected_at_the_start().is_some() {
         SELECTED_AT_THE_START.set(Some(handles.to_vec()));
     }
-    let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
 
@@ -2218,7 +2198,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
         let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
-        redraw();
+        note_unsaved_changes();
         Ok(removed)
     })
 }
@@ -2226,15 +2206,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = send_update(label, entities)?;
     if n > 0 {
-        redraw();
-    }
-    Ok(n)
-}
-
-fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = send_update(label, entities)?;
-    if n > 0 {
-        let _ = request(PluginRequest::SetDirty);
+        note_unsaved_changes();
     }
     Ok(n)
 }
@@ -2514,7 +2486,6 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
             fn drop(&mut self) {
                 STEP_IMPORTS.take();
                 if IMPORT_UNDO_OPEN.replace(false) {
-                    redraw_if_due();
                     let _ = request(PluginRequest::EndUndoGroup);
                 }
             }
@@ -2535,35 +2506,8 @@ fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
     }
 }
 
-const LONGEST_WITHOUT_REDRAW: std::time::Duration = std::time::Duration::from_secs(1);
-
-thread_local! {
-    static REDRAW_DUE: Arc<AtomicBool> = Arc::default();
-}
-
-fn redraw() {
-    let due = REDRAW_DUE.with(Arc::clone);
-    let first = !due.swap(true, Ordering::Relaxed);
-    if !IMPORT_UNDO_OPEN.get() {
-        redraw_if_due();
-    } else if first {
-        let redraw = carried(move || redraw_when(&due));
-        std::thread::spawn(move || {
-            std::thread::sleep(LONGEST_WITHOUT_REDRAW);
-            redraw();
-        });
-    }
-}
-
-fn redraw_if_due() {
-    REDRAW_DUE.with(|due| redraw_when(due));
-}
-
-fn redraw_when(due: &AtomicBool) {
-    if due.swap(false, Ordering::Relaxed) {
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
-    }
+fn note_unsaved_changes() {
+    send_ahead(PluginRequest::SetDirty);
 }
 
 fn finish_step() -> Result<(), String> {
@@ -2579,7 +2523,6 @@ fn finish_step() -> Result<(), String> {
     }
     flush_layer_groups(false);
     lay_the_backdrop();
-    redraw_if_due();
     back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
@@ -2710,15 +2653,8 @@ pub(crate) fn hold_writes() -> WritesHeld {
     WritesHeld(Some(held))
 }
 
-fn estimated_size(e: &EntityType) -> usize {
-    match e {
-        EntityType::Mesh(m) => 40 * m.vertices.len() + 48 * m.faces.len() + 2000,
-        EntityType::PolyfaceMesh(m) => 400 * (m.vertices.len() + m.faces.len()) + 2000,
-        EntityType::Polyline3D(p) => 300 * p.vertices.len() + 2000,
-        EntityType::LwPolyline(p) => 64 * p.vertices.len() + 2000,
-        EntityType::Hatch(_) => 20_000,
-        _ => 2000,
-    }
+fn sent_size(entity: &EntityType) -> usize {
+    bincode::serialized_size(entity).map_or(UNKNOWN_SIZE, |size| size as usize)
 }
 
 pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
@@ -2740,16 +2676,8 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
 }
 
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_entities)
-}
-
-pub(crate) fn update_drawn_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_in_place)
-}
-
-fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Vec<EntityType>) -> Result<usize, String>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        let refused = match update(label, entities.clone()) {
+        let refused = match update_entities(label, entities.clone()) {
             Ok(n) => return Ok(n),
             Err(e) => e,
         };
@@ -2760,7 +2688,7 @@ fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Ve
         if layers.relock.is_empty() {
             return Err(refused);
         }
-        update(label, entities)
+        update_entities(label, entities)
     })
 }
 
@@ -2881,7 +2809,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
                 Ok(removed)
             })?;
         }
-        redraw();
+        note_unsaved_changes();
         Ok(removed)
     })
 }
@@ -2904,27 +2832,24 @@ pub(crate) fn entity_batches(
     entities: Vec<EntityType>,
     send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
 ) -> Result<(), String> {
-    sized_batches(entities.into_iter().map(|entity| (estimated_size(&entity), entity)), send)
+    batches(with_sizes(entities)).try_for_each(send)
 }
 
-fn sized_batches(
-    entities: impl IntoIterator<Item = (usize, EntityType)>,
-    mut send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut chunk = Vec::new();
-    let mut bytes = 0;
-    for (size, entity) in entities {
-        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() >= 2000) {
-            send(std::mem::take(&mut chunk))?;
-            bytes = 0;
+fn with_sizes(entities: Vec<EntityType>) -> impl Iterator<Item = (usize, EntityType)> {
+    entities.into_iter().map(|entity| (sent_size(&entity), entity))
+}
+
+fn batches(entities: impl IntoIterator<Item = (usize, EntityType)>) -> impl Iterator<Item = Vec<EntityType>> {
+    let mut entities = entities.into_iter().peekable();
+    std::iter::from_fn(move || {
+        let (mut bytes, first) = entities.next()?;
+        let mut batch = vec![first];
+        while let Some((size, entity)) = entities.next_if(|(size, _)| batch.len() < HOST_ENTITY_BATCH && bytes + size <= batch_bytes()) {
+            bytes += size;
+            batch.push(entity);
         }
-        bytes += size;
-        chunk.push(entity);
-    }
-    if !chunk.is_empty() {
-        send(chunk)?;
-    }
-    Ok(())
+        Some(batch)
+    })
 }
 
 fn change_layer_locks(names: impl IntoIterator<Item = String>, locked: bool) -> Result<(), String> {
@@ -3049,7 +2974,7 @@ impl ImportLayers {
             STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().surfaces.push(handle));
         }
         if let Some(source) = &self.group {
-            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, estimated_size(entity), true));
+            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, sent_size(entity), true));
         }
     }
 
@@ -3488,7 +3413,7 @@ impl ImportRecord {
                 ..Self::default()
             };
             let elements: Vec<_> = entities.iter().map(|entity| {
-                let size = bincode::serialized_size(entity).map_or(UNKNOWN_SIZE, |size| size as usize);
+                let size = sent_size(entity);
                 (entity.common().handle, Some((geometry_print(entity), size)))
             }).collect();
             import.set_elements(&elements);
@@ -3703,7 +3628,7 @@ fn give_their_new_values(layers: &mut ImportLayers, label: &str, handed: &Handed
         }).collect();
     keep_their_own_values(imports, &renewed);
     layers.unlock(renewed.iter().map(|values| values.after.common().layer.clone()))?;
-    entity_batches(renewed.into_iter().map(|values| values.after).collect(), |batch| update_in_place(label, batch).map(drop))
+    entity_batches(renewed.into_iter().map(|values| values.after).collect(), |batch| update_entities(label, batch).map(drop))
 }
 
 pub(crate) fn told_of_missing_contact_details(elements: usize) -> String {
@@ -3828,13 +3753,13 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
     }
     let sized: Vec<(usize, EntityType)> = found.iter().map(|old| {
         let new = named_by_file(old);
-        let size = bincode::serialized_size(&new).map_or(UNKNOWN_SIZE, |size| size as usize);
+        let size = sent_size(&new);
         renamed.insert(old.common().handle, Renamed { old_print: geometry_print(old), print: geometry_print(&new), size });
         (size, new)
     }).collect();
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
-        sized_batches(sized, |batch| update_in_place(label, batch).map(drop))
+        batches(sized).try_for_each(|batch| update_entities(label, batch).map(drop))
     })?;
     Ok(renamed)
 }
@@ -4018,7 +3943,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     }
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
-        redraw();
+        note_unsaved_changes();
     }
     Ok(erased)
 }
@@ -4826,7 +4751,7 @@ impl ImportLayers {
         retiring.done(removed);
         let added = result?;
         if !originals.is_empty() {
-            redraw();
+            note_unsaved_changes();
         }
         Ok(added)
     }
@@ -4838,7 +4763,7 @@ impl ImportLayers {
     fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
         let stamped = crate::identity::stamp_new(&mut entities);
         let written = self.add_batches(entities, rollback_label);
-        redraw();
+        note_unsaved_changes();
         let handles = written?;
         stamped.written(&handles);
         Ok(handles)
@@ -5450,7 +5375,7 @@ mod tests {
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -5578,7 +5503,7 @@ mod tests {
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -5676,10 +5601,10 @@ mod tests {
                     PluginRequest::EndUndoGroup => ("end", PluginResponse::Ok),
                     PluginRequest::PushUndo { .. } => ("push", PluginResponse::Ok),
                     PluginRequest::AddEntities(ents) => {
-                        let name = if ents.len() == 2000 { "first chunk" } else { "second chunk" };
+                        let name = if ents.len() == 2 { "first chunk" } else { "second chunk" };
                         (name, PluginResponse::Handles(vec![Handle::new(1); ents.len()]))
                     }
-                    PluginRequest::SetDirty | PluginRequest::BumpGeometry => return Ok(PluginResponse::Ok),
+                    PluginRequest::SetDirty => return Ok(PluginResponse::Ok),
                     PluginRequest::ReadXRecord { .. } => return Ok(PluginResponse::XRecordEntries(Ok(Vec::new()))),
                     PluginRequest::GetSystemVariable { .. } => return Ok(PluginResponse::SystemVariable(None)),
                     other => panic!("unexpected request: {other:?}"),
@@ -5691,9 +5616,11 @@ mod tests {
 
         let sender = Arc::new(Sender::default());
         let drawing = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        let points = vec![EntityType::Point(Point::from_coords(1.0, 2.0, 0.0)); 2001];
+        let point = EntityType::Point(Point::from_coords(1.0, 2.0, 0.0));
+        BATCH_BYTES_IN_TEST.set(2 * sent_size(&point));
+        let points = vec![point; 3];
         let count = with_command_context(drawing, None, None, || add_entities("Import", points)).unwrap();
-        assert_eq!(count, 2001);
+        assert_eq!(count, 3);
         assert_eq!(*sender.0.lock().unwrap(), ["begin", "first chunk", "second chunk", "end"]);
     }
 
@@ -6057,7 +5984,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     self.info.lock().unwrap().push(message);
                     A::Ok
                 }
-                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::BumpGeometry | Q::PushUndo { .. } => A::Ok,
+                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::PushUndo { .. } => A::Ok,
                 other => panic!("unexpected host request: {other:?}"),
             })
         }

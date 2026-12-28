@@ -635,7 +635,7 @@ fn revise(current: &UpToDate) -> Result<Json, String> {
         bridge::as_one_step(label, || {
             current.with_the_fixed_views()?;
             let updated = stale_now()?.labels;
-            if updated.is_empty() { Ok(()) } else { bridge::update_drawn_in_place(label, updated).map(|_| ()) }
+            if updated.is_empty() { Ok(()) } else { bridge::update_drawn(label, updated).map(|_| ()) }
         })?;
     }
     Ok(json!({"views": views.len(), "labels": labels.len()}))
@@ -651,7 +651,7 @@ pub fn new_revision() -> Result<(Json, String), String> {
     let label = tr("Open Infra: nieuwe revisie", "Open Infra: new revision");
     bridge::as_one_step(label, || {
         if !updated.is_empty() {
-            bridge::update_drawn_in_place(label, updated)?;
+            bridge::update_drawn(label, updated)?;
         }
         views::set_frozen(views, false)
     })?;

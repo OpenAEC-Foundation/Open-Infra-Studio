@@ -42,7 +42,6 @@ use crate::civiel::api::{self, Args, Reply};
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::sources::fetch::Area;
-use crate::sources::form::Form;
 
 use kinds::{Kind, Kinds};
 
@@ -215,36 +214,26 @@ pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
     }
 }
 
-fn kinds_beside(file: &Path, mut known: Kinds) -> Result<Kinds, String> {
-    let Some(dir) = file.parent().map(|d| d.join("kinds")) else { return Ok(known) };
-    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(known) };
-    let mut files: Vec<_> = entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
-    files.sort();
-    for f in files {
-        let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-        known = known.with(vec![Kind::parse(&text).map_err(|e| format!("{}: {e}", f.display()))?])?;
-    }
-    Ok(known)
-}
-
 fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een bron (GIS_FORM_LIST noemt ze)", "FORM missing: a form file or the id of a source (GIS_FORM_LIST names them)").to_string())?;
     let file = Path::new(named);
-    let (form, kinds) = if file.is_file() {
-        let kinds = kinds_beside(file, copies::kinds()?)?;
-        let text = std::fs::read_to_string(file).map_err(|e| format!("{named}: {e}"))?;
-        (Form::parse(&text, &kinds)?, kinds)
+    let kinds = copies::kinds()?;
+    let mut said = Vec::new();
+    let form = if file.is_file() {
+        let form = crate::sources::store::from_file(file)?;
+        if !crate::sources::store::is_checked_file(&form, file) {
+            said.push(format!("{} · {}", form.id, tr("door jou aangewezen, niet nagekeken", "pointed at by you, not checked")));
+        }
+        form
     } else {
-        let kinds = copies::kinds()?;
-        let form = match copies::form_here(named, &kinds)? {
+        match copies::form_here(named, &kinds)? {
             Some(form) if named.contains('@') => form,
             Some(form) => copies::newer_in_program(&form).unwrap_or(form),
             None => match crate::sources::store::open(named)? {
                 (form, true) => form,
                 (_, false) => return Err(crate::sources::store::unfinished()),
             },
-        };
-        (form, kinds)
+        }
     };
     let layers: Vec<String> = match a.str("LAYER") {
         Some(l) => l.split(';').map(str::to_string).collect(),
@@ -253,7 +242,7 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers })
+    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), other_revisions: copies::other_revisions(&form, &kinds)?, form, layers, said })
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {

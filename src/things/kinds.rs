@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -677,6 +678,14 @@ impl Kind {
         format!("{}@{}", self.kind, self.revision)
     }
 
+    pub fn digest(&self) -> String {
+        let mut said = serde_json::to_value(self).unwrap_or_default();
+        for named in ["kind", "revision"] {
+            said.as_object_mut().map(|said| said.remove(named));
+        }
+        crate::sources::form_file::digest_as_written(&said)
+    }
+
     pub fn property(&self, name: &str) -> Option<&Property> {
         self.properties.get(name)
     }
@@ -1115,52 +1124,98 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Kinds(Vec<Kind>);
+#[derive(Clone, Debug, PartialEq)]
+struct Known {
+    kind: Arc<Kind>,
+    beside_the_form: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kinds(Vec<Known>);
 
 pub fn without_revision(kind: &str) -> &str {
     kind.split('@').next().unwrap_or(kind)
 }
 
+fn compiled_in() -> Result<Kinds, String> {
+    let mut kinds = Vec::new();
+    for (file, json) in SHIPPED {
+        let kind = Kind::parse(json).map_err(|e| format!("{file} · {e}"))?;
+        if *file != format!("{}.json", kind.id()) {
+            return Err(format!("{file} · {} {}.json", tr("heet", "must be named"), kind.id()));
+        }
+        kinds.push(kind);
+    }
+    Kinds::default().with(kinds)
+}
+
 impl Kinds {
     pub fn shipped() -> Result<Kinds, String> {
-        let mut kinds = Vec::new();
-        for (file, json) in SHIPPED {
-            let kind = Kind::parse(json).map_err(|e| format!("{file} · {e}"))?;
-            if *file != format!("{}.json", kind.id()) {
-                return Err(format!("{file} · {} {}.json", tr("heet", "must be named"), kind.id()));
-            }
-            kinds.push(kind);
-        }
-        Kinds::default().with(kinds)
+        static KINDS: LazyLock<Result<Kinds, String>> = LazyLock::new(compiled_in);
+        KINDS.clone()
     }
 
     pub fn with(mut self, more: Vec<Kind>) -> Result<Kinds, String> {
         for kind in more {
             kind.validate()?;
-            match self.0.iter().find(|k| k.id() == kind.id()) {
-                Some(existing) if *existing != kind => {
-                    return Err(format!("{} · {}", kind.id(), tr("een revisie verandert nooit; geef een nieuwe revisie", "a revision never changes; give a new revision")));
-                }
-                Some(_) => {}
-                None => self.0.push(kind),
+            if self.another_meaning_of(&kind).is_some() {
+                return Err(format!("{} · {}", kind.id(), tr("een revisie verandert nooit; geef een nieuwe revisie", "a revision never changes; give a new revision")));
+            }
+            if self.get(&kind.id()).is_none() {
+                self.0.push(Known { kind: Arc::new(kind), beside_the_form: false });
             }
         }
         Ok(self)
     }
 
-    pub fn ids(&self) -> Vec<String> {
-        self.0.iter().map(|k| k.kind.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    pub fn beneath(mut self, first: Kinds) -> Kinds {
+        self.0.retain(|known| first.get(&known.kind.id()).is_none());
+        self.0.extend(first.0);
+        self
     }
 
-    pub fn get(&self, reference: &str) -> Option<&Kind> {
+    pub fn beside_the_form(mut self) -> Kinds {
+        self.0.iter_mut().for_each(|known| known.beside_the_form = true);
+        self
+    }
+
+    pub fn only<'a>(&self, references: impl IntoIterator<Item = &'a str>) -> Kinds {
+        let mut named = Kinds::default();
+        for known in references.into_iter().filter_map(|reference| self.found(reference)) {
+            if named.get(&known.kind.id()).is_none() {
+                named.0.push(Known { beside_the_form: false, ..known.clone() });
+            }
+        }
+        named
+    }
+
+    pub fn another_meaning_of(&self, kind: &Kind) -> Option<&Kind> {
+        self.get(&kind.id()).filter(|known| *known != kind)
+    }
+
+    pub fn under_a_free_name(&self, kind: &Kind) -> Kind {
+        (1..)
+            .map(|n| Kind { kind: if n == 1 { kind.kind.clone() } else { format!("{}-{n}", kind.kind) }, ..kind.clone() })
+            .find(|named| self.another_meaning_of(named).is_none())
+            .unwrap_or_else(|| kind.clone())
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.iter().map(|k| k.kind.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    }
+
+    fn found(&self, reference: &str) -> Option<&Known> {
         match reference.split_once('@') {
-            Some((kind, revision)) => self.0.iter().find(|k| k.kind == kind && revision.parse() == Ok(k.revision)),
-            None => self.0.iter().filter(|k| k.kind == reference).max_by_key(|k| k.revision),
+            Some((kind, revision)) => self.0.iter().find(|k| k.kind.kind == kind && revision.parse() == Ok(k.kind.revision)),
+            None => self.0.iter().filter(|k| k.kind.kind == reference).max_by_key(|k| (k.beside_the_form, k.kind.revision)),
         }
     }
 
+    pub fn get(&self, reference: &str) -> Option<&Kind> {
+        self.found(reference).map(|known| known.kind.as_ref())
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Kind> {
-        self.0.iter()
+        self.0.iter().map(|known| known.kind.as_ref())
     }
 }

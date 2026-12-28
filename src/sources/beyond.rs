@@ -596,7 +596,7 @@ impl Look<'_> {
             return Judged::Good;
         }
         let read = match self.with_ids(first, &ids, false) {
-            Ok(Some(Rows { features, error: None })) => meaning::objects(self.form, self.layer, super::forms::kinds(), &features),
+            Ok(Some(Rows { features, error: None })) => meaning::objects(self.form, self.layer, &self.form.kinds, &features),
             Ok(Some(Rows { error: Some(fault), .. })) | Err(fault) => Err(self.why(&fault)),
             Ok(None) => Err(cannot_search_by_the_identifier()),
         };
@@ -735,7 +735,7 @@ impl Look<'_> {
         }
         let near = self.around.get().and_then(|a| a.as_ref().ok()).filter(|rows| rows.len() > self.all_read.len());
         let rows: Vec<Json> = near.map_or(self.all_read, Vec::as_slice).iter().filter(|row| fetch::kept(self.form, self.layer, row)).cloned().collect();
-        let things = match meaning::objects(self.form, self.layer, super::forms::kinds(), &rows) {
+        let things = match meaning::objects(self.form, self.layer, &self.form.kinds, &rows) {
             Ok(read) => read.things,
             Err(why) => return Judged::NotLookedAt(why),
         };
