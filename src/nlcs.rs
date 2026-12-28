@@ -129,16 +129,19 @@ pub fn element_allowed(obj: &Object, element: &str) -> bool {
     ANNOTATION_ELEMENTS.contains(&element) || obj.element.split('/').any(|e| e.trim() == element) || (obj.element.trim().is_empty() && element == "G")
 }
 
-pub fn disciplines() -> Vec<(&'static str, &'static str)> {
-    DISCIPLINES
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let (code, desc) = l.split_once('\t')?;
-            let short = desc.split([',', '.', ':']).next().unwrap_or(desc).trim();
-            Some((code, short))
-        })
-        .collect()
+pub fn disciplines() -> &'static [(&'static str, &'static str)] {
+    static D: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
+    D.get_or_init(|| {
+        DISCIPLINES
+            .lines()
+            .skip(1)
+            .filter_map(|l| {
+                let (code, desc) = l.split_once('\t')?;
+                let short = desc.split([',', '.', ':']).next().unwrap_or(desc).trim();
+                Some((code, short))
+            })
+            .collect()
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

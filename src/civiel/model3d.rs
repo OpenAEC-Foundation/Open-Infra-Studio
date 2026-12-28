@@ -330,6 +330,14 @@ fn told_of_the_models(buildings: &[Building], edition: Option<&str>) -> String {
     .collect()
 }
 
+fn told_of_the_look(style: BagStyle, windows: usize) -> &'static str {
+    match (style, windows) {
+        (BagStyle::Mooi, 0) => crate::lang::tr(" De muurkleuren zijn door Open Infra bedacht, niet gemeten; zonder: STIJL=nlcs.", " The wall colours are made up by Open Infra, not measured; without them: STIJL=nlcs."),
+        (BagStyle::Mooi, _) => crate::lang::tr(" De ramen en muurkleuren zijn door Open Infra bedacht, niet gemeten; zonder ramen: RAMEN=nee, zonder beide: STIJL=nlcs.", " The windows and wall colours are made up by Open Infra, not measured; without windows: RAMEN=nee, without both: STIJL=nlcs."),
+        _ => "",
+    }
+}
+
 fn with_data(entities: Vec<EntityType>, data: &ocs_plugin_api::host::ExtendedDataRecord) -> Vec<EntityType> {
     entities.into_iter().map(|mut e| {
         e.common_mut().extended_data.add_record(data.clone());
@@ -488,14 +496,15 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, bag3d::Found { build
     super::api::note("ramen", panes);
     super::api::note("lod", lod.code());
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.{}", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.{}",
+        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.{}{}", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.{}{}",
         lod.code(),
         buildings.len(),
         if cut { crate::lang::tr_format!(" (maximum {max} bereikt; verhoog MAX=)", " (maximum {max} reached; raise MAX=)") } else { String::new() },
         if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
         roofs.name,
         walls.name,
-        told_of_the_models(&buildings, edition.as_deref())
+        told_of_the_models(&buildings, edition.as_deref()),
+        told_of_the_look(style, panes)
     )))
 }
 
