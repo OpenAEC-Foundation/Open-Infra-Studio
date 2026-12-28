@@ -20,11 +20,11 @@
 
 - **Typing a command with a space in it:** start the line with `>`, for example `>GIS_IMPORT_REMOVE LIST`. The commands in these notes are written without it. The space bar works as Enter in Open CAD Studio.
 - **Do triangles of a road or a terrain lie over your colours or your photo?** Open CAD Studio v2026.53 draws surfaces in plan view in another order. The objects themselves are unchanged. What you draw with this version is right by itself.
-  - **A road design:** click the axis, the middle red line, type `CIV_CORRIDOR` and press Enter.
+  - **A road design:** click the axis, the middle red line, type `CIV_CORRIDOR` and press Enter. **Did you give the road its level with `NIVEAU=` or `BOVEN=`, and does the axis have a design profile? Then use the way without our commands.** `CIV_CORRIDOR` would take the levels of the design profile.
   - **An aerial photo with a terrain, without a road design:** place the photo again. Importing the terrain again does not help.
   - **Without our commands:** type `QSELECT`, press Enter, choose the object type **Mesh** ("Maas") and click the button that selects them. Then type `DRAWORDER` and press Enter twice. Objects on a locked layer are skipped.
 - **Sewers from GWSW:** an older drawing does not hold the shape of a pipe, nor which pipes were turned. Load the GWSW data and take the sewer over again. The steps are under 2026.52.4 below; they take away what you changed in that sewer yourself.
-- **KLIC in 3D:** the first time in an existing drawing, `CIV_KLIC3D` asks for the file, because the program has not kept yet where it is. Give it with the command, such as `CIV_KLIC3D "C:\KLIC\delivery.zip"`, or place the delivery again. Draw the 3D again to take out cables that hang from 0 m NAP.
+- **KLIC in 3D:** the first time in an existing drawing, `CIV_KLIC3D` asks for the file, because the program has not kept yet where it is. Give it with the command, such as `CIV_KLIC3D "C:\KLIC\delivery.zip"`, or place the delivery again. Did you use `VERGROOT=` before? Give it again, otherwise the cables come back at their normal size and depth. Draw the 3D again to take out cables that hang from 0 m NAP.
 - **IFC of a road with a design line:** export it again.
 - **The bill of quantities:** place it again when you erased the axis of a road.
 - **A road with a cross-section type of your own:** draw the road body again on the computer that has the type. From then on the drawing holds it.
