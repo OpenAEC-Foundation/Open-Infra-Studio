@@ -4,6 +4,7 @@ pub mod bridge;
 pub mod commands;
 pub mod civiel;
 pub mod emit;
+mod first_look;
 pub mod geoexport;
 pub mod geoimport;
 mod georest;

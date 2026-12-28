@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
@@ -20,6 +19,7 @@ use super::{change, copies, originals, place};
 use crate::bridge;
 use crate::civiel::api::Args;
 use crate::datum::Datum;
+use crate::first_look::{content_of, FirstLook, FirstLooks};
 use crate::gis::crs::{self, Placement, Transformer};
 use crate::gis::site::Site;
 use crate::lang::tr;
@@ -152,7 +152,6 @@ struct Compared {
 }
 
 struct Look {
-    head: u32,
     asked: Asked,
     frame: Frame,
     groups: Vec<Group>,
@@ -172,7 +171,7 @@ impl Frame {
     }
 }
 
-static LOOKED: LazyLock<Mutex<HashMap<u64, Look>>> = LazyLock::new(Default::default);
+static LOOKED: FirstLooks<Look> = FirstLooks::new();
 
 pub const TO_THE_SITE: &str = "TO_THE_SITE";
 const KNOWN: [&str; 18] = ["FORM", "AREA", TO_THE_SITE, "TAKE", "OVERNEMEN", "CHOOSE", "KIES", "LET_GO", "LOSLATEN", "GONE", "WEG", "REFERENCE", "PEIL", "ESTIMATE", "SCHATTING", "LARGE", "KEY", "ID"];
@@ -255,6 +254,13 @@ impl Here {
             .filter_map(|(n, _)| Uuid::parse_str(&n).ok())
             .collect();
         Ok(Here { doc, journal, kinds, things, headers, forms, rows_of, frozen, unit_factor })
+    }
+
+    fn content(&self) -> Result<u64, String> {
+        let mut things: Vec<_> = self.things.iter().map(|t| (t.id, &t.kind, t.rev, &t.record, &t.parts, t.fp_ok, &t.findings)).collect();
+        things.sort_by_key(|(id, ..)| *id);
+        let forms: Vec<String> = self.forms.iter().map(Form::key).collect();
+        content_of(&(self.journal.next, things, forms))
     }
 
     fn form(&self, id_rev: &str) -> Option<&Form> {
@@ -733,12 +739,12 @@ fn status_value(s: Status) -> Value {
 
 pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<(Json, String), String> {
     let started = Instant::now();
-    if let Some(tab) = bridge::target().map(|t| t.tab_id) {
-        LOOKED.lock().unwrap().remove(&tab);
-    }
+    let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
+    LOOKED.take(&target);
     let asked = Asked::of(a)?;
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
     let mut here = Here::read()?;
+    let content = here.content()?;
     let mut timings: BTreeMap<&str, u64> = BTreeMap::from([("read_ms", started.elapsed().as_millis() as u64)]);
     let wanted = a.str("FORM");
     let project = project_area(&site);
@@ -1255,9 +1261,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
     let (mut json, text) = report(&here, &groups, &notes, started.elapsed().as_millis() as u64);
     json["timings"] = json!(timings);
     json["says"] = json!(text);
-    if let Some(tab) = bridge::target().map(|t| t.tab_id) {
-        LOOKED.lock().unwrap().insert(tab, Look { head: here.journal.next, asked, frame: Frame::of(&site, here.unit_factor), groups });
-    }
+    LOOKED.keep(&target, content, Look { asked, frame: Frame::of(&site, here.unit_factor), groups });
     Ok((json, text))
 }
 
@@ -2053,21 +2057,25 @@ impl Said {
 }
 
 pub fn take(a: &Args) -> Result<(Json, String), String> {
+    let target = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?;
+    let look = LOOKED.take(&target).ok_or_else(|| tr("Kijk eerst wat er in deze tekening veranderd is: GIS_UPDATE.", "First look at what changed in this drawing: GIS_UPDATE.").to_string())?;
+    let taken = take_over(&look, a);
+    if taken.as_ref().map_or(true, |(json, _)| json["taken"] == 0) {
+        LOOKED.keep_again(look);
+    }
+    taken
+}
+
+fn take_over(first: &FirstLook<Look>, a: &Args) -> Result<(Json, String), String> {
     let started = Instant::now();
-    let tab = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.tab_id;
-    let look = LOOKED.lock().unwrap().remove(&tab).ok_or_else(|| tr("Kijk eerst wat er veranderd is: GIS_UPDATE.", "First look at what changed: GIS_UPDATE.").to_string())?;
-    let Said { choice, source_wins, let_go, gone_too } = match Said::of(&look, a) {
-        Ok(said) => said,
-        Err(refused) => {
-            LOOKED.lock().unwrap().insert(tab, look);
-            return Err(refused);
-        }
-    };
+    let look = &first.shown;
+    let Said { choice, source_wins, let_go, gone_too } = Said::of(look, a)?;
     let mut here = Here::read()?;
+    let unchanged = first.still_shows(here.content()?);
     let brought_by = |groups: &mut dyn Iterator<Item = &Group>| groups.fold(Kinds::default(), |brought, group| brought.beneath(group.form.kinds.clone()));
     here.kinds = std::mem::take(&mut here.kinds).beneath(brought_by(&mut look.groups.iter()));
     let read_ms = started.elapsed().as_millis() as u64;
-    if here.journal.next != look.head {
+    if !unchanged {
         return Err(tr("De tekening is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The drawing changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
     }
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
@@ -2091,7 +2099,6 @@ pub fn take(a: &Args) -> Result<(Json, String), String> {
     };
     if let Some(g) = look.groups.iter().find(in_two_references) {
         let says = format!("{} · {}", g.form.id, tr("de hoogtes gaan naar een ander referentievlak, en dat kan alleen voor alle objecten van deze bron tegelijk: OVERNEMEN=alle. Er is niets bijgewerkt.", "the heights move to another reference, which is only possible for all objects of this source at once: TAKE=all. Nothing was updated."));
-        LOOKED.lock().unwrap().insert(tab, look);
         return Err(says);
     }
     for (gi, g) in look.groups.iter().enumerate() {
@@ -2144,7 +2151,6 @@ pub fn take(a: &Args) -> Result<(Json, String), String> {
         };
         says.push_str(kept_says.as_deref().unwrap_or_default());
         says.push_str(failed_says.as_deref().unwrap_or_default());
-        LOOKED.lock().unwrap().insert(tab, look);
         return Ok((json!({"taken": 0, "asked": asked, "failed": failed, "says": says}), says));
     }
     let moved = labels_apart(&here, &looks, writes.iter_mut());
