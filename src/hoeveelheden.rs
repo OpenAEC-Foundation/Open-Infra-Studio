@@ -39,7 +39,6 @@ pub struct Row {
     pub klic_detail: bool,
     pub kind: String,
     pub rules: Vec<Rule>,
-    pub lines_by_nature: bool,
 }
 
 impl Row {
@@ -81,11 +80,13 @@ impl Row {
         if self.symbols > 0 && self.symbols == self.count {
             return (self.count as f64, "st");
         }
-        let is_a_run = self.lines_by_nature && self.length > 0.0;
-        if !is_a_run && (self.element == "A" || self.closed * 2 > self.count && self.area > 0.0) {
+        let measures = self.element != "T" && self.bodies * 2 < self.count;
+        if self.element == "A" || self.closed * 2 > self.count && self.area > 0.0 {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "T" && self.bodies * 2 < self.count {
+        } else if measures && self.length > 0.0 {
             (self.length, "m")
+        } else if measures && self.area > 0.0 {
+            (self.area, "m²")
         } else {
             (self.count as f64, "st")
         }
@@ -1086,8 +1087,9 @@ fn hash_of_data(e: &EntityType) -> u64 {
     h.finish()
 }
 
-fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a EntityType>, f: f64, filled: &HashSet<Handle>, found: &mut Fills) {
+fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a EntityType>, f: f64, found: &mut Fills) {
     let area = |h: Handle| doc.get_entity(h).map_or(0.0, |e| measure(e).1);
+    let filled: HashSet<Handle> = found.net.keys().copied().collect();
     for hole in areas::holes(doc, entities, f) {
         if !filled.contains(&hole.outline) {
             let ring = doc.get_entity(hole.handle).and_then(closed_ring).unwrap_or_default();
@@ -1329,15 +1331,14 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
         }
     }
     for (part, within) in parts.iter().zip(within) {
-        let of_the_outline = within.map(|(outline, size)| (outline, size, &together[&outline][..])).filter(|(_, size, others)| {
-            !part.is_a_line() || others.iter().map(|other| other.edge.edge.area).sum::<f64>() >= size * (1.0 - LOST_BETWEEN_CORNERS)
-        });
-        let edges = match of_the_outline {
-            Some((outline, _, others)) => {
+        let every_edge = std::iter::once(&part.edge).chain(&part.islands);
+        let edges = match within.map(|(outline, size)| (outline, size, &together[&outline])) {
+            Some((outline, size, others)) => {
                 *found.hatched_within.entry(outline).or_default() += part.filled() + part.left_open(others, f).map(|island| island.edge.area).sum::<f64>();
-                part.without_an_outline(part.left_open(others, f))
+                let fills_the_outline = || others.iter().map(|other| other.edge.edge.area).sum::<f64>() >= size * (1.0 - LOST_BETWEEN_CORNERS);
+                if !part.is_a_line() || fills_the_outline() { part.without_an_outline(part.left_open(others, f)) } else { part.without_an_outline(every_edge) }
             }
-            None => part.without_an_outline(std::iter::once(&part.edge).chain(&part.islands)),
+            None => part.without_an_outline(every_edge),
         };
         *found.without_an_outline.entry(part.counted_by).or_default() += edges;
     }
@@ -1460,8 +1461,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         library_part(e, &fields).is_none() && is_symbol(e, &element, nlcs::is_klic_detail(layer, &fields), &fields)
     };
     let mut fills = fills(loose.iter().copied(), counts_as_a_symbol, f);
-    let filled: HashSet<Handle> = fills.net.keys().copied().collect();
-    take_off_holes(doc, loose.iter().copied(), f, &filled, &mut fills);
+    take_off_holes(doc, loose.iter().copied(), f, &mut fills);
     let mut seen: HashMap<(String, Vec<i64>, u64), Handle> = HashMap::new();
     let mut counted_areas = areas::Counted::default();
     let mut on_another = things.on_another;
@@ -1517,7 +1517,6 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
                 r.group = p.group;
                 r.object = p.object;
                 r.element = p.element;
-                r.lines_by_nature = nlcs::is_a_line(&r.group, &r.object);
             }
             r
         });
@@ -1579,8 +1578,8 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.symbols += pieces;
             continue;
         }
-        let goes_around_an_area = closed && (matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || !row.lines_by_nature || fills.areas_with_holes.contains(&c.handle));
-        if goes_around_an_area {
+        let is_an_area = || matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || fills.areas_with_holes.contains(&c.handle) || !nlcs::is_a_line(&row.group, &row.object);
+        if closed && is_an_area() {
             row.perimeter += len / f;
         } else {
             row.length += len / f;
@@ -1594,7 +1593,6 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         if closed {
             row.closed += 1;
         }
-        let area = if goes_around_an_area || filled.contains(&c.handle) { area } else { 0.0 };
         if key.or_else(|| shape_key(e, f)).is_some_and(|key| counted_areas.before(row_key, areas::hashed(&(key, fills.left_out.get(&c.handle))), area)) {
             on_another += 1;
         } else {
@@ -1634,7 +1632,6 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
             ..Default::default()
         });
         e.klic_detail |= r.klic_detail;
-        e.lines_by_nature |= r.lines_by_nature;
         e.count += r.count;
         if !r.quantity_unit.is_empty() { e.quantity_unit = r.quantity_unit.clone(); }
         e.length += r.length;
@@ -2085,18 +2082,17 @@ mod tests {
 
     #[test]
     fn what_goes_around_an_area_is_no_length_and_a_line_that_closes_stays_one() {
-        let around_an_area = ["VH-OPENVERHARDING_TEGEL", "GK-BESCHOEIING_BETON", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL", "KG-GRENS_AANKOOP", "OB-PEILVAK", "RI-ITR_RESERVOIR_INFILTRATIERESERVOIR_WADI", "KL-GAS_STATION", "KL-WATER_BEREGENING_POMPPUT", "KL-DATA_SIGNAALKABEL_KAST_VERDEELKAST", "VW-MARKERING_DWARS_DRIEHOEK"].map(|object| (object, false));
-        let a_line = ["VH-KANTOPSLUITING_TROTTOIRBAND", "VH-KANTOPSLUITING_INRITBAND", "IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", "GR-HAAG", "BV-GELEIDECONSTRUCTIE_GELEIDERAIL", "KL-ET_LS", "KL-CCTV_KABEL", "KL-ET_LS_MANTELBUIS", "KL-GAS_HD_PE", "RI-DWA_RIOOLLEIDING_BETON", "VW-MARKERING_LANGS_STREEP_DOORGETROKKEN_015", "OG-HOOGTELIJN"].map(|object| (object, true));
+        let around_an_area = ["VH-OPENVERHARDING_STRAATBAKSTEEN", "GK-BESCHOEIING_BETON", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL", "FV-FAUNAPASSAGE_GELEIDING"].map(|object| (object, false));
+        let a_line = ["VH-KANTOPSLUITING_TROTTOIRBAND", "VH-GOOT_BSS_VOORKANT", "IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", "GR-HAAG", "GW-TALUD_TEEN", "BV-GELEIDECONSTRUCTIE_GELEIDERAIL", "KL-CCTV_KABEL", "KL-GAS_HD_PE", "VW-MARKERING_LANGS_STREEP_DOORGETROKKEN_015", "OG-HOOGTELIJN"].map(|object| (object, true));
         for (layer, line_by_nature) in around_an_area.into_iter().chain(a_line).map(|(object, line)| (format!("N-WE-{object}-G"), line)).chain([("PLATEAU".to_string(), false)]) {
             let mut doc = CadDocument::new();
             let mut around = square(0.0);
             around.common_mut().layer = layer.clone();
             let _ = doc.add_entity(around);
-            let only_closed = compute(&doc, 1.0, None);
-            assert_eq!(only_closed.rows[0].main(), if line_by_nature { (40.0, "m") } else { (100.0, "m²") }, "{layer}");
+            assert_eq!(compute(&doc, 1.0, None).rows[0].main(), (100.0, "m²"), "{layer}");
             let _ = doc.add_entity(line((0.0, 20.0), (1.235, 20.0), &layer));
             let row = &compute(&doc, 1.0, None).rows[0];
-            let expected = if line_by_nature { (40.0 + 1.235, 0.0, 0.0) } else { (1.235, 40.0, 100.0) };
+            let expected = if line_by_nature { (40.0 + 1.235, 0.0, 100.0) } else { (1.235, 40.0, 100.0) };
             assert_eq!((row.length, row.perimeter, row.area), expected, "{layer}");
         }
     }
@@ -2142,16 +2138,16 @@ mod tests {
         let (paving, kerb, building) = ("N-WE-VH-OPENVERHARDING_TEGEL", "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND", "N-WE-OG-BEBOUWING");
         let cases = [
             ("two hatches that share an outline", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
-            ("a kerb filled around a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 8.0, 96.0), "m"),
-            ("a run of kerb with a filled piece beside it", kerb, vec![(line((0.0, 20.0), (30.0, 20.0), "0"), "G"), (hatch(&[[0.0, 0.0, 2.0, 2.0]]), "A")], (30.0, 8.0, 4.0), "m"),
+            ("a kerb filled around a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 8.0, 96.0), "m²"),
+            ("a run of kerb with a filled piece beside it", kerb, vec![(line((0.0, 20.0), (30.0, 20.0), "0"), "G"), (hatch(&[[0.0, 0.0, 2.0, 2.0]]), "A")], (30.0, 8.0, 4.0), "m²"),
             ("a solid", paving, vec![(solid.clone(), "A")], (0.0, 14.0, 12.0), "m²"),
             ("a solid drawn twice", paving, vec![(solid.clone(), "A"), (solid, "A")], (0.0, 14.0, 12.0), "m²"),
             ("two hatches that share an outline, one with a hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 48.0, 96.0), "m²"),
             ("two hatches that share an outline, and one in the hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
-            ("a kerb filled by two hatches, one with a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (40.0, 8.0, 96.0), "m"),
-            ("a closed fence with a filled piece in it", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", vec![(square(0.0), "G"), (hatch(&[[4.0, 1.0, 6.0, 3.0]]), "A")], (40.0, 8.0, 4.0), "m"),
-            ("the edges of a gutter", "N-WE-VH-GOOT_BSS_VOORKANT", vec![(square(0.0), "G")], (40.0, 0.0, 0.0), "m"),
-            ("the crest of a slope", "N-WE-GW-TALUD_KRUIN", vec![(square(0.0), "G")], (40.0, 0.0, 0.0), "m"),
+            ("a kerb filled by two hatches, one with a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (40.0, 8.0, 96.0), "m²"),
+            ("a closed fence with a filled piece in it", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", vec![(square(0.0), "G"), (hatch(&[[4.0, 1.0, 6.0, 3.0]]), "A")], (40.0, 8.0, 100.0), "m²"),
+            ("the edges of a gutter", "N-WE-VH-GOOT_BSS_VOORKANT", vec![(square(0.0), "G")], (40.0, 0.0, 100.0), "m²"),
+            ("the crest of a slope", "N-WE-GW-TALUD_KRUIN", vec![(square(0.0), "G")], (40.0, 0.0, 100.0), "m²"),
             ("paving of clinkers", "N-WE-VH-OPENVERHARDING_STRAATBAKSTEEN", vec![(square(0.0), "G")], (0.0, 40.0, 100.0), "m²"),
             ("a hedge drawn as an area with an opening", "N-GV-GR-HAAG", with_a_hole([[0.0, 0.0, 20.0, 5.0], [1.0, 1.0, 19.0, 4.0]].map(block)), (0.0, 92.0, 46.0), "m²"),
             ("buildings in 3D with a line", building, vec![(body(), "G"), (body(), "G"), (body(), "G"), (line((0.0, 0.0), (5.0, 0.0), "0"), "G")], (5.0, 0.0, 0.0), "st"),

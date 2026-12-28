@@ -6,7 +6,6 @@ const COLORS: &str = include_str!("../assets/nlcs/colors.tsv");
 const BGT: &str = include_str!("../assets/nlcs/bgt.tsv");
 const LINETYPES: &str = include_str!("../assets/nlcs/linetypes.tsv");
 const DISCIPLINES: &str = include_str!("../assets/nlcs/disciplines.tsv");
-const LINES: &str = include_str!("../assets/nlcs/lines.tsv");
 const GROUPS: &str = include_str!("../assets/nlcs/groups.tsv");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -182,24 +181,13 @@ pub struct Object {
     pub styles: [Style; 4],
 }
 
-pub fn is_a_line(group: &str, object: &str) -> bool {
-    let of_the_group = lines().get(group.to_ascii_uppercase().as_str()).map_or(&[][..], Vec::as_slice);
-    let everywhere = lines().get("*").map_or(&[][..], Vec::as_slice);
-    let by_word = |said: &str| everywhere.iter().chain(of_the_group).filter(|(word, _)| said.ends_with(word)).max_by_key(|(word, _)| word.len()).map(|(_, is_line)| *is_line);
-    object.to_ascii_uppercase().rsplit(|c: char| !c.is_ascii_uppercase()).filter(|said| !said.is_empty()).find_map(by_word).unwrap_or_else(|| of_the_group.contains(&("*", true)))
-}
+const NETWORKS: [&str; 5] = ["AM", "BV", "KL", "OV", "RI"];
+const LINES: [&str; 3] = ["LEIDING", "LEIDINGEN", "TEEN"];
+const LINE_ENDINGS: [&str; 18] = ["AFZETTING", "BALUSTRADE", "BELIJNING", "HAAG", "HEK", "INSTEEK", "KABEL", "KANT", "KANTOPSLUITING", "KRUIN", "LANGS", "LIJN", "RASTER", "RIJ", "ROUTE", "SCHEIDING", "SNEDE", "STREEP"];
 
-fn lines() -> &'static HashMap<&'static str, Vec<(&'static str, bool)>> {
-    static L: OnceLock<HashMap<&str, Vec<(&str, bool)>>> = OnceLock::new();
-    L.get_or_init(|| {
-        let mut groups: HashMap<&str, Vec<(&str, bool)>> = HashMap::new();
-        for line in LINES.lines().skip(1) {
-            if let [names, word, is] = line.split('\t').collect::<Vec<_>>()[..] {
-                names.split(',').for_each(|group| groups.entry(group).or_default().push((word, is == "line")));
-            }
-        }
-        groups
-    })
+pub fn is_a_line(group: &str, object: &str) -> bool {
+    let means_a_line = |word: &str| LINES.contains(&word) || LINE_ENDINGS.iter().any(|ending| word.ends_with(ending));
+    NETWORKS.contains(&group.to_ascii_uppercase().as_str()) || object.to_ascii_uppercase().split(|c: char| !c.is_ascii_uppercase()).any(means_a_line)
 }
 
 struct Tables {
