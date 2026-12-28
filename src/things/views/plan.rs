@@ -7,7 +7,7 @@ use super::{spots, status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::sources::form::pieces;
-use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Property, Shape, DATUM};
+use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Property, Shape, SymbolShape, DATUM};
 use crate::things::units::Unit;
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
@@ -210,13 +210,20 @@ fn fill(rings: &[Vec<XY>], layer: &str) -> EntityType {
 }
 
 const OUTLINE: &str = "outline";
+const SYMBOL: &str = "symbol";
 
 pub fn followed(tag: &str) -> bool {
-    matches!(tag, "label" | "hatch" | OUTLINE)
+    matches!(tag, "label" | "hatch" | OUTLINE | SYMBOL)
 }
 
 pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
     let said = |p: &str| Some(value(p));
+    let symbol = kind.symbol(value).map(|(shape, size)| (shape, looks.paper(size) / 2.0));
+    let around_the_symbol = match (placed, symbol) {
+        (Placed::Point { at, radius }, Some((_, half))) => Some(Placed::Point { at: *at, radius: radius.max(half) }),
+        _ => None,
+    };
+    let placed = around_the_symbol.as_ref().unwrap_or(placed);
     let mut out = Vec::new();
     let mut spoken = first_known(kind, looks.language, value);
     for recipe in &kind.plan {
@@ -241,6 +248,16 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
                     rectangle @ Footprint::Rectangle { .. } => crate::emit::polyline(&rectangle.corners(*at, f).unwrap_or_default(), true, false, &look.layer.name, 1.0, None),
                 };
                 e.common_mut().extended_data.add_record(crate::identity::thing_view(id, OUTLINE, record));
+                out.push(Drawn { layer: look.layer, entity: e });
+            }
+            Plan::Symbol { .. } => {
+                let (Placed::Point { at, .. }, Some((shape, half))) = (placed, symbol) else { continue };
+                let look = looks.look(&kind.kind, View::Shape, status, &said);
+                let mut e = match shape {
+                    SymbolShape::Circle => crate::emit::marker(*at, &look.layer.name, half, None),
+                    _ => crate::emit::polyline(&shape.corners(*at, half), shape != SymbolShape::Cross, false, &look.layer.name, 1.0, None),
+                };
+                e.common_mut().extended_data.add_record(crate::identity::thing_view(id, SYMBOL, record));
                 out.push(Drawn { layer: look.layer, entity: e });
             }
             Plan::Hatch => {
@@ -485,7 +502,7 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
                 }
                 (n, made.layer.clone())
             }
-            "hatch" | OUTLINE => {
+            "hatch" | OUTLINE | SYMBOL => {
                 let Some(made) = hatches.next() else {
                     out.remove.push(v.common().handle);
                     continue;

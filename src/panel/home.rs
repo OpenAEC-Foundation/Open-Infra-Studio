@@ -542,6 +542,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     }
     lines.extend(layers.iter().find_map(|l| l["status_unstated"].as_str()).map(|said| (TextStyle::Muted, said.to_owned())));
     for layer in &layers {
+        lines.extend(layer["reads_own_file"].as_str().map(|said| (TextStyle::Muted, said.to_owned())));
         for said in ["reading", "caution", "use_answered_by"].into_iter().filter_map(|k| layer[k].as_str()) {
             lines.push((TextStyle::Warning, said.to_owned()));
         }

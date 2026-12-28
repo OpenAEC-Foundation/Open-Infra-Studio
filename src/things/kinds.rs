@@ -367,6 +367,54 @@ pub enum Plan {
     },
     Hatch,
     Outline,
+    Symbol {
+        shape: SymbolShape,
+        size_mm: SymbolSize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolShape {
+    Circle,
+    Square,
+    Diamond,
+    Triangle,
+    Cross,
+}
+
+impl SymbolShape {
+    pub fn corners(self, at: XY, half: f64) -> Vec<XY> {
+        let by: &[XY] = match self {
+            SymbolShape::Circle => &[],
+            SymbolShape::Square => &[[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]],
+            SymbolShape::Diamond => &[[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+            SymbolShape::Triangle => &[[-1.0, -2.0 / 3.0], [1.0, -2.0 / 3.0], [0.0, 4.0 / 3.0]],
+            SymbolShape::Cross => &[[-1.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [0.0, -1.0]],
+        };
+        by.iter().map(|[x, y]| [at[0] + x * half, at[1] + y * half]).collect()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum SymbolSize {
+    Fixed(f64),
+    Steps(SizeSteps),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SizeSteps {
+    pub by: String,
+    pub from: Vec<[f64; 2]>,
+    pub otherwise: f64,
+}
+
+impl SizeSteps {
+    fn size(&self, value: Option<f64>) -> f64 {
+        value.and_then(|value| self.from.iter().rev().find(|[from, _]| value >= *from)).map_or(self.otherwise, |[_, size]| *size)
+    }
 }
 
 pub const ROUND: &str = "round";
@@ -666,7 +714,10 @@ fn fail(kind: &str, what: impl std::fmt::Display) -> String {
 
 impl Kind {
     pub fn parse(json: &str) -> Result<Kind, String> {
-        let kind: Kind = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let kind: Kind = serde_json::from_str(json).map_err(|e| {
+            let wrong = crate::sources::form_file::wrong_in_a_kind(json).unwrap_or_else(|| e.to_string());
+            format!("{wrong}\n{}", tr("GIS_FORM_KINDS KIND=new geeft een ingevuld voorbeeld met uitleg.", "GIS_FORM_KINDS KIND=new gives a filled-in example with every key explained."))
+        })?;
         kind.validate()?;
         Ok(kind)
     }
@@ -689,6 +740,45 @@ impl Kind {
 
     pub fn property_name(&self, name: &str, language: &str) -> String {
         self.property(name).map_or_else(|| called(&BTreeMap::new(), name, language), |p| p.called(name, language))
+    }
+
+    pub fn has_a_symbol(&self) -> bool {
+        self.plan.iter().any(|recipe| matches!(recipe, Plan::Symbol { .. }))
+    }
+
+    pub fn symbol(&self, value: &dyn Fn(&str) -> Value) -> Option<(SymbolShape, f64)> {
+        self.plan.iter().find_map(|recipe| match recipe {
+            Plan::Symbol { shape, size_mm: SymbolSize::Fixed(size) } => Some((*shape, *size)),
+            Plan::Symbol { shape, size_mm: SymbolSize::Steps(steps) } => {
+                let told = match value(&steps.by) {
+                    Value::Number(n) => Some(self.property(&steps.by).map_or(n, |p| p.for_people(n))),
+                    Value::Elevation(e) => Some(e.metres()),
+                    _ => None,
+                };
+                Some((*shape, steps.size(told)))
+            }
+            _ => None,
+        })
+    }
+
+    fn check_symbol(&self, size: &SymbolSize) -> Result<(), String> {
+        let on_paper = |size: &f64| (0.1..=100.0).contains(size);
+        let once = self.plan.iter().filter(|recipe| matches!(recipe, Plan::Symbol { .. })).count() == 1;
+        if self.shape != Shape::Point || self.bind.is_some() || self.text_only || !once {
+            return Err(fail(&self.id(), tr("Eén symbool per soort, en alleen voor een punt zonder bind en zonder text_only: die tekenen het punt al anders.", "One symbol per kind, and only for a point without bind and without text_only: those already draw the point another way.")));
+        }
+        let fits = match size {
+            SymbolSize::Fixed(size) => on_paper(size),
+            SymbolSize::Steps(steps) => {
+                let ascending = steps.from.windows(2).all(|pair| pair[0][0] < pair[1][0]);
+                let sizes = steps.from.iter().map(|[_, size]| size).chain([&steps.otherwise]).all(on_paper);
+                self.quantity(&steps.by).is_some() && !steps.from.is_empty() && steps.from.iter().all(|[from, _]| from.is_finite()) && ascending && sizes
+            }
+        };
+        if !fits {
+            return Err(fail(&self.id(), tr("size_mm van een symbool: een maat op papier van 0.1 tot 100 mm, of {\"by\": \"een getal van deze soort\", \"from\": [[3, 2.5], [5, 5]], \"otherwise\": 1.5}: vanaf 3 is het 2.5 mm, vanaf 5 is het 5 mm, en onbekend of daaronder 1.5 mm.", "size_mm of a symbol: a size on paper from 0.1 to 100 mm, or {\"by\": \"a number of this kind\", \"from\": [[3, 2.5], [5, 5]], \"otherwise\": 1.5}: from 3 on it is 2.5 mm, from 5 on 5 mm, and unknown or below that 1.5 mm.")));
+        }
+        Ok(())
     }
 
     pub fn holds(&self, name: &str, value: &Value) -> bool {
@@ -749,7 +839,7 @@ impl Kind {
         }
         for (role, said) in &self.roles {
             if !self.relations.contains_key(role) || !plain_words(&said.words, &[]) {
-                return Err(fail(&id, format!("{role} · {}", tr("roles noemt een relatie uit relations, met woorden zoals tokens ze maken", "roles names a relation from relations, with words as tokens makes them"))));
+                return Err(fail(&id, format!("{role} · {}", tr("roles noemt een relatie uit relations, met words als groepen van losse kleine woorden, zoals [[\"end\"], [\"manhole\", \"node\"]]", "roles names a relation from relations, with words as groups of single lowercase words, such as [[\"end\"], [\"manhole\", \"node\"]]"))));
             }
         }
         let undefined = |d: &BTreeMap<String, String>| !d.is_empty() && !d.get("en").is_some_and(|t| !t.trim().is_empty());
@@ -782,7 +872,10 @@ impl Kind {
                 }
             }
             if matches!(plan, Plan::Outline) && !matches!(&self.section, Some(Section::PointVertical { size, outline, .. }) if size.is_some() || outline.is_some()) {
-                return Err(fail(&id, tr("Een omtrek tekent de maat van een punt met point_vertical: size of outline.", "An outline draws the size of a point with point_vertical: size or outline.")));
+                return Err(fail(&id, tr("outline tekent een punt op ware grootte en heeft daarvoor een maat nodig: \"section\": {\"recipe\": \"point_vertical\", \"top\": \"<hoogte>\", \"size\": \"<lengte>\"}. Wil je alleen een teken op papier, gebruik dan {\"recipe\": \"symbol\", \"shape\": \"circle\", \"size_mm\": 2}.", "outline draws a point at its true size and needs a size for it: \"section\": {\"recipe\": \"point_vertical\", \"top\": \"<elevation>\", \"size\": \"<length>\"}. For a sign on paper only, use {\"recipe\": \"symbol\", \"shape\": \"circle\", \"size_mm\": 2}.")));
+            }
+            if let Plan::Symbol { size_mm, .. } = plan {
+                self.check_symbol(size_mm)?;
             }
             if matches!(plan, Plan::Hatch) && self.shape != Shape::Area {
                 return Err(fail(&id, tr("Alleen een vlak krijgt een arcering.", "Only an area gets a hatch.")));
@@ -828,7 +921,7 @@ impl Kind {
             return Err(at(tr("plausible geldt voor een lengte: [laagste, hoogste] in meters, boven 0.", "plausible is for a length: [lowest, highest] in metres, above 0.")));
         }
         if property.possible.is_some_and(|[lo, hi]| property.quantity != Some(Quantity::Length) || !(lo > 0.0 && lo < hi && hi.is_finite())) {
-            return Err(at(tr("possible geldt voor een lengte: [kleinste, grootste] die een echt object kan hebben, in meters, boven 0.", "possible is for a length: [smallest, largest] a real object can have, in metres, above 0.")));
+            return Err(at(tr("possible geldt voor een lengte: [kleinste, grootste] die een echt object kan hebben, in meters, boven 0, zoals \"possible\": [0.05, 5]. Weet je het niet, laat possible dan weg.", "possible is for a length: [smallest, largest] a real object can have, in metres, above 0, such as \"possible\": [0.05, 5]. If you do not know, leave possible out.")));
         }
         if property.quantity.is_some() != (value_type == ValueType::Number) {
             return Err(at(tr("Een getal heeft een soort (quantity); tekst, term en tabel niet.", "A number has a quantity; text, term and table do not.")));
@@ -850,7 +943,7 @@ impl Kind {
             return Err(at(tr("names noemt alleen termen uit terms.", "names only names terms from terms.")));
         }
         if !plain_words(&property.words, &property.against) {
-            return Err(at(tr("words en against: kleine woorden zonder accenten, zoals tokens ze maken, en geen lege groep.", "words and against: lowercase words without accents, as tokens makes them, and no empty group.")));
+            return Err(at(tr("words is een lijst van groepen, zoals \"words\": [[\"mag\", \"magnitude\"]], against een lijst, zoals \"against\": [\"updated\"]; elk woord los, in kleine letters zonder accenten.", "words is a list of groups, such as \"words\": [[\"mag\", \"magnitude\"]], against a list, such as \"against\": [\"updated\"]; each word by itself, in lowercase without accents.")));
         }
         if (value_type == ValueType::Table) != (top && !property.columns.is_empty()) {
             return Err(at(tr("Alleen een tabel heeft kolommen, en een tabel zit niet in een tabel.", "Only a table has columns, and no table is inside a table.")));
@@ -930,7 +1023,7 @@ impl Kind {
                 if let Some(outline) = outline {
                     let shapes = self.property(outline).filter(|p| p.value_type() == ValueType::Term).map(|p| &p.terms);
                     if !shapes.is_some_and(|t| t.iter().all(|t| [ROUND, SQUARE, RECTANGULAR].contains(&t.as_str()))) || width.is_none() {
-                        return Err(fail(&self.id(), tr("outline: een term met round, square of rectangular, en een width.", "outline: a term of round, square or rectangular, and a width.")));
+                        return Err(fail(&self.id(), tr("outline noemt een eigenschap met \"type\": \"term\" en terms uit round, square, rectangular, en er is een width.", "outline names a property with \"type\": \"term\" and terms from round, square, rectangular, and there is a width.")));
                     }
                 }
                 for name in [bottom, crown, size, width, length].into_iter().flatten() {

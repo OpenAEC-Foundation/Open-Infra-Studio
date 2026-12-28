@@ -14,7 +14,7 @@ use crate::sources::form::{self, Revisions, Check, Evidence, Expect, Form, Place
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::strict::Judged;
-use crate::sources::{apart, beyond, draft, form_file, meaning, measure, propose, series, store, strict, techniques};
+use crate::sources::{apart, beyond, draft, form_file, kind_help, meaning, measure, own_file, propose, series, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
@@ -47,6 +47,7 @@ pub fn verdict(form: &Form, area: Area, key: Option<&str>, together: &Together, 
         return red(e);
     }
     let mut verdict = offered(form, area, key, together, apart, cancelled);
+    verdict.lines.extend(own_file::said(form).map(|said| (TextStyle::Muted, said)));
     if let Some(note) = form.reading_note() {
         verdict.lines.push((TextStyle::Warning, note.to_owned()));
     }
@@ -278,7 +279,7 @@ fn load_with(reference: &str, revisions: Option<Revisions>) -> Result<Loaded, Fa
     let text = std::fs::read_to_string(&path).map_err(|e| failed(format!("{reference} · {} ({e})", tr("geen formulierbestand en geen eigen bron met deze id; GIS_FORM_LIST noemt ze", "no form file and no own source with this id; GIS_FORM_LIST names them"))))?;
     let store::Catalogue { kinds, not_read: kinds_not_read } = store::Catalogue::beside(&path, &text).map_err(failed)?;
     match form_file::read_with(&text, &kinds, revisions).map_err(wrong) {
-        Ok(form) => Ok(Loaded { form, path, text, kinds_not_read }),
+        Ok(form) => Ok(Loaded { form: form.read_at(&path), path, text, kinds_not_read }),
         Err(mut why) => {
             why.data["kinds_not_read"] = json!(kinds_not_read);
             Err(why)
@@ -634,6 +635,7 @@ fn evidence_verdict(claim: &str, evidence: &Evidence, meaning: &form::Meaning, d
             Ok(_) => (false, tr("staat niet op de pagina zoals die nu is", "does not stand on the page as it is now").into()),
             Err(e) => (false, e.clone()),
         },
+        Some(Place::Owner) => (true, tr("zegt wie dit bestand zelf maakte", "said by whoever made this file").into()),
         None => (false, tr("geen plaats: layer, field <naam> of page <https://…>", "no place: layer, field <name> or page <https://…>").into()),
     }
 }
@@ -1053,6 +1055,9 @@ fn save(reference: &str) -> Result<Json, Failed> {
     if let Some(why) = why_not_finished(&form, &text, true) {
         return Err(failed(why));
     }
+    if let Some(http::OwnFile { path: Err(why), .. }) = own_file::of(&form) {
+        return Err(failed(why));
+    }
     let saved = store::save_checked(&form, &text).map_err(failed)?;
     Ok(json!({
         "form": form.id, "revision": saved.form.revision, "saved": saved.path.display().to_string(), "checked_by": form.check.as_ref().and_then(|check| check.by.as_ref()), "filled_by": form.filled_by,
@@ -1076,6 +1081,9 @@ fn kind_json(kind: &Kind) -> Json {
         }
         if let Some(name) = p.name.get("en") {
             said["name"] = json!(name);
+        }
+        if let Some(unit) = &p.unit {
+            said["unit"] = json!(unit);
         }
         if let Some([lo, hi]) = p.possible {
             said["possible"] = json!(format!("{lo} to {hi} m; a value outside is unknown (out-of-range)"));
@@ -1198,6 +1206,15 @@ fn levels_and_numbers() -> Json {
     })
 }
 
+fn about_kind(named: &str) -> Result<Json, Failed> {
+    let kinds = store::kinds();
+    match kinds.get(named) {
+        _ if named.eq_ignore_ascii_case("new") || named.eq_ignore_ascii_case("nieuw") => kind_help::written_as().map_err(failed),
+        Some(kind) => Ok(kind_help::one(kind)),
+        None => Err(failed(format!("KIND={named} · {} {}", tr("new voor een ingevuld voorbeeld van een eigen soort, of één van", "new for a filled-in example of a kind of your own, or one of"), kinds.ids().join(", ")))),
+    }
+}
+
 fn kinds_answer() -> Json {
     let own = store::Catalogue::own();
     let mut answer = json!({
@@ -1229,7 +1246,7 @@ fn kinds_answer() -> Json {
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),
         "evidence": {
             "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.sign, properties.<name>.date, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
-            "at": "layer | field <field name> | page <https://…>",
+            "at": "layer | field <field name> | page <https://…> | owner (only with own_file: true)",
             "says": "the supplier's own words, verbatim, as they stand at that place",
             "measured": {
                 "when": "only where the supplier is silent; instead of says and at. The drawing then says measured, never stated by the supplier",
@@ -1250,7 +1267,9 @@ fn kinds_answer() -> Json {
             "GIS_FORM_SAVE FORM=<id or file>: only a checked form, unchanged since",
         ],
     });
-    answer["own_kinds"] = json!("a kind that is not in this list is a file of your own: kinds/<kind>@1.json beside the form file, or KIND=<that file> with GIS_FORM_DRAFT. GIS_FORM_SAVE puts it with your own sources; to give somebody the form, give the kinds folder along. A revision never changes: an improvement is the next revision. A checked form stays with the revision it was checked with until it is checked again");
+    answer["own_file"] = json!("a file on this computer: GIS_FORM_DRAFT ADDRESS=<its whole path>. The form then holds only the file's name as url; it lies beside the form, or GIS_FORM_FILE FORM=<id> FILE=<path> says where it is, and that stays on this computer. own_file: true says you may do with it as you like: terms and attribution are not needed and evidence may be at: owner. GIS_UPDATE sees when the file changed");
+    answer["units"] = json!("of a number: \"unit\" beside from, as the supplier writes it. The program knows many units and converts them to that of the property. A unit it does not know is read when the kind names the same one, and shown as it stands");
+    answer["own_kinds"] = json!("a kind that is not in this list is a file of your own; GIS_FORM_KINDS KIND=new gives a filled-in example with every key explained, KIND=<kind> shows how a kind in this list is written. It stands at kinds/<kind>@1.json beside the form file, or KIND=<that file> with GIS_FORM_DRAFT. GIS_FORM_SAVE puts it with your own sources; to give somebody the form, give the kinds folder along. A revision never changes: an improvement is the next revision. A checked form stays with the revision it was checked with until it is checked again");
     answer["own_kinds_not_read"] = json!(own.not_read);
     if let (Json::Object(answer), Json::Object(more)) = (&mut answer, levels_and_numbers()) {
         answer.extend(more);
@@ -1537,7 +1556,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             }
             meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
         }
-        None => questions.push(question("status", tr("Bestaan de objecten (status all: existing), of zegt een veld het? Geen veld heet status of toestand.", "Do the objects exist (status all: existing), or does a field say so? No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
+        None => questions.push(question("status", tr("Bestaan de objecten? Schrijf dan \"status\": {\"all\": \"existing\"} in meaning, met de woorden van de leverancier in evidence.status. Of zegt een veld het? Dan \"status\": {\"field\": \"<veld>\", \"map\": {\"<woord van de leverancier>\": \"existing\"}}. Zegt niemand het, laat status dan weg: de objecten komen dan binnen als niet vermeld. Geen veld heet status of toestand.", "Do the objects exist? Then write \"status\": {\"all\": \"existing\"} in meaning, with the supplier's words in evidence.status. Or does a field say so? Then \"status\": {\"field\": \"<field>\", \"map\": {\"<the supplier's word>\": \"existing\"}}. If nobody says it, leave status out: the objects then come in as not stated. No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
     }
     if let Some(defined) = kind.geometry_defined.get("en") {
         questions.push(question("geometry", format!("{} «{defined}». {}", tr("De soort tekent", "The kind draws"), tr("Zegt de leverancier dat zijn geometrie precies dat is? Zet zijn woorden in evidence.geometry, of kies een andere soort.", "Does the supplier say its geometry is exactly that? Put its words in evidence.geometry, or choose another kind.")), Vec::new()));
@@ -1617,6 +1636,30 @@ fn terms_question() -> Question {
         "Read the owner's terms: the portal's licence field and every licence document the dataset page links, a PDF too. A portal that says only «other» or «custom» is the most dangerous: read the document behind it. Fill in terms: read (the addresses you read), applies (a list of steps, each {says, at}: the first at the service itself, its metadata or the owner's dataset page or catalogue record, naming this dataset, each next one on a page the step before links to, the last naming this licence for this dataset or for all data there), commercial, automated, copies, public_sample (yes, no or unclear) with evidence for every yes or no."), Vec::new())
 }
 
+fn own_file_question() -> Question {
+    question("own_file", tr(
+        "Heb je dit bestand zelf gemaakt, of mag je ermee doen wat je wilt? Zet dan \"own_file\": true in het formulier; terms en attribution hoeven dan niet, en een bewijs mag at: owner zijn met jouw eigen woorden. Komt het van een ander, vul dan terms en attribution in zoals bij een dienst. Het formulier noemt alleen de naam van het bestand: geef je het door, geef het bestand er dan naast mee.",
+        "Did you make this file yourself, or may you do with it as you like? Then put \"own_file\": true in the form; terms and attribution are not needed then, and evidence may be at: owner with your own words. Is it somebody else's, then fill in terms and attribution as for a service. The form names only the name of the file: if you pass the form on, pass the file on beside it."), Vec::new())
+}
+
+fn point_at_file(args: &Args) -> Result<Json, Failed> {
+    let (Some(reference), Some(file)) = (args.str("FORM"), args.str("FILE")) else {
+        return Err(failed(tr("FORM=<id of formulierbestand> FILE=<het hele pad van jouw bestand>", "FORM=<id or form file> FILE=<the whole path of your file>")));
+    };
+    let forms: Vec<Form> = match load(reference) {
+        Ok(loaded) => vec![loaded.form],
+        Err(_) => Vec::new(),
+    };
+    let id = forms.first().map_or(reference, |form| form.id.as_str());
+    let drawn = crate::things::copies::Drawn::read().map(|drawn| drawn.forms).unwrap_or_default();
+    let mut names: Vec<String> = forms.iter().chain(drawn.iter().filter(|form| form.id == id)).map(|form| form.url.clone()).collect();
+    if names.is_empty() {
+        names.extend(own_file::pointed_at(file).and_then(|path| own_file::name_of(&path).ok()));
+    }
+    let path = own_file::point(id, &names, file).map_err(failed)?;
+    Ok(json!({"form": id, "reads_own_file": path.display().to_string()}))
+}
+
 fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let address = args.str("ADDRESS").ok_or_else(|| failed("ADDRESS=…"))?;
     let by = args.str("BY").filter(|b| !b.trim().is_empty()).ok_or_else(|| failed(tr("BY=… : wie het formulier invult", "BY=… : who fills in the form")))?;
@@ -1668,13 +1711,18 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     form.id = match args.str("FORM") {
         Some(id) if store::is_shipped(id) => return Err(failed(format!("{id} · {} FORM={}", tr("deze bron zit al in het programma; geef het nieuwe formulier een eigen naam, bijvoorbeeld", "this source already comes with the program; give the new form a name of its own, such as"), store::free(id)))),
         Some(id) => id.to_owned(),
-        None => store::free(&draft::slug(if described.title.is_empty() { &described.name } else { &described.title })),
+        None => store::free(&draft::slug(match spot.own.as_ref().and_then(|path| path.file_stem()?.to_str()) {
+            Some(file) => file,
+            None if described.title.is_empty() => &described.name,
+            None => &described.title,
+        })),
     };
     let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier);
     form.terms = earlier.as_ref().and_then(|e| e.terms.clone());
+    form.own_file = spot.own.is_some() && earlier.as_ref().is_some_and(|earlier| earlier.own_file);
     form.filled_by = Some(by.trim().to_owned());
-    if form.terms.is_none() {
-        form.questions.push(terms_question());
+    if form.terms.is_none() && !form.own_file {
+        form.questions.push(if spot.own.is_some() { own_file_question() } else { terms_question() });
     }
     let about = dataset.as_ref().and_then(|d| d.about.as_ref());
     let words = |key: &str| about.and_then(|a| a[key].as_str()).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
@@ -1721,7 +1769,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     form.filled_by = Some(by.trim().to_owned());
     let said = described.said.clone();
     let attribution = sentences(&said, &["©", "copyright", "credit", "source:", "bron:", "attribution"]);
-    if form.attribution.is_empty() {
+    if form.attribution.is_empty() && spot.own.is_none() {
         form.questions.push(question("attribution", tr("Hoe wil de leverancier genoemd worden?", "How does the supplier want to be credited?"), attribution.iter().map(|s| Evidence::words(s.clone(), "layer")).collect()));
     }
     form.questions.push(question("check.expect.values", tr("Reken voor één object uit het voorbeeld met de hand uit wat er in de tekening moet komen (eenheid, leeg, term) en zet dat in check.expect.values.", "Work out by hand, for one object of the sample, what must come into the drawing (unit, empty, term) and put it in check.expect.values."), Vec::new()));
@@ -1730,6 +1778,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
+    if let Some(file) = &spot.own {
+        own_file::choose(&form.id, &form.url, file).map_err(failed)?;
+    }
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
         json!({"name": f.name, "alias": f.alias, "description": f.description, "number": f.number, "values": f.values.iter().take(30).collect::<Vec<_>>(), "sample": seen.iter().take(8).collect::<Vec<_>>()})
@@ -1789,6 +1840,7 @@ fn list() -> Json {
             "checked_by": form.check.as_ref().and_then(|c| c.by.as_ref()),
             "questions": form.questions.len(),
             "kinds": form.kinds.iter().map(Kind::id).collect::<Vec<_>>(),
+            "reads_own_file": own_file::of(&form).map(|own| own.path.map_or_else(|why| why, |path| path.display().to_string())),
             "file": k.own.then(|| store::path_of(&k.id).ok()).flatten().map(|p| p.display().to_string()),
         })
     }).collect::<Vec<_>>())
@@ -1823,6 +1875,7 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
                 if l["looked"] == "around-the-sample" { tr(" objecten rond het voorbeeld", " objects around the sample") } else { tr(" objecten in de hele laag", " objects in the whole layer") })).collect::<String>()
             + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved")),
+        "GIS_FORM_FILE" => format!("{} {} {}. {}", text("form"), tr("leest op deze computer", "reads on this computer"), text("reads_own_file"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
         "GIS_FORM_PAGE" => format!("{} {} {}", data["characters"], tr("tekens van", "characters from"), text("url")),
         _ => verb.to_owned(),
@@ -1854,7 +1907,8 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
         return answer(Err(failed(refused)), "");
     }
     match verb.as_str() {
-        "GIS_FORM_KINDS" => answer(Ok(kinds_answer()), tr("Soorten en woorden van het formulier", "Kinds and words of the form")),
+        "GIS_FORM_KINDS" => answer(args.str("KIND").map_or_else(|| Ok(kinds_answer()), about_kind), tr("Soorten en woorden van het formulier", "Kinds and words of the form")),
+        "GIS_FORM_FILE" => answer(point_at_file(&args), &verb),
         "GIS_FORM_LIST" => answer(Ok(list()), tr("Eigen bronnen", "Own sources")),
         "GIS_FORM_FIND" | "GIS_FORM_DRAFT" | "GIS_FORM_TERMS" | "GIS_FORM_CHECK" | "GIS_FORM_SAVE" | "GIS_FORM_PAGE" => {
             crate::bridge::spawn_command(move || {
@@ -1886,7 +1940,7 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
             });
         }
         _ => {
-            host.push_error(&format!("[Open Infra] {verb}: GIS_FORM_KINDS, GIS_FORM_FIND, GIS_FORM_DRAFT, GIS_FORM_PAGE, GIS_FORM_CHECK, GIS_FORM_SAVE, GIS_FORM_LIST"));
+            host.push_error(&format!("[Open Infra] {verb}: GIS_FORM_KINDS, GIS_FORM_FIND, GIS_FORM_DRAFT, GIS_FORM_PAGE, GIS_FORM_CHECK, GIS_FORM_SAVE, GIS_FORM_FILE, GIS_FORM_LIST"));
             crate::bridge::reply(false, &verb);
         }
     }

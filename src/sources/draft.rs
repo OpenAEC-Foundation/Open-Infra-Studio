@@ -6,6 +6,7 @@ use crate::lang::tr;
 use crate::gis::crs;
 use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
+use crate::sources::own_file::ReadFrom;
 use crate::sources::{meaning, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
@@ -51,6 +52,8 @@ pub fn start(spot: &Spot) -> Form {
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,
+        read_from: spot.own.clone().map_or_else(Default::default, ReadFrom::Chosen),
+        own_file: false,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,

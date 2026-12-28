@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::lang::tr;
 use crate::sources::form::{Delivery, Form, Subject};
-use crate::sources::form_file;
+use crate::sources::{form_file, own_file};
 use crate::sources::forms::why_not_finished;
 use crate::things::kinds::{without_revision, Kind, Kinds};
 use crate::things::settle::settle;
@@ -133,7 +133,7 @@ impl Catalogue {
 
     pub fn beside(path: &Path, form: &str) -> Result<Catalogue, String> {
         let whole = |path: &Path| path.canonicalize().ok();
-        let beside = whole(path).and_then(|path| path.parent().map(Path::to_owned)).filter(|beside| ![true, false].into_iter().any(|finished| whole(&folder(finished)).as_ref() == Some(beside)));
+        let beside = whole(path).and_then(|path| path.parent().map(Path::to_owned)).filter(|beside| !is_own_folder(beside));
         let own = own_kinds();
         let (theirs, unread) = beside.map_or_else(Default::default, |beside| kinds_in(&beside.join("kinds")));
         let named = form_file::kinds_named_in(form);
@@ -149,7 +149,7 @@ impl Catalogue {
 
 fn read_with_its_kinds(path: &Path) -> Result<(Form, String), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok((Form::parse(&text, &Catalogue::beside(path, &text)?.kinds)?, text))
+    Ok((Form::parse(&text, &Catalogue::beside(path, &text)?.kinds)?.read_at(path), text))
 }
 
 pub fn from_file(path: &Path) -> Result<Form, String> {
@@ -249,6 +249,11 @@ pub(super) fn keep(form: &Form) -> Result<Saved, String> {
     Ok(saved)
 }
 
+pub(super) fn is_own_folder(folder: &Path) -> bool {
+    let whole = |path: &Path| path.canonicalize().ok();
+    [true, false].into_iter().any(|finished| whole(&self::folder(finished)).is_some_and(|own| whole(folder) == Some(own)))
+}
+
 pub(super) fn is_installed(path: &Path) -> bool {
     path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| folder(true).canonicalize().is_ok_and(|installed| installed == parent))
 }
@@ -294,8 +299,8 @@ pub fn open(id: &str) -> Result<(Form, Option<String>), String> {
         if let Ok(text) = std::fs::read_to_string(&path) {
             match form_file::stored(&text, &kinds) {
                 Ok(form) => match why_not_finished(&form, &text, saved) {
-                    None => return Ok((form, None)),
-                    why => own = own.or(Some(Ok((form, why)))),
+                    None => return Ok((form.read_at(&path), None)),
+                    why => own = own.or(Some(Ok((form.read_at(&path), why)))),
                 },
                 Err(e) => own = own.or(Some(Err(format!("{} · {e}", path.display())))),
             }
@@ -309,7 +314,11 @@ pub fn open(id: &str) -> Result<(Form, Option<String>), String> {
 
 pub fn copy(id: &str) -> Result<String, String> {
     let (mut form, unfinished) = open(id)?;
+    let its_file = own_file::of(&form).and_then(|own| own.path.ok());
     form.id = free(&format!("{id}-copy"));
+    if let Some(path) = its_file {
+        own_file::choose(&form.id, &form.url, &path)?;
+    }
     for name in form.name.values_mut() {
         name.push_str(" (copy)");
     }
@@ -325,6 +334,7 @@ pub fn delete(id: &str) -> Result<(), String> {
             std::fs::remove_file(&path).map_err(|e| format!("{} · {e}", path.display()))?;
         }
     }
+    own_file::forget(id)?;
     let saved = keys();
     let used: BTreeSet<usize> = list().iter().filter(|kept| kept.key.is_some()).filter_map(|kept| open(&kept.id).ok()).filter_map(|(form, _)| best_for(&saved, &form)).collect();
     let its_own = deleted.filter(|form| form.key.is_some()).and_then(|form| best_for(&saved, &form));
@@ -354,7 +364,7 @@ pub fn listed() -> Vec<(Kept, Form)> {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| form_file::stored(&t, &kinds).ok().map(|f| (f, t))) else { continue };
+            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| form_file::stored(&t, &kinds).ok().map(|f| (f.read_at(&path), t))) else { continue };
             kept.push((Kept::of(&form, why_not_finished(&form, &text, saved), true), form));
         }
     }

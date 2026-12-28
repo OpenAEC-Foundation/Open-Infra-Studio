@@ -8,7 +8,7 @@ pub use crate::datum::epsg;
 use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
-use crate::sources::apart;
+use crate::sources::{apart, own_file};
 use crate::things::moment::DateFrom;
 use crate::things::record::{Reason, Status};
 use crate::things::kinds::{self, Kind, Kinds, Property, Quantity, Shape, ValueType};
@@ -1013,6 +1013,7 @@ impl Measured {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place<'a> {
     Layer,
+    Owner,
     Field(&'a str),
     Page(&'a str),
 }
@@ -1033,6 +1034,7 @@ impl Evidence {
         let at = self.at.trim();
         match at.split_once(' ').map(|(a, b)| (a, b.trim())) {
             None if at == "layer" => Some(Place::Layer),
+            None if at == "owner" => Some(Place::Owner),
             Some(("field", name)) if !name.is_empty() => Some(Place::Field(name)),
             Some(("page", url)) if url.starts_with("https://") || url.starts_with("http://") => Some(Place::Page(url)),
             _ => None,
@@ -1392,6 +1394,8 @@ pub struct Form {
     pub terms: Option<Terms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_answered_by: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_file: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<Key>,
     pub technique: String,
@@ -1437,6 +1441,8 @@ pub struct Form {
     pub kinds: Kinds,
     #[serde(skip)]
     pub reading: u32,
+    #[serde(skip)]
+    pub read_from: own_file::ReadFrom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1733,8 +1739,13 @@ impl Form {
         self.terms.as_ref().is_some_and(|t| t.copies == Allowed::Yes)
     }
 
+    pub fn read_at(self, path: &std::path::Path) -> Form {
+        let folder = std::path::absolute(path).ok().and_then(|path| path.parent().map(std::path::Path::to_owned));
+        Form { read_from: folder.map_or_else(Default::default, own_file::ReadFrom::Folder), ..self }
+    }
+
     pub fn terms_note(&self) -> Option<String> {
-        if self.answered_for().is_some() {
+        if self.own_file || self.answered_for().is_some() {
             return None;
         }
         let judge = tr("of je hem mag gebruiken, beoordeel je zelf", "whether you may use it is yours to judge");
@@ -1903,7 +1914,7 @@ impl Form {
                 }
             }
         }
-        if self.attribution.trim().is_empty() {
+        if self.attribution.trim().is_empty() && !self.own_file {
             p.add("attribution", tr("leeg", "empty"), tr("de bronvermelding zoals de leverancier die vraagt", "the credit line the supplier asks for"));
         }
         if self.credit().contains(['{', '}']) {
@@ -1917,8 +1928,13 @@ impl Form {
         if crate::sources::techniques::find(&self.technique).is_err() {
             p.add("technique", format!("«{}»", self.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
         }
-        if !(self.url.starts_with("https://") || self.url.starts_with("http://")) {
-            p.add("url", format!("«{}»", self.url), tr("het adres van de dienst, met https://", "the service's address, with https://"));
+        let is_a_file_here = own_file::is_name(&self.url) && own_file::TECHNIQUES.contains(&self.technique.as_str());
+        if !(self.url.starts_with("https://") || self.url.starts_with("http://") || is_a_file_here) {
+            p.add("url", format!("«{}»", self.url), format!("{} ({}): {}", tr("het adres van de dienst, met https://, of voor een eigen bestand", "the service's address, with https://, or for a file of your own"), own_file::TECHNIQUES.join(", "),
+                tr("alleen zijn naam, zoals bomen.geojson; het ligt naast het formulier of je wijst het aan met GIS_FORM_FILE", "its name only, such as trees.geojson; it lies beside the form or you point at it with GIS_FORM_FILE")));
+        }
+        if self.own_file && !is_a_file_here {
+            p.add("own_file", "true", tr("alleen als url de naam van een eigen bestand is; van een dienst lees je de voorwaarden (terms)", "only when url is the name of a file of your own; of a service you read the terms"));
         }
         if let Some(Coverage { bbox: [w, s, e, n] }) = &self.coverage {
             if !(-180.0..=180.0).contains(w) || !(-180.0..=180.0).contains(e) || !(-90.0..=90.0).contains(s) || !(-90.0..=90.0).contains(n) || s >= n {
@@ -1930,6 +1946,14 @@ impl Form {
             p.add("countries", format!("«{wrong}»"), tr("landcodes van twee hoofdletters (ISO 3166-1), of world", "two-letter country codes in capitals (ISO 3166-1), or world"));
         }
         self.check_alternatives(&mut p);
+        if !self.own_file {
+            let of_the_layers = self.layers.iter().enumerate().filter_map(|(at, layer)| Some((format!("layers[{at}].meaning"), layer.meaning.as_ref()?)));
+            for (at, meaning) in self.meaning.iter().map(|meaning| ("meaning".to_owned(), meaning)).chain(of_the_layers) {
+                for (claim, _) in meaning.evidence.iter().filter(|(_, evidence)| evidence.place() == Some(Place::Owner)) {
+                    p.add(format!("{at}.evidence.{claim}.at"), "owner", tr("alleen bij een eigen bestand (own_file: true); anders de woorden van de leverancier: layer, field <naam> of page <https://…>", "only with a file of your own (own_file: true); otherwise the supplier's words: layer, field <name> or page <https://…>"));
+                }
+            }
+        }
         if self.key.as_ref().is_some_and(|k| !named(&k.name)) {
             p.add("key.name", tr("leeg", "empty"), tr("de naam van de parameter of header die de sleutel draagt", "the name of the parameter or header that carries the key"));
         }

@@ -1,3 +1,6 @@
+use std::io::Read;
+use std::path::PathBuf;
+
 use serde_json::Value as Json;
 
 use crate::gis::http::{self, Caller};
@@ -5,13 +8,14 @@ use crate::gis::secret::Secret;
 use crate::lang::tr;
 use crate::sources::portals::{self, Listing};
 use crate::sources::fetch::Answer;
-use crate::sources::{store, techniques};
+use crate::sources::{own_file, store, techniques};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot {
     pub technique: &'static str,
     pub url: String,
     pub layer: Option<String>,
+    pub own: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,7 +163,7 @@ fn shown(caller: &Caller, fetched: &http::Fetched) -> String {
 }
 
 fn known(address: &str, answer: Option<&Answer>) -> Option<Spot> {
-    techniques::recognisers().into_iter().find_map(|(name, technique)| technique.recognise(address, answer).map(|(url, layer)| Spot { technique: name, url, layer }))
+    techniques::recognisers().into_iter().find_map(|(name, technique)| technique.recognise(address, answer).map(|(url, layer)| Spot { technique: name, url, layer, own: None }))
 }
 
 fn by_capabilities(caller: &Caller, address: &str) -> Option<Found> {
@@ -169,7 +173,7 @@ fn by_capabilities(caller: &Caller, address: &str) -> Option<Found> {
         let fetched = caller.get(&asked, &[]).map_err(|error| if asks_for_a_key(&error) { refusal.get_or_insert(error.in_plain_words()); }).ok()?;
         let text = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
         let (url, layer) = technique.recognise(address, Some(&Answer { json: &Json::Null, text: &text }))?;
-        Some(Spot { technique: name, url, layer })
+        Some(Spot { technique: name, url, layer, own: None })
     });
     spot.map(Found::Recognised).or(refusal.map(|refusal| Found::NeedsKey { spot: None, refusal: Some(refusal) }))
 }
@@ -184,18 +188,40 @@ pub fn technique_of(address: &str) -> Option<&'static str> {
 
 pub const KEY_NAME: &str = "token";
 
+fn on_this_computer(path: PathBuf) -> Found {
+    const HEAD: u64 = 1 << 16;
+    let name = match own_file::name_of(&path) {
+        Ok(name) => name,
+        Err(why) => return Found::Elsewhere(why),
+    };
+    let mut head = Vec::new();
+    if let Err(e) = std::fs::File::open(&path).and_then(|file| file.take(HEAD).read_to_end(&mut head)) {
+        return Found::Elsewhere(format!("{} · {e}", path.display()));
+    }
+    let text = String::from_utf8_lossy(&head);
+    let start = Answer { json: &Json::Null, text: &text };
+    let spot = [None, Some(&start)].into_iter().flat_map(|answer| own_file::TECHNIQUES.map(|technique| (technique, answer))).find_map(|(technique, answer)| {
+        let (url, layer) = techniques::find(technique).ok()?.recognise(&name, answer)?;
+        Some(Spot { technique, url, layer, own: Some(path.clone()) })
+    });
+    spot.map_or_else(|| Found::NotRecognised(name), Found::Recognised)
+}
+
 pub fn recognise(text: &str) -> Found {
+    if let Some(path) = own_file::pointed_at(text) {
+        return on_this_computer(path);
+    }
     let (addresses, layer) = clean(text);
     let with_layer = |spot: Spot| Spot { layer: spot.layer.or_else(|| layer.clone()), ..spot };
     let spots: Vec<Spot> = addresses.iter().filter_map(|a| known(a, None)).map(with_layer).collect();
     match (addresses.as_slice(), spots.len()) {
-        ([], _) => return Found::NotRecognised(tr("geen webadres in de tekst", "no web address in the text").into()),
+        ([], _) => return Found::NotRecognised(tr("geen webadres, en geen bestand op deze computer (geef dan het hele pad)", "no web address, and no file on this computer (for a file, give the whole path)").into()),
         (_, 1) => return Found::Recognised(spots.into_iter().next().unwrap()),
         (_, n) if n > 1 => return Found::Choose(spots),
         _ => {}
     }
     if addresses.len() > 1 {
-        return Found::Choose(addresses.iter().map(|a| Spot { technique: "", url: a.clone(), layer: None }).collect());
+        return Found::Choose(addresses.iter().map(|a| Spot { technique: "", url: a.clone(), layer: None, own: None }).collect());
     }
     let address = &addresses[0];
     let without = asked(address, None);

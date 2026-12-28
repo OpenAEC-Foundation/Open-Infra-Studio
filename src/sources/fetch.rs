@@ -16,7 +16,7 @@ use crate::gis::secret::Secret;
 use crate::gis::{downloads, http, vector};
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
-use crate::sources::{heights, image, meaning, store, techniques};
+use crate::sources::{heights, image, meaning, own_file, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
@@ -37,7 +37,7 @@ pub struct Area {
 
 impl Area {
     pub fn given(text: &str, here: Option<&Area>) -> Result<Area, String> {
-        let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
+        let wrong = || format!("AREA={text}: {} AREA=4.88,52.36,4.91,52.38,EPSG:4326 ({})", tr("vier getallen met komma's, zonder spaties, en het stelsel waarin ze staan, zoals", "four numbers with commas, without spaces, and the system they are in, such as"), tr("west, zuid, oost, noord", "west, south, east, north"));
         let parts: Vec<&str> = text.split(',').map(str::trim).collect();
         let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
         let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
@@ -728,6 +728,10 @@ pub struct Server<'a> {
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
+    with_the_key(form, given).reading(own_file::of(form))
+}
+
+fn with_the_key(form: &Form, given: Option<&str>) -> http::Caller {
     let Some(asked) = &form.key else { return http::Caller::ANONYMOUS };
     let given = given.map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned);
     http::Caller::with(given.or_else(|| store::key_for(form).released()).map(|value| http::Credential {
@@ -1194,7 +1198,8 @@ impl<'a> Server<'a> {
     }
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>) -> Result<http::Downloaded, Fault> {
-        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most, self.cancelled, &|bytes| self.will_fetch(bytes).is_ok()))?;
+        let on_disk = self.caller.reads_from_disk(url);
+        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most.filter(|_| !on_disk), self.cancelled, &|bytes| on_disk || self.will_fetch(bytes).is_ok()))?;
         got.held_back.map_or(Ok(()), |bytes| self.will_fetch(bytes)).map(|()| got)
     }
 

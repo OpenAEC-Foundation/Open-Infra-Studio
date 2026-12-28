@@ -168,7 +168,7 @@ fn described(rule: Rule, by: &[String], looks: &Looks) -> String {
 fn label_unit(kind: &Kind, property: &str) -> Option<Unit> {
     kind.plan.iter().find_map(|p| match p {
         Plan::Label { text, .. } => crate::things::kinds::placeholders(text).ok()?.into_iter().find(|(n, _)| n == property).and_then(|(_, u)| u.as_deref().map(Unit::of)),
-        Plan::Hatch | Plan::Outline => None,
+        Plan::Hatch | Plan::Outline | Plan::Symbol { .. } => None,
     })
 }
 

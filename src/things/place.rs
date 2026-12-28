@@ -503,7 +503,7 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
             Value::Number(d) if d > 0.0 => d / 2.0 * unit_factor,
             _ => bind.radius.placeholder * unit_factor,
         }),
-        (None, Geometry::Point(_)) if !kind.text_only && kind.shape == Shape::Point => Some(looks.paper(1.0)),
+        (None, Geometry::Point(_)) if !kind.text_only && !kind.has_a_symbol() && kind.shape == Shape::Point => Some(looks.paper(1.0)),
         _ => None,
     };
     if let (Placed::Point { radius: at, .. }, Some(radius)) = (&mut placed, radius) {
@@ -747,6 +747,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         report["absent_fields"] = json!(outcome.absent_fields);
         if let Some(note) = request.form.reading_note() {
             report["reading"] = json!(note);
+        }
+        if let Some(said) = crate::sources::own_file::said(&request.form) {
+            report["reads_own_file"] = json!(said);
         }
         if let Some(note) = request.form.terms_note() {
             report["terms"] = json!(note);
@@ -1379,7 +1382,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
     parts.extend(once("release").into_iter().map(|release| format!("{} {release}", tr("gelezen uit uitgave", "read from release"))));
-    parts.extend(["use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
+    parts.extend(["reads_own_file", "use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));

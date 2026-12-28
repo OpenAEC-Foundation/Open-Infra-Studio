@@ -781,6 +781,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 }
             }
             let opened = open(&form);
+            notes.extend(crate::sources::own_file::said(&form).filter(|said| !notes.contains(said)));
             let mut features: Vec<Json> = Vec::new();
             let mut seen_text: HashSet<String> = HashSet::new();
             let (mut complete, mut crs_new, mut stored, mut at, mut updated) = (true, String::new(), None, String::new(), None);
@@ -1796,7 +1797,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let drawn: Vec<(u32, Option<Ring>, EntityType)> = t.parts.iter().filter_map(|p| here.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
     let (mut updates, mut adds, mut removes, mut layers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let dressed_as = here.kinds.get(&it.kind_before).unwrap_or(&kind);
-    let becomes_another = another_kind(&it.kind_before, &r.kind);
+    let becomes_another = another_kind(&it.kind_before, &r.kind) || dressed_as.has_a_symbol() != kind.has_a_symbol();
     let fits = |built: &place::Built| built.shapes.len() == drawn.len() && built.shapes.iter().zip(&drawn).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && same_variant(&a.2, &b.2));
     let fingerprint_before = r.fp;
     let built = if reshape {

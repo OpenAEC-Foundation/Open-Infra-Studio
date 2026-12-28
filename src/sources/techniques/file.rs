@@ -124,7 +124,7 @@ impl Copy {
 }
 
 fn path_of(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let Some((_, rest)) = url.split_once("://") else { return url.to_owned() };
     let path = rest.find('/').map_or("", |i| &rest[i..]);
     recognise::decoded(path.split(['?', '#']).next().unwrap_or(""))
 }

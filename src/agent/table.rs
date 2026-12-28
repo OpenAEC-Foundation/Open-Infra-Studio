@@ -411,19 +411,19 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_KINDS",
-        doc: "What a source form can say: the kinds of things with their properties, units and terms, the subjects, statuses, techniques, how evidence is written, and the steps from address to saved form.",
-        args: &[],
+        doc: "What a source form can say: the kinds of things with their properties, units and terms, the subjects, statuses, techniques, how evidence is written, and the steps from address to saved form. KIND=new gives a filled-in example of a kind of your own, with every key explained.",
+        args: &[k("kind", "KIND", Ty::Text, "new: how to write a kind of your own; or a kind from the list: how that one is written")],
     },
     Cmd {
         name: "GIS_FORM_FIND",
         doc: "What a web address is: a service with its layers and how many objects each has in the project area, or a data portal or dataset page with its datasets and the addresses this program can read. The first step of a new source.",
-        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them")],
+        args: &[req(k("address", "ADDRESS", Ty::Text, "Address of a service, a layer, a data portal or a dataset page, or the whole path of a file of your own")), k("search", "SEARCH", Ty::Text, "Words to look for: datasets of a portal, or layers of a service whose name or title contains them")],
     },
     Cmd {
         name: "GIS_FORM_DRAFT",
         doc: "Write a new form for one layer: technique, layer, proposed meaning with the supplier's own words as evidence, a sample, and open questions. Answers the file to edit, the fields with their descriptions and sample values, and the layer's links.",
         args: &[
-            req(k("address", "ADDRESS", Ty::Text, "Address, as GIS_FORM_FIND recognised it")),
+            req(k("address", "ADDRESS", Ty::Text, "Address, as GIS_FORM_FIND recognised it, or the whole path of a file of your own")),
             k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it; not needed when the address has only one"),
             k("dataset", "DATASET", Ty::Text, "Page of the dataset at its portal, for its title, owner and terms; not needed when the address itself lies on the portal"),
             k("crs", "CRS", Ty::Text, "EPSG:code of a file that does not say which coordinate system it is in"),
@@ -452,6 +452,11 @@ pub static COMMANDS: &[Cmd] = &[
         name: "GIS_FORM_SAVE",
         doc: "Save a checked form, unchanged since its check, to the own sources; from then on the Sources panel offers it to be placed. The kinds of its own come along.",
         args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
+    },
+    Cmd {
+        name: "GIS_FORM_FILE",
+        doc: "Say where a file of your own stands that a form reads by its name. Kept on this computer only: neither the form nor the drawing holds the path. Needed when the file was moved, or when a form or a drawing came from another computer and the file does not lie beside the form.",
+        args: &[req(k("form", "FORM", Ty::Text, "Id of a source, also one that only stands in the drawing, or the path of a form file")), req(k("file", "FILE", Ty::Text, "Whole path of the file"))],
     },
     Cmd {
         name: "GIS_FORM_LIST",
