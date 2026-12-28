@@ -1036,8 +1036,9 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         },
         None => None,
     };
-    let chosen_last = |line: &EntityType| super::ontwerpcriteria::session().is_some_and(|choice| guideline_of(line).is_some_and(|(_, on_line)| on_line == choice.text()));
-    let guideline = input_axis.as_ref().and_then(|(h, _)| doc.get_entity(*h)).filter(|_| !old.as_ref().is_some_and(chosen_last)).and_then(guideline_of);
+    let chosen_before = revised_h.filter(|_| old.as_ref().and_then(guideline_of).is_some());
+    let guideline = input_axis.as_ref().map(|(line, _)| *line).filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, *line)))
+        .and_then(|line| doc.get_entity(line)).and_then(guideline_of);
     let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
     let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
