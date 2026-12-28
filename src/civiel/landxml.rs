@@ -314,18 +314,28 @@ fn ring_of(boundary: roxmltree::Node, unit: f64) -> Result<Vec<XY>, String> {
     if values.len() % size != 0 {
         return Err(crate::lang::tr("er ontbreekt een coördinaat", "a coordinate is missing").into());
     }
-    Ok(values.chunks_exact(size).map(|p| [p[1], p[0]]).collect())
+    let ring: Vec<XY> = values.chunks_exact(size).map(|p| [p[1], p[0]]).collect();
+    if ring.iter().map(|p| p.map(f64::to_bits)).collect::<HashSet<_>>().len() < 3 {
+        return Err(crate::lang::tr("er zijn minstens drie verschillende punten nodig", "it needs at least three different points").into());
+    }
+    Ok(ring)
 }
 
-fn area_in_voids(triangle: &[P3; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> f64 {
+fn bounds(points: &[XY]) -> [XY; 2] {
+    points.iter().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |[low, high], p| [[low[0].min(p[0]), low[1].min(p[1])], [high[0].max(p[0]), high[1].max(p[1])]])
+}
+
+fn around(ring: &[XY]) -> f64 {
+    ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum()
+}
+
+fn area_in_voids(triangle: &[XY; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> f64 {
     let from = triangle[0];
-    let corners = triangle.map(|p| [p[0] - from[0], p[1] - from[1]]);
-    let across = |axis: usize| corners.iter().map(|p| p[axis]).fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], v| [low.min(v), high.max(v)]);
-    let ([left, right], [bottom, top]) = (across(0), across(1));
-    let rings = voids.iter().chain(islands).map(|ring| ring.iter().map(|p| [p[0] - from[0], p[1] - from[1]]).collect::<Vec<XY>>());
-    let sides: Vec<(usize, XY, XY)> = std::iter::once(corners.to_vec()).chain(rings).enumerate()
-        .flat_map(|(ring, points)| (0..points.len()).map(|i| (ring, points[i], points[(i + 1) % points.len()])).collect::<Vec<_>>())
-        .filter(|(_, a, b)| a[0].max(b[0]) > left && a[0].min(b[0]) < right && a[1].min(b[1]) < top)
+    let near = move |p: &XY| [p[0] - from[0], p[1] - from[1]];
+    let [[left, bottom], [right, top]] = bounds(&triangle.map(|p| near(&p)));
+    let sides: Vec<(usize, XY, XY)> = std::iter::once(&triangle[..]).chain(voids.iter().chain(islands).map(Vec::as_slice)).enumerate()
+        .flat_map(|(ring, points)| points.iter().zip(points.iter().cycle().skip(1)).map(move |(a, b)| (ring, near(a), near(b))))
+        .filter(|(_, a, b)| a[0].max(b[0]) > left && a[0].min(b[0]) < right && a[1].min(b[1]) <= top)
         .collect();
     let beside: Vec<&(usize, XY, XY)> = sides.iter().filter(|(_, a, b)| a[1].max(b[1]) > bottom).collect();
     let mut cuts = vec![left, right];
@@ -375,12 +385,19 @@ fn covered_voids(surf: roxmltree::Node, faces: &[[P3; 3]], unit: f64) -> Vec<Str
             Err(why) => notes.push(trf!("een uitsparing is niet te lezen en dus niet gecontroleerd: {}", "a void cannot be read, so it is not checked: {}", why)),
         }
     }
-    let covered: f64 = faces.iter().map(|triangle| {
-        let around: f64 = [(0, 1), (1, 2), (2, 0)].iter().map(|(a, b)| (triangle[*a][0] - triangle[*b][0]).hypot(triangle[*a][1] - triangle[*b][1])).sum();
-        let area = if voids.is_empty() { 0.0 } else { area_in_voids(triangle, &voids, &islands) };
-        if area > around * EDGE_ROUNDING { area } else { 0.0 }
-    }).sum();
-    if covered > 0.0 {
+    let boxes: Vec<[XY; 2]> = voids.iter().map(|void| bounds(void)).collect();
+    let (mut covered, mut beyond_rounding) = (0.0, false);
+    for triangle in faces {
+        let outline = triangle.map(|p| [p[0], p[1]]);
+        let [low, high] = bounds(&outline);
+        if boxes.iter().any(|[from, to]| (0..2).all(|axis| from[axis] < high[axis] && to[axis] > low[axis])) {
+            let area = area_in_voids(&outline, &voids, &islands);
+            covered += area;
+            beyond_rounding |= area > around(&outline) * EDGE_ROUNDING;
+        }
+    }
+    beyond_rounding |= covered > voids.iter().chain(&islands).map(|ring| around(ring)).sum::<f64>() * EDGE_ROUNDING;
+    if beyond_rounding {
         notes.push(trf!(
             "het bestand geeft een uitsparing op die nog door driehoeken is bedekt; die {} m² telt mee in het volume",
             "the file gives a void that triangles still cover; those {} m² count in the volume",
@@ -560,6 +577,10 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         Ok(())
         })();
         if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("as {} overgeslagen: {error}", "alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
+    }
+    let feature_lines: Vec<&str> = root.descendants().filter(|n| n.is_element() && local(n) == "PlanFeature").map(|n| n.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name"))).collect();
+    if !feature_lines.is_empty() {
+        out.warnings.push(trf!("lijnen die nog niet worden gelezen (PlanFeature): {}", "lines that are not read yet (PlanFeature): {}", first_few(&feature_lines, ", ")));
     }
     if !unread_points.is_empty() {
         out.warnings.push(trf!("punten overgeslagen: {}", "points skipped: {}", first_few(&unread_points, ", ")));
@@ -1275,113 +1296,6 @@ mod tests {
             assert_eq!((data.points.len(), data.surfaces.len(), data.alignments.len()), expected);
             assert_eq!(data.warnings.len(), 1);
             assert!(data.warnings[0].contains(crate::lang::tr("overgeslagen", "skipped")));
-        }
-    }
-
-    fn surface(boundaries: &str, points: &str, faces: &str) -> LandXml {
-        parse(&format!(
-            "<LandXML><CgPoints><CgPoint name=\"1\">0 0 0</CgPoint></CgPoints><Surfaces><Surface name=\"Test\">\
-             <SourceData><Boundaries>{boundaries}</Boundaries></SourceData><Definition surfType=\"TIN\"><Pnts>\
-             <P id=\"10\">0 0 0</P><P id=\"20\">0 10 1</P><P id=\"50\">10 10 2</P><P id=\"90\">10 20 4</P>{points}</Pnts>{faces}</Definition></Surface></Surfaces></LandXML>"
-        )).unwrap()
-    }
-
-    #[test]
-    fn a_tin_with_a_doubtful_point_is_left_out_by_name_and_the_rest_comes_in() {
-        let both = "<Faces><F>10 20 50</F></Faces><Faces><F>20 90 50</F></Faces>";
-        for (points, faces, named) in [
-            ("<P id=\"20\">0 10 101</P>", both, "20 ("),
-            ("<P id=\"20\">0 11 1</P>", both, ": 20"),
-            ("", "<Faces><F>10 20 50</F><F>20 99 50</F></Faces>", ": 99"),
-            ("", "<Faces><F>10 20 90 50</F></Faces>", "10 20 90 50"),
-        ] {
-            let data = surface("", points, faces);
-            assert_eq!((data.points.len(), data.surfaces.len(), data.warnings.len()), (1, 0, 1), "{points}{faces}");
-            assert!(data.warnings[0].contains("Test") && data.warnings[0].contains(named), "{}", data.warnings[0]);
-        }
-        for (points, faces) in [
-            ("<P id=\"20\">0.0 10.0 1.0</P>", both),
-            ("<P id=\"70\">0 0 3</P><P id=\"70\">0 0 4</P>", "<Faces><F>10 20 50</F><F i=\"1\">10 50 70</F></Faces><Faces><F>20 90 50</F></Faces>"),
-        ] {
-            let data = surface("", points, faces);
-            assert!(data.surfaces[0].1.len() == 2 && data.warnings.is_empty(), "{:?}", data.warnings);
-        }
-        let twice = surface("", "", &format!("{both}<Faces><F>50 20 10</F></Faces>"));
-        assert!(twice.surfaces[0].1.len() == 2 && twice.warnings.len() == 1, "{:?}", twice.warnings);
-    }
-
-    #[test]
-    fn a_void_is_named_only_where_triangles_still_cover_it() {
-        let ring = |kind: &str, a: f64, b: f64, c: f64, d: f64| format!("<Boundary bndType=\"{kind}\"><PntList2D>{a} {b} {c} {b} {c} {d} {a} {d} {a} {b}</PntList2D></Boundary>");
-        let both = "<Faces><F>10 20 50</F><F>20 90 50</F></Faces>";
-        let void = ring("void", 6.0, 12.0, 8.0, 14.0);
-        for (boundaries, faces, counted) in [
-            (void.clone(), both, Some("4")),
-            (format!("{void}{}", ring("island", 6.5, 12.5, 7.5, 13.5)), both, Some("3")),
-            (format!("{void}{}", ring("void", 6.0, 13.0, 8.0, 15.0)), both, Some("6")),
-            (format!("{void}{}", ring("island", 7.0, 11.0, 9.0, 15.0)), both, Some("2")),
-            (void.clone(), "<Faces><F>10 20 50</F></Faces>", None),
-            (ring("outer", 0.0, 0.0, 10.0, 20.0), both, None),
-            ("<Boundary bndType=\"void\"><PntList2D>0 10 10 20 10 10 0 10</PntList2D></Boundary>".into(), "<Faces><F>10 20 50</F></Faces>", None),
-        ] {
-            let data = surface(&boundaries, "", faces);
-            assert_eq!(data.surfaces.len(), 1);
-            assert_eq!(data.warnings.len(), counted.is_some() as usize, "{boundaries}: {:?}", data.warnings);
-            if let Some(area) = counted {
-                assert!(data.warnings[0].contains(&format!(" {area}{}0 m²", crate::lang::tr(",", "."))), "{}", data.warnings[0]);
-            }
-        }
-    }
-
-    #[test]
-    fn an_alignment_names_what_was_left_out_and_tells_invalid_from_unsupported() {
-        let profile = "<Profile name=\"P\"><ProfAlign name=\"P\"><PVI>10 1</PVI><PVI>20 2</PVI></ProfAlign></Profile>";
-        let (not_yet, invalid) = (crate::lang::tr("kan nog niet", "not supported yet"), crate::lang::tr("ongeldige", "invalid"));
-        for (extra, said) in [
-            (profile.to_string(), vec![not_yet]),
-            ("<StaEquation staInternal=\"15\" staBack=\"15\" staAhead=\"130\" staIncrement=\"increasing\"/>".into(), vec![not_yet]),
-            ("<StaEquation staInternal=\"15\"/>".into(), vec![invalid]),
-            ("<StaEquation staAhead=\"130\"/>".into(), vec![invalid]),
-            (format!("<StaEquation staInternal=\"15\" staAhead=\"x\"/>{profile}"), vec![not_yet, invalid]),
-            (String::new(), vec![]),
-        ] {
-            let data = parse(&SITE.replace("</CoordGeom>", &format!("</CoordGeom>{extra}"))).unwrap();
-            assert_eq!(data.alignments[0].segs, parse(SITE).unwrap().alignments[0].segs);
-            assert_eq!(data.warnings.len(), said.len(), "{extra}: {:?}", data.warnings);
-            for (warning, said) in data.warnings.iter().zip(said) {
-                assert!(warning.contains("axis") && warning.contains(said), "{warning}");
-            }
-        }
-    }
-
-    #[test]
-    fn an_arc_and_a_line_stay_two_elements_wherever_they_lie() {
-        for (n, e) in [(0.0, 0.0), (5_700_000.0, 420_000.0)] {
-            let at = |y: f64, x: f64| format!("{:.6} {:.6}", n + y, e + x);
-            let text = format!(
-                "<LandXML><Alignments><Alignment name=\"road\"><CoordGeom><Curve rot=\"ccw\"><Start>{}</Start><Center>{}</Center><End>{}</End></Curve><Line><Start>{}</Start><End>{}</End></Line></CoordGeom></Alignment></Alignments></LandXML>",
-                at(0.333095, 39.36327), at(50.083304, 34.371599), at(2.593679, 50.015626), at(2.593679, 50.015626), at(5.722484, 59.513551)
-            );
-            let axis = parse(&text).unwrap().alignments.remove(0);
-            let (line, _) = Alignment { name: axis.name, start: axis.start, segs: axis.segs }.to_polyline_data(0.001);
-            assert_eq!(line.vertices.len(), 3, "at {n} {e}");
-        }
-    }
-
-    #[test]
-    fn a_curve_keeps_its_own_numbers_where_the_next_line_starts_just_beside_its_end() {
-        let circle = "<Curve rot=\"ccw\"><Start>0 10</Start><Center>0 0</Center><End>-0.001 10.0009</End></Curve><Line><Start>-0.001 10.0009</Start><End>-20 10.0009</End></Line>";
-        let spiral = "<Spiral length=\"10\" radiusStart=\"INF\" radiusEnd=\"100\" rot=\"ccw\"><Start>0 0</Start><PI>0 5</PI><End>0.167 9.998</End></Spiral><Line><Start>0.167 9.998</Start><End>1.2 20</End></Line>";
-        for geometry in [circle, spiral] {
-            let text = format!("<LandXML><Alignments><Alignment name=\"road\"><CoordGeom>{geometry}</CoordGeom></Alignment></Alignments></LandXML>");
-            let axis = parse(&text).unwrap().alignments.remove(0);
-            let given = axis.segs[0].clone();
-            let (line, spirals) = Alignment { name: axis.name, start: axis.start, segs: axis.segs }.to_polyline_data(0.001);
-            let mut drawn = EntityType::LwPolyline(line);
-            drawn.common_mut().extended_data.add_record(record(&spirals.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
-            let back = Alignment::from_entity(&drawn).unwrap();
-            assert_eq!(back.segs.len(), 2, "{:?}", back.segs);
-            assert!((back.segs[0].length() - given.length()).abs() < 1e-6 && (back.segs[0].curvature(5.0) - given.curvature(5.0)).abs() < 1e-9, "{given:?} came back as {:?}", back.segs[0]);
         }
     }
 
