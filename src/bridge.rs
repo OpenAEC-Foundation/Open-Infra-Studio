@@ -2835,21 +2835,40 @@ pub(crate) fn locked_by_hand(label: &str, layers: &[String]) -> Result<Vec<Strin
 }
 
 pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
-    remove_drawn_as(label, entities, true)
+    remove_drawn_as(label, entities, true, Locks::Imported)
 }
 
 pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {
+    take_back_through(label, handles, Locks::Imported)
+}
+
+pub(crate) fn take_back_whole(label: &str, handles: &[Handle]) -> Result<(), String> {
+    take_back_through(label, handles, Locks::Open)?;
+    if entities(handles)?.iter().any(Option::is_some) {
+        return Err(not_all_taken_back().into());
+    }
+    Ok(())
+}
+
+fn not_all_taken_back() -> &'static str {
+    crate::lang::tr(
+        "OCS kon de reeds geplaatste kopieën niet allemaal opruimen. Gebruik Ongedaan maken.",
+        "OCS could not clean up all newly added copies. Use Undo.",
+    )
+}
+
+fn take_back_through(label: &str, handles: &[Handle], locks: Locks) -> Result<(), String> {
     if handles.is_empty() {
         return Ok(());
     }
     let entities: Vec<(Handle, String)> = entities(handles)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
-    let removed = remove_drawn_as(label, &entities, false)?;
+    let removed = remove_drawn_as(label, &entities, false, locks)?;
     took_back(&removed);
     index_forget(&removed.into_iter().collect());
     Ok(())
 }
 
-fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> Result<Vec<Handle>, String> {
+fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool, locks: Locks) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
@@ -2862,7 +2881,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
         } else {
             let done: HashSet<Handle> = removed.iter().copied().collect();
             let refused: Vec<&(Handle, String)> = entities.iter().filter(|(h, _)| !done.contains(h)).collect();
-            removed = with_layer_writes(label, false, Locks::Imported, None, |layers| {
+            removed = with_layer_writes(label, false, locks, None, |layers| {
                 layers.unlock(refused.iter().map(|(_, layer)| layer.clone()))?;
                 let open: Vec<Handle> = refused.iter().filter(|(_, layer)| layers.writable.contains(&normalize_name(layer))).map(|(h, _)| *h).collect();
                 removed.extend(remove_each(&open));
@@ -4435,10 +4454,7 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
     took_back(&removed);
     match removed.len() == handles.len() {
         true => error,
-        false => format!("{error}\n{}", crate::lang::tr(
-            "OCS kon de reeds geplaatste kopieën niet allemaal opruimen. Gebruik Ongedaan maken.",
-            "OCS could not clean up all newly added copies. Use Undo.",
-        )),
+        false => format!("{error}\n{}", not_all_taken_back()),
     }
 }
 

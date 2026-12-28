@@ -485,12 +485,11 @@ fn sheets_read() -> Result<Option<Vec<Listed>>, String> {
     };
     let invalid = || tr("Ongeldig bladregister.", "Invalid sheet register.").to_string();
     let mut rows = Vec::new();
-    let mut seen = std::collections::HashSet::new();
     for entry in entries {
         let XRecordValue::String(text) = entry.value else { return Err(invalid()) };
         if text == "-\t-\t-" { continue; }
         let row = Listed::read(&text).ok_or_else(invalid)?;
-        if row.layout.eq_ignore_ascii_case("Model") || !seen.insert(row.layout.to_lowercase()) {
+        if row.layout.eq_ignore_ascii_case("Model") {
             return Err(invalid());
         }
         rows.push(row);
@@ -551,45 +550,54 @@ fn old_paper(
     use std::collections::HashSet;
     let invalid = |layout: &str| format!("{} {layout}", tr("Controleer het blad:", "Check sheet:"));
     let mut index: HashSet<_> = indexed(set).into_iter().collect();
-    if !old.is_empty() && index.is_empty() { return Err(invalid(set)); }
     visit_layout("Model", true, |e| {
         if crate::object_data::value(&e, "bladen") == Some(set) && !index.remove(&e.common().handle) {
             return Err(invalid(set));
         }
         Ok(())
     })?;
-    if !index.is_empty() { return Err(invalid(set)); }
+    let unseen: Vec<_> = index.into_iter().collect();
+    if bridge::entities(&unseen)?.iter().any(Option::is_some) { return Err(invalid(set)); }
 
     let mut remove = Vec::new();
     for (layout, handles) in drawn {
         let mut added: HashSet<_> = handles.iter().copied().collect();
         if added.is_empty() || added.len() != handles.len() { return Err(invalid(layout)); }
         let previous = old.iter().any(|row| &row.layout == layout);
-        let mut found = false;
         visit_layout(layout, true, |e| {
             if crate::object_data::value(&e, "bladen") == Some(set) && !added.remove(&e.common().handle) {
                 if !previous { return Err(invalid(layout)); }
-                found = true;
                 remove.push((e.common().handle, e.common().layer.clone()));
             }
             Ok(())
         })?;
-        if !added.is_empty() || found != previous { return Err(invalid(layout)); }
+        if !added.is_empty() { return Err(invalid(layout)); }
     }
     for layout in old.iter().map(|row| &row.layout) {
         if drawn.iter().any(|(name, _)| name == layout) { continue; }
-        let mut found = false;
         visit_layout(layout, false, |e| {
-            if crate::object_data::value(&e, "bladen") == Some(set) {
-                found = true;
-            } else if !matches!(e, EntityType::Viewport(v) if v.id == 1) {
-                return Err(invalid(layout));
-            }
-            Ok(())
+            let own = crate::object_data::value(&e, "bladen") == Some(set) || matches!(&e, EntityType::Viewport(v) if v.id == 1);
+            if own { Ok(()) } else { Err(invalid(layout)) }
         })?;
-        if !found { return Err(invalid(layout)); }
     }
     Ok(remove)
+}
+
+fn layouts_still_there(rows: Vec<Listed>) -> Result<Vec<Listed>, String> {
+    let _back = BackToModel;
+    let mut there = Vec::new();
+    for row in rows {
+        match table(TableOperation::LayoutSetCurrent { name: row.layout.clone() }) {
+            Ok(_) => there.push(row),
+            Err(e) if e.ends_with("does not exist") => {}
+            Err(e) => return Err(format!("layout {}: {e}", row.layout)),
+        }
+    }
+    Ok(there)
+}
+
+fn shares_a_layout(row: &Listed, rows: &[Listed]) -> bool {
+    rows.iter().filter(|other| other.layout.eq_ignore_ascii_case(&row.layout)).count() > 1
 }
 
 fn discard_empty_layout(id: Handle, name: String) -> Result<(), String> {
@@ -610,7 +618,7 @@ fn replace_set(
     mut draw: impl FnMut(usize, &str, bool) -> Result<Vec<Handle>, String>,
 ) -> Result<(Vec<Handle>, Vec<String>), String> {
     let label = crate::lang::tr_format!("Bladen {name}", "Sheets {name}");
-    if count == 0 || name.is_empty() || name.contains(['\t', '\n', '\r']) {
+    if count == 0 || name.is_empty() || name == "-" || name.contains(['\t', '\n', '\r']) {
         return Err(tr("Ongeldige bladenset.", "Invalid sheet set.").into());
     }
     let set = format!("{name} {paper}");
@@ -626,6 +634,14 @@ fn replace_set(
         if old.iter().any(|row| !expected.contains(&row.layout) || row.axis.is_some_and(|h| h != axis && line_drawn_for(h) != Some(axis)))
             || next.iter().any(|row| layouts.iter().any(|n| n.eq_ignore_ascii_case(&row.layout))) {
             return Err(tr("Controleer het bladregister.", "Check the sheet register.").into());
+        }
+        let old = layouts_still_there(old)?;
+        if let Some(row) = old.iter().find(|row| shares_a_layout(row, &old)) {
+            return Err(crate::lang::tr_format!(
+                "Blad {} staat in deze tekening bij twee bladensets. Verwijder het tabblad en maak de bladen opnieuw.",
+                "Sheet {} belongs to two sheet sets in this drawing. Delete its tab and make the sheets again.",
+                row.layout
+            ));
         }
         let mut created = Vec::new();
         let mut drawn = Vec::new();
@@ -682,7 +698,7 @@ fn replace_set(
                 let mut incomplete = !discard;
                 if discard {
                     let added: Vec<_> = drawn.into_iter().flat_map(|(_, h)| h).collect();
-                    incomplete = bridge::take_back_drawn(&label, &added).is_err();
+                    incomplete = bridge::take_back_whole(&label, &added).is_err();
                     for (id, name) in created {
                         if checking || incomplete || discard_empty_layout(id, name).is_err() {
                             incomplete = true;
@@ -775,7 +791,7 @@ fn replace_and_publish(model: Sheets, set: &str, label: &str, axis: Handle, publ
             let placed = bridge::replace_in(label, model.out.into_entities(), &originals, space, elsewhere, |handles| match publish() {
                 Ok(()) => Ok(()),
                 Err(PublicationError::Refused(e)) => {
-                    bridge::take_back_drawn(label, handles)?;
+                    bridge::take_back_whole(label, handles)?;
                     Err(e)
                 }
                 Err(PublicationError::Uncertain(e)) => Err(e),
@@ -1430,6 +1446,8 @@ pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::Pa
     } else if let Some(name) = &wanted {
         sheets.retain(|l| l.name == *name);
     }
+    let mut seen = std::collections::HashSet::new();
+    sheets.retain(|l| seen.insert(l.layout.to_lowercase()));
     if sheets.is_empty() {
         return Err(match wanted {
             Some(a) => crate::lang::tr_format!("geen bladen van {a}: maak ze eerst met CIV_SHEETS", "no sheets of {a}: make them with CIV_SHEETS first"),
