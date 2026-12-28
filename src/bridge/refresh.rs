@@ -111,7 +111,7 @@ impl Look {
             "" => "BYLAYER".to_owned(),
             name => name.to_uppercase(),
         };
-        Self { pen: format!("{:?} {:?} {linetype}", common.color, common.line_weight), scale: common.linetype_scale }
+        Self { pen: format!("{:?} {:?} {linetype}", crate::coloured::own(entity), common.line_weight), scale: common.linetype_scale }
     }
 
     pub(super) fn written(&self) -> String {
@@ -132,8 +132,8 @@ impl Look {
     }
 
     fn put_on(entity: &mut EntityType, from: &EntityType) {
+        crate::coloured::give(entity, crate::coloured::own(from));
         let (from, common) = (from.common(), entity.common_mut());
-        common.color = from.color;
         common.line_weight = from.line_weight;
         common.linetype.clone_from(&from.linetype);
         common.linetype_handle = from.linetype_handle;

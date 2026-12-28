@@ -3105,6 +3105,16 @@ pub(crate) fn with_import_layers<R>(
     })
 }
 
+pub(crate) fn update_on_imported_layers(label: &str, entities: Vec<EntityType>) -> Result<(), String> {
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(entities.iter().map(|e| e.common().layer.clone()).collect::<BTreeSet<_>>())?;
+        if !layers.kept_locked.is_empty() {
+            return Err(layers.locked_by_hand());
+        }
+        entity_batches(entities, |some| update_entities(label, some).map(|_| ()))
+    })
+}
+
 fn with_layer_writes<R>(
     label: &str,
     auto_lock: bool,

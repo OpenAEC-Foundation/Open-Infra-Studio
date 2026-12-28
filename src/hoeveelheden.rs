@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType, Insert, Mesh};
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
 use uuid::Uuid;
 
@@ -1646,17 +1646,33 @@ pub fn csv(q: &Quantities) -> String {
     out
 }
 
-pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
-    use ocs_plugin_api::host::codec::{Line, Text, Vector3};
+pub(crate) const ROW_MM: f64 = 6.0;
+
+pub(crate) struct Column {
+    pub(crate) width: f64,
+    pub(crate) name: String,
+    pub(crate) right: bool,
+}
+
+pub(crate) struct Line {
+    pub(crate) cells: Vec<String>,
+    pub(crate) colour: Option<Color>,
+}
+
+pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
+    use ocs_plugin_api::host::codec::{Text, Vector3};
     const TEXT_MM: f64 = 2.5;
     const TITLE_MM: f64 = 3.5;
+    const SWATCH_MM: f64 = 4.0;
     let obj = nlcs::object_by_name("AL", "TEKENBLAD_VERKLARING").or_else(|| nlcs::object_by_name("AL", "LEGENDA"));
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0];
-    let width = 214.0;
-    let row_h = 6.0;
+    let edges: Vec<f64> = std::iter::once(0.0).chain(columns.iter().scan(0.0, |edge, column| {
+        *edge += column.width;
+        Some(*edge)
+    })).collect();
+    let width = edges[columns.len()];
     let mut g = Vec::new();
     let mut t = Vec::new();
     let p = |x: f64, y: f64| Vector3::new(at[0] + x * k, at[1] - y * k, 0.0);
@@ -1673,46 +1689,62 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         e.common_mut().layer = texts.name.clone();
         t.push(e);
     };
-    text(0.0, -4.0, tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), TITLE_MM, false);
-    let header = [
-        "code".to_string(),
-        "object".into(),
-        "status".into(),
-        tr("aantal", "count").into(),
-        format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)),
-        format!("{} ({})", tr("opp.", "area"), Rule::Area.unit(looks)),
-    ];
-    for (i, h) in header.iter().enumerate() {
-        let right = i >= 3;
-        text(if right { cols.get(i + 1).copied().unwrap_or(width) - 2.0 } else { cols[i] + 2.0 }, row_h / 2.0, h, TEXT_MM, right);
-    }
-    let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
-    for (r, row) in rows.iter().enumerate() {
-        let y = (r as f64 + 1.5) * row_h;
-        text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, TEXT_MM, false);
-        let mut label = row.object_label();
-        if label.chars().count() > 42 {
-            label = label.chars().take(41).collect::<String>() + "…";
-        }
-        text(cols[1] + 2.0, y, &label, TEXT_MM, false);
-        text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
-        text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
-        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
-        text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
-    }
-    let bottom = (rows.len() as f64 + 1.0) * row_h;
     let mut line = |x0: f64, y0: f64, x1: f64, y1: f64| {
-        let mut e = EntityType::Line(Line::from_points(p(x0, y0), p(x1, y1)));
+        let mut e = EntityType::Line(ocs_plugin_api::host::codec::Line::from_points(p(x0, y0), p(x1, y1)));
         e.common_mut().layer = lines.name.clone();
         g.push(e);
     };
-    for y in [0.0, row_h, bottom] {
+    text(0.0, -4.0, title, TITLE_MM, false);
+    let mut write = |cells: &[&str], y: f64| {
+        for (at, (cell, column)) in cells.iter().zip(columns).enumerate() {
+            text(if column.right { edges[at + 1] - 2.0 } else { edges[at] + 2.0 }, y, cell, TEXT_MM, column.right);
+        }
+    };
+    write(&columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ROW_MM / 2.0);
+    for (r, row) in rows.iter().enumerate() {
+        write(&row.cells.iter().map(String::as_str).collect::<Vec<_>>(), (r as f64 + 1.5) * ROW_MM);
+    }
+    let bottom = (rows.len() as f64 + 1.0) * ROW_MM;
+    for y in [0.0, ROW_MM, bottom] {
         line(0.0, y, width, y);
     }
-    for x in cols.iter().chain(std::iter::once(&width)) {
+    for x in &edges {
         line(*x, 0.0, *x, bottom);
     }
+    for (r, colour) in rows.iter().enumerate().filter_map(|(r, row)| Some((r, row.colour?))) {
+        let y = (r as f64 + 1.5) * ROW_MM;
+        let ends = [width + 2.0, width + 10.0].map(|x| p(x, y)).map(|end| [end.x, end.y]);
+        let mut swatch = crate::emit::polyline(&ends, false, false, &lines.name, 1.0, None);
+        if let EntityType::LwPolyline(swatch) = &mut swatch {
+            swatch.constant_width = SWATCH_MM * k;
+        }
+        swatch.common_mut().color = colour;
+        g.push(swatch);
+    }
     vec![(lines, g), (texts, t)]
+}
+
+pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
+    const LONGEST_NAME: usize = 42;
+    let column = |width: f64, name: String, right: bool| Column { width, name, right };
+    let columns = [
+        column(22.0, "code".into(), false),
+        column(88.0, "object".into(), false),
+        column(32.0, "status".into(), false),
+        column(22.0, tr("aantal", "count").into(), true),
+        column(26.0, format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)), true),
+        column(24.0, format!("{} ({})", tr("opp.", "area"), Rule::Area.unit(looks)), true),
+    ];
+    let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
+    let lines: Vec<Line> = rows.iter().map(|row| {
+        let mut label = row.object_label();
+        if label.chars().count() > LONGEST_NAME {
+            label = label.chars().take(LONGEST_NAME - 1).collect::<String>() + "…";
+        }
+        let code = if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() };
+        Line { cells: vec![code, label, status_label(&row.status).into(), row.count.to_string(), n(Rule::Length, row.length), n(Rule::Area, row.area)], colour: None }
+    }).collect();
+    drawn_table(tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), &columns, &lines, at, k, discipline)
 }
 
 pub fn status_label(status: &str) -> &str {

@@ -47,6 +47,10 @@ fn from_host() -> Option<Option<Lang>> {
     Some(if code.eq_ignore_ascii_case("system") { None } else { Some(if code.to_ascii_lowercase().starts_with("nl") { Lang::Nl } else { Lang::En }) })
 }
 
+pub(crate) fn code() -> &'static str {
+    if current() == Lang::Nl { "nl" } else { "en" }
+}
+
 pub fn current() -> Lang {
     static L: OnceLock<Lang> = OnceLock::new();
     *L.get_or_init(resolve)

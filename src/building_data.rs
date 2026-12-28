@@ -45,6 +45,19 @@ const LABELS: [(&str, &str, &str); 32] = [
     ("uitgave", "Uitgave van de 3DBAG", "Edition of the 3DBAG"),
 ];
 
+const OF_AN_UNDERPASS: [&str; 3] = ["vrije_hoogte_m", "vrije_hoogte_uit", "doorgang"];
+
+pub(crate) fn is_of_an_underpass(key: &str) -> bool {
+    OF_AN_UNDERPASS.contains(&key)
+}
+
+pub(crate) fn properties(of_an_underpass: bool) -> impl Iterator<Item = (&'static str, String, String, bool)> {
+    LABELS.iter().filter(move |(key, ..)| is_of_an_underpass(key) == of_an_underpass).map(|(key, nl, en)| {
+        let (name, unit) = tr(nl, en).strip_suffix(')').and_then(|label| label.rsplit_once(" (")).filter(|(_, unit)| unit.starts_with('m')).unwrap_or((tr(nl, en), ""));
+        (*key, name.to_owned(), unit.to_owned(), *key == "woningen" || unit == "m²" || unit == "m³")
+    })
+}
+
 pub fn declaration() -> &'static str {
     static TOLD: OnceLock<String> = OnceLock::new();
     TOLD.get_or_init(|| {
@@ -106,6 +119,7 @@ fn underpasses(b: &Building) -> String {
     match told.is_empty() {
         false => told.into_iter().map(|(_, said)| said).collect::<Vec<_>>().join("; "),
         true if b.attributes["b3_bevat_overbouw"] == true => tr("ja, hoogte niet in dit model", "yes, height not in this model").into(),
+        true if b.attributes["b3_bevat_overbouw"] == false => tr("nee", "no").into(),
         true => String::new(),
     }
 }
@@ -130,7 +144,8 @@ pub fn of(b: &Building, lod: Lod, edition: Option<&str>) -> Vec<(&'static str, S
     let a = &b.attributes;
     let number = |key: &str, decimals: usize| a[key].as_f64().map(|v| format!("{v:.decimals$}")).unwrap_or_default();
     let text = |key: &str| a[key].as_str().unwrap_or("");
-    let when = |key: &str| if a[key] == true { tr("ja", "yes").to_owned() } else { String::new() };
+    let yes_or_no = |known: Option<bool>| known.map(|yes| if yes { tr("ja", "yes") } else { tr("nee", "no") }.to_owned()).unwrap_or_default();
+    let when = |key: &str| yes_or_no(a[key].as_bool());
     let footprint = || b.footprint.iter().map(bag3d::area).sum::<f64>();
     vec![
         ("model", match b.model {
@@ -145,7 +160,11 @@ pub fn of(b: &Building, lod: Lod, edition: Option<&str>) -> Vec<(&'static str, S
             None => tr("niet beoordeeld", "not assessed").into(),
         }),
         ("gemeten", [text("b3_pw_bron").to_uppercase(), number("b3_pw_datum", 0)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")),
-        ("veranderd", if b.changed_since_measured() { tr("ja, het model kan verouderd zijn", "yes, the model may be out of date").into() } else { String::new() }),
+        ("veranderd", match b.changed_since_measured() {
+            Some(true) => tr("ja, het model kan verouderd zijn", "yes, the model may be out of date").into(),
+            Some(false) => tr("nee", "no").into(),
+            None => String::new(),
+        }),
         ("bouwjaar", b.year.map(|y| y.to_string()).unwrap_or_default()),
         ("status", status(text("status")).into()),
         ("positie", position(text("b3_gebouwpositie")).into()),

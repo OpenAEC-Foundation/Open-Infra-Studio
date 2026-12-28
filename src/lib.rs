@@ -27,6 +27,8 @@ mod cores;
 pub mod plannen;
 pub mod bijwerken;
 pub mod building_data;
+mod by_property;
+mod coloured;
 pub mod lang;
 pub mod localisation;
 pub mod library;
@@ -69,7 +71,7 @@ static MANIFEST: PluginManifest = PluginManifest {
     description: "GIS-workbench en NLCS-basisdata voor infra en civiele techniek: projectlocatie, WMS/WFS-servers, OpenStreetMap, BGT, kadaster en KLIC conform NLCS. Nederland (PDOK) en wereldwijd.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 60,
-    xdata_apps: &[bridge::XDATA_APP],
+    xdata_apps: &[bridge::XDATA_APP, building_data::BUILDING_APP, coloured::APP],
     command_prefixes: &["GIS_"],
 };
 
@@ -534,6 +536,17 @@ impl InteractiveCommand for TableCmd {
         });
         CommandStep::Done
     }
+}
+
+fn property_command(cmd: &str) {
+    let a = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map_or("", |(_, rest)| rest));
+    bridge::spawn_command(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| by_property::command(&a))).unwrap_or_else(|p| Err(panic_text(p.as_ref())));
+        match result {
+            Ok(m) => bridge::info(&m),
+            Err(e) => bridge::error(&format!("GIS_PROPERTY: {e}")),
+        }
+    });
 }
 
 fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
@@ -1587,6 +1600,7 @@ impl OpenInfra {
                 };
                 nlcs_command(host, v);
             }
+            "GIS_PROPERTY" => property_command(cmd),
             "GIS_QUANTITIES_TABLE" => bridge::start_interactive(host, Box::new(TableCmd)),
             "GIS_BGT_MUTATION" => mutation_command(host, cmd),
             "GIS_IFC" => ifc_command(host, cmd),
@@ -1746,6 +1760,7 @@ impl OpenInfra {
                      diensten: GIS_SERVICES (venster) of [ZOEK=<tekst>] [CATEGORIE=kadaster] [TYPE=WMS|WFS|XYZ] [HIER | LON= LAT=] [LIMIET=50], \
                      GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>] [RESOLUTIE=m/px] [LIMIET=5000]; \
                      NLCS: GIS_NLCS_CHECK, GIS_NLCS_REPORT, GIS_NLCS_REPAIR, GIS_QUANTITIES, GIS_QUANTITIES_CSV, GIS_QUANTITIES_TABLE, GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]; \
+                     eigenschappen: GIS_PROPERTY [PROPERTY=<naam> [MIN=] [MAX=] [IS=a;b] [DO=tell|select|colour|label|table] [AT=x,y]] [SELECTIE] | DO=uncolour; \
                      IFC 4x3: GIS_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]; \
                      AHN: GIS_AHN (venster), GIS_SPOT_HEIGHTS, GIS_CONTOURS, GIS_PROFILE, GIS_POINT_CLOUD; \
                      NLCS: GIS_BGT (venster), GIS_Q_BGT, GIS_BGT_UPDATE, GIS_Q_BRK, GIS_Q_GWSW, GIS_Q_CPT [BRON=sonderingen|boringen] (BRO), GIS_KLIC [bestand], GIS_KLIC_IMPORT <bestand>, GIS_KLIC_REQUEST [SOORT=orientatie|graaf|calamiteit] [REFERENTIE=] [START=] [EIND=] [WERK=] (voorbereiden, niet indienen), GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja|nee], GIS_KLIC_WATCH, GIS_SHEET [onderwerp]; \
@@ -1763,6 +1778,7 @@ impl OpenInfra {
                      services: GIS_SERVICES (window) or [SEARCH=<text>] [CATEGORY=cadastre] [TYPE=WMS|WFS|XYZ] [HERE | LON= LAT=] [LIMIT=50], \
                      GIS_SERVICE_LOAD SERVICE=<id> [LAYER=<layer>] [RESOLUTION=m/px] [LIMIT=5000]; \
                      NLCS: GIS_NLCS_CHECK, GIS_NLCS_REPORT, GIS_NLCS_REPAIR, GIS_QUANTITIES, GIS_QUANTITIES_CSV, GIS_QUANTITIES_TABLE, GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTION]; \
+                     properties: GIS_PROPERTY [PROPERTY=<name> [MIN=] [MAX=] [IS=a;b] [DO=tell|select|colour|label|table] [AT=x,y]] [SELECTION] | DO=uncolour; \
                      IFC 4x3: GIS_IFC [BESTAND=<path>] [SELECTIE] [TEKST=nee]; \
                      AHN: GIS_AHN (window), GIS_SPOT_HEIGHTS, GIS_CONTOURS, GIS_PROFILE, GIS_POINT_CLOUD; \
                      NLCS: GIS_BGT (window), GIS_Q_BGT, GIS_BGT_UPDATE, GIS_Q_BRK, GIS_Q_GWSW, GIS_Q_CPT [BRON=sonderingen|boringen] (BRO), GIS_KLIC [file], GIS_KLIC_IMPORT <file>, GIS_KLIC_REQUEST [SOORT=orientatie|graaf|calamiteit] [REFERENTIE=] [START=] [EIND=] [WERK=] (prepares the request, does not send it), GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja|nee], GIS_KLIC_WATCH, GIS_SHEET [subject]; \
