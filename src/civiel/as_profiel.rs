@@ -594,7 +594,7 @@ impl Alignment {
             let end = seg.at(seg.length()).0;
             let joined = self.segs.get(i + 1).is_some_and(|n| {
                 let s = n.at(0.0).0;
-                (s[0] - end[0]).hypot(s[1] - end[1]) <= 1e-9 * (1.0 + end[0].abs().max(end[1].abs()))
+                (s[0] - end[0]).hypot(s[1] - end[1]) <= tol
             });
             if let Seg::Spiral { len, k0, k1, .. } = seg {
                 data.push((format!("{SPIRAL_KEY}{}", data.len() + 1), format!("{first};{};{len};{k0};{k1}", v.len())));
