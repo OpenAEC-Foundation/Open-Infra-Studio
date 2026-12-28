@@ -372,6 +372,10 @@ impl Earlier {
         self.piece.print != self.print || self.drawn_as.as_ref().is_some_and(|look| !look.matches(&self.piece.look))
     }
 
+    fn moved(&self) -> bool {
+        self.piece.prints().all(|print| print != self.print)
+    }
+
     fn relayered(&self) -> bool {
         self.drawn_on.as_ref().is_some_and(|layer| *layer != self.piece.layer)
     }
@@ -621,6 +625,7 @@ struct Decision {
     new: Vec<New>,
     stands: Vec<Option<Handle>>,
     kept_for_incomplete: bool,
+    changed_beside_yours: Vec<String>,
 }
 
 struct Rule<'a> {
@@ -660,9 +665,10 @@ impl<'a> Rule<'a> {
         rule.beyond_the_area();
         rule.same_shape();
         rule.same_object();
+        let changed_beside_yours = rule.changed_beside_yours();
         let kept_for_incomplete = rule.not_delivered();
         let unrecorded = rule.unrecorded();
-        Decision { old: rule.old, unrecorded, new: rule.new, stands: rule.stands, kept_for_incomplete }
+        Decision { old: rule.old, unrecorded, new: rule.new, stands: rule.stands, kept_for_incomplete, changed_beside_yours }
     }
 
     fn unrecorded(&mut self) -> Vec<Old> {
@@ -960,6 +966,30 @@ impl<'a> Rule<'a> {
         }
     }
 
+    fn changed_beside_yours(&mut self) -> Vec<String> {
+        if self.delivery.clipped {
+            return Vec::new();
+        }
+        let mut objects: BTreeMap<ObjectKey, Vec<usize>> = BTreeMap::new();
+        for (at, old) in self.earlier.iter().enumerate().filter(|(at, old)| self.relation[*at] == Relation::Same && old.piece.text.is_none()) {
+            if let Some(key) = old.piece.key() {
+                objects.entry(key).or_default().push(at);
+            }
+        }
+        objects.retain(|_, olds| olds.iter().all(|&at| self.earlier[at].moved()));
+        let mut changed = BTreeSet::new();
+        for (new, piece) in self.arriving.iter().enumerate().filter(|(_, piece)| piece.text.is_none()) {
+            let Some(key) = piece.key().filter(|key| self.new[new] == New::Open && objects.contains_key(key)) else { continue };
+            self.new[new] = New::Stands;
+            self.stands[new] = Some(self.earlier[objects[&key][0]].handle());
+            changed.insert(key);
+        }
+        for &at in changed.iter().flat_map(|key| &objects[key]) {
+            self.old[at] = Old::Yours;
+        }
+        changed.into_iter().map(|(_, id)| id).collect()
+    }
+
     fn fits(&self, at: usize, new: usize) -> bool {
         let piece = &self.earlier[at].piece;
         self.old[at] == Old::Open && self.new[new] == New::Open && self.arriving[new].form == piece.form && piece.same_object(&self.arriving[new])
@@ -1061,6 +1091,7 @@ pub(crate) struct Refreshed {
     pub(crate) older_maps: usize,
     pub(crate) unrecorded: BTreeMap<String, usize>,
     pub(crate) beside: Option<f64>,
+    pub(crate) changed_beside_yours: Vec<String>,
     pub(crate) position: Position,
 }
 
@@ -1089,6 +1120,7 @@ impl Refreshed {
             *self.unrecorded.entry(removal).or_default() += count;
         }
         self.beside = self.beside.or(other.beside);
+        self.changed_beside_yours.extend(other.changed_beside_yours);
         self.position.include(other.position);
         for (layer, count) in other.uncertain {
             *self.uncertain.entry(layer).or_default() += count;
@@ -1119,8 +1151,25 @@ impl Refreshed {
             return message;
         }
         let mut told = format!("{message} {} {}.", tr("Stond hier al:", "Already here:"), parts.join(", "));
+        const NAMED: usize = 3;
+        if !self.changed_beside_yours.is_empty() {
+            let ids = &self.changed_beside_yours;
+            let names = ids.iter().take(NAMED).map(String::as_str).collect::<Vec<_>>().join(", ");
+            let more = match ids.len().saturating_sub(NAMED) {
+                0 => String::new(),
+                more => tr_format!(" en nog {more}", " and {more} more"),
+            };
+            told.push(' ');
+            told.push_str(&tr_format!(
+                "{} die u hebt verplaatst of aangepast heeft nu andere onderdelen in de bron: {names}{more}. Die zijn niet getekend, want ze komen los van het uwe te staan. Wis wat er staat en haal het opnieuw op als u de nieuwe versie wilt.",
+                "{} that you moved or changed now has other parts at the source: {names}{more}. Those are not drawn, as they would lie apart from yours. Erase what is there and get it again if you want the new version.",
+                match ids.len() {
+                    1 => tr("Een object", "One object").to_owned(),
+                    n => tr_format!("Elk van {n} objecten", "Each of {n} objects"),
+                }
+            ));
+        }
         if uncertain > 0 {
-            const NAMED: usize = 3;
             let mut layers: Vec<(&String, &usize)> = self.uncertain.iter().collect();
             layers.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
             let names = layers.iter().take(NAMED).map(|(layer, _)| layer.as_str()).collect::<Vec<_>>().join(", ");
@@ -1231,7 +1280,7 @@ impl<'a> Judged<'a> {
     }
 
     fn counted(&self) -> (Refreshed, Vec<(&EntityType, usize)>) {
-        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, beside: self.beside, position: self.position.clone(), ..Refreshed::default() };
+        let mut refreshed = Refreshed { incomplete: self.decision.kept_for_incomplete, beside: self.beside, changed_beside_yours: self.decision.changed_beside_yours.clone(), position: self.position.clone(), ..Refreshed::default() };
         let mut updates = Vec::new();
         for (old, fate) in self.standing() {
             match fate {
