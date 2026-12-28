@@ -522,7 +522,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
             });
             let mut update = in_place;
             update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
-            bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+            bridge::entity_batches(update, |batch| bridge::update_drawn(label, batch).map(drop))?;
             also()?;
             if !definitions.is_empty() {
                 bridge::xrecords_write(&path(copies::KIND_PATH), definitions)?;
