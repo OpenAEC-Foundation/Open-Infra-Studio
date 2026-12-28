@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::follow::UpToDate;
 use super::journal::{self, Change, Named};
-use super::kinds::{Kind, Plan};
+use super::kinds::Kind;
 use super::record::Record;
 use super::check::{self, Findings, Shown, Watch};
 use super::store::{self, Live, Store};
@@ -579,13 +579,6 @@ pub fn frozen_views() -> Result<HashSet<Uuid>, String> {
     Ok(Live.records(place::VIEW_PATH)?.into_iter().filter(|(_, e)| frozen(e)).filter_map(|(n, _)| Uuid::parse_str(&n).ok()).collect())
 }
 
-fn label_template(kind: &Kind) -> Option<String> {
-    kind.plan.iter().find_map(|p| match p {
-        Plan::Label { text, .. } => Some(text.clone()),
-        Plan::Hatch | Plan::Outline => None,
-    })
-}
-
 struct Stale {
     views: Vec<Named>,
     labels: Vec<EntityType>,
@@ -608,8 +601,7 @@ fn stale(doc: &CadDocument) -> Result<Stale, String> {
         let Some(language) = identity::view_record_of(e).and_then(|v| languages.get(&v)).filter(|_| tag == "label") else { continue };
         let Some(r) = records.get(&id) else { continue };
         let Some(kind) = kinds.get(&r.kind) else { continue };
-        let Some(template) = label_template(kind) else { continue };
-        let words = views::plan::label_words(kind, &template, &|n| r.value(kind, n), place::status_of(r), language);
+        let Some(words) = views::plan::label_words(kind, &|n| r.value(kind, n), place::status_of(r), language) else { continue };
         if t.value != words {
             let mut t = t.clone();
             t.value = words;
@@ -642,7 +634,7 @@ fn revise(current: &UpToDate) -> Result<Json, String> {
         bridge::as_one_step(label, || {
             current.with_the_fixed_views()?;
             let updated = stale_now()?.labels;
-            if updated.is_empty() { Ok(()) } else { bridge::update_drawn_in_place(label, updated).map(|_| ()) }
+            if updated.is_empty() { Ok(()) } else { bridge::update_drawn(label, updated).map(|_| ()) }
         })?;
     }
     Ok(json!({"views": views.len(), "labels": labels.len()}))
@@ -658,7 +650,7 @@ pub fn new_revision() -> Result<(Json, String), String> {
     let label = tr("Open Infra: nieuwe revisie", "Open Infra: new revision");
     bridge::as_one_step(label, || {
         if !updated.is_empty() {
-            bridge::update_drawn_in_place(label, updated)?;
+            bridge::update_drawn(label, updated)?;
         }
         views::set_frozen(views, false)
     })?;

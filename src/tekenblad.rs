@@ -615,7 +615,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::default() })
+        bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown < total {
@@ -741,7 +741,7 @@ impl Letters {
     }
 }
 
-fn letter_widths(text: &str) -> f64 {
+pub(crate) fn letter_widths(text: &str) -> f64 {
     text.chars().map(|c| match c {
         '…' | '—' | '@' | '%' | 'W' | '\u{1100}'..='\u{115f}' | '\u{2e80}'.. => 1.4,
         'm' | 'w' | '&' | '©' | '®' | 'M' => 1.25,

@@ -230,6 +230,14 @@ impl Ctx {
         crate::import::given_system(self.opt.source_crs.as_deref(), self.site.as_ref())
     }
 
+    pub(crate) fn position(&self, system: &str) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::position(system, &site.crs))
+    }
+
+    pub(crate) fn position_of_unstated_numbers(&self) -> crs::Position {
+        self.site.as_ref().map_or_else(crs::Position::not_known, |site| crs::Placement::current().position_of_a_file(false, &site.crs, &site.crs))
+    }
+
     pub fn to_drawing(&self, p: XY) -> XY {
         match &self.site {
             Some(s) => s.to_drawing(p, self.f),
@@ -387,7 +395,6 @@ pub struct Out {
 
 enum LayerWrite<'a> {
     Draw,
-    Import(&'a str),
     Append(Option<&'a str>, &'a [(ocs_plugin_api::host::codec::Handle, String)]),
 }
 
@@ -451,12 +458,14 @@ impl Out {
         Ok(refreshed)
     }
 
-    pub(crate) fn write_import(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Import(group))
+    pub(crate) fn write_import(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        let refreshed = bridge::with_import_undo(label, || bridge::add_imported_entities(label, group, self.into_entities(), position))?;
+        api::note("elementen", refreshed.in_drawing());
+        Ok(refreshed)
     }
 
-    pub(crate) fn write_from(self, label: &str, group: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
-        self.write_to(label, LayerWrite::Append(Some(group), &[]))
+    pub(crate) fn write_from(self, label: &str, group: &str, position: crs::Position) -> Result<bridge::Refreshed, String> {
+        Ok(bridge::Refreshed { drawn: self.write_to(label, LayerWrite::Append(Some(group), &[]))?, position, ..bridge::Refreshed::default() })
     }
 
     fn append(self, label: &str) -> Result<Vec<ocs_plugin_api::host::codec::Handle>, String> {
@@ -468,7 +477,6 @@ impl Out {
             let all = self.into_entities();
             let handles = match mode {
                 LayerWrite::Draw => bridge::add_entities_handles(label, all)?,
-                LayerWrite::Import(group) => bridge::add_imported_entities(label, group, all)?,
                 LayerWrite::Append(group, originals) => bridge::append_entities(label, group, all, originals)?,
             };
             api::note("elementen", handles.len());
@@ -837,6 +845,10 @@ impl Hoogtebron {
         &self.src
     }
 
+    pub(crate) fn position(&self) -> crs::Position {
+        self.src.position(&self.site)
+    }
+
     fn id(&self) -> String {
         self.src.id()
     }
@@ -922,7 +934,7 @@ impl Hoogtebron {
     }
 
     pub fn grid_points(&self, ctx: &Ctx, spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
-        self.grid_points_in(ctx, self.site.bbox(), spacing, false, progress)
+        self.grid_points_in(ctx, self.site.bbox(), spacing, progress)
     }
 
     pub fn in_source(&self, area: [f64; 4]) -> Result<[f64; 4], String> {
@@ -938,10 +950,10 @@ impl Hoogtebron {
         [p[0], p[1], q[0], q[1]]
     }
 
-    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, beyond: bool, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
+    pub fn grid_points_in(&self, ctx: &Ctx, area: [f64; 4], spacing: f64, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, String), String> {
+        let cell = spacing / self.src.unit_in_metres();
         let b = self.in_source(area)?;
-        let b = if beyond { [b[0] - spacing, b[1] - spacing, b[2] + spacing, b[3] + spacing] } else { b };
-        let cells = ((b[2] - b[0]) / spacing) * ((b[3] - b[1]) / spacing);
+        let cells = ((b[2] - b[0]) / cell) * ((b[3] - b[1]) / cell);
         if cells > 200_000.0 {
             return Err(format!("{cells:.0} {} {spacing} m", crate::lang::tr("punten is te veel: kies een grotere puntafstand dan", "points is too many: choose a spacing larger than")));
         }
@@ -954,7 +966,7 @@ impl Hoogtebron {
                 let Some(z) = grid.at(col, row) else { continue };
                 let Some(q) = to(grid.centre(col, row)) else { continue };
                 let p = self.site.to_drawing(q, self.f);
-                if beyond || crate::gis::vector::inside(p, rect) {
+                if crate::gis::vector::inside(p, rect) {
                     out.push([p[0], p[1], z * ctx.f]);
                 }
             }
@@ -963,6 +975,19 @@ impl Hoogtebron {
             return Err(format!("{} {}", self.src.label(), crate::lang::tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")));
         }
         Ok((out, self.src.gaps_said(&grid)))
+    }
+
+    pub(crate) fn own_points(&self, area: [f64; 4], reading: crate::sources::heights::Reading, counted_from: Option<XY>, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, crate::sources::heights::OwnCells), String> {
+        let mut cells = self.src.own_cells(&self.site, area, reading, counted_from, progress)?;
+        let to = crate::gis::vector::data_to_site(&self.site, &self.src.ground_crs(), &[])?;
+        let mut points = Vec::with_capacity(cells.heights.len());
+        cells.heights.retain(|[x, y, z]| {
+            let Some(q) = to([*x, *y]) else { return false };
+            let p = self.site.to_drawing(q, self.f);
+            points.push([p[0], p[1], z * self.f]);
+            true
+        });
+        Ok((points, cells))
     }
 
     pub fn label(&self) -> String {
@@ -1035,17 +1060,17 @@ impl Maaiveld {
     }
 
     pub fn find(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument) -> Result<Maaiveld, String> {
-        Self::find_again(ctx, doc, &LaidOn::default())
+        Self::find_again(ctx, &levering::Terrains::of(doc), &LaidOn::default())
     }
 
-    fn find_again(ctx: &Ctx, doc: &ocs_plugin_api::host::codec::CadDocument, was: &LaidOn) -> Result<Maaiveld, String> {
+    fn find_again(ctx: &Ctx, terrains: &levering::Terrains, was: &LaidOn) -> Result<Maaiveld, String> {
         if let Some(g) = &ctx.opt.puntenwolk {
             return Ok(Maaiveld::Puntenwolk(puntenwolk::Strook::new(ctx, g)?));
         }
         if ctx.opt.grond == Some(GivenGround::Ahn) {
             return Ok(Maaiveld::Bron(hoogtebron_ahn(ctx)?));
         }
-        let ground = levering::Ground::read(doc, &['B'])?;
+        let ground = terrains.ground(&['B'])?;
         match ground.is_empty() {
             false => Ok(Maaiveld::Tin(ground)),
             true if ctx.opt.grond == Some(GivenGround::Tin) => {

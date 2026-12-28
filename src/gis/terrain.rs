@@ -1,12 +1,13 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use super::crs::{self, Transformer, XY};
 use super::ground_claim::GroundClaim;
 use super::site::{envelope, Site};
 use crate::lang::tr;
 pub use crate::sources::form::Model;
-use crate::sources::heights::{self, Ground, Note};
+use crate::sources::detail::Detail;
+use crate::sources::heights::{self, Ground, Note, Reading};
 
 const NAP: u32 = 5709;
 const FAITHFUL_SCALE: f64 = 0.005;
@@ -49,19 +50,41 @@ fn grid_crs(native: &str, site: &Site) -> String {
     }
 }
 
+fn cell_in_metres(ground: &Ground, site: &Site) -> f64 {
+    let cell = ground.cell_in_crs();
+    let unit = crs::metres_per_unit(&ground.crs).unwrap_or(1.0);
+    if crs::is_geographic(&ground.crs) {
+        return cell * unit * site.lat.to_radians().cos().abs().max(0.01);
+    }
+    match scale_at(&ground.crs, site.lon, site.lat) {
+        Some(k) if (k * unit - 1.0).abs() >= FAITHFUL_SCALE => cell / k,
+        _ => cell * unit,
+    }
+}
+
 fn probed() -> &'static Mutex<HashMap<(String, [i64; 4]), bool>> {
     static PROBED: OnceLock<Mutex<HashMap<(String, [i64; 4]), bool>>> = OnceLock::new();
     PROBED.get_or_init(Default::default)
 }
 
+static OPENED: LazyLock<Mutex<HashMap<String, Arc<Mutex<Ground>>>>> = LazyLock::new(Default::default);
+
+fn opened_as(form: &crate::sources::form::Form, layer: &str) -> String {
+    format!("{}@{}#{layer}", form.id, form.revision)
+}
+
+pub fn forget_heights(form: &crate::sources::form::Form) {
+    let of_form = opened_as(form, "");
+    OPENED.lock().unwrap().retain(|key, _| !key.starts_with(&of_form));
+}
+
 fn opened(form: &crate::sources::form::Form, layer: &str) -> Result<Arc<Mutex<Ground>>, String> {
-    static OPENED: OnceLock<Mutex<HashMap<String, Arc<Mutex<Ground>>>>> = OnceLock::new();
-    let key = format!("{}@{}#{layer}", form.id, form.revision);
-    if let Some(ground) = OPENED.get_or_init(Default::default).lock().unwrap().get(&key) {
+    let key = opened_as(form, layer);
+    if let Some(ground) = OPENED.lock().unwrap().get(&key) {
         return Ok(ground.clone());
     }
     let ground = Arc::new(Mutex::new(Ground::open(form, Some(layer), None)?));
-    OPENED.get_or_init(Default::default).lock().unwrap().insert(key, ground.clone());
+    OPENED.lock().unwrap().insert(key, ground.clone());
     Ok(ground)
 }
 
@@ -244,19 +267,25 @@ impl Source {
         Source::open(form, &layer, site, model)
     }
 
-    pub fn thinned(&self, bbox: [f64; 4], metres: f64, budget: u64) -> (f64, Option<Note>) {
-        let cells_with_one_beyond_each_side = |extent: f64, metres: f64| (extent / metres).ceil().max(0.0) + 2.0;
-        let points = |metres: f64| (cells_with_one_beyond_each_side(bbox[2] - bbox[0], metres) * cells_with_one_beyond_each_side(bbox[3] - bbox[1], metres)) as u64;
-        let asked = metres.max(self.native);
-        if points(asked) <= budget {
-            return (asked, None);
-        }
-        let step = self.native.max(0.1);
-        let mut used = ((asked * (points(asked) as f64 / budget as f64).sqrt()) / step).ceil() * step;
-        while points(used) > budget {
-            used += step;
-        }
-        (used, Some(Note::Thinned { asked, used, points: points(used), budget }))
+    pub fn unit_in_metres(&self) -> f64 {
+        crs::metres_per_unit(&self.crs).filter(|m| *m > 0.0 && !crs::is_geographic(&self.crs)).unwrap_or(1.0)
+    }
+
+    pub fn reading(&self, site: &Site, area: [f64; 4], asked: Option<f64>) -> Result<(Reading, Detail), String> {
+        let ground = self.ground.lock().unwrap();
+        let bbox = if crs::normalize(&site.crs) == crs::normalize(&ground.crs) { area } else { envelope(area, &Transformer::new(&site.crs, &ground.crs)?)? };
+        Ok(ground.reading(bbox, cell_in_metres(&ground, site), asked))
+    }
+
+    pub fn ground_crs(&self) -> String {
+        self.ground.lock().unwrap().crs.clone()
+    }
+
+    pub fn own_cells(&self, site: &Site, area: [f64; 4], reading: Reading, counted_from: Option<XY>, progress: &dyn Fn(String)) -> Result<crate::sources::heights::OwnCells, String> {
+        let mut ground = self.ground.lock().unwrap();
+        let b = if crs::normalize(&site.crs) == crs::normalize(&ground.crs) { area } else { envelope(area, &Transformer::new(&site.crs, &ground.crs)?)? };
+        let beyond = ground.cell_in_crs() * f64::from(reading.read * reading.every);
+        ground.own_cells([b[0] - beyond, b[1] - beyond, b[2] + beyond, b[3] + beyond], reading, counted_from, &crate::things::stopping, progress)
     }
 
     pub fn surface_for(site: &Site, ground: &Source) -> Option<Source> {
@@ -273,8 +302,24 @@ impl Source {
         }
     }
 
+    pub fn form_and_layer(&self) -> (crate::sources::form::Form, String) {
+        let ground = self.ground.lock().unwrap();
+        (ground.form().clone(), ground.layer().to_owned())
+    }
+
     pub fn reference(&self) -> String {
         self.ground.lock().unwrap().reference()
+    }
+
+    pub fn position(&self, site: &Site) -> crs::Position {
+        let delivered_in = self.ground.lock().unwrap().crs.clone();
+        let [from, through, to] = [&delivered_in, &self.crs, &site.crs].map(|code| crs::normalize(code));
+        if from == through || through == to {
+            return crs::position(&from, &to);
+        }
+        let mut position = crs::position(&from, &through);
+        position.include(crs::position(&through, &to));
+        position
     }
 
     pub fn id(&self) -> String {

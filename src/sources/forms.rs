@@ -78,7 +78,7 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
     let mut delivered = BTreeMap::new();
     for layer in form.layers.iter().map(|l| l.name.clone()) {
         let at = |text: String| if form.layers.len() > 1 { format!("{layer} · {text}") } else { text };
-        let request = || Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled, progress: &|_| {} };
+        let request = || Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), large: true, cancelled, progress: &|_| {} };
         let mut delivery = match fetch::fetch(request()) {
             Ok(d) => d,
             Err(e) => return red(at(e.message())),
@@ -643,7 +643,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
     let verdict = verdict(&form, kinds(), area.clone(), key.as_deref(), &together, apart, cancelled);
-    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), cancelled, progress: &|_| {} }).map_err(Fault::message);
+    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), large: true, cancelled, progress: &|_| {} }).map_err(Fault::message);
     let (first_read, delivered_crs, updated) = match read_sample(&form.layers[0].name) {
         Ok(d) => {
             let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
@@ -1076,6 +1076,7 @@ fn map_sheets_help() -> Json {
     json!({
         "name_with_the_corner": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
         "index": "a source spread over many files, with an index that says which file covers which area: url = the address of the index, technique = how the sheets are read (cog for heights, file for objects), and \"sheets\": {\"link\": \"<the field of the index with the address of a sheet, or an address with {field} in it>\", \"technique\": \"<how the index is read: file (default), wfs, arcgis_layer, ogcapi_features …>\", \"layers\": [\"<the layers of the index, such as one per year; not needed for a file with one layer>\"], \"crs\": \"<only where the index does not say it>\", \"newest\": \"<field with the date or year; the newest sheet goes on top>\", \"filter\": [<as elsewhere, to choose a resolution, a system or an edition>]}. Heights need crs, the system the heights are given in; a sheet in another one is turned into it. A GeoTIFF names its own system; for .asc and .xyz sheets in more than one system give \"sheet_crs\": {\"field\": \"<field of the index>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}. A sheet may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the sheets of tiles.span",
+        "files_from_a_list": "objects in many files of one supplier, one per state or region, or in one file with a date or a version in its name: technique file, url with a * in the file name for the text that differs per file and {newest} for the date or the version, such as https://…/roads_*_{newest}.gpkg, and tiles.index = the address where the names are listed: the folder itself, a page or a feed. Of each file the newest is read. tiles.areas says where each file lies: {\"<the text at the *>\": [west, south, east, north] in degrees}; without it every file is looked into, at most 40. An object with the same identifier and the same shape in two files is drawn once. A file that cannot be read is named, and the delivery is then incomplete",
         "many_files_in_one": "objects: a layer name with # stands for every file whose name differs only in its numbers (sheet_#.shp reads sheet_1.shp, sheet_2.shp …), in one zip or over the sheets of an index",
         "one_file_in_a_zip": "layers[].name says which file of the zip is read, for objects and for heights: its whole name, or a name with * for any text, such as *_Building.shp, *_dtm.tif or Data/*.gpkg/<layer>. Capitals make no difference. A name with * must fit exactly one file; if it fits none or more, the answer lists the names. The .dbf, .shx, .prj and .cpg beside a .shp come along. Heights from every grid in the zip together: any name that is no file name, such as file. From a large zip on a server that sends parts, only the chosen file is fetched",
     })
@@ -1279,7 +1280,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json,
         let Some(area) = here.clone().filter(|_| matched <= COUNTED || spot.layer.as_deref() == Some(o.name.as_str())) else { return Json::Null };
         let mut probe = form.clone();
         probe.layers = vec![form::Layer { name: o.name.clone(), ..form::Layer::default() }];
-        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), cancelled: &|| false, progress: &|_| {} })) {
+        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), large: true, cancelled: &|| false, progress: &|_| {} })) {
             Ok(d) if d.features.len() as u64 >= COUNT_UP_TO => json!(format!("{COUNT_UP_TO}+")),
             Ok(d) => json!(d.features.len()),
             Err(e) => json!(format!("? {e}")),
@@ -1608,9 +1609,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         Some(area) => area,
         None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
+    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
     let key = store::key_at(&spot.url);
-    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), cancelled, progress: &|_| {} }, &delivery) {
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} }, &delivery) {
         form.request_crs = Some(grid);
         delivery = sharper;
     }

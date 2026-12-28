@@ -43,8 +43,8 @@ dependencies = [
 
 [[package]]
 name = "acadrust"
-version = "0.6.9"
-source = "git+https://github.com/hakanaktt/acadrust.git?rev=c5af96adb99b52a05f39b1aed813fc1a46a2b38a#c5af96adb99b52a05f39b1aed813fc1a46a2b38a"
+version = "0.7.0"
+source = "git+https://github.com/hakanaktt/acadrust.git?rev=487994898f5a89fea33dc9148ddea12d6dd681e4#487994898f5a89fea33dc9148ddea12d6dd681e4"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -226,6 +226,12 @@ dependencies = [
  "version_check",
  "zerocopy",
 ]
+
+[[package]]
+name = "allocator-api2"
+version = "0.2.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "android-activity"
@@ -1895,6 +1901,17 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
+dependencies = [
+ "allocator-api2",
+ "equivalent",
+ "foldhash 0.2.0",
+]
+
+[[package]]
+name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
@@ -2984,7 +3001,7 @@ dependencies = [
 [[package]]
 name = "ocs_plugin_api"
 version = "0.2.1"
-source = "git+https://github.com/HakanSeven12/OpenCADStudio?rev=a9f1cba740f1cf0665d356f4d4ab710a8258600b#a9f1cba740f1cf0665d356f4d4ab710a8258600b"
+source = "git+https://github.com/HakanSeven12/OpenCADStudio?rev=ee68090f69da8216cb73d8d25d8a2f1caef09f03#ee68090f69da8216cb73d8d25d8a2f1caef09f03"
 dependencies = [
  "bincode",
  "cargo-lock",
@@ -3020,7 +3037,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-infra"
-version = "2026.52.4"
+version = "2026.53.0"
 dependencies = [
  "bincode",
  "bytes",
@@ -3057,6 +3074,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shapefile",
+ "spade",
  "tiff",
  "unicode-width",
  "ureq",
@@ -3069,7 +3087,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-civiel"
-version = "2026.52.4"
+version = "2026.53.0"
 dependencies = [
  "ocs_plugin_api",
  "open-infra",
@@ -3078,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-gis"
-version = "2026.52.4"
+version = "2026.53.0"
 dependencies = [
  "open-infra",
 ]
@@ -3086,9 +3104,9 @@ dependencies = [
 [[package]]
 name = "opencaddocument"
 version = "0.1.0"
-source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=d3f38625c2c33f0af751a4c9bf0a58aee2540676#d3f38625c2c33f0af751a4c9bf0a58aee2540676"
+source = "git+https://github.com/HakanSeven12/opencaddocument.git?rev=1f567f0d2d0f875c38209176cda6eebb756a6fc1#1f567f0d2d0f875c38209176cda6eebb756a6fc1"
 dependencies = [
- "acadrust 0.6.9",
+ "acadrust 0.7.0",
  "serde",
 ]
 
@@ -4290,6 +4308,18 @@ name = "snap"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
+
+[[package]]
+name = "spade"
+version = "2.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9699399fd9349b00b184f5635b074f9ec93afffef30c853f8c875b32c0f8c7fa"
+dependencies = [
+ "hashbrown 0.16.1",
+ "num-traits",
+ "robust",
+ "smallvec",
+]
 
 [[package]]
 name = "sqlite-wasm-rs"

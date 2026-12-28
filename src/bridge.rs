@@ -13,6 +13,7 @@ use ocs_plugin_api::host::codec::tables::normalize_name;
 
 use crate::beside::Way;
 use crate::civiel::api::Reply;
+use crate::gis::crs::Position;
 use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
@@ -208,7 +209,7 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
     let _restore = Restore(old);
     let _sheet = SheetKept::open();
-    crate::identity::in_command(|| crate::gis::crs::Placement::for_command(f))
+    crate::identity::in_command(|| crate::sources::heights::in_command(|| crate::gis::crs::Placement::for_command(f)))
 }
 
 fn selected_at_the_start() -> Option<Vec<Handle>> {
@@ -591,6 +592,10 @@ fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
         XRecordValue::String(s) if e.code == 1 => Site::from_record(&s),
         _ => None,
     })
+}
+
+pub(crate) fn site_of_drawing(doc: &ocs_plugin_api::host::codec::CadDocument) -> Option<Site> {
+    crate::things::journal::records_in(doc, SITE_DICT).into_iter().find(|(name, _)| name == SITE_RECORD).and_then(|(_, entries)| stored_site(entries))
 }
 
 pub fn attach(host: &mut dyn HostApi) {
@@ -1082,7 +1087,7 @@ pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
 
 fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
     match &req {
-        PluginRequest::AddEntity(_) | PluginRequest::AddEntities(_) => {
+        PluginRequest::AddEntity(_) | PluginRequest::AddEntities(_) | PluginRequest::SetDrawOrder { .. } => {
             return with_writes_held(|| {
                 let left = into_model_space(t)?;
                 let sent = send_on(t, req);
@@ -1822,34 +1827,15 @@ pub(crate) struct Burst {
     pub deletes: Vec<(Vec<String>, String)>,
 }
 
-const HOST_ENTITY_BATCH: usize = 100_000;
+const HOST_ENTITY_BATCH: usize = 6_000;
 const HOST_XRECORD_BATCH: usize = 10_000;
 const HOST_HANDLE_BATCH: usize = 1_000_000;
-
-fn burst_batches(entities: Vec<EntityType>) -> Vec<Vec<EntityType>> {
-    let mut batches = Vec::new();
-    let mut chunk = Vec::new();
-    let mut bytes = 0;
-    for e in entities {
-        let size = estimated_size(&e);
-        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() == HOST_ENTITY_BATCH) {
-            batches.push(std::mem::take(&mut chunk));
-            bytes = 0;
-        }
-        bytes += size;
-        chunk.push(e);
-    }
-    if !chunk.is_empty() {
-        batches.push(chunk);
-    }
-    batches
-}
 
 fn burst_posts(b: Burst) -> Vec<PluginRequest> {
     let mut posts: Vec<PluginRequest> = b.linetypes.into_iter().map(|operation| PluginRequest::TableOperation { operation }).collect();
     posts.extend(b.layers.into_iter().map(PluginRequest::AddLayer));
-    posts.extend(burst_batches(b.entities).into_iter().map(PluginRequest::AddEntities));
-    posts.extend(burst_batches(b.replaced).into_iter().map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
+    posts.extend(batches(with_sizes(b.entities)).map(PluginRequest::AddEntities));
+    posts.extend(batches(with_sizes(b.replaced)).map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
     posts.extend(b.removes.chunks(HOST_HANDLE_BATCH).map(|handles| PluginRequest::RemoveEntities { handles: handles.to_vec() }));
     posts.extend(b.deletes.into_iter().map(|(dictionary_path, name)| PluginRequest::DeleteXRecord { dictionary_path, name }));
     posts.extend(b.creates.into_iter().map(|(dictionary_path, name, entries)| PluginRequest::CreateXRecord { dictionary_path, name, entries }));
@@ -2115,7 +2101,6 @@ pub fn select(handles: &[Handle]) -> Result<(), String> {
     if selected_at_the_start().is_some() {
         SELECTED_AT_THE_START.set(Some(handles.to_vec()));
     }
-    let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
 
@@ -2182,6 +2167,13 @@ fn remove_view_parts(remove: &[Handle]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn set_draw_order(handles: Vec<Handle>, placement: ocs_plugin_api::host::DrawOrderPlacement) -> Result<(), String> {
+    match request(PluginRequest::SetDrawOrder { handles, placement })? {
+        PluginResponse::SetDrawOrderResult(placed) => placed,
+        other => Err(format!("SetDrawOrder: {other:?}")),
+    }
+}
+
 pub(crate) fn replace_view_parts(label: &str, remove: &[Handle], add: Vec<EntityType>) -> Result<Vec<Handle>, String> {
     if remove.is_empty() && add.is_empty() {
         return Ok(Vec::new());
@@ -2214,7 +2206,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
         let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
-        redraw();
+        note_unsaved_changes();
         Ok(removed)
     })
 }
@@ -2222,15 +2214,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = send_update(label, entities)?;
     if n > 0 {
-        redraw();
-    }
-    Ok(n)
-}
-
-fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = send_update(label, entities)?;
-    if n > 0 {
-        let _ = request(PluginRequest::SetDirty);
+        note_unsaved_changes();
     }
     Ok(n)
 }
@@ -2256,6 +2240,7 @@ thread_local! {
     static CREDITS_DUE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     static CREDITED_WRITES: std::cell::RefCell<Vec<CreditedWrite>> = const { std::cell::RefCell::new(Vec::new()) };
     static STEP_DREW: std::cell::RefCell<HashSet<Handle>> = std::cell::RefCell::new(HashSet::new());
+    static STEP_REMOVED_WHAT_STOOD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct CreditedWrite {
@@ -2269,6 +2254,12 @@ fn each_drawn_set(mut change: impl FnMut(&mut HashSet<Handle>)) {
     CREDITED_WRITES.with(|writes| writes.borrow_mut().iter_mut().for_each(|write| change(&mut write.drawn)));
 }
 
+fn start_step_tally() {
+    STEP_DREW.take();
+    STEP_BACKDROP.take();
+    STEP_REMOVED_WHAT_STOOD.set(false);
+}
+
 fn drew(handles: &[Handle]) {
     each_drawn_set(|drawn| drawn.extend(handles.iter().filter(|handle| !handle.is_null())));
 }
@@ -2277,6 +2268,7 @@ fn took_back(handles: &[Handle]) {
     each_drawn_set(|drawn| handles.iter().for_each(|handle| {
         drawn.remove(handle);
     }));
+    STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().forget(handles));
     step_imports(|imports| imports.take_back(handles));
     crate::identity::taken_back(handles);
 }
@@ -2427,7 +2419,11 @@ pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Tab
 }
 
 pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
-    let mut r = ExtendedDataRecord::new(XDATA_APP);
+    object_data_of(XDATA_APP, pairs)
+}
+
+pub(crate) fn object_data_of<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
+    let mut r = ExtendedDataRecord::new(app);
     for (k, v) in pairs {
         let v = v.replace(['\n', '\r'], " ");
         if v.trim().is_empty() {
@@ -2492,13 +2488,12 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     }
     with_writes_held(|| {
         begin_layer_undo(label)?;
-        STEP_DREW.take();
+        start_step_tally();
         struct CloseUndo;
         impl Drop for CloseUndo {
             fn drop(&mut self) {
                 STEP_IMPORTS.take();
                 if IMPORT_UNDO_OPEN.replace(false) {
-                    redraw_if_due();
                     let _ = request(PluginRequest::EndUndoGroup);
                 }
             }
@@ -2519,35 +2514,8 @@ fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
     }
 }
 
-const LONGEST_WITHOUT_REDRAW: std::time::Duration = std::time::Duration::from_secs(1);
-
-thread_local! {
-    static REDRAW_DUE: Arc<AtomicBool> = Arc::default();
-}
-
-fn redraw() {
-    let due = REDRAW_DUE.with(Arc::clone);
-    let first = !due.swap(true, Ordering::Relaxed);
-    if !IMPORT_UNDO_OPEN.get() {
-        redraw_if_due();
-    } else if first {
-        let redraw = carried(move || redraw_when(&due));
-        std::thread::spawn(move || {
-            std::thread::sleep(LONGEST_WITHOUT_REDRAW);
-            redraw();
-        });
-    }
-}
-
-fn redraw_if_due() {
-    REDRAW_DUE.with(|due| redraw_when(due));
-}
-
-fn redraw_when(due: &AtomicBool) {
-    if due.swap(false, Ordering::Relaxed) {
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
-    }
+fn note_unsaved_changes() {
+    send_ahead(PluginRequest::SetDirty);
 }
 
 fn finish_step() -> Result<(), String> {
@@ -2562,7 +2530,7 @@ fn finish_step() -> Result<(), String> {
         OtherCredits::change(|other| add_credits(&mut other.noted, due));
     }
     flush_layer_groups(false);
-    redraw_if_due();
+    lay_the_backdrop();
     back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
@@ -2632,7 +2600,7 @@ fn open_command_step(label: &str) -> Result<(), String> {
         return Err(e);
     }
     IMPORT_UNDO_OPEN.set(true);
-    STEP_DREW.take();
+    start_step_tally();
     STEP_IMPORTS.set(Some(StepImports::default()));
     Ok(())
 }
@@ -2693,15 +2661,8 @@ pub(crate) fn hold_writes() -> WritesHeld {
     WritesHeld(Some(held))
 }
 
-fn estimated_size(e: &EntityType) -> usize {
-    match e {
-        EntityType::Mesh(m) => 40 * m.vertices.len() + 48 * m.faces.len() + 2000,
-        EntityType::PolyfaceMesh(m) => 400 * (m.vertices.len() + m.faces.len()) + 2000,
-        EntityType::Polyline3D(p) => 300 * p.vertices.len() + 2000,
-        EntityType::LwPolyline(p) => 64 * p.vertices.len() + 2000,
-        EntityType::Hatch(_) => 20_000,
-        _ => 2000,
-    }
+fn sent_size(entity: &EntityType) -> usize {
+    bincode::serialized_size(entity).map_or(UNKNOWN_SIZE, |size| size as usize)
 }
 
 pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
@@ -2723,16 +2684,8 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
 }
 
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_entities)
-}
-
-pub(crate) fn update_drawn_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_in_place)
-}
-
-fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Vec<EntityType>) -> Result<usize, String>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        let refused = match update(label, entities.clone()) {
+        let refused = match update_entities(label, entities.clone()) {
             Ok(n) => return Ok(n),
             Err(e) => e,
         };
@@ -2743,7 +2696,7 @@ fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Ve
         if layers.relock.is_empty() {
             return Err(refused);
         }
-        update(label, entities)
+        update_entities(label, entities)
     })
 }
 
@@ -2829,21 +2782,40 @@ pub(crate) fn locked_by_hand(label: &str, layers: &[String]) -> Result<Vec<Strin
 }
 
 pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
-    remove_drawn_as(label, entities, true)
+    remove_drawn_as(label, entities, true, Locks::Imported)
 }
 
 pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {
+    take_back_through(label, handles, Locks::Imported)
+}
+
+pub(crate) fn take_back_whole(label: &str, handles: &[Handle]) -> Result<(), String> {
+    take_back_through(label, handles, Locks::Open)?;
+    if entities(handles)?.iter().any(Option::is_some) {
+        return Err(not_all_taken_back().into());
+    }
+    Ok(())
+}
+
+fn not_all_taken_back() -> &'static str {
+    crate::lang::tr(
+        "OCS kon de reeds geplaatste kopieën niet allemaal opruimen. Gebruik Ongedaan maken.",
+        "OCS could not clean up all newly added copies. Use Undo.",
+    )
+}
+
+fn take_back_through(label: &str, handles: &[Handle], locks: Locks) -> Result<(), String> {
     if handles.is_empty() {
         return Ok(());
     }
     let entities: Vec<(Handle, String)> = entities(handles)?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
-    let removed = remove_drawn_as(label, &entities, false)?;
+    let removed = remove_drawn_as(label, &entities, false, locks)?;
     took_back(&removed);
     index_forget(&removed.into_iter().collect());
     Ok(())
 }
 
-fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> Result<Vec<Handle>, String> {
+fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool, locks: Locks) -> Result<Vec<Handle>, String> {
     if entities.is_empty() {
         return Ok(Vec::new());
     }
@@ -2856,7 +2828,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
         } else {
             let done: HashSet<Handle> = removed.iter().copied().collect();
             let refused: Vec<&(Handle, String)> = entities.iter().filter(|(h, _)| !done.contains(h)).collect();
-            removed = with_layer_writes(label, false, Locks::Imported, None, |layers| {
+            removed = with_layer_writes(label, false, locks, None, |layers| {
                 layers.unlock(refused.iter().map(|(_, layer)| layer.clone()))?;
                 let open: Vec<Handle> = refused.iter().filter(|(_, layer)| layers.writable.contains(&normalize_name(layer))).map(|(h, _)| *h).collect();
                 removed.extend(remove_each(&open));
@@ -2864,7 +2836,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
                 Ok(removed)
             })?;
         }
-        redraw();
+        note_unsaved_changes();
         Ok(removed)
     })
 }
@@ -2873,37 +2845,38 @@ fn remove_each(handles: &[Handle]) -> Vec<Handle> {
     if handles.is_empty() {
         return Vec::new();
     }
-    match request(PluginRequest::RemoveEntities { handles: handles.to_vec() }) {
+    let removed: Vec<Handle> = match request(PluginRequest::RemoveEntities { handles: handles.to_vec() }) {
         Ok(PluginResponse::Bools(done)) => handles.iter().zip(done).filter(|(_, d)| *d).map(|(h, _)| *h).collect(),
         _ => Vec::new(),
+    };
+    if STEP_DREW.with(|drawn| removed.iter().any(|handle| !drawn.borrow().contains(handle))) {
+        STEP_REMOVED_WHAT_STOOD.set(true);
     }
+    removed
 }
 
 pub(crate) fn entity_batches(
     entities: Vec<EntityType>,
     send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
 ) -> Result<(), String> {
-    sized_batches(entities.into_iter().map(|entity| (estimated_size(&entity), entity)), send)
+    batches(with_sizes(entities)).try_for_each(send)
 }
 
-fn sized_batches(
-    entities: impl IntoIterator<Item = (usize, EntityType)>,
-    mut send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut chunk = Vec::new();
-    let mut bytes = 0;
-    for (size, entity) in entities {
-        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() >= 2000) {
-            send(std::mem::take(&mut chunk))?;
-            bytes = 0;
+fn with_sizes(entities: Vec<EntityType>) -> impl Iterator<Item = (usize, EntityType)> {
+    entities.into_iter().map(|entity| (sent_size(&entity), entity))
+}
+
+fn batches(entities: impl IntoIterator<Item = (usize, EntityType)>) -> impl Iterator<Item = Vec<EntityType>> {
+    let mut entities = entities.into_iter().peekable();
+    std::iter::from_fn(move || {
+        let (mut bytes, first) = entities.next()?;
+        let mut batch = vec![first];
+        while let Some((size, entity)) = entities.next_if(|(size, _)| batch.len() < HOST_ENTITY_BATCH && bytes + size <= batch_bytes()) {
+            bytes += size;
+            batch.push(entity);
         }
-        bytes += size;
-        chunk.push(entity);
-    }
-    if !chunk.is_empty() {
-        send(chunk)?;
-    }
-    Ok(())
+        Some(batch)
+    })
 }
 
 fn change_layer_locks(names: impl IntoIterator<Item = String>, locked: bool) -> Result<(), String> {
@@ -3024,8 +2997,11 @@ impl ImportLayers {
     pub(crate) fn drew(&mut self, entity: &EntityType, handle: Handle) {
         let layer = &entity.common().layer;
         self.mark_written(layer);
+        if Lies::of(entity) == Lies::Surface {
+            STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().surfaces.push(handle));
+        }
         if let Some(source) = &self.group {
-            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, estimated_size(entity), true));
+            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, sent_size(entity), true));
         }
     }
 
@@ -3247,11 +3223,39 @@ pub(crate) struct ImportRecord {
     asked: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     service: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shared: Vec<SharedElements>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    notes_what_it_shares: bool,
     #[serde(skip)]
     unrecorded: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SharedElements {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own_values: Vec<String>,
+    handles: String,
+}
+
+impl SharedElements {
+    fn grouped(elements: impl IntoIterator<Item = (Handle, Option<String>, Vec<String>)>) -> Vec<Self> {
+        let mut groups: BTreeMap<(Option<String>, Vec<String>), BTreeSet<Handle>> = BTreeMap::new();
+        for (handle, asked, own_values) in elements {
+            groups.entry((asked, own_values)).or_default().insert(handle);
+        }
+        groups.into_iter().map(|((asked, own_values), handles)| Self { asked, own_values, handles: listed(handles.iter()) }).collect()
+    }
+
+    fn elements(&self) -> impl Iterator<Item = (Handle, Option<String>, Vec<String>)> + '_ {
+        handles_of(&self.handles).into_iter().map(|handle| (handle, self.asked.clone(), self.own_values.clone()))
+    }
+}
+
 const IMPORT_RECORD: &str = "IMPORT-";
+const LOOKED_UP_TOGETHER: usize = 1000;
 pub(crate) const KLIC_GROUP: &str = "KLIC";
 
 fn handles_of(listed: &str) -> Vec<Handle> {
@@ -3260,6 +3264,17 @@ fn handles_of(listed: &str) -> Vec<Handle> {
 
 fn listed<'a>(handles: impl Iterator<Item = &'a Handle>) -> String {
     handles.map(|handle| format!("{:X}", u64::from(*handle))).collect::<Vec<_>>().join(" ")
+}
+
+fn add_to_listing(listings: &mut BTreeMap<String, String>, what: &str, handles: &[Handle]) {
+    if handles.is_empty() {
+        return;
+    }
+    let listing = listings.entry(what.to_owned()).or_default();
+    if !listing.is_empty() {
+        listing.push(' ');
+    }
+    listing.push_str(&listed(handles.iter()));
 }
 
 impl ImportRecord {
@@ -3325,6 +3340,54 @@ impl ImportRecord {
         self.service.as_ref().or((self.source == KLIC_GROUP).then_some(&self.label))
     }
 
+    fn shared_handles(&self) -> impl Iterator<Item = Handle> + '_ {
+        self.shared.iter().flat_map(|shared| handles_of(&shared.handles))
+    }
+
+    fn share(&mut self, elements: Vec<(Handle, Option<String>, Vec<String>)>) {
+        let renewed: HashSet<Handle> = elements.iter().map(|(handle, ..)| *handle).collect();
+        let before: Vec<_> = self.shared.iter().flat_map(SharedElements::elements).filter(|(handle, ..)| !renewed.contains(handle)).collect();
+        self.shared = SharedElements::grouped(before.into_iter().chain(elements));
+    }
+
+    fn shares_all(&self, elements: &[(Handle, Option<String>, Vec<String>)]) -> bool {
+        let shared: HashSet<_> = self.shared.iter().flat_map(SharedElements::elements).collect();
+        elements.iter().all(|element| shared.contains(element))
+    }
+
+    fn no_longer_share(&mut self, handles: &HashSet<Handle>) {
+        let rest: Vec<_> = self.shared.iter().flat_map(SharedElements::elements).filter(|(handle, ..)| !handles.contains(handle)).collect();
+        self.shared = SharedElements::grouped(rest);
+    }
+
+    fn take_over(&mut self, from: &ImportRecord, handles: &HashSet<Handle>) {
+        let mut elements = self.elements();
+        elements.extend(from.elements().into_iter().filter(|(handle, _)| handles.contains(handle)));
+        self.set_elements(&elements);
+        let taken = |listing: &str| handles_of(listing).into_iter().filter(|handle| handles.contains(handle)).collect::<Vec<_>>();
+        for (layer, listing) in &from.layers {
+            add_to_listing(&mut self.layers, layer, &taken(listing));
+        }
+        for (look, listing) in &from.looks {
+            add_to_listing(&mut self.looks, look, &taken(listing));
+        }
+        for shared in &self.shared {
+            if let Some(asked) = &shared.asked {
+                add_to_listing(&mut self.asked, asked, &taken(&shared.handles));
+            }
+        }
+        self.no_longer_share(handles);
+    }
+
+    fn drop_elements(&mut self, gone: &HashSet<Handle>) {
+        let rest: Vec<_> = self.elements().into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
+        self.set_elements(&rest);
+    }
+
+    fn store(&self) -> Result<(), String> {
+        if self.handles.is_empty() && self.shared.is_empty() { self.delete() } else { self.write() }
+    }
+
     fn drawn_as(&mut self, looks: &HashMap<Handle, String>, gone: &HashSet<Handle>) {
         let elements = self.elements();
         let rest: Vec<_> = elements.iter().filter(|(handle, _)| !gone.contains(handle)).copied().collect();
@@ -3337,14 +3400,9 @@ impl ImportRecord {
         }
         self.looks.retain(|_, handles| !handles.is_empty());
         for handle in changed {
-            let listing = self.looks.entry(looks[&handle].clone()).or_default();
-            if !listing.is_empty() {
-                listing.push(' ');
-            }
-            listing.push_str(&listed([handle].iter()));
+            add_to_listing(&mut self.looks, &looks[&handle], &[handle]);
         }
         self.set_elements(&rest);
-        let _ = if rest.is_empty() { self.delete() } else { self.write() };
     }
 
     fn write(&self) -> Result<(), String> {
@@ -3382,7 +3440,7 @@ impl ImportRecord {
                 ..Self::default()
             };
             let elements: Vec<_> = entities.iter().map(|entity| {
-                let size = bincode::serialized_size(entity).map_or(UNKNOWN_SIZE, |size| size as usize);
+                let size = sent_size(entity);
                 (entity.common().handle, Some((geometry_print(entity), size)))
             }).collect();
             import.set_elements(&elements);
@@ -3394,19 +3452,57 @@ impl ImportRecord {
         Self::each().unwrap_or_default().into_iter().flatten().collect()
     }
 
+    pub(crate) fn standing_klic() -> Result<BTreeMap<String, Vec<Handle>>, String> {
+        let recorded = Self::all_readable()?.into_iter().filter(|import| import.source == KLIC_GROUP);
+        let mut standing: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
+        for import in Self::without_record()?.into_iter().chain(recorded) {
+            let Some(number) = import.klic_number() else { continue };
+            let elements: Vec<Handle> = import.handles().into_iter().chain(import.shared_handles()).collect();
+            if any_stands(&elements)? {
+                standing.entry(number.to_owned()).or_default().extend(elements);
+            }
+        }
+        Ok(standing)
+    }
+
+    fn klic_number(&self) -> Option<&str> {
+        let of_the_delivery = self.label.strip_prefix("KLIC ")?;
+        let number = of_the_delivery.strip_suffix(" in 3D").unwrap_or(of_the_delivery);
+        Some(if self.unrecorded && number == KLIC_GROUP { "" } else { number })
+    }
+
     fn all_readable() -> Result<Vec<ImportRecord>, String> {
         Self::each()?.into_iter().collect()
     }
 
-    fn each() -> Result<Vec<Result<ImportRecord, String>>, String> {
+    fn those_readable() -> Result<Vec<ImportRecord>, String> {
+        Ok(Self::each()?.into_iter().flatten().collect())
+    }
+
+    fn id_beside(first: Handle) -> String {
+        let taken: HashSet<String> = Self::all().into_iter().map(|import| import.id).collect();
+        (2u32..).map(|n| format!("{:X}-{n}", u64::from(first))).find(|id| !taken.contains(id)).unwrap_or_default()
+    }
+
+    pub(crate) fn each() -> Result<Vec<Result<ImportRecord, String>>, String> {
+        Ok(Self::ids()?.iter().map(|id| Self::read(id)).collect())
+    }
+
+    fn ids() -> Result<Vec<String>, String> {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let names = match request(PluginRequest::ListXRecords { dictionary_path: path })? {
-            PluginResponse::XRecordNames(names) => names.unwrap_or_default(),
-            other => return Err(format!("ListXRecords: {other:?}")),
+        let unread = |why: String| crate::lang::tr_format!(
+            "Open Infra kan niet lezen welke imports in deze tekening staan ({why}). Probeer het opnieuw.",
+            "Open Infra cannot read which imports are in this drawing ({why}). Try again.",
+        );
+        let names = match request(PluginRequest::ListXRecords { dictionary_path: path }).map_err(|why| unread(why.to_string()))? {
+            PluginResponse::XRecordNames(Ok(names)) => names,
+            PluginResponse::XRecordNames(Err(why)) if why.contains(&format!("{:?} does not exist", SITE_DICT[0])) => Vec::new(),
+            PluginResponse::XRecordNames(Err(why)) => return Err(unread(why)),
+            other => return Err(unread(format!("{other:?}"))),
         };
-        let mut ids: Vec<&str> = names.iter().filter_map(|name| name.strip_prefix(IMPORT_RECORD)).collect();
+        let mut ids: Vec<String> = names.iter().filter_map(|name| name.strip_prefix(IMPORT_RECORD)).map(str::to_owned).collect();
         ids.sort_by_key(|id| u64::from_str_radix(id, 16).unwrap_or(u64::MAX));
-        Ok(ids.into_iter().map(Self::read).collect())
+        Ok(ids)
     }
 
     fn read(id: &str) -> Result<ImportRecord, String> {
@@ -3418,9 +3514,181 @@ impl ImportRecord {
     }
 }
 
+fn any_stands(elements: &[Handle]) -> Result<bool, String> {
+    for some in elements.chunks(LOOKED_UP_TOGETHER) {
+        if entities(some)?.iter().any(Option::is_some) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Counted {
+    pub(crate) elements: usize,
+    pub(crate) of_another_too: usize,
+}
+
+pub(crate) fn counted(imports: &[ImportRecord]) -> Vec<Counted> {
+    let own: Vec<HashSet<Handle>> = imports.iter().map(|import| import.handles().into_iter().collect()).collect();
+    let owned: HashSet<Handle> = own.iter().flatten().copied().collect();
+    let shared: Vec<HashSet<Handle>> = imports.iter().map(|import| import.shared_handles().filter(|handle| owned.contains(handle)).collect()).collect();
+    let by_any: HashSet<Handle> = shared.iter().flatten().copied().collect();
+    own.iter().zip(&shared).map(|(own, shared)| Counted {
+        elements: own.len() + shared.len(),
+        of_another_too: own.intersection(&by_any).count() + shared.len(),
+    }).collect()
+}
+
+const CONTACT_DETAILS: &str = "contact";
+
+struct HandedOver {
+    to: BTreeMap<usize, HashSet<Handle>>,
+    own_values: HashMap<Handle, Vec<String>>,
+}
+
+impl HandedOver {
+    fn handles(&self) -> HashSet<Handle> {
+        self.to.values().flatten().copied().collect()
+    }
+
+    fn without_contact_details(&self) -> usize {
+        self.own_values.values().filter(|values| values.iter().any(|value| value == CONTACT_DETAILS)).count()
+    }
+}
+
+fn hand_over(imports: &mut [ImportRecord], leaving: &HashSet<Handle>, may_have: impl Fn(usize) -> bool) -> HandedOver {
+    let mut heirs: Vec<usize> = (0..imports.len()).filter(|&at| may_have(at)).collect();
+    heirs.sort_by_key(|&at| std::cmp::Reverse((imports[at].at, at)));
+    let mut handed = HandedOver { to: BTreeMap::new(), own_values: HashMap::new() };
+    let mut settled: HashSet<Handle> = HashSet::new();
+    for at in heirs {
+        for (handle, _, own_values) in imports[at].shared.iter().flat_map(SharedElements::elements) {
+            if leaving.contains(&handle) && settled.insert(handle) {
+                handed.to.entry(at).or_default().insert(handle);
+                handed.own_values.insert(handle, own_values);
+            }
+        }
+    }
+    if settled.is_empty() {
+        return handed;
+    }
+    let before = imports.to_vec();
+    for import in imports.iter_mut() {
+        import.drop_elements(&settled);
+    }
+    for (&heir, handles) in &handed.to {
+        for from in &before {
+            imports[heir].take_over(from, handles);
+        }
+    }
+    handed
+}
+
+fn values_of_its_own(standing: &EntityType, delivered: &EntityType) -> Vec<String> {
+    let (now, own): (BTreeMap<&str, &str>, BTreeMap<&str, &str>) = (crate::object_data::fields(standing).collect(), crate::object_data::fields(delivered).collect());
+    if own.is_empty() {
+        return Vec::new();
+    }
+    let differing = own.iter().filter(|(key, value)| now.get(*key) != Some(*value)).map(|(key, value)| match *key {
+        CONTACT_DETAILS => CONTACT_DETAILS.to_owned(),
+        _ => format!("{key}={value}"),
+    });
+    differing.chain(now.keys().filter(|key| !own.contains_key(*key)).map(|key| format!("{key}="))).collect()
+}
+
+struct NewValues {
+    before: EntityType,
+    after: EntityType,
+}
+
+impl NewValues {
+    fn beside(&self, own_values: &[String]) -> Vec<String> {
+        let Some(delivered) = with_its_own_values(self.before.clone(), own_values) else { return own_values.to_vec() };
+        let mut values = values_of_its_own(&self.after, &delivered);
+        if own_values.iter().any(|value| value == CONTACT_DETAILS) {
+            values.retain(|value| value.split('=').next() != Some(CONTACT_DETAILS));
+            values.push(CONTACT_DETAILS.to_owned());
+        }
+        values
+    }
+}
+
+fn keep_their_own_values(imports: &mut [ImportRecord], renewed: &[NewValues]) {
+    let renewed: HashMap<Handle, &NewValues> = renewed.iter().map(|values| (values.before.common().handle, values)).collect();
+    for import in imports {
+        if import.shared_handles().any(|handle| renewed.contains_key(&handle)) {
+            let elements: Vec<_> = import.shared.iter().flat_map(SharedElements::elements).map(|(handle, asked, own_values)| {
+                let own_values = renewed.get(&handle).map(|values| values.beside(&own_values)).unwrap_or(own_values);
+                (handle, asked, own_values)
+            }).collect();
+            import.shared = SharedElements::grouped(elements);
+        }
+    }
+}
+
+fn with_its_own_values(mut entity: EntityType, own_values: &[String]) -> Option<EntityType> {
+    let data = &mut entity.common_mut().extended_data;
+    let mut record = data.get_record(XDATA_APP)?.clone();
+    for (key, value) in own_values.iter().map(|pair| pair.split_once('=').unwrap_or((pair, ""))) {
+        let at = record.values.iter().position(|had| matches!(had, XDataValue::String(pair) if pair.split_once('=').is_some_and(|(had, _)| had == key)));
+        match (at, value.is_empty()) {
+            (Some(at), true) => drop(record.values.remove(at)),
+            (Some(at), false) => record.values[at] = XDataValue::String(format!("{key}={value}")),
+            (None, true) => {}
+            (None, false) => record.add_value(XDataValue::String(format!("{key}={value}"))),
+        }
+    }
+    data.upsert_record(record);
+    Some(entity)
+}
+
+fn give_their_new_values(layers: &mut ImportLayers, label: &str, handed: &HandedOver, imports: &mut [ImportRecord]) -> Result<(), String> {
+    let changing: Vec<(Handle, usize)> = handed.own_values.iter().filter(|(_, values)| !values.is_empty()).map(|(handle, _)| (*handle, UNKNOWN_SIZE)).collect();
+    if changing.is_empty() {
+        return Ok(());
+    }
+    let renewed: Vec<NewValues> = entities_bounded(&changing)?.into_iter().flatten()
+        .filter_map(|before| {
+            let after = with_its_own_values(before.clone(), &handed.own_values[&before.common().handle])?;
+            Some(NewValues { before, after })
+        }).collect();
+    keep_their_own_values(imports, &renewed);
+    layers.unlock(renewed.iter().map(|values| values.after.common().layer.clone()))?;
+    entity_batches(renewed.into_iter().map(|values| values.after).collect(), |batch| update_entities(label, batch).map(drop))
+}
+
+pub(crate) fn told_of_missing_contact_details(elements: usize) -> String {
+    match elements {
+        0 => String::new(),
+        n => crate::lang::tr_format!(
+            " Bij {n} daarvan geeft de andere import andere contactgegevens. Die zijn nu leeg; importeer die levering opnieuw om ze te vullen.",
+            " For {n} of these the other import gives other contact details. They are empty now; import that delivery again to fill them in.",
+        ),
+    }
+}
+
+fn store_all<'a>(imports: impl IntoIterator<Item = &'a ImportRecord>) {
+    let failed: Vec<String> = imports.into_iter().filter_map(|import| import.store().err()).collect();
+    if let Some(error) = failed.first() {
+        tell_of_an_unwritten_record(error);
+    }
+}
+
+fn tell_of_an_unwritten_record(error: &str) {
+    push_info(&format!("{} {error}", crate::lang::tr(
+        "Open Infra kon deze import niet vastleggen; GIS_IMPORT_REMOVE kan hem niet verwijderen:",
+        "Open Infra could not record this import; GIS_IMPORT_REMOVE cannot remove it:",
+    )));
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Removal {
     pub(crate) removed: usize,
+    pub(crate) handed_over: BTreeMap<String, usize>,
+    pub(crate) without_contact_details: usize,
+    pub(crate) may_have_been_shared: bool,
+    pub(crate) unreadable_imports: Vec<String>,
     pub(crate) layers: Vec<String>,
     pub(crate) changed: Vec<Handle>,
     pub(crate) linked: Vec<Handle>,
@@ -3512,13 +3780,13 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
     }
     let sized: Vec<(usize, EntityType)> = found.iter().map(|old| {
         let new = named_by_file(old);
-        let size = bincode::serialized_size(&new).map_or(UNKNOWN_SIZE, |size| size as usize);
+        let size = sent_size(&new);
         renamed.insert(old.common().handle, Renamed { old_print: geometry_print(old), print: geometry_print(&new), size });
         (size, new)
     }).collect();
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
-        sized_batches(sized, |batch| update_in_place(label, batch).map(drop))
+        batches(sized).try_for_each(|batch| update_entities(label, batch).map(drop))
     })?;
     Ok(renamed)
 }
@@ -3526,16 +3794,39 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let mut import = import.clone();
     import.drop_folders();
-    let elements = import.elements();
+    let (mut imports, mut unreadable) = (Vec::new(), Vec::new());
+    for id in ImportRecord::ids()?.into_iter().filter(|id| *id != import.id) {
+        match ImportRecord::read(&id) {
+            Ok(other) => imports.push(other),
+            Err(_) => unreadable.push(id),
+        }
+    }
+    let of_the_same_source = imports.iter().any(|other| other.source == import.source);
+    let others = imports.len();
+    imports.push(import.clone());
+    let before = imports.clone();
+    let handed = hand_over(&mut imports, &import.handles().into_iter().collect(), |at| at < others);
+    let elements = imports[others].elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
         IMPORTED.set(true);
-        let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
+        let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| {
+            let erased = erase_unchanged(Some(layers), &elements)?;
+            give_their_new_values(layers, &label, &handed, &mut imports[..others])?;
+            Ok(erased)
+        })?;
+        for (other, _) in imports[..others].iter().zip(&before).filter(|(now, before)| now != before) {
+            other.store()?;
+        }
         let mut removal = Removal {
             removed: erased.removed.len(),
             changed: erased.changed,
             linked: erased.linked.iter().map(|(handle, _)| *handle).collect(),
             refused: erased.refused.iter().map(|(handle, _)| *handle).collect(),
+            handed_over: handed.to.iter().map(|(heir, handles)| (format!("{} ({})", imports[*heir].name(), imports[*heir].id), handles.len())).collect(),
+            without_contact_details: handed.without_contact_details(),
+            may_have_been_shared: !import.unrecorded && !import.notes_what_it_shares && handed.to.is_empty() && !erased.removed.is_empty() && (of_the_same_source || import.service().is_some()),
+            unreadable_imports: if erased.removed.is_empty() { Vec::new() } else { unreadable },
             ..Removal::default()
         };
         let mut seen = HashSet::new();
@@ -3564,7 +3855,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         if left.is_empty() {
             import.delete()?;
         } else {
-            let mut rest = import.clone();
+            let mut rest = ImportRecord { shared: Vec::new(), ..import.clone() };
             rest.set_elements(&left);
             rest.follow(&renamed);
             rest.write()?;
@@ -3679,7 +3970,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     }
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
-        redraw();
+        note_unsaved_changes();
     }
     Ok(erased)
 }
@@ -3738,11 +4029,9 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
 
 fn forget_removed(imports: Vec<ImportRecord>, gone: &HashSet<Handle>) {
     for mut import in imports {
-        let elements = import.elements();
-        if elements.iter().any(|(handle, _)| gone.contains(handle)) {
-            let rest: Vec<_> = elements.into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
-            import.set_elements(&rest);
-            let _ = if rest.is_empty() { import.delete() } else { import.write() };
+        if import.handles().iter().any(|handle| gone.contains(handle)) {
+            import.drop_elements(gone);
+            let _ = import.store();
         }
     }
 }
@@ -3776,6 +4065,8 @@ fn linked_elements(elements: &[(Recorded, Links)]) -> Result<HashSet<Handle>, St
     Ok(linked)
 }
 
+const UNKNOWN_TO_STORED_PRINTS: [&str; 6] = ["subentity", "seqend_data", "seqend_line_weight", "stored_class", "empty_style_type", "empty_base_style_type"];
+
 pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
     fn mix(hash: &mut u64, bytes: &[u8]) {
         for byte in bytes {
@@ -3786,7 +4077,8 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         match value {
             serde_json::Value::Object(map) => {
                 for (key, value) in map {
-                    if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") {
+                    let vertex_pen = key == "line_weight" && map.contains_key("subentity");
+                    if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") || vertex_pen || UNKNOWN_TO_STORED_PRINTS.contains(&key.as_str()) {
                         continue;
                     }
                     mix(hash, key.as_bytes());
@@ -3884,6 +4176,18 @@ struct SourceWrite {
     drawn_on: BTreeMap<String, Vec<Handle>>,
     asked: BTreeMap<String, Vec<Handle>>,
     credits: Vec<String>,
+    shared: Vec<(Handle, Option<String>, Vec<String>)>,
+}
+
+impl SourceWrite {
+    fn take_credits(&mut self) {
+        CREDITED_WRITES.with(|open| for credited in open.borrow_mut().iter_mut() {
+            credited.held_by_import = true;
+            if !credited.credits.iter().all(|credit| self.credits.contains(credit)) {
+                add_credits(&mut self.credits, credited.credits.iter().cloned());
+            }
+        });
+    }
 }
 
 impl StepImports {
@@ -3900,13 +4204,20 @@ impl StepImports {
             if let Some(asked) = &origin.asked {
                 write.asked.entry(asked.clone()).or_default().push(handle);
             }
-            CREDITED_WRITES.with(|open| for credited in open.borrow_mut().iter_mut() {
-                credited.held_by_import = true;
-                if !credited.credits.iter().all(|credit| write.credits.contains(credit)) {
-                    add_credits(&mut write.credits, credited.credits.iter().cloned());
-                }
-            });
+            write.take_credits();
         }
+    }
+
+    fn shares(&mut self, source: &str, origin: &Origin, label: &str, elements: Vec<(Handle, Option<String>, Vec<String>)>) {
+        if elements.is_empty() {
+            return;
+        }
+        let write = self.sources.entry((source.trim().to_owned(), origin.service.clone())).or_default();
+        if write.label.is_empty() {
+            label.clone_into(&mut write.label);
+        }
+        write.shared.extend(elements);
+        write.take_credits();
     }
 
     fn take_back(&mut self, handles: &[Handle]) {
@@ -3930,13 +4241,18 @@ impl StepImports {
         let mut drawing = None;
         let at = chrono::Utc::now().timestamp();
         for ((source, service), write) in self.sources {
-            if write.layers.is_empty() && write.drawn.is_empty() {
+            if write.layers.is_empty() && write.drawn.is_empty() && write.shared.is_empty() {
                 continue;
             }
             let group = record.group_name(&source, &mut drawing);
-            if let Some((first, _)) = write.drawn.first() {
+            let id = match (write.drawn.first(), write.shared.first()) {
+                (Some((first, _)), _) => Some(format!("{:X}", u64::from(*first))),
+                (None, Some((first, ..))) => Some(ImportRecord::id_beside(*first)),
+                (None, None) => None,
+            };
+            if let Some(id) = id {
                 let mut import = ImportRecord {
-                    id: format!("{:X}", u64::from(*first)),
+                    id,
                     source,
                     group: group.clone(),
                     label: write.label,
@@ -3945,6 +4261,8 @@ impl StepImports {
                     layers: listings(write.drawn_on),
                     asked: listings(write.asked),
                     service,
+                    shared: SharedElements::grouped(write.shared),
+                    notes_what_it_shares: true,
                     ..ImportRecord::default()
                 };
                 let (elements, looks) = drawn_as_read(&write.drawn);
@@ -3952,10 +4270,7 @@ impl StepImports {
                 import.looks = listings(looks);
                 if let Err(error) = import.write() {
                     CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), import.credits));
-                    push_info(&format!("{} {error}", tr(
-                        "Open Infra kon deze import niet vastleggen; GIS_IMPORT_REMOVE kan hem niet verwijderen:",
-                        "Open Infra could not record this import; GIS_IMPORT_REMOVE cannot remove it:",
-                    )));
+                    tell_of_an_unwritten_record(&error);
                 }
             }
             queue_layer_group(&group, write.layers.into_values());
@@ -4067,8 +4382,121 @@ pub(crate) fn coded(text: &str, key: &str, max: usize) -> String {
     format!("{}{code}", head.trim_end())
 }
 
+#[derive(Default)]
+struct Claims {
+    own: BTreeSet<String>,
+    other: HashSet<String>,
+}
+
+impl Claims {
+    fn record(&mut self, name: &str, same: bool) {
+        if same {
+            self.own.insert(name.to_owned());
+        } else {
+            self.other.insert(normalize_name(name));
+        }
+    }
+
+    fn taken(&self, name: &str) -> bool {
+        self.other.contains(&normalize_name(name))
+    }
+
+    fn known(&self, plain: &str) -> Option<&String> {
+        self.own.get(plain).or_else(|| self.own.first().filter(|_| self.own.len() == 1))
+    }
+
+    fn resolve(&self, plain: &str, key: &str) -> Result<String, String> {
+        let occupied = self.taken(plain);
+        if self.own.contains(plain) || !occupied && self.own.is_empty() {
+            return Ok(plain.to_owned());
+        }
+        let mut available = (!occupied).then(|| plain.to_owned());
+        for i in 0..32 {
+            let name = coded(plain, &format!("{key}/{plain}/{i}"), 60);
+            if self.taken(&name) {
+                continue;
+            }
+            if self.own.is_empty() || self.own.contains(&name) {
+                return Ok(name);
+            }
+            available.get_or_insert(name);
+        }
+        available.ok_or_else(ambiguous_import)
+    }
+}
+
+fn ambiguous_import() -> String {
+    crate::lang::tr("Geen eenduidige laag voor deze import. Controleer de bestaande importen.",
+        "Cannot identify a unique layer for this import. Check the existing imports.").into()
+}
+
+#[derive(Default)]
+pub(crate) struct ImportNames {
+    layers: Claims,
+    sources: Claims,
+    key: String,
+}
+
+impl ImportNames {
+    pub(crate) fn read(source: &str, web: Option<(&str, &str)>) -> Result<Self, String> {
+        let source = source.trim();
+        let mut names = Self {
+            key: match web {
+                Some((service, topic)) => format!("{source}\n{service}\n{topic}"),
+                None => source.to_owned(),
+            },
+            ..Self::default()
+        };
+        let matches = |group: &str, service: Option<&str>, asked: bool| match web {
+            Some((server, _)) => asked && service == Some(server) && group.split('-').next() == source.split('-').next(),
+            None => group == source,
+        };
+        let topic = web.map(|(_, topic)| topic).unwrap_or_default();
+        for record in ImportRecord::those_readable()? {
+            let same = matches(&record.source, record.service.as_deref(), record.asked.contains_key(topic));
+            names.include(&record.source, same, record.layers.keys());
+        }
+        STEP_IMPORTS.with(|step| {
+            for ((group, service), write) in step.borrow().iter().flat_map(|step| &step.sources) {
+                let same = matches(group, service.as_deref(), write.asked.contains_key(topic));
+                names.include(group, same, write.drawn_on.keys());
+            }
+        });
+        Ok(names)
+    }
+
+    fn include<'a>(&mut self, source: &str, same: bool, layers: impl Iterator<Item = &'a String>) {
+        self.sources.record(source, same);
+        for layer in layers {
+            self.layers.record(layer, same);
+        }
+    }
+
+    pub(crate) fn layer(&self, name: &str) -> Result<String, String> {
+        if name.contains(char::is_whitespace) && !self.layers.own.contains(name) && self.layers.taken(name) {
+            return self.layers.resolve(&crate::emit::clean_name(name), &self.key);
+        }
+        self.layers.resolve(name, &self.key)
+    }
+
+    pub(crate) fn can_adopt(&self, layer: &str) -> bool {
+        self.layers.own.is_empty() && !self.layers.taken(layer)
+    }
+
+    pub(crate) fn web(&self, layer: &str, source: &str) -> Result<(String, String), String> {
+        let layer = self.layers.known(layer).map_or_else(|| self.layer(layer), |known| Ok(known.clone()))?;
+        let source = source.trim();
+        let group = self.sources.known(source).map_or_else(|| self.sources.resolve(source, &self.key), |known| Ok(known.clone()))?;
+        Ok((layer, group))
+    }
+}
+
 pub(crate) fn gis_layer(prefix: &str, raw: &str) -> String {
     import_layer(&crate::emit::layer_name(prefix, raw), &crate::emit::spaced_layer_name(prefix, raw))
+}
+
+pub(crate) fn file_layer(source: &str, raw: &str) -> Result<String, String> {
+    ImportNames::read(source, None)?.layer(&gis_layer("GIS", raw))
 }
 
 pub(crate) fn map_layer(prefix: &str, raw: &str) -> (String, Option<String>) {
@@ -4339,8 +4767,16 @@ pub(crate) fn run_quiet(line: String) -> Result<(), String> {
     }
 }
 
-pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    write_import(label, group, entities)
+pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>, position: Position) -> Result<Refreshed, String> {
+    if entities.is_empty() {
+        return Ok(Refreshed::default());
+    }
+    with_import_layers(label, Some(group), |layers| layers.write_entities(entities, position))
+}
+
+pub(crate) fn note_as_shared(label: &str, group: &str, standing: Vec<Handle>) {
+    let elements = standing.into_iter().map(|handle| (handle, None, Vec::new())).collect();
+    step_imports(|imports| imports.shares(group, &Origin::default(), label, elements));
 }
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
@@ -4354,7 +4790,7 @@ pub(crate) struct Placed {
     pub originals_removed: Result<(), String>,
 }
 
-pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle, String)], space: Handle, elsewhere: &str) -> Result<Placed, String> {
+pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle, String)], space: Handle, elsewhere: &str, before_removal: impl FnOnce(&[Handle]) -> Result<(), String>) -> Result<Placed, String> {
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         let mut placed = None;
         let replaced = layers.replace_originals(originals, |layers| {
@@ -4364,6 +4800,7 @@ pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle
                 None => Ok(()),
             };
             owned.map_err(|error| take_back(label, &handles, error))?;
+            before_removal(&handles)?;
             placed = Some(handles);
             Ok(())
         });
@@ -4372,6 +4809,10 @@ pub(crate) fn replace_in(label: &str, new: Vec<EntityType>, originals: &[(Handle
             None => Err(replaced.err().unwrap_or_default()),
         }
     })
+}
+
+pub(crate) fn remove_replaced(label: &str, originals: &[(Handle, String)]) -> Result<(), String> {
+    with_layer_writes(label, false, Locks::Open, None, |layers| layers.remove_originals(originals))
 }
 
 pub(crate) fn owner(handle: Handle) -> Result<Handle, String> {
@@ -4383,10 +4824,7 @@ fn take_back(label: &str, handles: &[Handle], error: String) -> String {
     took_back(&removed);
     match removed.len() == handles.len() {
         true => error,
-        false => format!("{error}\n{}", crate::lang::tr(
-            "OCS kon de reeds geplaatste kopieën niet allemaal opruimen. Gebruik Ongedaan maken.",
-            "OCS could not clean up all newly added copies. Use Undo.",
-        )),
+        false => format!("{error}\n{}", not_all_taken_back()),
     }
 }
 
@@ -4424,13 +4862,6 @@ fn confirmed_entities(handles: Vec<Handle>) -> Result<Vec<Handle>, String> {
     Ok(handles)
 }
 
-fn write_import(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-    if entities.is_empty() {
-        return Ok(Vec::new());
-    }
-    with_import_layers(label, Some(group), |layers| layers.write_entities(entities))
-}
-
 impl ImportLayers {
     pub(crate) fn remove_originals(&mut self, originals: &[(Handle, String)]) -> Result<(), String> {
         self.replace_originals(originals, |_| Ok(()))
@@ -4462,19 +4893,19 @@ impl ImportLayers {
         retiring.done(removed);
         let added = result?;
         if !originals.is_empty() {
-            redraw();
+            note_unsaved_changes();
         }
         Ok(added)
     }
 
-    pub(crate) fn write_entities(&mut self, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
-        self.write_entities_inner(entities, None)
+    pub(crate) fn write_entities(&mut self, entities: Vec<EntityType>, position: Position) -> Result<Refreshed, String> {
+        Ok(Refreshed { drawn: self.write_entities_inner(entities, None)?, position, ..Refreshed::default() })
     }
 
     fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
         let stamped = crate::identity::stamp_new(&mut entities);
         let written = self.add_batches(entities, rollback_label);
-        redraw();
+        note_unsaved_changes();
         let handles = written?;
         stamped.written(&handles);
         Ok(handles)
@@ -4493,95 +4924,155 @@ impl ImportLayers {
 }
 
 pub(crate) const COMMAND_ACTIVE: &str = "a command is already active; cancel it first";
-fn set_draw_order(RasterMove { handles, under }: RasterMove) -> Result<(), String> {
-    let placement = under.map_or(DrawOrderPlacement::Back, |reference| DrawOrderPlacement::Under(vec![reference]));
-    match request(PluginRequest::SetDrawOrder { handles, placement })? {
-        PluginResponse::SetDrawOrderResult(result) => result,
-        other => Err(format!("SetDrawOrder: {other:?}")),
+#[derive(Default)]
+struct Backdrop {
+    surfaces: Vec<Handle>,
+    pictures: Vec<Handle>,
+}
+
+impl Backdrop {
+    fn forget(&mut self, gone: &[Handle]) {
+        for lying in [&mut self.surfaces, &mut self.pictures] {
+            lying.retain(|handle| !gone.contains(handle));
+        }
     }
 }
 
-pub(crate) fn image_to_back(new: &[Handle]) -> Result<(), String> {
-    if new.is_empty() {
-        return Ok(());
+thread_local! {
+    static STEP_BACKDROP: std::cell::RefCell<Backdrop> = std::cell::RefCell::default();
+}
+
+pub(crate) fn image_to_back(new: &[Handle]) {
+    STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().pictures.extend_from_slice(new));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lies {
+    Surface,
+    Picture,
+    Above,
+}
+
+impl Lies {
+    fn of(entity: &EntityType) -> Self {
+        match entity {
+            EntityType::Mesh(_) if crate::object_data::fields(entity).next().is_some() || crate::identity::stored_id(entity).is_some() => Self::Surface,
+            EntityType::RasterImage(_) => Self::Picture,
+            _ => Self::Above,
+        }
     }
-    let rasters = query(serde_json::json!({"type": "RASTERIMAGE"}))?;
-    let owner = rasters.iter().map(EntityType::common).find(|c| new.contains(&c.handle)).map(|c| c.owner_handle)
-        .ok_or(crate::lang::tr("OCS gaf de geplaatste kaartbeelden niet terug", "OCS did not return the placed map images"))?;
-    let older = rasters.iter().map(EntityType::common).filter(|c| c.owner_handle == owner && !new.contains(&c.handle)).map(|c| c.handle);
-    if let Err(why) = raster_draw_order(older, new, effective_draw_order(owner).as_deref()).into_iter().try_for_each(set_draw_order) {
-        push_info(&crate::lang::tr_format!("Kaartbeelden geplaatst, maar niet achter de lijnen gelegd: {why}", "Map images were placed, but not put behind the lines: {why}"));
-    }
-    Ok(())
+}
+
+struct Stacked {
+    handle: Handle,
+    key: Option<u64>,
+    lies: Lies,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct RasterMove {
+struct Move {
     handles: Vec<Handle>,
-    under: Option<Handle>,
+    placement: DrawOrderPlacement,
 }
 
-fn raster_draw_order(
-    older: impl IntoIterator<Item = Handle>,
-    new: &[Handle],
-    current: Option<&[(Handle, u64)]>,
-) -> Vec<RasterMove> {
-    let mut remaining: HashSet<_> = older.into_iter().collect();
-    let mut order: Vec<_> = current.into_iter().flatten().map(|(handle, _)| *handle)
-        .filter(|handle| remaining.remove(handle))
-        .collect();
-    let mut unknown: Vec<_> = remaining.into_iter().collect();
-    unknown.sort_unstable_by_key(|handle| handle.value());
-    order.extend(unknown);
-    let old_count = order.len();
-    order.extend_from_slice(new);
-    let back = |handles| vec![RasterMove { handles, under: None }];
-    let Some(current) = current else { return back(order) };
-    let current_handles = || current.iter().map(|(handle, _)| *handle);
-    if current_handles().take(order.len()).eq(order.iter().copied()) {
+fn lay_the_backdrop() {
+    let Backdrop { surfaces, pictures } = STEP_BACKDROP.take();
+    if surfaces.is_empty() && pictures.is_empty() {
+        return;
+    }
+    let moves = match stack_around(&[surfaces.as_slice(), pictures.as_slice()].concat()) {
+        Some(stack) => Ok(backdrop_moves(stack, !pictures.is_empty())),
+        None => moves_without_the_stack(surfaces, pictures),
+    };
+    let laid = moves.and_then(|moves| moves.into_iter().try_for_each(|Move { handles, placement }| match request(PluginRequest::SetDrawOrder { handles, placement })? {
+        PluginResponse::SetDrawOrderResult(result) => result,
+        other => Err(format!("SetDrawOrder: {other:?}")),
+    }));
+    if let Err(why) = laid {
+        push_info(&crate::lang::tr_format!("Getekend, maar niet achter de lijnen gelegd: {why}", "Drawn, but not put behind the lines: {why}"));
+    }
+}
+
+fn moves_without_the_stack(drawn_surfaces: Vec<Handle>, new_pictures: Vec<Handle>) -> Result<Vec<Move>, String> {
+    let to_back = |handles| Move { handles, placement: DrawOrderPlacement::Back };
+    if new_pictures.is_empty() {
+        return Ok(vec![to_back(drawn_surfaces)]);
+    }
+    let pictures = query(serde_json::json!({"type": "RASTERIMAGE"}))?;
+    let space = pictures.iter().map(EntityType::common).find(|c| new_pictures.contains(&c.handle)).map(|c| c.owner_handle)
+        .ok_or(crate::lang::tr("OCS gaf de geplaatste kaartbeelden niet terug", "OCS did not return the placed map images"))?;
+    let mut surfaces = Vec::new();
+    visit_query_pages(serde_json::json!({"type": "MESH", "xdata_app": XDATA_APP}), 4, |mesh| {
+        if Lies::of(&mesh) == Lies::Surface && mesh.common().owner_handle == space {
+            surfaces.push(mesh.common().handle);
+        }
+        Ok(())
+    })?;
+    let older = pictures.iter().map(EntityType::common).filter(|c| c.owner_handle == space && !new_pictures.contains(&c.handle)).map(|c| c.handle);
+    let backdrop = surfaces.iter().copied().chain(older).chain(new_pictures.iter().copied()).collect();
+    Ok([backdrop, surfaces].into_iter().filter(|handles: &Vec<Handle>| !handles.is_empty()).map(to_back).collect())
+}
+
+fn backdrop_moves(mut stack: Vec<Stacked>, with_pictures: bool) -> Vec<Move> {
+    if !with_pictures {
+        stack.iter_mut().filter(|one| one.lies == Lies::Picture).for_each(|picture| picture.lies = Lies::Above);
+    }
+    let lying = |lies: Lies| stack.iter().filter(move |one| one.lies == lies);
+    let handles = |lies| lying(lies).map(|one| one.handle).collect::<Vec<_>>();
+    let (surfaces, pictures, above) = (handles(Lies::Surface), handles(Lies::Picture), handles(Lies::Above));
+    let keyed = stack.iter().all(|one| one.key.is_some());
+    if keyed && stack.iter().map(|one| one.handle).eq(surfaces.iter().chain(&pictures).chain(&above).copied()) {
         return Vec::new();
     }
-    let rasters: HashSet<_> = order.iter().copied().collect();
-    let Some((vector, sort_key)) = current.iter().find(|(handle, _)| !rasters.contains(handle)).copied() else {
-        return back(order);
+    let lowest = |lies| lying(lies).filter_map(|one| one.key).min().unwrap_or(u64::MAX);
+    let under = |group: &[Handle], lowest_above: u64, above: &[Handle]| {
+        let room_below = keyed && lowest_above > group.len() as u64;
+        let references = if keyed { &above[..1] } else { above };
+        Move { handles: group.to_vec(), placement: if room_below { DrawOrderPlacement::Back } else { DrawOrderPlacement::Under(references.to_vec()) } }
     };
-    if sort_key > order.len() as u64 {
-        return back(order);
+    let mut moves = Vec::new();
+    let mut lowest_above = lowest(Lies::Above);
+    if !pictures.is_empty() && !above.is_empty() {
+        moves.push(under(&pictures, lowest_above, &above));
+        lowest_above = lowest_above.min(lowest(Lies::Surface)).saturating_sub(pictures.len() as u64);
+    } else {
+        lowest_above = lowest_above.min(lowest(Lies::Picture));
     }
-
-    let under = |handles| RasterMove { handles, under: Some(vector) };
-    if current_handles().filter(|handle| rasters.contains(handle)).eq(order.iter().copied()) {
-        return vec![under(order)];
+    let above_surfaces = [pictures, above].concat();
+    if !surfaces.is_empty() && !above_surfaces.is_empty() {
+        moves.push(under(&surfaces, lowest_above, &above_surfaces));
     }
-    let new_handles: HashSet<_> = new.iter().copied().collect();
-    if current_handles().filter(|handle| !new_handles.contains(handle)).take(old_count).eq(order[..old_count].iter().copied()) {
-        return vec![under(new.to_vec())];
-    }
-    vec![under(order[..old_count].to_vec()), under(new.to_vec())]
+    moves
 }
 
-fn effective_draw_order(owner: Handle) -> Option<Vec<(Handle, u64)>> {
+fn stack_around(new: &[Handle]) -> Option<Vec<Stacked>> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
-    if !view_entities(|_| false).is_some_and(|(_, _, bytes)| bytes < SNAPSHOT_SAFE) {
-        return None;
-    }
-    let Ok(drawing) = full_snapshot() else {
-        return None;
+    let whole = |size| size >= SNAPSHOT_SAFE;
+    let (seen, _, size) = view_entities(whole)?;
+    let snapshot = if whole(size) { None } else { Some(full_snapshot().ok()?) };
+    let entities: Vec<&EntityType> = match &snapshot {
+        Some(drawing) => drawing.entities().collect(),
+        None => seen.iter().collect(),
     };
-    let overrides: std::collections::HashMap<_, _> = drawing.objects.values().find_map(|object| match object {
-        ObjectType::SortEntitiesTable(table) if table.block_owner_handle == owner => {
-            Some(table.entries().map(|entry| (entry.entity_handle, entry.sort_handle.value())).collect())
-        }
-        _ => None,
-    }).unwrap_or_default();
-    let mut order: Vec<_> = drawing.entities().filter_map(|entity| {
-        let c = entity.common();
-        (c.owner_handle == owner || c.owner_handle.is_null()).then(|| {
-            (c.handle, overrides.get(&c.handle).copied().unwrap_or_else(|| c.handle.value()))
-        })
+    let new: HashSet<Handle> = new.iter().copied().collect();
+    let space = entities.iter().map(|entity| entity.common()).find(|c| new.contains(&c.handle))?.owner_handle;
+    let lifted: Option<HashMap<Handle, u64>> = snapshot.as_ref().map(|drawing| {
+        drawing.objects.values().find_map(|object| match object {
+            ObjectType::SortEntitiesTable(table) if table.block_owner_handle == space => {
+                Some(table.entries().map(|entry| (entry.entity_handle, entry.sort_handle.value())).collect())
+            }
+            _ => None,
+        }).unwrap_or_default()
+    });
+    let mut stack: Vec<Stacked> = entities.into_iter().filter(|entity| {
+        let owner = entity.common().owner_handle;
+        owner == space || owner.is_null()
+    }).map(|entity| {
+        let handle = entity.common().handle;
+        Stacked { handle, key: lifted.as_ref().map(|keys| keys.get(&handle).copied().unwrap_or(handle.value())), lies: Lies::of(entity) }
     }).collect();
-    order.sort_unstable_by_key(|(handle, key)| (*key, handle.value()));
-    Some(order)
+    stack.sort_unstable_by_key(|one| (one.key, one.handle.value()));
+    Some(stack)
 }
 
 fn run_on_target(line: &str) -> Result<(), String> {
@@ -4636,7 +5127,7 @@ impl From<ImportError> for String {
     }
 }
 
-pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>) -> Result<(), ImportError> {
+pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>, position: Position) -> Result<Refreshed, ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
@@ -4707,7 +5198,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
                 }
             }
             layers.drew(&cloud, cloud.common().handle);
-            Ok(())
+            Ok(Refreshed { drawn: vec![cloud.common().handle], position, ..Refreshed::default() })
         }))
         .map_err(|message| {
             let left_output = point_clouds(layer).map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
@@ -4767,28 +5258,46 @@ fn model_space_is_in_front() -> bool {
 }
 
 fn drawing_was_empty_before_this_step() -> bool {
+    if STEP_REMOVED_WHAT_STOOD.get() {
+        return false;
+    }
     let drawn = STEP_DREW.with(|drawn| drawn.borrow().len() as u64);
     query_page(&serde_json::json!({"layout": "Model", "limit": 1})).is_ok_and(|page| page.count <= drawn)
 }
 
-fn show(area: Option<Rect>) {
+pub(crate) struct Sight {
+    area: Option<Rect>,
+    in_view: bool,
+}
+
+impl Sight {
+    fn of_project_area() -> Self {
+        let area = project_area();
+        Self { area, in_view: area.zip(view_rect()).is_some_and(|(area, view)| overlap(area, view)) }
+    }
+
+    pub(crate) fn of_placed(placed: &[EntityType]) -> Self {
+        let any_reaches = |area: Rect| placed.iter().any(|entity| reaches(entity, area));
+        if project_area().is_none_or(any_reaches) {
+            return Self::of_project_area();
+        }
+        Self { area: placed.iter().filter_map(extent).reduce(union), in_view: view_rect().is_some_and(any_reaches) }
+    }
+}
+
+pub(crate) fn show(sight: &Sight) {
     if !model_space_is_in_front() {
         return;
     }
-    match area {
-        Some(area) if view_rect().is_some_and(|view| overlap(area, view)) && !drawing_was_empty_before_this_step() => {}
+    match sight.area {
+        Some(_) if sight.in_view && !drawing_was_empty_before_this_step() => {}
         Some([w, s, e, n]) => drop(zoom_window([w, s], [e, n])),
         None => zoom_extents(),
     }
 }
 
 pub(crate) fn show_project_area() {
-    show(project_area());
-}
-
-pub(crate) fn show_placed(placed: Option<Rect>) {
-    let elsewhere = placed.filter(|placed| project_area().is_some_and(|area| !overlap(*placed, area)));
-    show(elsewhere.or_else(project_area));
+    show(&Sight::of_project_area());
 }
 
 pub fn zoom_window(min: [f64; 2], max: [f64; 2]) -> Result<(), String> {
@@ -4875,40 +5384,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raster_import_preserves_existing_stacking() {
-        let [older_bottom, older_top, vector, new_bottom, new_top] = [21, 15, 12, 30, 32].map(Handle::new);
-        let older = [older_top, older_bottom];
-        let new = [new_bottom, new_top];
-        let wanted = [older_bottom, older_top, new_bottom, new_top];
+    fn surfaces_lie_under_pictures_and_pictures_under_the_rest() {
+        use Lies::{Above, Picture, Surface};
+        const BACK: DrawOrderPlacement = DrawOrderPlacement::Back;
+        let handles = |values: &[u64]| values.iter().copied().map(Handle::new).collect::<Vec<_>>();
+        let under = |values: &[u64]| DrawOrderPlacement::Under(handles(values));
+        let moves = |stack: &[(u64, Option<u64>, Lies)], with_pictures| {
+            let stack = stack.iter().map(|&(handle, key, lies)| Stacked { handle: Handle::new(handle), key, lies }).collect();
+            backdrop_moves(stack, with_pictures).into_iter().map(|one| (one.handles, one.placement)).collect::<Vec<_>>()
+        };
 
-        let current = [(older_bottom, 5), (older_top, 6), (vector, 12), (new_bottom, 30), (new_top, 32)];
-        assert_eq!(raster_draw_order(older, &new, Some(&current)), [RasterMove { handles: wanted.to_vec(), under: None }]);
+        let photo_over_an_older_terrain = [(12, Some(12), Above), (20, Some(20), Surface), (30, Some(30), Picture)];
+        assert_eq!(moves(&photo_over_an_older_terrain, true), [(handles(&[30]), BACK), (handles(&[20]), BACK)]);
+        assert_eq!(moves(&photo_over_an_older_terrain, false), [(handles(&[20]), BACK)]);
 
-        let current = [(older_bottom, 1), (older_top, 2), (new_bottom, 3), (new_top, 4), (vector, 5)];
-        assert!(raster_draw_order(older, &new, Some(&current)).is_empty());
-        assert_eq!(
-            raster_draw_order(older, &new, None),
-            [RasterMove { handles: [older_top, older_bottom, new_bottom, new_top].to_vec(), under: None }],
-        );
-    }
+        let terrain_after_the_photo = [(30, Some(11), Picture), (12, Some(12), Above), (40, Some(40), Surface)];
+        assert_eq!(moves(&terrain_after_the_photo, false), [(handles(&[40]), BACK)]);
 
-    #[test]
-    fn raster_import_uses_relative_order_when_back_would_collide() {
-        let [older_bottom, older_top, vector, new] = [21, 15, 25, 30].map(Handle::new);
-        let older = [older_top, older_bottom];
-        let under_vector = |handles| RasterMove { handles, under: Some(vector) };
+        let no_room_below = [(40, Some(1), Surface), (30, Some(2), Picture), (12, Some(3), Above), (50, Some(50), Surface), (60, Some(60), Picture)];
+        assert_eq!(moves(&no_room_below, false), [(handles(&[40, 50]), under(&[30]))]);
+        assert_eq!(moves(&no_room_below, true), [(handles(&[30, 60]), BACK), (handles(&[40, 50]), under(&[30]))]);
 
-        let current = [(older_bottom, 1), (older_top, 2), (vector, 3), (new, 30)];
-        assert_eq!(raster_draw_order(older, &[new], Some(&current)), [under_vector(vec![older_bottom, older_top, new])]);
+        let order_unknown = [(12, None, Above), (13, None, Above), (20, None, Surface), (30, None, Picture)];
+        assert_eq!(moves(&order_unknown, true), [(handles(&[30]), under(&[12, 13])), (handles(&[20]), under(&[30, 12, 13]))]);
 
-        let current = [(older_bottom, 1), (new, 2), (older_top, 3), (vector, 3)];
-        assert_eq!(raster_draw_order(older, &[new], Some(&current)), [under_vector(vec![new])]);
-
-        let current = [(older_bottom, 1), (new, 2), (vector, 3), (older_top, 4)];
-        assert_eq!(
-            raster_draw_order(older, &[new], Some(&current)),
-            [under_vector(vec![older_bottom, older_top]), under_vector(vec![new])],
-        );
+        let in_order = [(40, Some(9), Surface), (30, Some(10), Picture), (12, Some(12), Above)];
+        assert!(moves(&in_order, true).is_empty() && moves(&in_order, false).is_empty());
     }
 
     pub(super) fn cloud(handle: u64, origin: ocs_plugin_api::host::codec::Vector3) -> EntityType {
@@ -5016,7 +5517,7 @@ mod tests {
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -5027,7 +5528,7 @@ mod tests {
             let host = Arc::new(Host { refuse, locked, ..Host::default() });
             host.clouds.lock().unwrap().push(cloud(0xA0, Vector3::new(5.0, 5.0, 0.0)));
             let target = Target { sender: host.clone(), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-            let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN", None));
+            let result = with_command_context(target, None, None, || attach_imported_cloud("/home/x/OIS leerproject_GIS/ahn5.rcs", "GIS-AHN5 PUNTENWOLK", "AHN", None, Position::made_in_the_drawing()));
             (host, result)
         };
 
@@ -5056,7 +5557,7 @@ mod tests {
         assert!(!host.removed.lock().unwrap().contains(&Handle::new(0xE13)));
 
         let refused = Target { sender: Arc::new(Host::default()), tab_id: 158, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN", None));
+        let quoted = with_command_context(refused, None, None, || attach_imported_cloud("/home/x/a\"b.rcs", "GIS-X", "AHN", None, Position::made_in_the_drawing()));
         let error = quoted.unwrap_err();
         assert!(error.message.contains("POINTCLOUDATTACH") && !error.left_output);
     }
@@ -5144,7 +5645,7 @@ mod tests {
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -5168,7 +5669,7 @@ mod tests {
                 let target = Target { sender: host.clone(), tab_id: 177, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
                 let path = format!("/home/x/{name}.rcs");
                 std::thread::Builder::new().name(name.into()).spawn(move || {
-                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN", None))
+                    with_command_context(target, None, None, || attach_imported_cloud(&path, "GIS-AHN5 PUNTENWOLK", "AHN", None, Position::made_in_the_drawing()))
                 }).unwrap()
             };
             let a = import("a", &host);
@@ -5242,10 +5743,10 @@ mod tests {
                     PluginRequest::EndUndoGroup => ("end", PluginResponse::Ok),
                     PluginRequest::PushUndo { .. } => ("push", PluginResponse::Ok),
                     PluginRequest::AddEntities(ents) => {
-                        let name = if ents.len() == 2000 { "first chunk" } else { "second chunk" };
+                        let name = if ents.len() == 2 { "first chunk" } else { "second chunk" };
                         (name, PluginResponse::Handles(vec![Handle::new(1); ents.len()]))
                     }
-                    PluginRequest::SetDirty | PluginRequest::BumpGeometry => return Ok(PluginResponse::Ok),
+                    PluginRequest::SetDirty => return Ok(PluginResponse::Ok),
                     PluginRequest::ReadXRecord { .. } => return Ok(PluginResponse::XRecordEntries(Ok(Vec::new()))),
                     PluginRequest::GetSystemVariable { .. } => return Ok(PluginResponse::SystemVariable(None)),
                     other => panic!("unexpected request: {other:?}"),
@@ -5257,9 +5758,11 @@ mod tests {
 
         let sender = Arc::new(Sender::default());
         let drawing = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        let points = vec![EntityType::Point(Point::from_coords(1.0, 2.0, 0.0)); 2001];
+        let point = EntityType::Point(Point::from_coords(1.0, 2.0, 0.0));
+        BATCH_BYTES_IN_TEST.set(2 * sent_size(&point));
+        let points = vec![point; 3];
         let count = with_command_context(drawing, None, None, || add_entities("Import", points)).unwrap();
-        assert_eq!(count, 2001);
+        assert_eq!(count, 3);
         assert_eq!(*sender.0.lock().unwrap(), ["begin", "first chunk", "second chunk", "end"]);
     }
 
@@ -5549,6 +6052,12 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     Some(_) => Ok(ocs_plugin_api::host::codec::objects::XRecord::new()),
                     None => Err(format!("{name} does not exist")),
                 }),
+                Q::ReadXRecords { reads } => {
+                    let records = self.records.lock().unwrap();
+                    A::ReadXRecordsResult(Ok(reads.into_iter().map(|read| {
+                        records.get(&read.name).cloned().ok_or_else(|| format!("{} does not exist", read.name))
+                    }).collect()))
+                }
                 Q::ListXRecords { .. } => A::XRecordNames(Ok(self.records.lock().unwrap().keys().cloned().chain(["INDEX".to_string()]).collect())),
                 Q::DocumentSnapshot => A::Document(Box::new(self.snapshot(&doc).into())),
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(self.index.lock().unwrap().clone())),
@@ -5615,11 +6124,15 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     }
                     A::Ok
                 }
+                Q::SetDrawOrder { .. } => {
+                    self.log.lock().unwrap().push("draw order".into());
+                    A::SetDrawOrderResult(Ok(()))
+                }
                 Q::PushInfo(message) => {
                     self.info.lock().unwrap().push(message);
                     A::Ok
                 }
-                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::BumpGeometry | Q::PushUndo { .. } => A::Ok,
+                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::PushUndo { .. } => A::Ok,
                 other => panic!("unexpected host request: {other:?}"),
             })
         }
@@ -6014,6 +6527,10 @@ mod layer_group_tests {
     use super::*;
     use ocs_plugin_api::host::codec::{CadDocument, Point};
 
+    fn add_imported_entities(label: &str, group: &str, entities: Vec<EntityType>) -> Result<Vec<Handle>, String> {
+        super::add_imported_entities(label, group, entities, Position::made_in_the_drawing()).map(|written| written.drawn)
+    }
+
     fn on(layer: &str) -> EntityType {
         let mut point = Point::default();
         point.common.layer = layer.into();
@@ -6247,7 +6764,7 @@ mod layer_group_tests {
             }
             with_import_layers("PDOK", None, |layers| {
                 layers.group = Some("Luchtfoto".into());
-                layers.write_entities(vec![on("GIS-WMS-LUCHTFOTO")])?;
+                layers.write_entities(vec![on("GIS-WMS-LUCHTFOTO")], Position::made_in_the_drawing())?;
                 layers.group = None;
                 add_imported_entities("GIS OSM wegen", "OSM", vec![on("GIS-OSM_WEGEN")])
             })
@@ -6266,7 +6783,7 @@ mod layer_group_tests {
     #[test]
     fn a_point_cloud_fills_its_layer_group() {
         in_drawing(143_008, |drawing| {
-            attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN", None).unwrap();
+            attach_imported_cloud("/tmp/ahn5.laz", "GIS-AHN5_PUNTENWOLK", "AHN", None, Position::made_in_the_drawing()).unwrap();
             assert_eq!(groups(drawing), [group("AHN", &["GIS-AHN5_PUNTENWOLK"])]);
             assert_eq!(ImportRecord::all().len(), 1);
         });
@@ -6513,6 +7030,38 @@ mod layer_group_tests {
     }
 
     #[test]
+    fn an_import_drawn_by_an_earlier_version_keeps_its_prints() {
+        use ocs_plugin_api::host::codec::{entities::{Insert, Mesh, Polyline2D, Polyline3D, RasterImage, Vertex2D}, Circle, Text, Vector3};
+        let photo = RasterImage::with_size("map.png", Vector3::new(155_000.0, 463_000.0, 0.0), 800.0, 600.0, 200.0, 150.0);
+        let kerb = Polyline3D::from_points(vec![Vector3::new(105_000.0, 425_000.0, 1.0), Vector3::new(105_010.0, 425_000.0, 1.25)]);
+        let mut old_line = Polyline2D::new();
+        old_line.vertices = [[0.0, 0.0], [12.5, 7.25]].map(|[x, y]| Vertex2D::new(Vector3::new(x, y, 0.0))).into();
+        let mut text = Text::default();
+        text.value = "Kerkstraat".into();
+        let mut circle = Circle::default();
+        circle.radius = 0.25;
+        let mut mesh = Mesh::default();
+        mesh.vertices = vec![Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 1.5), Vector3::new(0.0, 1.0, 2.0)];
+        let ring = vec![[0.0, 0.0], [12.5, 0.0], [12.5, 7.25], [0.0, 7.25]];
+        let drawn = [
+            EntityType::RasterImage(photo),
+            EntityType::Polyline3D(kerb),
+            EntityType::Polyline2D(old_line),
+            EntityType::Insert(Insert::new("boom", Vector3::new(1.0, 2.0, 0.0))),
+            EntityType::Text(text),
+            EntityType::Circle(circle),
+            EntityType::Mesh(mesh),
+            polyline("0", true),
+            EntityType::Hatch(Box::new(crate::plannen::hatch(std::slice::from_ref(&ring), false, 1.0))),
+        ];
+        let in_v2026_52_5 = [
+            314079189889090699, 5585681741216672627, 15618725505501301260, 12666737119750700713, 344080676443408045,
+            12440664123693410787, 15458813012852724973, 2037249312229668229, 9529754525977326251,
+        ];
+        assert_eq!(drawn.each_ref().map(geometry_print), in_v2026_52_5);
+    }
+
+    #[test]
     fn a_geometry_print_survives_a_dwg_save_and_reopen() {
         use ocs_plugin_api::host::codec::{entities::{Mesh, Polyline3D}, CadDocument, Circle, DwgReader, DwgWriter, MText, Text, Vector3};
         let mut doc = CadDocument::new();
@@ -6575,7 +7124,7 @@ mod layer_group_tests {
                 ensure_layer(layer, Color::from_index(7));
             }
             let place = |xs: &[f64], area, complete| {
-                let delivery = Delivery { area: Some(area), complete, ..Delivery::default() };
+                let delivery = Delivery { area: Some(area), complete, ..Delivery::placed(Position::made_in_the_drawing()) };
                 refresh_import("Panden", "WFS-pand", xs.iter().map(|x| line(*x, "GIS-PAND")).collect(), &delivery).unwrap()
             };
             let first = place(&[10.0, 20.0, 30.0, 40.0, 50.0], site(0.0), true).drawn;
@@ -6607,7 +7156,7 @@ mod layer_group_tests {
                 let data = object_data([("identificatie", id.to_owned()), ("bouwjaar", year.to_owned())]);
                 crate::emit::polyline(&[[10.0, y], [15.0, y]], false, false, "GIS-PAND", 1.0, Some(&data))
             };
-            let place = |buildings| refresh_import("Panden", "WFS-pand", buildings, &Delivery { area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() }).unwrap();
+            let place = |buildings| refresh_import("Panden", "WFS-pand", buildings, &Delivery { area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap();
             let first = place(vec![building("a", "1976", 10.0), building("b", "1980", 20.0)]).drawn;
             {
                 let mut doc = drawing.doc.lock().unwrap();
@@ -6645,7 +7194,7 @@ mod layer_group_tests {
                 crate::emit::text([12.0, 12.0], "12", height, 0.0, "GIS-PAND", Some(&building)),
                 crate::emit::text([14.0, 12.0], "14", height, 0.0, "GIS-PAND", Some(&building)),
             ];
-            let place = |pieces| refresh_import("BGT", "BGT", pieces, &Delivery { asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() }).unwrap();
+            let place = |pieces| refresh_import("BGT", "BGT", pieces, &Delivery { asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap();
             let first = place(pieces(1.0, 5.0)).drawn;
             {
                 let mut doc = drawing.doc.lock().unwrap();
@@ -6670,7 +7219,7 @@ mod layer_group_tests {
                 let road = data(&[("identificatie", "road")]);
                 let place = |x: f64, y: f64| {
                     let half = crate::emit::polyline(&[[x, y], [x + 100.0, y]], false, false, "GIS-WEG", 1.0, Some(&road));
-                    refresh_import("Wegen", "WFS-weg", vec![half], &Delivery { area: Some([x, 0.0, x + 100.0, 100.0]), clipped: true, ..Delivery::default() }).unwrap()
+                    refresh_import("Wegen", "WFS-weg", vec![half], &Delivery { area: Some([x, 0.0, x + 100.0, 100.0]), clipped: true, ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap()
                 };
                 let first = place(areas[0], 50.0);
                 let second = place(areas[1], 50.0);
@@ -6690,7 +7239,7 @@ mod layer_group_tests {
             ensure_layer("GIS-PAND", Color::from_index(7));
             let building = |x: f64| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-PAND", 1.0, None);
             let place = |service: &str, xs: &[f64]| {
-                let delivery = Delivery { service: Service::Named(service.into()), asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::default() };
+                let delivery = Delivery { service: Service::Named(service.into()), asked: vec!["pand".into()], area: Some([0.0, 0.0, 100.0, 100.0]), ..Delivery::placed(Position::made_in_the_drawing()) };
                 refresh_import("Panden", "WFS-pand", xs.iter().map(|x| building(*x)).collect(), &delivery).unwrap()
             };
             add_imported_entities("Panden", "WFS-pand", vec![building(10.0), building(20.0)]).unwrap();
@@ -6704,12 +7253,47 @@ mod layer_group_tests {
     }
 
     #[test]
+    fn removing_an_import_leaves_what_another_import_delivers_too() {
+        in_drawing(143_025, |drawing| {
+            ensure_layer("GIS-KABEL", Color::from_index(7));
+            let place = |number: &str, contact: &str, about: &str, xs: &[f64]| {
+                let cable = |x: &f64| crate::emit::polyline(&[[*x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-KABEL", 1.0, Some(&data(&[("gmlId", &format!("cable{x}")), ("meldnummer", number), ("contact", contact), ("omschrijving", about)])));
+                let label = format!("KLIC {number}");
+                let delivery = Delivery { service: Service::Named(label.clone()), asked: vec![refresh::EVERYTHING.into()], ..Delivery::placed(Position::made_in_the_drawing()) };
+                refresh_import(&label, KLIC_GROUP, xs.iter().map(cable).collect(), &delivery).unwrap()
+            };
+            let standing = || {
+                let doc = drawing.doc.lock().unwrap();
+                let mut cables: Vec<String> = doc.model_space_entities().map(|cable| ["gmlId", "meldnummer", "contact", "omschrijving"].map(|key| crate::object_data::value(cable, key).unwrap_or("-").to_owned()).join(" ")).collect();
+                cables.sort();
+                cables
+            };
+            let remove = |number: &str| {
+                let removal = remove_import(ImportRecord::all().iter().find(|import| import.label == format!("KLIC {number}")).unwrap()).unwrap();
+                (removal.removed, removal.without_contact_details)
+            };
+            place("A", "x", "old", &[10.0, 20.0, 30.0]);
+            place("B", "x", "old", &[20.0, 30.0, 40.0]);
+            assert!(place("C", "y", "other", &[30.0]).drawn.is_empty());
+            assert_eq!(counted(&ImportRecord::all()).iter().map(|import| import.elements).sum::<usize>(), 7);
+            assert_eq!(place("A", "x", "new", &[10.0, 20.0, 30.0]).updated, 3);
+
+            assert_eq!(remove("A"), (1, 1));
+            assert_eq!(standing(), ["cable20 B x old", "cable30 C - other", "cable40 B x old"]);
+            assert_eq!(remove("C"), (0, 1));
+            assert_eq!(standing(), ["cable20 B x old", "cable30 B - old", "cable40 B x old"]);
+            assert_eq!(remove("B"), (3, 0));
+            assert!(standing().is_empty() && ImportRecord::all().is_empty());
+        });
+    }
+
+    #[test]
     fn a_file_brings_its_changes_and_another_file_of_that_name_stays_apart() {
         in_drawing(143_024, |drawing| {
             ensure_layer("GIS-WEGEN", Color::from_index(7));
             let place = |xs: &[f64]| {
                 let lines = xs.iter().map(|x| crate::emit::polyline(&[[*x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-WEGEN", 1.0, None)).collect();
-                refresh_import("GIS wegen", "Bestand-wegen.geojson", lines, &Delivery { service: Service::File, ..Delivery::default() }).unwrap()
+                refresh_import("GIS wegen", "Bestand-wegen.geojson", lines, &Delivery { service: Service::File, ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap()
             };
             place(&[10.0, 20.0, 30.0]);
             let changed = place(&[10.0, 20.0, 31.0]);

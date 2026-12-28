@@ -50,7 +50,7 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
     assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
-    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen.", "partial.xml: 1 points — 3 entities."));
+    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen. Het coördinatenstelsel van het bestand is niet bekend.", "partial.xml: 1 points — 3 entities. The coordinate system of the file is not known."));
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, op
         doc_path: None,
         writes: Default::default(),
     };
-    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, &Choice::Default, &|_| {})).unwrap();
+    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, false, &Choice::Default, &|_| {})).unwrap();
     let mut output = CadDocument::new();
     for e in reopened.entities.lock().unwrap().drain(..) {
         output.add_entity(e).unwrap();
@@ -391,7 +391,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
         doc_path: None, writes: Default::default(),
     };
     let error = bridge::with_command_context(target, None, None, || {
-        terrein::create(&options, terrein::TinSource::Points, &Choice::Default, &|_| {})
+        terrein::create(&options, terrein::TinSource::Points, false, &Choice::Default, &|_| {})
     }).unwrap_err();
     assert!(error.contains("Yard & quay") && error.contains("Pier"), "{error}");
     assert!(output.entities.lock().unwrap().is_empty());

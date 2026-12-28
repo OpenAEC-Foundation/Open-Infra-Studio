@@ -2,9 +2,9 @@
   "attribution": "©GeoBasis-DE / LVermGeoRP, dl-de/by-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-gap-44",
-    "checked": "2026-12-24T14:38:14.680866756+01:00",
-    "digest": "6296960590133204",
+    "by": "checker-gap-103",
+    "checked": "2026-12-24T19:11:18.929251367+01:00",
+    "digest": "af001877b0797502",
     "expect": {
       "values": [
         {
@@ -20,7 +20,7 @@
           "tolerance": 0.01
         },
         {
-          "equals": "07370100500289______",
+          "equals": "289",
           "id": "DERPLP150000eFYIFL",
           "property": "number",
           "tolerance": 0
@@ -84,7 +84,7 @@
       },
       "properties.number": {
         "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
-        "says": "Flurstückskennzeichen NOTE Verbindung zum AAA-Objekt: AX_Flurstueck/flurstueckskennzeichen"
+        "says": "Flurstücksnummer - Zähler"
       },
       "properties.official_area": {
         "at": "page https://www.wfs.nrw.de/aaa-suite/schema/AAA-vereinfacht/2.0/schema/ALKIS-vereinfacht.xsd",
@@ -107,13 +107,17 @@
       "oid"
     ],
     "identity": "unknown",
+    "keep": [
+      "flstkennz",
+      "abwrecht"
+    ],
     "kind": "parcel",
     "properties": {
       "district": {
-        "from": "gemarkung"
+        "template": "{gemarkung}[, {flur}]"
       },
       "number": {
-        "from": "flstkennz"
+        "template": "{flstnrzae}[/{flstnrnen}]"
       },
       "official_area": {
         "from": "flaeche",
@@ -121,16 +125,24 @@
       }
     },
     "status": {
-      "all": "existing"
+      "field": "abwrecht",
+      "map": {
+        "Abweichender Rechtszustand": "unknown",
+        "Kein abweichender Rechtszustand": "existing"
+      }
     }
   },
   "name": {
     "de": "Flurstücke (Rheinland-Pfalz, ALKIS)",
     "en": "Cadastral parcels (Rhineland-Palatinate, ALKIS)"
   },
+  "note": {
+    "en": "Do not set out from these boundaries and do not measure a distance to them: part of them was digitised from old paper maps. Ask the cadastral office or a surveyor. After a land reallocation (Flurbereinigung, Umlegung) the old parcels stay in the source until the register is corrected. Where the supplier marks them they get status \"unknown\": the reallocation plan counts there, not these boundaries. The same number can stand in another \"Flur\" of the same district (Gemarkung). Click the parcel, and name district, Flur and number together in a letter.",
+    "nl": "Zet niet uit op deze grenzen en meet er geen afstand tot: een deel is overgenomen van oude papieren kaarten. Vraag het kadaster of een landmeter. Na een herverkaveling (Flurbereinigung, Umlegung) blijven de oude percelen in de bron tot het register is bijgewerkt. Waar de leverancier ze markeert, krijgen ze de status \"onbekend\": daar geldt het herverkavelingsplan, niet deze grenzen. Hetzelfde nummer kan ook in een andere \"Flur\" van dezelfde Gemarkung staan. Klik het perceel aan en noem in een brief Gemarkung, Flur en nummer samen."
+  },
   "provider": "Landesamt für Vermessung und Geobasisinformation Rheinland-Pfalz (LVermGeo)",
   "request_crs": "EPSG:25832",
-  "revision": 2,
+  "revision": 3,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

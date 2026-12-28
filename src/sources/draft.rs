@@ -5,7 +5,7 @@ use serde_json::Value as Json;
 use crate::lang::tr;
 use crate::gis::crs;
 use crate::sources::fetch::{self, Area, Offered, Request};
-use crate::sources::form::{Delivery, Form, Layer, Meaning};
+use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
 use crate::sources::{meaning, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
@@ -46,6 +46,7 @@ pub fn slug(text: &str) -> String {
 }
 
 pub fn start(spot: &Spot) -> Form {
+    let listed = spot.technique == "file" && ["*", form::NEWEST].iter().any(|mark| form::folder_and_file(&spot.url).1.contains(mark));
     Form {
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
@@ -72,7 +73,7 @@ pub fn start(spot: &Spot) -> Form {
         request_crs: None,
         axis_order: Default::default(),
         limits: Default::default(),
-        tiles: None,
+        tiles: listed.then(|| form::Tiles { index: Some(techniques::folder_of(&spot.url)), ..Default::default() }),
         catalogue: None,
         sheets: None,
         answer: None,
@@ -183,7 +184,7 @@ pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(
     grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
     grids.into_iter().find_map(|grid| {
         let asked = Form { request_crs: Some(grid.clone()), ..request.form.clone() };
-        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled, progress: request.progress }).ok()?;
+        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, large: true, cancelled: request.cancelled, progress: request.progress }).ok()?;
         (found.features.len() == delivery.features.len() && fetch::rounding(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
     })
 }
