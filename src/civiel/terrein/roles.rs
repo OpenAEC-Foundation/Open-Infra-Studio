@@ -1,5 +1,5 @@
 use super::{area2, CadDocument, Handle, HashMap, HashSet, HeightReferences, Tin, TinSource, P3};
-use crate::civiel::landmeten::{collect_lines, CodeDef, CodeTable, SurveyPoint};
+use crate::civiel::landmeten::{collect_lines, place_in_survey, CodeDef, CodeTable, SurveyPoint};
 use crate::lang::tr;
 use crate::object_data::DrawingPoint;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
@@ -125,7 +125,8 @@ pub(super) fn survey(
         .model_space_entities()
         .filter(|e| DrawingPoint::is_survey(e))
         .collect();
-    entities.sort_unstable_by_key(|e| u64::from(e.common().handle));
+    let place = place_in_survey();
+    entities.sort_by_key(|e| place(e.common().handle));
     let mut counts = BTreeMap::new();
     let mut sources: BTreeMap<&str, (Vec<SurveyPoint>, HashSet<usize>)> = BTreeMap::new();
     let mut points = Vec::new();

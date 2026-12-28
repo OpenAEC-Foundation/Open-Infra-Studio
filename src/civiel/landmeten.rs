@@ -1257,6 +1257,11 @@ fn apply_codes_from(
     ))
 }
 
+pub(super) fn place_in_survey() -> impl Fn(Handle) -> (usize, u64) {
+    let surveyed: HashMap<Handle, usize> = crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "punten").flat_map(|(_, _, h)| h).enumerate().map(|(at, h)| (h, at)).collect();
+    move |handle| (surveyed.get(&handle).copied().unwrap_or(usize::MAX), u64::from(handle))
+}
+
 pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let table = CodeTable::load(codes.table.as_deref())?;
@@ -1274,11 +1279,8 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     if found.is_empty() {
         return Err(crate::lang::tr("geen meetpunten met een code in de tekening of de selectie", "no survey points with a code in the drawing or the selection").into());
     }
-    let surveyed: HashMap<Handle, usize> = crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "punten").flat_map(|(_, _, h)| h).enumerate().map(|(at, h)| (h, at)).collect();
-    found.sort_by_key(|(e, _)| {
-        let handle = e.common().handle;
-        (surveyed.get(&handle).copied().unwrap_or(usize::MAX), u64::from(handle))
-    });
+    let place = place_in_survey();
+    found.sort_by_key(|(e, _)| place(e.common().handle));
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
     let earlier: Option<Vec<EarlierPoint>> = sel.is_empty().then(|| entities.iter().zip(&points).map(|(e, p)| EarlierPoint::read(e, p)).collect());
