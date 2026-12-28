@@ -267,7 +267,14 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
             }
             (key.len() > 2).then_some(key)
         }
-        EntityType::Solid(s) => Some(poly(9, [&s.first_corner, &s.second_corner, &s.fourth_corner, &s.third_corner].map(|p| [mm(p.x), mm(p.y), mm(p.z), 0]).to_vec(), true)),
+        EntityType::Solid(s) => {
+            let mut corners = [&s.first_corner, &s.second_corner, &s.fourth_corner, &s.third_corner].map(|p| [mm(p.x), mm(p.y), mm(p.z), 0]).to_vec();
+            corners.dedup();
+            if corners.len() > 1 && corners.first() == corners.last() {
+                corners.pop();
+            }
+            Some(poly(9, corners, true))
+        }
         _ => None,
     }
 }
@@ -1114,18 +1121,41 @@ impl Area<'_> {
         without(self.islands.iter().map(|island| island.edge.area), self.edge.edge.area)
     }
 
-    fn without_an_outline<'e>(&self, edges: impl IntoIterator<Item = &'e Drawn<'e>>) -> f64 {
-        edges.into_iter().filter(|edge| edge.handle == self.hatch).map(Drawn::length).sum()
+    fn without_an_outline(&self, edge: &Drawn) -> f64 {
+        if edge.handle == self.hatch { edge.length() } else { 0.0 }
     }
 
     fn is_a_line(&self) -> bool {
         let [_, _, group, object] = self.object;
         nlcs::is_a_line(group, object)
     }
+}
 
-    fn left_open<'e>(&'e self, others: &'e [&Area], f: f64) -> impl Iterator<Item = &'e Drawn<'e>> {
-        let is_filled = move |island: &Drawn| others.iter().any(|other| other.hatch != self.hatch && other.edge.is_same_as(island, f));
-        self.islands.iter().filter(move |island| !is_filled(island))
+struct FilledIslands {
+    open: Vec<Vec<usize>>,
+    fillers: HashSet<usize>,
+}
+
+impl FilledIslands {
+    fn among(parts: &[Area], f: f64) -> Self {
+        let mut by_size: HashMap<&[String; 4], Vec<usize>> = HashMap::new();
+        for (i, part) in parts.iter().enumerate() {
+            by_size.entry(part.object).or_default().push(i);
+        }
+        let area = |i: usize| parts[i].edge.edge.area;
+        by_size.values_mut().for_each(|of_one_object| of_one_object.sort_by(|a, b| area(*a).total_cmp(&area(*b))));
+        let mut fillers = HashSet::new();
+        let mut is_open = |part: &Area, island: &Drawn| {
+            let of_one_object = &by_size[part.object];
+            let (least, most) = (island.edge.area * (1.0 - 2.0 * LOST_BETWEEN_CORNERS), island.edge.area * (1.0 + 2.0 * LOST_BETWEEN_CORNERS));
+            let from = of_one_object.partition_point(|i| area(*i) < least);
+            let as_large = of_one_object[from..].iter().copied().take_while(|i| area(*i) <= most);
+            let filler = as_large.filter(|i| parts[*i].hatch != part.hatch).find(|i| parts[*i].edge.is_same_as(island, f));
+            fillers.extend(filler);
+            filler.is_none()
+        };
+        let open = parts.iter().map(|part| (0..part.islands.len()).filter(|i| is_open(part, &part.islands[*i])).collect()).collect();
+        FilledIslands { open, fillers }
     }
 }
 
@@ -1324,23 +1354,24 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
     parts.retain(|part| !symbols.contains(&part.counted_by));
     let areas = entities.filter(|e| !symbols.contains(&e.common().handle));
     let within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
-    let mut together: HashMap<Handle, Vec<&Area>> = HashMap::new();
-    for (part, within) in parts.iter().zip(&within) {
+    let islands = FilledIslands::among(&parts, f);
+    let mut hatched_of: HashMap<Handle, f64> = HashMap::new();
+    for (i, within) in within.iter().enumerate().filter(|(i, _)| !islands.fillers.contains(i)) {
         if let Some((outline, _)) = within {
-            together.entry(*outline).or_default().push(part);
+            *hatched_of.entry(*outline).or_default() += parts[i].edge.edge.area;
         }
     }
-    for (part, within) in parts.iter().zip(within) {
-        let every_edge = std::iter::once(&part.edge).chain(&part.islands);
-        let edges = match within.map(|(outline, size)| (outline, size, &together[&outline])) {
-            Some((outline, size, others)) => {
-                *found.hatched_within.entry(outline).or_default() += part.filled() + part.left_open(others, f).map(|island| island.edge.area).sum::<f64>();
-                let fills_the_outline = || others.iter().map(|other| other.edge.edge.area).sum::<f64>() >= size * (1.0 - LOST_BETWEEN_CORNERS);
-                if !part.is_a_line() || fills_the_outline() { part.without_an_outline(part.left_open(others, f)) } else { part.without_an_outline(every_edge) }
-            }
-            None => part.without_an_outline(every_edge),
-        };
-        *found.without_an_outline.entry(part.counted_by).or_default() += edges;
+    for (i, (part, within)) in parts.iter().zip(within).enumerate() {
+        let open = || islands.open[i].iter().map(|island| &part.islands[*island]);
+        let fills_the_outline = within.is_some_and(|(outline, size)| hatched_of.get(&outline).is_some_and(|hatched| *hatched >= size * (1.0 - LOST_BETWEEN_CORNERS)));
+        if let Some((outline, _)) = within {
+            let left_open: f64 = if fills_the_outline { open().map(|island| island.edge.area).sum() } else { 0.0 };
+            *found.hatched_within.entry(outline).or_default() += part.filled() + left_open;
+        }
+        let has_edges_of_its_own = fills_the_outline || within.is_none() || part.is_a_line();
+        let is_an_edge = !fills_the_outline && !islands.fillers.contains(&i);
+        let edges = std::iter::once(&part.edge).filter(|_| is_an_edge).chain(open()).filter(|_| has_edges_of_its_own);
+        *found.without_an_outline.entry(part.counted_by).or_default() += edges.map(|edge| part.without_an_outline(edge)).sum::<f64>();
     }
     let mut taken: HashSet<Handle> = outlined.into_keys().collect();
     for on in inner {
@@ -1578,7 +1609,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.symbols += pieces;
             continue;
         }
-        let is_an_area = || matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || fills.areas_with_holes.contains(&c.handle) || !nlcs::is_a_line(&row.group, &row.object);
+        let is_an_area = || matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || fills.areas_with_holes.contains(&c.handle) || fills.holes.contains(&c.handle) || !nlcs::is_a_line(&row.group, &row.object);
         if closed && is_an_area() {
             row.perimeter += len / f;
         } else {
@@ -2125,6 +2156,11 @@ mod tests {
         let block = |[x0, y0, x1, y1]: [f64; 4]| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         let hatch = |rings: &[[f64; 4]]| EntityType::Hatch(Box::new(crate::plannen::hatch(&rings.iter().map(|ring| block(*ring)).collect::<Vec<_>>(), true, 1.0)));
         let solid = EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(4.0, 0.0, 0.0), Vector3::new(0.0, 3.0, 0.0), Vector3::new(4.0, 3.0, 0.0)));
+        let triangle = |corners: [[f64; 2]; 3]| {
+            let [first, second, third] = corners.map(|[x, y]| Vector3::new(x, y, 0.0));
+            EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(first, second, third, third))
+        };
+        let ring = |around: [f64; 4]| crate::emit::polylines(&[(block(around), true)], "0", 1.0, None).remove(0);
         let with_a_hole = |[outer, hole]: [Vec<[f64; 2]>; 2]| {
             let area = crate::gis::vector::AreaId::of([&outer, &hole]);
             let marked = |ring: Vec<[f64; 2]>, part: Part| {
@@ -2145,6 +2181,14 @@ mod tests {
             ("two hatches that share an outline, one with a hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 48.0, 96.0), "m²"),
             ("two hatches that share an outline, and one in the hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
             ("a kerb filled by two hatches, one with a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (40.0, 8.0, 96.0), "m²"),
+            ("a hatch with an island, and one in the island", paving, vec![(hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A"), (hatch(&[[4.0, 4.0, 6.0, 6.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a drawn outline filled around an island, and one in the island", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A"), (hatch(&[[4.0, 4.0, 6.0, 6.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a kerb filled around a hole that is drawn as well", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A"), (ring([4.0, 4.0, 6.0, 6.0]), "G")], (40.0, 8.0, 96.0), "m²"),
+            ("a closed fence with a filled piece with an opening in it", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", vec![(square(0.0), "G"), (hatch(&[[2.0, 2.0, 8.0, 8.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 32.0, 100.0), "m²"),
+            ("a paved area with a filled piece with an opening in it", paving, vec![(square(0.0), "G"), (hatch(&[[2.0, 2.0, 8.0, 8.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a garden wall", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_MUUR", vec![(square(0.0), "G")], (0.0, 40.0, 100.0), "m²"),
+            ("a row of piles", "N-WE-GK-BESCHOEIING_HOUT_PERKOENPALENRIJ", vec![(square(0.0), "G")], (0.0, 40.0, 100.0), "m²"),
+            ("a triangle drawn twice from another corner", paving, vec![(triangle([[0.0, 0.0], [4.0, 0.0], [0.0, 3.0]]), "A"), (triangle([[4.0, 0.0], [0.0, 3.0], [0.0, 0.0]]), "A")], (0.0, 12.0, 6.0), "m²"),
             ("a closed fence with a filled piece in it", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", vec![(square(0.0), "G"), (hatch(&[[4.0, 1.0, 6.0, 3.0]]), "A")], (40.0, 8.0, 100.0), "m²"),
             ("the edges of a gutter", "N-WE-VH-GOOT_BSS_VOORKANT", vec![(square(0.0), "G")], (40.0, 0.0, 100.0), "m²"),
             ("the crest of a slope", "N-WE-GW-TALUD_KRUIN", vec![(square(0.0), "G")], (40.0, 0.0, 100.0), "m²"),
