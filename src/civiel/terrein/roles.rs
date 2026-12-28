@@ -131,10 +131,15 @@ pub(super) fn survey(
     let mut points = Vec::new();
     let mut missing = Vec::new();
     let mut unassigned = BTreeSet::new();
+    let named: HashSet<_> = roles
+        .split(';')
+        .filter_map(|entry| entry.split_once(':'))
+        .map(|(code, _)| code.trim().to_ascii_uppercase())
+        .collect();
     let mut unused: BTreeSet<_> = table
         .codes
         .iter()
-        .filter(|d| d.tin.is_some())
+        .filter(|d| named.contains(&d.code.to_ascii_uppercase()))
         .map(|d| d.code.as_str())
         .collect();
     for e in entities {
