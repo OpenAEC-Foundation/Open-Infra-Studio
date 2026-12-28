@@ -6,6 +6,7 @@ const COLORS: &str = include_str!("../assets/nlcs/colors.tsv");
 const BGT: &str = include_str!("../assets/nlcs/bgt.tsv");
 const LINETYPES: &str = include_str!("../assets/nlcs/linetypes.tsv");
 const DISCIPLINES: &str = include_str!("../assets/nlcs/disciplines.tsv");
+const LINES: &str = include_str!("../assets/nlcs/lines.tsv");
 const GROUPS: &str = include_str!("../assets/nlcs/groups.tsv");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -178,26 +179,23 @@ pub struct Object {
     pub styles: [Style; 4],
 }
 
-impl Object {
-    pub fn is_filled(&self) -> bool {
-        self.element.split('/').any(|element| element == "A")
-    }
+pub fn is_a_line(group: &str, object: &str) -> bool {
+    let Some(words) = lines().get(group.to_ascii_uppercase().as_str()) else { return false };
+    let by_word = |said: &str| words.iter().filter(|(word, _)| said.ends_with(word)).max_by_key(|(word, _)| word.len()).map(|(_, is_line)| *is_line);
+    object.to_ascii_uppercase().rsplit(|c: char| !c.is_ascii_uppercase()).filter(|said| !said.is_empty()).find_map(by_word).unwrap_or_else(|| words.contains(&("*", true)))
+}
 
-    fn linetypes(&self) -> impl Iterator<Item = &str> {
-        self.styles.iter().map(|style| style.linetype.as_str())
-    }
-
-    pub fn has_a_linetype(&self) -> bool {
-        self.linetypes().any(|linetype| !linetype.is_empty())
-    }
-
-    pub fn has_a_linetype_of_its_group(&self) -> bool {
-        self.linetypes().any(|linetype| linetype.split_once('-').is_some_and(|(group, _)| group == self.group))
-    }
-
-    pub fn has_the_linetypes_of(&self, other: &Object) -> bool {
-        self.linetypes().eq(other.linetypes())
-    }
+fn lines() -> &'static HashMap<&'static str, Vec<(&'static str, bool)>> {
+    static L: OnceLock<HashMap<&str, Vec<(&str, bool)>>> = OnceLock::new();
+    L.get_or_init(|| {
+        let mut groups: HashMap<&str, Vec<(&str, bool)>> = HashMap::new();
+        for line in LINES.lines().skip(1) {
+            if let [group, word, is] = line.split('\t').collect::<Vec<_>>()[..] {
+                groups.entry(group).or_default().push((word, is == "line"));
+            }
+        }
+        groups
+    })
 }
 
 struct Tables {

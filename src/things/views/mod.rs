@@ -166,62 +166,6 @@ fn rows() -> &'static [Row] {
     })
 }
 
-fn names(layer: &str, object: &str) -> bool {
-    let mut literals = layer.split('{').map(|part| part.split_once('}').map_or(part, |(_, after)| after));
-    let Some(mut rest) = literals.next().and_then(|first| object.strip_prefix(first)) else { return false };
-    let mut literals = literals.peekable();
-    if literals.peek().is_none() {
-        return rest.is_empty();
-    }
-    while let Some(literal) = literals.next() {
-        let found = if literals.peek().is_none() { rest.ends_with(literal).then(|| rest.len() - literal.len()) } else { rest.find(literal) };
-        let Some(at) = found else { return false };
-        rest = &rest[at + literal.len()..];
-    }
-    true
-}
-
-fn shapes_drawn_as(object: &nlcs::Object) -> impl Iterator<Item = kinds::Shape> {
-    static DRAWN: std::sync::OnceLock<Vec<(&'static str, kinds::Shape)>> = std::sync::OnceLock::new();
-    let drawn = DRAWN.get_or_init(|| {
-        let kinds = Kinds::shipped().unwrap_or_default();
-        let shape = |row: &'static Row| kinds.iter().find(|kind| kind.kind == row.kind).map(|kind| (row.layer.as_str(), kind.shape));
-        rows().iter().filter(|row| row.standard == "nlcs" && row.view == View::Shape.code()).filter_map(shape).collect()
-    });
-    let name = format!("{}/{}", object.group, object.name);
-    drawn.iter().filter(move |(layer, _)| names(layer, &name)).map(|(_, shape)| *shape)
-}
-
-const GROUPS_OF_LINEAR_OBJECTS: [&str; 10] = ["AM", "BV", "FV", "GR", "IE", "KL", "OV", "RI", "VH", "VW"];
-const GROUPS_OF_NETWORKS: [&str; 3] = ["KL", "OV", "RI"];
-
-fn lies_along_a_line(object: &nlcs::Object) -> bool {
-    GROUPS_OF_LINEAR_OBJECTS.contains(&object.group.as_str()) && object.has_a_linetype_of_its_group()
-}
-
-fn is_a_part_of_a_network(object: &nlcs::Object, network: &nlcs::Object) -> bool {
-    GROUPS_OF_NETWORKS.contains(&object.group.as_str()) && lies_along_a_line(network) && object.has_a_linetype() && !lies_along_a_line(object)
-}
-
-pub fn is_a_line_by_nature(object: &nlcs::Object) -> bool {
-    let mut looked_at = Some(object);
-    while let Some(object) = looked_at {
-        let mut shapes = shapes_drawn_as(object).peekable();
-        if object.is_filled() || shapes.peek().is_some() {
-            return !object.is_filled() && shapes.all(|shape| shape == kinds::Shape::Line);
-        }
-        let parent = object.parent.and_then(nlcs::object);
-        if lies_along_a_line(object) && parent.is_none_or(|parent| !object.has_the_linetypes_of(parent)) {
-            return true;
-        }
-        if parent.is_some_and(|network| is_a_part_of_a_network(object, network)) {
-            return false;
-        }
-        looked_at = parent;
-    }
-    false
-}
-
 #[derive(Clone, Debug)]
 pub struct Look {
     pub layer: LayerSpec,

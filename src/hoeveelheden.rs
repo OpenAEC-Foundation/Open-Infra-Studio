@@ -80,7 +80,8 @@ impl Row {
         if self.symbols > 0 && self.symbols == self.count {
             return (self.count as f64, "st");
         }
-        if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0 && !self.lines_by_nature) {
+        let is_a_run = self.lines_by_nature && self.length > 0.0;
+        if !is_a_run && (self.element == "A" || self.closed * 2 > self.count && self.area > 0.0) {
             (self.area, "m²")
         } else if self.length > 0.0 && self.element != "T" {
             (self.length, "m")
@@ -695,7 +696,7 @@ pub fn measure(e: &EntityType) -> (f64, f64, bool) {
         EntityType::Solid(s) => {
             let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner];
             let pts: Vec<([f64; 2], f64)> = c.iter().map(|p| ([p.x, p.y], 0.0)).collect();
-            (0.0, ring_measure(&pts, true).1, true)
+            ring_measure(&pts, true)
         }
         _ => (0.0, 0.0, false),
     }
@@ -1157,7 +1158,7 @@ fn touch(a: [f64; 4], b: [f64; 4], slack: f64) -> bool {
     (0..2).all(|axis| a[axis] <= b[axis + 2] + slack && b[axis] <= a[axis + 2] + slack)
 }
 
-fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> HashMap<Handle, f64> {
+fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> Vec<Option<Handle>> {
     let mut by_object: HashMap<[String; 4], Vec<&EntityType>> = parts.iter().map(|part| (part.object.clone(), Vec::new())).collect();
     for e in entities {
         if let Some(drawn) = by_object.get_mut(&object_drawn_by(e)) {
@@ -1173,21 +1174,18 @@ fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityT
             (!open.is_empty()).then_some((object, [open, hatched]))
         })
         .collect();
-    let mut within = HashMap::new();
-    for part in parts {
-        let Some([open, hatched]) = around.get(part.object) else { continue };
+    let within = |part: &Area| {
+        let [open, hatched] = around.get(part.object)?;
         let area = part.edge.edge.area;
         let nearest = |outlines: &[Around]| {
             let larger = outlines.partition_point(|around| around.outline.edge.area < area * (1.0 - LOST_BETWEEN_CORNERS));
             let holds = |around: &&Around| around.outline.handle != part.counted_by && around.holds(&part.edge.edge, f);
             outlines[larger..].iter().find(holds).map(|around| (around.outline.handle, around.outline.edge.area))
         };
-        let Some((outline, size)) = nearest(open) else { continue };
-        if nearest(hatched).is_none_or(|(_, nearer)| nearer >= size) {
-            *within.entry(outline).or_default() += part.filled();
-        }
-    }
-    within
+        let (outline, size) = nearest(open)?;
+        nearest(hatched).is_none_or(|(_, nearer)| nearer >= size).then_some(outline)
+    };
+    parts.iter().map(within).collect()
 }
 
 struct Fills {
@@ -1300,7 +1298,6 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
     }
     for part in &parts {
         let has_outline = outlined.contains_key(&part.counted_by);
-        *found.without_an_outline.entry(part.counted_by).or_default() += part.edges_without_an_outline();
         if has_outline || partly.contains(&part.counted_by) {
             *found.net.entry(part.counted_by).or_default() += part.filled();
         }
@@ -1310,7 +1307,13 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
     }
     parts.retain(|part| !symbols.contains(&part.counted_by));
     let areas = entities.filter(|e| !symbols.contains(&e.common().handle));
-    found.hatched_within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
+    let within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
+    for (part, within) in parts.iter().zip(within) {
+        match within {
+            Some(outline) => *found.hatched_within.entry(outline).or_default() += part.filled(),
+            None => *found.without_an_outline.entry(part.counted_by).or_default() += part.edges_without_an_outline(),
+        }
+    }
     let mut taken: HashSet<Handle> = outlined.into_keys().collect();
     for on in inner {
         if let Some((h, _)) = on.into_iter().find(|(h, _)| !taken.contains(h)) {
@@ -1487,7 +1490,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
                 r.group = p.group;
                 r.object = p.object;
                 r.element = p.element;
-                r.lines_by_nature = nlcs::object_by_name(&r.group, &r.object).is_some_and(crate::things::views::is_a_line_by_nature);
+                r.lines_by_nature = nlcs::is_a_line(&r.group, &r.object);
             }
             r
         });
@@ -1551,10 +1554,11 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         }
         let goes_around_an_area = closed && (matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || !row.lines_by_nature);
         if goes_around_an_area {
-            row.perimeter += (len + fills.without_an_outline.get(&c.handle).unwrap_or(&0.0)) / f;
+            row.perimeter += len / f;
         } else {
             row.length += len / f;
         }
+        row.perimeter += fills.without_an_outline.get(&c.handle).unwrap_or(&0.0) / f;
         if fills.holes.contains(&c.handle) {
             continue;
         }
@@ -2052,8 +2056,8 @@ mod tests {
 
     #[test]
     fn what_goes_around_an_area_is_no_length_and_a_line_that_closes_stays_one() {
-        let around_an_area = ["VH-OPENVERHARDING_TEGEL", "GK-BESCHOEIING_BETON", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL", "KG-GRENS_AANKOOP", "OB-PEILVAK", "RI-ITR_RESERVOIR_INFILTRATIERESERVOIR_WADI", "KL-GAS_STATION"].map(|object| (object, false));
-        let a_line = ["VH-KANTOPSLUITING_TROTTOIRBAND", "VH-KANTOPSLUITING_INRITBAND", "IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", "GR-HAAG", "BV-GELEIDECONSTRUCTIE_GELEIDERAIL", "KL-ET_LS", "OG-HOOGTELIJN"].map(|object| (object, true));
+        let around_an_area = ["VH-OPENVERHARDING_TEGEL", "GK-BESCHOEIING_BETON", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL", "KG-GRENS_AANKOOP", "OB-PEILVAK", "RI-ITR_RESERVOIR_INFILTRATIERESERVOIR_WADI", "KL-GAS_STATION", "KL-WATER_BEREGENING_POMPPUT", "KL-DATA_SIGNAALKABEL_KAST_VERDEELKAST", "VW-MARKERING_DWARS_DRIEHOEK"].map(|object| (object, false));
+        let a_line = ["VH-KANTOPSLUITING_TROTTOIRBAND", "VH-KANTOPSLUITING_INRITBAND", "IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", "GR-HAAG", "BV-GELEIDECONSTRUCTIE_GELEIDERAIL", "KL-ET_LS", "KL-CCTV_KABEL", "KL-ET_LS_MANTELBUIS", "KL-GAS_HD_PE", "RI-DWA_RIOOLLEIDING_BETON", "VW-MARKERING_LANGS_STREEP_DOORGETROKKEN_015", "OG-HOOGTELIJN"].map(|object| (object, true));
         for (layer, line_by_nature) in around_an_area.into_iter().chain(a_line).map(|(object, line)| (format!("N-WE-{object}-G"), line)).chain([("PLATEAU".to_string(), false)]) {
             let mut doc = CadDocument::new();
             let mut around = square(0.0);
@@ -2092,15 +2096,28 @@ mod tests {
     }
 
     #[test]
-    fn a_kerb_that_is_filled_keeps_its_area() {
-        let mut doc = CadDocument::new();
-        let corners = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
-        for (mut e, layer) in [(square(0.0), "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G"), (EntityType::Hatch(Box::new(crate::plannen::hatch(&[corners], true, 1.0))), "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND-A")] {
-            e.common_mut().layer = layer.into();
-            let _ = doc.add_entity(e);
+    fn what_is_drawn_in_parts_has_the_perimeter_and_the_length_of_the_whole() {
+        let block = |[x0, y0, x1, y1]: [f64; 4]| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let hatch = |rings: &[[f64; 4]]| EntityType::Hatch(Box::new(crate::plannen::hatch(&rings.iter().map(|ring| block(*ring)).collect::<Vec<_>>(), true, 1.0)));
+        let solid = EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(4.0, 0.0, 0.0), Vector3::new(0.0, 3.0, 0.0), Vector3::new(4.0, 3.0, 0.0)));
+        let (paving, kerb) = ("N-WE-VH-OPENVERHARDING_TEGEL", "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND");
+        let cases = [
+            ("two hatches that share an outline", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a kerb filled around a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 8.0, 96.0), "m"),
+            ("a run of kerb with a filled piece beside it", kerb, vec![(line((0.0, 20.0), (30.0, 20.0), "0"), "G"), (hatch(&[[0.0, 0.0, 2.0, 2.0]]), "A")], (30.0, 8.0, 4.0), "m"),
+            ("a solid", paving, vec![(solid, "A")], (0.0, 14.0, 12.0), "m²"),
+        ];
+        for (name, object, drawn, expected, unit) in cases {
+            let mut doc = CadDocument::new();
+            for (mut e, element) in drawn {
+                e.common_mut().layer = format!("{object}-{element}");
+                let _ = doc.add_entity(e);
+            }
+            let rows = per_object(&compute(&doc, 1.0, None));
+            let [row] = &rows[..] else { panic!("{name}: {rows:?}") };
+            let measured = [row.length, row.perimeter, row.area].map(|v| (v * 1e6).round() / 1e6);
+            assert_eq!((measured, row.main().1), ([expected.0, expected.1, expected.2], unit), "{name}");
         }
-        let row = &per_object(&compute(&doc, 1.0, None))[0];
-        assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9, "{row:?}");
     }
 
     #[test]
