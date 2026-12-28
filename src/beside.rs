@@ -35,8 +35,8 @@ impl FoundItsPlace {
     }
 
     pub(crate) fn still_stands(&self, parts: &[EntityType]) -> bool {
-        const MOVED_BY_HAND: f64 = 1e-6;
-        quantity_table::corner(parts).is_some_and(|now| (0..2).all(|i| (now[i] - self.corner[i]).abs() < MOVED_BY_HAND * self.corner[i].abs().max(1.0)))
+        const MOVED_BY_HAND: f64 = 1e-3;
+        quantity_table::corner(parts).is_some_and(|now| (0..2).all(|i| (now[i] - self.corner[i]).abs() < MOVED_BY_HAND))
     }
 }
 
@@ -168,34 +168,55 @@ impl SheetColumn {
         }
     }
 
-    pub(crate) fn take_in(&self, on_the_map: &[EntityType]) -> Result<Boarding, String> {
-        let of_this_map = |sheet: Sheet| {
-            let place = sheet.told()?.place.clone().filter(|place| bridge::are_around_each_other(place.beside, self.map))?;
-            Some(sheet.parts().map(|parts| place.still_stands(&parts).then_some((sheet, parts))))
-        };
-        let mut coming: Vec<(Sheet, Vec<EntityType>)> = sheets().into_iter().filter_map(of_this_map).collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
-        coming.sort_by_key(|(sheet, _)| !matches!(sheet.shows, Shows::Legend(_)));
-        let drawn_anew: HashSet<Handle> = bridge::sheet_around(self.map).iter().chain(coming.iter().flat_map(|(_, parts)| parts)).map(|e| e.common().handle).collect();
-        let stays = bridge::query(serde_json::json!({"layout": "Model", "bounds": self.covers}))?;
-        let mut taken: Vec<Rect> = stays.iter().filter(|e| !drawn_anew.contains(&e.common().handle) && !crate::tekenblad::is_a_frame(e)).filter_map(covered).collect();
-        let in_the_way: Vec<Rect> = on_the_map.iter().filter_map(covered).collect();
-        let room = SheetColumn { covers: [self.covers[0], self.covers[1], self.covers[2], self.covers[1] + (self.covers[3] - self.covers[1]) * Self::AT_MOST], ..*self };
-        let mut boarding = Boarding { moves: Vec::new(), height: 0.0, left: Vec::new() };
-        for (sheet, parts) in coming {
-            let Some(from) = parts.iter().filter_map(covered).reduce(around) else { continue };
-            if around(self.map, from) == self.map && !in_the_way.iter().any(|there| overlaps(from, *there)) {
-                continue;
-            }
-            match room.free_spot([from[2] - from[0], from[3] - from[1]], &taken) {
-                Some(to) => {
-                    taken.push(to);
-                    boarding.height = to[3] - self.covers[1] + Self::APART_MM * self.k;
-                    boarding.moves.push(Move { name: sheet.name(), parts, by: [to[0] - from[0], to[1] - from[1]] });
-                }
-                None => boarding.left.push(sheet.name()),
+    fn spots(&self, coming: &[Rect], stays: &[Rect]) -> Vec<Option<Rect>> {
+        let mut stuck: Vec<Rect> = Vec::new();
+        loop {
+            let mut taken = [stays, &stuck].concat();
+            let spots: Vec<Option<Rect>> = coming.iter().map(|from| {
+                let to = self.free_spot([from[2] - from[0], from[3] - from[1]], &taken).filter(|_| !stuck.contains(from))?;
+                taken.push(to);
+                Some(to)
+            }).collect();
+            let before = stuck.len();
+            let without_a_spot = coming.iter().zip(&spots).filter(|(_, spot)| spot.is_none()).map(|(from, _)| *from);
+            stuck.extend(without_a_spot.filter(|from| !stuck.contains(from)).collect::<Vec<_>>());
+            if stuck.len() == before {
+                return spots;
             }
         }
-        Ok(boarding)
+    }
+
+    pub(crate) fn take_in(&self, on_the_map: &[EntityType]) -> Result<Boarding, String> {
+        let in_the_way: Vec<Rect> = on_the_map.iter().filter_map(covered).collect();
+        let (mut coming, mut staying) = (Vec::new(), Vec::new());
+        for sheet in sheets() {
+            let parts = sheet.parts()?;
+            let Some(from) = parts.iter().filter_map(covered).reduce(around) else { continue };
+            let of_this_map = sheet.told().is_some_and(|told| told.still_stands(&parts) && told.place.as_ref().is_some_and(|place| bridge::are_around_each_other(place.beside, self.map)));
+            let on_the_map_already = around(self.map, from) == self.map && !in_the_way.iter().any(|there| overlaps(from, *there));
+            if of_this_map && !on_the_map_already {
+                coming.push((sheet, parts, from));
+            } else {
+                staying.push(from);
+            }
+        }
+        coming.sort_by_key(|(sheet, ..)| !matches!(sheet.shows, Shows::Legend(_)));
+        let drawn_anew: HashSet<Handle> = bridge::sheet_around(self.map).iter().chain(coming.iter().flat_map(|(_, parts, _)| parts)).map(|e| e.common().handle).collect();
+        let stays = bridge::query(serde_json::json!({"layout": "Model", "bounds": self.covers}))?;
+        let taken: Vec<Rect> = stays.iter().filter(|e| !drawn_anew.contains(&e.common().handle) && !crate::tekenblad::is_a_frame(e)).filter_map(covered).collect();
+        let room = SheetColumn { covers: [self.covers[0], self.covers[1], self.covers[2], self.covers[1] + (self.covers[3] - self.covers[1]) * Self::AT_MOST], ..*self };
+        let spots = room.spots(&coming.iter().map(|(.., from)| *from).collect::<Vec<_>>(), &taken);
+        let (mut moves, mut left) = (Vec::new(), Vec::new());
+        for ((sheet, parts, from), to) in coming.into_iter().zip(spots) {
+            match to {
+                Some(to) => moves.push(Move { name: sheet.name(), parts, by: [to[0] - from[0], to[1] - from[1]] }),
+                None if around(self.covers, from) != self.covers => left.push(sheet.name()),
+                None => {}
+            }
+            staying.push(to.unwrap_or(from));
+        }
+        let top = staying.into_iter().filter(|there| overlaps(*there, self.covers)).map(|there| there[3].min(self.covers[3]) + Self::APART_MM * self.k).reduce(f64::max);
+        Ok(Boarding { moves, height: top.map_or(0.0, |top| top - self.covers[1]), left })
     }
 }
 
@@ -206,10 +227,14 @@ pub(crate) struct Boarding {
 }
 
 impl Boarding {
+    pub(crate) fn layers(&self) -> Vec<String> {
+        self.moves.iter().flat_map(|sheet| &sheet.parts).map(|part| part.common().layer.clone()).collect()
+    }
+
     pub(crate) fn make(self, label: &str) -> Result<String, String> {
         let taken_in = shift(self.moves, label)?;
         let told = |names: &[String], nl: &str, en: &str| if names.is_empty() { String::new() } else { format!(" {} {}.", tr(nl, en), names.join(", ")) };
-        Ok(told(&taken_in, "In de rechterkolom van het blad gezet:", "Put in the right-hand column of the sheet:") + &told(&self.left, "Past niet op het blad en blijft ernaast staan:", "Does not fit on the sheet and stays beside it:"))
+        Ok(told(&taken_in, "In de rechterkolom van het blad gezet:", "Put in the right-hand column of the sheet:") + &told(&self.left, "Past niet in de rechterkolom van het blad en blijft staan waar het stond:", "Does not fit in the right-hand column of the sheet and stays where it was:"))
     }
 }
 

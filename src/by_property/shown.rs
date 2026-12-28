@@ -10,7 +10,7 @@ use crate::coloured;
 use crate::hoeveelheden::{drawn_table, Column, Line, ROW_MM};
 use crate::lang::{tr, tr_format};
 use crate::nlcs::LayerSpec;
-use crate::quantity_table::{corner, look};
+use crate::quantity_table::{corner, look, pen};
 
 const CLASSES: usize = 6;
 const UNKNOWN: (u8, u8, u8) = (150, 150, 150);
@@ -21,7 +21,7 @@ const LABEL_LAYER: &str = "laag";
 
 pub(super) struct Asking<'a> {
     pub(super) question: &'a Question,
-    pub(super) selected: Option<u64>,
+    pub(super) selected: Option<BTreeSet<u64>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -29,11 +29,21 @@ pub(crate) struct Told {
     pub(crate) title: String,
     pub(crate) place: Option<FoundItsPlace>,
     question: Question,
-    selected: Option<u64>,
+    selected: Option<BTreeSet<u64>>,
     language: String,
     lines: u64,
     as_drawn: Option<u64>,
     said_to_lag_behind: bool,
+}
+
+impl Told {
+    pub(crate) fn still_stands(&self, parts: &[EntityType]) -> bool {
+        self.is_as_drawn(parts) && self.place.as_ref().is_some_and(|place| place.still_stands(parts))
+    }
+
+    fn is_as_drawn(&self, parts: &[EntityType]) -> bool {
+        self.as_drawn.is_some() && self.as_drawn == look(parts)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -119,7 +129,7 @@ fn unit_factor() -> f64 {
 fn heading(groups: &[Matched], asking: &Asking) -> String {
     let names = groups.iter().map(|group| group.group.to_uppercase()).collect::<Vec<_>>().join(", ");
     let property = groups[0].property;
-    let selection = asking.selected.map(|_| tr("SELECTIE", "SELECTION").to_owned()).unwrap_or_default();
+    let selection = asking.selected.as_ref().map(|_| tr("SELECTIE", "SELECTION").to_owned()).unwrap_or_default();
     [names, property.name.to_uppercase(), asking.question.asked.told(property), selection].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
@@ -131,6 +141,10 @@ pub(super) fn select(groups: &[Matched]) -> Result<String, String> {
 
 pub(super) fn is_coloured(doc: &CadDocument) -> bool {
     doc.model_space_entities().any(coloured::is_covered)
+}
+
+pub(super) fn has_a_legend(doc: &CadDocument) -> bool {
+    beside::sheets().iter().any(|sheet| matches!(sheet.shows, Shows::Legend(_)) && sheet.handles.iter().any(|handle| doc.get_entity(Handle::from(*handle)).is_some()))
 }
 
 #[derive(Default)]
@@ -184,13 +198,21 @@ impl Drawn<'_> {
             title: self.title.clone(),
             place,
             question: self.asking.question.clone(),
-            selected: self.asking.selected,
+            selected: self.asking.selected.clone(),
             language: crate::lang::code().to_owned(),
             lines: counted(&self.lines),
             as_drawn: look(there),
             said_to_lag_behind: false,
         }
     }
+}
+
+fn what_is_left_of(sheet: &Sheet, rest: &[EntityType]) -> Sheet {
+    let mut sheet = Sheet::new(sheet.shows.clone(), &rest.iter().map(|e| e.common().handle).collect::<Vec<_>>());
+    if let Some(told) = sheet.told_mut() {
+        told.as_drawn = look(rest);
+    }
+    sheet
 }
 
 fn counted(lines: &[Line]) -> u64 {
@@ -209,49 +231,57 @@ fn replace(doc: &CadDocument, label: &str, repaint: Repaint, is_former: impl Fn(
         if parts.is_empty() {
             continue;
         }
-        if told.as_drawn.is_some() && told.as_drawn == look(&parts) {
-            by_hand = !told.place.as_ref().is_some_and(|place| place.still_stands(&parts));
-            former.extend(parts);
+        if told.is_as_drawn(&parts) {
+            by_hand = !told.still_stands(&parts);
+            former.push((sheet.clone(), parts));
         } else {
             changed_by_the_user = true;
         }
     }
-    let stood = corner(&former).map(|corner| (Stood { corner, handles: former.iter().map(|e| e.common().handle).collect() }, by_hand));
+    let going: Vec<EntityType> = former.iter().flat_map(|(_, parts)| parts).cloned().collect();
+    let stood = corner(&going).map(|corner| (Stood { corner, handles: going.iter().map(|e| e.common().handle).collect() }, by_hand));
     let placed = new.as_ref().map(|new| new.placed(doc, stood)).transpose()?;
-    let touched: BTreeSet<String> = repaint.after.iter().chain(&former).map(|e| e.common().layer.clone())
+    let touched: BTreeSet<String> = repaint.after.iter().chain(&going).map(|e| e.common().layer.clone())
         .chain(placed.iter().flat_map(|placed| placed.layers.iter().map(|(spec, _)| spec.name.clone()))).collect();
     let mut left = 0;
     bridge::with_import_undo(label, || {
         bridge::refuse_locked(label, &touched.into_iter().collect::<Vec<_>>())?;
-        let (mut sheet, mut handles) = (None, Vec::new());
-        if let (Some(new), Some(Placed { layers, place })) = (&new, placed) {
-            let mut entities = Vec::new();
-            for (spec, drawn) in layers {
-                bridge::ensure_nlcs_layer(&spec);
-                entities.extend(drawn);
-            }
-            handles = bridge::add_entities_handles(label, entities)?;
-            let there: Vec<EntityType> = bridge::entities(&handles)?.into_iter().flatten().collect();
-            sheet = Some(Sheet::new((new.shows)(new.told(place, &there)), &handles));
-        }
         let Repaint { before, after } = repaint;
-        let finish = || {
+        let mut handles = Vec::new();
+        let draw = |handles: &mut Vec<Handle>| {
+            if let (Some(new), Some(Placed { layers, place })) = (&new, placed) {
+                let mut entities = Vec::new();
+                for (spec, drawn) in layers {
+                    bridge::ensure_nlcs_layer(&spec);
+                    entities.extend(drawn);
+                }
+                *handles = bridge::add_entities_handles(label, entities)?;
+                let there: Vec<EntityType> = bridge::entities(handles)?.into_iter().flatten().collect();
+                kept.push(Sheet::new((new.shows)(new.told(place, &there)), handles));
+            }
             bridge::update_on_imported_layers(label, after)?;
-            beside::remember(&kept.into_iter().chain(sheet).collect::<Vec<_>>())?;
-            let gone = bridge::remove_drawn(label, &former.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect::<Vec<_>>())?;
-            left = former.len() - gone.len();
-            Ok(())
+            beside::remember(&kept.iter().chain(former.iter().map(|(sheet, _)| sheet)).cloned().collect::<Vec<_>>())
         };
-        finish().map_err(|why: String| {
+        draw(&mut handles).map_err(|why: String| {
             let restored = [bridge::take_back_whole(label, &handles), bridge::update_on_imported_layers(label, before), beside::remember(&standing)];
             match restored.into_iter().find_map(Result::err) {
                 None => why,
                 Some(not_restored) => tr_format!("{why}. De tekening is niet helemaal teruggezet ({not_restored}); gebruik Ongedaan maken", "{why}. The drawing was not put back completely ({not_restored}); use Undo"),
             }
-        })
+        })?;
+        let removal = bridge::remove_drawn(label, &going.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect::<Vec<_>>());
+        for (sheet, _) in &former {
+            let rest = sheet.parts()?;
+            left += rest.len();
+            if !rest.is_empty() {
+                kept.push(what_is_left_of(sheet, &rest));
+            }
+        }
+        beside::remember(&kept)?;
+        removal.map(drop)
     })?;
     let yours = if changed_by_the_user { tr(" Wat er stond hebt u aangepast; dat blijft staan.", " You changed what stood there; that stays.") } else { "" };
-    let rest = if left > 0 { tr_format!(" {left} delen van wat er stond konden niet weg.", " {left} parts of what stood there could not be removed.") } else { String::new() };
+    let rest = if left > 0 { tr_format!(" {left} delen van wat er stond konden niet weg; vraag het nog eens.", " {left} parts of what stood there could not be removed; ask again.") } else { String::new() };
     Ok(format!("{yours}{rest}"))
 }
 
@@ -345,43 +375,48 @@ fn table_of(groups: &[Matched]) -> (Vec<Column>, Vec<Line>) {
 pub(super) fn table(doc: &CadDocument, groups: &[Matched], asking: &Asking, at: Option<[f64; 2]>) -> Result<String, String> {
     let (columns, lines) = table_of(groups);
     let title = heading(groups, asking);
-    let is_former = |shows: &Shows| matches!(shows, Shows::ByProperty(told) if told.title == title && told.selected == asking.selected);
-    let new = Drawn { columns, lines, at, title: title.clone(), asking, shows: Shows::ByProperty };
+    let is_former = |shows: &Shows| matches!(shows, Shows::ByProperty(told) if told.question == *asking.question && told.selected == asking.selected);
+    let new = Drawn { columns, lines, at, title, asking, shows: Shows::ByProperty };
     let note = replace(doc, tr("Tabel per eigenschap", "Table by property"), Repaint::default(), is_former, Some(new))?;
     Ok(tr("De tabel staat in de tekening. Hij telt niet vanzelf opnieuw; vraag hem nog eens en hij wordt vervangen.", "The table is in the drawing. It is not counted again by itself; ask again and it is replaced.").to_owned() + &note)
 }
 
-fn lags_behind(sheet: &Sheet, doc: &CadDocument, kinds: &crate::things::kinds::Kinds) -> bool {
-    let Some(told) = sheet.told().filter(|told| !told.said_to_lag_behind && told.language == crate::lang::code()) else { return false };
-    let is_a_legend = matches!(sheet.shows, Shows::Legend(_));
-    let only: Option<HashSet<Handle>> = match told.selected {
-        None => None,
-        Some(_) if is_a_legend => Some(doc.model_space_entities().filter(|e| coloured::is_covered(e)).map(|e| e.common().handle).collect()),
-        Some(_) => return false,
-    };
-    let objects = Objects::of(doc, kinds, only.as_ref());
-    let groups = matched(&objects, &told.question);
+fn lags_behind(sheet: &Sheet, told: &Told, doc: &CadDocument, all: &Objects) -> bool {
+    let chosen = told.selected.as_ref().map(|selected| all.only(selected));
+    let groups = matched(chosen.as_ref().unwrap_or(all), &told.question);
     if groups.iter().all(|group| group.hits.is_empty()) {
         return true;
     }
-    if is_a_legend {
-        let painted = Painted::of(&groups);
-        counted(&painted.lines()) != told.lines || !painted.is_still_so(doc)
-    } else {
-        counted(&table_of(&groups).1) != told.lines
+    match sheet.shows {
+        Shows::Legend(_) => {
+            let painted = Painted::of(&groups);
+            counted(&painted.lines()) != told.lines || !painted.is_still_so(doc)
+        }
+        _ => counted(&table_of(&groups).1) != told.lines,
     }
 }
 
 pub(crate) fn follow() {
     let mut sheets = beside::sheets();
-    if !sheets.iter().any(|sheet| sheet.told().is_some_and(|told| !told.said_to_lag_behind)) {
+    let checked: Vec<usize> = sheets.iter().enumerate()
+        .filter(|(_, sheet)| sheet.told().is_some_and(|told| !told.said_to_lag_behind) && sheet.parts().is_ok_and(|parts| !parts.is_empty()))
+        .map(|(at, _)| at)
+        .collect();
+    if checked.is_empty() {
         return;
     }
     let Ok(doc) = bridge::snapshot() else { return };
     let kinds = crate::things::copies::kinds_or_shipped();
+    let mut in_language: HashMap<String, Objects> = HashMap::new();
     let (mut colours, mut tables) = (false, false);
-    for sheet in &mut sheets {
-        if !lags_behind(sheet, &doc, &kinds) {
+    for at in checked {
+        let sheet = &mut sheets[at];
+        let Some(told) = sheet.told() else { continue };
+        let lags = crate::lang::speaking(&told.language, || {
+            let all = in_language.entry(told.language.clone()).or_insert_with(|| Objects::of(&doc, &kinds, None));
+            lags_behind(sheet, told, &doc, all)
+        });
+        if !lags {
             continue;
         }
         match sheet.shows {
@@ -404,7 +439,7 @@ pub(crate) fn follow() {
 }
 
 fn spot(object: &Object, drawn: &HashMap<Handle, &EntityType>) -> Option<([f64; 2], f64)> {
-    let parts: Vec<&EntityType> = object.parts.iter().filter_map(|part| drawn.get(part).copied()).collect();
+    let parts: Vec<&EntityType> = object.parts.iter().filter_map(|part| drawn.get(part).copied()).filter(|part| !crate::civiel::landmeten::is_cross(part)).collect();
     if let [EntityType::Point(point)] = parts.as_slice() {
         return Some(([point.location.x, point.location.y], point.location.z));
     }
@@ -424,35 +459,29 @@ pub(super) fn labels() -> Vec<ImportRecord> {
     ImportRecord::all().into_iter().filter(|import| import.source.starts_with(LABELS)).collect()
 }
 
-struct Leaving {
-    imports: Vec<ImportRecord>,
-    layers: BTreeSet<String>,
-    yours: usize,
+fn changed_by_the_user(label: &EntityType) -> bool {
+    let as_written = crate::object_data::value(label, LABEL_LAYER).map(|layer| crate::emit::text([0.0; 2], "", 1.0, 0.0, layer, None));
+    as_written.is_none_or(|as_written| pen(&as_written) != pen(label))
 }
 
-impl Leaving {
-    fn all_but(source: Option<&str>) -> Result<Leaving, String> {
-        let mut leaving = Leaving { imports: Vec::new(), layers: BTreeSet::new(), yours: 0 };
-        for import in labels().iter().filter(|import| source != Some(import.source.as_str())) {
-            let there: Vec<EntityType> = bridge::entities(&import.handles())?.into_iter().flatten().collect();
-            let (as_written, restyled): (Vec<&EntityType>, Vec<&EntityType>) = there.iter().partition(|label| {
-                let common = label.common();
-                crate::object_data::value(label, LABEL_LAYER) == Some(common.layer.as_str()) && common.color == Color::ByLayer
-            });
-            leaving.layers.extend(as_written.iter().map(|label| label.common().layer.clone()));
-            leaving.yours += restyled.len();
-            leaving.imports.push(import.without(&restyled.iter().map(|label| label.common().handle).collect()));
-        }
-        Ok(leaving)
+pub(crate) fn labels_of_yours(import: &ImportRecord, removing: &str) -> Result<HashSet<Handle>, String> {
+    if !import.source.starts_with(LABELS) {
+        return Ok(HashSet::new());
     }
+    let there: Vec<EntityType> = bridge::entities(&import.handles())?.into_iter().flatten().collect();
+    let (yours, as_written): (Vec<&EntityType>, Vec<&EntityType>) = there.iter().partition(|label| changed_by_the_user(label));
+    let layers: BTreeSet<String> = as_written.iter().map(|label| label.common().layer.clone()).collect();
+    bridge::refuse_locked(removing, &layers.into_iter().collect::<Vec<_>>())?;
+    Ok(yours.iter().map(|label| label.common().handle).collect())
+}
 
-    fn remove(self, label: &str, making_way_for: Option<&str>) -> Result<(usize, usize), String> {
-        bridge::refuse_locked(label, &self.layers.into_iter().chain(making_way_for.map(str::to_owned)).collect::<Vec<_>>())?;
-        self.imports.iter().try_fold((0, self.yours), |(removed, yours), import| {
-            let removal = bridge::remove_import(import)?;
-            Ok((removed + removal.removed, yours + removal.changed.len()))
-        })
-    }
+fn remove_labels(removing: &str, but: Option<&str>) -> Result<(usize, usize), String> {
+    let imports: Vec<ImportRecord> = labels().into_iter().filter(|import| but != Some(import.source.as_str())).collect();
+    imports.iter().try_for_each(|import| labels_of_yours(import, removing).map(drop))?;
+    imports.iter().try_fold((0, 0), |(removed, yours), import| {
+        let removal = bridge::remove_import(import)?;
+        Ok((removed + removal.removed, yours + removal.changed.len()))
+    })
 }
 
 fn left_of_yours(n: usize) -> String {
@@ -473,7 +502,7 @@ fn nowhere(n: usize) -> String {
 
 pub(super) fn unlabelled() -> Result<String, String> {
     let label = tr("Labels weg", "Labels gone");
-    let (removed, yours) = bridge::with_import_undo(label, || Leaving::all_but(None)?.remove(label, None))?;
+    let (removed, yours) = bridge::with_import_undo(label, || remove_labels(label, None))?;
     Ok(tr_format!("{removed} labels weggehaald.", "{removed} labels removed.") + &left_of_yours(yours))
 }
 
@@ -484,10 +513,11 @@ pub(super) fn label(doc: &CadDocument, groups: &[Matched]) -> Result<String, Str
     let layer = bridge::gis_layer("GIS", &format!("LABEL {}", property.name));
     let known = groups.iter().flat_map(|group| &group.hits).map(|(object, value)| (*object, value.worded(property)));
     let unknown = groups.iter().flat_map(|group| &group.unknown).map(|object| (*object, not_known()));
+    let height = TEXT_MM * scale();
     let texts: Vec<EntityType> = known.chain(unknown).filter_map(|(object, told)| {
         let (at, top) = spot(object, &drawn)?;
         let data = bridge::object_data([("bron", "Open Infra".to_owned()), ("label", property.name.clone()), (LABEL_LAYER, layer.clone()), ("lokaal_id", object.id.to_string())]);
-        let mut text = crate::emit::text(at, &told, TEXT_MM * scale(), 0.0, &layer, Some(&data));
+        let mut text = crate::emit::text(at, &told, height, 0.0, &layer, Some(&data));
         if let EntityType::Text(text) = &mut text {
             text.insertion_point.z = top;
             text.alignment_point.iter_mut().for_each(|at| at.z = top);
@@ -504,7 +534,8 @@ pub(super) fn label(doc: &CadDocument, groups: &[Matched]) -> Result<String, Str
     let delivery = bridge::Delivery { asked: vec![bridge::EVERYTHING.into()], ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) };
     let label = tr("Labels per eigenschap", "Labels by property");
     let (yours, written) = bridge::with_import_undo(label, || {
-        let (_, yours) = Leaving::all_but(Some(&group))?.remove(label, Some(&layer))?;
+        bridge::refuse_locked(label, std::slice::from_ref(&layer))?;
+        let (_, yours) = remove_labels(label, Some(&group))?;
         bridge::ensure_layer(&layer, Color::Index(7));
         Ok((yours, bridge::refresh_own(&group, &group, texts, &delivery)?))
     })?;

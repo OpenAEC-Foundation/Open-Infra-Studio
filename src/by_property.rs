@@ -1,5 +1,5 @@
 mod shown;
-pub(crate) use shown::{follow, Told};
+pub(crate) use shown::{follow, labels_of_yours, Told};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::bridge;
 use crate::building_data::{self, BUILDING_APP};
 use crate::civiel::api::{self, Args};
+use crate::civiel::landmeten::is_cross;
 use crate::identity::{self, Identities};
 use crate::lang::{tr, tr_format, DecimalMark};
 use crate::things::kinds::{with_unit, Kinds, PlainUnit, Quantity};
@@ -73,15 +74,25 @@ impl Property {
 }
 
 fn decimals_that_matter(n: f64) -> usize {
-    if n.abs() < 1.0 { 4 } else { 2 }
+    match n.abs() {
+        n if n < 1.0 => 4,
+        n if n < 1000.0 => 3,
+        _ => 2,
+    }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Object {
     id: Uuid,
     group: String,
     parts: Vec<Handle>,
     values: BTreeMap<String, Value>,
+}
+
+impl Object {
+    fn known_by(&self) -> u64 {
+        identity::hash(&self.id.simple().to_string())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -108,6 +119,30 @@ fn is_text(e: &EntityType) -> bool {
     matches!(e, EntityType::Text(_) | EntityType::MText(_))
 }
 
+#[derive(PartialEq, Eq, Hash)]
+struct Spot([i64; 2]);
+
+impl Spot {
+    fn at([x, y]: [f64; 2]) -> Spot {
+        const PER_UNIT: f64 = 1e3;
+        Spot([x, y].map(|v| (v * PER_UNIT).round() as i64))
+    }
+
+    fn of_a_point(e: &EntityType) -> Option<Spot> {
+        match e {
+            EntityType::Point(point) if crate::object_data::value(e, "puntnummer").is_some() => Some(Spot::at([point.location.x, point.location.y])),
+            _ => None,
+        }
+    }
+
+    fn of_a_cross(e: &EntityType) -> Option<Spot> {
+        match e {
+            EntityType::Line(line) if is_cross(e) => Some(Spot::at([(line.start.x + line.end.x) / 2.0, (line.start.y + line.end.y) / 2.0])),
+            _ => None,
+        }
+    }
+}
+
 fn group_of(e: &EntityType) -> String {
     ["objecttype", "imro_type", "thema"].iter().find_map(|key| crate::object_data::value(e, key)).unwrap_or(&e.common().layer).to_owned()
 }
@@ -116,10 +151,23 @@ impl Objects {
     fn of(doc: &CadDocument, kinds: &Kinds, only: Option<&HashSet<Handle>>) -> Objects {
         let ids = Identities::read(doc, Uuid::nil());
         let mut together: BTreeMap<Uuid, Vec<&EntityType>> = BTreeMap::new();
+        let mut crosses: Vec<(Spot, &EntityType)> = Vec::new();
+        let mut points: HashMap<Spot, Uuid> = HashMap::new();
         for e in doc.model_space_entities().filter(|e| identity::view_of(e).is_none() && !crate::compare::is_overlay(e) && !crate::tekenblad::is_legend_sample(e)) {
             let by_source = || bridge::object_key(e.common().extended_data.get_record(bridge::XDATA_APP)?).map(|key| identity::from_source(&format!("{key:?}")));
+            if let Some(spot) = Spot::of_a_cross(e) {
+                crosses.push((spot, e));
+                continue;
+            }
             let id = if identity::stored_id(e).is_some() { None } else { by_source() };
-            together.entry(id.unwrap_or_else(|| ids.get(e.common().handle).object)).or_default().push(e);
+            let id = id.unwrap_or_else(|| ids.get(e.common().handle).object);
+            points.extend(Spot::of_a_point(e).map(|spot| (spot, id)));
+            together.entry(id).or_default().push(e);
+        }
+        for (spot, cross) in crosses {
+            if let Some(parts) = points.get(&spot).and_then(|id| together.get_mut(id)) {
+                parts.push(cross);
+            }
         }
         let mut found = Objects::default();
         for (id, parts) in together.iter().filter(|(_, parts)| only.is_none_or(|only| parts.iter().any(|e| only.contains(&e.common().handle)))) {
@@ -137,8 +185,14 @@ impl Objects {
         self.properties.retain(|_, properties| !properties.is_empty());
     }
 
-    fn fingerprint(&self) -> u64 {
-        identity::hash(&self.all.iter().map(|object| object.id.simple().to_string()).collect::<String>())
+    fn known_by(&self) -> BTreeSet<u64> {
+        self.all.iter().map(Object::known_by).collect()
+    }
+
+    fn only(&self, chosen: &BTreeSet<u64>) -> Objects {
+        let mut some = Objects { all: self.all.iter().filter(|object| chosen.contains(&object.known_by())).cloned().collect(), properties: self.properties.clone() };
+        some.leave_out_what_nobody_has();
+        some
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -225,7 +279,7 @@ impl Objects {
         let parts: Vec<&EntityType> = parts.iter().copied().filter(|e| !is_text(e)).collect();
         let is_building = parts.iter().any(|e| e.common().extended_data.get_record(BUILDING_APP).is_some());
         let mut values = BTreeMap::new();
-        for (key, told) in parts.iter().flat_map(|e| crate::object_data::fields(e)) {
+        for (key, told) in parts.iter().filter(|e| !is_cross(e)).flat_map(|e| crate::object_data::fields(e)) {
             if let Some(value) = Value::read(told).filter(|_| !building_data::is_of_an_underpass(key)) {
                 values.entry(key.to_owned()).or_insert(value);
             }
@@ -243,11 +297,11 @@ impl Objects {
             known.insert(key, property);
         }
         self.all.push(Object { id, group, parts: handles(&parts), values });
-        for ceiling in parts.iter().filter(|_| is_building).filter(|e| crate::object_data::fields(e).any(|(key, _)| building_data::is_of_an_underpass(key))) {
+        for (nth, ceiling) in parts.iter().filter(|_| is_building).filter(|e| crate::object_data::fields(e).any(|(key, _)| building_data::is_of_an_underpass(key))).enumerate() {
             let group = tr("Onderdoorgangen", "Underpasses").to_owned();
             self.properties.entry(group.clone()).or_insert_with(|| building_data::properties(true).map(Property::of_a_building).collect());
             let values = crate::object_data::fields(ceiling).filter(|(key, _)| building_data::is_of_an_underpass(key)).filter_map(|(key, told)| Some((key.to_owned(), Value::read(told)?))).collect();
-            self.all.push(Object { id: identity::from_source(&format!("{id}/{:X}", ceiling.common().handle.value())), group, parts: vec![ceiling.common().handle], values });
+            self.all.push(Object { id: identity::from_source(&format!("{id}/{nth}")), group, parts: vec![ceiling.common().handle], values });
         }
     }
 
@@ -465,7 +519,7 @@ fn objects(doc: &CadDocument, only_selected: bool) -> Result<Objects, String> {
 
 pub(crate) fn known() -> Result<Known, String> {
     let doc = bridge::snapshot()?;
-    Ok(Known { all: objects(&doc, false)?, selected: objects(&doc, true)?, coloured: shown::is_coloured(&doc), labelled: !shown::labels().is_empty() })
+    Ok(Known { all: objects(&doc, false)?, selected: objects(&doc, true)?, coloured: shown::is_coloured(&doc) || shown::has_a_legend(&doc), labelled: !shown::labels().is_empty() })
 }
 
 pub(crate) fn act(question: &Question, only_selected: bool, doing: Doing, at: Option<[f64; 2]>) -> Result<Answer, String> {
@@ -478,7 +532,9 @@ pub(crate) fn act(question: &Question, only_selected: bool, doing: Doing, at: Op
     let objects = objects(&doc, only_selected)?;
     let groups = matched(&objects, question);
     api::note("answer", groups.iter().map(Matched::data).collect::<Vec<_>>());
-    let asking = shown::Asking { question, selected: only_selected.then(|| objects.fingerprint()) };
+    let of_one_group = if let [only] = groups.as_slice() { Some(only.group.to_owned()) } else { question.group.clone() };
+    let question = &Question { group: of_one_group, ..question.clone() };
+    let asking = shown::Asking { question, selected: only_selected.then(|| objects.known_by()) };
     let mut answer = Answer { found: groups.iter().map(|group| group.told(&question.asked)).collect::<Vec<_>>().join(" "), ..Answer::default() };
     if groups.iter().all(|group| group.hits.is_empty()) {
         return Ok(answer);

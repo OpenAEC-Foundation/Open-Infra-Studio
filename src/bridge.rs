@@ -3801,7 +3801,9 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
 }
 
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
-    let mut import = import.clone();
+    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
+    let yours = crate::by_property::labels_of_yours(import, &label)?;
+    let mut import = import.without(&yours);
     import.drop_folders();
     let (mut imports, mut unreadable) = (Vec::new(), Vec::new());
     for id in ImportRecord::ids()?.into_iter().filter(|id| *id != import.id) {
@@ -3816,7 +3818,6 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let before = imports.clone();
     let handed = hand_over(&mut imports, &import.handles().into_iter().collect(), |at| at < others);
     let elements = imports[others].elements();
-    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
         IMPORTED.set(true);
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| {
@@ -3829,7 +3830,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         }
         let mut removal = Removal {
             removed: erased.removed.len(),
-            changed: erased.changed,
+            changed: erased.changed.into_iter().chain(yours).collect(),
             linked: erased.linked.iter().map(|(handle, _)| *handle).collect(),
             refused: erased.refused.iter().map(|(handle, _)| *handle).collect(),
             handed_over: handed.to.iter().map(|(heir, handles)| (format!("{} ({})", imports[*heir].name(), imports[*heir].id), handles.len())).collect(),

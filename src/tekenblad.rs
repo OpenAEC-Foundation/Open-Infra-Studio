@@ -6,7 +6,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, L
 use ocs_plugin_api::host::XDataValue;
 
 use crate::basisdata::NlcsOptions;
-use crate::beside::SheetColumn;
+use crate::beside::{Boarding, SheetColumn};
 use crate::bridge;
 use crate::emit;
 use crate::gis::crs::XY;
@@ -630,6 +630,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
     let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
     let (refreshed, taken_in) = bridge::with_import_undo(label, || {
+        bridge::refuse_locked(label, &boarding.iter().flat_map(Boarding::layers).collect::<Vec<_>>())?;
         let mut entities = Vec::new();
         for (spec, parts) in s.out {
             bridge::ensure_nlcs_layer(&spec);

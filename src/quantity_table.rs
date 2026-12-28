@@ -83,11 +83,20 @@ fn colour(colour: Color) -> String {
     }
 }
 
-pub(crate) fn look(there: &[EntityType]) -> Option<u64> {
+fn steps(v: f64) -> i64 {
     const STEPS_PER_UNIT: f64 = 1e4;
     const BESIDE_A_HALF_STEP: f64 = 0.137;
+    (v * STEPS_PER_UNIT + BESIDE_A_HALF_STEP).round() as i64
+}
+
+pub(crate) fn pen(part: &EntityType) -> String {
+    let common = part.common();
+    let linetype = if common.linetype.is_empty() { "bylayer".into() } else { common.linetype.to_lowercase() };
+    format!("{} {} {} {linetype} {} {}", common.layer, colour(common.color), common.line_weight.value(), steps(common.linetype_scale), common.transparency.to_alpha_value())
+}
+
+pub(crate) fn look(there: &[EntityType]) -> Option<u64> {
     let [x, y] = corner(there)?;
-    let steps = |v: f64| (v * STEPS_PER_UNIT + BESIDE_A_HALF_STEP).round() as i64;
     let from_the_corner = |at: Vector3| format!("{} {}", steps(at.x - x), steps(at.y - y));
     let told = there.iter().map(|part| {
         let drawn = match part {
@@ -103,12 +112,7 @@ pub(crate) fn look(there: &[EntityType]) -> Option<u64> {
             }
             _ => return None,
         };
-        let common = part.common();
-        let linetype = if common.linetype.is_empty() { "bylayer".into() } else { common.linetype.to_lowercase() };
-        Some(format!(
-            "{} {} {} {linetype} {} {} {drawn}\n",
-            common.layer, colour(common.color), common.line_weight.value(), steps(common.linetype_scale), common.transparency.to_alpha_value(),
-        ))
+        Some(format!("{} {drawn}\n", pen(part)))
     }).collect::<Option<String>>()?;
     Some(crate::identity::hash(&told))
 }
