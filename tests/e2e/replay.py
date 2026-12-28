@@ -201,6 +201,16 @@ def as_if_proven(form):
     return dict(form, meaning=dict(meaning, evidence={c: {"says": "made for this test", "at": "layer"} for c in claims}))
 
 
+def made_here(form, path, root):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(form))
+    hosts = root / "OpenCADStudio" / "open-infra" / "hosts.json"
+    hosts.parent.mkdir(parents=True, exist_ok=True)
+    known = json.loads(hosts.read_text()) if hosts.exists() else {}
+    hosts.write_text(json.dumps({**known, f"form:{path.resolve()}": {"made_here": True, "hosts": {"127.0.0.1": "this_computer"}}}))
+    return path
+
+
 class Replay:
     def __init__(self, cap=20):
         self.cap, self.delay, self.sources, self.pages = cap, 0.0, {}, 0
@@ -234,14 +244,7 @@ class Replay:
         self.sources[name] = source
         form = dict(form, revision=form["revision"] + AHEAD_OF_THE_PROGRAM)
         form["url"] = f"http://{self.host}/{name}" + ("/arcgis/rest/services/x/FeatureServer" if isinstance(source, Arcgis) else "")
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{form['id']}.json"
-        path.write_text(json.dumps(form))
-        permitted = folder.parent / "OpenCADStudio" / "open-infra" / "hosts.json"
-        permitted.parent.mkdir(parents=True, exist_ok=True)
-        known = json.loads(permitted.read_text()) if permitted.exists() else {}
-        permitted.write_text(json.dumps({**known, f"form:{path.resolve()}": {"made_here": True, "hosts": {"127.0.0.1": "this_computer"}}}))
-        return path
+        return made_here(form, folder / f"{form['id']}.json", folder.parent)
 
     def recorded(self, name, folder, proven=False):
         form = json.loads((FORMS / f"{name}.json").read_text())

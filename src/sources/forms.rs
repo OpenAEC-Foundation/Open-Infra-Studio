@@ -1757,7 +1757,10 @@ fn typed(address: &str, by_a_person: bool) -> Result<Nearness, Failed> {
     Err(failed(format!("{address} · {}", tr("dit adres ligt op het eigen netwerk of op deze computer. Dat mag alleen als de gebruiker zelf deze opdracht op de opdrachtregel typt; vraag dat.", "this address is on the user's own network or on this computer. That may only be when the user types this command on the command line; ask for that."))))
 }
 
-fn allow_host(args: &Args) -> Result<Json, Failed> {
+fn allow_host(args: &Args, by_a_person: bool) -> Result<Json, Failed> {
+    if !by_a_person {
+        return Err(failed(tr("GIS_FORM_ALLOW · dit ja geeft alleen de gebruiker zelf: door deze opdracht op de opdrachtregel te typen, of met de knop in het paneel; vraag dat.", "GIS_FORM_ALLOW · only the user gives this yes: by typing this command on the command line, or with the button in the panel; ask for that.")));
+    }
     let (Some(reference), Some(host)) = (args.str("FORM"), args.str("HOST")) else {
         return Err(failed(tr("FORM=<id of formulierbestand> HOST=<de hele naam van de host>", "FORM=<id or form file> HOST=<the full name of the host>")));
     };
@@ -2016,6 +2019,11 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
         "GIS_FORM_ALLOW" => format!("{} {} {}. {}", text("form"), tr("mag op deze computer lezen van", "may read, on this computer, from"), text("may_read"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
         "GIS_FORM_PAGE" => format!("{} {} {}", data["characters"], tr("tekens van", "characters from"), text("url")),
+        "GIS_FORM_LIST" => {
+            let (own, supplied): (Vec<&Json>, Vec<&Json>) = data.as_array().into_iter().flatten().partition(|kept| kept["file"].is_string());
+            let named: Vec<String> = own.iter().filter_map(|kept| Some(format!("{}{}", kept["form"].as_str()?, if kept["finished"] == true { "" } else { tr(" (niet af)", " (not finished)") }))).collect();
+            format!("{} {}. {} {}", tr("Eigen bronnen:", "Own sources:"), if named.is_empty() { tr("nog geen", "none yet").to_owned() } else { named.join(", ") }, supplied.len(), tr("bronnen komen met het programma mee", "sources come with the program"))
+        }
         _ => verb.to_owned(),
     }
 }
@@ -2025,13 +2033,13 @@ fn answer(outcome: Result<Json, Failed>, says: &str) {
         Ok(data) => {
             let says = told(says, &data);
             note("form", data);
-            crate::bridge::reply(true, &says);
+            crate::bridge::info(&says);
         }
         Err(Failed { message, data }) => {
             if !data.is_null() {
                 note("form", data);
             }
-            crate::bridge::reply(false, &message);
+            crate::bridge::error(&message);
         }
     }
 }
@@ -2047,8 +2055,8 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
     match verb.as_str() {
         "GIS_FORM_KINDS" => answer(args.str("KIND").map_or_else(|| Ok(kinds_answer()), about_kind), tr("Soorten en woorden van het formulier", "Kinds and words of the form")),
         "GIS_FORM_FILE" => answer(point_at_file(&args), &verb),
-        "GIS_FORM_ALLOW" => answer(allow_host(&args), &verb),
-        "GIS_FORM_LIST" => answer(Ok(list()), tr("Eigen bronnen", "Own sources")),
+        "GIS_FORM_ALLOW" => answer(allow_host(&args, by_a_person), &verb),
+        "GIS_FORM_LIST" => answer(Ok(list()), &verb),
         "GIS_FORM_FIND" | "GIS_FORM_DRAFT" | "GIS_FORM_TERMS" | "GIS_FORM_CHECK" | "GIS_FORM_SAVE" | "GIS_FORM_PAGE" => {
             crate::bridge::spawn_command(move || {
                 let closed = crate::bridge::works_for_a_closed_drawing;

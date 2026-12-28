@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from infra_objects import FIXTURES, drawing
-from replay import FORMS, Arcgis, Ogc, Replay, as_if_proven, esri_coordinates, extent, shape_meets
+from replay import FORMS, Arcgis, Ogc, Replay, as_if_proven, esri_coordinates, extent, made_here, shape_meets
 
 
 THINGS = Path(__file__).resolve().parents[1] / "data" / "things"
@@ -221,8 +221,7 @@ def sources_in_their_place(root):
                 assert all_handles(send) == before, "placing the same source twice draws nothing new"
                 copy = json.loads(Path(form).read_text())
                 copy["id"] += "-copy"
-                copied = Path(form).with_name(f"{name}-copy.json")
-                copied.write_text(json.dumps(copy))
+                copied = made_here(copy, Path(form).with_name(f"{name}-copy.json"), root)
                 other = place(command, copied, "copy", area=area_text(box, area["area"]) if "area" in area else None)
                 assert (other["placed"], other["already"]) == (0, len(expected)), {k: other[k] for k in ("placed", "already", "says")}
                 assert all_handles(send) == before, "the same supplier's objects through a form with another id draw nothing new"
@@ -663,7 +662,7 @@ def buildings_extra(replay, root, command, form, area):
     folder = root / "mass"
     (folder / "kinds").mkdir(parents=True, exist_ok=True)
     (folder / "kinds" / "building_mass@1.json").write_text(json.dumps(MASS))
-    (folder / "invented-building-masses.json").write_text(json.dumps(mass))
+    made_here(mass, folder / "invented-building-masses.json", root)
     placed = place(command, folder / "invented-building-masses.json", "mass", area=area)["placed"]
     samples = json.loads((FORMS / "samples" / "invented-buildings.json").read_text())
     tall = {"features": [f for f in samples["features"] if f["properties"]["structure_no"] == 900101]}

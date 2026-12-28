@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from infra_objects import drawing, fields
+from replay import made_here
 from things_objects import (AREAS, FORMS, Arcgis, Ogc, Replay, as_if_proven, all_handles, area_text, by_source, drawn, extent, handles, ifc_things, inner, localized,
                             inspect_things, originals_by_source, path_length, place, points, rows_of, run_on, served_features, settings, things_on, value, xy)
 
@@ -273,8 +274,7 @@ def buildings_updated_from_the_source(root):
             replay.sources["buildings"] = Arcgis(v2["layer"], v2["features"][1:])
             capped = json.loads(path.read_text())
             capped["limits"] = {**capped.get("limits", {}), "max_objects": 10}
-            (root / "capped").mkdir()
-            (root / "capped" / "buildings.json").write_text(json.dumps(capped))
+            made_here(capped, root / "capped" / "buildings.json", root)
             short = command(f"GIS_UPDATE FORM={root / 'capped' / 'buildings.json'}", "short", part="things", wait=120)
             print("incomplete answer:", short["says"])
             assert short["gone"] == 0 and any(localized("not complete", "niet compleet") in n for n in short["notes"]), short["notes"]
@@ -282,8 +282,7 @@ def buildings_updated_from_the_source(root):
             replay.sources["buildings"] = Arcgis(v2["layer"], v2["features"])
             filtered = json.loads(path.read_text())
             filtered["layers"] = [{"name": "0", "filter": [{"field": "top_above_ground_ft", "op": ">", "value": 1}]}]
-            (root / "filtered").mkdir()
-            (root / "filtered" / "buildings.json").write_text(json.dumps(filtered))
+            made_here(filtered, root / "filtered" / "buildings.json", root)
             low = command(f"GIS_UPDATE FORM={root / 'filtered' / 'buildings.json'}", "filtered", part="things", wait=120)
             assert low["gone"] == 0, ("a building still delivered, outside the filter and unreadable, is not gone", low["says"])
     finally:
