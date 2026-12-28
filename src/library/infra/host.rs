@@ -95,6 +95,10 @@ impl Primary {
         &self.item.quantity_unit
     }
 
+    pub(crate) fn as_ordered(&self) -> String {
+        self.item.as_ordered(&self.placement)
+    }
+
     pub(crate) fn measured(&self, e: &EntityType, f: f64, len: f64, area: f64) -> f64 {
         let measured = match (self.unit(), e) {
             ("m", EntityType::Polyline3D(poly)) => {
