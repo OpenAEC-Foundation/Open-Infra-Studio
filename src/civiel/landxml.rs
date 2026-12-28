@@ -5,12 +5,13 @@ use ocs_plugin_api::host::codec::EntityType;
 
 use super::as_profiel::{Alignment, Seg};
 use super::landmeten::SurveyPoint;
-use super::terrein::{Tin, P3};
+use super::terrein::{area_centroid, Tin, P3};
 use super::uitwisseling::map_segment;
 use crate::gis::site::{Metric, Site};
 use super::{record, Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
 use crate::gis::crs::{self, XY};
+use crate::gis::vector::segment_distance;
 use crate::lang::DecimalMark;
 use crate::nlcs::Element;
 use super::puntenwolk::trf;
@@ -262,10 +263,20 @@ fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &
     let def = child(surf, "Definition").ok_or(tr("er staan geen driehoeken in (Definition)", "it holds no triangles (Definition)"))?;
     let mut corners: HashMap<&str, P3> = HashMap::new();
     let mut two_places: HashMap<&str, [P3; 2]> = HashMap::new();
+    let mut unreadable: HashMap<&str, String> = HashMap::new();
+    let place = |p| match point_values(p, unit, points, 0)?[..] {
+        [n, e, z] => Ok([e, n, z]),
+        _ => Err(tr("een TIN-punt verwacht drie coördinaten", "a TIN point needs three coordinates").to_string()),
+    };
     for p in children(def, "Pnts").flat_map(|pnts| children(pnts, "P")) {
-        let v = point_values(p, unit, points, 0)?;
-        let [n, e, z] = v[..] else { return Err(tr("een TIN-punt verwacht drie coördinaten", "a TIN point needs three coordinates").into()) };
         let Some(id) = p.attribute("id").map(by_number) else { continue };
+        let [e, n, z] = match place(p) {
+            Ok(place) => place,
+            Err(why) => {
+                unreadable.insert(id, why);
+                continue;
+            }
+        };
         let first = *corners.entry(id).or_insert([e, n, z]);
         if first != [e, n, z] {
             two_places.entry(id).or_insert([first, [e, n, z]]);
@@ -282,10 +293,13 @@ fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &
         let Ok(triangle) = <[&str; 3]>::try_from(named.as_slice()) else {
             return Err(trf!("vlak '{}' heeft {} punten in plaats van drie", "face '{}' has {} points instead of three", named.join(" "), named.len()));
         };
+        if let Some(why) = triangle.iter().find_map(|id| unreadable.get(id)) {
+            return Err(why.clone());
+        }
         doubtful.extend(triangle.into_iter().filter(|id| two_places.contains_key(id)).map(str::to_string));
         unknown.extend(triangle.into_iter().filter(|id| !corners.contains_key(id)).map(str::to_string));
         if let [Some(a), Some(b), Some(c)] = triangle.map(|id| corners.get(id)) {
-            let mut place = [a, b, c].map(|p| p.map(|v| (v + 0.0).to_bits()));
+            let mut place = [a, b, c].map(|p| p.map(|v| (v * 1000.0).round() as i64));
             place.sort_unstable();
             if place[0] == place[1] || place[1] == place[2] {
                 flat += 1;
@@ -341,11 +355,7 @@ fn bounds(points: &[XY]) -> [XY; 2] {
     points.iter().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |[low, high], p| [[low[0].min(p[0]), low[1].min(p[1])], [high[0].max(p[0]), high[1].max(p[1])]])
 }
 
-fn around(ring: &[XY]) -> f64 {
-    ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1])).sum()
-}
-
-fn area_in_voids(triangle: &[XY; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> f64 {
+fn pieces_in_voids(triangle: &[XY; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> Vec<(XY, f64)> {
     let from = triangle[0];
     let near = move |p: &XY| [p[0] - from[0], p[1] - from[1]];
     let [[left, bottom], [right, top]] = bounds(&triangle.map(|p| near(&p)));
@@ -367,7 +377,8 @@ fn area_in_voids(triangle: &[XY; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> 
     }
     cuts.retain(|x| (left..=right).contains(x));
     cuts.sort_by(f64::total_cmp);
-    cuts.windows(2).filter(|strip| strip[1] > strip[0]).map(|strip| {
+    let mut pieces = Vec::new();
+    for strip in cuts.windows(2).filter(|strip| strip[1] > strip[0]) {
         let middle = (strip[0] + strip[1]) / 2.0;
         let mut crossed: Vec<(f64, usize)> = sides.iter()
             .filter(|(_, a, b)| (a[0] > middle) != (b[0] > middle))
@@ -375,20 +386,24 @@ fn area_in_voids(triangle: &[XY; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> 
             .collect();
         crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut inside = vec![false; 1 + voids.len() + islands.len()];
-        let mut length = 0.0;
-        for (i, (y, ring)) in crossed.iter().enumerate() {
+        for piece in crossed.windows(2) {
+            let [(low, ring), (high, _)] = piece else { continue };
             inside[*ring] = !inside[*ring];
             let (of_voids, of_islands) = inside[1..].split_at(voids.len());
-            if inside[0] && of_voids.contains(&true) && !of_islands.contains(&true) {
-                length += crossed.get(i + 1).map_or(0.0, |next| next.0 - y);
+            if high > low && inside[0] && of_voids.contains(&true) && !of_islands.contains(&true) {
+                pieces.push(([middle + from[0], (low + high) / 2.0 + from[1]], (high - low) * (strip[1] - strip[0])));
             }
         }
-        length * (strip[1] - strip[0])
-    }).sum()
+    }
+    pieces
+}
+
+fn on_the_edge(p: XY, ring: &[XY]) -> bool {
+    const ROUNDING: f64 = 0.005;
+    ring.iter().zip(ring.iter().cycle().skip(1)).any(|(a, b)| segment_distance(p, *a, *b) < ROUNDING)
 }
 
 fn covered_voids(surf: roxmltree::Node, faces: &[[P3; 3]], unit: f64) -> Vec<String> {
-    const EDGE_ROUNDING: f64 = 0.01;
     let (mut voids, mut islands, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     for boundary in children(surf, "SourceData").flat_map(|d| children(d, "Boundaries")).flat_map(|b| children(b, "Boundary")) {
         let rings = match boundary.attribute("bndType") {
@@ -401,23 +416,28 @@ fn covered_voids(surf: roxmltree::Node, faces: &[[P3; 3]], unit: f64) -> Vec<Str
             Err(why) => notes.push(trf!("een uitsparing is niet te lezen en dus niet gecontroleerd: {}", "a void cannot be read, so it is not checked: {}", why)),
         }
     }
-    let boxes: Vec<[XY; 2]> = voids.iter().map(|void| bounds(void)).collect();
-    let (mut covered, mut beyond_rounding) = (0.0, false);
-    for triangle in faces {
-        let outline = triangle.map(|p| [p[0], p[1]]);
-        let [low, high] = bounds(&outline);
-        if boxes.iter().any(|[from, to]| (0..2).all(|axis| from[axis] < high[axis] && to[axis] > low[axis])) {
-            let area = area_in_voids(&outline, &voids, &islands);
-            covered += area;
-            beyond_rounding |= area > around(&outline) * EDGE_ROUNDING;
-        }
-    }
-    beyond_rounding |= covered > voids.iter().chain(&islands).map(|ring| around(ring)).sum::<f64>() * EDGE_ROUNDING;
-    if beyond_rounding {
+    let outlines: Vec<[XY; 3]> = faces.iter().map(|face| face.map(|p| [p[0], p[1]])).collect();
+    let covered_in = |voids: &[Vec<XY>]| {
+        let boxes: Vec<[XY; 2]> = voids.iter().map(|void| bounds(void)).collect();
+        outlines.iter()
+            .filter(|outline| {
+                let [low, high] = bounds(*outline);
+                boxes.iter().any(|[from, to]| (0..2).all(|axis| from[axis] < high[axis] && to[axis] > low[axis]))
+            })
+            .flat_map(|outline| pieces_in_voids(outline, voids, &islands))
+            .collect::<Vec<_>>()
+    };
+    voids.retain(|void| {
+        let pieces = covered_in(std::slice::from_ref(void));
+        pieces.iter().map(|(_, area)| area).sum::<f64>() > area_centroid(void).0.abs() / 2.0
+            || pieces.iter().any(|(middle, _)| !std::iter::once(void).chain(&islands).any(|ring| on_the_edge(*middle, ring)))
+    });
+    if !voids.is_empty() {
+        let covered: f64 = covered_in(&voids).iter().map(|(_, area)| area).sum();
         notes.push(trf!(
             "het bestand geeft een uitsparing op die nog door driehoeken is bedekt; die {} m² telt mee in het volume",
             "the file gives a void that triangles still cover; those {} m² count in the volume",
-            super::corridor::num(covered, 1)
+            super::corridor::num(covered, if covered < 1.0 { 3 } else { 1 })
         ));
     }
     notes
