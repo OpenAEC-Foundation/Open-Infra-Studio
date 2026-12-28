@@ -190,6 +190,17 @@ pub struct Looks {
     pub dotted: bool,
 }
 
+const TOWARDS_WHITE: f64 = 0.6;
+
+fn paler_than_its_label(color: u8) -> (u8, u8, u8) {
+    let ink = match nlcs::color_rgb(color) {
+        (255, 255, 255) => (0, 0, 0),
+        rgb => rgb,
+    };
+    let paler = |c: u8| (f64::from(c) + (255.0 - f64::from(c)) * TOWARDS_WHITE).round() as u8;
+    (paler(ink.0), paler(ink.1), paler(ink.2))
+}
+
 impl Looks {
     pub fn new(region: Region, scale: f64, unit_factor: f64) -> Looks {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
@@ -274,7 +285,7 @@ impl Looks {
                 name: format!("{base}-{code}{}", view.suffix()),
                 color,
                 rgb: nlcs::color_rgb(color),
-                true_color: None,
+                true_color: (view == View::Hatch && self.standard == Standard::Neutral).then(|| paler_than_its_label(color)),
                 lineweight: lineweight.map(|mm| (mm * 100.0).round() as i16),
                 linetype,
                 object_id: 0,

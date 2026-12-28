@@ -9,7 +9,7 @@ use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::{apart, own_file};
-use crate::things::moment::DateFrom;
+use crate::things::moment::{self, DateFrom};
 use crate::things::units::fifteen_digits;
 use crate::things::record::{Reason, Status};
 use crate::things::kinds::{self, Kind, Kinds, Property, Quantity, Shape, ValueType};
@@ -667,6 +667,8 @@ pub struct PropertySource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<DateFrom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_in: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub around_1970: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
@@ -1113,6 +1115,9 @@ impl Meaning {
             if source.date.as_ref().is_some_and(|date| *date != DateFrom::Iso) {
                 claims.push(format!("properties.{name}.date"));
             }
+            if self.evidence.contains_key(&format!("properties.{name}.day_in")) {
+                claims.push(format!("properties.{name}.day_in"));
+            }
             if source.is_packed() {
                 claims.push(format!("properties.{name}.scale"));
             }
@@ -1239,7 +1244,7 @@ impl Meaning {
 
     pub fn property_unproven(&self, unproven: &BTreeSet<String>, name: &str) -> bool {
         let behind = self.series_of_property(name).and_then(|name| Some(series_claims(name, self.series.get(name)?)));
-        ["", ".unit", ".datum", ".sign", ".date", ".scale"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
+        ["", ".unit", ".datum", ".sign", ".date", ".day_in", ".scale"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
     }
 }
 
@@ -2502,6 +2507,9 @@ fn check_source(at: &str, property: &Property, source: &PropertySource, shape: O
     let counted = matches!(source.date, Some(DateFrom::EpochS | DateFrom::EpochMs));
     if counted && source.template.is_some() || source.around_1970.is_some() && !counted {
         p.add(format!("{at}.date"), source.date.as_ref().map_or_else(|| tr("ontbreekt", "missing").to_owned(), |date| words(&[date])), tr("epoch_s en epoch_ms horen bij één veld (from); around_1970 hoort alleen bij epoch_s of epoch_ms", "epoch_s and epoch_ms belong with one field (from); around_1970 belongs only with epoch_s or epoch_ms"));
+    }
+    if let Some(zone) = source.day_in.as_deref().filter(|zone| source.date.is_none() || moment::zone(zone).is_none()) {
+        p.add(format!("{at}.day_in"), format!("«{zone}»"), tr("alleen naast date: de tijdzone waarin elke waarde het begin van een dag is, zoals Europe/Oslo, America/New_York of UTC", "only beside date: the time zone in which every value is the start of a day, such as Europe/Oslo, America/New_York or UTC"));
     }
     let sound = |factor: Option<f64>, may_be_zero: bool| factor.is_none_or(|n| n.is_finite() && (may_be_zero || n != 0.0));
     if source.is_packed() && !(number && (source.from.is_some() || source.geometry.is_some()) && source.classes.is_empty() && sound(source.scale, false) && sound(source.offset, true)) {

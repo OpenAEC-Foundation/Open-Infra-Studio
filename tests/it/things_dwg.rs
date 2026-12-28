@@ -155,11 +155,10 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     for t in &things {
         cp.set(t.id, t.record.rev, &t.record.kind);
     }
-    let import = Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), person: 1, cause: Cause::Import(delivery), count: things.len() as u32, things: Vec::new() };
+    let import = Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), cause: Cause::Import(delivery), count: things.len() as u32, things: Vec::new() };
     let edit = Change {
         seq: 1,
         time: "2026-12-15T10:05:00+0100".into(),
-        person: 1,
         cause: Cause::Edit,
         count: 1,
         things: vec![ThingChange {
@@ -292,8 +291,8 @@ fn packed_things() -> Vec<(Uuid, Geometry, Record)> {
 fn packed_journal() -> Vec<Change> {
     let patch = |property: &str, layer, old, new| Patch { property: property.into(), layer, old, new };
     vec![
-        Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), person: 1, cause: Cause::Import(Uuid::from_u128(0xD1)), count: 3, things: Vec::new() },
-        Change { seq: 1, time: "2026-12-15T10:05:00+0100".into(), person: 1, cause: Cause::Edit, count: 1, things: vec![ThingChange { id: Uuid::from_u128(2), base_rev: 1, rev: 3, patch: vec![
+        Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), cause: Cause::Import(Uuid::from_u128(0xD1)), count: 3, things: Vec::new() },
+        Change { seq: 1, time: "2026-12-15T10:05:00+0100".into(), cause: Cause::Edit, count: 1, things: vec![ThingChange { id: Uuid::from_u128(2), base_rev: 1, rev: 3, patch: vec![
             patch("flow", Layer::Supplied, Some(Value::Text("pressure".into())), Some(Value::Text("gravity".into()))),
             patch("invert_start", Layer::Corrected, None, Some(Value::Elevation(Elevation::new(3.5, Some(Datum::Known(7839)))))),
             patch("species", Layer::Supplied, Some(Value::Text("x".into())), Some(Value::Unknown(Reason::Absent))),

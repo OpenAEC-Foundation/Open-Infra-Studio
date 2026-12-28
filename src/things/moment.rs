@@ -1,5 +1,8 @@
 use chrono::format::{parse, Item, Numeric, Parsed, StrftimeItems};
-use chrono::{Datelike, DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat};
+use std::collections::BTreeMap;
+
+use chrono::{Datelike, DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone};
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 const FOUR_DIGITS: std::ops::RangeInclusive<i32> = 1000..=9999;
@@ -125,6 +128,56 @@ pub fn since_1970(count: f64, from: &DateFrom, also_around_1970: bool) -> Option
     }
     let at = DateTime::from_timestamp_millis(milliseconds.round() as i64)?;
     (*FOUR_DIGITS.start()..=LAST_YEAR_COUNTED_TO).contains(&at.year()).then(|| written(Moment::Placed(at.fixed_offset())))
+}
+
+pub fn zone(name: &str) -> Option<Tz> {
+    name.parse().ok()
+}
+
+fn day_begun(at: &DateTime<FixedOffset>, zone: Tz) -> Option<NaiveDate> {
+    let there = at.with_timezone(&zone);
+    let day = there.date_naive();
+    let begins = |clock: NaiveTime| zone.from_local_datetime(&day.and_time(clock)).earliest();
+    let first = begins(NaiveTime::MIN).or_else(|| begins(NaiveTime::from_hms_opt(1, 0, 0)?))?;
+    (first == there).then_some(day)
+}
+
+pub fn day_in(written_moment: &str, zone: Tz) -> Option<String> {
+    let Moment::Placed(at) = moment(written_moment)? else { return None };
+    day_begun(&at, zone).map(|day| written(Moment::Day(day)))
+}
+
+pub struct DaysIn {
+    pub zone: String,
+    pub clocks: BTreeMap<String, usize>,
+}
+
+const FEWEST_DAYS_THAT_SHOW_A_ZONE: usize = 2;
+
+pub fn zone_of_the_days(moments: &[String], near: [f64; 2]) -> Option<DaysIn> {
+    let at: Vec<DateTime<FixedOffset>> = moments.iter().map(|text| match moment(text) {
+        Some(Moment::Placed(at)) => Some(at),
+        _ => None,
+    }).collect::<Option<_>>()?;
+    if at.iter().map(DateTime::timestamp).collect::<std::collections::BTreeSet<_>>().len() < FEWEST_DAYS_THAT_SHOW_A_ZONE {
+        return None;
+    }
+    let fits = |name: &str| zone(name).is_some_and(|zone| at.iter().all(|at| day_begun(at, zone).is_some()));
+    let away = |[x, y]: [f64; 2]| {
+        let turned = (x - near[0]).rem_euclid(360.0);
+        (turned.min(360.0 - turned) * near[1].to_radians().cos()).hypot(y - near[1])
+    };
+    let nearest = || include_str!("../../assets/time_zones.txt").lines().filter_map(|line| {
+        let (name, place) = line.split_once(' ')?;
+        let (x, y) = place.split_once(' ')?;
+        Some((name, away([x.parse().ok()?, y.parse().ok()?])))
+    }).filter(|(name, _)| fits(name)).min_by(|(_, a), (_, b)| a.total_cmp(b)).map(|(name, _)| name);
+    let zone = if fits("UTC") { "UTC" } else { nearest()? };
+    let mut clocks = BTreeMap::new();
+    for at in &at {
+        *clocks.entry(at.to_utc().format("%H:%M UTC").to_string()).or_default() += 1;
+    }
+    Some(DaysIn { zone: zone.to_owned(), clocks })
 }
 
 fn zone_as_an_offset(text: &str, pattern: &str) -> Option<(String, String)> {

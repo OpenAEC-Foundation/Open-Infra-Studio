@@ -106,6 +106,20 @@ pub fn load(host: &mut dyn HostApi) {
     redraw(Some(host));
 }
 
+pub fn own_sources_changed() {
+    if !crate::settings::things() {
+        return;
+    }
+    let mine = store::list();
+    {
+        let mut panel = PANEL.lock().unwrap();
+        let picked = home::chosen(&panel).map(|k| k.id);
+        panel.mine = mine;
+        home::keep_picked(&mut panel, picked);
+    }
+    redraw(None);
+}
+
 fn look_around(panel: &mut Panel) {
     let drawing = crate::bridge::target().map(|t| t.opened());
     if drawing != panel.drawing {

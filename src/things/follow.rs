@@ -55,6 +55,7 @@ struct Tab {
     changed: BTreeSet<Handle>,
     deleted: BTreeSet<Handle>,
     everything: bool,
+    style_unread: bool,
     terrain_changed: bool,
     layers: HashSet<String>,
     expected: HashMap<Handle, Option<u64>>,
@@ -282,7 +283,7 @@ impl Tab {
 
     fn idle(&self) -> bool {
         self.changed.is_empty() && self.deleted.is_empty() && self.lost.is_empty() && self.arrived.is_empty()
-            && !self.everything && !self.terrain_changed && !self.refresh && self.behind.is_empty() && self.dotted.is_none() && !self.unlooked()
+            && !self.everything && !self.style_unread && !self.terrain_changed && !self.refresh && self.behind.is_empty() && self.dotted.is_none() && !self.unlooked()
     }
 
     fn ready(&self) -> bool {
@@ -529,6 +530,7 @@ pub fn notice(notification: &HostNotification) {
                 tab.looked_behind = false;
                 return;
             }
+            tab.style_unread = true;
             if !records.is_empty() || *full_refresh_required {
                 tab.forget();
             }
@@ -548,11 +550,8 @@ pub fn notice(notification: &HostNotification) {
                 tab.changed.remove(h);
                 tab.deleted.insert(*h);
             }
-            let due = tab.refresh || !(tab.changed.is_empty() && tab.deleted.is_empty());
             drop(tabs);
-            if due {
-                wake();
-            }
+            wake();
         }
         _ => {}
     }
@@ -581,6 +580,18 @@ pub fn thaw() {
     t.forget();
     t.everything = true;
     drop(tabs);
+    wake();
+}
+
+pub fn draw_all_again() -> Result<(), String> {
+    thaw();
+    settled(here()?, Reach::Released)
+}
+
+pub fn scale_changed(tab: u64) {
+    if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+        t.everything = true;
+    }
     wake();
 }
 
@@ -1532,6 +1543,18 @@ enum Reach {
     AlsoFixed,
 }
 
+fn read_the_style_again(tab: u64) -> Result<(), String> {
+    let unread = || TABS.lock().unwrap().get_mut(&tab).is_some_and(|t| std::mem::take(&mut t.style_unread));
+    if unread() {
+        crate::civiel::style_was_read(tab, bridge::style_record().inspect_err(|_| {
+            if let Some(t) = TABS.lock().unwrap().get_mut(&tab) {
+                t.style_unread = true;
+            }
+        })?);
+    }
+    Ok(())
+}
+
 fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     release(tab)?;
     let waiting = |t: &Tab| t.busy || super::busy() || t.idle();
@@ -1545,6 +1568,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     if !crate::settings::things() {
         return Ok(None);
     }
+    read_the_style_again(tab)?;
     leave_the_dotted_layer(tab)?;
     let (mut setup, changed, deleted, everything, mut terrain_changed, expected, lost, behind, revision) = {
         let mut tabs = TABS.lock().unwrap();

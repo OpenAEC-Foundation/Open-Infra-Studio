@@ -185,7 +185,7 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize, left_out: Vec<LeftOut>, more: bool },
     EnclosingAreaUnseen,
     ReadParts { release: Option<String>, bytes: u64 },
-    WithoutPosition { rows: u64 },
+    WithoutPosition { rows: u64, called: Vec<String> },
     TwoShapes { objects: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
@@ -276,10 +276,18 @@ impl Delivery {
     }
 
     pub fn without_position(&self) -> Option<String> {
-        match self.notes.iter().map(|note| if let Note::WithoutPosition { rows } = note { *rows } else { 0 }).sum() {
+        let (mut all, mut named) = (0, Vec::new());
+        for note in &self.notes {
+            if let Note::WithoutPosition { rows, called } = note {
+                all += rows;
+                named.extend(called.iter().cloned());
+            }
+        }
+        let which = if named.is_empty() { String::new() } else { format!(" ({})", meaning::some_of(&named, all as usize)) };
+        match all {
             0 => None,
-            1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
-            rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
+            1 => Some(format!("{}{which}: {}", tr("1 rij van de leverancier is weggelaten", "1 row of the supplier was left out"), tr("de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "its position is missing, or a kind of shape that cannot be read."))),
+            rows => Some(format!("{rows} {}{which}: {}", tr("rijen van de leverancier zijn weggelaten", "rows of the supplier were left out"), tr("de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "their position is missing, or a kind of shape that cannot be read."))),
         }
     }
 

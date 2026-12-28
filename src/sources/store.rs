@@ -175,6 +175,9 @@ fn install(kinds_of_the_form: &Kinds, here: &Kinds) -> Result<Vec<PathBuf>, Stri
 
 fn file(id: &str, finished: bool) -> Result<PathBuf, String> {
     let safe = !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')) && !id.starts_with('.');
+    if !safe && id.contains(['/', '\\']) {
+        return Err(format!("{id} · {}", tr("hier staat geen bestand; een pad met een spatie erin hoort tussen aanhalingstekens: FORM=\"C:/mijn map/bron.json\"", "there is no file here; a path with a space in it goes between quotes: FORM=\"C:/my folder/source.json\"")));
+    }
     if !safe {
         return Err(format!("{id} · {}", tr("geen geldige id voor een formulier: alleen kleine letters, cijfers, - _ en ., zoals ottawa-trees", "not a valid form id: only lowercase letters, digits, - _ and ., such as ottawa-trees")));
     }

@@ -653,6 +653,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let read = Instant::now();
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         report["measured_series"] = json!(measured.lines());
+        report["without_area"] = json!(outcome.left_without_area());
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
@@ -674,7 +675,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["copies"] = json!(outcome.copies);
         }
         let id = Uuid::new_v4();
-        let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "reason": r.reason})).collect();
+        let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "source": r.identifier, "reason": r.reason})).collect();
         let mut causes = causes_of(outcome.refused.iter());
         let mut features = delivery.features;
         let mut things = Vec::with_capacity(outcome.things.len());
@@ -720,7 +721,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     things.push(r);
                 }
                 Err(reason) => {
-                    causes.entry(reason.clone()).or_default().0 += 1;
+                    causes.entry(reason.clone()).or_default().of(meaning::named_or_row(thing.identifier.as_deref(), thing.row));
                     refused.push(json!({"row": thing.row, "source": source, "reason": reason}));
                 }
             }
@@ -1100,10 +1101,9 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             j.checkpoint.set(t.id, 1, &t.kind);
         }
     }
-    let (person, people) = super::who()?;
-    puts.extend(people);
+    puts.extend(super::names_taken_out()?);
     let delivery = p.deliveries.iter().find(|d| !d.things.is_empty()).map(|d| d.delivery).unwrap_or_default();
-    let change = Change { seq: j.next, time: chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string(), person, cause: Cause::Import(delivery), count: placed as u32, things: Vec::new() };
+    let change = Change { seq: j.next, time: chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string(), cause: Cause::Import(delivery), count: placed as u32, things: Vec::new() };
     let mut records = journal::buckets(&j.checkpoint, &ids);
     records.push(journal::kinds(&j.checkpoint));
     records.push(journal::change_record(&change)?);
@@ -1251,7 +1251,8 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
-    distinct(["earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())))
+    let without_area = || layers().flat_map(|l| l["without_area"].as_array().into_iter().flatten()).filter_map(Json::as_str);
+    distinct(["earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {
@@ -1260,39 +1261,56 @@ pub fn measured_series(report: &Json) -> Vec<String> {
 
 const WORDS_NAMED: usize = 3;
 
-type Causes = BTreeMap<String, (usize, HashMap<String, usize>)>;
+#[derive(Default)]
+struct Unplaced {
+    objects: usize,
+    words: HashMap<String, usize>,
+    called: Vec<String>,
+}
+
+type Causes = BTreeMap<String, Unplaced>;
+
+impl Unplaced {
+    fn of(&mut self, called: String) {
+        self.objects += 1;
+        if self.called.len() < meaning::NAMED_AT_MOST {
+            self.called.push(called);
+        }
+    }
+}
 
 fn causes_of<'a>(refused: impl Iterator<Item = &'a meaning::Refused>) -> Causes {
     let mut causes = Causes::new();
     for r in refused {
-        let (objects, words) = causes.entry(r.cause.clone()).or_default();
-        *objects += 1;
+        let cause = causes.entry(r.cause.clone()).or_default();
+        cause.of(r.called());
         if let Some(word) = &r.word {
-            *words.entry(word.clone()).or_default() += 1;
+            *cause.words.entry(word.clone()).or_default() += 1;
         }
     }
     causes
 }
 
 fn because(causes: Causes) -> Json {
-    causes.into_iter().map(|(cause, (objects, words))| {
+    causes.into_iter().map(|(cause, Unplaced { objects, words, called })| {
         let others = words.len().saturating_sub(WORDS_NAMED);
         let words: Vec<Json> = fetch::most_frequent(words, WORDS_NAMED).into_iter().map(|(word, objects)| json!({"word": word, "count": objects})).collect();
-        json!({"cause": cause, "count": objects, "words": words, "other_words": others})
+        json!({"cause": cause, "count": objects, "words": words, "other_words": others, "called": called})
     }).collect()
 }
 
 pub(crate) fn why_refused<'a>(objects: impl Iterator<Item = &'a meaning::Refused>) -> Option<String> {
     let causes = causes_of(objects);
-    let count: usize = causes.values().map(|(objects, _)| objects).sum();
+    let count: usize = causes.values().map(|c| c.objects).sum();
     refused(&json!({"refused": count, "layers": [{"refused_because": because(causes)}]}))
 }
 
 pub fn refused(report: &Json) -> Option<String> {
     const CAUSES_NAMED: usize = 3;
-    let mut causes: BTreeMap<&str, (u64, HashMap<String, usize>, bool)> = BTreeMap::new();
+    let mut causes: BTreeMap<&str, (u64, HashMap<String, usize>, bool, Vec<String>)> = BTreeMap::new();
     for because in report["layers"].as_array().into_iter().flatten().flat_map(|l| l["refused_because"].as_array().into_iter().flatten()) {
-        let (objects, words, others) = causes.entry(because["cause"].as_str().unwrap_or_default()).or_default();
+        let (objects, words, others, called) = causes.entry(because["cause"].as_str().unwrap_or_default()).or_default();
+        called.extend(because["called"].as_array().into_iter().flatten().filter_map(Json::as_str).map(str::to_owned));
         *objects += because["count"].as_u64().unwrap_or(0);
         *others |= because["other_words"].as_u64().is_some_and(|n| n > 0);
         for named in because["words"].as_array().into_iter().flatten() {
@@ -1303,11 +1321,12 @@ pub fn refused(report: &Json) -> Option<String> {
     causes.sort_by_key(|(_, (objects, ..))| std::cmp::Reverse(*objects));
     let several = causes.len() > 1;
     let further = causes.len() > CAUSES_NAMED;
-    let mut said: Vec<String> = causes.into_iter().take(CAUSES_NAMED).map(|(cause, (objects, words, others))| {
+    let mut said: Vec<String> = causes.into_iter().take(CAUSES_NAMED).map(|(cause, (objects, words, others, called))| {
         let more = others || words.len() > WORDS_NAMED;
         let some: Vec<String> = fetch::most_frequent(words, WORDS_NAMED).into_iter().map(|(word, _)| if word.is_empty() { tr("leeg", "empty").to_owned() } else { word }).collect();
         let words = match some.len() {
-            0 => String::new(),
+            0 if called.is_empty() => String::new(),
+            0 => format!(" [{}]", meaning::some_of(&called, objects as usize)),
             _ => format!(" = {}{}", some.join(", "), if more { ", …" } else { "" }),
         };
         let times = if several { format!(" ({objects})") } else { String::new() };
