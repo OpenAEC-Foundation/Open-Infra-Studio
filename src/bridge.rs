@@ -2112,7 +2112,6 @@ pub fn select(handles: &[Handle]) -> Result<(), String> {
     if selected_at_the_start().is_some() {
         SELECTED_AT_THE_START.set(Some(handles.to_vec()));
     }
-    let _ = request(PluginRequest::BumpGeometry);
     Ok(())
 }
 
@@ -2211,7 +2210,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
         let retiring = crate::identity::Retiring::read(if retire { handles } else { &[] });
         let removed = remove_each(handles);
         retiring.done(removed.iter().copied());
-        redraw();
+        note_unsaved_changes();
         Ok(removed)
     })
 }
@@ -2219,15 +2218,7 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = send_update(label, entities)?;
     if n > 0 {
-        redraw();
-    }
-    Ok(n)
-}
-
-fn update_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = send_update(label, entities)?;
-    if n > 0 {
-        let _ = request(PluginRequest::SetDirty);
+        note_unsaved_changes();
     }
     Ok(n)
 }
@@ -2503,7 +2494,6 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
             fn drop(&mut self) {
                 STEP_IMPORTS.take();
                 if IMPORT_UNDO_OPEN.replace(false) {
-                    redraw_if_due();
                     let _ = request(PluginRequest::EndUndoGroup);
                 }
             }
@@ -2524,35 +2514,8 @@ fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
     }
 }
 
-const LONGEST_WITHOUT_REDRAW: std::time::Duration = std::time::Duration::from_secs(1);
-
-thread_local! {
-    static REDRAW_DUE: Arc<AtomicBool> = Arc::default();
-}
-
-fn redraw() {
-    let due = REDRAW_DUE.with(Arc::clone);
-    let first = !due.swap(true, Ordering::Relaxed);
-    if !IMPORT_UNDO_OPEN.get() {
-        redraw_if_due();
-    } else if first {
-        let redraw = carried(move || redraw_when(&due));
-        std::thread::spawn(move || {
-            std::thread::sleep(LONGEST_WITHOUT_REDRAW);
-            redraw();
-        });
-    }
-}
-
-fn redraw_if_due() {
-    REDRAW_DUE.with(|due| redraw_when(due));
-}
-
-fn redraw_when(due: &AtomicBool) {
-    if due.swap(false, Ordering::Relaxed) {
-        let _ = request(PluginRequest::SetDirty);
-        let _ = request(PluginRequest::BumpGeometry);
-    }
+fn note_unsaved_changes() {
+    send_ahead(PluginRequest::SetDirty);
 }
 
 fn finish_step() -> Result<(), String> {
@@ -2568,7 +2531,6 @@ fn finish_step() -> Result<(), String> {
     }
     flush_layer_groups(false);
     lay_the_backdrop();
-    redraw_if_due();
     back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
         PluginResponse::Ok => Ok(()),
@@ -2733,7 +2695,7 @@ pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usi
 }
 
 pub(crate) fn update_drawn_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_in_place)
+    update_drawn_with(label, entities, update_entities)
 }
 
 fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Vec<EntityType>) -> Result<usize, String>) -> Result<usize, String> {
@@ -2870,7 +2832,7 @@ fn remove_drawn_as(label: &str, entities: &[(Handle, String)], retire: bool) -> 
                 Ok(removed)
             })?;
         }
-        redraw();
+        note_unsaved_changes();
         Ok(removed)
     })
 }
@@ -3559,7 +3521,7 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
     }).collect();
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
-        sized_batches(sized, |batch| update_in_place(label, batch).map(drop))
+        sized_batches(sized, |batch| update_entities(label, batch).map(drop))
     })?;
     Ok(renamed)
 }
@@ -3720,7 +3682,7 @@ fn erase_unchanged(layers: Option<&mut ImportLayers>, elements: &[(Handle, Optio
     }
     retiring.done(erased.removed.iter().map(|(handle, _)| *handle));
     if !erased.removed.is_empty() {
-        redraw();
+        note_unsaved_changes();
     }
     Ok(erased)
 }
@@ -4502,7 +4464,7 @@ impl ImportLayers {
         retiring.done(removed);
         let added = result?;
         if !originals.is_empty() {
-            redraw();
+            note_unsaved_changes();
         }
         Ok(added)
     }
@@ -4514,7 +4476,7 @@ impl ImportLayers {
     fn write_entities_inner(&mut self, mut entities: Vec<EntityType>, rollback_label: Option<&str>) -> Result<Vec<Handle>, String> {
         let stamped = crate::identity::stamp_new(&mut entities);
         let written = self.add_batches(entities, rollback_label);
-        redraw();
+        note_unsaved_changes();
         let handles = written?;
         stamped.written(&handles);
         Ok(handles)
@@ -5126,7 +5088,7 @@ mod tests {
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -5254,7 +5216,7 @@ mod tests {
                     }
                     PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
                     PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::PushInfo(_) => PluginResponse::Ok,
                     other => panic!("unexpected request: {other:?}"),
                 })
@@ -5355,7 +5317,7 @@ mod tests {
                         let name = if ents.len() == 2000 { "first chunk" } else { "second chunk" };
                         (name, PluginResponse::Handles(vec![Handle::new(1); ents.len()]))
                     }
-                    PluginRequest::SetDirty | PluginRequest::BumpGeometry => return Ok(PluginResponse::Ok),
+                    PluginRequest::SetDirty => return Ok(PluginResponse::Ok),
                     PluginRequest::ReadXRecord { .. } => return Ok(PluginResponse::XRecordEntries(Ok(Vec::new()))),
                     PluginRequest::GetSystemVariable { .. } => return Ok(PluginResponse::SystemVariable(None)),
                     other => panic!("unexpected request: {other:?}"),
@@ -5733,7 +5695,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                     self.info.lock().unwrap().push(message);
                     A::Ok
                 }
-                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::BumpGeometry | Q::PushUndo { .. } => A::Ok,
+                Q::CloseDocumentViewV4 { .. } | Q::SetDirty | Q::PushUndo { .. } => A::Ok,
                 other => panic!("unexpected host request: {other:?}"),
             })
         }

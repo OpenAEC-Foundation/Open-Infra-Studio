@@ -161,8 +161,7 @@ impl PluginRequestSender for Drawing {
             PluginRequest::WriteRecord { .. } => PluginResponse::Bool(true),
             PluginRequest::BeginUndoGroup { .. }
             | PluginRequest::EndUndoGroup
-            | PluginRequest::SetDirty
-            | PluginRequest::BumpGeometry => PluginResponse::Ok,
+            | PluginRequest::SetDirty => PluginResponse::Ok,
             PluginRequest::RunCommand { .. } => PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             other => {
                 return Err(PluginRequestError(format!(
