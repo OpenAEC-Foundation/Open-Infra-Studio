@@ -183,9 +183,10 @@ pub struct Object {
 }
 
 pub fn is_a_line(group: &str, object: &str) -> bool {
-    let Some(words) = lines().get(group.to_ascii_uppercase().as_str()) else { return false };
-    let by_word = |said: &str| words.iter().filter(|(word, _)| said.ends_with(word)).max_by_key(|(word, _)| word.len()).map(|(_, is_line)| *is_line);
-    object.to_ascii_uppercase().rsplit(|c: char| !c.is_ascii_uppercase()).filter(|said| !said.is_empty()).find_map(by_word).unwrap_or_else(|| words.contains(&("*", true)))
+    let of_the_group = lines().get(group.to_ascii_uppercase().as_str()).map_or(&[][..], Vec::as_slice);
+    let everywhere = lines().get("*").map_or(&[][..], Vec::as_slice);
+    let by_word = |said: &str| everywhere.iter().chain(of_the_group).filter(|(word, _)| said.ends_with(word)).max_by_key(|(word, _)| word.len()).map(|(_, is_line)| *is_line);
+    object.to_ascii_uppercase().rsplit(|c: char| !c.is_ascii_uppercase()).filter(|said| !said.is_empty()).find_map(by_word).unwrap_or_else(|| of_the_group.contains(&("*", true)))
 }
 
 fn lines() -> &'static HashMap<&'static str, Vec<(&'static str, bool)>> {
@@ -193,8 +194,8 @@ fn lines() -> &'static HashMap<&'static str, Vec<(&'static str, bool)>> {
     L.get_or_init(|| {
         let mut groups: HashMap<&str, Vec<(&str, bool)>> = HashMap::new();
         for line in LINES.lines().skip(1) {
-            if let [group, word, is] = line.split('\t').collect::<Vec<_>>()[..] {
-                groups.entry(group).or_default().push((word, is == "line"));
+            if let [names, word, is] = line.split('\t').collect::<Vec<_>>()[..] {
+                names.split(',').for_each(|group| groups.entry(group).or_default().push((word, is == "line")));
             }
         }
         groups

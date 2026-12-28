@@ -13,6 +13,8 @@ pub(crate) struct Counted {
     pub(crate) whole_drawing: bool,
     as_drawn: Option<u64>,
     said_to_lag_behind: bool,
+    #[serde(default)]
+    left_out: Option<String>,
 }
 
 struct Table {
@@ -46,7 +48,7 @@ impl Table {
         }
         let handles = bridge::add_entities_handles(label(), entities)?;
         let there: Vec<EntityType> = bridge::entities(&handles)?.into_iter().flatten().collect();
-        Ok(Sheet::new(Shows::Quantities(Counted { whole_drawing, as_drawn: look(&there), said_to_lag_behind: false }), &handles))
+        Ok(Sheet::new(Shows::Quantities(Counted { whole_drawing, as_drawn: look(&there), said_to_lag_behind: false, left_out: self.left_out }), &handles))
     }
 }
 
@@ -114,6 +116,7 @@ fn words<'a>(parts: impl IntoIterator<Item = &'a EntityType>) -> Vec<&'a str> {
 enum Follows {
     Matches,
     CountedAgain(Sheet, Option<String>),
+    LeavesOut(Sheet, Option<String>),
     LagsBehind(Sheet),
 }
 
@@ -125,7 +128,9 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
     };
     let now = Table::count(at, None)?;
     if words(there) == words(now.drawn()) {
-        return Ok(Follows::Matches);
+        let as_told = now.left_out == counted.left_out;
+        let said = Counted { left_out: now.left_out.clone(), ..counted.clone() };
+        return Ok(if as_told { Follows::Matches } else { Follows::LeavesOut(Sheet { shows: Shows::Quantities(said), ..sheet.clone() }, now.left_out) });
     }
     let former: Vec<(Handle, String)> = there.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
     bridge::refuse_locked(label(), &former.iter().map(|(_, layer)| layer.clone()).collect::<Vec<_>>())?;
@@ -138,6 +143,7 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
 pub(crate) fn follow() {
     let mut sheets = beside::sheets();
     let (mut counted_again, mut lags_behind, mut left_out, mut failed) = (false, false, None, None);
+    let mut leaves_out = false;
     for sheet in &mut sheets {
         let Shows::Quantities(counted) = &sheet.shows else { continue };
         let there = match sheet.parts() {
@@ -147,16 +153,19 @@ pub(crate) fn follow() {
         match there.and_then(|there| follows(sheet, counted, &there)) {
             Ok(Follows::Matches) => {}
             Ok(Follows::CountedAgain(now, not_in_it)) => (*sheet, counted_again, left_out) = (now, true, not_in_it),
+            Ok(Follows::LeavesOut(said, not_in_it)) => (*sheet, leaves_out, left_out) = (said, true, not_in_it),
             Ok(Follows::LagsBehind(said)) => (*sheet, lags_behind) = (said, true),
             Err(why) => failed = Some(why),
         }
     }
-    if counted_again || lags_behind {
+    if counted_again || lags_behind || leaves_out {
         failed = failed.or(beside::remember(&sheets).err());
     }
     if counted_again {
         let updated = tr("De hoeveelhedenstaat is mee bijgewerkt.", "The bill of quantities was updated along with it.").to_owned();
         bridge::push_info(&left_out.iter().fold(updated, |said, left_out| format!("{said} {left_out}.")));
+    } else if let Some(left_out) = left_out {
+        bridge::push_info(&format!("{left_out}."));
     }
     if lags_behind {
         bridge::push_info(tr("Een hoeveelhedenstaat telt nog wat er eerst stond, omdat je hem zelf had veranderd of omdat hij alleen een selectie telt. Teken hem opnieuw voor de getallen van nu.", "A bill of quantities still counts what was there before, because you had changed it yourself or because it counts only a selection. Draw it again for the numbers of now."));

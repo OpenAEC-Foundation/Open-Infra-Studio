@@ -266,6 +266,7 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
             }
             (key.len() > 2).then_some(key)
         }
+        EntityType::Solid(s) => Some(poly(9, [&s.first_corner, &s.second_corner, &s.fourth_corner, &s.third_corner].map(|p| [mm(p.x), mm(p.y), mm(p.z), 0]).to_vec(), true)),
         _ => None,
     }
 }
@@ -1093,6 +1094,7 @@ fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a Enti
             found.leave_out(hole.outline, &ring, f);
             *found.net.entry(hole.outline).or_insert_with(|| area(hole.outline)) -= area(hole.handle);
         }
+        found.areas_with_holes.extend([hole.outline, hole.handle]);
         found.holes.insert(hole.handle);
     }
 }
@@ -1110,8 +1112,18 @@ impl Area<'_> {
         without(self.islands.iter().map(|island| island.edge.area), self.edge.edge.area)
     }
 
-    fn edges_without_an_outline(&self) -> f64 {
-        std::iter::once(&self.edge).chain(&self.islands).filter(|edge| edge.handle == self.hatch).map(Drawn::length).sum()
+    fn without_an_outline<'e>(&self, edges: impl IntoIterator<Item = &'e Drawn<'e>>) -> f64 {
+        edges.into_iter().filter(|edge| edge.handle == self.hatch).map(Drawn::length).sum()
+    }
+
+    fn is_a_line(&self) -> bool {
+        let [_, _, group, object] = self.object;
+        nlcs::is_a_line(group, object)
+    }
+
+    fn left_open<'e>(&'e self, others: &'e [&Area], f: f64) -> impl Iterator<Item = &'e Drawn<'e>> {
+        let is_filled = move |island: &Drawn| others.iter().any(|other| other.hatch != self.hatch && other.edge.is_same_as(island, f));
+        self.islands.iter().filter(move |island| !is_filled(island))
     }
 }
 
@@ -1159,7 +1171,7 @@ fn touch(a: [f64; 4], b: [f64; 4], slack: f64) -> bool {
     (0..2).all(|axis| a[axis] <= b[axis + 2] + slack && b[axis] <= a[axis + 2] + slack)
 }
 
-fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> Vec<Option<Handle>> {
+fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> Vec<Option<(Handle, f64)>> {
     let mut by_object: HashMap<[String; 4], Vec<&EntityType>> = parts.iter().map(|part| (part.object.clone(), Vec::new())).collect();
     for e in entities {
         if let Some(drawn) = by_object.get_mut(&object_drawn_by(e)) {
@@ -1184,7 +1196,7 @@ fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityT
             outlines[larger..].iter().find(holds).map(|around| (around.outline.handle, around.outline.edge.area))
         };
         let (outline, size) = nearest(open)?;
-        nearest(hatched).is_none_or(|(_, nearer)| nearer >= size).then_some(outline)
+        nearest(hatched).is_none_or(|(_, nearer)| nearer >= size).then_some((outline, size))
     };
     parts.iter().map(within).collect()
 }
@@ -1194,6 +1206,7 @@ struct Fills {
     left_out: HashMap<Handle, u64>,
     drawn_twice: HashSet<Handle>,
     holes: HashSet<Handle>,
+    areas_with_holes: HashSet<Handle>,
     hatched_within: HashMap<Handle, f64>,
     hatched: HashMap<Handle, f64>,
     without_an_outline: HashMap<Handle, f64>,
@@ -1233,7 +1246,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
             by_object.entry(object_drawn_by(e)).or_default().push(drawn);
         }
     }
-    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new(), without_an_outline: HashMap::new() };
+    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), areas_with_holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new(), without_an_outline: HashMap::new() };
     let mut parts: Vec<Area> = Vec::new();
     let mut outlined: HashMap<Handle, usize> = HashMap::new();
     let mut without_outline: HashMap<_, Vec<([f64; 4], usize)>> = HashMap::new();
@@ -1309,11 +1322,24 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
     parts.retain(|part| !symbols.contains(&part.counted_by));
     let areas = entities.filter(|e| !symbols.contains(&e.common().handle));
     let within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
-    for (part, within) in parts.iter().zip(within) {
-        match within {
-            Some(outline) => *found.hatched_within.entry(outline).or_default() += part.filled(),
-            None => *found.without_an_outline.entry(part.counted_by).or_default() += part.edges_without_an_outline(),
+    let mut together: HashMap<Handle, Vec<&Area>> = HashMap::new();
+    for (part, within) in parts.iter().zip(&within) {
+        if let Some((outline, _)) = within {
+            together.entry(*outline).or_default().push(part);
         }
+    }
+    for (part, within) in parts.iter().zip(within) {
+        let of_the_outline = within.map(|(outline, size)| (outline, size, &together[&outline][..])).filter(|(_, size, others)| {
+            !part.is_a_line() || others.iter().map(|other| other.edge.edge.area).sum::<f64>() >= size * (1.0 - LOST_BETWEEN_CORNERS)
+        });
+        let edges = match of_the_outline {
+            Some((outline, _, others)) => {
+                *found.hatched_within.entry(outline).or_default() += part.filled() + part.left_open(others, f).map(|island| island.edge.area).sum::<f64>();
+                part.without_an_outline(part.left_open(others, f))
+            }
+            None => part.without_an_outline(std::iter::once(&part.edge).chain(&part.islands)),
+        };
+        *found.without_an_outline.entry(part.counted_by).or_default() += edges;
     }
     let mut taken: HashSet<Handle> = outlined.into_keys().collect();
     for on in inner {
@@ -1553,7 +1579,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.symbols += pieces;
             continue;
         }
-        let goes_around_an_area = closed && (matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || !row.lines_by_nature);
+        let goes_around_an_area = closed && (matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || !row.lines_by_nature || fills.areas_with_holes.contains(&c.handle));
         if goes_around_an_area {
             row.perimeter += len / f;
         } else {
@@ -2103,13 +2129,31 @@ mod tests {
         let block = |[x0, y0, x1, y1]: [f64; 4]| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         let hatch = |rings: &[[f64; 4]]| EntityType::Hatch(Box::new(crate::plannen::hatch(&rings.iter().map(|ring| block(*ring)).collect::<Vec<_>>(), true, 1.0)));
         let solid = EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(4.0, 0.0, 0.0), Vector3::new(0.0, 3.0, 0.0), Vector3::new(4.0, 3.0, 0.0)));
+        let with_a_hole = |[outer, hole]: [Vec<[f64; 2]>; 2]| {
+            let area = crate::gis::vector::AreaId::of([&outer, &hole]);
+            let marked = |ring: Vec<[f64; 2]>, part: Part| {
+                let mut e = crate::emit::polylines(&[(ring, true)], "0", 1.0, None).remove(0);
+                part.mark(&mut e);
+                (e, "G")
+            };
+            vec![marked(outer, Part::Outline(area)), marked(hole, Part::Hole(area))]
+        };
         let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
         let (paving, kerb, building) = ("N-WE-VH-OPENVERHARDING_TEGEL", "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND", "N-WE-OG-BEBOUWING");
         let cases = [
             ("two hatches that share an outline", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
             ("a kerb filled around a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 8.0, 96.0), "m"),
             ("a run of kerb with a filled piece beside it", kerb, vec![(line((0.0, 20.0), (30.0, 20.0), "0"), "G"), (hatch(&[[0.0, 0.0, 2.0, 2.0]]), "A")], (30.0, 8.0, 4.0), "m"),
-            ("a solid", paving, vec![(solid, "A")], (0.0, 14.0, 12.0), "m²"),
+            ("a solid", paving, vec![(solid.clone(), "A")], (0.0, 14.0, 12.0), "m²"),
+            ("a solid drawn twice", paving, vec![(solid.clone(), "A"), (solid, "A")], (0.0, 14.0, 12.0), "m²"),
+            ("two hatches that share an outline, one with a hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 48.0, 96.0), "m²"),
+            ("two hatches that share an outline, and one in the hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a kerb filled by two hatches, one with a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (40.0, 8.0, 96.0), "m"),
+            ("a closed fence with a filled piece in it", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", vec![(square(0.0), "G"), (hatch(&[[4.0, 1.0, 6.0, 3.0]]), "A")], (40.0, 8.0, 4.0), "m"),
+            ("the edges of a gutter", "N-WE-VH-GOOT_BSS_VOORKANT", vec![(square(0.0), "G")], (40.0, 0.0, 0.0), "m"),
+            ("the crest of a slope", "N-WE-GW-TALUD_KRUIN", vec![(square(0.0), "G")], (40.0, 0.0, 0.0), "m"),
+            ("paving of clinkers", "N-WE-VH-OPENVERHARDING_STRAATBAKSTEEN", vec![(square(0.0), "G")], (0.0, 40.0, 100.0), "m²"),
+            ("a hedge drawn as an area with an opening", "N-GV-GR-HAAG", with_a_hole([[0.0, 0.0, 20.0, 5.0], [1.0, 1.0, 19.0, 4.0]].map(block)), (0.0, 92.0, 46.0), "m²"),
             ("buildings in 3D with a line", building, vec![(body(), "G"), (body(), "G"), (body(), "G"), (line((0.0, 0.0), (5.0, 0.0), "0"), "G")], (5.0, 0.0, 0.0), "st"),
             ("lines with one building in 3D", building, vec![(body(), "G"), (line((0.0, 0.0), (5.0, 0.0), "0"), "G"), (line((0.0, 1.0), (5.0, 1.0), "0"), "G")], (10.0, 0.0, 0.0), "m"),
         ];
