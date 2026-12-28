@@ -40,8 +40,7 @@ fn stands_beside(theirs: &str, ours: &str, author: &str, here: &Kinds) -> String
 }
 
 fn improved(theirs: &str, ours: &str) -> String {
-    format!("{theirs} · {} {ours}. {}", tr("deze soort is veranderd zonder nieuwe revision; het programma bewaart de verandering als", "this kind changed without a new revision; the program keeps the change as"),
-        tr("Wat er al staat, houdt de eerdere uitleg.", "What is already there keeps the earlier definition."))
+    format!("{theirs} · {} {ours}", tr("deze soort is veranderd zonder nieuwe revision; het programma bewaart de verandering als", "this kind changed without a new revision; the program keeps the change as"))
 }
 
 pub fn settle(form: &Form, here: &Kinds, before: &[Form]) -> Result<(Form, Vec<String>), String> {

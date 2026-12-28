@@ -186,8 +186,12 @@ impl Here {
     }
 
     fn revision_for(&self, r: &Record, offered: &str) -> String {
-        let enough = without_revision(&r.kind) != without_revision(offered) || self.kinds.get(&r.kind).is_some_and(|own| own.describes(r));
+        let enough = without_revision(&r.kind) != without_revision(offered) || self.kinds.get(&r.kind).is_some_and(|own| own.describes(r)) && !self.improves(r, offered);
         if enough { r.kind.clone() } else { offered.to_string() }
+    }
+
+    fn improves(&self, r: &Record, offered: &str) -> bool {
+        self.kinds.get(offered).zip(self.kinds.get(&r.kind)).is_some_and(|(new, own)| new.revision > own.revision && !Kinds::ships(new) && new.describes(r))
     }
 
     fn labelled(&self, kind: &str, r: &Record) -> String {
@@ -907,12 +911,12 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
                 d.properties.retain(|(property, _, _)| !r.unread(property, Layer::Supplied));
-                if d.none() {
-                    continue;
-                }
-                let renewed = only_new_readings(here.kinds.get(&r.kind), &d);
                 let after = with_taken(r, &d);
                 let kind = here.revision_for(&after, &news[*j].kind);
+                if d.none() && kind == r.kind {
+                    continue;
+                }
+                let renewed = !d.none() && only_new_readings(here.kinds.get(&r.kind), &d);
                 let relabelled = (kind != r.kind).then(|| (here.labelled(&r.kind, r), here.labelled(&kind, &after))).filter(|(old, new)| old != new);
                 items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind, relabelled, source: news[*j].identifier.clone(), conflicts: conflicts(t, r, &d), own: own_work(r) || edited_unanswered(t), designed: designed(r, &d), difference: d, shape_stays: false, renewed });
             }
@@ -1273,6 +1277,9 @@ fn item_line(here: &Here, it: &Item) -> String {
             if let Some((old, new)) = &it.relabelled {
                 let word = |w: &String| if w.is_empty() { tr("leeg", "empty").to_owned() } else { w.clone() };
                 parts.push(format!("{} {} → {}", tr("label in de plattegrond", "label in the plan"), word(old), word(new)));
+            }
+            if parts.is_empty() {
+                parts.push(format!("{} {}", tr("de soort is verbeterd:", "the kind was improved:"), it.kind));
             }
             if it.shape_stays {
                 parts.push(tr("de nieuwe vorm valt buiten wat je van de bron neemt, dus de vorm blijft zoals hij is", "the new shape falls outside what you take from the source, so the shape stays as it is").into());

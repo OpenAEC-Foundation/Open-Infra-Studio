@@ -1518,7 +1518,7 @@ impl Form {
         let stamped = self.check.as_ref().map(|check| &check.kinds).filter(|kinds| !kinds.is_empty());
         self.missing_kind().is_none() && match stamped {
             Some(stamped) => *stamped == self.digests_of_its_kinds(),
-            None => Kinds::shipped().is_ok_and(|shipped| self.kinds.iter().all(|kind| shipped.get(&kind.id()) == Some(kind))),
+            None => self.kinds.iter().all(Kinds::ships),
         }
     }
 

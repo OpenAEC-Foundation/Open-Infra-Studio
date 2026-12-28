@@ -75,6 +75,10 @@ fn own_kind_files() -> PathBuf {
     folder(true).join("kinds")
 }
 
+fn kind_file(id: &str) -> PathBuf {
+    own_kind_files().join(format!("{id}.json"))
+}
+
 const LARGEST_KIND: u64 = 1 << 20;
 
 pub(super) fn read_kind(path: &Path) -> Result<Kind, String> {
@@ -150,7 +154,7 @@ pub fn pointed_at(path: &Path) -> Result<(Form, Option<String>), String> {
 }
 
 fn install(kinds_of_the_form: &Kinds, here: &Kinds) -> Result<Vec<PathBuf>, String> {
-    let new: Vec<(PathBuf, &Kind)> = kinds_of_the_form.iter().filter(|kind| here.get(&kind.id()).is_none()).map(|kind| (own_kind_files().join(format!("{}.json", kind.id())), kind)).collect();
+    let new: Vec<(PathBuf, &Kind)> = kinds_of_the_form.iter().filter(|kind| here.get(&kind.id()).is_none()).map(|kind| (kind_file(&kind.id()), kind)).collect();
     if let Some((path, _)) = new.iter().find(|(path, _)| path.exists()) {
         return Err(format!("{} · {}", path.display(), tr("dit bestand staat er al maar is niet als soort te lezen; herstel het of haal het weg", "this file is already there but cannot be read as a kind; repair it or remove it")));
     }
@@ -209,7 +213,10 @@ fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result
     }
     let as_written = revision == form.revision && settled.kind_names == form.kind_names && settled.digests_of_its_kinds() == form.digests_of_its_kinds();
     let kinds = install(&settled.kinds, &here)?;
-    said.extend(kinds.iter().map(|path| format!("{} · {} {}", path.file_stem().unwrap_or_default().to_string_lossy(), tr("deze soort is gekopieerd; vanaf nu telt dit bestand:", "this kind was copied; from now on this file counts:"), path.display())));
+    said.extend(settled.kinds.iter().map(|kind| (kind.id(), kind_file(&kind.id()))).filter(|(_, path)| path.exists()).map(|(id, path)| {
+        let copied = if kinds.contains(&path) { tr("deze soort is gekopieerd; vanaf nu telt dit bestand:", "this kind was copied; from now on this file counts:") } else { tr("deze soort was hier al; dit bestand telt:", "this kind was already here; this file counts:") };
+        format!("{id} · {copied} {}", path.display())
+    }));
     Ok((Saved { form: Form { revision, ..if as_written { form.clone() } else { settled } }, path, kinds, said }, as_written))
 }
 

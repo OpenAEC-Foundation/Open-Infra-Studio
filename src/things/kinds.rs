@@ -1133,10 +1133,15 @@ fn compiled_in() -> Result<Kinds, String> {
     Kinds::default().with(kinds)
 }
 
+static SHIPPED: LazyLock<Result<Kinds, String>> = LazyLock::new(compiled_in);
+
 impl Kinds {
     pub fn shipped() -> Result<Kinds, String> {
-        static KINDS: LazyLock<Result<Kinds, String>> = LazyLock::new(compiled_in);
-        KINDS.clone()
+        SHIPPED.clone()
+    }
+
+    pub fn ships(kind: &Kind) -> bool {
+        SHIPPED.as_ref().is_ok_and(|shipped| shipped.get(&kind.id()) == Some(kind))
     }
 
     pub fn with(mut self, more: Vec<Kind>) -> Result<Kinds, String> {
