@@ -465,8 +465,11 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("as {} overgeslagen: {error}", "alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
-        let nothing = crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file");
-        return Err(if out.warnings.is_empty() { nothing.into() } else { format!("{nothing}: {}", first_few(&out.warnings, "; ")) });
+        return Err(if out.warnings.is_empty() {
+            crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file").into()
+        } else {
+            trf!("er is niets ingelezen: {}", "nothing was read: {}", first_few(&out.warnings, "; "))
+        });
     }
     if let Some(crs) = child(root, "CoordinateSystem") {
         out.stated_systems = stated_systems(crs);
@@ -1111,8 +1114,8 @@ mod tests {
     fn a_landxml_with_nothing_readable_says_why() {
         let text = "<LandXML><CgPoints><CgPoint name=\"bad\">bad</CgPoint></CgPoints></LandXML>";
         assert_eq!(parse(text).unwrap_err(), crate::lang::tr(
-            "geen punten, oppervlakken of assen in dit LandXML-bestand: punt bad overgeslagen: ongeldig getal 'bad'",
-            "no points, surfaces or alignments in this LandXML file: point bad skipped: invalid number 'bad'",
+            "er is niets ingelezen: punt bad overgeslagen: ongeldig getal 'bad'",
+            "nothing was read: point bad skipped: invalid number 'bad'",
         ));
     }
 
