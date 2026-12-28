@@ -424,11 +424,14 @@
   "name": "infra_ifc_export"
  },
  {
-  "description": "Ask the objects of the drawing by a property they carry (3D BAG buildings, BGT, placed objects, other imported data): which are higher than 15 m, how many homes, how much flat roof. Then select, colour or label them, or draw a table. Without property: every property there is, with unit and for how many objects it is known. Unknown is counted apart, never as 0.",
+  "description": "Ask the objects of the drawing by a property they carry (3D BAG buildings, BGT, placed objects, other imported data): which are higher than 15 m, how many homes, how much flat roof. Then select, colour or label them, or draw a table. Without property: every property there is, with unit and for how many objects it is known. Unknown is counted apart, never as 0. Colour also puts a legend in the drawing; uncolour takes both back.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "property": {
+     "type": "string"
+    },
+    "group": {
      "type": "string"
     },
     "min": {
@@ -451,6 +454,7 @@
       "colour",
       "uncolour",
       "label",
+      "unlabel",
       "table"
      ]
     },

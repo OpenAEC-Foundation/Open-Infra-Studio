@@ -52,11 +52,11 @@ pub fn cover(e: &mut EntityType, shown: Color) {
     common.extended_data.upsert_record(record);
 }
 
-pub fn uncover(e: &mut EntityType) -> bool {
+pub fn uncover(e: &mut EntityType) {
     let own = own(e);
     let common = e.common_mut();
     common.color = own;
-    common.extended_data.remove_record(APP).is_some()
+    common.extended_data.remove_record(APP);
 }
 
 pub fn give(e: &mut EntityType, own: Color) {

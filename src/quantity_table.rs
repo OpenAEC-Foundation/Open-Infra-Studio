@@ -65,7 +65,7 @@ pub(crate) fn place(at: [f64; 2]) -> Result<String, String> {
     })
 }
 
-fn corner(there: &[EntityType]) -> Option<[f64; 2]> {
+pub(crate) fn corner(there: &[EntityType]) -> Option<[f64; 2]> {
     there.iter().find_map(|e| if let EntityType::Line(line) = e { Some([line.start.x, line.start.y]) } else { None })
 }
 

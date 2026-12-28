@@ -598,14 +598,15 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; in the unit of the project.", args: &[] },
     Cmd {
         name: "GIS_PROPERTY",
-        doc: "Ask the objects of the drawing by a property they carry (3D BAG buildings, BGT, placed objects and other imported data): which ones, how many, how much together; then select, colour or label them, or draw a table. Without property: every property there is, with its unit and for how many objects it is known. What is not known is counted apart, never as 0. uncolour gives the own colours back.",
+        doc: "Ask the objects of the drawing by a property they carry (3D BAG buildings, BGT, placed objects and other imported data): which ones, how many, how much together; then select, colour or label them, or draw a table. Without property: every property there is, with its unit and for how many objects it is known. What is not known is counted apart, never as 0. Colour also puts a legend in the drawing; uncolour takes both back, unlabel takes the labels away, window opens the window with this property.",
         args: &[
             k("property", "PROPERTY", Ty::Text, "Name or key of the property, for example Height, Homes, bouwjaar"),
+            k("group", "GROUP", Ty::Text, "Only this kind of object, as the answer without property names it"),
             k("min", "MIN", Ty::Num, "Only this much or more, in the unit of the property"),
             k("max", "MAX", Ty::Num, "Only this much or less"),
             k("is", "IS", Ty::Text, "Only these values, several with ;"),
-            k("do", "DO", Ty::Choice(&["tell", "select", "colour", "uncolour", "label", "table"]), "Default tell: only the answer"),
-            k("at", "AT", Ty::Point, "Top left corner of the table (project coordinates); default beside the project area"),
+            k("do", "DO", Ty::Choice(&["tell", "select", "colour", "uncolour", "label", "unlabel", "table", "window"]), "Default tell: only the answer"),
+            k("at", "AT", Ty::Point, "Top left corner of the table (project coordinates); default below the project area, or where that table stands"),
             f("selection", "SELECTIE", "Only among what is selected"),
         ],
     },

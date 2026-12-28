@@ -92,6 +92,7 @@ fn icon(name: &str) -> egui::Image<'static> {
         "axis" => include_str!("../../assets/as.svg"),
         "services" => include_str!("../../assets/services.svg"),
         "compare" => include_str!("../../assets/vergelijken.svg"),
+        "property" => include_str!("../../assets/eigenschap.svg"),
         _ => include_str!("../../assets/list.svg"),
     };
     let bytes = svg.replace("currentColor", "#dfe5ea").into_bytes();
@@ -1065,6 +1066,7 @@ pub struct App {
     svc: services::ServicesPage,
     planning: super::planning::PlanningPage,
     compare: super::compare::ComparePage,
+    property: super::property::PropertyPage,
 }
 
 #[cfg(test)]
@@ -1599,6 +1601,7 @@ impl App {
             svc: Default::default(),
             planning: Default::default(),
             compare: Default::default(),
+            property: Default::default(),
         }
     }
 
@@ -1679,6 +1682,10 @@ impl App {
                     Tab::Hoeveelheden => self.start_quantities(),
                     _ => {}
                 }
+            }
+            UiMsg::Property { property, only_selected } => {
+                self.tab = Tab::Property;
+                self.property.open(property, only_selected);
             }
             UiMsg::Compare { path, draw } => {
                 self.tab = Tab::Compare;
@@ -4206,7 +4213,14 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 }
 
 impl App {
+    pub(super) fn is_small(&self) -> bool {
+        self.tab == Tab::Property
+    }
+
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
+        if self.is_small() {
+            return self.property.ui(ui);
+        }
         let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
         self.raster_polled(now.as_ref());
@@ -4357,6 +4371,7 @@ impl App {
                     Tab::Localisation => self.localisation_page(ui),
                     Tab::Planning => self.planning.page(ui),
                     Tab::Compare => self.compare.page(ui),
+                    Tab::Property => {}
                 }
             });
         });

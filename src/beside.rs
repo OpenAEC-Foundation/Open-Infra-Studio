@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use ocs_plugin_api::host::codec::types::Vector3;
-use ocs_plugin_api::host::codec::{EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -17,6 +17,8 @@ const CLEAR_OF_THE_AREA_MM: f64 = 15.0;
 pub(crate) enum Shows {
     Profile(String),
     Quantities(Counted),
+    Legend,
+    ByProperty(String),
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -34,6 +36,8 @@ impl Sheet {
         match &self.shows {
             Shows::Profile(name) => format!("{} {name}", tr("lengteprofiel", "longitudinal profile")),
             Shows::Quantities(_) => tr("hoeveelhedenstaat", "bill of quantities").to_owned(),
+            Shows::Legend => tr("legenda", "legend").to_owned(),
+            Shows::ByProperty(title) => tr_format!("tabel {title}", "table {title}"),
         }
     }
 
@@ -98,6 +102,17 @@ fn free_spot_under(area: Rect, size: XY, gap: f64, taken: &[Rect]) -> Rect {
     }
 }
 
+fn gap(unit_factor: f64) -> f64 {
+    CLEAR_OF_THE_AREA_MM * crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit_factor
+}
+
+pub(crate) fn free_spot(drawing: &CadDocument, size: XY, unit_factor: f64) -> Option<XY> {
+    let taken: Vec<Rect> = drawing.model_space_entities().filter_map(covered).collect();
+    let area = bridge::site().map(|site| site.drawing_rect(unit_factor)).or_else(|| taken.iter().copied().reduce(around))?;
+    let spot = free_spot_under(area, size, gap(unit_factor), &taken);
+    Some([spot[0], spot[3]])
+}
+
 struct Standing {
     name: String,
     grows: bool,
@@ -136,8 +151,7 @@ impl Way {
         let standing = sheets.iter().map(|sheet| Ok(Standing { name: sheet.name(), grows: sheet.grows(), parts: sheet.parts()? })).collect::<Result<Vec<_>, String>>()?;
         let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
         let drawn: Vec<EntityType> = drawing.model_space_entities().cloned().collect();
-        let gap = CLEAR_OF_THE_AREA_MM * crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit_factor;
-        Ok(Way(moves(standing, &drawn, before, now, gap)))
+        Ok(Way(moves(standing, &drawn, before, now, gap(unit_factor))))
     }
 
     pub(crate) fn is_free(&self) -> bool {
