@@ -304,7 +304,10 @@ pub fn why_not_checked(form: &Form, text: &str) -> Option<String> {
     } else if digest.is_none() || digest != form_file::digest(text).as_ref() {
         Some(changed())
     } else if let Some(kind) = form.missing_kind() {
-        Some(format!("{} {kind}", tr("Het bestand van deze soort is er niet:", "The file of this kind is not here:")))
+        Some(match store::why_not_read(kind) {
+            Some(why) => format!("{} {why}", tr("Het bestand van deze soort is er wel, maar is niet te lezen:", "The file of this kind is here, but cannot be read:")),
+            None => format!("{} {kind}", tr("Het bestand van deze soort is er niet:", "The file of this kind is not here:")),
+        })
     } else {
         (!form.has_the_kinds_of_its_check()).then(|| other_kinds(form))
     }
@@ -866,7 +869,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
     }
     let strict::Findings { failures, doubts, only_around_the_sample, not_checked } = findings;
     let passed = failures.is_empty() && verdict.green;
-    let answer = json!({
+    let mut answer = json!({
         "form": form.id,
         "file": path,
         "filled_by": filler,
@@ -909,6 +912,12 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
     check["kinds"] = json!(form.digests_of_its_kinds());
     if form.kinds.iter().next().is_none() {
         check.as_object_mut().map(|check| check.remove("kinds"));
+    }
+    let before = form_file::stored(&text, &form.kinds.clone().beneath(store::kinds())).ok().filter(|before| store::is_installed(&path) && before.check.as_ref().and_then(|check| check.digest.as_ref()) == form_file::digest(&text).as_ref());
+    if before.is_some_and(|before| before.reads_as() != form.reads_as()) {
+        document["revision"] = json!(form.revision + 1);
+        answer["revision"] = document["revision"].clone();
+        answer["revision_said"] = json!(format!("{} {}: {}", tr("dit formulier heeft nu revision", "this form now has revision"), form.revision + 1, tr("het leest de bron voortaan met een andere uitleg van de soort; GIS_UPDATE biedt de verandering aan in tekeningen met deze bron", "from now on it reads the source with another definition of the kind; GIS_UPDATE offers the change in drawings with this source")));
     }
     let digest = form_file::digest_of(&document);
     let check = &mut document["check"];
@@ -1027,7 +1036,7 @@ fn unshown_licence() -> String {
 }
 
 fn changed() -> String {
-    tr("Het formulier is veranderd sinds de controle; laat het opnieuw controleren.", "The form changed since the check; have it checked again.").to_owned()
+    tr("De controle past niet meer bij dit formulier: het is daarna veranderd, of dit is een nieuwere versie van het programma die het anders leest. Laat het opnieuw controleren.", "The check no longer fits this form: it was changed afterwards, or this is a newer version of the program that reads it differently. Have it checked again.").to_owned()
 }
 
 fn other_kinds(form: &Form) -> String {

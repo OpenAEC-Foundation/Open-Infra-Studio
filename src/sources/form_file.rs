@@ -288,7 +288,14 @@ fn revisions_of(value: &Value) -> Revisions {
 }
 
 pub fn accepted_before(text: &str, kinds: &Kinds) -> Option<form::Form> {
-    written(serde_json::from_str(text).ok()?, kinds, Revisions::Checked).ok()
+    written(serde_json::from_str(text).ok()?, kinds, Revisions::Drawn).ok()
+}
+
+pub fn kinds_named_in(text: &str) -> Vec<String> {
+    let form: Value = serde_json::from_str(text).unwrap_or_default();
+    let layers = form["layers"].as_array().into_iter().flatten().map(|layer| &layer["meaning"]);
+    let named = std::iter::once(&form["meaning"]).chain(layers).flat_map(|meaning| std::iter::once(&meaning["kind"]).chain(meaning["kind_from"]["map"].as_object().into_iter().flat_map(|map| map.values())));
+    named.filter_map(|kind| kind.as_str().map(str::to_owned)).collect()
 }
 
 pub fn stored(text: &str, kinds: &Kinds) -> serde_json::Result<form::Form> {

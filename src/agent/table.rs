@@ -491,6 +491,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("take", "TAKE", Ty::Text, "all, new, changed, gone, measured (objects of which only the measured values are new), shape, kind:<kind> or property:<name>, several with ;"),
             k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
             k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),
+            k("reference", "REFERENCE", Ty::Choice(&["new"]), "new: also when the source now gives its heights relative to another reference than the objects in the drawing; then take all"),
             k("gone", "GONE", Ty::Choice(&["remove"]), "remove: also remove objects with own work that the supplier no longer has"),
             k("resolution", "RESOLUTION", Ty::Num, "Heights and images: fetch them again at this size, metres per height point or pixel; default as they were placed"),
             ESTIMATE,
