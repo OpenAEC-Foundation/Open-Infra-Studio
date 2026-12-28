@@ -3817,6 +3817,8 @@ fn linked_elements(elements: &[(Recorded, Links)]) -> Result<HashSet<Handle>, St
     Ok(linked)
 }
 
+const UNKNOWN_TO_STORED_PRINTS: [&str; 6] = ["subentity", "seqend_data", "seqend_line_weight", "stored_class", "empty_style_type", "empty_base_style_type"];
+
 pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
     fn mix(hash: &mut u64, bytes: &[u8]) {
         for byte in bytes {
@@ -3827,7 +3829,8 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         match value {
             serde_json::Value::Object(map) => {
                 for (key, value) in map {
-                    if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") {
+                    let vertex_pen = key == "line_weight" && map.contains_key("subentity");
+                    if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") || vertex_pen || UNKNOWN_TO_STORED_PRINTS.contains(&key.as_str()) {
                         continue;
                     }
                     mix(hash, key.as_bytes());
@@ -6625,6 +6628,38 @@ mod layer_group_tests {
             let reads = drawing.reads.lock().unwrap();
             assert!(reads.len() > 1 && reads.iter().all(|size| *size <= batch_bytes() as u64), "{reads:?}");
         });
+    }
+
+    #[test]
+    fn an_import_drawn_by_an_earlier_version_keeps_its_prints() {
+        use ocs_plugin_api::host::codec::{entities::{Insert, Mesh, Polyline2D, Polyline3D, RasterImage, Vertex2D}, Circle, Text, Vector3};
+        let photo = RasterImage::with_size("map.png", Vector3::new(155_000.0, 463_000.0, 0.0), 800.0, 600.0, 200.0, 150.0);
+        let kerb = Polyline3D::from_points(vec![Vector3::new(105_000.0, 425_000.0, 1.0), Vector3::new(105_010.0, 425_000.0, 1.25)]);
+        let mut old_line = Polyline2D::new();
+        old_line.vertices = [[0.0, 0.0], [12.5, 7.25]].map(|[x, y]| Vertex2D::new(Vector3::new(x, y, 0.0))).into();
+        let mut text = Text::default();
+        text.value = "Kerkstraat".into();
+        let mut circle = Circle::default();
+        circle.radius = 0.25;
+        let mut mesh = Mesh::default();
+        mesh.vertices = vec![Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 1.5), Vector3::new(0.0, 1.0, 2.0)];
+        let ring = vec![[0.0, 0.0], [12.5, 0.0], [12.5, 7.25], [0.0, 7.25]];
+        let drawn = [
+            EntityType::RasterImage(photo),
+            EntityType::Polyline3D(kerb),
+            EntityType::Polyline2D(old_line),
+            EntityType::Insert(Insert::new("boom", Vector3::new(1.0, 2.0, 0.0))),
+            EntityType::Text(text),
+            EntityType::Circle(circle),
+            EntityType::Mesh(mesh),
+            polyline("0", true),
+            EntityType::Hatch(Box::new(crate::plannen::hatch(std::slice::from_ref(&ring), false, 1.0))),
+        ];
+        let in_v2026_52_5 = [
+            314079189889090699, 5585681741216672627, 15618725505501301260, 12666737119750700713, 344080676443408045,
+            12440664123693410787, 15458813012852724973, 2037249312229668229, 9529754525977326251,
+        ];
+        assert_eq!(drawn.each_ref().map(geometry_print), in_v2026_52_5);
     }
 
     #[test]
