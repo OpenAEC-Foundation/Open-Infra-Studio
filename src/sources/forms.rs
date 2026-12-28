@@ -1066,7 +1066,7 @@ fn kind_json(kind: &Kind) -> Json {
         let mut said = json!({"type": p.value_type()});
         if let Some(q) = p.quantity {
             said["quantity"] = json!(q);
-            said["units"] = json!(q.units());
+            said["units"] = json!(p.units_it_reads());
         }
         if !p.terms.is_empty() {
             said["terms"] = json!(p.terms);
@@ -1193,7 +1193,7 @@ fn levels_and_numbers() -> Json {
         "decimal": "for a number written as text: \",\" or \".\", the sign before the decimals. 1.234,56 with \",\" is 1234.56; the other sign, a space or an apostrophe separates thousands, always three digits; 2.5 therefore stays 2.5, for a supplier who mixes the two. Left out, 1.234 is read as 1.234 and 1.234,56 is unreadable",
         "classes": "for a number the supplier gives as a class, such as «6 to 9 m»: \"from\": \"<field>\", \"classes\": {\"6 to 9 m\": 6, \"above 24 m\": 24} with unit. Use it twice, once for the property that holds the least and once for the one that holds the most, such as height_least and height_most of a tree; null where the class is open on that side. Never put the middle of a class in height",
         "third_coordinate": "for a number of a point or a line, such as the depth of an earthquake: \"geometry\": \"z\" instead of from, with unit, and sign: same when a positive third coordinate is a positive value of the property, opposite when it counts the other way. Give the supplier's words at properties.<name>.unit and properties.<name>.sign",
-        "date": "for a property of type date: \"date\": \"iso\" for 2026-12-28T13:33:26Z, 2026-12-28 13:33 or 2026-12-28, \"epoch_s\" or \"epoch_ms\" for seconds or milliseconds since 1970, with the supplier's words at properties.<name>.date. A time without an offset stays without one. An expected value is written as iso",
+        "date": "for a property of type date: \"date\": \"iso\" for 2026-12-28T13:33:26Z, 2026-12-28 13:33 or 2026-12-28, \"epoch_s\" or \"epoch_ms\" for seconds or milliseconds since 1970, or a pattern for another way of writing: \"%d/%m/%Y %H:%M:%S\" (%y for two digits of the year, %b for Jan, %I with %p for a clock of 12 hours, %z for an offset), with the supplier's words at properties.<name>.date. A time without an offset stays without one. An expected value is written as iso",
         "level_in_the_geometry": "for an elevation of a point or a line: \"geometry\": \"z\" instead of from, with unit and datum: the height that stands in the coordinates themselves. A line gets it only when all its points have the same height, such as a contour; otherwise it stays unknown",
     })
 }
@@ -1473,10 +1473,10 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
         let mut source = PropertySource { from: Some(field.name.clone()), ..PropertySource::default() };
         meaning.evidence.insert(format!("properties.{name}"), field_evidence(field));
         if number && property.quantity.is_some() {
-            match propose::unit(field) {
+            match propose::unit(field, property) {
                 Some((unit, _)) => {
-                    source.unit = Some(unit);
-                    let words = [field.alias.as_deref(), field.description.as_deref()].into_iter().flatten().find(|t| quote(t, &serde_json::to_value(unit).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()));
+                    let words = [field.alias.as_deref(), field.description.as_deref()].into_iter().flatten().find(|t| quote(t, unit.text()));
+                    source.unit = Some(unit.clone());
                     meaning.evidence.insert(format!("properties.{name}.unit"), Evidence::words(words.map_or_else(|| field.name.clone(), str::to_owned), format!("field {}", field.name)));
                 }
                 None => questions.push(question(format!("properties.{name}.unit"), format!("{} «{}» ({name})? {}", tr("In welke eenheid geeft de leverancier", "In what unit does the supplier give"), field.name, tr("De naam en beschrijving van het veld zeggen het niet.", "The field's name and description do not say.")), Vec::new())),
@@ -1496,7 +1496,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             source.date = moment::guess(&seen);
             if source.date != Some(DateFrom::Iso) {
                 let example = seen.first().map(Json::to_string).unwrap_or_default();
-                questions.push(question(format!("properties.{name}.date"), format!("{} «{}», {} {example}? {}", tr("Hoe schrijft de leverancier", "How does the supplier write"), field.name, tr("zoals", "such as"), tr("date is iso, epoch_s of epoch_ms (seconden of milliseconden sinds 1970); geef zijn woorden als bewijs.", "date is iso, epoch_s or epoch_ms (seconds or milliseconds since 1970); give its words as evidence.")), Vec::new()));
+                questions.push(question(format!("properties.{name}.date"), format!("{} «{}», {} {example}? {}", tr("Hoe schrijft de leverancier", "How does the supplier write"), field.name, tr("zoals", "such as"), tr("date is iso, epoch_s of epoch_ms (seconden of milliseconden sinds 1970), of een patroon zoals %d/%m/%Y %H:%M; geef zijn woorden als bewijs.", "date is iso, epoch_s or epoch_ms (seconds or milliseconds since 1970), or a pattern such as %d/%m/%Y %H:%M; give its words as evidence.")), Vec::new()));
             }
         }
         if property.value_type() == ValueType::Term {

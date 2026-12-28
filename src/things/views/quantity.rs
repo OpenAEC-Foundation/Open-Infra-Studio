@@ -15,7 +15,8 @@ use crate::sources::fetch::Area;
 use crate::sources::meaning::undotted;
 use crate::things::shape::Geometry;
 use crate::things::copies::FORM_PATH;
-use crate::things::kinds::{with_unit, Count, Kind, Kinds, Plan, Quantity, Unit};
+use crate::things::kinds::{with_unit, Count, Kind, Kinds, Plan, Quantity};
+use crate::things::units::Unit;
 use crate::things::levels;
 use crate::things::border::Borders;
 use crate::things::place::{placed_in, runs_on, status_of};
@@ -166,13 +167,9 @@ fn described(rule: Rule, by: &[String], looks: &Looks) -> String {
 
 fn label_unit(kind: &Kind, property: &str) -> Option<Unit> {
     kind.plan.iter().find_map(|p| match p {
-        Plan::Label { text, .. } => crate::things::kinds::placeholders(text).ok()?.into_iter().find(|(n, _)| n == property).and_then(|(_, u)| u.as_deref().and_then(Unit::parse)),
+        Plan::Label { text, .. } => crate::things::kinds::placeholders(text).ok()?.into_iter().find(|(n, _)| n == property).and_then(|(_, u)| u.as_deref().map(Unit::of)),
         Plan::Hatch | Plan::Outline => None,
     })
-}
-
-fn unit_text(unit: Unit) -> String {
-    serde_json::to_value(unit).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
 fn key(kind: &Kind, group: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Key {
@@ -214,7 +211,7 @@ fn label(kind: &Kind, group: &Kind, shown: &Shown, property: &str, looks: &Looks
                 (_, Some(p)) if matches!(p.quantity, Some(Quantity::Number | Quantity::Flow)) => {
                     format!("{} {}", group.property_name(property, looks.language), with_unit(&number(p.for_people(n), looks.language), p.unit_for_people()))
                 }
-                (Some(u), _) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),
+                (Some(u), _) => format!("{} {}", number(n / u.to_si(), looks.language), u),
                 (None, _) => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
             },
             Value::Elevation(e) => level(e.metres(), looks.language),

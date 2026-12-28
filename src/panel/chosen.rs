@@ -31,7 +31,7 @@ pub struct Row {
     pub terms: Vec<(String, String)>,
     pub editable: bool,
     pub number: bool,
-    pub unit: &'static str,
+    pub unit: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -214,7 +214,7 @@ fn status_row(records: &[&Record]) -> Row {
         terms: STATUSES.iter().map(|(c, s)| (c.to_string(), status_word(*s))).collect(),
         editable: true,
         number: false,
-        unit: "",
+        unit: String::new(),
     }
 }
 
@@ -243,7 +243,7 @@ fn rows_of(kind: &Kind, records: &[&Record], given: &dyn Fn(&str) -> bool) -> Ve
             terms,
             editable: p.value_type() != ValueType::Table,
             number: p.value_type() == ValueType::Number,
-            unit: p.unit_for_people(),
+            unit: p.unit_for_people().to_owned(),
         });
     }
     rows
@@ -362,6 +362,6 @@ pub fn raw_of(row: &Row, typed: &str) -> String {
     if !row.number {
         return typed.to_string();
     }
-    let bare = typed.strip_suffix(row.unit).filter(|_| !row.unit.is_empty()).unwrap_or(typed).trim();
+    let bare = typed.strip_suffix(row.unit.as_str()).filter(|_| !row.unit.is_empty()).unwrap_or(typed).trim();
     bare.replace(',', ".")
 }

@@ -7,7 +7,8 @@ use super::{spots, status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::sources::form::pieces;
-use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Shape, Unit, DATUM};
+use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Property, Shape, DATUM};
+use crate::things::units::Unit;
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
@@ -45,16 +46,18 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
             out.push_str(&datum_words(&found, language));
             continue;
         }
-        let unit = unit.and_then(Unit::parse);
+        let unit = unit.map(Unit::of);
+        let told = kind.property(name);
+        let in_the_unit = |value: f64| unit.as_ref().zip(told).map_or(value, |(unit, told): (&Unit, &Property)| told.in_unit(unit, value));
         asked += 1;
-        let across = |metres: f64| super::number(metres / unit.map_or(1.0, Unit::to_si), language);
+        let across = |value: f64| super::number(in_the_unit(value), language);
         let opening = kind.sizes_by(name).then(|| kind.bore(value).ok()).flatten().filter(|b| matches!(found, Value::Unknown(_)) || !b.is_round());
         known += usize::from(opening.is_some() || !matches!(found, Value::Table(_) | Value::Unknown(_)));
         out.push_str(&match found {
             _ if opening.is_some() => opening.map(|b| if b.is_round() { across(b.width) } else { format!("{}×{}", across(b.width), across(b.height)) }).unwrap_or_default(),
             Value::Number(n) => across(n),
-            Value::Elevation(e) => super::level(e.metres() / unit.map_or(1.0, Unit::to_si), language),
-            Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
+            Value::Elevation(e) => super::level(in_the_unit(e.metres()), language),
+            Value::Text(t) => told.map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });
     }

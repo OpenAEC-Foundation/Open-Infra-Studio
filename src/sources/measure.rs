@@ -7,24 +7,21 @@ use crate::gis::crs::{self, Placement};
 use crate::lang::tr;
 use crate::sources::form::{Direction, LineStart, Meaning, Measured, Measurement, Missing, Position, PropertySource, Row, StartAt, Zero};
 use crate::sources::meaning;
-use crate::things::kinds::{Kind, LineEnd, Quantity, Unit};
+use crate::things::kinds::{Kind, LineEnd, Quantity};
+use crate::things::units::Unit;
 
 const FITS: f64 = 0.8;
 const RULED_OUT: f64 = 0.5;
 const SAME_PLACE: f64 = 0.001;
 const JOINTS: usize = 10;
 const WINS: f64 = 0.75;
-const LENGTHS: [Unit; 5] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Foot];
-const ANGLES: [Unit; 3] = [Unit::Degree, Unit::Gon, Unit::Radian];
+const LENGTHS: [&str; 5] = ["m", "cm", "mm", "km", "ft"];
+const ANGLES: [&str; 3] = ["deg", "gon", "rad"];
 const SYMMETRY_DEG: f64 = 180.0;
 
 pub struct Repeated {
     pub holds: bool,
     pub why: String,
-}
-
-fn unit_name(unit: Unit) -> String {
-    serde_json::to_value(unit).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 fn percent(share: f64) -> String {
@@ -112,10 +109,10 @@ fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>, stated_ac
         let apart = (unit.to_si() - factor).abs();
         apart > 1e-12 && stated_accuracy.is_none_or(|accuracy| farthest * apart >= accuracy)
     };
-    for unit in LENGTHS.into_iter().filter(makes_a_difference) {
+    for unit in LENGTHS.into_iter().map(Unit::of).filter(makes_a_difference) {
         let other = share(unit.to_si(), 0.0);
         if other > claimed * RULED_OUT {
-            return Err(format!("{} {} {} ({} {})", tr("de eenheid", "the unit"), unit_name(unit), tr("past ook", "fits too"), percent(other), tr("van de rijen", "of the rows")));
+            return Err(format!("{} {} {} ({} {})", tr("de eenheid", "the unit"), unit, tr("past ook", "fits too"), percent(other), tr("van de rijen", "of the rows")));
         }
     }
     if let Some(theirs) = compared.from {
@@ -136,7 +133,7 @@ fn fit_rows(m: &Measurement, factor: f64, claimed_datum: Option<&str>, stated_ac
     Ok(Fit { share: claimed, median: differences[differences.len() / 2], resolution, alike: None })
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Convention {
     unit: Unit,
     direction: Direction,
@@ -144,7 +141,7 @@ struct Convention {
 }
 
 impl Convention {
-    fn azimuth(self, value: f64) -> f64 {
+    fn azimuth(&self, value: f64) -> f64 {
         let degrees = (value * self.unit.to_si()).to_degrees();
         let north_of_zero = 90.0 - self.zero.from_east().to_degrees();
         match self.direction {
@@ -153,15 +150,15 @@ impl Convention {
         }
     }
 
-    fn told_apart_from(self) -> (&'static [Zero], f64) {
+    fn told_apart_from(&self) -> (&'static [Zero], f64) {
         match self.zero {
             Zero::North | Zero::East => (&[Zero::North, Zero::East], SYMMETRY_DEG),
             Zero::South | Zero::West => (&Zero::ALL, 360.0),
         }
     }
 
-    fn name(self) -> String {
-        format!("{} {:?} {:?}", unit_name(self.unit), self.direction, self.zero).to_lowercase()
+    fn name(&self) -> String {
+        format!("{} {:?} {:?}", self.unit, self.direction, self.zero).to_lowercase()
     }
 }
 
@@ -176,17 +173,17 @@ fn fit_angles(m: &Measurement, claimed: Convention) -> Result<Fit, String> {
     }
     let [lo, hi] = m.expect.ok_or_else(|| tr("expect ontbreekt", "expect is missing").to_owned())?;
     let (zeros, turn) = claimed.told_apart_from();
-    let share = |c: Convention| m.rows.iter().filter(|r| (lo..=hi).contains(&turned(r.reference, c.azimuth(r.value), turn))).count() as f64 / m.rows.len() as f64;
-    let fits = share(claimed);
+    let share = |c: &Convention| m.rows.iter().filter(|r| (lo..=hi).contains(&turned(r.reference, c.azimuth(r.value), turn))).count() as f64 / m.rows.len() as f64;
+    let fits = share(&claimed);
     if fits < FITS {
         return Err(format!("{} {} {} [{lo}, {hi}]°", tr("maar", "only"), percent(fits), tr("van de rijen valt binnen", "of the rows fall within")));
     }
-    for unit in ANGLES {
+    for unit in ANGLES.map(Unit::of) {
         for direction in [Direction::Cw, Direction::Ccw] {
             for &zero in zeros {
-                let other = Convention { unit, direction, zero };
-                if other != claimed && share(other) > fits * RULED_OUT {
-                    return Err(format!("{} {} ({} {})", other.name(), tr("past ook", "fits too"), percent(share(other)), tr("van de rijen", "of the rows")));
+                let other = Convention { unit: unit.clone(), direction, zero };
+                if other != claimed && share(&other) > fits * RULED_OUT {
+                    return Err(format!("{} {} ({} {})", other.name(), tr("past ook", "fits too"), percent(share(&other)), tr("van de rijen", "of the rows")));
                 }
             }
         }
@@ -310,7 +307,11 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
     }
     if let Some((property, part)) = property_of(claim) {
         let source = meaning.properties.get(property);
-        let factor = source.and_then(|s| s.unit).map_or(1.0, Unit::to_si);
+        let unit = source.and_then(|s| s.unit.as_ref());
+        let told = kind.and_then(|k| k.property(property));
+        let Some(factor) = unit.map_or(Some(1.0), |unit| told.map_or(Some(unit.to_si()), |p| p.factor_from(unit))) else {
+            return fail(format!("{part}: {}", tr("een schaal met een ander nulpunt is hier niet te meten; geef de woorden van de leverancier", "a scale with another zero cannot be measured here; give the supplier's words")));
+        };
         let datum = source.and_then(|s| s.datum.as_deref());
         let elevation = kind.and_then(|k| k.property(property)).is_some_and(|p| p.quantity == Some(Quantity::Elevation));
         let missing: Vec<f64> = source.into_iter().flat_map(|s| &s.missing).filter_map(|m| m.marker()?.as_f64()).collect();
@@ -320,7 +321,7 @@ pub fn repeat(claim: &str, measured: &Measured, meaning: &Meaning, kind: Option<
                 continue;
             }
             let angle = kind.and_then(|k| k.property(property)).is_some_and(|p| p.quantity == Some(Quantity::Angle));
-            let convention = source.and_then(|s| Some(Convention { unit: s.unit?, direction: s.direction?, zero: s.zero? }));
+            let convention = source.and_then(|s| Some(Convention { unit: s.unit.clone()?, direction: s.direction?, zero: s.zero? }));
             let fit = match (part, angle, convention) {
                 ("missing", ..) => match source.into_iter().flat_map(|s| &s.missing).find_map(|v| if let Missing::Outside(rule) = v { Some(rule.range) } else { None }) {
                     Some([lo, hi]) => fit_missing(m, factor, datum, &|v| !(lo..=hi).contains(&(v * factor))),
@@ -396,16 +397,16 @@ fn number(feature: &Json, source: &PropertySource) -> Option<f64> {
 pub fn own(meaning: &Meaning, kind: &Kind, sample: &[Json]) -> Vec<Own> {
     let mut found = Vec::new();
     for (name, source) in &meaning.properties {
-        let (Some(property), Some(unit)) = (kind.property(name), source.unit) else { continue };
+        let (Some(property), Some(unit)) = (kind.property(name), &source.unit) else { continue };
         let Some([lo, hi]) = property.plausible else { continue };
         let values: Vec<f64> = sample.iter().filter_map(|f| number(f, source)).filter(|v| *v != 0.0).collect();
         if values.len() < 5 {
             continue;
         }
-        let share = |unit: Unit| values.iter().filter(|v| (lo..=hi).contains(&(*v * unit.to_si()))).count() as f64 / values.len() as f64;
+        let share = |unit: &Unit| values.iter().filter(|v| (lo..=hi).contains(&(*v * unit.to_si()))).count() as f64 / values.len() as f64;
         let claimed = share(unit);
-        let (best, best_share) = LENGTHS.into_iter().filter(|u| *u != unit).map(|u| (u, share(u))).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((unit, 0.0));
-        let says = format!("{name}: {} {} {} {} {} {lo}–{hi} m; {} {}", values.len(), tr("waarden, in", "values, in"), unit_name(unit), percent(claimed), tr("binnen", "within"), unit_name(best), percent(best_share));
+        let (best, best_share) = LENGTHS.into_iter().map(Unit::of).filter(|u| !u.means(unit)).map(|u| { let fits = share(&u); (u, fits) }).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((unit.clone(), 0.0));
+        let says = format!("{name}: {} {} {} {} {} {lo}–{hi} m; {} {}", values.len(), tr("waarden, in", "values, in"), unit, percent(claimed), tr("binnen", "within"), best, percent(best_share));
         found.push(Own {
             claim: format!("properties.{name}.unit"),
             contradicts: claimed < 0.5 && best_share >= FITS,

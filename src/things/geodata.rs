@@ -17,14 +17,14 @@ use crate::lang::tr;
 pub struct Field {
     pub key: String,
     pub title: String,
-    pub unit: &'static str,
+    pub unit: String,
     pub numeric: bool,
     pub value: Option<Cell>,
 }
 
 impl Field {
     fn text(key: &str, title: &str, value: Option<String>) -> Field {
-        Field { key: key.into(), title: title.into(), unit: "", numeric: false, value: value.filter(|v| !v.trim().is_empty()).map(Cell::Text) }
+        Field { key: key.into(), title: title.into(), unit: String::new(), numeric: false, value: value.filter(|v| !v.trim().is_empty()).map(Cell::Text) }
     }
 
     pub fn json(&self) -> Json {
@@ -187,9 +187,9 @@ fn property(record: &Record, kind: Option<&Kind>, name: &str) -> Field {
         key: name.to_owned(),
         title: kind.map_or_else(|| name.to_owned(), |k| k.property_name(name, language())),
         unit: match told {
-            Some(p) if p.quantity == Some(Quantity::Elevation) => tr("m, hoogte ten opzichte van het peil", "m, height above the datum"),
-            Some(p) => p.unit_for_people(),
-            None => "",
+            Some(p) if p.quantity == Some(Quantity::Elevation) => tr("m, hoogte ten opzichte van het peil", "m, height above the datum").to_owned(),
+            Some(p) => p.unit_for_people().to_owned(),
+            None => String::new(),
         },
         numeric: told.is_some_and(|p| p.value_type() == ValueType::Number),
         value,

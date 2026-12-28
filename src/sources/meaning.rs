@@ -11,7 +11,8 @@ use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart,
 
 pub const STATUS: &str = "status";
 pub const POSITION: &str = "position";
-use crate::things::kinds::{Kind, Kinds, LineEnd, Quantity, Shape, Unit, ValueType};
+use crate::things::kinds::{Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
+use crate::things::units::Unit;
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Elevation, Reason, Status, Value};
 
@@ -180,18 +181,28 @@ pub(crate) fn number(raw: &Json) -> Option<f64> {
     }.filter(|v: &f64| v.is_finite())
 }
 
-pub(crate) fn written(raw: &Json, quantity: Option<Quantity>) -> Option<(f64, Option<Unit>)> {
+fn figures(raw: &Json) -> Option<(f64, &str)> {
     if let Some(found) = number(raw) {
-        return Some((found, None));
+        return Some((found, ""));
     }
     let text = raw.as_str()?.trim();
-    let Some(split) = text.find(|c: char| c.is_alphabetic() || c == '%') else {
-        return Some((with_a_comma(text)?, None));
-    };
-    let figures = text[..split].trim();
-    let found = number(&Json::from(figures)).or_else(|| with_a_comma(figures))?;
-    let unit = Unit::parse(&text[split..].trim().to_lowercase())?;
-    quantity.is_some_and(|q| q.accepts(unit)).then_some((found, Some(unit)))
+    let (figures, unit) = text.split_at(text.find(|c: char| c.is_alphabetic() || "%‰°'\"".contains(c)).unwrap_or(text.len()));
+    let found = number(&Json::from(figures)).or_else(|| with_a_comma(figures.trim()))?;
+    Some((found, unit.trim()))
+}
+
+pub(crate) fn bare_number(raw: &Json) -> Option<f64> {
+    figures(raw).filter(|(_, unit)| unit.is_empty()).map(|(found, _)| found)
+}
+
+fn written(raw: &Json, property: &Property, stated: Option<&Unit>) -> Option<(f64, Option<Unit>)> {
+    let (found, unit) = figures(raw)?;
+    if unit.is_empty() {
+        return Some((found, None));
+    }
+    let as_known = |text: &str| Unit::known(text).filter(|unit| property.reads(unit));
+    let as_stated = || stated.filter(|stated| stated.is_called(unit)).cloned();
+    Some((found, Some(as_known(unit).or_else(|| as_known(&unit.to_lowercase())).or_else(as_stated)?)))
 }
 
 fn with_a_comma(figures: &str) -> Option<f64> {
@@ -393,24 +404,23 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         ValueType::Date if raw.as_str().is_some_and(says_unknown) => Value::Unknown(Reason::Sentinel),
         ValueType::Date if text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
         ValueType::Date => {
-            let read = match source.date {
+            let read = match &source.date {
                 Some(from @ (DateFrom::EpochS | DateFrom::EpochMs)) => number(&raw).and_then(|count| moment::since_1970(count, from)),
-                _ => text(&raw).and_then(|said| moment::iso(&said)),
+                Some(DateFrom::Pattern(pattern)) => text(&raw).and_then(|said| moment::by_pattern(&said, pattern)),
+                Some(DateFrom::Iso) | None => text(&raw).and_then(|said| moment::iso(&as_a_date(&said))),
             };
             read.map(Value::Text).unwrap_or(Value::Unknown(Reason::Unreadable))
         }
         ValueType::Table => Value::Unknown(Reason::Absent),
         ValueType::Number if raw.as_str().is_some_and(tells_no_number) => Value::Unknown(Reason::Sentinel),
         ValueType::Number => {
-            let mut value = match written(&raw, property.quantity) {
-                Some((found, Some(unit))) if source.unit.is_none_or(|u| u == unit) => found * unit.to_si(),
-                Some((_, Some(_))) => return Value::Unknown(Reason::Conflict),
-                Some((found, None)) => found * source.unit.map_or(1.0, |u| u.to_si()),
+            let (found, unit) = match written(&raw, property, source.unit.as_ref()) {
+                Some((_, Some(unit))) if source.unit.as_ref().is_some_and(|stated| !stated.means(&unit)) => return Value::Unknown(Reason::Conflict),
+                Some((found, unit)) => (found, unit.or_else(|| source.unit.clone())),
                 None => return Value::Unknown(Reason::Unreadable),
             };
-            if source.sign == Some(Sign::Opposite) {
-                value = -value;
-            }
+            let found = if source.sign == Some(Sign::Opposite) { -found } else { found };
+            let mut value = unit.map_or(found, |unit| property.from_unit(&unit, found));
             if property.quantity == Some(Quantity::Angle) {
                 let zero = source.zero.map_or(0.0, Zero::from_east);
                 value = match source.direction {

@@ -495,7 +495,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("rows", "select" | "activate") => {
             panel.row = index.map_or(0, |i| i + 1);
             if let Some(row) = chosen::row(panel).cloned() {
-                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, row.unit) };
+                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, &row.unit) };
                 panel.term = row.terms.iter().position(|(code, _)| *code == row.raw).unwrap_or(0);
             }
             Next::Redraw

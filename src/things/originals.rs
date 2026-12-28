@@ -201,7 +201,7 @@ impl Said {
             .flat_map(|m| &m.properties)
             .filter(|(_, s)| s.template.is_none() && s.value.is_none())
             .filter_map(|(name, s)| {
-                let unit = s.unit.and_then(|u| serde_json::to_value(u).ok()).and_then(|u| u.as_str().map(str::to_owned)).unwrap_or_default();
+                let unit = s.unit.as_ref().map(ToString::to_string).unwrap_or_default();
                 Some(Said { property: name.clone(), field: s.from.clone()?, unit })
             })
             .collect()

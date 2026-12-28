@@ -1,12 +1,28 @@
-use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat};
+use chrono::format::{parse, Item, Parsed, StrftimeItems};
+use chrono::{Datelike, DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+const FOUR_DIGITS: std::ops::RangeInclusive<i32> = 1000..=9999;
+const DAYS: [&str; 6] = ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d.%m.%Y", "%Y/%m/%d"];
+const CLOCKS: [&str; 6] = ["", " %H:%M", " %H:%M:%S", " %I:%M %p", " %I:%M:%S %p", " %H:%M:%S %z"];
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DateFrom {
     Iso,
     EpochS,
     EpochMs,
+    #[serde(untagged)]
+    Pattern(String),
+}
+
+impl DateFrom {
+    pub fn can_be_read(&self) -> bool {
+        let DateFrom::Pattern(pattern) = self else { return true };
+        let sound = StrftimeItems::new(pattern).all(|item| item != Item::Error);
+        let example = || DateTime::from_timestamp(1_234_567_890, 0).map(|at| at.format(pattern).to_string());
+        sound && example().and_then(|text| by_pattern(&text, pattern)).is_some_and(|read| read.starts_with("2009"))
+    }
 }
 
 enum Moment {
@@ -82,10 +98,32 @@ pub fn iso(text: &str) -> Option<String> {
     moment(text).map(written)
 }
 
-pub fn since_1970(count: f64, from: DateFrom) -> Option<String> {
-    let milliseconds = if from == DateFrom::EpochS { count * 1000.0 } else { count };
+pub fn since_1970(count: f64, from: &DateFrom) -> Option<String> {
+    let milliseconds = if *from == DateFrom::EpochS { count * 1000.0 } else { count };
     let at = DateTime::from_timestamp_millis(milliseconds.round() as i64)?;
-    (1000..=9999).contains(&chrono::Datelike::year(&at)).then(|| written(Moment::Placed(at.fixed_offset())))
+    FOUR_DIGITS.contains(&at.year()).then(|| written(Moment::Placed(at.fixed_offset())))
+}
+
+pub fn by_pattern(text: &str, pattern: &str) -> Option<String> {
+    let mut parsed = Parsed::new();
+    parse(&mut parsed, text.trim(), StrftimeItems::new(pattern)).ok()?;
+    parsed.year().or_else(|| parsed.to_naive_date().ok().map(|day| day.year())).filter(|year| FOUR_DIGITS.contains(year))?;
+    let moment = match (parsed.to_naive_date(), parsed.to_naive_time(), parsed.offset()) {
+        (Ok(_), Ok(_), Some(_)) => Moment::Placed(parsed.to_datetime().ok()?),
+        (Ok(day), Ok(clock), None) => Moment::Clock(day.and_time(clock)),
+        (Ok(day), ..) => Moment::Day(day),
+        (Err(_), ..) => {
+            let year = parsed.year()?;
+            Moment::Part(parsed.month().map_or_else(|| format!("{year:04}"), |month| format!("{year:04}-{month:02}")))
+        }
+    };
+    Some(written(moment))
+}
+
+fn only_pattern(seen: &[&str]) -> Option<DateFrom> {
+    let mut fitting = DAYS.iter().flat_map(|day| CLOCKS.iter().map(move |clock| format!("{day}{clock}"))).filter(|pattern| seen.iter().all(|text| by_pattern(text, pattern).is_some()));
+    let first = fitting.next()?;
+    fitting.next().is_none().then_some(DateFrom::Pattern(first))
 }
 
 pub fn guess(seen: &[serde_json::Value]) -> Option<DateFrom> {
@@ -98,7 +136,7 @@ pub fn guess(seen: &[serde_json::Value]) -> Option<DateFrom> {
     } else if within(1e11, 1e13) {
         Some(DateFrom::EpochMs)
     } else {
-        None
+        only_pattern(&seen.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>().filter(|texts| !texts.is_empty())?)
     }
 }
 

@@ -22,6 +22,7 @@ pub mod schema;
 pub mod settle;
 pub mod shape;
 pub mod store;
+pub mod units;
 pub mod update;
 pub mod views;
 

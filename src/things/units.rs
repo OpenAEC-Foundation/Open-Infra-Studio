@@ -169,6 +169,14 @@ pub struct Unit {
     size: Size,
 }
 
+pub fn named(word: &str) -> Vec<Unit> {
+    let folded = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let word = folded(word);
+    let mut symbols: Vec<&String> = KNOWN.keys().filter(|symbol| !word.is_empty() && folded(symbol) == word).collect();
+    symbols.sort();
+    symbols.into_iter().map(|symbol| Unit::of(symbol)).collect()
+}
+
 impl From<String> for Unit {
     fn from(text: String) -> Unit {
         let written = plain(&text);
@@ -207,6 +215,10 @@ impl Unit {
         self.size.times
     }
 
+    pub fn is_called(&self, text: &str) -> bool {
+        self.text.trim().eq_ignore_ascii_case(text.trim())
+    }
+
     pub fn is_a_size(&self) -> bool {
         self.size.offset == 0.0
     }
@@ -222,6 +234,10 @@ impl Unit {
     pub fn turned_into(&self, other: &Unit, value: f64) -> f64 {
         if self.means(other) {
             value
+        } else if self.is_a_size() && other.is_a_size() && other.size.times == 1.0 {
+            value * self.size.times
+        } else if self.is_a_size() && other.is_a_size() && self.size.times == 1.0 {
+            value / other.size.times
         } else if self.is_a_size() && other.is_a_size() {
             value * fifteen_digits(self.size.times / other.size.times)
         } else {
