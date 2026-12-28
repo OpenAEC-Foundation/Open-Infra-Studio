@@ -354,6 +354,10 @@ fn supplied(r: &Record) -> (Status, BTreeMap<String, Value>) {
     (status, properties)
 }
 
+pub(super) fn the_users_work(t: &Thing, r: &Record) -> bool {
+    own_work(r) || edited_unanswered(t)
+}
+
 fn own_work(r: &Record) -> bool {
     r.status.iter().any(|(l, _)| *l != Layer::Supplied) || r.properties.values().flatten().any(|(l, _)| *l != Layer::Supplied)
 }
@@ -1017,6 +1021,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 return Err(format!("{form_id} · {} {} {}", tr("de bron leverde niets in dit gebied, terwijl de tekening er", "the source delivered nothing in this area, while the drawing holds"), objects(list.len()), tr("van heeft. Dat wijst op een ander adres, stelsel of gebied, niet op verdwenen objecten; controleer het formulier.", "of it. That points to another address, coordinate system or area, not to things that are gone; check the form.")));
             }
             notes.extend(outcome.without_start().into_iter().map(|(why, count)| format!("{form_id}: {}", why.says(count))));
+            notes.extend(outcome.left_without_area().into_iter().map(|said| format!("{form_id}: {said}")));
             let unreadable: HashMap<&str, &str> = outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str()))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();
@@ -1147,7 +1152,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 } else if let Some(s) = source.as_ref().filter(|s| why_not.is_empty() && unasked.contains(*s)) {
                     not_asked.push(s.clone());
                 } else if why_not.is_empty() {
-                    items.push(Item::of(What::Gone, Some(t.id), None, &r.kind, source, own_work(r) || edited_unanswered(t)));
+                    items.push(Item::of(What::Gone, Some(t.id), None, &r.kind, source, the_users_work(t, r)));
                 } else {
                     absent += 1;
                 }

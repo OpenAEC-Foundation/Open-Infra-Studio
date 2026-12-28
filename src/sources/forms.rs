@@ -117,12 +117,13 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
         }
         for refused in outcome.refused.iter().filter(|r| !r.supplier_fault).take(5) {
             green = false;
-            lines.push((TextStyle::Danger, at(format!("{} {}: {}", tr("Object", "Object"), refused.row + 1, refused.reason))));
+            lines.push((TextStyle::Danger, at(format!("{}: {}", refused.called(), refused.reason))));
         }
-        let without_geometry = outcome.refused.iter().filter(|r| r.supplier_fault).count();
-        if without_geometry > 0 {
-            lines.push((TextStyle::Warning, at(format!("{without_geometry} {}", tr("objecten van de leverancier hebben geen geometrie en komen niet in de tekening.", "of the supplier's objects have no geometry and do not come into the drawing.")))));
+        let without_geometry: Vec<String> = outcome.refused.iter().filter(|r| r.supplier_fault).map(meaning::Refused::called).collect();
+        if !without_geometry.is_empty() {
+            lines.push((TextStyle::Warning, at(format!("{} {} {}", without_geometry.len(), tr("objecten van de leverancier hebben geen geometrie en komen niet in de tekening:", "of the supplier's objects have no geometry and do not come into the drawing:"), meaning::some_of(&without_geometry, without_geometry.len())))));
         }
+        lines.extend(delivery.without_position().into_iter().chain(outcome.left_without_area()).map(|said| (TextStyle::Warning, at(said))));
         for field in &outcome.absent_fields {
             green = false;
             lines.push((TextStyle::Danger, at(outcome.without(field))));
@@ -135,10 +136,31 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
         }
         for (property, written) in &outcome.unreadable {
             let count: usize = written.values().sum();
-            let counted_from_1970 = form.meaning(&layer).and_then(|meaning| meaning.properties.get(property)).is_some_and(|source| matches!(source.date, Some(DateFrom::EpochS | DateFrom::EpochMs)));
+            let source = form.meaning(&layer).and_then(|meaning| meaning.properties.get(property));
+            let days = tr("Schrijft de leverancier de datum anders, zet dan zijn patroon in date, zoals %d/%m/%Y %H:%M. Bestaat de dag niet, zoals 31 februari, dan is het een fout van de leverancier en blijft ze onbekend.", "If the supplier writes the date in another way, put its pattern in date, such as %d/%m/%Y %H:%M. A day that does not exist, such as 31 February, is the supplier's mistake and stays unknown.");
             let numbers = tr("Zijn het getallen met een komma of een duizendteken, geef dan decimal op.", "If they are numbers with a comma or a thousands separator, give decimal.");
-            let dates = tr("Zo'n telling kan ook leeg betekenen, of een andere eenheid hebben. Zeg wat de leverancier zegt: missing: [0], de andere van epoch_s en epoch_ms, of around_1970: true als het echt datums rond 1970 zijn.", "Such a count could also mean empty, or have another unit. Say what the supplier says: missing: [0], the other one of epoch_s and epoch_ms, or around_1970: true if they really are dates around 1970.");
-            lines.push((TextStyle::Warning, at(format!("{property}: {count} {} {}. {}", tr("waarden zijn niet te lezen en blijven onbekend:", "values cannot be read and stay unknown:"), most_seen(written), if counted_from_1970 { dates } else { numbers }))));
+            let counts = tr("Zo'n telling kan ook leeg betekenen, of een andere eenheid hebben. Zeg wat de leverancier zegt: missing: [0], de andere van epoch_s en epoch_ms, of around_1970: true als het echt datums rond 1970 zijn.", "Such a count could also mean empty, or have another unit. Say what the supplier says: missing: [0], the other one of epoch_s and epoch_ms, or around_1970: true if they really are dates around 1970.");
+            lines.push((TextStyle::Warning, at(format!("{property}: {count} {} {}. {}", tr("waarden zijn niet te lezen en blijven onbekend:", "values cannot be read and stay unknown:"), most_seen(written), match source.and_then(|source| source.date.as_ref()) {
+                Some(DateFrom::EpochS | DateFrom::EpochMs) => counts,
+                Some(_) => days,
+                None => numbers,
+            }))));
+        }
+        for (property, source) in form.meaning(&layer).iter().flat_map(|meaning| &meaning.properties) {
+            let Some(zone) = &source.day_in else { continue };
+            let read: Vec<&str> = outcome.things.iter().filter_map(|t| match t.properties.get(property) {
+                Some(crate::things::record::Value::Text(moment)) => Some(moment.as_str()),
+                _ => None,
+            }).collect();
+            let (days, all) = (read.iter().filter(|moment| !moment.contains('T')).count(), read.len());
+            let said = format!("{property}: {days} {} {all} {} {zone}.", tr("van", "of"), tr("waarden zijn het begin van een dag in", "values are the start of a day in"));
+            let rest = tr("De andere houden hun tijd.", "The others keep their time.");
+            green &= days > 0 || all == 0;
+            lines.push(match days {
+                _ if days == all => (TextStyle::Muted, at(said)),
+                0 => (TextStyle::Danger, at(format!("{said} {}", tr("Zet in day_in de tijdzone van de leverancier, of haal het weg.", "Put the supplier's time zone in day_in, or leave it out.")))),
+                _ => (TextStyle::Warning, at(format!("{said} {rest}"))),
+            });
         }
         delivered.insert(layer.clone(), delivery.crs);
         outcomes.insert(layer, outcome);
@@ -917,6 +939,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
         "kinds_said": form.own_kinds_over_the_program(),
         "kinds_not_read": kinds_not_read,
         "sample": {"count": verdict.count, "known": verdict.known, "lines": verdict.lines.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), "things": verdict.things.iter().take(20).cloned().collect::<Vec<_>>()},
+        "worth_knowing": verdict.lines.iter().filter(|(style, _)| *style == TextStyle::Warning).map(|(_, l)| l.clone()).collect::<Vec<_>>(),
         "failures": failures,
         "stamped": passed && !as_before,
     });
@@ -1229,6 +1252,22 @@ fn area_in_the_address_help() -> Json {
     })
 }
 
+fn following_objects_help() -> Json {
+    json!({
+        "identifier": "a list with the field that numbers the objects at the supplier: [\"asset_id\"]. When one field is not enough, the fields that do so together: [\"station\", \"number\"]. Such an object is called WAAF/41: the values in that order with a / between them, also in check.expect.values[].id",
+        "identity": {
+            "stable_across_deliveries": "the supplier says that an object keeps this identifier in every delivery; needs evidence at identity. GIS_UPDATE then follows the object by it, also when it moved",
+            "unique_in_delivery": "no two objects have the same identifier in one delivery, and nothing is said about the next one",
+            "unknown": "nobody says so (the same as leaving it out). GIS_UPDATE follows by content and place; an object that moved can then stand twice",
+        },
+        "complete": {
+            "yes": "the supplier says that every delivery holds all there is; needs evidence at complete. Only then does GIS_UPDATE report as gone what no longer comes",
+            "no": "the supplier says it delivers a part, such as the last week or its own objects only; needs evidence at complete",
+            "unknown": "nobody says so (the same as leaving it out)",
+        },
+    })
+}
+
 fn levels_and_numbers() -> Json {
     json!({
         "datum": "of an elevation: EPSG:<vertical code>, or for a datum only the supplier has its name and whose it is, such as \"Cero Wharton (Montevideo)\", with the words in which the supplier names it. Levels stand together in a section only in one datum, or where a conversion between the two is published. An own datum never counts as an EPSG one: to claim the code, prove it by measuring, against terrain or a sibling layer",
@@ -1237,6 +1276,7 @@ fn levels_and_numbers() -> Json {
         "scale": "for a number delivered in tenths or packed: \"scale\": 0.1 and, where the supplier says so, \"offset\": 150. The value is delivered number × scale + offset, in unit; missing holds the number as delivered. Give the supplier's words at properties.<name>.scale",
         "third_coordinate": "for a number of a point or a line, such as the depth of an earthquake: \"geometry\": \"z\" instead of from, with unit, and sign: same when a positive third coordinate is a positive value of the property, opposite when it counts the other way. Give the supplier's words at properties.<name>.unit and properties.<name>.sign",
         "date": "for a property of type date: \"date\": \"iso\" for 2026-12-28T13:33:26Z, 2026-12-28 13:33 or 2026-12-28, \"epoch_s\" or \"epoch_ms\" for seconds or milliseconds since 1970, or a pattern for another way of writing: \"%d/%m/%Y %H:%M:%S\" (%y for two digits of the year, %b for Jan, %I with %p for a clock of 12 hours, %z for an offset, %Z for UTC, GMT or Z written out), with the supplier's words at properties.<name>.date. A pattern must keep all that is written: an hour with its minutes, %I with %p. A date in more than one field is \"template\": \"{day_field} {time_field:04}\" instead of from, with a pattern for the two together (\"%Y-%m-%d %H%M\"); :04 fills 412 up to 0412. A count that could as well mean empty or another unit, such as 0 or seconds in epoch_ms, stays unknown; around_1970: true says that such a count is a date near 1 January 1970. A time without an offset stays without one. An expected value is written as iso",
+        "day_in": "for a date that the supplier means as a day but delivers as a moment, such as 1998-07-31T22:00:00Z for 1 August 1998 in Norway: \"day_in\": \"Europe/Oslo\", the time zone in which each value is the start of a day (summer time counts), or \"UTC\". The drawing then holds 1998-08-01. A value that is not the start of a day there keeps its time, and GIS_FORM_CHECK says how many are. GIS_FORM_DRAFT proposes it when all values of the sample fit one zone, and asks. The supplier's words for it can stand at properties.<name>.day_in",
         "level_in_the_geometry": "for an elevation of a point or a line: \"geometry\": \"z\" instead of from, with unit and datum: the height that stands in the coordinates themselves. A line gets it only when all its points have the same height, such as a contour; otherwise it stays unknown",
     })
 }
@@ -1280,7 +1320,7 @@ fn kinds_answer() -> Json {
         "updated": "{\"at\": \"https://… a JSON page of the supplier\", \"path\": \"dotted.path.0.to.the.date\"}: where the supplier gives the date of the data's last update, for sources whose service does not say it itself (ArcGIS and Socrata do). The credit line shows that date; without one it shows the day of fetching and calls it that",
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),
         "evidence": {
-            "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.sign, properties.<name>.date, properties.<name>.scale, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
+            "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.sign, properties.<name>.date, properties.<name>.day_in, properties.<name>.scale, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
             "at": "layer | field <field name> | page <https://…> | owner (only with own_file: true)",
             "says": "the supplier's own words, verbatim, as they stand at that place",
             "measured": {
@@ -1311,6 +1351,7 @@ fn kinds_answer() -> Json {
     }
     answer["files_read_in_parts"] = json!("technique parquet reads GeoParquet by range requests: url is one .parquet file, or a STAC catalogue (catalog.json or collection.json) with layers[].name the names of its folders, such as buildings/building. catalogue.newest names the mark on the link of the newest release, such as latest; catalogue.extent names the column that holds the box around each object, only where the file does not say it. A field may point into nested data: names.primary, or sources[property=/properties/height].dataset for the first entry whose property holds that text; != turns it round and null stands for empty, as in road_surface[between=null].value. Several conditions on the same entry stand behind each other: access_restrictions[when.heading=backward][between=null].access_type; a condition on a list holds when the list contains the word: road_flags[values=is_bridge][between=null].values[=is_bridge]. A missing rule {\"field\": \"road_surface[between!=null].value\"} without values makes the value unknown as soon as that field holds anything");
     answer["area_in_the_address"] = area_in_the_address_help();
+    answer["following_objects"] = following_objects_help();
     answer["series"] = series_help();
     answer["heights_in_files_by_place"] = json!("technique cog with an address that holds {west} and {south} (or {east}, {north}; {west:/1000} divides, {south:04} pads with zeros): one file per square, tiles.span is its side in the units of crs. Squares count from 0,0; where they do not, such as 2 km squares on odd kilometres, give tiles.origin: [x, y], a corner of any one of them. Several grids beside each other in one zip are read together");
     answer["credit_with_a_year"] = json!("write {year} in attribution where the supplier wants the year the data was fetched, such as © Supplier {year}. The drawing shows the year of the delivery; the form keeps {year}");
@@ -1489,6 +1530,15 @@ fn sample_z(sample: &[Json]) -> Option<f64> {
     sample.iter().find_map(|f| first_z(&f["geometry"]["coordinates"]))
 }
 
+fn days_in_a_zone(seen: &[Json], date: Option<&DateFrom>, near: Option<[f64; 2]>) -> Option<moment::DaysIn> {
+    let read: Vec<String> = seen.iter().map(|raw| match date? {
+        from @ (DateFrom::EpochS | DateFrom::EpochMs) => moment::since_1970(raw.as_f64()?, from, false),
+        DateFrom::Pattern(pattern) => moment::by_pattern(raw.as_str()?, pattern),
+        DateFrom::Iso => moment::iso(raw.as_str()?),
+    }).collect::<Option<_>>()?;
+    moment::zone_of_the_days(&read, near?)
+}
+
 fn propose_meaning(d: &mut Drafted, kind: &Kind) {
     let fields = {
         let mut fields = d.described.fields.clone();
@@ -1501,6 +1551,10 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
         }
         fields
     };
+    let centre = crate::gis::crs::Transformer::new(&d.area.crs, "EPSG:4326").and_then(|t| {
+        let [w, s, e, n] = d.area.bbox;
+        t.probe([(w + e) / 2.0, (s + n) / 2.0])
+    }).ok();
     let form = &mut d.form;
     let mut questions = Vec::new();
     let meaning = draft::meaning_mut(form);
@@ -1551,6 +1605,13 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
         if property.value_type() == ValueType::Date {
             let seen: Vec<Json> = d.sample.iter().map(|feature| &feature["properties"][&field.name]).filter(|value| !meaning::blank(value)).cloned().collect();
             source.date = moment::guess(&seen);
+            if let Some(found) = days_in_a_zone(&seen, source.date.as_ref(), centre) {
+                let clocks = found.clocks.iter().map(|(clock, n)| format!("{n} × {clock}")).collect::<Vec<_>>().join(", ");
+                let counted: usize = found.clocks.values().sum();
+                questions.push(question(format!("properties.{name}.day_in"), format!("{} «{}» {} {counted} {} {} ({clocks}). {}", tr("Bedoelt de leverancier met", "Does the supplier mean a day by"), field.name, tr("een dag, zonder tijd? In het voorbeeld zijn alle", "without a time? In the sample all"), tr("waarden precies middernacht in", "values are exactly midnight in"), found.zone,
+                    tr("Daarom staat day_in op die tijdzone en komt er alleen een dag in de tekening. Vergelijk één object met de pagina van de leverancier. Klopt de dag, haal deze vraag dan weg: een andere stad met dezelfde klok geeft dezelfde dagen. Is het een andere tijdzone, zet die dan in day_in; is het een tijdstip, haal day_in dan weg.", "That is why day_in names that time zone and only a day comes into the drawing. Compare one object with the supplier's page. If the day is right, remove this question: another city with the same clock gives the same days. If it is another time zone, put that in day_in; if it is a moment, remove day_in.")), Vec::new()));
+                source.day_in = Some(found.zone);
+            }
             if source.date != Some(DateFrom::Iso) {
                 let example = seen.first().map(Json::to_string).unwrap_or_default();
                 questions.push(question(format!("properties.{name}.date"), format!("{} «{}», {} {example}? {}", tr("Hoe schrijft de leverancier", "How does the supplier write"), field.name, tr("zoals", "such as"), tr("date is iso, epoch_s of epoch_ms (seconden of milliseconden sinds 1970), of een patroon zoals %d/%m/%Y %H:%M; geef zijn woorden als bewijs.", "date is iso, epoch_s or epoch_ms (seconds or milliseconds since 1970), or a pattern such as %d/%m/%Y %H:%M; give its words as evidence.")), Vec::new()));
@@ -1625,6 +1686,14 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
         }
         None => questions.push(question("identifier", tr("Welk veld nummert de objecten bij de leverancier? Geen veld is uniek en heet zo.", "Which field numbers the objects at the supplier? No field is unique and named so."), Vec::new())),
     }
+    let numbered = match meaning.identifier.as_slice() {
+        [] => tr("het kenmerk in identifier", "the identifier").to_owned(),
+        fields => format!("«{}»", fields.join("» + «")),
+    };
+    questions.push(question("identity", format!("{} {numbered} {} {}", tr("Houdt een object", "Does an object keep"), tr("in elke volgende levering?", "in every later delivery?"),
+        tr("Zegt de leverancier dat, zet identity dan op stable_across_deliveries met zijn woorden als bewijs: GIS_UPDATE volgt het object dan ook als het verplaatst is. unique_in_delivery is alleen: nu geen twee dezelfde. Bij unknown volgt GIS_UPDATE op inhoud en plaats, en kan een object dat verplaatst is na een update dubbel staan: op de oude en op de nieuwe plek. Nummert één veld niet genoeg, geef er dan twee: \"identifier\": [\"<station>\", \"<nummer>\"].",
+           "If the supplier says so, set identity to stable_across_deliveries with its words as evidence: GIS_UPDATE then follows the object when it has moved too. unique_in_delivery only says: no two alike now. With unknown GIS_UPDATE follows by content and place, and an object that moved can stand twice after an update: at its old and at its new place. If one field does not number them, give two: \"identifier\": [\"<station>\", \"<number>\"].")), Vec::new()));
+    questions.push(question("complete", tr("Levert de bron altijd alles wat bestaat? Zegt de leverancier dat, zet complete dan op yes met zijn woorden als bewijs: wat bij een update niet meer komt, wordt dan als verdwenen gemeld. Is het een deel, zoals alleen de laatste week of alleen de eigen objecten, zet complete dan op no, ook met bewijs. Weet je het niet, haal deze vraag dan weg en blijft het unknown.", "Does the source always deliver all there is? If the supplier says so, set complete to yes with its words as evidence: what no longer comes at an update is then reported as gone. If it is a part, such as the last week only or only its own objects, set complete to no, with evidence too. If you do not know, remove this question and it stays unknown."), Vec::new()));
     form.questions.extend(questions);
 }
 
@@ -1883,7 +1952,7 @@ fn page(url: &str, from: usize, by_a_person: bool) -> Result<Json, Failed> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let total = text.chars().count();
     let shown: String = text.chars().skip(from).take(PAGE_PART).collect();
-    let mut answer = json!({"url": url, "type": kind, "characters": total, "from": from, "text": shown, "links": found.into_iter().take(80).collect::<Vec<_>>()});
+    let mut answer = json!({"url": url, "type": kind, "characters": total, "from": from, "text": shown, "to_pages": found.into_iter().take(80).collect::<Vec<_>>()});
     if from + PAGE_PART < total {
         answer["more"] = json!(format!("GIS_FORM_PAGE URL={url} FROM={}", from + PAGE_PART));
     }
@@ -1925,6 +1994,7 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
         "GIS_FORM_FIND" => format!("{} · {} {}, {} {}", text("technique"), data["layers_offered"], tr("lagen", "layers"), count("layers"), tr("getoond", "listed")),
         "GIS_FORM_DRAFT" => format!("{} {} · {} {}", tr("Formulier geschreven:", "Form written:"), text("file"), count("questions"), tr("vragen open", "questions open")),
         "GIS_FORM_CHECK" => format!("{} {} · {}", text("form"), if data["stamped"] == true { tr("klopt; de controle staat in het formulier", "holds; the check is written in the form") } else { tr("klopt, en de waarden zijn dezelfde als de controleur zag; het formulier is niet veranderd", "holds, and the values are the same as the checker saw; the form was not changed") }, text("checked_by"))
+            + &data["worth_knowing"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|said| format!(". {}", said.trim_end_matches('.'))).collect::<String>()
             + &if count("without_meaning") == 0 { String::new() } else {
                 format!(". {} {}", tr("Bij de leverancier staan ook woorden die het formulier niet kent en die onbekend blijven:", "The supplier also has words the form does not know and that stay unknown:"),
                     data["without_meaning"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join("; "))
@@ -2005,6 +2075,9 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
                         None => Err(failed("URL=https://…")),
                     },
                 };
+                if outcome.is_ok() && matches!(verb.as_str(), "GIS_FORM_DRAFT" | "GIS_FORM_CHECK" | "GIS_FORM_SAVE") {
+                    crate::panel::own_sources_changed();
+                }
                 answer(outcome, &verb);
             });
         }

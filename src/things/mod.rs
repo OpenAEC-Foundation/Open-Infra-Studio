@@ -405,23 +405,9 @@ pub(crate) fn now() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string()
 }
 
-pub(crate) fn who() -> Result<(u16, Option<bridge::Put>), String> {
-    let me = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "?".into());
-    let records = bridge::xrecords_read(&path(&["OPENINFRA"]), &["PEOPLE"])?;
-    let mut people: Vec<String> = records.first().map(|(_, e)| e.iter().filter_map(|e| e.value.as_string().map(str::to_string)).collect()).unwrap_or_default();
-    if let Some(i) = people.iter().position(|p| *p == me) {
-        return Ok((i as u16 + 1, None));
-    }
-    people.push(me);
-    Ok((people.len() as u16, Some((path(&["OPENINFRA"]), "PEOPLE".into(), people.iter().map(|p| XRecordEntry::string(1, p.clone())).collect()))))
-}
-
-pub(crate) fn person() -> Result<u16, String> {
-    let (n, put) = who()?;
-    if let Some((at, name, entries)) = put {
-        bridge::xrecords_write(&at, vec![(name, entries)])?;
-    }
-    Ok(n)
+pub(crate) fn names_taken_out() -> Result<Option<bridge::Put>, String> {
+    let named = bridge::xrecords_read(&path(&["OPENINFRA"]), &["PEOPLE"])?.first().is_some_and(|(_, names)| !names.is_empty());
+    Ok(named.then(|| (path(&["OPENINFRA"]), "PEOPLE".into(), Vec::new())))
 }
 
 fn read_journal() -> Result<journal::Journal, String> {
@@ -642,8 +628,8 @@ fn quantities(a: &Args) -> Result<Json, String> {
 
 fn view(a: &Args) -> Result<Json, String> {
     if let Some(scale) = a.f64("SCALE")? {
-        crate::civiel::set_plot_scale(scale)?;
-        return Ok(json!({"scale": scale}));
+        let late = crate::civiel::set_plot_scale(scale)?;
+        return Ok(json!({"scale": scale, "waiting": late}));
     }
     let which = a.str("VIEW");
     match (which, a.str("FROZEN")) {

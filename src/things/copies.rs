@@ -45,7 +45,7 @@ pub fn definitions(ids: &BTreeSet<&str>, brought: Kinds) -> Result<Vec<Named>, S
     ids.iter().map(|id| known.get(id).ok_or_else(|| format!("{id}: {}", tr("de uitleg van deze soort ontbreekt; er is niets veranderd", "the definition of this kind is missing; nothing was changed"))).and_then(kind)).collect()
 }
 
-const KEYS_OF_A_SOURCE_FOR_THE_SECOND_READER: [&str; 5] = ["date", "around_1970", "scale", "offset", "sign"];
+const KEYS_OF_A_SOURCE_FOR_THE_SECOND_READER: [&str; 6] = ["date", "day_in", "around_1970", "scale", "offset", "sign"];
 const UNITS_OF_THE_FIRST_READER: [&str; 19] = ["m", "cm", "mm", "km", "in", "ft", "us-ft", "m2", "ha", "ft2", "acre", "deg", "gon", "rad", "m3/s", "m3/h", "l/s", "1", "%"];
 
 fn is_new_to_the_first_reader(definition: &Json) -> bool {

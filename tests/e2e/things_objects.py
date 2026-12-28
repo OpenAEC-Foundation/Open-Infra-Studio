@@ -656,18 +656,6 @@ def in_bytes(data, words):
     return sorted(w for w in words if w.lower().encode() in low or w.lower().encode("utf-16-le") in low)
 
 
-def people_in_copy(root, copy, prop, val):
-    sender = os.environ.get("USER", "")
-    os.environ["USER"] = "recipient"
-    try:
-        with drawing(root, copy) as (send, command):
-            one = inspect_things(command, "copy_one")["things"][0]
-            command(f"GIS_THINGS_EDIT THING={one['id']} PROPERTY={prop} VALUE={val} LAYER=corrected", "copy_edit", part="things")
-            return inspect_things(command, "copy_people")["journal"][0]["person"]
-    finally:
-        os.environ["USER"] = sender
-
-
 def buildings_extra(replay, root, command, form, area):
     mass = json.loads(form.read_text())
     mass.update(id="invented-building-masses")
@@ -753,7 +741,7 @@ def things_to_ifc_and_issue(root):
                 assert sorted(after["deliveries"], key=str) == sorted(before["deliveries"], key=str) and all(v["frozen"] for v in after["views"]), after["views"]
             copy = Path(issued["file"])
             data = copy.read_bytes()
-            assert issued["sha256"] == hashlib.sha256(data).hexdigest() and issued["history"] == "none" and not issued["people"], issued
+            assert issued["sha256"] == hashlib.sha256(data).hexdigest() and issued["history"] == "none", issued
             assert not in_bytes(data, watched), in_bytes(data, watched)
             withheld = {d["name"]: d["why"] for d in issued["deliveries"] if not d["originals"]}
             with drawing(root, copy) as (send, command):
@@ -762,7 +750,6 @@ def things_to_ifc_and_issue(root):
                 assert all(v["frozen"] for v in back["views"]) and len(back["deliveries"]) == len(before["deliveries"])
                 kept = {t["record"]["origin"]["form"] for t in back["things"] if t.get("originals")}
                 assert kept == {t["record"]["origin"]["form"] for t in before["things"]} and not withheld, (kept, withheld)
-            assert people_in_copy(root, copy, prop, val) == 1, "the recipient is the first name in a copy without names"
             with drawing(root, saved) as (send, command):
                 reopened = inspect_things(command, "sender")
                 assert (reopened["count"], reopened["changes"]) == (before["count"], before["changes"])
@@ -777,11 +764,10 @@ def things_to_ifc_and_issue(root):
             assert label() == fixed, "a fixed label waits for a new revision"
             revised = command("GIS_ISSUE NEW_REVISION", "revision", part="issue")
             assert revised["views"] >= 1 and label() == "Malus", (revised, label())
-            second = command("GIS_ISSUE RECIPIENT=Gemeente HISTORY=since PEOPLE=keep IFC=yes", "second", part="issue", wait=120)
+            second = command("GIS_ISSUE RECIPIENT=Gemeente HISTORY=since IFC=yes", "second", part="issue", wait=120)
             ifc = Path(second["ifc"]["file"])
             assert second["ifc"]["sha256"] == hashlib.sha256(ifc.read_bytes()).hexdigest() and len(ifc_things(ifc)[0]) == trees["count"], second["ifc"]
-            assert (second["issue"], second["changes"], second["people"]) == (2, 1, True), second
-            assert people_in_copy(root, Path(second["file"]), "height", "8") == 2, "names kept on request come along"
+            assert (second["issue"], second["changes"]) == (2, 1), second
             leak = root / "leak.dwg"
             command(f"GIS_THINGS_EDIT THING={tree['id']} PROPERTY=species VALUE={root}/notes.txt LAYER=designed", "path", part="things")
             command(f"GIS_ISSUE RECIPIENT=Gemeente FILE={leak}", "refused", success=False, part=None, wait=120)

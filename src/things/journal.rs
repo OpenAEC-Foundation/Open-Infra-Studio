@@ -77,7 +77,6 @@ pub struct ThingChange {
 pub struct Change {
     pub seq: u32,
     pub time: String,
-    pub person: u16,
     pub cause: Cause,
     pub count: u32,
     pub things: Vec<ThingChange>,
@@ -148,11 +147,13 @@ pub fn change_name(seq: u32) -> String {
     format!("C{seq:08}")
 }
 
+const NOBODY: i16 = 0;
+
 pub fn change_record(c: &Change) -> Result<Named, String> {
     let mut e = vec![
         XRecordEntry::new(90, XRecordValue::Int32(c.seq as i32)),
         XRecordEntry::string(1, c.time.clone()),
-        XRecordEntry::new(70, XRecordValue::Int16(c.person as i16)),
+        XRecordEntry::new(70, XRecordValue::Int16(NOBODY)),
     ];
     let (name, of) = match &c.cause {
         Cause::Import(d) => ("import", Some((*d, None))),
@@ -296,7 +297,7 @@ fn read_change(entries: &[XRecordEntry]) -> Result<Change, String> {
     let int = |v: &XRecordValue| v.as_i32().ok_or_else(|| format!("expected a number, found {v:?}"));
     let seq = int(next()?)? as u32;
     let time = next()?.as_string().ok_or("time")?.to_string();
-    let person = int(next()?)? as u16;
+    int(next()?)?;
     let cause_name = next()?.as_string().ok_or("cause")?.to_string();
     let uuid = |v: &XRecordValue| match v {
         XRecordValue::Chunk(b) => Uuid::from_slice(b).map_err(|e| e.to_string()),
@@ -342,7 +343,7 @@ fn read_change(entries: &[XRecordEntry]) -> Result<Change, String> {
         }
         things.push(ThingChange { id, base_rev, rev, patch });
     }
-    Ok(Change { seq, time, person, cause, count, things })
+    Ok(Change { seq, time, cause, count, things })
 }
 
 pub fn read(records: &[Named]) -> Result<Journal, String> {

@@ -18,6 +18,7 @@ pub struct FileData {
     pub layers: Vec<String>,
     pub warnings: Vec<String>,
     pub skipped: usize,
+    pub without_place: Vec<serde_json::Map<String, serde_json::Value>>,
     pub source_crs: Option<String>,
     pub unread_crs: Option<String>,
 }
@@ -1209,8 +1210,9 @@ pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
     let geographic = pair.is_some_and(|(_, _, g)| g);
     let mut beyond_degrees = false;
     let mut features = Vec::new();
-    let mut skipped = 0;
+    let mut without_place = Vec::new();
     for (line_number, vals) in records {
+        let row = |used: &[usize]| cols.iter().enumerate().filter(|(i, _)| !used.contains(i)).filter_map(|(i, c)| Some((c.clone(), cell(vals.get(i)?)))).collect();
         let skip = |what: &str| format!("CSV: {} {line_number}: {what}; {}", crate::lang::tr("regel", "line"), crate::lang::tr("rij overgeslagen", "row skipped"));
         let coordinate = |index: usize| {
             vals.get(index).and_then(|v| number(v)).filter(|v| v.is_finite()).ok_or_else(|| skip(&format!("{} {}", crate::lang::tr("ontbrekende of ongeldige coördinaat in kolom", "missing or invalid coordinate in column"), cols[index])))
@@ -1223,7 +1225,7 @@ pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
                 vec![i]
             }
             (Some((i, _)), _) => {
-                skipped += 1;
+                without_place.push(row(&[]));
                 warnings.push(skip(&format!("{} {}", crate::lang::tr("onleesbare WKT-geometrie in kolom", "unreadable WKT geometry in column"), cols[i])));
                 continue;
             }
@@ -1232,27 +1234,21 @@ pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
                     f.points.push(xy);
                     vec![ix, iy]
                 }
-                Err(error) => { skipped += 1; warnings.push(error); continue; }
+                Err(error) => { without_place.push(row(&[])); warnings.push(error); continue; }
             },
             (None, None) => {
-                skipped += 1;
+                without_place.push(row(&[]));
                 warnings.push(skip(crate::lang::tr("geen geometrie", "no geometry")));
                 continue;
             }
         };
-        for (i, c) in cols.iter().enumerate() {
-            if !used.contains(&i) {
-                if let Some(v) = vals.get(i) {
-                    f.props.insert(c.clone(), cell(v));
-                }
-            }
-        }
+        f.props = row(&used);
         features.push(f);
     }
     if geographic && beyond_degrees {
         warnings.push(format!("CSV: {}", crate::lang::tr("de WKT-geometrie ligt buiten lengte- en breedtegraden; het coördinatenstelsel is onbekend", "the WKT geometry lies outside longitude and latitude; the coordinate system is unknown")));
     }
-    Ok(FileData { format: "CSV", features, crs: (geographic && !beyond_degrees).then(|| "EPSG:4326".to_string()), warnings, skipped, ..Default::default() })
+    Ok(FileData { format: "CSV", features, crs: (geographic && !beyond_degrees).then(|| "EPSG:4326".to_string()), warnings, skipped: without_place.len(), without_place, ..Default::default() })
 }
 
 #[cfg(test)]
