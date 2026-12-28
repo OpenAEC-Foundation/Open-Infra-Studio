@@ -2,9 +2,9 @@
   "attribution": "Métropole de Lyon, data.grandlyon.com",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west31",
-    "checked": "2026-12-22T20:27:07.443829218+01:00",
-    "digest": "ea5ca44a6e79130c",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:25:35.407074215+01:00",
+    "digest": "7e6770f290f733d0",
     "expect": {
       "values": [
         {
@@ -45,7 +45,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-lyon-contour",
   "label": {
@@ -91,7 +91,7 @@
       },
       "status": {
         "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22fpc_fond_plan_communaut.fpccourbeniveau%22&size=1",
-        "says": "Les courbes de niveau représentent des lignes de même altitude"
+        "says": "Obtenue par interpolation et lissage sur un M.N.T., issu d'une restitution en photogrammétrie et d'un relevé LIDAR."
       }
     },
     "identifier": [
@@ -124,7 +124,7 @@
   },
   "provider": "Métropole de Lyon",
   "request_crs": "EPSG:3946",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "wfs",
   "terms": {

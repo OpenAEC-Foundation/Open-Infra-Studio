@@ -2,10 +2,12 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::crs::XY;
+use super::gml_curve::{self, CurveError};
 use crate::lang::tr;
 
 pub const THEME_EV: &str = "eisVoorzorgsmaatregel";
 pub const THEME_DETAIL: &str = "extraDetailinfo";
+const EV: &str = "eis_voorzorgsmaatregel";
 
 #[derive(Clone, Debug, Default)]
 pub struct Area {
@@ -13,6 +15,10 @@ pub struct Area {
     pub value: String,
     pub thema: String,
     pub operator: String,
+    pub owner: String,
+    pub explained: String,
+    pub contact: String,
+    pub about: String,
     pub polygons: Vec<Vec<Vec<XY>>>,
     pub lines: Vec<Vec<XY>>,
     pub points: Vec<XY>,
@@ -25,6 +31,10 @@ pub struct Attachment {
     pub kind: String,
     pub path: String,
     pub operator: String,
+    pub owner: String,
+    pub thema: String,
+    pub stated: String,
+    pub explained: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -39,7 +49,7 @@ impl Extras {
     }
 }
 
-fn code(href: &str) -> String {
+pub(super) fn code(href: &str) -> String {
     href.rsplit('/').next().unwrap_or(href).to_string()
 }
 
@@ -47,19 +57,40 @@ fn operator_of(id: &str) -> String {
     id.split(['-', '.']).find(|p| p.len() >= 4 && p.chars().take(2).all(|c| c.is_ascii_uppercase()) && p[2..].chars().all(|c| c.is_ascii_digit())).unwrap_or("").to_string()
 }
 
-fn pos_list(text: &str, dim: usize) -> Vec<XY> {
-    let v: Vec<f64> = text.split_whitespace().filter_map(|t| t.parse().ok()).collect();
-    v.chunks_exact(dim.max(2)).map(|c| [c[0], c[1]]).collect()
+fn reference_system<'a>(n: roxmltree::Node<'a, 'a>) -> Option<&'a str> {
+    let of_the_file = || {
+        let before_the_members = n.document().root_element().children().take_while(|c| !c.is_element() || !c.tag_name().name().to_ascii_lowercase().ends_with("member"));
+        before_the_members.flat_map(|c| c.descendants()).find_map(|d| d.attribute("srsName"))
+    };
+    n.ancestors().find_map(|a| a.attribute("srsName")).or_else(of_the_file)
+}
+
+fn names_system(n: roxmltree::Node, epsg: &str) -> bool {
+    reference_system(n).is_some_and(|name| name.split(|c: char| !c.is_ascii_digit()).any(|number| number == epsg))
+}
+
+const RD: &str = "28992";
+const RD_WITH_NAP: &str = "7415";
+
+pub(super) fn stated_in_rd(n: roxmltree::Node) -> bool {
+    reference_system(n).is_none() || names_system(n, RD) || names_system(n, RD_WITH_NAP)
 }
 
 fn dimension(n: roxmltree::Node) -> usize {
-    n.ancestors()
-        .find_map(|a| a.attribute("srsDimension"))
-        .and_then(|d| d.parse().ok())
-        .unwrap_or(2)
+    let stated = n.ancestors().find_map(|a| a.attribute("srsDimension")).and_then(|d| d.parse().ok());
+    stated.unwrap_or(if names_system(n, RD_WITH_NAP) { 3 } else { 2 })
 }
 
-fn polygons(n: roxmltree::Node) -> Vec<Vec<Vec<XY>>> {
+fn positions(n: roxmltree::Node) -> Vec<XY> {
+    let size = dimension(n).max(2);
+    let numbers: Option<Vec<f64>> = n.text().unwrap_or("").split_whitespace().map(|t| t.parse().ok().filter(|v: &f64| v.is_finite())).collect();
+    match numbers {
+        Some(numbers) if numbers.len() % size == 0 && stated_in_rd(n) => numbers.chunks_exact(size).map(|c| [c[0], c[1]]).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub(super) fn polygons(n: roxmltree::Node) -> Vec<Vec<Vec<XY>>> {
     let mut out = Vec::new();
     for p in n.descendants().filter(|d| d.is_element() && matches!(d.tag_name().name(), "Polygon" | "PolygonPatch")) {
         let mut rings = Vec::new();
@@ -67,10 +98,8 @@ fn polygons(n: roxmltree::Node) -> Vec<Vec<Vec<XY>>> {
             for r in p.children().filter(|c| c.is_element() && c.tag_name().name() == side) {
                 let mut ring = Vec::new();
                 for d in r.descendants().filter(|d| d.is_element()) {
-                    match d.tag_name().name() {
-                        "posList" => ring.extend(pos_list(d.text().unwrap_or(""), dimension(d))),
-                        "pos" => ring.extend(pos_list(d.text().unwrap_or(""), dimension(d))),
-                        _ => {}
+                    if matches!(d.tag_name().name(), "posList" | "pos") {
+                        ring.extend(positions(d));
                     }
                 }
                 if ring.len() >= 3 {
@@ -85,37 +114,72 @@ fn polygons(n: roxmltree::Node) -> Vec<Vec<Vec<XY>>> {
     out
 }
 
-fn points(n: roxmltree::Node) -> Vec<XY> {
+pub(super) fn points(n: roxmltree::Node) -> Vec<XY> {
     n.descendants()
         .filter(|d| d.is_element() && d.tag_name().name() == "Point")
-        .flat_map(|p| p.descendants().filter(|d| d.is_element() && d.tag_name().name() == "pos").flat_map(|d| pos_list(d.text().unwrap_or(""), dimension(d))).collect::<Vec<_>>())
+        .flat_map(|p| p.descendants().filter(|d| d.is_element() && d.tag_name().name() == "pos").flat_map(positions).collect::<Vec<_>>())
         .collect()
 }
 
-fn lines(n: roxmltree::Node) -> Vec<Vec<XY>> {
-    n.descendants()
-        .filter(|d| d.is_element() && matches!(d.tag_name().name(), "LineString" | "LineStringSegment"))
-        .map(|line| line.descendants()
-            .filter(|d| d.is_element() && matches!(d.tag_name().name(), "posList" | "pos"))
-            .flat_map(|d| pos_list(d.text().unwrap_or(""), dimension(d)))
-            .collect::<Vec<_>>())
-        .filter(|line| line.len() >= 2)
-        .collect()
+fn joined(mut lines: Vec<Vec<XY>>, next: Vec<XY>) -> Vec<Vec<XY>> {
+    const SAME_POINT: f64 = 0.001;
+    match lines.last_mut() {
+        Some(line) if line.last().zip(next.first()).is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) <= SAME_POINT) => line.extend(&next[1..]),
+        _ => lines.push(next),
+    }
+    lines
 }
 
-fn child_text<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
+fn all_positions(n: roxmltree::Node) -> Option<Vec<XY>> {
+    let points: Option<Vec<Vec<XY>>> = n.descendants().filter(|d| matches!(d.tag_name().name(), "posList" | "pos")).map(|d| Some(positions(d)).filter(|p| !p.is_empty())).collect();
+    points.map(|p| p.concat())
+}
+
+pub(super) fn curve_with_arcs(curve: roxmltree::Node) -> Option<Vec<XY>> {
+    let unreadable = || CurveError::Invalid(String::new());
+    gml_curve::curve(curve, &|n| all_positions(n).ok_or_else(unreadable), &|_| Err(unreadable()), &|| Ok(true)).ok()
+}
+
+pub(super) fn lines(n: roxmltree::Node) -> Vec<Vec<XY>> {
+    let line = |n: roxmltree::Node| all_positions(n).filter(|line| line.len() >= 2);
+    let within = |n: roxmltree::Node, name: &'static str| n.descendants().filter(move |d| d.tag_name().name() == name).filter_map(line).collect::<Vec<_>>();
+    let straight_parts = |curve| within(curve, "LineStringSegment").into_iter().fold(Vec::new(), joined);
+    let curves = n.descendants().filter(|d| d.tag_name().name() == "Curve").flat_map(|c| curve_with_arcs(c).map_or_else(|| straight_parts(c), |line| vec![line]));
+    within(n, "LineString").into_iter().chain(curves).collect()
+}
+
+pub(super) fn child_text<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     n.children().find(|c| c.is_element() && c.tag_name().name() == name).and_then(|c| c.text()).map(str::trim)
 }
 
-fn child_href<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
+pub(super) fn child_href<'a>(n: roxmltree::Node<'a, 'a>, name: &str) -> Option<&'a str> {
     n.children()
         .find(|c| c.is_element() && c.tag_name().name() == name)
         .and_then(|c| c.attributes().find(|a| a.name() == "href").map(|a| a.value()))
 }
 
+pub(super) fn id_of(n: roxmltree::Node) -> String {
+    n.attributes().find(|a| a.name() == "id").map(|a| a.value().to_string()).unwrap_or_default()
+}
+
+pub(super) fn document(xml: &str) -> Result<roxmltree::Document<'_>, String> {
+    crate::xmldoc::parse(xml, true).map_err(|e| format!("KLIC: {e}"))
+}
+
 pub fn parse(xml: &str) -> Result<Extras, String> {
-    let doc = crate::xmldoc::parse(xml, true).map_err(|e| format!("KLIC: {e}"))?;
-    let id_of = |n: roxmltree::Node| n.attributes().find(|a| a.name() == "id").map(|a| a.value().to_string()).unwrap_or_default();
+    document(xml).map(|doc| extras(&doc))
+}
+
+pub(super) fn extras(doc: &roxmltree::Document) -> Extras {
+    let mut owners = std::collections::HashMap::new();
+    for n in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Beheerder") {
+        let name = n.descendants().find(|d| d.tag_name().name() == "naam").and_then(|d| d.text()).map(str::trim).filter(|name| !name.is_empty());
+        let code = child_text(n, "bronhoudercode").map_or_else(|| operator_of(&id_of(n)), str::to_string);
+        if let Some(name) = name {
+            owners.insert(code, name.to_string());
+        }
+    }
+    let owner = |code: &str| owners.get(code).cloned().unwrap_or_else(|| code.to_string());
     let mut themes = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Utiliteitsnet") {
         if let Some(t) = child_href(n, "thema") {
@@ -127,7 +191,8 @@ pub fn parse(xml: &str) -> Result<Extras, String> {
         let name = n.tag_name().name();
         if name == "Bijlage" {
             if let Some(path) = child_text(n, "bestandLocatie") {
-                x.attachments.push(Attachment { kind: child_href(n, "bijlageType").map(code).unwrap_or_default(), path: path.to_string(), operator: operator_of(&id_of(n)) });
+                let operator = operator_of(&id_of(n));
+                x.attachments.push(Attachment { kind: child_href(n, "bijlageType").map(code).unwrap_or_default(), path: path.to_string(), owner: owner(&operator), operator, ..Attachment::default() });
             }
             continue;
         }
@@ -145,12 +210,19 @@ pub fn parse(xml: &str) -> Result<Extras, String> {
                 let href = c.attributes().find(|a| a.name() == "href").map(|a| a.value())?;
                 (href.contains("EisVoorzorgsmaatregel") || href.contains("ExtraDetailInfoType") || href.contains("ExtraDetailinfoType")).then(|| code(href))
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| text(n, THEME_EV));
+        let operator = operator_of(&id);
+        let contact = n.children().find(|c| c.tag_name().name() == "contactVoorzorgsmaatregel").and_then(|c| c.children().find(|c| c.is_element()));
+        let contact = contact.map(|c| joined_text(["naam", "telefoon", "email"].map(|part| text(c, part)), ", ")).unwrap_or_default();
         let area = Area {
-            kind: if ev { "eis_voorzorgsmaatregel" } else { "extra_detailinfo" },
+            kind: if ev { EV } else { "extra_detailinfo" },
             value,
-            thema: themes.get(network).cloned().unwrap_or_default(),
-            operator: operator_of(&id),
+            thema: themes.get(network).cloned().or_else(|| child_href(n, "thema").map(code)).unwrap_or_default(),
+            owner: owner(&operator),
+            operator,
+            explained: text(n, "toelichting"),
+            contact,
+            about: joined_text(["netbeheerderNetOmschrijving", "netbeheerderNetAanduiding", "netbeheerderWerkAanduiding"].map(|part| text(n, part)), " · "),
             polygons: polygons(n),
             lines: lines(n),
             points: points(n),
@@ -158,33 +230,72 @@ pub fn parse(xml: &str) -> Result<Extras, String> {
             id,
         };
         if let Some(path) = &area.file {
-            x.attachments.push(Attachment { kind: if ev { THEME_EV } else { THEME_DETAIL }.into(), path: path.clone(), operator: area.operator.clone() });
+            x.attachments.push(Attachment {
+                kind: if ev { THEME_EV } else { THEME_DETAIL }.into(),
+                path: path.clone(),
+                operator: area.operator.clone(),
+                owner: area.owner.clone(),
+                thema: area.thema.clone(),
+                stated: area.value.clone(),
+                explained: area.explained.clone(),
+            });
         }
         if !area.polygons.is_empty() || !area.lines.is_empty() || !area.points.is_empty() {
             x.areas.push(area);
         }
     }
-    Ok(x)
+    for area in x.areas.iter_mut().filter(|area| area.kind == EV && area.file.is_none() && !area.value.is_empty()) {
+        let mut says_the_same = x.attachments.iter().filter(|a| a.kind == THEME_EV && a.operator == area.operator && a.stated == area.value);
+        let of_this_theme = says_the_same.clone().find(|a| a.thema == area.thema);
+        let Some(document) = of_this_theme.or_else(|| says_the_same.find(|a| a.thema.is_empty())) else { continue };
+        area.file = Some(document.path.clone());
+        if area.explained.is_empty() {
+            area.explained = document.explained.clone();
+        }
+    }
+    x
 }
 
-fn gi_xml(path: &Path) -> Result<String, String> {
+fn text(n: roxmltree::Node, name: &str) -> String {
+    child_text(n, name).unwrap_or_default().to_string()
+}
+
+fn joined_text<const N: usize>(parts: [String; N], between: &str) -> String {
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(between)
+}
+
+#[derive(Default)]
+pub(super) struct GiFile {
+    pub name: String,
+    pub xml: String,
+    pub not_read: Vec<String>,
+}
+
+fn stem(name: &str) -> String {
+    Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string()
+}
+
+pub(super) fn gi_xml(path: &Path) -> Result<GiFile, String> {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if matches!(ext.as_deref(), Some("xml") | Some("gml")) {
-        return std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
+        let xml = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        return Ok(GiFile { name: stem(&path.to_string_lossy()), xml, ..GiFile::default() });
     }
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
-    let name = (0..zip.len())
-        .filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string()))
-        .find(|n| n.rsplit('/').next().is_some_and(|f| f.starts_with("GI_gebiedsinformatielevering") && f.to_ascii_lowercase().ends_with(".xml")))
-        .ok_or_else(|| tr("geen GI_gebiedsinformatielevering-xml in de zip", "no GI_gebiedsinformatielevering xml in the zip").to_string())?;
+    let not_a_delivery = || tr("dit is geen KLIC-levering; kies de zip die je van het Kadaster hebt gekregen", "this is not a KLIC delivery; choose the zip you received from the Kadaster").to_string();
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| not_a_delivery())?;
+    let is_delivery = |n: &String| n.rsplit('/').next().is_some_and(|f| f.starts_with("GI_gebiedsinformatielevering") && f.to_ascii_lowercase().ends_with(".xml"));
+    let mut names = (0..zip.len()).filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string())).filter(is_delivery).collect::<Vec<_>>().into_iter();
+    let name = names
+        .next()
+        .ok_or_else(|| format!("{} ({})", not_a_delivery(), tr("in deze zip zit geen GI_gebiedsinformatielevering", "this zip holds no GI_gebiedsinformatielevering")))?;
     let mut s = String::new();
     zip.by_name(&name).map_err(|e| e.to_string())?.read_to_string(&mut s).map_err(|e| e.to_string())?;
-    Ok(s)
+    Ok(GiFile { name: stem(&name), xml: s, not_read: names.map(|n| stem(&n)).collect() })
 }
 
 pub fn read(path: &Path) -> Result<Extras, String> {
-    parse(&gi_xml(path)?)
+    parse(&gi_xml(path)?.xml)
 }
 
 fn invalid_attachment_path(rel: &str) -> String {
@@ -266,7 +377,7 @@ pub fn attachment_file(delivery: &Path, rel: &str, out_dir: &Path) -> Result<Pat
     let name = (0..zip.len())
         .filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string()))
         .find(|n| n.ends_with(rel))
-        .ok_or_else(|| format!("{} {rel}", tr("bijlage niet in de zip:", "attachment not in the zip:")))?;
+        .ok_or_else(|| format!("{} {}", tr("deze bijlage zit niet in de zip:", "this attachment is not in the zip:"), rel.rsplit('/').next().unwrap_or(rel)))?;
     let mut bytes = Vec::new();
     zip.by_name(&name).map_err(|e| e.to_string())?.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     let target = attachment_target(out_dir, &relative, rel, true)?;

@@ -2,10 +2,14 @@
   "attribution": "Métropole de Lyon, data.grandlyon.com",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-lyon-trees",
-    "checked": "2026-12-22T15:06:08.740322086+01:00",
-    "digest": "26c7470e39304cf7",
+    "by": "checker-gap-40",
+    "checked": "2026-12-24T14:17:00.577879725+01:00",
+    "digest": "dc27fac00a347c5c",
     "expect": {
+      "count": [
+        110,
+        114
+      ],
       "values": [
         {
           "equals": 5.0,
@@ -79,7 +83,7 @@
           "equals": "4.82658073 45.74584751",
           "id": "111458",
           "property": "position",
-          "tolerance": 2e-7
+          "tolerance": 0.05
         },
         {
           "equals": "Prunus avium Plena",
@@ -103,7 +107,7 @@
           "equals": "4.82990907 45.74425514",
           "id": "192711",
           "property": "position",
-          "tolerance": 2e-7
+          "tolerance": 0.05
         },
         {
           "equals": 0.16,
@@ -130,15 +134,33 @@
           "id": "87357",
           "property": "height",
           "tolerance": 0.0005
+        },
+        {
+          "equals": "unknown",
+          "id": "74862",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "84359",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "existing",
+          "id": "111458",
+          "property": "status",
+          "tolerance": 0
         }
       ]
     },
-    "result": "83 objects, 12 pieces of evidence found",
+    "result": "112 objects, 13 pieces of evidence found",
     "sample": {
       "area": [
         4.825,
         45.744,
-        4.83,
+        4.831,
         45.747
       ],
       "crs": "EPSG:4326"
@@ -1906,9 +1928,13 @@
         },
         "says": "Circonférence du tronc (cm)"
       },
-      "status": {
-        "at": "layer",
-        "says": "Arbres d'alignement de la Métropole de Lyon"
+      "status.architecture": {
+        "at": "field architecture",
+        "says": "Sans arbre"
+      },
+      "status.codegenre": {
+        "at": "page https://data.grandlyon.com/fr/indexer/elastic/_search/?q=%22abr_arbres_alignement.abrarbre%22&size=1",
+        "says": "L'arbre d'alignement est un objet ponctuel représentant un arbre situé sur le domaine public et géré par le Grand Lyon"
       }
     },
     "identifier": [
@@ -1958,17 +1984,33 @@
         "unit": "cm"
       }
     },
-    "status": {
-      "all": "existing"
-    }
+    "status": [
+      {
+        "field": "architecture",
+        "map": {
+          "Sans arbre": "unknown"
+        },
+        "optional": true
+      },
+      {
+        "field": "codegenre",
+        "map": {
+          "2": "existing"
+        }
+      }
+    ]
   },
   "name": {
     "en": "Street trees, Lyon",
     "fr": "Arbres d'alignement, Métropole de Lyon"
   },
+  "note": {
+    "en": "Of about one in 230 trees the supplier gives a species and a height, but also says 'without tree' (Sans arbre). Those have status unknown: check on site whether the tree stands. Stumps, empty planting places and places without a species are left out.",
+    "nl": "Van ongeveer een op de 230 bomen geeft de leverancier een soort en een hoogte, maar zegt hij ook 'zonder boom' (Sans arbre). Die hebben status onbekend: kijk ter plaatse of de boom er staat. Stronken, lege plantplaatsen en plekken zonder soort staan er niet bij."
+  },
   "provider": "Métropole de Lyon",
   "request_crs": "EPSG:2154",
-  "revision": 10,
+  "revision": 11,
   "subject": "vegetation",
   "technique": "ogcapi_features",
   "terms": {

@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::gis::crs::{Placement, Transformer};
 use crate::gis::http::Caller;
@@ -6,7 +7,7 @@ use crate::gis::raster::{self, Laid, PlacedImage};
 use crate::gis::site::{envelope, Site};
 use crate::lang::tr;
 use crate::sources::fetch::{Area, Fault, Server};
-use crate::sources::form::{Delivery, Form};
+use crate::sources::form::{Delivery, Form, Subject};
 use crate::sources::techniques;
 
 pub struct Asked<'a> {
@@ -163,10 +164,11 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             Some(f) => f.parse::<u8>().ok().filter(|f| *f <= 90).ok_or_else(|| format!("FADE={f}: {}", tr("0 tot 90 procent", "0 to 90 percent")))?,
             None => 0,
         };
+        let legend = crate::things::yes(a, "LEGEND") && form.subject != Some(Subject::Aerial);
         let within = site.cut_to(crate::things::area(a, &site)?.within(&site.crs)?)?;
-        Ok((form, within, resolution, fade, a.str("KEY").map(str::to_owned)))
+        Ok((form, within, resolution, fade, legend))
     })();
-    let (form, within, resolution, fade, key) = match asked {
+    let (form, within, resolution, fade, legend) = match asked {
         Ok(asked) => asked,
         Err(e) => {
             drop(placing);
@@ -184,12 +186,12 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
             let chosen = resolution.is_some();
             let resolution = resolution.or_else(|| form.finest.map(|finest| crate::gis::raster::map_resolution(within.size_in_metres(), finest))).map(|metres| site.metres_to_crs(metres));
             let asked = Asked { placement: &placement, site: &within, resolution, out_dir: &out_dir, progress: &progress };
-            let outcome = server(&form, key.as_deref(), &crate::things::stopping).and_then(|server| {
+            let outcome = server(&form, None, &crate::things::stopping).and_then(|server| {
                 let mut pictured = fetch(&server, &asked)?;
                 if !chosen {
                     pictured.notes.retain(|note| *note != Note::TileLimit);
                 }
-                let legends = legends(server.caller(), &pictured.legends, &out_dir);
+                let legends = if legend { legends(server.caller(), &pictured.legends, &out_dir) } else { Vec::new() };
                 let says = crate::import::form_map(&site, &form, &pictured.images, &legends, fade, &placement)?;
                 crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
                 let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));
@@ -206,12 +208,10 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
 
 fn legends(caller: &Caller, urls: &[String], out_dir: &Path) -> Vec<(std::path::PathBuf, [u32; 2])> {
     urls.iter()
-        .enumerate()
-        .filter_map(|(at, url)| {
+        .filter_map(|url| {
             let bytes = caller.get_image(url).ok()?;
             let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
-            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-            let path = crate::gis::raster::save(&img, &out_dir.join(format!("legend_{stamp:x}_{at}.png")), false).ok()?;
+            let path = crate::gis::raster::save_unless_there(&img, out_dir, "legend", false).ok()?;
             Some((path, [img.width(), img.height()]))
         })
         .collect()
@@ -234,7 +234,7 @@ pub fn covering(lonlat: [f64; 4]) -> Vec<Offer> {
             covers: f.coverage.as_ref().is_some_and(|c| c.bbox[0] <= lonlat[0] && c.bbox[1] <= lonlat[1] && c.bbox[2] >= lonlat[2] && c.bbox[3] >= lonlat[3]),
             name: f.called("en").to_owned(),
             subject: f.subject.map(|s| serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
-            attribution: f.attribution.clone(),
+            attribution: f.credit(),
             form: f.id,
         })
         .collect();
@@ -344,7 +344,7 @@ fn compare(ours: &image::RgbaImage, theirs: &image::RgbaImage) -> Compared {
 
 fn compared_at(form: &Form, key: Option<&str>, e: &crate::sources::form::Expected, area_crs: &str, out_dir: &Path, cancelled: &dyn Fn() -> bool, things: &mut Vec<serde_json::Value>) -> Result<String, String> {
     let within = box_of(&e.id).ok_or_else(|| tr("geef het vak als \"west zuid oost noord\" in het stelsel van check.sample", "give the box as \"west south east north\" in the CRS of check.sample").to_owned())?;
-    let crate::sources::form::Expectation::Text(url) = &e.equals else {
+    let Some(crate::sources::form::Expectation::Text(url)) = &e.equals else {
         return Err(tr("equals is het adres waarop de leverancier zelf dit vak als beeld geeft", "equals is the address at which the supplier itself gives this box as an image").into());
     };
     let server = server(form, key, cancelled)?;
@@ -387,7 +387,8 @@ pub fn verdict(form: &Form, area_crs: &str, key: Option<&str>, cancelled: &dyn F
     let mut lines: Vec<(TextStyle, String)> = Vec::new();
     let mut things = Vec::new();
     let expected: Vec<&crate::sources::form::Expected> = form.check.iter().flat_map(|c| &c.expect.values).filter(|e| e.property == "image").collect();
-    let out_dir = std::env::temp_dir().join(format!("ois-image-check-{}", std::process::id()));
+    static CHECKS: AtomicU64 = AtomicU64::new(0);
+    let out_dir = std::env::temp_dir().join(format!("ois-image-check-{}-{}", std::process::id(), CHECKS.fetch_add(1, Ordering::Relaxed)));
     for e in &expected {
         match compared_at(form, key, e, area_crs, &out_dir, cancelled, &mut things) {
             Ok(said) => lines.push((TextStyle::Success, format!("✓ {} {}: {said}", tr("beeld bij", "image at"), e.id))),
@@ -399,5 +400,5 @@ pub fn verdict(form: &Form, area_crs: &str, key: Option<&str>, cancelled: &dyn F
         lines.push((TextStyle::Danger, tr("check.expect.values noemt geen beeld: geef een vak en het adres waarop de leverancier zelf dat vak geeft", "check.expect.values names no image: give a box and the address at which the supplier itself gives that box").into()));
     }
     let green = !lines.iter().any(|(s, _)| *s == TextStyle::Danger);
-    crate::sources::forms::Verdict { green, count: things.len(), things, lines, known: std::collections::BTreeMap::new() }
+    crate::sources::forms::Verdict { green, count: things.len(), things, lines, seen: Vec::new(), known: std::collections::BTreeMap::new() }
 }

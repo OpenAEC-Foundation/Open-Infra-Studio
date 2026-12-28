@@ -50,6 +50,14 @@ pub(super) const OK_GREEN: Color32 = Color32::from_rgb(152, 195, 121);
 pub(super) const ERR_RED: Color32 = Color32::from_rgb(224, 108, 117);
 pub(super) const WARN: Color32 = Color32::from_rgb(229, 192, 123);
 const MAP_H: f32 = 360.0;
+const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
+
+fn fonts_with_arrows() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    let knows_arrows = fonts.families[&egui::FontFamily::Monospace][0].clone();
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().push(knows_arrows);
+    fonts
+}
 
 fn aci_color(aci: i16) -> Color32 {
     match aci {
@@ -876,6 +884,12 @@ pub(super) fn badge(ui: &mut egui::Ui, text: &str, colour: Color32) {
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::BLACK);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum KlicPart {
+    Heading,
+    PlaceButton,
+}
+
 struct NlcsPage {
     status: Status,
     discipline: String,
@@ -886,6 +900,7 @@ struct NlcsPage {
     bgt_on: Vec<bool>,
     brk: bool,
     klic_path: String,
+    show_klic: Option<KlicPart>,
     klic_browse: super::browse::Browse,
     klic: Option<Arc<klic::Levering>>,
     klic_preview: Preview2,
@@ -913,6 +928,7 @@ impl Default for NlcsPage {
             bgt_on: bgt::GROUPS.iter().map(|g| g.default_on).collect(),
             brk: true,
             klic_path: String::new(),
+            show_klic: None,
             klic_browse: Default::default(),
             klic: None,
             klic_preview: Vec::new(),
@@ -1152,6 +1168,7 @@ mod close_reopen_tests {
 
     #[test]
     fn civiel_page_reads_shared_settings_when_switching_drawings() {
+        let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         struct Restore(CivielOptions);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -1177,6 +1194,47 @@ mod close_reopen_tests {
         assert!(format!("{:?}", frame.shapes).contains("2 m"));
         assert_eq!(civiel::settings().interval, 2.0);
         frame.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn scale_and_status_stay_with_their_drawing_and_looking_at_the_settings_writes_nothing() {
+        use ocs_plugin_api::host::{codec::CadDocument, XRecordValue};
+        let _one = bridge::COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        const TAB: u64 = 240040;
+        let drawing = std::sync::Arc::new(bridge::replacement_test_host::Drawing::new(CadDocument::new(), false));
+        let at = |tab_id| bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let chosen = |tab| bridge::with_command_context(at(tab), None, None, || (civiel::settings().nlcs.scale, civiel::settings().nlcs.status));
+        let written = || {
+            let record = drawing.records.lock().unwrap().get(civiel::STYLE_RECORD).cloned()?;
+            record.into_iter().find_map(|e| match e.value { XRecordValue::String(text) => Some(text), _ => None })
+        };
+        let by_default = (500.0, nlcs::Status::B);
+
+        bridge::with_command_context(at(TAB), None, None, || {
+            egui::Context::default().run_ui(egui::RawInput::default(), |ui| App::new().civiel_page(ui, &mut None)).drop_without_applying_deltas();
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(written(), None);
+        assert_eq!(chosen(TAB), by_default);
+
+        bridge::with_command_context(at(TAB), None, None, || {
+            let mut settings = civiel::settings();
+            (settings.nlcs.scale, settings.nlcs.status) = (250.0, nlcs::Status::N);
+            civiel::set_settings(settings);
+        });
+        let asked = std::time::Instant::now();
+        while written().is_none() && asked.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(chosen(TAB), (250.0, nlcs::Status::N));
+        assert_eq!(chosen(TAB + 1), by_default);
+
+        civiel::style_was_read(TAB + 2, written());
+        assert_eq!(chosen(TAB + 2), (250.0, nlcs::Status::N));
+        for tab in TAB..TAB + 3 {
+            civiel::style_forgotten(tab);
+        }
+        assert_eq!(chosen(TAB), by_default);
     }
 
 }
@@ -1496,6 +1554,7 @@ impl App {
 
     pub(super) fn configure_window(ctx: &egui::Context) {
         egui_extras::install_image_loaders(ctx);
+        ctx.set_fonts(fonts_with_arrows());
         let mut visuals = egui::Visuals::dark();
         visuals.selection.bg_fill = ACCENT;
         visuals.hyperlink_color = ACCENT;
@@ -1514,7 +1573,7 @@ impl App {
         let draft = site.clone().unwrap_or_else(||Site::for_region(crate::localisation::current()));
         Self {
             widget_scope: NEXT_WIDGET_SCOPE.fetch_add(1, Ordering::Relaxed),
-            tab: Tab::Location,
+            tab: if super::product() == Product::Civiel { Tab::Civiel } else { Tab::Location },
             has_site: site.is_some(),
             map: MapView::new([draft.lon, draft.lat], 15.0),
             draft,
@@ -1631,8 +1690,11 @@ impl App {
             }
             UiMsg::Klic(path) => {
                 self.tab = Tab::Nlcs;
-                self.nlcs.klic_path = path.to_string_lossy().into_owned();
-                self.load_klic();
+                self.nlcs.show_klic = Some(KlicPart::Heading);
+                if let Some(path) = path {
+                    self.nlcs.klic_path = path.to_string_lossy().into_owned();
+                    self.load_klic();
+                }
             }
         }
     }
@@ -2262,7 +2324,7 @@ impl App {
                     self.wfs.label = HINTS.iter().find(|h| names.iter().any(|n| n == *h)).map(|h| h.to_string()).unwrap_or_default();
                     let color = aci_color(self.wfs.aci);
                     self.wfs.preview = lines.into_iter().map(|l| (l, color)).collect();
-                    self.message = Some((true, tr_format!("{} objecten opgehaald{} — zie de kaart.", "{} features fetched{} — see the map.", res.features.len(), if res.truncated { tr(" (limiet bereikt)", " (limit reached)") } else { "" })));
+                    self.message = Some((true, res.with_gaps(tr_format!("{} objecten opgehaald{} — zie de kaart.", "{} features fetched{} — see the map.", res.features.len(), if res.truncated { tr(" (limiet bereikt)", " (limit reached)") } else { "" }))));
                     self.wfs.result = Some(res);
                 }
                 Err(e) => self.err(e),
@@ -2541,19 +2603,19 @@ impl App {
     fn apply_location(&mut self) {
         let mut site = self.draft.clone();
         let placed = self.placed;
-        let (origin, aerial) = (self.loc.geo_origin, self.loc.aerial);
+        let (origin_scale, aerial) = (self.loc.geo_origin.then_some(self.nlcs.scale), self.loc.aerial);
         self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
             if placed {
                 site.use_crs(&site.crs.clone())?;
             }
-            bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
+            let site = bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
             let [width, height] = site.rounded_size_in_metres();
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
             out.extend(site.outside_caution());
             out.extend(site.position_caution(&crs::Placement::current()));
-            if origin || aerial {
+            if origin_scale.is_some() || aerial {
                 let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
-                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin, photos)?);
+                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?);
             }
             Ok(out.join(" "))
         }));
@@ -2716,7 +2778,7 @@ impl App {
                             Err(e) => done.push(tr_format!("{} (mislukt: {e})", "{} (failed: {e})", label)),
                         }
                     }
-                    import::place_datasets(&s, tr("PDOK-gegevens importeren", "Import PDOK data"), false, datasets)?;
+                    import::place_datasets(&s, tr("PDOK-gegevens importeren", "Import PDOK data"), None, datasets)?;
                     Ok(tr_format!("PDOK geïmporteerd: {}.", "PDOK data imported: {}.", done.join("; ")))
                 }));
             }
@@ -2743,10 +2805,11 @@ impl App {
         if let Some(r) = poll(&mut self.nlcs.klic_job) {
             match r {
                 Ok((lev, preview)) => {
-                    self.message = Some((true, tr_format!("KLIC {}: {} objecten van {} netbeheerders.", "KLIC {}: {} features from {} network operators.", lev.meldnummer, lev.features.len(), lev.operators.len())));
+                    self.message = Some((true, tr_format!("KLIC {}: {} objecten van {} netbeheerders.", "KLIC {}: {} features from {} network operators.", lev.meldnummer, lev.with_a_place(), lev.operators.len())));
                     self.nlcs.klic_on = lev.themes.iter().map(|(t, n)| (t.clone(), *n, true)).collect();
                     self.nlcs.klic = Some(Arc::new(lev));
                     self.nlcs.klic_preview = preview;
+                    self.nlcs.show_klic = Some(KlicPart::PlaceButton);
                 }
                 Err(e) => self.err(format!("KLIC: {e}")),
             }
@@ -2838,7 +2901,7 @@ impl App {
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.project).hint_text(site.label.as_str()).desired_width(240.0));
                     ui.end_row();
                     ui.label(tr("Onderwerp", "Subject"));
-                    ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.subject).desired_width(240.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.subject).hint_text(SheetInfo::usual_subject()).desired_width(240.0));
                     ui.end_row();
                     ui.label(tr("Tekeningnummer", "Drawing number"));
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.number).desired_width(240.0));
@@ -2850,6 +2913,7 @@ impl App {
             });
         });
 
+        let top_of_klic = ui.next_widget_position();
         group(ui, tr("KLIC-levering (WIBON, IMKL 2.0)", "KLIC delivery (WIBON, IMKL 2.0)"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Bestand", "File"));
@@ -2861,7 +2925,7 @@ impl App {
             });
             job_status(ui, &self.nlcs.klic_job);
             if let Some(lev) = self.nlcs.klic.clone() {
-                ui.label(RichText::new(tr_format!("Melding {} · {} objecten · {}", "Request {} · {} features · {}", lev.meldnummer, lev.features.len(), lev.operators.join(", "))).small());
+                ui.label(RichText::new(tr_format!("Melding {} · {} objecten · {}", "Request {} · {} features · {}", lev.meldnummer, lev.with_a_place(), lev.operators.join(", "))).small());
                 egui::Grid::new("klic_themes").num_columns(3).spacing([14.0, 4.0]).show(ui, |ui| {
                     for (i, (t, n, on)) in self.nlcs.klic_on.iter_mut().enumerate() {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
@@ -2885,7 +2949,7 @@ impl App {
                                 s.set_size_in_metres(((b[2] - b[0]) + 40.0).ceil(), ((b[3] - b[1]) + 40.0).ceil());
                                 s.label = format!("KLIC {}", lev.meldnummer);
                                 match bridge::save_site(&s) {
-                                    Ok(()) => {
+                                    Ok(s) => {
                                         self.draft = s;
                                         self.fit_pending = true;
                                         self.nlcs.fetched = None;
@@ -2897,13 +2961,29 @@ impl App {
                         }
                     }
                 });
+                if !lev.contents.supplier_gave_everything() {
+                    ui.label(RichText::new(tr("Deze levering is niet compleet. Waar niets getekend is, kan toch iets liggen.", "This delivery is not complete. Where nothing is drawn, something may still lie.")).strong());
+                    if !lev.contents.silent_operators.is_empty() {
+                        ui.label(RichText::new(tr_format!("Geen gegevens gekregen van: {}", "No data received from: {}", lev.contents.silent_operators.join(", "))).strong());
+                    }
+                }
+                if !lev.contents.left_out.is_empty() {
+                    egui::CollapsingHeader::new(tr_format!("Niet getekend ({})", "Not drawn ({})", lev.contents.left_out.len())).id_salt("klic_niet_getekend").show(ui, |ui| {
+                        let row = ui.text_style_height(&egui::TextStyle::Body);
+                        let in_view = (row + ui.spacing().item_spacing.y) * lev.contents.left_out.len().min(12) as f32;
+                        egui::ScrollArea::vertical().max_height(in_view).min_scrolled_height(in_view).auto_shrink([false, true]).show_rows(ui, row, lev.contents.left_out.len(), |ui, rows| {
+                            for left in &lev.contents.left_out[rows] {
+                                ui.add(egui::Label::new(format!("{} · {} · {}", left.label(), left.reason(), left.id)).truncate());
+                            }
+                        });
+                    });
+                }
                 if !lev.extras.attachments.is_empty() {
                     egui::CollapsingHeader::new(tr_format!("Bijlagen ({})", "Attachments ({})", lev.extras.attachments.len())).id_salt("klic_bijlagen").show(ui, |ui| {
                         egui::Grid::new("klic_attachments").num_columns(3).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
                             for a in &lev.extras.attachments {
-                                let name = a.path.rsplit('/').next().unwrap_or(&a.path).to_string();
-                                ui.label(RichText::new(format!("{} · {}", a.operator, a.kind)).small().weak());
-                                ui.label(RichText::new(&name).small()).on_hover_text(&a.path);
+                                ui.label(RichText::new(a.whose_and_what()).small().weak()).on_hover_text(&a.explained);
+                                ui.label(RichText::new(a.file_name()).small()).on_hover_text(&a.path);
                                 if ui.small_button(tr("Openen", "Open")).clicked() {
                                     let (src, rel) = (lev.source.clone(), a.path.clone());
                                     let dir = crate::gis::servers::config_dir().join("klic-bijlagen").join(&lev.meldnummer);
@@ -2920,7 +3000,11 @@ impl App {
                     });
                 }
                 let ready = self.nlcs.klic_on.iter().any(|theme| theme.2) && self.nlcs.run.is_none() && self.nlcs.fetch.is_none();
-                if ui.add_enabled(ready, primary_button(tr("Levering in de tekening zetten", "Place delivery in the drawing"))).clicked() {
+                let place = ui.add_enabled(ready, primary_button(tr("Levering in de tekening zetten", "Place delivery in the drawing")));
+                if self.nlcs.show_klic.take_if(|part| *part == KlicPart::PlaceButton).is_some() {
+                    ui.scroll_to_rect_animation(place.rect, None, egui::style::ScrollAnimation::none());
+                }
+                if place.clicked() {
                     let (site, options) = (site.clone(), self.nlcs.klic_options());
                     self.nlcs.run = Some(Job::spawn(tr("KLIC tekenen…", "Drawing KLIC features…"), move |_| {
                         let done = basisdata::klic_place(&site, &lev, &options)?;
@@ -2930,6 +3014,10 @@ impl App {
                 }
             }
         });
+        if self.nlcs.show_klic.take().is_some() {
+            let klic = egui::Rect::from_min_max(top_of_klic, ui.min_rect().max);
+            ui.scroll_to_rect_animation(klic, Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
     }
 
     fn nlcs_actions(&mut self, ui: &mut egui::Ui) {
@@ -2939,7 +3027,7 @@ impl App {
         let busy = self.nlcs.fetch.is_some() || self.nlcs.run.is_some();
         let anything = !collections.is_empty() || brk;
         button_bar(ui, |ui| {
-            if ui.add_enabled(anything && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
+            if ui.add_enabled(anything && !busy, primary_button(tr("BGT en kadaster importeren", "Import BGT and cadastre"))).clicked() {
                 let cached = self.nlcs.fetched.take().filter(|f| f.0 == collections && f.1 == brk);
                 let (opt, sheet, info) = (self.nlcs.options(), self.nlcs.sheet, self.nlcs.info.clone());
                 let (s, cols) = (site.clone(), collections.clone());
@@ -2969,7 +3057,7 @@ impl App {
                         }
                         Ok(done)
                     })?;
-                    bridge::zoom_extents();
+                    bridge::show_project_area();
                     Ok(done.join(" "))
                 }));
             }
@@ -3305,7 +3393,7 @@ impl App {
         if let Some(r) = poll(&mut self.controle.job) {
             match r {
                 Ok(rep) => {
-                    self.message = Some((true, if !nlcs_check::applies() { format!("{}.", nlcs_check::elsewhere()) } else { tr_format!("NLCS-controle: {} conform — {}, {}.", "NLCS check: {} compliant — {}, {}.", rep.score_label(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"))) }));
+                    self.message = Some((true, if !nlcs_check::applies() { format!("{}.", nlcs_check::elsewhere()) } else { tr_format!("NLCS-controle: {} — {}, {}.", "NLCS check: {} — {}, {}.", rep.outcome(), nlcs_check::counted(rep.count(Severity::Fout), tr("fout", "error"), tr("fouten", "errors")), nlcs_check::counted(rep.count(Severity::Waarschuwing), tr("waarschuwing", "warning"), tr("waarschuwingen", "warnings"))) }));
                     self.controle.report = Some(rep);
                 }
                 Err(e) => self.err(e),
@@ -3364,7 +3452,7 @@ impl App {
             }
             ui.horizontal(|ui| {
                 let score = rep.score();
-                let colour = if score >= 95.0 { OK_GREEN } else if score >= 70.0 { WARN } else { ERR_RED };
+                let colour = if rep.nothing_to_check() { WARN } else if score >= 95.0 { OK_GREEN } else if score >= 70.0 { WARN } else { ERR_RED };
                 ui.label(RichText::new(rep.score_label()).size(30.0).strong().color(colour));
                 ui.vertical(|ui| {
                     ui.label(RichText::new(tr("conform NLCS", "NLCS compliant")).strong());
@@ -3377,11 +3465,32 @@ impl App {
             });
             let bar = egui::ProgressBar::new((rep.score() / 100.0) as f32).desired_height(6.0);
             ui.add(bar);
-            if let Some(pictures) = rep.left_out() {
-                ui.label(RichText::new(pictures).small().weak());
+            if let Some(coverage) = rep.coverage() {
+                ui.label(RichText::new(coverage).small());
             }
         });
+        if nlcs_check::applies() && !rep.reference.is_empty() {
+            group(ui, nlcs_check::reference_title(), |ui| {
+                list_frame(ui, 160.0, "reference", |ui| {
+                    egui::Grid::new("reference_rows").num_columns(4).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
+                        for (layer, count, to, handles) in rep.reference_rows() {
+                            ui.label(RichText::new(layer).monospace().small());
+                            ui.label(RichText::new(count.to_string()).small());
+                            ui.label(RichText::new(to.map(|to| format!("→ {to}")).unwrap_or_default()).monospace().small());
+                            if ui.small_button(tr("Selecteer", "Select")).clicked() {
+                                let _ = bridge::select(&handles);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+            });
+        }
         group(ui, tr("Bevindingen", "Findings"), |ui| {
+            if rep.findings.is_empty() && rep.nothing_to_check() {
+                ui.label(rep.outcome());
+                return;
+            }
             if rep.findings.is_empty() {
                 ui.label(RichText::new(tr("Geen bevindingen: de tekening volgt NLCS.", "No findings: the drawing follows NLCS.")).color(OK_GREEN));
                 return;
@@ -3492,7 +3601,7 @@ impl App {
                 ui.checkbox(&mut self.hoev.selection, tr("Alleen de selectie in de tekening", "Selected entities only"));
                 ui.checkbox(&mut self.hoev.per_object, tr("Per object (G, S en A samen; zonder teksten)", "By object (combine G, S and A, exclude text)"));
                 ui.add_enabled(!self.hoev.per_object, egui::Checkbox::new(&mut self.hoev.annotation, tr("Ook tekenblad en annotatie (AL, ZZ)", "Include drawing sheet and annotations (AL, ZZ)")));
-                ui.add(egui::TextEdit::singleline(&mut self.hoev.filter).hint_text(tr("filter, bijv. VH of asfalt", "filter, e.g. VH or asfalt")).desired_width(200.0));
+                ui.add(egui::TextEdit::singleline(&mut self.hoev.filter).hint_text(tr("filter, bijv. VH of asfalt", "filter, e.g. VH or building")).desired_width(200.0));
             });
         });
         let Some(q) = self.hoev.result.clone() else {
@@ -3518,7 +3627,6 @@ impl App {
                     }
                     ui.end_row();
                     let shown = |rule: Counted, metres: f64| fixed(rule.converted(&looks, metres), 2, looks.language);
-                    let (mut tl, mut ta) = (0.0, 0.0);
                     for r in &rows {
                         ui.label(r.object_label());
                         ui.label(RichText::new(hoeveelheden::status_label(&r.status)).small());
@@ -3528,15 +3636,18 @@ impl App {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(if r.area > 0.0 { shown(Counted::Area, r.area) } else { "–".into() }));
                         ui.label(RichText::new(r.told(&looks)).strong());
                         ui.end_row();
-                        tl += r.length;
-                        ta += r.area;
                     }
                     ui.label(RichText::new(tr("Totaal", "Total")).strong());
                     ui.label("");
                     ui.label("");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(rows.iter().map(|r| r.count).sum::<usize>().to_string()).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Length, tl)).strong()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(shown(Counted::Area, ta)).strong()));
+                    let one_kind = hoeveelheden::measured_together(&rows);
+                    for (rule, total) in [(Counted::Length, rows.iter().map(|r| r.length).sum::<f64>()), (Counted::Area, rows.iter().map(|r| r.area).sum())] {
+                        let cell = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(RichText::new(if one_kind { shown(rule, total) } else { "–".into() }).strong())).inner;
+                        if !one_kind {
+                            cell.on_hover_text(tr("Verschillende soorten kunnen op elkaar liggen. Filter op één soort, bijvoorbeeld op de laagnaam, voor het totaal daarvan.", "Different kinds can lie on top of each other. Filter on one kind, for example by its layer name, to see its total."));
+                        }
+                    }
                     ui.end_row();
                 });
             });
@@ -3553,7 +3664,7 @@ impl App {
                     }
                 });
             }
-            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes; een arcering binnen haar eigen omtrek telt één keer. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts; a hatch inside its own outline counts once. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
+            ui.label(RichText::new(tr("Objecten uit een bron tellen zoals hun soort dat zegt: bomen en kolken per stuk, leidingen per lengte, gebouwen per stuk en in oppervlakte zonder binnenplaatsen. Oppervlakte van ander tekenwerk: gesloten polylijnen (met bogen), cirkels, ellipsen, arceringen (met eilanden) en de bovenkant van de verharding van corridors, kruispunten en rotondes; een arcering binnen een omtrek op dezelfde laag telt één keer. Lengte: lijnen, bogen, polylijnen, splines. Een element dat op dezelfde laag dubbel getekend is (zelfde vorm op de millimeter, ook omgekeerd), telt één keer. Een hoeveelhedenstaat in de tekening: lintknop Hoeveelhedenstaat of GIS_QUANTITIES_TABLE.", "Objects from a source count as their kind says: trees and gullies by number, pipes by length, buildings by number and by area without courtyards. Area of other linework covers closed polylines (including arcs), circles, ellipses, hatches (including islands) and the top of the pavement of corridors, junctions and roundabouts; a hatch inside an outline on the same layer counts once. Length covers lines, arcs, polylines and splines. Duplicate geometry on the same layer counts once if shapes match to the millimetre, including in reverse. Use Quantities table on the ribbon or GIS_QUANTITIES_TABLE to add a table to the drawing.")).small().weak());
         });
     }
 
@@ -3582,28 +3693,35 @@ impl App {
                 Err(e) => self.err(e),
             }
         }
-        page_header(ui, "axis", tr("Civiel — instellingen", "Civil — settings"), tr("Civiele ontwerptools op het tabblad Civiel: meetpunten, terrein (TIN), assen, profielen en grondverzet. De instellingen gelden ook voor de knoppen in het lint.", "Civil design tools on the Civil tab: survey points, terrain (TIN), alignments, profiles and earthworks. These settings also apply to the ribbon tools."));
-        let mut o = civiel::settings();
+        page_header(ui, "axis", tr("Civiel — instellingen", "Civil design — settings"), tr("Civiele ontwerptools op het tabblad Civiel: meetpunten, terrein (TIN), assen, profielen en grondverzet. De instellingen gelden ook voor de knoppen in het lint.", "Civil design tools on the Civil design tab: survey points, terrain (TIN), alignments, profiles and earthworks. These settings also apply to the ribbon tools."));
+        let before = civiel::settings();
+        let mut o = before.clone();
         let offsets = offsets.get_or_insert_with(|| offsets_text(&o.offsets));
         let num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, speed: f64, suffix: &str| {
             ui.add(egui::DragValue::new(v).range(lo..=hi).speed(speed).suffix(suffix));
         };
+        let open = bridge::target().is_some();
         group(ui, tr("Tekenen", "Drawing"), |ui| {
             ui.horizontal(|ui| {
-                ui.label(tr("Schaal", "Scale"));
-                egui::ComboBox::from_id_salt("civ_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
-                        ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
-                    }
-                });
-                ui.label(tr("Tekenstatus", "Drawing status"));
-                egui::ComboBox::from_id_salt("civ_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
-                    for st in nlcs::Status::ALL {
-                        ui.selectable_value(&mut o.nlcs.status, st, st.label());
-                    }
+                ui.add_enabled_ui(open, |ui| {
+                    ui.label(tr("Schaal", "Scale"));
+                    egui::ComboBox::from_id_salt("civ_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
+                        for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
+                            ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
+                        }
+                    });
+                    ui.label(tr("Tekenstatus", "Drawing status"));
+                    egui::ComboBox::from_id_salt("civ_status").selected_text(o.nlcs.status.label()).show_ui(ui, |ui| {
+                        for st in nlcs::Status::ALL {
+                            ui.selectable_value(&mut o.nlcs.status, st, st.label());
+                        }
+                    });
                 });
                 ui.checkbox(&mut o.nlcs.labels, tr("Teksten", "Labels"));
             });
+            if !open {
+                ui.label(tr("De schaal en de tekenstatus horen bij een tekening. Open eerst een tekening om ze te kiezen.", "The scale and the drawing status belong to a drawing. Open a drawing first to choose them."));
+            }
             ui.label(RichText::new(tr("Alles op NLCS-lagen: OG-HOOGTEPUNT, OG-TRIANGULATIE, OG-HOOGTELIJN, AM-AS, AM-KILOMETRERING, AM-TANGENTPUNT, AL-PROFIELBALK, GW-MAAIVELD.", "All features use NLCS layers: OG-HOOGTEPUNT, OG-TRIANGULATIE, OG-HOOGTELIJN, AM-AS, AM-KILOMETRERING, AM-TANGENTPUNT, AL-PROFIELBALK, GW-MAAIVELD.")).small().weak());
         });
         ui.columns(2, |cols| {
@@ -3692,7 +3810,7 @@ impl App {
                 ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Long section or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the long section and select it.")).small().weak());
             });
         });
-        civiel::set_settings(o);
+        civiel::change_settings(&before, o);
     }
 
     fn civiel_actions(&mut self, ui: &mut egui::Ui) {
@@ -3941,6 +4059,14 @@ fn hit_kind_label(kind: &str) -> &str {
         "appartement" => tr("appartement", "apartment"),
         "coördinaat" => tr("coördinaat", "coordinate"),
         "hectometer" => tr("hectometer", "hectometre"),
+        "kerk" => tr("kerk", "church"),
+        "station" => tr("station", "station"),
+        "brug" => tr("brug", "bridge"),
+        "plein" => tr("plein", "square"),
+        "park" => tr("park", "park"),
+        "bezienswaardigheid" => tr("bezienswaardigheid", "sight"),
+        "water" => tr("water", "water"),
+        "plek" => tr("plek", "place"),
         _ => kind,
     }
 }
@@ -4097,7 +4223,7 @@ impl App {
             let civil = super::product() == Product::Civiel;
             ui.horizontal(|ui| {
                 ui.add(icon(if civil { "axis" } else { "location" }).fit_to_exact_size(Vec2::splat(22.0)));
-                ui.label(RichText::new(if civil { tr("Open Infra · Civiel", "Open Infra · Civil") } else { "Open Infra · GIS" }).size(15.0).strong());
+                ui.label(RichText::new(if civil { tr("Open Infra · Civiel", "Open Infra · Civil design") } else { "Open Infra · GIS" }).size(15.0).strong());
             });
             ui.add_space(10.0);
             let mut nav = |ui: &mut egui::Ui, tab: Tab, ic: &str, label: &str| {
@@ -4179,13 +4305,13 @@ impl App {
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match &self.message {
-                    Some((true, m)) => ui.label(RichText::new(m).color(OK_GREEN)),
-                    Some((false, m)) => ui.label(RichText::new(m).color(ERR_RED)),
-                    None => ui.label(RichText::new(tr("Klaar.", "Ready.")).weak()),
-                };
-            });
+            let said = match &self.message {
+                Some((true, m)) => RichText::new(m).color(OK_GREEN),
+                Some((false, m)) => RichText::new(m).color(ERR_RED),
+                None => RichText::new(tr("Klaar.", "Ready.")).weak(),
+            };
+            let highest = ui.ctx().content_rect().height() * MOST_OF_THE_WINDOW_FOR_AN_ANSWER;
+            egui::ScrollArea::vertical().id_salt(("said", said.text())).max_height(highest).min_scrolled_height(highest).auto_shrink([false, true]).show(ui, |ui| ui.add(egui::Label::new(said).wrap()));
         });
         egui::CentralPanel::default().show(ui, |ui| {
             let has_actions = matches!(self.tab, Tab::Location | Tab::Raster | Tab::Wfs | Tab::Osm | Tab::Pdok | Tab::Nlcs | Tab::Ahn | Tab::Controle | Tab::Hoeveelheden | Tab::Civiel | Tab::Services | Tab::Compare);

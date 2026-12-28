@@ -2,9 +2,9 @@
   "attribution": "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west22",
-    "checked": "2026-12-22T19:19:39.951054999+01:00",
-    "digest": "dbbd21306da60157",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T14:48:04.678271100+01:00",
+    "digest": "3a89a6998933a61b",
     "expect": {
       "values": [
         {
@@ -23,7 +23,7 @@
         }
       ]
     },
-    "result": "68 objects, 7 pieces of evidence found",
+    "result": "68 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
         142500,
@@ -46,7 +46,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "be-vlaanderen-vha-watercourse",
   "label": {
@@ -85,10 +85,6 @@
       "properties.name.missing": {
         "at": "field NAAM",
         "says": "Geen Naam"
-      },
-      "status": {
-        "at": "layer",
-        "says": "is de aslijn van een segment van het VHA waterlopennetwerk van de Vlaamse Hydrografische Atlas"
       }
     },
     "identifier": [
@@ -104,9 +100,6 @@
           "Geen Naam"
         ]
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -115,7 +108,7 @@
   },
   "provider": "Digitaal Vlaanderen",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wfs",
   "terms": {

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use open_infra::gis::crs::{self, Transformer};
 use open_infra::gis::site::Site;
-use open_infra::gis::{bgt, geocode, klic, osm, pointcloud, raster, servers, terrain, vector};
+use open_infra::gis::{bgt, geocode, osm, pointcloud, raster, servers, terrain, vector};
 use open_infra::{basisdata, nlcs, tekenblad};
 
 #[derive(Clone, Debug)]
@@ -207,48 +207,10 @@ fn bgt_kenmerken_naar_nlcs() {
     assert!(lagen.len() >= 15, "te weinig onderscheid: {lagen:?}");
 }
 
-fn klic_voorbeeld() -> Option<PathBuf> {
-    let p = std::env::var("OPEN_INFRA_KLIC").map(PathBuf::from).unwrap_or_else(|_| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../GIS2BIM/supportfiles/Sandbox/KLIC/Levering_21O072584_1.zip")
-    });
-    p.exists().then_some(p)
-}
-
-#[test]
-fn klic_levering_naar_nlcs_en_imkl() {
-    let Some(p) = klic_voorbeeld() else {
-        println!("KLIC-voorbeeld niet gevonden; zet OPEN_INFRA_KLIC of clone GIS2BIM naast deze map");
-        return;
-    };
-    let lev = klic::read(&p).unwrap();
-    assert_eq!(lev.meldnummer, "21O072584");
-    assert_eq!(lev.features.len(), 538);
-    let mut fout = Vec::new();
-    for f in &lev.features {
-        let (t, k) = (klic::thema(f), klic::kind(f));
-        match nlcs::klic_object(t, k) {
-            Some(obj) if obj.group == "KL" || obj.group == "RI" => {}
-            other => fout.push(format!("{t}/{k}: {:?}", other.map(|o| format!("{} {}", o.group, o.name)))),
-        }
-        if nlcs::imkl_rgb(t) == nlcs::imkl_rgb("overig") {
-            fout.push(format!("{t}: geen IMKL-themakleur"));
-        }
-        for p in f.lines.iter().flat_map(|(l, _)| l.iter()).chain(f.points.iter()) {
-            if !(104_700.0..105_100.0).contains(&p[0]) || !(425_200.0..425_450.0).contains(&p[1]) {
-                fout.push(format!("{t}/{k}: punt {p:?} buiten het leveringsgebied"));
-                break;
-            }
-        }
-    }
-    fout.dedup();
-    assert!(fout.is_empty(), "\n{}", fout.join("\n"));
-    assert!(lev.features.iter().any(|f| klic::label(f).starts_with("W Evides")));
-}
-
 #[test]
 fn hoogtelijnen_en_profiel_op_een_dijk() {
     let (w, h, cel) = (120usize, 80usize, 0.5);
-    let mut g = terrain::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h] };
+    let mut g = terrain::Grid { x0: 100_000.0, y1: 400_040.0, cell: cel, w, h, z: vec![-2.0; w * h], beside: None };
     for r in 0..h {
         let y = g.y1 - (r as f64 + 0.5) * cel;
         let afstand = (y - 400_020.0).abs();
@@ -537,7 +499,7 @@ fn locaties_online() {
             let path = pointcloud::write_rcs(&std::env::temp_dir(), &format!("open-infra-{}", l.id), &c.xyz, &pointcloud::colours(&c, pointcloud::Colouring::Classification), &c.intensity)?;
             let grootte = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             let _ = std::fs::remove_file(&path);
-            let terugval = if c.fallback_tiles > 0 { format!(", {} tegel(s) uit AHN4", c.fallback_tiles) } else { String::new() };
+            let terugval = format!(", {}", c.editions.name());
             Ok((c.xyz.len(), format!("klassen {klassen:?}, .rcs {} kB{terugval}", grootte / 1024)))
         });
 

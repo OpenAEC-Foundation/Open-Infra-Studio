@@ -2,50 +2,72 @@
   "attribution": "© GeoBasis-DE/LVermGeo SH/CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east15",
-    "checked": "2026-12-22T20:15:16.432070074+01:00",
-    "digest": "d43466ac5d089fbc",
+    "by": "checker-gap-101",
+    "checked": "2026-12-24T19:07:10.594896622+01:00",
+    "digest": "9f1078a1999baf45",
     "expect": {
+      "count": [
+        125,
+        133
+      ],
       "values": [
         {
-          "equals": "259",
-          "id": "CadastralParcel_01253901600259______",
+          "equals": "10",
+          "id": "CadastralParcel_01350102000010______",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": "441",
-          "id": "CadastralParcel_01253901600441______",
+          "equals": 191.0,
+          "id": "CadastralParcel_01350102000010______",
+          "property": "official_area",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "10",
+          "id": "CadastralParcel_01350102700010______",
           "property": "number",
           "tolerance": 0
         },
         {
-          "equals": 571.0,
-          "id": "CadastralParcel_01253901600259______",
+          "equals": 123.0,
+          "id": "CadastralParcel_01350102700010______",
           "property": "official_area",
           "tolerance": 0.01
         },
         {
-          "equals": 6446.0,
-          "id": "CadastralParcel_01253901600441______",
+          "equals": "112/1",
+          "id": "CadastralParcel_013501026001120001__",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 708.0,
+          "id": "CadastralParcel_013501026001120001__",
           "property": "official_area",
           "tolerance": 0.01
         },
         {
-          "equals": "574182.748 6019988.325",
-          "id": "CadastralParcel_01253901600259______",
-          "property": "position",
-          "tolerance": 0.02
+          "equals": "112/1",
+          "id": "CadastralParcel_013501029001120001__",
+          "property": "number",
+          "tolerance": 0
+        },
+        {
+          "equals": 193.0,
+          "id": "CadastralParcel_013501029001120001__",
+          "property": "official_area",
+          "tolerance": 0.01
         }
       ]
     },
-    "result": "86 objects, 8 pieces of evidence found",
+    "result": "129 objects, 8 pieces of evidence found",
     "sample": {
       "area": [
-        574000,
-        6020000,
-        574200,
-        6020200
+        610766,
+        5969830,
+        610966,
+        5970030
       ],
       "crs": "EPSG:25832"
     }
@@ -62,7 +84,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "de-sh-inspire-parcel",
   "label": {
@@ -106,14 +128,17 @@
         "says": "Value of areaValue shall be given in square meters"
       },
       "status": {
-        "at": "page https://inspire.ec.europa.eu/schemas/cp/4.0/CadastralParcels.xsd",
-        "says": "Areas defined by cadastral registers or equivalent."
+        "at": "page https://www.schleswig-holstein.de/DE/landesregierung/ministerien-behoerden/LVERMGEOSH/Service/serviceLiegenschaftskataster/serviceLiegenschaftskataster_mehrLesen",
+        "says": "Das Liegenschaftskataster ist der einzige flächendeckende Nachweis aller Flurstücke in Schleswig-Holstein."
       }
     },
     "identifier": [
       "inspireId.Identifier.localId"
     ],
     "identity": "unknown",
+    "keep": [
+      "nationalCadastralReference"
+    ],
     "kind": "parcel",
     "position": null,
     "properties": {
@@ -133,9 +158,13 @@
     "de": "Flurstücke (Schleswig-Holstein, INSPIRE)",
     "en": "Cadastral parcels (Schleswig-Holstein, INSPIRE)"
   },
+  "note": {
+    "en": "The number alone does not tell you which parcel it is: parcels a few dozen metres apart can have the same one, because each part (Flur) of a district numbers its own. The drawing shows neither the Flur nor the district (Gemarkung): look both up before you write a letter or buy land. The supplier does not say here how accurate the boundaries are: ask the cadastral office before you measure from them.",
+    "nl": "Aan het nummer alleen zie je niet welk perceel het is: percelen die een paar tientallen meters uit elkaar liggen, kunnen hetzelfde nummer hebben, omdat elk deel (Flur) van een kadastrale gemeente zelf nummert. De tekening toont de Flur en de kadastrale gemeente (Gemarkung) niet: zoek die op voordat je een brief schrijft of grond koopt. De leverancier zegt hier niet hoe nauwkeurig de grenzen zijn: vraag het kadaster voordat je eraan meet."
+  },
   "provider": "Landesamt für Vermessung und Geoinformation Schleswig-Holstein (LVermGeo SH)",
   "request_crs": "EPSG:25832",
-  "revision": 1,
+  "revision": 3,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

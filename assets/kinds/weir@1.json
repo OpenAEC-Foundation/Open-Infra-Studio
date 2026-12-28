@@ -1,0 +1,19 @@
+{
+  "kind": "weir",
+  "revision": 1,
+  "name": {"en": "Weir", "nl": "Stuw", "fr": "Seuil", "de": "Wehr", "es": "Azud"},
+  "shape": "point",
+  "subject": "water",
+  "properties": {
+    "name": {"type": "text", "name": {"en": "Name", "nl": "Naam"}, "words": [["name", "naam", "nom", "nombre", "nome", "label", "bezeichnung"]], "against": ["type", "code"]},
+    "weir_type": {"type": "term", "terms": ["fixed", "adjustable", "automatic"], "names": {"en": {"fixed": "fixed", "adjustable": "adjustable", "automatic": "automatic"}, "nl": {"fixed": "vast", "adjustable": "regelbaar", "automatic": "automatisch"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "function", "functie", "regulation", "control", "regelbaarheid"]]},
+    "crest_level": {"quantity": "elevation", "name": {"en": "Crest level", "nl": "Kruinhoogte"}, "words": [["crest", "kruin", "seuil", "krone", "cresta", "coronacion", "sill", "drempel"], ["level", "niveau", "peil", "elevation", "elev", "cote", "cota", "rl", "altitude", "alt", "nap", "z"]], "defined": {"en": "Level of the crest; the lowest level when the crest can move"}},
+    "crest_level_highest": {"quantity": "elevation", "name": {"en": "Highest crest level", "nl": "Hoogste kruinhoogte"}, "words": [["max", "maximum", "highest", "hoogste"], ["crest", "kruin", "seuil", "krone", "cresta", "sill", "level", "hoogte"]], "defined": {"en": "Highest level to which the crest can be set"}},
+    "crest_width": {"quantity": "length", "name": {"en": "Crest width", "nl": "Kruinbreedte"}, "words": [["crest", "kruin", "width", "breedte", "largeur", "breite", "ancho"], ["width", "breedte", "largeur", "breite", "ancho", "anchura"]], "possible": [0.05, 2000.0], "defined": {"en": "Width over which the water flows"}}
+  },
+  "plan": [{"recipe": "label", "text": "{name}"}],
+  "section": {"recipe": "mark", "level": "crest_level", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["weir_type", "status"]}],
+  "ifc": {"class": "IfcBuildingElementProxy", "predefined": "NOTDEFINED", "body": "mark"},
+  "geometry_defined": {"en": "Where the weir stands"}
+}

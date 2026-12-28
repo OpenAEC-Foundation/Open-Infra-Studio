@@ -2,36 +2,62 @@
   "attribution": "IDEuy, Hidrografía nacional y urbana. Licencia de Datos Abiertos - Uruguay",
   "axis_order": "auto",
   "check": {
-    "by": "checker-latam2-uruguay",
-    "checked": "2026-12-22T20:19:47.268289143+01:00",
-    "digest": "6c8f5103c986aabc",
+    "by": "checker-gap-106",
+    "checked": "2026-12-26T16:34:32.272311657+01:00",
+    "digest": "2617f3a8ffc086ef",
     "expect": {
       "count": [
-        79,
-        120
+        42,
+        52
       ],
       "values": [
         {
-          "equals": "ARROYO CABRERA",
-          "id": "2125",
-          "property": "name",
-          "tolerance": 0.0
+          "equals": "canal",
+          "id": "2227721",
+          "property": "water_type",
+          "tolerance": 0
         },
         {
-          "equals": "CAÑADA TARUMA",
-          "id": "5366",
+          "equals": "ARROYO SANDÚ CHICO",
+          "id": "2227721",
           "property": "name",
-          "tolerance": 0.0
+          "tolerance": 0
+        },
+        {
+          "equals": "canal",
+          "id": "2242118",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "ARROYO SANDÚ CHICO",
+          "id": "1286",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "declared-empty"
+          },
+          "id": "1286",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "ARROYO TACUAREMBÓ CHICO",
+          "id": "552",
+          "property": "name",
+          "tolerance": 0
         }
       ]
     },
-    "result": "93 objects, 5 pieces of evidence found",
+    "result": "47 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
-        655087.0,
-        6169201.0,
-        656687.0,
-        6170801.0
+        596000,
+        6489000,
+        599000,
+        6490800
       ],
       "crs": "EPSG:5382"
     }
@@ -48,7 +74,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "repair-gap-11",
   "form": 1,
   "id": "uy-ide-watercourse",
   "label": {
@@ -60,8 +86,11 @@
       "filter": [
         {
           "field": "tipoobjet",
-          "op": "=",
-          "value": "Curso de agua"
+          "op": "in",
+          "value": [
+            "Curso de agua",
+            "Canal"
+          ]
         }
       ],
       "name": "hidrografia:hidro_c_linea"
@@ -87,9 +116,13 @@
         "at": "field nombre",
         "says": "S/D"
       },
-      "status": {
+      "properties.water_type": {
         "at": "field tipoobjet",
-        "says": "Curso de agua"
+        "says": "Canal"
+      },
+      "status": {
+        "at": "page https://catalogodatos.gub.uy/api/3/action/package_show?id=ide-hidrografia-nacional-y-urbana",
+        "says": "Hidrografía nacional en la escala 1:10.000 y urbana en la escala 1:1.000 obtenidas en el vuelo fotogramético realizado por la Infraestructura de Datos Espaciales (IDE) en 2017/2018"
       }
     },
     "identifier": [
@@ -104,6 +137,20 @@
         "missing": [
           "S/D"
         ]
+      },
+      "water_type": {
+        "from": "tipoobjet",
+        "map": {
+          "Canal": "canal"
+        },
+        "missing": [
+          {
+            "field": "tipoobjet",
+            "values": [
+              "Curso de agua"
+            ]
+          }
+        ]
       }
     },
     "status": {
@@ -114,9 +161,13 @@
     "en": "Rivers and streams, Uruguay",
     "es": "Hidrografía consolidada, cursos de agua, Uruguay"
   },
+  "note": {
+    "en": "The streams are those on aerial photos of 2017 and 2018. “Existing” means that they were there then: a stream moved, filled in or put in a pipe since is still drawn the old way. The map was made at 1:10,000: enough to see where a stream runs, not to set out from. Only canals have a type; for all other lines the supplier only says “watercourse”. Small streams mostly have no name. Compare with a recent aerial photo before you design.",
+    "nl": "De beken zijn die op luchtfoto's uit 2017 en 2018. “Bestaand” betekent dat ze er toen waren: een beek die daarna is verlegd, gedempt of in een buis gelegd, staat er nog op de oude manier in. De kaart is gemaakt op schaal 1:10.000: genoeg om te zien waar een beek loopt, niet om op uit te zetten. Alleen kanalen hebben een soort; bij alle andere lijnen zegt de leverancier alleen “waterloop”. Kleine beken hebben meestal geen naam. Vergelijk met een recente luchtfoto voordat je ontwerpt."
+  },
   "provider": "Infraestructura de Datos Espaciales de Uruguay (IDEuy)",
   "request_crs": "EPSG:5382",
-  "revision": 1,
+  "revision": 3,
   "subject": "water",
   "technique": "wfs",
   "terms": {

@@ -25,7 +25,7 @@ impl Portal for Reader {
         let origin = origin(address)?;
         let named = std::iter::once(address.to_owned()).filter(|a| a.trim_end_matches('/') != origin);
         let found = named.chain(CATALOGUES.iter().map(|path| format!("{origin}{path}"))).find_map(|at| {
-            let read = datasets(&Caller::ANONYMOUS.get_text(&at).ok()?);
+            let read = datasets(&Caller::GUESSING.get_text(&at).ok()?);
             (!read.is_empty()).then_some((at, read))
         });
         let (at, all) = found?;

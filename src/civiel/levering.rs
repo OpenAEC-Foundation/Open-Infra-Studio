@@ -1,5 +1,7 @@
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -317,6 +319,14 @@ impl Deliveries {
         self
     }
 
+    pub(crate) fn holds(&self, status: crate::nlcs::Status, source: &str, name: Option<&str>, tin: &Tin) -> bool {
+        let spots = |tin: &Tin| -> HashSet<[i64; 3]> { (0..tin.triangles.len()).flat_map(|t| tin.corners(t)).map(|p| p.map(|v| (v * 1e4).round() as i64)).collect() };
+        let wanted = spots(tin);
+        self.all.iter().filter(|d| !d.superseded() && status.code().starts_with(d.status)).any(|d| {
+            d.source == source && name.is_none_or(|name| d.name == name) && d.tin.triangles.len() == tin.triangles.len() && spots(&d.tin) == wanted
+        })
+    }
+
     pub(crate) fn current(&self, status: char) -> impl Iterator<Item = &Delivery> {
         self.all.iter().filter(move |d| d.status == status)
     }
@@ -399,8 +409,24 @@ fn stacked_with_claims<'a>(parts: impl Iterator<Item = (&'a str, GroundClaim)>) 
     stacked(shown.iter().map(String::as_str))
 }
 
+pub struct Terrains<'a> {
+    pub doc: &'a CadDocument,
+    read: RefCell<HashMap<&'static [char], Result<Ground, String>>>,
+}
+
+impl<'a> Terrains<'a> {
+    pub fn of(doc: &'a CadDocument) -> Terrains<'a> {
+        Terrains { doc, read: RefCell::default() }
+    }
+
+    pub fn ground(&self, statuses: &'static [char]) -> Result<Ground, String> {
+        self.read.borrow_mut().entry(statuses).or_insert_with(|| Ground::read(self.doc, statuses)).clone()
+    }
+}
+
+#[derive(Clone)]
 pub struct Ground {
-    sets: Vec<(char, Vec<Delivery>)>,
+    sets: Arc<Vec<(char, Vec<Delivery>)>>,
     used: BTreeSet<(usize, usize)>,
     references: HeightReferences,
     conflict: Option<(char, String, String, XY)>,
@@ -419,7 +445,7 @@ impl Ground {
                 (s, mine)
             })
             .collect();
-        Ok(Ground { sets, used: BTreeSet::new(), references: HeightReferences::default(), conflict: None })
+        Ok(Ground { sets: Arc::new(sets), used: BTreeSet::new(), references: HeightReferences::default(), conflict: None })
     }
 
     pub fn is_empty(&self) -> bool {

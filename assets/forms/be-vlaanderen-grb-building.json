@@ -2,9 +2,9 @@
   "attribution": "Bron: Grootschalig Referentie Bestand Vlaanderen, Digitaal Vlaanderen",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west19",
-    "checked": "2026-12-22T18:51:44.043214723+01:00",
-    "digest": "34c7b77ba0c9cbd6",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:10:31.716680036+01:00",
+    "digest": "e47d0df4fcb90142",
     "expect": {
       "values": [
         {
@@ -38,7 +38,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "be-vlaanderen-grb-building",
   "label": {
@@ -67,8 +67,8 @@
         "says": "is een duurzaam bouwsel, vast met het aardoppervlak verbonden, dat een voor mensen toegankelijke ruimte omsluit"
       },
       "status": {
-        "at": "layer",
-        "says": "is een duurzaam bouwsel, vast met het aardoppervlak verbonden, dat een voor mensen toegankelijke ruimte omsluit"
+        "at": "page https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/basiskaart-vlaanderen-grb",
+        "says": "Deze objecten worden gedetailleerd en nauwkeurig opgemeten zodat de gegevens bruikbaar zijn in een grootschalige voorstelling met een schaalbereik tussen 1/250 en 1/5000."
       }
     },
     "identifier": [
@@ -88,7 +88,7 @@
   },
   "provider": "Digitaal Vlaanderen",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "wfs",
   "terms": {

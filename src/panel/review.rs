@@ -11,17 +11,19 @@ pub const SHOWN: usize = 100;
 pub enum Group {
     New,
     Changed,
+    Measured,
     Gone,
     GoneMine,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::New, Group::Changed, Group::Gone, Group::GoneMine];
+    pub const ALL: [Group; 5] = [Group::New, Group::Changed, Group::Measured, Group::Gone, Group::GoneMine];
 
     pub fn word(self) -> &'static str {
         match self {
             Group::New => tr("Nieuw", "New"),
             Group::Changed => tr("Veranderd", "Changed"),
+            Group::Measured => tr("Nieuwe meetwaarden", "New measured values"),
             Group::Gone => tr("Weg bij de bron", "Gone at the source"),
             Group::GoneMine => tr("Weg bij de bron, maar door jou veranderd", "Gone at the source, but changed by you"),
         }
@@ -57,7 +59,7 @@ pub struct Review {
     pub form: String,
     pub name: String,
     pub items: Vec<Item>,
-    pub on: [bool; 4],
+    pub on: [bool; 5],
     pub picks: HashMap<String, bool>,
     pub conflicts: Vec<Conflict>,
     pub confirmed: usize,
@@ -83,6 +85,7 @@ impl Review {
                 let own = it["own"].as_bool().unwrap_or(false);
                 let group = match it["what"].as_str().unwrap_or_default() {
                     "new" => Group::New,
+                    "changed" if it["renewed"] == true => Group::Measured,
                     "changed" => Group::Changed,
                     "gone" if own => Group::GoneMine,
                     "gone" => Group::Gone,
@@ -133,7 +136,7 @@ impl Review {
             notes.push(tr("Het antwoord van de bron was niet compleet: wat ontbreekt, telt niet als weg.", "The source's answer was not complete: what is missing does not count as gone.").into());
         }
         notes.extend(looked["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)));
-        Review { form: form.into(), name: name.into(), items, on: [true, true, true, false], picks: HashMap::new(), conflicts, confirmed, let_go: true, notes, complete, pointed: None }
+        Review { form: form.into(), name: name.into(), items, on: [true, true, true, true, false], picks: HashMap::new(), conflicts, confirmed, let_go: true, notes, complete, pointed: None }
     }
 
     pub fn count(&self, g: Group) -> usize {
@@ -194,6 +197,9 @@ impl Review {
     pub fn head(&self) -> String {
         let n = |g| self.count(g);
         let mut head = format!("{} {}, {} {}, {} {}", n(Group::New), tr("nieuw", "new"), n(Group::Changed), tr("veranderd", "changed"), n(Group::Gone) + n(Group::GoneMine), tr("weg", "gone"));
+        if n(Group::Measured) > 0 {
+            head.push_str(&format!(", {} {}", n(Group::Measured), tr("met nieuwe meetwaarden", "with new measured values")));
+        }
         match self.conflicts.len() {
             0 => {}
             1 => head.push_str(tr("; 1 keer zegt de bron iets anders dan jij", "; once the source says something else than you")),

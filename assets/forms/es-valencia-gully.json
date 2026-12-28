@@ -2,9 +2,9 @@
   "attribution": "Ajuntament de València (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west27",
-    "checked": "2026-12-22T20:20:24.872819923+01:00",
-    "digest": "52be82cb308ef7e0",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:01:24.563835703+01:00",
+    "digest": "59321e0b97d8e480",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "237 objects, 5 pieces of evidence found",
+    "result": "237 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         726100,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "es-valencia-gully",
   "label": {
@@ -75,10 +75,6 @@
       "properties.gully_type": {
         "at": "field tipo",
         "says": "REJILLA NO ESTANDAR"
-      },
-      "status": {
-        "at": "page https://opendata.vlci.valencia.es/api/3/action/package_show?id=embornals-imbornales",
-        "says": "referentes a imbornales"
       }
     },
     "identifier": [
@@ -94,9 +90,6 @@
           "REJILLA NO ESTANDAR": "grated_inlet"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -105,7 +98,7 @@
     "es": "Imbornales de València"
   },
   "provider": "Ajuntament de València",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "arcgis_layer",
   "terms": {

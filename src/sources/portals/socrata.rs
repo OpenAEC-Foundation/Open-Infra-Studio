@@ -14,7 +14,7 @@ impl Portal for Reader {
         let origin = origin(address)?;
         let host = origin.split("://").nth(1)?;
         let asked = [("domains", host.to_owned()), ("only", "dataset".into()), ("limit", SHOWN.to_string()), ("q", words.join(" "))];
-        let json = Caller::ANONYMOUS.get_json(&http::with_params(&format!("{origin}/api/catalog/v1"), &asked)).ok()?;
+        let json = Caller::GUESSING.get_json(&http::with_params(&format!("{origin}/api/catalog/v1"), &asked)).ok()?;
         let entries = json["results"].as_array()?.iter().filter_map(|found| {
             let dataset = &found["resource"];
             let page = format!("{origin}/d/{}", dataset["id"].as_str()?);
@@ -32,7 +32,7 @@ impl Portal for Reader {
             answer.json.clone()
         } else {
             let id = address.split(['?', '#']).next()?.rsplit('/').find(|step| step.len() == 9 && step.as_bytes()[4] == b'-')?;
-            Caller::ANONYMOUS.get_json(&format!("{origin}/api/views/{id}.json")).ok().filter(described)?
+            Caller::GUESSING.get_json(&format!("{origin}/api/views/{id}.json")).ok().filter(described)?
         };
         let page = format!("{origin}/d/{}", json["id"].as_str()?);
         let licence = [("license", said(json["license"]["name"].as_str())), ("license_url", said(json["license"]["termsLink"].as_str()))];

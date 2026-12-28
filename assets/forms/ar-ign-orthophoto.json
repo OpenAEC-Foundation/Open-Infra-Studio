@@ -2,9 +2,9 @@
   "attribution": "Fuente: Instituto Geográfico Nacional de la República Argentina",
   "axis_order": "auto",
   "check": {
-    "by": "checker-latam2-argentina",
-    "checked": "2026-12-22T19:01:19.109685806+01:00",
-    "digest": "fff94c8707907076",
+    "by": "checker-gap-75",
+    "checked": "2026-12-24T17:47:56.063491465+01:00",
+    "digest": "d74758b5f9792aad",
     "expect": {
       "values": [
         {
@@ -55,8 +55,12 @@
     "en": "Aerial image mosaics of the IGN, Argentina",
     "es": "Mosaicos de vuelos fotogramétricos del IGN"
   },
+  "note": {
+    "en": "The year of the photo is unknown: IGN puts photos of several flights together and does not say with this map from which year they are. What was built or demolished since is not on it. Ask IGN for the date before you rely on the photo. Only parts of the country are covered; elsewhere the picture stays empty.",
+    "nl": "Het jaar van de foto is onbekend: IGN zet foto's van verschillende vluchten bij elkaar en zegt bij deze kaart niet uit welk jaar ze zijn. Wat daarna is gebouwd of gesloopt, staat er niet op. Vraag IGN naar de datum voordat je op de foto vertrouwt. Alleen delen van het land zijn gefotografeerd; elders blijft het beeld leeg."
+  },
   "provider": "Instituto Geográfico Nacional de la República Argentina",
-  "revision": 1,
+  "revision": 2,
   "subject": "aerial",
   "technique": "xyz",
   "terms": {

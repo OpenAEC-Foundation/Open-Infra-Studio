@@ -170,6 +170,23 @@ pub struct GeoLocation {
     pub north: [f64; 2],
 }
 
+impl GeoLocation {
+    pub fn of_drawing(doc: &ocs_plugin_api::host::codec::CadDocument) -> Option<Self> {
+        use ocs_plugin_api::host::codec::objects::ObjectType;
+        doc.objects.values().find_map(|o| match o {
+            ObjectType::GeoData(g) => Some(Self {
+                coordinate_type: g.coordinate_type,
+                design_point: [g.design_point.x, g.design_point.y],
+                reference_point: [g.reference_point.x, g.reference_point.y],
+                definition: if g.coordinate_system_definition.is_empty() { g.coordinate_system_wkt.clone() } else { g.coordinate_system_definition.clone() },
+                unit_scale: g.horizontal_unit_scale,
+                north: [g.north_direction.x, g.north_direction.y],
+            }),
+            _ => None,
+        })
+    }
+}
+
 pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let code = epsg_from_definition(&g.definition).ok_or("GEODATA: coordinate system not recognised")?;
     crs::ensure(&code)?;

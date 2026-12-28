@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::Handle;
 use super::model::{self, Model};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, unit_line, SoilArgs};
 use crate::civiel::as_profiel::{self, Alignment};
-use crate::civiel::{api, nice_step, record, station, Ctx, Maaiveld, Out};
+use crate::civiel::{api, nice_step, record, rerun, station, Ctx, Maaiveld, Out};
 use crate::gis::bro::Kind;
 use crate::gis::crs::XY;
 use crate::gis::site::Metric;
@@ -44,7 +44,7 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = crate::civiel::document(&["tin", "as"], &req.line.into_iter().collect::<Vec<_>>())?;
-    let (al, axis, _) = as_profiel::axis(&doc, req.line)?;
+    let (al, axis, _) = as_profiel::axis_or_section_line(&doc, req.line)?;
     let line = line_of(&ctx, &al);
     let len = al.length() / f;
     let (columns, skipped) = super::collect_near(&ctx, &line, &req.kinds, req.radius, req.max, req.min_layer, progress)?;
@@ -60,7 +60,8 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let m = Model { name: name.clone(), line: line.clone(), start_station: al.start, columns, base, units, source: format!("BRO {} ({} {} m)", kinds.join(" + "), tr("binnen", "within"), num(req.radius, 0)) };
     progress(tr("Maaiveld langs de lijn…", "Ground along the line…").into());
     let was = crate::civiel::LaidOn::indexed("grondprofiel", &name)?;
-    let mut ground = Maaiveld::find_again(&ctx, &doc, &was.or(crate::civiel::graaf::laid_along(axis)?))?;
+    let terrains = crate::civiel::levering::Terrains::of(&doc);
+    let mut ground = Maaiveld::find_again(&ctx, &terrains, &was.or(crate::civiel::graaf::laid_along(axis)?))?;
     let step = (opt.step.max(0.25)).min(len / 50.0).max(0.25);
     let n = ((len / step).ceil() as usize).clamp(2, 4000);
     let stations: Vec<f64> = (0..=n).map(|i| len * i as f64 / n as f64).collect();
@@ -84,20 +85,22 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     let head = 30.0 * k;
     let legend_w = 120.0 * k;
     let height = row + (zhi - zlo) * v * f + 26.0 * k;
-    let at = req.at.unwrap_or_else(|| {
+    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
+    let own = rerun::key("grondprofiel", &format!("{} {}", api::handle_text(axis), rerun::question((&req.name, &req.kinds, req.radius, req.max, req.min_layer, &req.soil))));
+    let at = req.at.or(rerun::place_of(&own, &frame.name, head)?).unwrap_or_else(|| {
         let spot = crate::bridge::layout_spot("onder", [head + len * f + legend_w, height], as_profiel::clear_area(&ctx, &al), 30.0 * k);
         [spot[0] + head, spot[1]]
     });
     let gx = |s: f64| at[0] + s * f;
     let gy = |z: f64| at[1] + row + (z - zlo) * v * f;
-    let frame = ctx.layer("AL", "PROFIELBALK", Element::G)?;
     let frame_t = ctx.layer("AL", "PROFIELBALK", Element::T)?;
     let fill = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::A)?;
     let bounds = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::G)?;
     let text = ctx.layer("MO", "BODEM_BOORPROFIEL", Element::T)?;
     let ground_l = ctx.layer("GW", "MAAIVELD", Element::G)?;
     let mut out = Out::default();
-    let data = record(&[("grondprofiel", name.clone()), ("as", al.name.clone()), ("methode", "BRO; Robertson 2010 / NEN-EN-ISO 14688 / NEN 5104; NEN 9997-1 tabel 2.b".into()), ground.recorded()]);
+    let [ground_source, ground_place] = ground.recorded();
+    let data = record(&[("grondprofiel", name.clone()), ("as", al.name.clone()), ("methode", "BRO; Robertson 2010 / NEN-EN-ISO 14688 / NEN 5104; NEN 9997-1 tabel 2.b".into()), ground_source, ground_place]);
     let (x0, x1, y0, y1) = (at[0] - head, gx(len), at[1], gy(zhi));
     out.put(&frame, [coloured(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame, k, None, Some(&data))]);
     out.put(&frame, [coloured(vec![[at[0], y0], [at[0], y1]], false, &frame, k, None, None), coloured(vec![[x0, y0 + row], [x1, y0 + row]], false, &frame, k, None, None)]);
@@ -191,7 +194,7 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     out.put(&frame_t, [side_text(&ctx, [x0, y1 + 10.0 * k], &sub, 1.8, &frame_t, false)]);
     out.put(&frame_t, [side_text(&ctx, [x0, y1 + 5.0 * k], disclaimer(), 1.8, &frame_t, false)]);
     progress(tr("Grondprofiel tekenen…", "Drawing the soil profile…").into());
-    let handles = out.write_handles(&name)?;
+    let handles = rerun::replace_each(&name, vec![(own, out)])?;
     model::save(&m)?;
     if let Some(h) = handles.first() {
         crate::bridge::index_add("grondprofiel", &name, &[*h], true);
@@ -217,5 +220,5 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
         tr("grondmodel opgeslagen als", "soil model kept as"),
         name,
         disclaimer()
-    ) + &was.other_ground(&ground).unwrap_or_default())
+    ) + &was.other_ground(&ctx, &ground).unwrap_or_default())
 }

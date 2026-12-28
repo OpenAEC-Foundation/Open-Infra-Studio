@@ -10,7 +10,7 @@ impl Portal for Reader {
     fn search(&self, address: &str, words: &[String]) -> Option<Listing> {
         let origin = origin(address)?;
         let asked = [("q", words.join(" AND ")), ("limit", SHOWN.to_string()), ("filter", "dataset".into())];
-        let json = Caller::ANONYMOUS.get_json(&http::with_params(&format!("{origin}/api/hub/search/search"), &asked)).ok()?;
+        let json = Caller::GUESSING.get_json(&http::with_params(&format!("{origin}/api/hub/search/search"), &asked)).ok()?;
         let entries = json["result"]["results"].as_array()?.iter().filter_map(|d| {
             let page = format!("{origin}/api/hub/search/datasets/{}", d["id"].as_str()?);
             Some(dataset_entry(&spoken(&d["title"]).unwrap_or_default(), spoken(&d["publisher"]["name"]), &spoken(&d["description"]).unwrap_or_default(), &page, offers(d)))
@@ -24,7 +24,7 @@ impl Portal for Reader {
             true => address.to_owned(),
             false => format!("{}/api/hub/search/datasets/{}", origin(address)?, segment_after(address, "/datasets/")?),
         };
-        let json = if described { answer.json.clone() } else { Caller::ANONYMOUS.get_json(&page).ok()? };
+        let json = if described { answer.json.clone() } else { Caller::GUESSING.get_json(&page).ok()? };
         let dataset = &json["result"];
         let distributions = dataset["distributions"].as_array()?;
         let words = distributions.iter().flat_map(|d| ["label", "description", "resource"].map(|k| ("license", said(d["license"][k].as_str()))));

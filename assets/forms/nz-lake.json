@@ -2,9 +2,9 @@
   "attribution": "Sourced from the LINZ Data Service, Toitū Te Whenua Land Information New Zealand, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-bo-six",
-    "checked": "2026-12-22T19:57:22.063399142+01:00",
-    "digest": "60337353d19305c2",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:18:35.388794059+01:00",
+    "digest": "e30fe074cea2d11b",
     "expect": {
       "count": [
         12,
@@ -43,7 +43,7 @@
         }
       ]
     },
-    "result": "15 objects, 5 pieces of evidence found",
+    "result": "15 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         1400000,
@@ -63,7 +63,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-asia-oceania",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "nz-lake",
   "layers": [
@@ -90,10 +90,6 @@
       "properties.water_type": {
         "at": "field lake_use",
         "says": "reservoir"
-      },
-      "status": {
-        "at": "page https://www.arcgis.com/sharing/rest/content/items/f7e67340a0d442d1b71b1ad9374262a2?f=json",
-        "says": "NZ Lakes (Current) represents standing bodies of fresh inland water across New Zealand"
       }
     },
     "identifier": [
@@ -120,15 +116,12 @@
           "reservoir": "reservoir"
         }
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Lakes of New Zealand 1:50,000 (LINZ)"
   },
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "arcgis_layer",
   "terms": {

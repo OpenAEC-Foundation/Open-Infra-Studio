@@ -2,9 +2,9 @@
   "attribution": "City of New York, Office of Technology and Innovation (OTI), NYC Open Data",
   "axis_order": "auto",
   "check": {
-    "by": "checker-review-nyc",
-    "checked": "2026-12-22T14:56:29.832300847+01:00",
-    "digest": "a609a82f6a4aebb4",
+    "by": "checker-gap-105",
+    "checked": "2026-12-26T16:33:34.618462623+01:00",
+    "digest": "0ebe3f3a87df3746",
     "expect": {
       "count": [
         86,
@@ -95,7 +95,7 @@
           "tolerance": 0.1524
         },
         {
-          "equals": "existing",
+          "equals": "unknown",
           "id": "527010",
           "property": "status",
           "tolerance": 0.0
@@ -125,7 +125,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "OpenAI GPT-6",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "nyc-buildings",
   "label": {
@@ -2526,6 +2526,9 @@
       "doitt_id"
     ],
     "identity": "stable_across_deliveries",
+    "keep": [
+      "last_status_type"
+    ],
     "kind": "building",
     "position": {
       "kept_in": "EPSG:2263",
@@ -2565,8 +2568,9 @@
       {
         "field": "last_status_type",
         "map": {
-          "Marked For Demolition": "removed",
-          "Marked for Demolition": "removed"
+          "Investigate Demolition": "unknown",
+          "Marked For Demolition": "unknown",
+          "Marked for Demolition": "unknown"
         },
         "optional": true
       },
@@ -2579,12 +2583,15 @@
       {
         "field": "last_status_type",
         "map": {
-          "Alteration": "existing",
+          "Alteration": "unknown",
           "Constructed": "existing",
-          "Correction": "existing",
-          "Geometry": "existing",
-          "Initialization": "existing",
-          "Marked for Construction": "planned"
+          "Correction": "unknown",
+          "Geometry": "unknown",
+          "Initialization": "unknown",
+          "Investigate Construction": "unknown",
+          "Marked for Construction": "unknown",
+          "Merged": "unknown",
+          "Split": "unknown"
         },
         "optional": true
       }
@@ -2593,8 +2600,12 @@
   "name": {
     "en": "Building footprints, New York City"
   },
+  "note": {
+    "en": "The roof height is that of the highest point of the roof and the ground level is the lowest at the building: do not work out volumes with them. Buildings under construction are in the drawing too and may still be an empty site: keep them apart from what stands. About 3,000 of the million buildings have the status unknown, among them those marked for demolition: the city does not explain these marks and some are years old, so check on site. Left out, even when large: some structures without an address of their own (halls and tanks of a sewage works, grandstands), some parking garages, petrol station canopies and bridges between buildings. Small sheds are missing too.",
+    "nl": "De dakhoogte is die van het hoogste punt van het dak en het maaiveld is het laagste bij het gebouw: reken er geen inhoud mee uit. Gebouwen in aanbouw staan er ook in en kunnen nog een leeg terrein zijn: houd ze apart van wat er staat. Zo'n 3.000 van het miljoen gebouwen hebben de status onbekend, ook die met een merk voor sloop: de gemeente legt die merken niet uit en sommige zijn jaren oud, dus controleer het ter plaatse. Weggelaten, ook als ze groot zijn: sommige bouwwerken zonder eigen adres (hallen en tanks van een rioolwaterzuivering, tribunes), sommige parkeergarages, luifels van tankstations en bruggen tussen gebouwen. Ook kleine schuren ontbreken."
+  },
   "provider": "City of New York, Office of Technology and Innovation (OTI)",
-  "revision": 4,
+  "revision": 5,
   "subject": "buildings",
   "technique": "socrata",
   "terms": {

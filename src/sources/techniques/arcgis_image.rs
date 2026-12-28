@@ -4,7 +4,7 @@ use super::geotiff;
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
-use crate::sources::heights::{self, Coverage, Grids, Raw};
+use crate::sources::heights::{self, Coarser, Coverage, Grids, Raw};
 
 pub struct Reader;
 
@@ -26,7 +26,7 @@ fn wkid(sr: &Json) -> Option<u32> {
 fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
     let json = server.json(url)?;
     match json.get("error") {
-        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked),
+        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         Some(error) => Err(Fault::Failed(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
         None => Ok(json),
     }
@@ -50,6 +50,10 @@ impl Coverage for Image {
 
     fn cell(&self) -> Option<f64> {
         self.cell
+    }
+
+    fn coarser(&self) -> Coarser {
+        Coarser::Picked
     }
 
     fn most(&self) -> usize {
@@ -154,7 +158,7 @@ impl Technique for Reader {
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let (image, json) = describe(server)?;
-        Ok(Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), said: image.said, ..Offered::default() })
+        Ok(Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), extent: image.extent.and_then(|bbox| Area { crs: image.crs(), bbox }.lonlat()), said: image.said, ..Offered::default() })
     }
 
     fn grids(&self) -> Option<&dyn Grids> {

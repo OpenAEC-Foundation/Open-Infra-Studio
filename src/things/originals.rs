@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::journal::Named;
 use super::record::{Layer, Reason, Record, Value};
 use super::store::Store;
+use crate::bridge;
 use crate::lang::tr;
 
 pub const ROWS: usize = 5000;
@@ -35,6 +36,7 @@ pub struct Header {
     pub updated: String,
     pub said: Vec<Said>,
     pub layer: String,
+    pub project_area: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -86,6 +88,9 @@ pub fn header(h: &Header) -> Named {
     if !h.layer.is_empty() {
         e.push(XRecordEntry::string(305, h.layer.clone()));
     }
+    if !h.project_area.is_empty() {
+        e.push(XRecordEntry::string(307, h.project_area.clone()));
+    }
     ("HEADER".into(), e)
 }
 
@@ -107,6 +112,7 @@ pub fn read_header(entries: &[XRecordEntry]) -> Option<Header> {
         routes_without_grid: entries[8..].iter().filter(|e| e.code == 306).filter_map(|e| e.value.as_string().map(str::to_string)).collect(),
         updated: entries[8..].iter().find(|e| e.code == 303).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         layer: entries[8..].iter().find(|e| e.code == 305).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
+        project_area: entries[8..].iter().find(|e| e.code == 307).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         said: entries[8..]
             .iter()
             .filter(|e| e.code == 304)
@@ -152,6 +158,20 @@ pub fn row(row: u32, objects: &[(Option<String>, String)]) -> Result<Named, Stri
 
 pub fn row_of(at: u32) -> u32 {
     at / ROWS as u32
+}
+
+pub fn features<T>(delivery: &Uuid, wanted: impl IntoIterator<Item = (T, u32)>) -> Result<Vec<(T, String)>, String> {
+    let mut by_row: BTreeMap<u32, Vec<(T, u32)>> = BTreeMap::new();
+    for (what, at) in wanted {
+        by_row.entry(row_of(at)).or_default().push((what, at));
+    }
+    let mut out = Vec::new();
+    for (row, wanted) in by_row {
+        let Some((_, entries)) = bridge::xrecords_read(&path(delivery), &[&row_name(row)])?.into_iter().next() else { continue };
+        let rows = read_row(&entries)?;
+        out.extend(wanted.into_iter().filter_map(|(what, at)| Some((what, rows.get(at as usize % ROWS)?.1.clone()))));
+    }
+    Ok(out)
 }
 
 pub fn read_row(entries: &[XRecordEntry]) -> Result<Vec<(Option<String>, String)>, String> {

@@ -2,60 +2,70 @@
   "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord5",
-    "checked": "2026-12-22T18:59:14.763555544+01:00",
-    "digest": "69ee04da0df7778f",
+    "by": "checker-gap-105",
+    "checked": "2026-12-26T16:30:13.329811173+01:00",
+    "digest": "a7a9408a6b77da0b",
     "expect": {
       "count": [
-        38,
-        44
+        11,
+        13
       ],
       "values": [
         {
-          "equals": "ditch",
-          "id": "84C8EDD8-AE1E-4B6E-992A-04C3B3112678",
-          "property": "water_type",
-          "tolerance": 0
-        },
-        {
-          "equals": "ditch",
-          "id": "301DEA40-E931-480C-83DF-37CC094F5F7A",
-          "property": "water_type",
-          "tolerance": 0
-        },
-        {
-          "equals": "ditch",
-          "id": "D2B84578-FF21-4BE2-B18E-8D1622841141",
-          "property": "water_type",
-          "tolerance": 0
-        },
-        {
-          "equals": "ditch",
-          "id": "69124C1C-17F0-4236-9D67-E9620F51CF52",
-          "property": "water_type",
-          "tolerance": 0
-        },
-        {
-          "equals": "Paltis",
-          "id": "584788F2-AA3C-469E-AFFC-F96C9788957D",
+          "equals": "Druskupis",
+          "id": "752b7dd9-d5df-4f2d-a746-67cad6748299",
           "property": "name",
           "tolerance": 0
         },
         {
-          "equals": "Paltis",
-          "id": "E899AC50-7F3E-45BB-8DB0-8FD512FA6DF8",
+          "equals": {
+            "unknown": "declared-empty"
+          },
+          "id": "752b7dd9-d5df-4f2d-a746-67cad6748299",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Druskupis",
+          "id": "70aae62e-3eb1-4e6c-8c37-3c7f0d0e7d01",
+          "property": "name",
+          "tolerance": 0
+        },
+        {
+          "equals": {
+            "unknown": "declared-empty"
+          },
+          "id": "389c2be3-835c-4afe-9824-fe645dc35464",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "river",
+          "id": "5E855625-63D3-4BBC-9721-3C02D224233E",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "ditch",
+          "id": "58fd275b-919e-4ba4-8a1d-a55bb4d5f329",
+          "property": "water_type",
+          "tolerance": 0
+        },
+        {
+          "equals": "Vilkutė",
+          "id": "2F59C9E0-E1B4-4DE7-9186-DF8DBED0CAF5",
           "property": "name",
           "tolerance": 0
         }
       ]
     },
-    "result": "41 objects, 6 pieces of evidence found",
+    "result": "12 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
-        500000,
-        6150000,
+        500200,
+        6051550,
         503000,
-        6153000
+        6054000
       ],
       "crs": "EPSG:3346"
     }
@@ -72,7 +82,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-nordics",
+  "filled_by": "repair-gap-11",
   "form": 1,
   "id": "lt-grpk-watercourse",
   "label": {
@@ -90,7 +100,8 @@
             "hc3",
             "hc31",
             "hc32",
-            "hc33"
+            "hc33",
+            "op01"
           ]
         }
       ],
@@ -121,9 +132,9 @@
         "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
         "says": "Vandentakio tipas (įvedama skaitinė reikšmė)"
       },
-      "status": {
+      "properties.water_type.missing": {
         "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
-        "says": "objektų ir mažiausiai kintančių Žemės paviršiaus gamtinių ir antropogeninių objektų erdviniai duomenys"
+        "says": "kai netinka nė viena iš reikšmių"
       }
     },
     "identifier": [
@@ -142,19 +153,29 @@
           "1": "river",
           "2": "canal",
           "3": "ditch"
-        }
+        },
+        "missing": [
+          {
+            "field": "GKODAS",
+            "values": [
+              "op01"
+            ]
+          },
+          -9999
+        ]
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Rivers, canals and ditches of Lithuania (reference base cadastre GRPK)",
     "lt": "Vandentakių ašinės linijos (GRPK)"
   },
+  "note": {
+    "en": "Some rivers and ditches run underground in a pipe. They are drawn like open water; you recognise them by their type, which is unknown there. Pipe culverts, mostly under roads, are missing: place the source “Culverts” as well. Where a river runs through a lake, reservoir or pond, its line stops; you find that water in the source “Lakes, ponds, reservoirs and wide rivers”. A river wider than 12 m is only a line down the middle here; its surface is in that same source.",
+    "nl": "Sommige rivieren en sloten lopen ondergronds door een buis. Ze zijn getekend als open water; je herkent ze aan de soort, die daar onbekend is. Duikers, meestal onder wegen, ontbreken: plaats ook de bron “Duikers”. Waar een rivier door een meer, stuwmeer of vijver loopt, stopt de lijn; dat water vind je in de bron “Meren, vijvers, stuwmeren en brede rivieren”. Een rivier breder dan 12 m is hier alleen een lijn door het midden; het oppervlak staat in diezelfde bron."
+  },
   "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
-  "revision": 1,
+  "revision": 3,
   "subject": "water",
   "technique": "arcgis_layer",
   "terms": {

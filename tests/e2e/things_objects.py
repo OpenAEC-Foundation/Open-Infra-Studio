@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from infra_objects import FIXTURES, drawing
-from replay import FORMS, Arcgis, Ogc, Replay, as_if_proven, esri_coordinates, extent, meets
+from replay import FORMS, Arcgis, Ogc, Replay, as_if_proven, esri_coordinates, extent, shape_meets
 
 
 THINGS = Path(__file__).resolve().parents[1] / "data" / "things"
@@ -130,14 +131,20 @@ def kept_by_form(name, attributes):
 
 
 def wanted(name, area, box):
-    inside = {k: a for k, (a, c) in served_features(name, area["source"]).items() if meets(extent(c), box)}
+    inside = {k: a for k, (a, c) in served_features(name, area["source"]).items() if shape_meets(c, box)}
     kept = {k for k, a in inside.items() if kept_by_form(name, a)}
     return kept, len(inside) - len(kept)
 
 
+def fields_read(form):
+    meaning = form["meaning"]
+    named = json.dumps({k: v for k, v in meaning.items() if k != "evidence"})
+    return set(re.findall(r'"([^"]+)"', named)) | set(re.findall(r"\{([^{}\"]+)\}", named))
+
+
 def check_values(name, thing, attributes):
     if name == "lyon-trees":
-        assert value(thing, "height") == {"type": "number", "value": float(attributes["hauteurtotale_m"])}, thing["record"]
+        assert value(thing, "height") == {"type": "number", "value": float(attributes["hauteurtotale_m"]), "unit": "m"}, thing["record"]
         assert value(thing, "species") == {"type": "text", "value": attributes["essence"]}, thing["record"]
     elif name == "invented-buildings":
         roof = value(thing, "roof_height")
@@ -147,7 +154,7 @@ def check_values(name, thing, attributes):
         assert ground["type"] == "elevation" and abs(ground["value"]["metres"] - attributes["base_elev_ft"] * FOOT) < 1e-9 and ground["value"]["datum"] == 5703, ground
     else:
         assert value(thing, "diameter") == {"type": "unknown", "value": "unproven"}, thing["record"]
-        assert value(thing, "system") == {"type": "term", "value": "foul"}, thing["record"]
+        assert value(thing, "system") == {"type": "text", "value": "foul"}, thing["record"]
 
 
 def sources_in_their_place(root):
@@ -188,11 +195,13 @@ def sources_in_their_place(root):
                 assert [k for k in report["kinds"]] == [report["things"][0]["kind"]] and len(report["deliveries"]) == 1, report["kinds"]
                 things = originals_by_source(report)
                 assert set(things) == expected, sorted(set(things) ^ expected)[:5]
+                read = fields_read(json.loads(Path(form).read_text())) & {k for attributes, _ in served.values() for k in attributes}
+                assert 0 < len(read) < max(len(attributes) for attributes, _ in served.values()), read
                 worst = 0.0
                 for source, thing in things.items():
                     attributes, coordinates = served[source]
                     kept = thing["originals"]["properties"]
-                    assert kept == attributes, (source, {k: (kept.get(k), attributes.get(k)) for k in set(kept) | set(attributes) if kept.get(k) != attributes.get(k)})
+                    assert kept == {k: attributes[k] for k in read}, (source, sorted(set(kept) ^ read), {k: (v, attributes.get(k)) for k, v in kept.items() if v != attributes.get(k)})
                     check_values(name, thing, attributes)
                     if name == "lyon-trees":
                         got = first_vertex(drawn(send, handles(thing)[:1])[0])
@@ -681,14 +690,14 @@ def check_ifc(name, first, again, count):
     assert {k: t["guid"] for k, t in first.items()} == {k: t["guid"] for k, t in again.items()}, "GlobalIds after save-as"
     if name == "lyon-trees":
         assert {(t["class"], t["predefined"]) for t in first.values()} == {("IfcGeographicElement", "VEGETATION")}
-        tree = first[("lyon-trees@9", next(s for f, s in first if f == "lyon-trees@9"))]
+        tree = first[("lyon-trees@1009", next(s for f, s in first if f == "lyon-trees@1009"))]
         assert "body" not in tree and "OpenInfra_Tree" in tree["psets"], tree
     elif name == "invented-buildings":
-        tall = first[("invented-buildings-sample@1", "900101")]
+        tall = first[("invented-buildings-sample@2001", "900101")]
         assert tall["class"] == "IfcBuilding" and abs(height(tall) - 125.60) < 0.005, (tall["class"], tall.get("body"))
-        courtyard = first[("invented-buildings@1", "500304")]
+        courtyard = first[("invented-buildings@1001", "500304")]
         assert courtyard["body"]["voids"] >= 1, courtyard["body"]
-        mass = first[("invented-building-masses@1", "500304")]
+        mass = first[("invented-building-masses@1001", "500304")]
         assert (mass["class"], mass["predefined"], mass["object_type"]) == ("IfcBuildingElementProxy", "USERDEFINED", "Building mass"), mass
         assert "OpenInfra_BuildingMass" in mass["psets"] and abs(mass["body"]["volume"] - courtyard["body"]["volume"]) < 1e-3, (mass["psets"], mass["body"], courtyard["body"])
         print("invented buildings: 900101 is", round(height(tall), 3), "m tall; 500304 has", courtyard["body"]["voids"], "courtyard(s); building_mass from JSON alone:", mass["class"], mass["object_type"])
@@ -733,9 +742,11 @@ def things_to_ifc_and_issue(root):
                 one = before["things"][0]
                 command(f"GIS_THINGS_EDIT THING={one['id']} PROPERTY={prop} VALUE={val} LAYER=corrected", "edit", part="things")
                 before = inspect_things(command, "before")
-                shapes = send("query")["entities"]
+                shapes, own = send("query")["entities"], saved.read_bytes()
                 issued = command("GIS_ISSUE RECIPIENT=Gemeente", "issue", part="issue", wait=120)
+                assert saved.read_bytes() == own, "issuing leaves the sender's own file as it was"
                 after = inspect_things(command, "after")
+                send("save", path=str(saved))
                 assert send("query")["entities"] == shapes, "issuing draws nothing in the sender's drawing"
                 for k in ("count", "checkpoint", "unchanged", "changes", "kinds"):
                     assert after[k] == before[k], (k, after[k], before[k])
@@ -944,7 +955,8 @@ def buildings_section_and_quantities(root, replay):
         outer, = [points(e) for e in drawn(send, handles(buildings["500304"], "outer"))]
         cx, cy = sum(p[0] for p in outer) / len(outer), sum(p[1] for p in outer) / len(outer)
         line = [[cx - 200, cy], [cx + 200, cy]]
-        section = command(f"GIS_THINGS_SECTION LINE={xy(line[0])};{xy(line[1])}", "section", part="things")
+        cut = ";".join(xy([v * FOOT for v in p]) for p in line)
+        section = command(f"GIS_THINGS_SECTION LINE={cut}", "section", part="things")
         assert (section["datum"], section["relative"], section["unit_factor"]) == ("EPSG:5703", False, 1 / FOOT), section
         got, listed = by_source(section)
         expected = {s: spans for s in buildings if (spans := scanline(cy, line[0][0], line[1][0], rings[s]))}
@@ -956,7 +968,7 @@ def buildings_section_and_quantities(root, replay):
             assert all(abs(a - b) < 1e-6 for p, q in zip(m["spans"], spans) for a, b in zip(p, q)) and len(m["spans"]) == len(spans), (s, m["spans"], spans)
             assert abs(m["base"] - base) < 1e-9 and abs(m["top"] - base - roof) < 1e-9 and not m["open"], (s, m)
         assert len(expected["500304"]) == 2, "the courtyard of 500304 is a gap in its section"
-        other = command(f"GIS_THINGS_SECTION LINE={xy(line[0])};{xy(line[1])} DATUM=EPSG:5709", "nap", part="things")
+        other = command(f"GIS_THINGS_SECTION LINE={cut} DATUM=EPSG:5709", "nap", part="things")
         assert not other["drawn"] and {l["source"] for l in other["listed"]} == set(expected) and all("NAVD88" in l["reason"] for l in other["listed"]), other["listed"][:2]
         print("invented buildings: section A crosses", len(expected), "buildings, 500304 in two parts around its courtyard; in NAP all", len(expected), "are listed, none drawn")
         quantities = command("GIS_THINGS_QUANTITIES", "quantities", part="things")
@@ -1132,7 +1144,7 @@ def things_on_the_ground(root):
             if tall and crown:
                 bodies += 1
                 assert abs(base - level(*at[s])) < 1e-6 and abs(t["body"]["top"] - (base + tall)) < 1e-3, (s, base, t["body"], level(*at[s]))
-        assert bodies > 0 and "body" in after[("lyon-trees@9", six)], bodies
+        assert bodies > 0 and "body" in after[("lyon-trees@1009", six)], bodies
         print(f"lyon IFC with the ground: {bodies} of {len(after)} trees have a body standing on it, top at ground + height;", " ".join(line for line in log.splitlines() if line.startswith("bodies")))
         print("with ground:", with_ground)
     finally:

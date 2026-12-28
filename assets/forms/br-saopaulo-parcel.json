@@ -2,9 +2,9 @@
   "attribution": "Prefeitura do Município de São Paulo, GeoSampa (CC BY-SA 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-ground",
-    "checked": "2026-12-22T20:38:04.205215697+01:00",
-    "digest": "575d7291eeaf9a25",
+    "by": "checker-chain-3",
+    "checked": "2026-12-24T11:33:15.593319196+01:00",
+    "digest": "264348484c87efd8",
     "expect": {
       "count": [
         76,
@@ -57,6 +57,18 @@
   },
   "layers": [
     {
+      "filter": [
+        {
+          "field": "tx_situ_lote",
+          "op": "!=",
+          "value": "CANCELADO"
+        },
+        {
+          "field": "tx_situ_lote",
+          "op": "!=",
+          "value": "INEXISTENTE"
+        }
+      ],
       "name": "geoportal:lote_cidadao"
     }
   ],
@@ -89,6 +101,14 @@
     "position": null,
     "properties": {
       "number": {
+        "missing": [
+          {
+            "field": "cd_lote",
+            "values": [
+              "0000"
+            ]
+          }
+        ],
         "template": "{cd_setor_fiscal}.{cd_quadra_fiscal}.{cd_lote}"
       }
     },
@@ -96,8 +116,7 @@
       {
         "field": "tx_situ_lote",
         "map": {
-          "ATIVO": "existing",
-          "CANCELADO": "removed"
+          "ATIVO": "existing"
         },
         "optional": true
       }
@@ -108,7 +127,7 @@
     "pt": "Lotes do cadastro fiscal, São Paulo"
   },
   "provider": "Prefeitura do Município de São Paulo, GeoSampa",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "wfs",
   "terms": {

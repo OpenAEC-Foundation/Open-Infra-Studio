@@ -83,6 +83,19 @@ impl Feature {
         }
     }
 
+    pub fn distance_to(&self, r: Rect, to_site: &dyn Fn(XY) -> Option<XY>) -> f64 {
+        let placed = |line: &[XY]| line.iter().filter_map(|at| to_site(*at)).collect::<Vec<XY>>();
+        let lines: Vec<Vec<XY>> = self.lines.iter().map(|(line, closed)| placed(line).into_iter().chain(line.first().filter(|_| *closed).and_then(|first| to_site(*first))).collect()).collect();
+        let middle = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+        let rings_around = lines.iter().zip(&self.lines).filter(|(ring, (_, closed))| *closed && ring.len() > 2 && point_in_ring(middle, ring)).count();
+        if rings_around % 2 == 1 {
+            return 0.0;
+        }
+        let of_lines = lines.iter().flat_map(|line| line.windows(2).map(|w| span_to_rect(w[0], w[1], r)));
+        let of_points = placed(&self.points).into_iter().map(|p| span_to_rect(p, p, r));
+        of_lines.chain(of_points).fold(f64::INFINITY, f64::min)
+    }
+
     pub fn drop_short_lines(&mut self) {
         let keep: Vec<bool> = self.lines.iter().map(|(l, _)| l.len() >= 2).collect();
         let before = |i: usize| keep[..i.min(keep.len())].iter().filter(|k| **k).count();
@@ -228,6 +241,22 @@ pub type Rect = [f64; 4];
 
 pub fn inside(p: XY, r: Rect) -> bool {
     p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3]
+}
+
+pub(crate) fn segment_distance(p: XY, a: XY, b: XY) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx * dx + dy * dy;
+    let t = if len == 0.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len).clamp(0.0, 1.0) };
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+fn span_to_rect(a: XY, b: XY, r: Rect) -> f64 {
+    if span_inside(a, b, r).is_some() {
+        return 0.0;
+    }
+    let from_an_end = [a, b].map(|p| (r[0] - p[0]).max(p[0] - r[2]).max(0.0).hypot((r[1] - p[1]).max(p[1] - r[3]).max(0.0)));
+    let from_a_corner = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(|corner| segment_distance(corner, a, b));
+    from_an_end.into_iter().chain(from_a_corner).fold(f64::INFINITY, f64::min)
 }
 
 pub(crate) fn span_inside(a: XY, b: XY, r: Rect) -> Option<(f64, f64)> {
@@ -508,15 +537,18 @@ pub(crate) fn prop_text(v: &Value) -> Option<String> {
 }
 
 pub fn feature_to_drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Drawn, Vec<XY>) {
-    drawing(site, f, to_site, unit_factor, clip, true)
+    feature_within(site, f, to_site, unit_factor, clip.then(|| site.drawing_rect(unit_factor)))
 }
 
-pub fn feature_to_drawing_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool) -> (Drawn, Vec<XY>) {
-    drawing(site, f, to_site, unit_factor, clip, false)
+pub fn feature_within(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, area: Option<Rect>) -> (Drawn, Vec<XY>) {
+    drawing(site, f, to_site, unit_factor, area, true)
 }
 
-fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, clip: bool, whole: bool) -> (Drawn, Vec<XY>) {
-    let rect = site.drawing_rect(unit_factor);
+pub fn feature_within_by_ring(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, area: Option<Rect>) -> (Drawn, Vec<XY>) {
+    drawing(site, f, to_site, unit_factor, area, false)
+}
+
+fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_factor: f64, area: Option<Rect>, whole: bool) -> (Drawn, Vec<XY>) {
     let conv = |p: XY| to_site(p).map(|q| site.to_drawing(q, unit_factor));
     let converted: Vec<Option<Vec<XY>>> = f
         .lines
@@ -545,9 +577,11 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
             Some(area) => Stroke::of_ring(ids[&area.start], i - area.start),
             None => Stroke::Closed,
         };
-        if !clip {
+        let Some(rect) = area else {
             lines.push((pts.clone(), stroke));
-        } else if !*closed {
+            continue;
+        };
+        if !*closed {
             lines.extend(clip_line(pts, rect).into_iter().map(|l| (l, stroke)));
         } else if !whole {
             let r = clip_ring(pts, rect);
@@ -563,7 +597,7 @@ fn drawing(site: &Site, f: &Feature, to_site: &dyn Fn(XY) -> Option<XY>, unit_fa
             lines.extend(clip_area(std::slice::from_ref(pts), rect).into_iter().map(|r| (r, stroke)));
         }
     }
-    let points = f.points.iter().filter_map(|p| conv(*p)).filter(|q| !clip || inside(*q, rect)).collect();
+    let points = f.points.iter().filter_map(|p| conv(*p)).filter(|q| area.is_none_or(|rect| inside(*q, rect))).collect();
     (lines, points)
 }
 

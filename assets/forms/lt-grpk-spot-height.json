@@ -2,9 +2,9 @@
   "attribution": "Georeferencinio pagrindo kadastras © Lietuvos Respublikos aplinkos ministerija, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord5",
-    "checked": "2026-12-22T18:58:48.972759686+01:00",
-    "digest": "f5f15037deddb994",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:19:54.178487946+01:00",
+    "digest": "e24f3e4b4a745c71",
     "expect": {
       "count": [
         34,
@@ -57,7 +57,7 @@
         }
       ]
     },
-    "result": "36 objects, 9 pieces of evidence found",
+    "result": "36 objects, 8 pieces of evidence found",
     "sample": {
       "area": [
         500000,
@@ -80,7 +80,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-nordics",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "lt-grpk-spot-height",
   "label": {
@@ -127,10 +127,6 @@
       "properties.point_type": {
         "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
         "says": "Žemės paviršiaus aukščio taškas"
-      },
-      "status": {
-        "at": "page https://www.geoportal.lt/download/Specifikacijos/GDR10LT_specifikacija.pdf",
-        "says": "objektų ir mažiausiai kintančių Žemės paviršiaus gamtinių ir antropogeninių objektų erdviniai duomenys"
       }
     },
     "identifier": [
@@ -151,9 +147,6 @@
       "point_type": {
         "value": "spot"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -161,7 +154,7 @@
     "lt": "Žemės paviršiaus aukščio taškai (GRPK)"
   },
   "provider": "VšĮ Statybos sektoriaus vystymo agentūra / Lietuvos Respublikos aplinkos ministerija",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "arcgis_layer",
   "terms": {

@@ -2,9 +2,9 @@
   "attribution": "© Kartverket (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east25",
-    "checked": "2026-12-22T21:15:25.252518869+01:00",
-    "digest": "fcab51540b68a3e1",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:18:33.549939566+01:00",
+    "digest": "eeb1e94d84247815",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "1 objects, 6 pieces of evidence found",
+    "result": "1 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         262000,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "no-kartverket-county",
   "label": {
@@ -78,10 +78,6 @@
       "properties.name": {
         "at": "field fylkesnavn",
         "says": "fylkesnavn"
-      },
-      "status": {
-        "at": "page https://kartkatalog.geonorge.no/api/getdata/6093c8a8-fa80-11e6-bc64-92361f002671",
-        "says": "Datasettet viser fylkesinndelingen i landet"
       }
     },
     "identifier": [
@@ -100,9 +96,6 @@
       "name": {
         "from": "fylkesnavn"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -111,7 +104,7 @@
   },
   "provider": "Kartverket",
   "request_crs": "EPSG:25833",
-  "revision": 1,
+  "revision": 2,
   "subject": "admin",
   "technique": "wfs",
   "terms": {

@@ -22,7 +22,7 @@ impl Portal for Reader {
             let every: Vec<String> = words.iter().map(|w| format!("AnyText LIKE '%{}%'", w.replace('\'', "''"))).collect();
             asked.extend([("constraintLanguage", "CQL_TEXT".to_owned()), ("constraint_language_version", "1.1.0".into()), ("constraint", every.join(" AND "))]);
         }
-        let text = Caller::ANONYMOUS.get_text(&http::with_params(&service, &asked)).ok()?;
+        let text = Caller::GUESSING.get_text(&http::with_params(&service, &asked)).ok()?;
         let document = Document::parse(&text).ok()?;
         let results = named(document.root(), "SearchResults").next()?;
         let entries = records(results).map(|record| {

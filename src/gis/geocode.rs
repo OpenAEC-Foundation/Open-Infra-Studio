@@ -45,8 +45,10 @@ fn pdok_query(params: &str, rows: usize) -> Result<Vec<Hit>, String> {
             let mut it = inner.split_whitespace().filter_map(|v| v.parse::<f64>().ok());
             let (lon, lat) = (it.next()?, it.next()?);
             let typ = d["type"].as_str().unwrap_or("");
-            let (name, place) = pdok_parts(d["weergavenaam"].as_str()?, typ);
-            Some(Hit::new(name, place, pdok_kind(typ), lon, lat, "PDOK", "nl"))
+            let shown = d["weergavenaam"].as_str()?;
+            let (name, place) = pdok_parts(shown, typ);
+            let names = authority(typ).map(|_| shown.to_owned()).into_iter().collect();
+            Some(Hit { names, ..Hit::new(name, place, pdok_kind(typ), lon, lat, "PDOK", "nl") })
         })
         .collect())
 }
@@ -67,14 +69,23 @@ fn pdok_kind(typ: &str) -> &str {
     }
 }
 
+fn authority(typ: &str) -> Option<&'static str> {
+    match typ {
+        "gemeente" => Some(tr("gemeente", "municipality")),
+        "provincie" => Some(tr("provincie", "province")),
+        "waterschap" => Some(tr("waterschap", "water authority")),
+        _ => None,
+    }
+}
+
 fn pdok_parts(weergave: &str, typ: &str) -> (String, String) {
     let parts: Vec<&str> = weergave.split(", ").collect();
     let name = parts[0].trim();
+    if let Some(authority) = authority(typ) {
+        let bare = name.strip_prefix("Gemeente ").or_else(|| name.strip_prefix("Provincie ")).unwrap_or(name);
+        return (bare.to_string(), authority.to_string());
+    }
     match typ {
-        "gemeente" | "provincie" | "waterschap" => {
-            let bare = name.strip_prefix("Gemeente ").or_else(|| name.strip_prefix("Provincie ")).unwrap_or(name);
-            (bare.to_string(), typ.to_string())
-        }
         "perceel" | "appartementsrecht" => (name.to_string(), crate::lang::tr("kadastraal perceel", "cadastral parcel").into()),
         _ => {
             let mut rest: Vec<String> = Vec::new();
@@ -110,10 +121,11 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
     let display = r["display_name"].as_str()?;
     let addresstype = r["addresstype"].as_str().unwrap_or("");
     let typ = r["type"].as_str().unwrap_or("");
-    let mut name = r["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| display.split(", ").next().unwrap_or(display).to_string());
-    if matches!(addresstype, "house" | "building") && !s("road").is_empty() && !s("house_number").is_empty() {
-        name = format!("{} {}", s("road"), s("house_number"));
-    }
+    let own_name = r["name"].as_str().filter(|n| !n.is_empty());
+    let at_a_door = matches!(addresstype, "house" | "building") || own_name.is_none();
+    let address = (at_a_door && !s("road").is_empty() && !s("house_number").is_empty()).then(|| format!("{} {}", s("road"), s("house_number")));
+    let is_address = address.is_some();
+    let name = address.unwrap_or_else(|| own_name.unwrap_or_else(|| display.split(", ").next().unwrap_or(display)).to_string());
     let locality = ["city", "town", "village", "hamlet", "municipality", "suburb"].iter().map(|k| s(k)).find(|v| !v.is_empty() && *v != name).unwrap_or_default();
     let cc = s("country_code");
     let wider = if cc == "nl" { s("state") } else { s("country") };
@@ -126,6 +138,7 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
     let kind = match (addresstype, typ) {
         ("road", _) => "straat",
         ("house" | "building", _) => "adres",
+        _ if is_address => "adres",
         ("city" | "town" | "village" | "hamlet" | "suburb" | "neighbourhood" | "quarter" | "city_district", _) => "plaats",
         ("municipality", _) => "gemeente",
         ("state" | "province", _) => "provincie",
@@ -145,14 +158,16 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
 }
 
 fn parse_coordinates(q: &str) -> Option<Hit> {
-    let parts: Vec<f64> = q.split([',', ';', ' ']).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
+    let is_a_name = |word: &str| ["rd", "x", "y"].iter().any(|name| word.eq_ignore_ascii_case(name));
+    let parts: Vec<f64> = q.split([',', ';', ':', '=', ' ']).filter(|s| !s.is_empty() && !is_a_name(s)).map(|s| s.parse().ok()).collect::<Option<_>>()?;
     let [a, b] = parts.as_slice() else { return None };
     if a.abs() <= 90.0 && b.abs() <= 180.0 {
-        return Some(Hit::new(format!("{a}, {b}"), crate::lang::tr("breedtegraad, lengtegraad (WGS 84)", "latitude, longitude (WGS 84)").into(), "coördinaat", *b, *a, "invoer", ""));
+        return Some(Hit::new(format!("{a}, {b}"), crate::lang::tr("breedtegraad, lengtegraad (WGS 84)", "latitude, longitude (WGS 84)").into(), "coördinaat", *b, *a, tr("invoer", "input"), ""));
     }
-    if (0.0..300_000.0).contains(a) && (289_000.0..630_000.0).contains(b) {
-        let ll = super::crs::transform("EPSG:28992", "EPSG:4326", [*a, *b]).ok()?;
-        return Some(Hit::new(format!("X {a:.2}  Y {b:.2}"), crate::lang::tr("RD-coördinaat (EPSG:28992)", "RD coordinate (EPSG:28992)").into(), "coördinaat", ll[0], ll[1], "invoer", "nl"));
+    let in_the_netherlands = |[x, y]: &[f64; 2]| (0.0..300_000.0).contains(x) && (289_000.0..630_000.0).contains(y);
+    if let Some([a, b]) = [[*a, *b], [*b, *a]].into_iter().find(in_the_netherlands) {
+        let ll = super::crs::transform("EPSG:28992", "EPSG:4326", [a, b]).ok()?;
+        return Some(Hit::new(format!("X {a:.2}  Y {b:.2}"), crate::lang::tr("RD-coördinaat (EPSG:28992)", "RD coordinate (EPSG:28992)").into(), "coördinaat", ll[0], ll[1], tr("invoer", "input"), "nl"));
     }
     None
 }
@@ -285,8 +300,20 @@ mod tests {
         assert_eq!(pdok_parts("Lange Geldersekade 2, 3311CK Dordrecht", "adres"), ("Lange Geldersekade 2".into(), "3311 CK Dordrecht".into()));
         assert_eq!(pdok_parts("Lange Geldersekade, Dordrecht", "weg"), ("Lange Geldersekade".into(), "Dordrecht".into()));
         assert_eq!(pdok_parts("Dordrecht, Dordrecht, Zuid-Holland", "woonplaats"), ("Dordrecht".into(), "Zuid-Holland".into()));
-        assert_eq!(pdok_parts("Gemeente Dordrecht", "gemeente"), ("Dordrecht".into(), "gemeente".into()));
+        assert_eq!(pdok_parts("Gemeente Dordrecht", "gemeente"), ("Dordrecht".into(), tr("gemeente", "municipality").into()));
         assert_eq!(pdok_parts("Dordrecht E 233", "perceel").1, crate::lang::tr("kadastraal perceel", "cadastral parcel"));
+    }
+
+    #[test]
+    fn a_house_number_abroad_comes_with_its_street() {
+        let hit = |addresstype: &str, name: &str| nominatim_hit(&serde_json::json!({
+            "addresstype": addresstype, "type": "house", "name": name, "display_name": "401, Carrer Gran, Barcelona, Spain", "lon": "2.17", "lat": "41.40",
+            "address": {"house_number": "401", "road": "Carrer Gran", "city": "Barcelona", "country": "Spain", "country_code": "es"}
+        })).unwrap();
+        for addresstype in ["place", "building"] {
+            assert_eq!((hit(addresstype, "").name.as_str(), hit(addresstype, "").kind.as_str()), ("Carrer Gran 401", "adres"));
+        }
+        assert_eq!(hit("amenity", "Bakery").name, "Bakery");
     }
 
     #[test]

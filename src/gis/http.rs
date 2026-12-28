@@ -1,4 +1,7 @@
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use ureq::Agent;
@@ -32,11 +35,92 @@ fn default_agent() -> &'static Agent {
     AGENT.get_or_init(|| agent(120))
 }
 
+#[derive(Clone)]
 pub struct Fetched {
     pub content_type: String,
     pub content_crs: Option<String>,
     pub body: Vec<u8>,
     pub url: String,
+}
+
+impl Fetched {
+    pub fn web_page(&self) -> Option<String> {
+        const LONGEST: usize = 160;
+        let text = String::from_utf8_lossy(&self.body[..self.body.len().min(1 << 16)]);
+        is_web_page(&text).then(|| without_tags(&text).chars().take(LONGEST).collect())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Standing {
+    pub address: String,
+    pub size: Option<u64>,
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+}
+
+impl Standing {
+    fn told_by(response: &Response) -> Standing {
+        let within = said_in(response, "content-range").and_then(|said| Some(said.rsplit_once('/')?.1.parse().ok()));
+        Standing {
+            address: String::new(),
+            size: within.unwrap_or_else(|| said_in(response, "content-length").and_then(|v| v.parse().ok())),
+            etag: said_in(response, "etag"),
+            modified: said_in(response, "last-modified"),
+        }
+    }
+
+    pub fn names_a_version(&self) -> bool {
+        self.etag.is_some() || self.modified.is_some()
+    }
+
+    fn names_the_version_of(&self, other: &Standing) -> Option<bool> {
+        let agree = |one: &Option<String>, other: &Option<String>| one.as_ref().zip(other.as_ref()).map(|(a, b)| a == b);
+        agree(&self.etag, &other.etag).or_else(|| agree(&self.modified, &other.modified))
+    }
+
+    pub fn is_same_as(&self, other: &Standing) -> bool {
+        self.size.zip(other.size).is_none_or(|(a, b)| a == b) && self.names_the_version_of(other).unwrap_or(true)
+    }
+
+    pub fn is_proven_same_as(&self, other: &Standing) -> bool {
+        self.is_same_as(other) && self.names_the_version_of(other).is_some()
+    }
+
+    fn if_range(&self) -> Option<&str> {
+        self.etag.as_deref().filter(|etag| !etag.starts_with("W/")).or(self.modified.as_deref())
+    }
+}
+
+pub enum Ranged {
+    Given(Vec<(u64, Vec<u8>)>),
+    OnlyWhole,
+    Renewed,
+}
+
+fn first_byte(content_range: &str) -> Option<(u64, u64)> {
+    let (start, end) = content_range.trim().strip_prefix("bytes")?.trim().split_once('/')?.0.split_once('-')?;
+    let (start, end): (u64, u64) = (start.trim().parse().ok()?, end.trim().parse().ok()?);
+    (start <= end).then_some((start, end - start + 1))
+}
+
+fn found(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
+    bytes.windows(wanted.len()).position(|window| window == wanted)
+}
+
+fn pieces_apart(body: &[u8]) -> Option<Vec<(u64, Vec<u8>)>> {
+    const END_OF_HEAD: &[u8] = b"\r\n\r\n";
+    let mut pieces = Vec::new();
+    let mut rest = body;
+    while let Some(at) = found(rest, END_OF_HEAD) {
+        let head = String::from_utf8_lossy(&rest[..at]).to_ascii_lowercase();
+        let (start, length) = head.lines().find_map(|line| first_byte(line.strip_prefix("content-range:")?))?;
+        let from = at + END_OF_HEAD.len();
+        let to = from + usize::try_from(length).ok()?;
+        pieces.push((start, rest.get(from..to)?.to_vec()));
+        rest = &rest[to..];
+    }
+    (!pieces.is_empty()).then_some(pieces)
 }
 
 fn host_of(url: &str) -> &str {
@@ -47,7 +131,9 @@ fn host_of(url: &str) -> &str {
 pub struct Error {
     pub status: Option<u16>,
     pub withheld: bool,
+    pub firewall: bool,
     pub unanswered: bool,
+    pub unasked: bool,
     pub retry_after: Option<u64>,
     pub silence: Duration,
     said: String,
@@ -56,7 +142,7 @@ pub struct Error {
 
 impl Error {
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, unanswered: true, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
@@ -70,7 +156,9 @@ impl Error {
         Error {
             status: Some(status),
             withheld: false,
+            firewall: status != 429 && is_firewall_page(body),
             unanswered: false,
+            unasked: false,
             retry_after: None,
             silence: Duration::ZERO,
             without_markup: markup.then(|| says(start(&without_tags(body)))),
@@ -87,19 +175,24 @@ impl Error {
     }
 
     pub fn is_locked(&self) -> bool {
-        matches!(self.status, Some(401 | 403))
+        !self.firewall && matches!(self.status, Some(401 | 403))
     }
 
     pub fn is_closed_page(&self) -> bool {
-        self.status == Some(403) && self.without_markup.is_some()
+        self.firewall || self.status == Some(403) && self.without_markup.is_some()
     }
 
     pub fn is_refused(&self) -> bool {
-        self.is_locked() || matches!(self.status, Some(407 | 429))
+        self.firewall || matches!(self.status, Some(401 | 403 | 407 | 429))
     }
 
     pub fn is_passing(&self) -> bool {
-        self.unanswered || self.status.is_some_and(|s| s >= 500 || s == 429)
+        !self.firewall && (self.unanswered || self.status.is_some_and(|s| s >= 500))
+    }
+
+    fn asks_for_a_moment(&self) -> Option<Duration> {
+        let seconds = self.retry_after.filter(|_| self.is_passing() || self.status == Some(429))?;
+        (seconds <= LONGEST_MOMENT).then(|| Duration::from_secs(seconds.max(1)))
     }
 
     pub fn is_missing(&self) -> bool {
@@ -117,7 +210,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, unanswered: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -176,6 +269,63 @@ impl Credential {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Asker {
+    Anybody,
+    Alike { key: Option<u64>, asking: Asking, address: Option<String> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Asking {
+    Service,
+    ServiceByPost,
+    AboutFile,
+    File,
+    HowLong,
+}
+
+impl Asking {
+    fn is_one_file(self) -> bool {
+        matches!(self, Asking::AboutFile | Asking::File)
+    }
+}
+
+struct Refusal {
+    until: Instant,
+    error: Error,
+}
+
+impl Refusal {
+    fn says(&self, asker: &Asker) -> Option<Error> {
+        let left = self.until.checked_duration_since(Instant::now())?;
+        let again = (chrono::Local::now() + left).format("%H:%M:%S");
+        let until = match asker {
+            Asker::Alike { address: Some(_), .. } => tr("dit adres wordt niet opnieuw gevraagd tot", "this address is not asked for again until"),
+            _ => tr("aan deze server wordt niets meer gevraagd tot", "nothing more is asked of this server until"),
+        };
+        Some(self.error.clone().told(|said| format!("{said} · {until} {again}")))
+    }
+
+    fn remembered(&self, asker: &Asker) -> Option<Error> {
+        let left = self.until.checked_duration_since(Instant::now())?.as_secs() + 1;
+        Some(Error { retry_after: Some(left), silence: Duration::ZERO, unasked: true, ..self.says(asker)? })
+    }
+}
+
+static REFUSALS: Mutex<BTreeMap<(String, Asker), Refusal>> = Mutex::new(BTreeMap::new());
+
+const LEFT_ALONE: u64 = 120;
+const LONGEST_LEFT_ALONE: u64 = 3600;
+const LONGEST_MOMENT: u64 = 10;
+const MOMENTS: usize = 2;
+
+fn wait(span: Duration) {
+    let until = Instant::now() + span;
+    while Instant::now() < until && !crate::things::stopping() {
+        std::thread::sleep(Duration::from_millis(50).min(until.saturating_duration_since(Instant::now())));
+    }
+}
+
 type Request = ureq::RequestBuilder<ureq::typestate::WithoutBody>;
 type Response = ureq::http::Response<ureq::Body>;
 
@@ -195,11 +345,40 @@ fn carrying<B>(request: ureq::RequestBuilder<B>, key: Option<(&str, &str)>) -> u
 #[derive(Clone)]
 struct Silence(Duration);
 
+#[derive(Clone)]
+struct Asked {
+    url: String,
+    asking: Asking,
+}
+
+impl Asked {
+    fn with(response: &Response) -> Asked {
+        response.extensions().get().cloned().expect("follow notes what it asked")
+    }
+}
+
 fn heard(send: impl FnOnce() -> Result<Response, ureq::Error>) -> Result<Response, (ureq::Error, Duration)> {
     let asked = Instant::now();
     let mut response = send().map_err(|e| (e, asked.elapsed()))?;
     response.extensions_mut().insert(Silence(asked.elapsed()));
     Ok(response)
+}
+
+struct Rationed<'a, R> {
+    from: R,
+    allowance: Option<&'a AtomicU64>,
+}
+
+impl<R: std::io::Read> std::io::Read for Rationed<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.from.read(buf)?;
+        let Some(allowance) = self.allowance else { return Ok(read) };
+        let taken = allowance.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(read as u64));
+        taken.map(|_| read).map_err(|_| {
+            allowance.store(0, Ordering::Relaxed);
+            std::io::Error::other(tr("de afgesproken hoeveelheid is op", "the agreed amount is used up"))
+        })
+    }
 }
 
 struct Listening<R> {
@@ -218,13 +397,19 @@ impl<R: std::io::Read> std::io::Read for Listening<R> {
 #[derive(Clone, Debug)]
 pub struct Caller {
     credential: Option<Credential>,
+    guessing: bool,
 }
 
 impl Caller {
-    pub const ANONYMOUS: Caller = Caller { credential: None };
+    pub const ANONYMOUS: Caller = Caller { credential: None, guessing: false };
+    pub const GUESSING: Caller = Caller { credential: None, guessing: true };
 
     pub fn with(credential: Option<Credential>) -> Caller {
-        Caller { credential }
+        Caller { credential, ..Caller::ANONYMOUS }
+    }
+
+    pub fn guessing_with(credential: Option<Credential>) -> Caller {
+        Caller { credential, ..Caller::GUESSING }
     }
 
     pub fn has_key(&self) -> bool {
@@ -247,6 +432,56 @@ impl Caller {
         error.told(|said| self.clean(said))
     }
 
+    fn asks_one_address(&self, asking: Asking) -> bool {
+        self.guessing || asking.is_one_file()
+    }
+
+    fn alike(&self, url: &str, asking: Asking, address: Option<&str>) -> Asker {
+        let key = self.credential.as_ref().filter(|c| c.reaches(url)).map(|c| {
+            let mut key = DefaultHasher::new();
+            c.secret.value.hash(&mut key);
+            key.finish()
+        });
+        Asker::Alike { key, asking, address: address.map(str::to_owned) }
+    }
+
+    fn may_ask(&self, url: &str, asking: Asking) -> Result<(), Error> {
+        if crate::things::stopping() {
+            return Err(Error { unasked: true, retry_after: Some(1), ..tr("Afgebroken.", "Cancelled.").into() });
+        }
+        let Some(server) = origin(url).filter(|_| asking != Asking::HowLong) else { return Ok(()) };
+        let refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
+        let service = if asking.is_one_file() { Asking::Service } else { asking };
+        let askers = [Asker::Anybody, self.alike(url, service, None), self.alike(url, asking, Some(url))];
+        askers.into_iter().find_map(|asker| {
+            let of = (server.clone(), asker);
+            refusals.get(&of)?.remembered(&of.1)
+        }).map_or(Ok(()), Err)
+    }
+
+    fn left_alone(&self, Asked { url, asking }: &Asked, error: Error) -> Error {
+        let Some(server) = origin(url).filter(|_| error.is_refused()) else { return error };
+        let span = Duration::from_secs(error.retry_after.unwrap_or(LEFT_ALONE).min(LONGEST_LEFT_ALONE));
+        let address = Some(url.as_str()).filter(|_| self.asks_one_address(*asking));
+        let asker = if error.is_locked() { self.alike(url, *asking, address) } else { Asker::Anybody };
+        let refusal = Refusal { until: Instant::now() + span, error };
+        let error = refusal.says(&asker).unwrap_or_else(|| refusal.error.clone());
+        let mut refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
+        refusals.retain(|_, known| known.until > Instant::now());
+        refusals.insert((server, asker), refusal);
+        error
+    }
+
+    pub fn told_how_long(&self, refused: &str, ask: &str, seconds_in: impl Fn(&str) -> Option<u64>) -> Option<u64> {
+        let answer = self.follow(ask, Asking::HowLong, |at, key| carrying(default_agent().get(at), key).call()).and_then(|response| self.read(response, None)).ok()?;
+        let seconds = seconds_in(&decode_text(answer.body))?;
+        let mut refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(refusal) = refusals.get_mut(&(origin(refused)?, Asker::Anybody)) {
+            refusal.until = Instant::now() + Duration::from_secs(seconds.min(LONGEST_LEFT_ALONE));
+        }
+        Some(seconds)
+    }
+
     fn refused(&self, status: u16, url: &str, body: &str) -> Error {
         let error = Error::answered(status, url, &self.clean(body));
         let withheld = error.is_locked() && self.credential.as_ref().is_some_and(|c| !c.reaches(url));
@@ -256,14 +491,21 @@ impl Caller {
         })
     }
 
-    fn call(&self, url: &str, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
-        if self.credential.is_none() {
-            return heard(|| request(&sendable(url)).call()).map_err(|(e, silence)| Error { silence, ..Error::unanswered(url, e) });
-        }
-        self.follow(url, |at, key| carrying(request(at), key).call())
+    fn call(&self, url: &str, asking: Asking, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
+        self.follow(url, asking, |at, key| carrying(request(at), key).call())
     }
 
-    fn follow(&self, url: &str, send: impl Fn(&str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
+    fn follow(&self, url: &str, asking: Asking, send: impl Fn(&str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
+        for _ in 0..MOMENTS {
+            match self.once(url, asking, &send) {
+                Err(error) if error.asks_for_a_moment().is_some() => error.asks_for_a_moment().into_iter().for_each(wait),
+                answer => return answer,
+            }
+        }
+        self.once(url, asking, &send)
+    }
+
+    fn once(&self, url: &str, asking: Asking, send: &impl Fn(&str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
         let unreadable = |at: &str| self.cleaned(Error::unanswered(at, tr("geen leesbaar adres", "not a readable address")));
         let mut at = joined(url, "").ok_or_else(|| unreadable(url))?;
         for _ in 0..=HOPS {
@@ -273,16 +515,18 @@ impl Caller {
                 let why = tr("dit adres bevat de sleutel, maar key.origins noemt deze host niet; niet opgevraagd", "this address holds the key, but key.origins does not name this host; not requested");
                 return Err(self.cleaned(Error::unanswered(&at, why)));
             }
+            self.may_ask(&at, asking)?;
             let sent = heard(|| match credential {
                 Some(c) if c.in_query => send(&with_params(&at, &[(&c.name, c.secret.value.clone())]), None),
                 Some(c) => send(&at, Some((&c.name, &c.secret.value))),
                 None => send(&at, None),
             });
-            let response = sent.map_err(|(e, silence)| self.cleaned(Error { silence, ..Error::unanswered(&at, e) }))?;
+            let mut response = sent.map_err(|(e, silence)| self.cleaned(Error { silence, ..Error::unanswered(&at, e) }))?;
+            response.extensions_mut().insert(Asked { url: at.clone(), asking });
             let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308).then(|| said_in(&response, "location")).flatten();
             match onward {
                 Some(location) => at = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
-                None => return Ok(response),
+                None => return self.opened(response),
             }
         }
         Err(self.cleaned(Error::unanswered(url, tr("te vaak doorgestuurd", "redirected too often"))))
@@ -293,73 +537,78 @@ impl Caller {
         self.without_key(&response.get_uri().to_string())
     }
 
-    fn opened(&self, url: &str, mut response: Response) -> Result<Response, Error> {
+    fn opened(&self, mut response: Response) -> Result<Response, Error> {
         use std::io::Read;
         const EXPLANATION: u64 = 1 << 16;
         let status = response.status().as_u16();
-        if (200..300).contains(&status) {
+        if matches!(status, 200..300 | 304) {
             return Ok(response);
         }
-        let at = match &self.credential {
-            Some(_) => self.reached(&response),
-            None => url.to_owned(),
-        };
+        let at = self.reached(&response);
         let retry_after = said_in(&response, "retry-after").and_then(|v| retry_after(&v, chrono::Utc::now()));
         let silence = response.extensions().get::<Silence>().map_or(Duration::ZERO, |s| s.0);
         let mut body = Vec::new();
         let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
-        Err(Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) })
+        Err(self.left_alone(&Asked::with(&response), Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) }))
     }
 
-    fn finish(&self, url: &str, response: Response) -> Result<Fetched, Error> {
-        self.read(url, response, None)
+    fn read(&self, response: Response, most: Option<u64>) -> Result<Fetched, Error> {
+        self.read_within(response, most, None)
     }
 
-    fn read(&self, url: &str, response: Response, most: Option<u64>) -> Result<Fetched, Error> {
+    fn read_within(&self, mut response: Response, most: Option<u64>, allowance: Option<&AtomicU64>) -> Result<Fetched, Error> {
         use std::io::Read;
-        let mut response = self.opened(url, response)?;
+        let asked = Asked::with(&response);
+        let status = response.status().as_u16();
         let content_type = said_in(&response, "content-type").unwrap_or_default().to_ascii_lowercase();
         let content_crs = said_in(&response, "content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
         let reached = self.reached(&response);
         let body = response.body_mut().with_config();
         let from = body.limit(if most.is_some() { u64::MAX } else { MAX_BODY }).reader();
-        let mut listening = Listening { from, heard: Instant::now() };
+        let mut listening = Listening { from: Rationed { from, allowance }, heard: Instant::now() };
         let mut body = Vec::new();
         let read = listening.by_ref().take(most.unwrap_or(u64::MAX)).read_to_end(&mut body);
-        read.map_err(|e| self.cleaned(Error { silence: listening.heard.elapsed(), ..Error::unanswered(url, e) }))?;
+        read.map_err(|e| self.cleaned(Error { silence: listening.heard.elapsed(), ..Error::unanswered(&reached, e) }))?;
+        if body.len() <= LARGEST_FIREWALL_PAGE && is_firewall_page(&String::from_utf8_lossy(&body)) {
+            return Err(self.left_alone(&asked, self.refused(status, &reached, &decode_text(body))));
+        }
         Ok(Fetched { content_type, content_crs, body, url: reached })
     }
 
     fn ask(&self, url: &str, headers: &[(&str, &str)]) -> Result<Response, Error> {
-        self.call(url, |at| headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)))
+        self.call(url, Asking::Service, |at| headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)))
     }
 
     pub fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
-        self.finish(url, self.ask(url, headers)?)
+        self.read(self.ask(url, headers)?, None)
+    }
+
+    pub fn get_within(&self, url: &str, headers: &[(&str, &str)], allowance: &AtomicU64) -> Result<Fetched, Error> {
+        self.read_within(self.ask(url, headers)?, None, Some(allowance))
     }
 
     pub fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<Fetched, Error> {
-        let response = self.follow(url, |at, key| {
+        let response = self.follow(url, Asking::ServiceByPost, |at, key| {
             carrying(default_agent().post(at).header("Accept-Language", "nl,en"), key).send_form(form.iter().map(|(name, value)| (*name, value.as_str())))
         })?;
-        self.finish(url, response)
+        self.read(response, None)
     }
 
     pub fn post_query(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
         let (address, query) = url.split_once('?').unwrap_or((url, ""));
-        let response = self.follow(address, |at, key| {
+        let response = self.follow(address, Asking::ServiceByPost, |at, key| {
             let request = default_agent().post(at).header("Accept-Language", "nl,en").header("Content-Type", "application/x-www-form-urlencoded");
             carrying(headers.iter().fold(request, |r, (name, value)| r.header(*name, *value)), key).send(query)
         })?;
-        self.finish(address, response)
+        self.read(response, None)
     }
 
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
-        let response = self.call(url, |at| {
+        let response = self.call(url, Asking::Service, |at| {
             let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
             request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
         })?;
-        self.read(url, response, Some(most))
+        self.read(response, Some(most))
     }
 
     pub fn get_text(&self, url: &str) -> Result<String, Error> {
@@ -380,12 +629,75 @@ impl Caller {
         Err(self.cleaned(said.into()))
     }
 
+    pub fn standing(&self, url: &str) -> Result<Standing, Error> {
+        let about = |response: &Response| Standing { address: self.reached(response), ..Standing::told_by(response) };
+        let headers_only = self.call(url, Asking::AboutFile, |at| default_agent().head(at).header("Accept-Encoding", "identity"));
+        if let Some(told) = headers_only.ok().map(|response| about(&response)).filter(|told| told.size.is_some_and(|size| size > 0)) {
+            return Ok(told);
+        }
+        self.call(url, Asking::File, |at| default_agent().get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| about(&response))
+    }
+
+    pub fn parts(&self, url: &str, spans: &[std::ops::Range<u64>], of: &Standing, wanted: &dyn Fn() -> bool) -> Result<Ranged, Error> {
+        use std::io::Read;
+        const HEAD_OF_A_PIECE: u64 = 1024;
+        let range = format!("bytes={}", spans.iter().map(|s| format!("{}-{}", s.start, s.end - 1)).collect::<Vec<_>>().join(","));
+        let answer = self.call(url, Asking::File, |at| {
+            let request = default_agent().get(at).header("Range", &range).header("Accept-Encoding", "identity");
+            match of.if_range() {
+                Some(version) => request.header("If-Range", version),
+                None => request,
+            }
+        });
+        let mut response = match answer {
+            Err(error) if spans.len() == 1 && error.status == Some(416) => return Ok(Ranged::Renewed),
+            Err(error) if spans.len() > 1 && !error.is_refused() && matches!(error.status, Some(400 | 413 | 414 | 416 | 431 | 501)) => return Ok(Ranged::OnlyWhole),
+            answer => answer?,
+        };
+        let whole = response.status().as_u16() == 200;
+        let told = Standing::told_by(&response);
+        let several = said_in(&response, "content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("multipart/byteranges"));
+        let same = Standing { size: told.size.filter(|_| !several), ..told }.is_same_as(of);
+        if whole && !same && said_in(&response, "content-type").is_some_and(|t| t.to_ascii_lowercase().starts_with("text/html")) {
+            self.read(response, Some(LARGEST_FIREWALL_PAGE as u64))?;
+            return Err(self.cleaned(Error::from(format!("{} · {}", host_of(url), tr("de server stuurde een webpagina in plaats van gegevens", "the server sent a web page instead of data")))));
+        }
+        if !same {
+            return Ok(Ranged::Renewed);
+        }
+        if whole {
+            return Ok(Ranged::OnlyWhole);
+        }
+        let one = said_in(&response, "content-range").as_deref().and_then(first_byte).filter(|_| !several);
+        let most = spans.iter().map(|s| s.end - s.start + HEAD_OF_A_PIECE).sum::<u64>();
+        if one.is_some_and(|(_, length)| length > most) {
+            return Ok(Ranged::OnlyWhole);
+        }
+        let mut listening = Listening { from: response.body_mut().with_config().limit(u64::MAX).reader().take(most), heard: Instant::now() };
+        let (mut body, mut buffer) = (Vec::new(), vec![0u8; 1 << 16]);
+        loop {
+            if !wanted() {
+                return Err("cancelled".into());
+            }
+            match listening.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => body.extend_from_slice(&buffer[..n]),
+                Err(e) => return Err(self.cleaned(Error { silence: listening.heard.elapsed(), ..Error::unanswered(url, e) })),
+            }
+        }
+        let given = match one {
+            Some((start, length)) => (body.len() as u64 == length).then(|| vec![(start, body)]),
+            None => pieces_apart(&body),
+        };
+        given.map(Ranged::Given).ok_or_else(|| self.cleaned(Error::unanswered(url, tr("minder ontvangen dan gevraagd", "received less than asked"))))
+    }
+
     pub fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
         let range = format!("bytes={start}-{end}");
-        let once = || self.finish(url, self.call(url, |at| default_agent().get(at).header("Range", &range))?).map(|f| f.body);
+        let once = || self.read(self.call(url, Asking::File, |at| default_agent().get(at).header("Range", &range))?, None).map(|f| f.body);
         let mut answer = once();
         for attempt in 1..3 {
-            if answer.is_ok() {
+            if answer.as_ref().map_or_else(|error| error.is_refused() || error.retry_after.is_some(), |_| true) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500 * attempt));
@@ -395,15 +707,15 @@ impl Caller {
     }
 
     pub fn content_length(&self, url: &str) -> Result<u64, Error> {
-        let response = self.opened(url, self.call(url, |at| default_agent().head(at))?)?;
+        let response = self.call(url, Asking::AboutFile, |at| default_agent().head(at))?;
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
-    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
+    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
         use std::io::{Read, Write};
         const RESUMES: usize = 5;
         let asked = |range: Option<String>| {
-            self.call(url, |at| {
+            self.call(url, Asking::File, |at| {
                 let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
                 match &range {
                     Some(range) => request.header("Range", range),
@@ -424,7 +736,6 @@ impl Caller {
         if got.unchanged {
             return Ok(got);
         }
-        resp = self.opened(url, resp)?;
         let resumable = said_in(&resp, "accept-ranges").is_some_and(|r| r.contains("bytes")) && said_in(&resp, "content-encoding").is_none_or(|e| e == "identity");
         let mut file = std::io::BufWriter::new(std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?);
         let mut buffer = vec![0u8; 1 << 16];
@@ -440,6 +751,9 @@ impl Caller {
                     Ok(n) => {
                         file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
                         got.size += n as u64;
+                        if most.is_some_and(|most| got.size > most) {
+                            return Err(self.cleaned(Error::from(format!("{url} · {}", tr("dit bestand is groter dan we ongevraagd binnenhalen. Download het zelf en open het als eigen bestand.", "this file is larger than we download unasked. Download it yourself and open it as a file of your own.")))));
+                        }
                     }
                     Err(e) => break Some(self.cleaned(Error::unanswered(url, e))),
                 }
@@ -449,7 +763,10 @@ impl Caller {
                 return Err(error);
             }
             resumes += 1;
-            resp = asked(Some(format!("bytes={}-", got.size)))?;
+            resp = match asked(Some(format!("bytes={}-", got.size))) {
+                Err(refusal) if !refusal.is_refused() => return Err(error),
+                answer => answer?,
+            };
             let continues = said_in(&resp, "content-range").is_some_and(|r| r.starts_with(&format!("bytes {}-", got.size)));
             let same = said_in(&resp, "etag") == got.etag && said_in(&resp, "last-modified") == got.modified;
             if resp.status().as_u16() != 206 || !continues || !same {
@@ -495,10 +812,6 @@ pub fn joined(base: &str, link: &str) -> Option<String> {
     let mut to = url::Url::parse(base).ok()?.join(link).ok()?;
     to.set_fragment(None);
     Some(to.into())
-}
-
-fn sendable(url: &str) -> String {
-    joined(url, "").unwrap_or_else(|| url.to_owned())
 }
 
 pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
@@ -594,8 +907,28 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 }
 
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, Error> {
-    let answer = agent(timeout_s).post(url).header("Content-Type", "application/json").header("Accept-Language", "nl,en").send(body.to_string());
-    Caller::ANONYMOUS.finish(url, answer.map_err(|e| Error::unanswered(url, e))?)
+    let answer = Caller::ANONYMOUS.follow(url, Asking::ServiceByPost, |at, key| {
+        carrying(agent(timeout_s).post(at).header("Content-Type", "application/json").header("Accept-Language", "nl,en"), key).send(body.to_string())
+    })?;
+    Caller::ANONYMOUS.read(answer, None)
+}
+
+const LARGEST_FIREWALL_PAGE: usize = 1 << 16;
+
+fn is_web_page(text: &str) -> bool {
+    let start: String = text.trim_start_matches('\u{feff}').trim_start().chars().take(14).collect::<String>().to_ascii_lowercase();
+    start.starts_with("<html") || start == "<!doctype html"
+}
+
+fn is_firewall_page(text: &str) -> bool {
+    const SAID: [&str; 6] = ["url was rejected", "request blocked", "too many requests", "web page blocked", "you have been blocked", "incapsula incident"];
+    const LONGEST: usize = 1500;
+    const OPENING: usize = 240;
+    is_web_page(text) && {
+        let shown = without_tags(text).to_ascii_lowercase();
+        let opening: String = shown.chars().take(OPENING).collect();
+        shown.chars().count() <= LONGEST && SAID.iter().any(|said| opening.contains(said))
+    }
 }
 
 fn without_tags(html: &str) -> String {

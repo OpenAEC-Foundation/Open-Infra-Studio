@@ -2,9 +2,9 @@
   "attribution": "Administrația Națională Apele Române, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-grro",
-    "checked": "2026-12-22T19:16:36.815249280+01:00",
-    "digest": "78031b5c8b73c972",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:21:12.147464091+01:00",
+    "digest": "efad3e1122a44c85",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "48 objects, 4 pieces of evidence found",
+    "result": "48 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         826000,
@@ -45,7 +45,7 @@
   },
   "crs": "EPSG:3844",
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ro-rowater-lake",
   "label": {
@@ -71,10 +71,6 @@
       "properties.name": {
         "at": "field denumire",
         "says": "denumire"
-      },
-      "status": {
-        "at": "page https://data.gov.ro/api/3/action/package_show?id=hidrografie",
-        "says": "Setul de date Lacuri naturale reprezintă formatul digital, de tip poligon, al lacurilor naturale din România"
       }
     },
     "identifier": [
@@ -86,9 +82,6 @@
       "name": {
         "from": "denumire"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -96,7 +89,7 @@
     "ro": "Lacuri naturale (România)"
   },
   "provider": "Administrația Națională Apele Române",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "file",
   "terms": {

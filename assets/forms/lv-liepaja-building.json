@@ -2,9 +2,9 @@
   "attribution": "Valsts zemes dienests, Kadastra informācijas sistēma, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord4",
-    "checked": "2026-12-22T18:48:20.821411941+01:00",
-    "digest": "fc363e979d1cc69c",
+    "by": "checker-gap-40",
+    "checked": "2026-12-24T14:40:23.558505795+01:00",
+    "digest": "a1dcf0a7d8a02708",
     "expect": {
       "values": [
         {
@@ -27,10 +27,24 @@
           "layer": "ExportCadGroup_1700042/KKBuilding.shp",
           "property": "position",
           "tolerance": 0.02
+        },
+        {
+          "equals": "unknown",
+          "id": "17000420557001",
+          "layer": "ExportCadGroup_1700042/KKBuilding.shp",
+          "property": "status",
+          "tolerance": 0
+        },
+        {
+          "equals": "unknown",
+          "id": "17000420812001",
+          "layer": "ExportCadGroup_1700042/KKBuilding.shp",
+          "property": "status",
+          "tolerance": 0
         }
       ]
     },
-    "result": "253 objects, 90 pieces of evidence found",
+    "result": "253 objects, 180 pieces of evidence found",
     "sample": {
       "area": [
         316232,
@@ -62,93 +76,393 @@
   },
   "layers": [
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700001/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700002/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700003/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700004/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700010/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700011/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700012/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700013/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700014/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700015/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700016/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700020/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700021/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700022/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700023/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700025/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700026/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700030/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700031/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700032/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700033/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700034/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700035/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700036/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700037/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700040/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700041/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700042/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700043/KKBuilding.shp"
     },
     {
+      "filter": [
+        {
+          "field": "OBJECTCODE",
+          "op": "in",
+          "value": [
+            "5201011110",
+            "5201011310"
+          ]
+        }
+      ],
       "name": "ExportCadGroup_1700044/KKBuilding.shp"
     }
   ],
@@ -164,27 +478,48 @@
         "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
         "says": "būves ārējo kontūru un izvietojumu zemes vienībā"
       },
-      "status": {
-        "at": "page https://data.gov.lv/dati/api/3/action/package_show?id=kadastra-informacijas-sistemas-atverti-telpiskie-dati",
-        "says": "publicēti aktuālie dati par kadastra objektiem"
+      "quality": {
+        "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+        "says": "5201011310 (2) Vektorizēta ēka"
       }
     },
     "identifier": [
       "CODE"
     ],
     "identity": "unknown",
+    "keep": [
+      "OBJECTCODE"
+    ],
     "kind": "building",
     "position": null,
-    "status": {
-      "all": "existing"
+    "quality": {
+      "from": "OBJECTCODE",
+      "says": [
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+          "says": "5201011110 (1) Uzmērīta ēka"
+        },
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7764/download?attachment",
+          "says": "5201011310 (2) Vektorizēta ēka"
+        },
+        {
+          "at": "page https://www.vzd.gov.lv/lv/media/7350/download?attachment",
+          "says": "vektorizēta ēka vektorizēta pazemes ēka 20 uzmērīta ēka uzmērīta pazemes ēka 0.12"
+        }
+      ]
     }
   },
   "name": {
     "en": "Buildings of Liepāja (cadastral map)",
     "lv": "Būves Liepājā (Kadastra karte)"
   },
+  "note": {
+    "en": "About one in four outlines was traced and not surveyed (code 5201011310). The State Land Service gives those an accuracy of 20 m, against 0.12 m for surveyed buildings. The service keeps track of buildings that were not found on site when surveyed, but this source does not show which they are. Buildings below the ground are left out.",
+    "nl": "Ongeveer een op de vier omtrekken is overgetrokken en niet ingemeten (code 5201011310). De Letse kadasterdienst geeft daarvoor een nauwkeurigheid van 20 m op, tegen 0,12 m voor ingemeten gebouwen. De dienst houdt bij welke gebouwen bij het inmeten niet ter plaatse zijn aangetroffen, maar deze bron laat dat niet zien. Gebouwen onder de grond staan er niet bij."
+  },
   "provider": "Valsts zemes dienests",
-  "revision": 1,
+  "revision": 2,
   "subject": "buildings",
   "technique": "file",
   "terms": {

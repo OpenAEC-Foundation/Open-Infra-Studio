@@ -1,0 +1,20 @@
+{
+  "kind": "building",
+  "revision": 2,
+  "name": {"en": "Building", "nl": "Gebouw", "fr": "Bâtiment"},
+  "shape": "area",
+  "subject": "buildings",
+  "properties": {
+    "ground_level": {"quantity": "elevation", "name": {"en": "Ground level", "nl": "Maaiveldhoogte"}, "words": [["ground", "sol", "terrain", "maaiveld", "boden", "gelande", "suelo", "elevation", "elev"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl"]]},
+    "roof_height": {"quantity": "length", "name": {"en": "Roof height above ground", "nl": "Dakhoogte boven maaiveld"}, "words": [["roof", "toit", "dak", "dach", "techo", "tetto"], ["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza", "total", "totale", "totaal"]]},
+    "roof_level": {"quantity": "elevation", "sum_of": ["ground_level", "roof_height"], "name": {"en": "Roof level", "nl": "Dakhoogte"}, "words": [["roof", "toit", "dak", "dach", "techo", "tetto"], ["level", "niveau", "peil", "elevation", "elev", "cote", "rl"]]},
+    "eaves_height": {"quantity": "length", "name": {"en": "Eaves height above ground", "nl": "Goothoogte boven maaiveld"}, "words": [["eaves", "eave", "gutter", "goot", "egout", "gouttiere", "traufe", "alero", "gronda"], ["height", "hauteur", "hoogte", "hohe", "hoehe", "altura", "altezza"]], "defined": {"en": "From the ground up to the eaves or gutter"}},
+    "eaves_level": {"quantity": "elevation", "name": {"en": "Eaves level", "nl": "Goothoogte"}, "words": [["eaves", "eave", "gutter", "goot", "egout", "gouttiere", "traufe", "alero", "gronda"], ["level", "niveau", "peil", "elevation", "elev", "cote", "cota", "rl", "altitude", "alt", "nap", "z"]], "sum_of": ["ground_level", "eaves_height"], "defined": {"en": "Level of the eaves or gutter"}},
+    "floors_above": {"quantity": "number", "name": {"en": "Floors above ground", "nl": "Bouwlagen boven maaiveld"}, "words": [["floors", "floor", "storeys", "stories", "etages", "niveaux", "bouwlagen", "verdiepingen", "geschosse", "pisos", "plantas", "piani", "above"]], "against": ["below", "underground", "basement", "kelder", "area", "height"], "defined": {"en": "Number of floors at and above the ground, the ground floor included"}},
+    "floors_below": {"quantity": "number", "name": {"en": "Floors below ground", "nl": "Bouwlagen onder maaiveld"}, "words": [["below", "underground", "basement", "basements", "kelder", "kelders", "sotano", "sotanos", "untergeschosse", "souterrain"]], "against": ["above"], "defined": {"en": "Number of floors below the ground"}}
+  },
+  "plan": [{"recipe": "hatch"}],
+  "section": {"recipe": "area_extrusion", "bottom": "ground_level", "top": "roof_level", "base": "existing_ground"},
+  "count": [{"rule": "count"}, {"rule": "area"}],
+  "ifc": {"class": "IfcBuilding", "body": "area_extrusion"}
+}

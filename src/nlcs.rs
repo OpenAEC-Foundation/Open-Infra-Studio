@@ -8,7 +8,7 @@ const LINETYPES: &str = include_str!("../assets/nlcs/linetypes.tsv");
 const DISCIPLINES: &str = include_str!("../assets/nlcs/disciplines.tsv");
 const GROUPS: &str = include_str!("../assets/nlcs/groups.tsv");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Status {
     B,
     N,
@@ -485,7 +485,7 @@ pub fn bgt_lookup(collection: &str, props: &serde_json::Map<String, serde_json::
 
 pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
     let point = kind == "Appurtenance";
-    let casing = kind == "Mantelbuis" || kind == "Kabelbed";
+    let casing = crate::gis::imkl::is_container(kind);
     let candidates: &[(&str, &str)] = match (thema, point, casing) {
         ("laagspanning", false, false) => &[("KL", "ET_LS")],
         ("middenspanning", false, false) => &[("KL", "ET_MS")],
@@ -509,11 +509,14 @@ pub fn klic_object(thema: &str, kind: &str) -> Option<&'static Object> {
         ("petrochemie" | "buisleidingGevaarlijkeInhoud", false, false) => &[("KL", "CHEMIE_LEIDING"), ("KL", "OLIE_LEIDING")],
         ("petrochemie" | "buisleidingGevaarlijkeInhoud", true, _) => &[("KL", "CHEMIE_HULPSTUK")],
         ("petrochemie" | "buisleidingGevaarlijkeInhoud", _, true) => &[("KL", "CHEMIE_MANTELBUIS")],
+        ("rioolVrijverval", _, true) => &[("RI", "GWA_MANTELBUIS")],
+        ("rioolOnderOverOfOnderdruk", _, true) => &[("RI", "PERSLEIDING_MANTELBUIS")],
         ("rioolVrijverval", false, _) => &[("RI", "GWA_RIOOLLEIDING"), ("RI", "GWA")],
         ("rioolOnderOverOfOnderdruk", false, _) => &[("RI", "PERSLEIDING_TRANSPORTLEIDING"), ("RI", "PERSLEIDING")],
         ("rioolVrijverval" | "rioolOnderOverOfOnderdruk", true, _) => &[("RI", "GWA_RIOOLPUT"), ("RI", "OVERIG_LOZEPUT")],
-        (_, true, _) => &[("KL", "DATA_HULPSTUK")],
-        _ => &[("KL", "DATA_ALGEMEEN")],
+        ("wees", _, _) => &[("KL", "WEESLEIDING")],
+        (_, _, true) => &[("KL", "MANTELBUIS")],
+        _ => &[("KL", "TRACE")],
     };
     candidates.iter().find_map(|(g, n)| object_by_name(g, n))
 }

@@ -3,10 +3,11 @@ use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, H
 use ocs_plugin_api::host::codec::{EntityType, Vector2};
 use uuid::Uuid;
 
-use super::{Looks, Standard, View};
+use super::{status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
-use crate::things::kinds::{Footprint, Kind, Plan, Unit};
+use crate::sources::form::pieces;
+use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Shape, Unit, DATUM};
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
@@ -25,6 +26,9 @@ pub struct Drawn {
 }
 
 pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language: &str) -> String {
+    let unknown = |piece: &str| placeholders(piece).is_ok_and(|fields| fields.iter().any(|(name, _)| matches!(value(name), Value::Unknown(_))));
+    let shown: Option<String> = pieces(template).map(|pieces| pieces.into_iter().filter(|(piece, optional)| !(*optional && unknown(piece))).map(|(piece, _)| piece).collect());
+    let template = shown.as_deref().unwrap_or(template);
     let mut out = String::new();
     let mut rest = template;
     let (mut asked, mut known) = (0, 0);
@@ -32,27 +36,38 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         out.push_str(&rest[..open]);
         let Some(close) = rest[open..].find('}') else { break };
         let inner = &rest[open + 1..open + close];
-        let (name, unit) = match inner.split_once(':') {
-            Some((n, u)) => (n, Unit::parse(u)),
-            None => (inner, None),
-        };
+        rest = &rest[open + close + 1..];
+        let (name, unit) = inner.split_once(':').map_or((inner, None), |(name, unit)| (name, Some(unit)));
         let found = value(name);
+        if unit == Some(DATUM) {
+            out.push_str(&datum_words(&found, language));
+            continue;
+        }
+        let unit = unit.and_then(Unit::parse);
         asked += 1;
-        known += usize::from(!matches!(found, Value::Table(_) | Value::Unknown(_)));
+        let across = |metres: f64| super::number(metres / unit.map_or(1.0, Unit::to_si), language);
+        let opening = kind.sizes_by(name).then(|| kind.bore(value).ok()).flatten().filter(|b| matches!(found, Value::Unknown(_)) || !b.is_round());
+        known += usize::from(opening.is_some() || !matches!(found, Value::Table(_) | Value::Unknown(_)));
         out.push_str(&match found {
-            Value::Number(n) => super::number(n / unit.map_or(1.0, Unit::to_si), language),
-            Value::Elevation(e) => super::number(e.metres() / unit.map_or(1.0, Unit::to_si), language),
-            Value::Text(t) => t,
-            Value::Term(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.term_name(&t, language)),
+            _ if opening.is_some() => opening.map(|b| if b.is_round() { across(b.width) } else { format!("{}×{}", across(b.width), across(b.height)) }).unwrap_or_default(),
+            Value::Number(n) => across(n),
+            Value::Elevation(e) => super::level(e.metres() / unit.map_or(1.0, Unit::to_si), language),
+            Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });
-        rest = &rest[open + close + 1..];
     }
     if asked > 0 && known == 0 {
         return String::new();
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn datum_words(level: &Value, language: &str) -> String {
+    match level {
+        Value::Elevation(e) => e.datum().map_or_else(|| if language == "nl" { "(peil onbekend)" } else { "(datum unknown)" }.to_string(), |datum| datum.name()),
+        _ => String::new(),
+    }
 }
 
 pub fn label_text(kind: &Kind, language: &str, value: &dyn Fn(&str) -> Value) -> String {
@@ -69,11 +84,16 @@ fn angle(value: Value) -> Option<f64> {
     }
 }
 
-fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
-    let mut words = text(kind, template, value, looks.language);
+pub fn label_words(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, status: Status, language: &str) -> String {
+    let words = text(kind, template, value, language);
     if matches!(status, Status::Disused | Status::Temporary | Status::UnderConstruction) {
-        words = format!("{words} ({})", looks.status_word(status)).trim().to_string();
+        return format!("{words} ({})", status_word(status, language)).trim().to_string();
     }
+    words
+}
+
+fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
+    let words = label_words(kind, template, value, status, looks.language);
     if words.is_empty() {
         return None;
     }
@@ -87,8 +107,9 @@ fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, pla
             let longest = lines.iter().max_by(|a, b| length(a).total_cmp(&length(b)))?;
             let (mid, a) = crate::emit::label_spot(longest)?;
             let r = crate::emit::readable(a);
+            let side = if kind.shape == Shape::Area { a } else { r };
             let lift = height * 0.8;
-            ([mid[0] - r.sin() * lift, mid[1] + r.cos() * lift], r, false)
+            ([mid[0] - side.sin() * lift, mid[1] + side.cos() * lift], r, false)
         }
         Placed::Areas(polygons) => {
             let rings = polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?;

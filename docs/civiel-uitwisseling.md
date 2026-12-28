@@ -347,6 +347,15 @@ only the date of its file), `leverdatum`, `later`, `gekozen` or `volgorde`),
 and the command that changes it. A city model's relief is one delivery per
 file (`Reliëf <file>`), placed and reported like any other.
 
+A LandXML file is converted from the coordinate system it states, and one
+that states none is read as the project's own. When the file is wrong or
+silent, say the system yourself; the project's own code takes the numbers
+as they stand:
+
+```
+CIV_LANDXML r1.xml EPSG:28992
+```
+
 Say where a new delivery goes when you read it:
 
 ```
@@ -466,9 +475,13 @@ no record of its sources: the check compares it with the design profile where it
 can, and otherwise says that it was not recorded.
 
 `CIV_PROFILES_UPDATE` draws each out-of-date profile again the same way, at
-the same place, all of them in one step: when a layer one of them draws on
-is locked by hand, the update is refused, names the layer and changes
-nothing. A profile whose axis was erased is taken out with its drawing;
+the same place, all of them in one step: when a layer the frame of one of
+them is on, or a layer the earlier one drew on, is locked by hand, the
+update is refused, names the layer and changes nothing. An object cut by a
+profile whose own layer is locked by hand is drawn on the layer of the frame
+instead, in its own colour, and the message says so. A level keeps its
+height on the paper: when the frame of a length profile has to reach deeper,
+it grows down, so a design profile and what you drew in it still read right. A profile whose axis was erased is taken out with its drawing;
 what of it lies on a layer locked by hand stays, and so does its entry in
 the graph, so the next update takes it out once the layer is open. An option given to the update (`STAP=`, `OVERHOGING=`,
 `DOVERHOGING=`, `OM=`, `LINKS=`, `RECHTS=`, `PERRIJ=`, `SCHAAL=`,

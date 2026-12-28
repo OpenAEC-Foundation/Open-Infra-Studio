@@ -2,9 +2,9 @@
   "attribution": "Ville de Paris, Direction de la Voirie et des Déplacements (ODbL)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west33",
-    "checked": "2026-12-22T20:32:08.056105048+01:00",
-    "digest": "8e071ea554ee66ca",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:04:57.134951676+01:00",
+    "digest": "7bdc67c96760e986",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "36 objects, 5 pieces of evidence found",
+    "result": "36 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         2.3345,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-paris-street-light",
   "label": {
@@ -146,10 +146,6 @@
       "properties.pole_material.missing": {
         "at": "field support_materiau",
         "says": "?"
-      },
-      "status": {
-        "at": "page https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/eclairage-public",
-        "says": "Chaque ligne correspond à une lampe"
       }
     },
     "identifier": [
@@ -173,9 +169,6 @@
           "?"
         ]
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -183,7 +176,7 @@
     "fr": "Éclairage public de Paris"
   },
   "provider": "Ville de Paris",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "opendatasoft",
   "terms": {

@@ -107,6 +107,8 @@ An `opbouw.json` beside your assemblies (`{"opbouw": {"naam": {"omschrijving": "
 
 `CIV_CORRIDOR` on the same axis, and the same `VAN`/`TOT` range, replaces what its last run drew: the surfaces, lines, bodies, section views and their labels. One undo brings back the earlier corridor. Section views without `x,y` go where the earlier ones were. Each object keeps its identity, so the `IfcRoad` and its courses keep their GlobalIds. A corridor on another axis or range is not touched, also not one on an axis with the same name and another status. This also holds after the drawing is saved and opened again, and after the axis is [revised](civiel-as-spoor.md#civ_alignment-with-clothoids).
 
+Gullies and parking bays do not follow the kerb. Those that stood within 0.5 m of a kerb that has moved away or is gone are named, with their distance to the kerb (`naast_band`), after a corridor, junction or roundabout is drawn again and in every `CIV_PROFILES_UPDATE`. They are named until you move or erase them, or until the kerb is back.
+
 A corridor drawn before this version is found by its name: its surfaces, lines and bodies are replaced. Its section views carry no name of their own and stay; the result says so (`dwarsprofielen_niet_herkend`). When more than one axis has the axis's name, which of them the old corridor followed is not in the drawing: nothing of it is removed, and the result says so (`niet_vervangen`).
 
 ## IFC 4.3

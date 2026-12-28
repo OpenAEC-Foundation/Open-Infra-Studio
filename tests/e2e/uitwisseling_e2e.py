@@ -58,6 +58,11 @@ def height_references(root, ahn=False):
         return landxml(name, f"""<Surfaces><Surface name="Ground" state="existing"><Definition surfType="TIN">
           <Pnts>{points}</Pnts><Faces><F>1 2 3</F></Faces></Definition></Surface></Surfaces>""", datum, system)
 
+    def in_rd(*points):
+        return [(155000 + x, 463000 + y) for x, y in points]
+
+    corner = in_rd((0, 0), (20, 0), (0, 10))
+
     def point(name, x, y, datum, system=""):
         return landxml(name, f'<CgPoints><CgPoint name="{name}">{y} {x} 4</CgPoint></CgPoints>', datum, system)
 
@@ -392,8 +397,8 @@ def height_references(root, ahn=False):
 
     with drawing(root) as (send, run):
         run("GIS_SITE RD 155000 463000 100 100 Pier", "sewer_site")
-        run(f"CIV_LANDXML {surface('slope', 10, 'Pier', 12)}", "sewer_ground")
-        run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=gap", "gap")
+        run(f"CIV_LANDXML {surface('slope', 10, 'Pier', 12, xy=corner)}", "sewer_ground")
+        run("CIV_SEWER PUNTEN=155001,463002;155008,463002 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=gap", "gap")
         assert math.isclose(result("gap")["data"]["putten"][1]["maaiveld"], 10.8)
         handle = next(e["handle"] for e in send("query")["entities"] if "put=P102" in fields(send, e["handle"], "OPENINFRA"))
         send("select", handles=[handle])
@@ -436,7 +441,7 @@ def height_references(root, ahn=False):
             assert send("query")["entities"] == before
 
         check = "CIV_SEWER_CHECK RIOOL=gap Q=10"
-        profile = "CIV_SEWER_PROFILE RIOOL=gap PLAATS=100,100"
+        profile = "CIV_SEWER_PROFILE RIOOL=gap PLAATS=155100,463100"
         run(check, "gapCheck")
         findings = result("gapCheck")["data"]["bevindingen"]
         assert any(b["object"] == "P102" and "34" in b["tekst"] for b in findings), findings
@@ -445,12 +450,12 @@ def height_references(root, ahn=False):
         report = Path(result("gapCheck")["data"]["csv"])
         original = report.read_bytes()
 
-        yard = surface("yard", 15, "Yard", 17)
+        yard = surface("yard", 15, "Yard", 17, xy=corner)
         replace_ground(yard, "yardGround")
         refuse(check, "foreignGround")
         refuse(profile, "foreignProfile")
         assert report.read_bytes() == original
-        run("CIV_SEWER PUNTEN=5,0.5;5,6 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=across", "across")
+        run("CIV_SEWER PUNTEN=155005,463000.5;155005,463006 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=across", "across")
         replace_ground(root / "slope.xml", "pierAgain")
         run(check, "foreignCrossing")
         data = result("foreignCrossing")["data"]
@@ -471,20 +476,20 @@ def height_references(root, ahn=False):
         assert isinstance(crossing["ok"], bool) and math.isfinite(crossing["vrije_ruimte"]), crossing
     print("Estimated ground and the local reference are visible after DWG reopen and CSV export.")
 
-    nap = surface("nap", 10, "NAP", 12, "NAP height")
+    nap = surface("nap", 10, "NAP", 12, "NAP height", xy=corner)
     orox = root / "measured.orox.ttl"
     with drawing(root) as (send, run):
-        run("GIS_SITE RD 25 3 100 100 Survey", "site")
+        run("GIS_SITE RD 155000 463000 100 100 Survey", "site")
         run(f"CIV_LANDXML {nap}", "survey")
-        run("CIV_SEWER PUNTEN=1,2;8,2 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=survey", "build")
+        run("CIV_SEWER PUNTEN=155001,463002;155008,463002 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STELSEL=DWA NAAM=survey", "build")
         run(f"CIV_SEWER_EXPORT RIOOL=survey FORMAAT=GWSW PAD={orox}", "deliver")
     flat = root / "flat.orox.ttl"
     flat.write_text(re.sub(r"<[^>]+> a gwsw:HoogtePut ;\n *gwsw:hasValue \d+ \.\n", "", orox.read_text()))
     assert flat.read_text() != orox.read_text()
     for source in (orox, flat):
         with drawing(root) as (send, run):
-            run("GIS_SITE RD 25 3 100 100 Existing", "site")
-            run(f"CIV_LANDXML {pier}", "local")
+            run("GIS_SITE RD 155000 463000 100 100 Existing", "site")
+            run(f"CIV_LANDXML {surface('pierInRd', 10, 'Pier', xy=corner)}", "local")
             run(f"CIV_SEWER_IMPORT {source}", "import")
             send("select", handles=handles("Mesh") + handles("Circle")[:1])
             out = root / "raw.ifc"
@@ -495,7 +500,7 @@ def height_references(root, ahn=False):
             assert "'Pier'" not in next(s for s in text.splitlines() if "IFCPROJECTEDCRS(" in s)
             assert all(name in result("raw")["message"] for name in ("NAP", "Pier"))
     with drawing(root) as (send, run):
-        run("GIS_SITE RD 25 3 100 100 Existing", "site")
+        run("GIS_SITE RD 155000 463000 100 100 Existing", "site")
         run(f"CIV_LANDXML {nap}", "terrain")
         run(f"CIV_SEWER_IMPORT {orox}", "import")
         run("CIV_SEWER_GWSW NAAM=existing", "adopt")

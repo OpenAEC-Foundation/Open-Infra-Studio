@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-pipes7",
-    "checked": "2026-12-22T18:59:51.128748758+01:00",
-    "digest": "5037bc88bff830fc",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T16:58:39.105442962+01:00",
+    "digest": "9264a78150afd260",
     "expect": {
       "values": [
         {
@@ -58,7 +58,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-pipes",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "cz-contour",
   "label": {
@@ -112,8 +112,8 @@
         "says": "with an attribute distinguishing index contour lines at an interval of 5 m"
       },
       "status": {
-        "at": "page https://geoportal.cuzk.gov.cz/(S(1))/Default.aspx?lng=EN&mode=TextMeta&side=vyskopis&metadataID=CZ-CUZK-VRSTEVNICE_DMR5G&mapid=8&menu=304",
-        "says": "The contour lines were derived from the Digital Terrain Model of the Czech Republic"
+        "at": "page https://geoportal.cuzk.gov.cz/Dokumenty/ZABAGED_katalog/EN/intro.html",
+        "says": "0.18 m in open terrain and 0.3 m in wooded terrain. The model has been created from data obtained by the method of airborne laser scanning of the territory of the Czech Republic."
       }
     },
     "identifier": [
@@ -144,7 +144,7 @@
     "en": "Contour lines per metre, Czechia (ZABAGED)"
   },
   "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
-  "revision": 1,
+  "revision": 2,
   "subject": "height",
   "technique": "arcgis_layer",
   "terms": {

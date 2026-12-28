@@ -79,7 +79,7 @@ def stop_inner():
 def outer(a):
     OUT.mkdir(parents=True, exist_ok=True)
     cfg, drawing = prepare(a)
-    env = dict(os.environ, OI_UI_INNER="1", XDG_CONFIG_HOME=str(cfg), OCS_V4_SNAPSHOT_SEGMENT_SIZE="268435456")
+    env = dict(os.environ, OI_UI_INNER="1", OPENAEC_TAAL="nl", XDG_CONFIG_HOME=str(cfg), OCS_V4_SNAPSHOT_SEGMENT_SIZE="268435456")
     cmd = ["dbus-run-session", "--", sys.executable, __file__] + sys.argv[1:] + ["--drawing", str(drawing)]
     with open(OUT / "dbus.log", "w") as log:
         child = subprocess.Popen(cmd, env=env, stderr=log)

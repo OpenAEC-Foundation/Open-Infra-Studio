@@ -2,9 +2,9 @@
   "attribution": "© Environment Agency copyright and/or database right 2025. All rights reserved.",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west13",
-    "checked": "2026-12-22T13:58:41.155281927+01:00",
-    "digest": "4e2b3911957781c6",
+    "by": "checker-gap-106",
+    "checked": "2026-12-26T17:12:31.143751506+01:00",
+    "digest": "9a2219a69e9a4410",
     "expect": {
       "values": [
         {
@@ -54,8 +54,12 @@
   "name": {
     "en": "England flood zones 2 and 3, rivers and sea"
   },
+  "note": {
+    "en": "No colour does not mean that it stays dry. The supplier calls such land in England zone 1 (a chance below 0.1% a year from rivers and the sea), but not all rivers are included, small ones above all (catchment under 3 km²). There, it says, you should not assume that there is no risk; so take uncoloured as unknown. Water from the ground, sewers or storm drains is not counted anywhere. Wales and Scotland are always empty. Dark blue is zone 3: 1% or more a year from rivers or 0.5% or more from the sea. Light blue is zone 2: a chance in between, or flooded before. Flood defences are ignored. Not suitable for judging a single building.",
+    "nl": "Geen kleur betekent niet dat het er droog blijft. De leverancier noemt zulk land in Engeland zone 1 (kans onder 0,1% per jaar vanuit rivieren en zee), maar niet alle rivieren staan erin, vooral kleine (stroomgebied onder 3 km²). Daar mag je volgens hem niet aannemen dat er geen risico is; reken kleurloos dus als onbekend. Water uit de bodem, riolen of regenwaterafvoer telt nergens mee. Wales en Schotland zijn altijd leeg. Donkerblauw is zone 3: per jaar 1% of meer vanuit rivieren of 0,5% of meer vanuit zee. Lichtblauw is zone 2: een kans daartussenin, of eerder overstroomd. Dijken en keringen zijn weggedacht. Niet geschikt om één gebouw te beoordelen."
+  },
   "provider": "Environment Agency",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "wms",
   "terms": {

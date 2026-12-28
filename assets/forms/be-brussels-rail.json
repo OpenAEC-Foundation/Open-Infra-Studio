@@ -2,9 +2,9 @@
   "attribution": "UrbIS, Paradigm, Brussels-Capital Region (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west27",
-    "checked": "2026-12-22T20:20:20.438400695+01:00",
-    "digest": "993746d075c82b29",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:11:04.430701543+01:00",
+    "digest": "6fa83fb471999c22",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "be-brussels-rail",
   "label": {
@@ -82,7 +82,7 @@
       },
       "status": {
         "at": "page https://urbisdownload.datastore.brussels/UrbIS/TechSpec/Network_TechSpec_FR20240408.pdf",
-        "says": "Voies du réseau ferroviaire"
+        "says": "Ce jeu de données est produit par Paradigm sur base de photographies aériennes et de relevés topographiques en intégrant les informations attributaires fournies Bruxelles Mobilité."
       }
     },
     "identifier": [
@@ -111,7 +111,7 @@
   },
   "provider": "Paradigm (UrbIS)",
   "request_crs": "EPSG:31370",
-  "revision": 1,
+  "revision": 2,
   "subject": "rail",
   "technique": "wfs",
   "terms": {

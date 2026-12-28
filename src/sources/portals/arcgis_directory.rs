@@ -11,7 +11,7 @@ impl Portal for Reader {
         let lower = base.to_ascii_lowercase();
         let root_end = lower.find("/rest/services").map(|i| i + "/rest/services".len())?;
         let root = &base[..root_end];
-        let json = Caller::ANONYMOUS.get_json(&format!("{base}?f=json")).ok()?;
+        let json = Caller::GUESSING.get_json(&format!("{base}?f=json")).ok()?;
         let mut entries: Vec<Json> = Vec::new();
         for folder in json["folders"].as_array().into_iter().flatten().filter_map(Json::as_str) {
             entries.push(json!({"folder": folder, "url": format!("{root}/{folder}")}));

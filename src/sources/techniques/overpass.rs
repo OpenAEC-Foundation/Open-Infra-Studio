@@ -87,7 +87,7 @@ fn counts(server: &Server) -> Result<Counted, Fault> {
         let total = &answer["elements"][own]["tags"]["total"];
         meaning::number(total).map(|n| n as u64).ok_or_else(|| tr("de server telt niet", "the server does not count").into())
     }).sum::<Result<u64, Fault>>()?;
-    Ok(Counted { objects: Some(objects), before_filter: !server.filters().into_iter().all(decided_there) })
+    Ok(Counted { objects: Some(objects), before_filter: !server.filters().into_iter().all(decided_there), ..Counted::default() })
 }
 
 fn filters_of<'a>(form: &'a Form, layer: &'a Layer) -> Vec<&'a Filter> {
@@ -206,8 +206,8 @@ fn seconds_to_wait(status: &str) -> Option<u64> {
 }
 
 fn busy(server: &Server, status: u16, wait: Option<u64>) -> String {
-    let state = || server.form.url.strip_suffix(ANSWERS_AT).and_then(|base| server.once(&format!("{base}{TELLS_ITS_STATE_AT}")).ok());
-    let wait = wait.or_else(|| state().and_then(|said| seconds_to_wait(&String::from_utf8_lossy(&said.body))));
+    let asked_there = || server.caller().told_how_long(&server.form.url, &format!("{}{TELLS_ITS_STATE_AT}", server.form.url.strip_suffix(ANSWERS_AT)?), seconds_to_wait);
+    let wait = wait.or_else(asked_there);
     let host = server.form.url.split("://").last().and_then(|rest| rest.split('/').next()).unwrap_or_default();
     let again = match wait {
         Some(seconds) => format!("{} {seconds} {}", tr("Probeer het over", "Try again in"), tr("seconden opnieuw.", "seconds.")),
@@ -316,6 +316,10 @@ impl Session for Extract<'_> {
 
     fn misses_enclosing_areas(&self) -> bool {
         matches!(self.chosen.shape, Some(Shape::Area | Shape::Surface))
+    }
+
+    fn empty_is_an_omission(&self) -> bool {
+        false
     }
 
     fn updated(&self) -> Option<String> {

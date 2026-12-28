@@ -2,6 +2,9 @@ pub mod commands;
 pub mod connect;
 pub mod geometry;
 pub mod host;
+mod words;
+
+pub use words::in_words;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -103,14 +106,11 @@ impl Item {
                 .find(|x| &x.key == key)
                 .ok_or_else(|| crate::lang::tr_format!("onbekende parameter {key}", "unknown parameter {key}"))?;
             if !value.is_finite() || *value < spec.min || *value > spec.max {
-                return Err(format!(
-                    "{key}: {} t/m {} {}",
-                    spec.min, spec.max, spec.unit
-                ));
+                return Err(crate::lang::tr_format!("{key}: {} t/m {} {}", "{key}: {} to {} {}", spec.min, spec.max, spec.unit));
             }
         }
         if crate::nlcs::Status::from_code(&p.status).is_none() {
-            return Err("status: B, N, T of V".into());
+            return Err(crate::lang::tr("status: B, N, T of V", "status: B, N, T or V").into());
         }
         if !crate::nlcs::disciplines()
             .iter()
@@ -253,11 +253,13 @@ pub fn search(query: &str, category: &str) -> Result<Vec<&'static Item>, String>
         .filter(|i| category.is_empty() || i.category == category)
         .filter(|i| {
             let s = format!(
-                "{} {} {} {} {}",
+                "{} {} {} {} {} {} {}",
                 i.id,
                 i.name_nl,
                 i.name_en,
                 i.material,
+                in_words(&i.material),
+                in_words(&i.category),
                 i.keywords.join(" ")
             )
             .to_lowercase();

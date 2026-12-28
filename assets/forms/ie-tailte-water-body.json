@@ -2,9 +2,9 @@
   "attribution": "© Tailte Éireann, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-see-ie",
-    "checked": "2026-12-22T18:57:10.457866733+01:00",
-    "digest": "a730e4145cb9d891",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:16:17.943454404+01:00",
+    "digest": "da03be987020bfc5",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "7 objects, 3 pieces of evidence found",
+    "result": "7 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         715600,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-seeurope",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "ie-tailte-water-body",
   "label": {
@@ -66,10 +66,6 @@
       "kind": {
         "at": "layer",
         "says": "Water objects describe all water bodies currently captured by Tailte Éireann."
-      },
-      "status": {
-        "at": "layer",
-        "says": "Water objects describe all water bodies currently captured by Tailte Éireann."
       }
     },
     "identifier": [
@@ -77,16 +73,13 @@
     ],
     "identity": "unknown",
     "kind": "water_body",
-    "properties": {},
-    "status": {
-      "all": "existing"
-    }
+    "properties": {}
   },
   "name": {
     "en": "Rivers, lakes and drains as areas (Ireland)"
   },
   "provider": "Tailte Éireann",
-  "revision": 1,
+  "revision": 2,
   "subject": "water",
   "technique": "arcgis_layer",
   "terms": {

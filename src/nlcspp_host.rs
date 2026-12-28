@@ -99,7 +99,8 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
         *kinds.entry(o.kind.clone()).or_insert(0) += 1;
     }
     let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let (n, layers) = batch.write_with("NLCS++", "NLCS++", format!("NLCS++ {file}"), Vec::new(), |_| keep_relations(&import, &kept))?;
+    let (written, layers) = batch.write_with("NLCS++", "NLCS++", format!("NLCS++ {file}"), Vec::new(), crate::gis::crs::position("EPSG:28992", &site.crs), |_| keep_relations(&import, &kept))?;
+    let n = written.in_drawing();
     drawn += kept.len();
     let top: Vec<String> = {
         let mut v: Vec<(&String, &usize)> = kinds.iter().collect();
@@ -117,7 +118,7 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
     if no_rule > 0 {
         msg.push_str(&format!(" {no_rule} {}", tr("objecten zonder laagregel: op een laag met hun objectnaam.", "objects without a layer rule: on a layer named after them.")));
     }
-    Ok(msg)
+    Ok(written.tell(msg))
 }
 
 #[derive(Clone, Debug, Default)]

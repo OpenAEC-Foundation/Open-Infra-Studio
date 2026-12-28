@@ -133,7 +133,7 @@ impl ocs_plugin_api::host::PluginRequestSender for Drawing {
                 self.records.lock().unwrap().insert(name, entries);
                 A::XRecordCreateResult(Ok(Handle::from(1002u64)))
             }
-            Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty => A::Ok,
+            Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
             Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
             Q::ModifyLayer(config) if config.locked == Some(true) => A::Bool(true),
             Q::WriteRecord { .. } => A::Bool(true),

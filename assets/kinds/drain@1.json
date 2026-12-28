@@ -1,0 +1,19 @@
+{
+  "kind": "drain",
+  "revision": 1,
+  "name": {"en": "Drain", "nl": "Drain", "fr": "Drain", "de": "Drän", "es": "Dren"},
+  "shape": "line",
+  "subject": "utilities",
+  "properties": {
+    "drain_type": {"type": "term", "terms": ["subsoil", "infiltration", "combined"], "names": {"en": {"subsoil": "subsoil drain", "infiltration": "infiltration drain", "combined": "drains and infiltrates"}, "nl": {"subsoil": "drainage", "infiltration": "infiltratieleiding", "combined": "drainage-infiltratie"}}, "name": {"en": "Type", "nl": "Soort"}, "words": [["type", "soort", "typ", "tipo", "category", "categorie", "kategorie", "categoria", "class", "klasse", "classe", "subtype", "function", "functie"]], "defined": {"en": "subsoil takes ground water away, infiltration brings water into the ground, combined does both"}},
+    "invert_start": {"quantity": "elevation", "end": "start", "name": {"en": "Invert level at start", "nl": "Binnenonderkant begin"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "rasante", "il"], ["start", "up", "us", "upstream", "amont", "begin", "from", "oben", "inizio"]]},
+    "invert_end": {"quantity": "elevation", "end": "end", "name": {"en": "Invert level at end", "nl": "Binnenonderkant eind"}, "words": [["invert", "radier", "fil", "bob", "binnenonderkant", "sohle", "rasante", "il"], ["end", "down", "ds", "downstream", "aval", "eind", "to", "unten", "fine"]]},
+    "diameter": {"quantity": "length", "name": {"en": "Diameter", "nl": "Diameter"}, "words": [["diameter", "diametre", "diam", "dia", "dn", "durchmesser", "diametro", "size"]], "against": ["inside", "internal", "inner", "binnen", "innen", "interieur", "interne", "id"], "plausible": [0.02, 3.0], "possible": [0.005, 15.0], "defined": {"en": "Diameter the source gives for a round pipe: its nominal size, or its bore when the source does not say which", "nl": "Diameter die de bron voor een ronde buis geeft: de nominale maat, of de binnenmaat als de bron niet zegt welke"}},
+    "material": {"type": "term", "terms": ["concrete", "reinforced_concrete", "vitrified_clay", "pvc", "pe", "pp", "grp", "cast_iron", "ductile_iron", "steel", "asbestos_cement", "pitch_fibre", "resin_aggregate", "masonry"], "names": {"en": {"concrete": "concrete", "reinforced_concrete": "RC", "vitrified_clay": "VC", "pvc": "PVC", "pe": "PE", "pp": "PP", "grp": "GRP", "cast_iron": "CI", "ductile_iron": "DI", "steel": "steel", "asbestos_cement": "AC", "pitch_fibre": "pitch fibre", "resin_aggregate": "resin", "masonry": "masonry"}, "nl": {"concrete": "beton", "reinforced_concrete": "gewapend beton", "vitrified_clay": "gres", "pvc": "PVC", "pe": "PE", "pp": "PP", "grp": "GVK", "cast_iron": "gietijzer", "ductile_iron": "nodulair gietijzer", "steel": "staal", "asbestos_cement": "asbestcement", "pitch_fibre": "bitumenvezel", "resin_aggregate": "polymeerbeton", "masonry": "metselwerk"}}, "name": {"en": "Material", "nl": "Materiaal"}, "words": [["material", "materiau", "materiaal", "werkstoff", "materiale"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{diameter:mm} {material}"}],
+  "section": {"recipe": "line_circle", "invert": ["invert_start", "invert_end"], "size": "diameter"},
+  "count": [{"rule": "length", "measure": "plan", "by": ["drain_type", "diameter", "material", "status"]}],
+  "ifc": {"class": "IfcPipeSegment", "predefined": "NOTDEFINED", "body": "line_circle"},
+  "geometry_defined": {"en": "Centre line of a perforated pipe in the ground"}
+}

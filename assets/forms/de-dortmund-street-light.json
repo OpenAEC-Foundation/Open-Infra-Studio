@@ -2,22 +2,22 @@
   "attribution": "Stadt Dortmund, dl-de/zero-2-0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east14",
-    "checked": "2026-12-22T20:15:15.179214589+01:00",
-    "digest": "8972141690de318e",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:17:35.585130354+01:00",
+    "digest": "c2570eed54536f75",
     "expect": {
       "values": [
         {
           "equals": "7.46692327 51.51453266",
           "id": "73205",
           "property": "position",
-          "tolerance": 1e-7
+          "tolerance": 1e-07
         },
         {
           "equals": "7.46618225 51.51362067",
           "id": "40893",
           "property": "position",
-          "tolerance": 1e-7
+          "tolerance": 1e-07
         }
       ]
     },
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "de-dortmund-street-light",
   "label": {
@@ -69,7 +69,7 @@
       },
       "status": {
         "at": "page https://open-data.dortmund.de/api/explore/v2.1/catalog/datasets/leuchtstellen",
-        "says": "Standorte der aktuellen Leuchtstellen/Straßenlaternen in Dortmund."
+        "says": "Die Standorte wurden mit hoher Genauigkeit eingemessen. Dabei wurde das Koordinatensystem Gauss-Krüger verwendet."
       }
     },
     "identifier": [
@@ -87,7 +87,7 @@
     "en": "Street lights (Dortmund)"
   },
   "provider": "Stadt Dortmund",
-  "revision": 1,
+  "revision": 2,
   "subject": "roads",
   "technique": "opendatasoft",
   "terms": {

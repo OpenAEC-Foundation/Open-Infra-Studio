@@ -105,6 +105,7 @@ pub struct WfsCaps {
     pub version: String,
     pub title: String,
     pub get_feature_url: String,
+    pub credits: super::servers::Credits,
     pub output_formats: Vec<String>,
     pub types: Vec<WfsType>,
 }
@@ -331,31 +332,15 @@ pub fn parse_wfs(url: &str, xml: &str) -> Result<WfsCaps, String> {
         version,
         title: text_of(ident, "Title"),
         get_feature_url: same_scheme(url, operation_url(root, "GetFeature")),
+        credits: super::servers::Credits::of(url, super::servers::ServerKind::Wfs),
         output_formats,
         types,
     })
 }
 
-pub fn pick_geojson_format(formats: &[String]) -> String {
-    let lower: Vec<String> = formats.iter().map(|f| f.to_ascii_lowercase()).collect();
-    for want in ["application/json", "geojson", "json"] {
-        if let Some(i) = lower.iter().position(|f| f == want || (want != "application/json" && f.contains(want))) {
-            return formats[i].clone();
-        }
-    }
-    "application/json".into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn geojson_format_preference() {
-        let f = vec!["text/xml; subtype=gml/3.2".to_string(), "application/json; subtype=geojson".to_string(), "application/json".to_string()];
-        assert_eq!(pick_geojson_format(&f), "application/json");
-        assert_eq!(pick_geojson_format(&["GML2".into(), "geojson".into()]), "geojson");
-    }
 
     #[test]
     fn wms_layer_extents_and_inheritance() {

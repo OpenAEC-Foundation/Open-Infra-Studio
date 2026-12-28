@@ -2,9 +2,9 @@
   "attribution": "Toulouse Métropole, arbres urbains (Licence Ouverte 2.0)",
   "axis_order": "auto",
   "check": {
-    "by": "check-forms",
-    "checked": "2026-12-22T23:10:14.864648311+01:00",
-    "digest": "9c01e725f021cd4d",
+    "by": "reader-gap-B",
+    "checked": "2026-12-24T15:04:57.465770718+01:00",
+    "digest": "49e7303059e1d95e",
     "expect": {
       "count": [
         108,
@@ -49,7 +49,7 @@
         }
       ]
     },
-    "result": "108 objects, 6 pieces of evidence found",
+    "result": "108 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         1.4395,
@@ -72,7 +72,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-toulouse-tree",
   "label": {
@@ -107,10 +107,6 @@
       "properties.species.otherwise": {
         "at": "field genre",
         "says": "genre"
-      },
-      "status": {
-        "at": "page https://data.toulouse-metropole.fr/api/explore/v2.1/catalog/datasets/arbres-urbains",
-        "says": "liés aux arbres urbains dans le cadre d'un inventaire du patrimoine arboré de Toulouse Métropole"
       }
     },
     "identifier": [
@@ -144,9 +140,6 @@
         },
         "template": "{genre} {espece}"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
@@ -154,7 +147,7 @@
     "fr": "Arbres urbains de Toulouse Métropole"
   },
   "provider": "Toulouse Métropole",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "opendatasoft",
   "terms": {

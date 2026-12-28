@@ -2,9 +2,9 @@
   "attribution": "source : Avaloirs d'assainissement sur Rennes Métropole - Rennes Métropole (ODbL)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-west31",
-    "checked": "2026-12-22T20:31:34.289121187+01:00",
-    "digest": "12ad9631c1acb52f",
+    "by": "reader-gap-A",
+    "checked": "2026-12-24T14:24:24.474827522+01:00",
+    "digest": "9583d01db1786874",
     "expect": {
       "values": [
         {
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-west",
+  "filled_by": "existing-by-word",
   "form": 1,
   "id": "fr-rennes-gully",
   "label": {
@@ -78,7 +78,7 @@
       },
       "status": {
         "at": "page https://public.sig.rennesmetropole.fr/geonetwork/srv/api/records/6d5220fe-10a0-4421-8edd-10dd983f1e77/formatters/xml",
-        "says": "Cette couche de points localise les avaloirs d'assainissement"
+        "says": "La mise à jour, la description et le diagnostic des ouvrages sont assurés par la direction de l'assainissement de Rennes Métropole au moyen d'enquêtes terrain, de campagnes de relevés topographiques et de détection."
       }
     },
     "identifier": [
@@ -108,7 +108,7 @@
   },
   "provider": "Rennes Métropole",
   "request_crs": "EPSG:3948",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {

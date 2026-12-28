@@ -2,9 +2,9 @@
   "attribution": "Eesti topograafia andmekogu, Maa- ja Ruumiamet",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east19",
-    "checked": "2026-12-22T20:34:45.322093571+01:00",
-    "digest": "28f7c77ef8ca5df8",
+    "by": "reader-gap-S",
+    "checked": "2026-12-24T17:00:25.623694938+01:00",
+    "digest": "91ce920d45f71737",
     "expect": {
       "values": [
         {
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "existing-by-rule",
   "form": 1,
   "id": "ee-etak-rail",
   "label": {
@@ -89,8 +89,8 @@
         "says": "10 – normal/broad gauge railway line"
       },
       "status": {
-        "at": "page https://geoportaal.maaamet.ee/docs/ETAK/ETAK_layernames_fieldnames_domainvalues.pdf",
-        "says": "LAYER E_502_roobastee_j kood 502 – railroad"
+        "at": "page https://geoportaal.maaruum.ee/docs/ETAK/ETAK_juhend2016.pdf",
+        "says": "Andmeid tuleb uuendada stereokaardistuse teel, viies andmed vastavaks situatsioonile, mis oli looduses pildistamise hetkel. Stereokaardistamisele lisaks tuleb teostada täiendav välikontroll."
       }
     },
     "identifier": [
@@ -119,7 +119,7 @@
   },
   "provider": "Maa- ja Ruumiamet",
   "request_crs": "EPSG:3301",
-  "revision": 1,
+  "revision": 2,
   "subject": "rail",
   "technique": "wfs",
   "terms": {

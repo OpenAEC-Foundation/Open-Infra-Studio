@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east18",
-    "checked": "2026-12-22T20:33:20.336984792+01:00",
-    "digest": "348a3b1a7e8d2542",
+    "by": "checker-gap-49",
+    "checked": "2026-12-24T15:25:37.483962347+01:00",
+    "digest": "61af87a424558add",
     "expect": {
       "values": [
         {
@@ -39,7 +39,7 @@
         }
       ]
     },
-    "result": "20 objects, 8 pieces of evidence found",
+    "result": "20 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
         -598257,
@@ -104,10 +104,6 @@
       "properties.official_area.unit": {
         "at": "page https://cuzk.gov.cz/ruian/Poskytovani-udaju-ISUI-RUIAN-VDP/Vymenny-format-RUIAN-(VFR)/DL058RR2-v5-0-Struktura-a-popis-VFR_final.aspx",
         "says": "Výměra parcely v m2"
-      },
-      "status": {
-        "at": "layer",
-        "says": "Parcela"
       }
     },
     "identifier": [
@@ -116,6 +112,9 @@
       "cisloparcely"
     ],
     "identity": "unknown",
+    "keep": [
+      "druhcislovanikod"
+    ],
     "kind": "parcel",
     "position": null,
     "properties": {
@@ -129,16 +128,17 @@
         "from": "vymeraparcely",
         "unit": "m2"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Cadastral parcels (Czechia, RÚIAN)"
   },
+  "note": {
+    "en": "Two parcels in the same cadastral area can carry the same number: building parcels and land parcels are numbered separately, and the number in the drawing does not say which it is. The supplier's field druhcislovanikod does: 1 is a building parcel, 2 a land parcel. The supplier does not state whether a parcel is still valid, so the status is unknown.",
+    "nl": "Twee percelen in dezelfde kadastrale gemeente kunnen hetzelfde nummer hebben: bouwpercelen en grondpercelen zijn apart genummerd, en het nummer in de tekening zegt niet welke het is. Het veld druhcislovanikod van de leverancier wel: 1 is een bouwperceel, 2 een grondperceel. De leverancier vermeldt niet of een perceel nog geldt, dus de status is onbekend."
+  },
   "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
-  "revision": 1,
+  "revision": 2,
   "subject": "parcels",
   "technique": "arcgis_layer",
   "terms": {
