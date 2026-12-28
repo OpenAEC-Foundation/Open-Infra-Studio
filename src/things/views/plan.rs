@@ -275,6 +275,16 @@ impl Followed {
     pub fn is_empty(&self) -> bool {
         self.update.is_empty() && self.add.is_empty() && self.remove.is_empty()
     }
+
+    pub fn keep_layers(&mut self, shown: &[EntityType]) {
+        for e in &mut self.update {
+            if let Some(before) = shown.iter().find(|v| v.common().handle == e.common().handle) {
+                e.common_mut().layer.clone_from(&before.common().layer);
+            }
+        }
+        self.update.retain(|e| !shown.contains(e));
+        self.layers.retain(|layer| self.update.iter().chain(&self.add).any(|e| e.common().layer.eq_ignore_ascii_case(&layer.name)));
+    }
 }
 
 fn near(a: XY, b: XY) -> bool {

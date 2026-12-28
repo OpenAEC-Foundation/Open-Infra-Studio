@@ -138,7 +138,10 @@ struct Row {
     color: Option<u8>,
     lineweight: Option<f64>,
     linetype: String,
+    edition: u8,
 }
+
+const EDITIONS: [u8; 2] = [1, 2];
 
 fn rows() -> &'static [Row] {
     static ROWS: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
@@ -160,6 +163,7 @@ fn rows() -> &'static [Row] {
                     color: at(6).parse().ok(),
                     lineweight: at(7).parse().ok(),
                     linetype: at(8).into(),
+                    edition: at(9).parse().unwrap_or(1),
                 }
             })
             .collect()
@@ -278,8 +282,8 @@ impl Looks {
         let name = kind.split('@').next().unwrap_or(kind);
         on_the_dotted_layer(layer)
             || [Standard::Nlcs, Standard::Neutral].into_iter().map(|standard| Looks { standard, ..*self }).any(|looks| {
-                let fitting: Vec<_> = looks.fitting(name, View::Shape, said).map(Some).chain([None]).collect();
-                fitting.into_iter().any(|row| Status::ALL.into_iter().any(|status| looks.dressed(name, View::Shape, status, row.clone(), None).layer.name.eq_ignore_ascii_case(layer)))
+                let first_choices = EDITIONS.map(|edition| looks.fitting(name, View::Shape, said).find(|(row, _)| row.edition <= edition));
+                first_choices.into_iter().any(|row| Status::ALL.into_iter().any(|status| looks.dressed(name, View::Shape, status, row.clone(), None).layer.name.eq_ignore_ascii_case(layer)))
             })
     }
 

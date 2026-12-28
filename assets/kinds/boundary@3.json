@@ -11,7 +11,7 @@
     "use": {"type": "text", "name": {"en": "Designated use", "nl": "Bestemming"}, "words": [["use", "zoning", "bestemming", "affectation", "nutzung", "uso", "designation", "landuse", "zone"]], "against": ["code"]},
     "legal_basis": {"type": "text", "name": {"en": "Legal basis", "nl": "Juridische grondslag"}, "words": [["decision", "besluit", "regime", "directive", "richtlijn", "legal", "decree", "decret", "arrete", "beschluss", "verordnung", "decreto"]]}
   },
-  "plan": [{"recipe": "label", "text": "{name}"}, {"recipe": "label", "text": "{use}"}],
+  "plan": [{"recipe": "label", "text": "{name}"}, {"recipe": "label", "text": "{use}"}, {"recipe": "label", "text": "{level}"}],
   "section": {"recipe": "mark", "base": "existing_ground"},
   "count": [{"rule": "count", "by": ["level", "status"]}, {"rule": "area", "by": ["level", "status"]}],
   "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "mark"},
