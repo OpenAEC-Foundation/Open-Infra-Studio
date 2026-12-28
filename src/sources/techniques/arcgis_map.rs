@@ -1,14 +1,13 @@
 use image::RgbaImage;
 use serde_json::Value as Json;
 
-use crate::gis::crs::Placement;
 use crate::gis::raster::{self, Options, PlacedImage};
 use crate::gis::site::Site;
 use crate::gis::http::{self, Caller};
 use crate::gis::arcgis;
+use crate::gis::tilegrid::TileGrid;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
-use crate::sources::form::Form;
 use crate::sources::image::{beyond, Asked, Note, Pictured, Pictures};
 use super::arcgis_layer;
 
@@ -49,12 +48,13 @@ fn epsg(code: &str) -> Result<String, String> {
     if digits.is_empty() { Err(format!("{code} · {}", tr("geen EPSG-code", "no EPSG code"))) } else { Ok(digits) }
 }
 
-pub(crate) fn place(caller: &Caller, placement: &Placement, site: &Site, base: &str, json: &Json, layers: &[String], opt: &Options, out_dir: &std::path::Path, progress: &dyn Fn(String)) -> Result<Pictured, Fault> {
+pub(crate) fn place(caller: &Caller, asked: &Asked, base: &str, json: &Json, layers: &[String]) -> Result<Pictured, Fault> {
+    let &Asked { placement, site, resolution: res, out_dir, progress } = asked;
     if layers.iter().all(|l| l == WHOLE) && cached(json) {
-        return Ok(raster::import_tiles(caller, placement, site, arcgis::grid_of(base, json)?, opt, base, out_dir, progress)?.into());
+        let opt = Options { resolution: res, format: String::new(), confirmed_large: false };
+        return Ok(raster::import_tiles(caller, placement, site, arcgis::grid_of(base, json)?, &opt, u32::MAX, base, out_dir, progress)?.into());
     }
     let wkid = epsg(&site.crs)?;
-    let res = opt.resolution;
     let bbox = site.bbox();
     let px = [((bbox[2] - bbox[0]) / res).round().max(1.0) as u32, ((bbox[3] - bbox[1]) / res).round().max(1.0) as u32];
     if u64::from(px[0]) * u64::from(px[1]) > raster::MAX_TOTAL_PX as u64 {
@@ -101,29 +101,17 @@ pub(crate) fn place(caller: &Caller, placement: &Placement, site: &Site, base: &
     Ok(Pictured { images: vec![PlacedImage::of(&canvas, path, placed)], legends: Vec::new(), notes })
 }
 
-const DRAWN_MAP_METRES_PER_PIXEL: f64 = 0.25;
-
-fn stated_pitch(form: &Form, base: &str, json: &Json, site: &Site) -> Result<Option<f64>, Fault> {
-    if !(form.layers.iter().all(|l| l.name == WHOLE) && cached(json)) {
-        return Ok(None);
-    }
-    let grid = arcgis::grid_of(base, json).map_err(Fault::Failed)?;
-    raster::drawing_pitch(site, &grid.crs, grid.finest()).map(Some).map_err(Fault::Failed)
-}
-
 impl Pictures for Reader {
-    fn finest(&self, server: &Server, site: &Site) -> Result<Option<f64>, Fault> {
+    fn grids(&self, server: &Server, _: &Site) -> Result<Vec<TileGrid>, Fault> {
         let (base, json) = service(server)?;
-        stated_pitch(server.form, &base, &json, site)
+        let whole = server.form.layers.iter().all(|l| l.name == WHOLE) && cached(&json);
+        if whole { Ok(vec![arcgis::grid_of(&base, &json).map_err(Fault::Failed)?]) } else { Ok(Vec::new()) }
     }
 
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
         let (base, json) = service(server)?;
         let layers: Vec<String> = server.form.layers.iter().map(|l| l.name.clone()).collect();
-        let finest = stated_pitch(server.form, &base, &json, asked.site)?.unwrap_or_else(|| asked.site.metres_to_crs(DRAWN_MAP_METRES_PER_PIXEL));
-        let resolution = asked.resolution.unwrap_or_else(|| raster::map_resolution([asked.site.width, asked.site.height], finest));
-        let opt = Options { resolution, format: String::new(), confirmed_large: false };
-        place(server.caller(), asked.placement, asked.site, &base, &json, &layers, &opt, asked.out_dir, asked.progress)
+        place(server.caller(), asked, &base, &json, &layers)
     }
 }
 

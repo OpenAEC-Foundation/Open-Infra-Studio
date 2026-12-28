@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
 use image::RgbaImage;
 
 use super::downloads::{side_by_side, CONNECTIONS};
@@ -28,8 +31,8 @@ pub struct Tiled {
     pub bbox: [f64; 4],
     pub pixel: f64,
     pub covered: f64,
-    pub limited: bool,
     pub lacking: bool,
+    pub broke: Option<String>,
 }
 
 struct Range {
@@ -79,6 +82,55 @@ impl TileGrid {
         self.levels.sort_by(|a, b| b.resolution.total_cmp(&a.resolution));
         self
     }
+
+    pub fn plan(&self, site: &Site, resolution: f64, max_tiles: u32) -> Result<TilePlan, String> {
+        let mut levels = self.levels.clone();
+        levels.sort_by(|a, b| b.resolution.total_cmp(&a.resolution));
+        let area = envelope(site.bbox(), &crate::gis::crs::Transformer::new(&site.crs, &self.crs)?)?;
+        let finest = self.finest();
+        let pitch = super::raster::drawing_pitch(site, &self.crs, finest)? / finest;
+        let (at, limited) = fitting_level(&levels, area, resolution / pitch, max_tiles);
+        let level = levels.get(at).ok_or_else(|| tr("De tegeldienst noemt geen niveaus.", "The tile service names no levels.").to_owned())?;
+        let tiles = level.range(area).count();
+        Ok(TilePlan { pitch: level.resolution * pitch, tiles, pixels: tiles * u64::from(level.tile[0]) * u64::from(level.tile[1]), limited })
+    }
+}
+
+pub fn finest_here(caller: &Caller, grid: &TileGrid, site: &Site) -> Result<f64, String> {
+    static KNOWN: Mutex<BTreeMap<String, f64>> = Mutex::new(BTreeMap::new());
+    let [e, n] = crate::gis::crs::Transformer::new(&site.crs, &grid.crs)?.apply([site.origin_e, site.origin_n])?;
+    let mut levels: Vec<&Level> = grid.levels.iter().collect();
+    levels.sort_by(|a, b| a.resolution.total_cmp(&b.resolution));
+    let address = |level: &Level| {
+        let at = level.range([e, n, e, n]);
+        (grid.url)(level, at.rows[0], at.columns[0])
+    };
+    let Some(first) = levels.first().map(|level| address(level)) else { return Ok(grid.finest()) };
+    if let Some(known) = KNOWN.lock().unwrap().get(&first) {
+        return Ok(*known);
+    }
+    let missing = |level: &Level| match caller.get_image(&address(level)) {
+        Ok(bytes) => grid.blank_is_missing && image::load_from_memory(&bytes).is_ok_and(|tile| tile.to_rgba8().pixels().all(|p| p[3] == 0)),
+        Err(e) => e.is_missing(),
+    };
+    let lacking = if missing(levels[0]) { levels.partition_point(|level| missing(level)) } else { 0 };
+    let here = levels.get(lacking).map_or(grid.finest(), |level| level.resolution);
+    KNOWN.lock().unwrap().insert(first, here);
+    Ok(here)
+}
+
+fn fitting_level(levels: &[Level], area: [f64; 4], resolution: f64, max_tiles: u32) -> (usize, bool) {
+    let wanted = levels.iter().position(|l| l.resolution <= resolution * 1.001).unwrap_or(levels.len() - 1);
+    let fits = |i: &usize| levels[*i].range(area).count() <= u64::from(max_tiles);
+    let fitting = (0..=wanted).rev().find(fits).unwrap_or(0);
+    (fitting, fitting < wanted)
+}
+
+pub struct TilePlan {
+    pub pitch: f64,
+    pub tiles: u64,
+    pub pixels: u64,
+    pub limited: bool,
 }
 
 const COARSER: f64 = 4.0;
@@ -99,14 +151,11 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
     let b = envelope(site.bbox(), &placement.transformer(&site.crs, &grid.crs)?)?;
     let finest = grid.finest();
     let resolution = resolution * finest / super::raster::drawing_pitch(site, &grid.crs, finest)?;
-    let mut i = levels.iter().position(|l| l.resolution <= resolution * 1.001).unwrap_or(levels.len() - 1);
-    let wanted = i;
-    while i > 0 && levels[i].range(b).count() > u64::from(max_tiles) {
-        i -= 1;
-    }
-    let fitting = i;
+    let (fitting, _) = fitting_level(levels, b, resolution, max_tiles);
+    let mut i = fitting;
     let mut best: Option<(f64, Tiled)> = None;
     let mut first = f64::INFINITY;
+    let mut broke = None;
     loop {
         let level = &levels[i];
         let sparse = best.as_ref().is_some_and(|(share, _)| *share < SPARSE);
@@ -121,7 +170,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
         let mut done = 0;
         let tiles = (range.rows[0]..=range.rows[1]).flat_map(|row| (range.columns[0]..=range.columns[1]).map(move |col| (row, col))).collect();
         let fetched = side_by_side(CONNECTIONS, tiles, |&(row, col)| {
-            caller.get_image(&(grid.url)(level, row, col)).map(|bytes| image::load_from_memory(&bytes).ok().map(|t| t.to_rgba8()))
+            caller.get_image(&(grid.url)(level, row, col)).map(|bytes| (!bytes.is_empty()).then(|| super::raster::decode(&bytes)))
         }, |(row, col), tile| {
             if crate::things::stopping() {
                 return Err(Stop::Cancelled);
@@ -129,12 +178,14 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
             done += 1;
             progress(format!("{} {done}/{total} ({} {})…", tr("Tegels ophalen", "Fetching tiles"), tr("niveau", "level"), level.id));
             match tile {
-                Ok(Some(tile)) => {
+                Ok(Some(Err(why))) => broke = Some(why),
+                Ok(Some(Ok(tile))) => {
                     let (x, y) = (col - range.columns[0], row - range.rows[0]);
                     delivered[(y as u32 * nx + x as u32) as usize] = true;
                     image::imageops::overlay(&mut canvas, &tile, x * level.tile[0] as i64, y * level.tile[1] as i64);
                 }
                 Err(e) if e.is_refused() => return Err(Stop::Refused(e)),
+                Err(e) if !e.is_missing() => broke = Some(e.to_string()),
                 _ => {}
             }
             Ok(Vec::new())
@@ -149,7 +200,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
             true => canvas.get_pixel(x, y)[3] > 0,
             false => delivered[(y / level.tile[1] * nx + x / level.tile[0]) as usize],
         });
-        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, limited: fitting < wanted, lacking: i < fitting };
+        let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, lacking: i < fitting, broke: broke.clone() };
         if covered >= 1.0 {
             return Ok(tiled);
         }
@@ -168,7 +219,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
         i -= 1;
     }
     match best {
-        Some((_, result)) => Ok(result),
+        Some((_, result)) => Ok(Tiled { broke, ..result }),
         None => Err(tr("De tegeldienst heeft geen tegels voor dit gebied.", "The tile service has no tiles for this area.").into()),
     }
 }
