@@ -28,6 +28,7 @@ pub struct Row {
     pub unstated: String,
     pub count: usize,
     pub length: f64,
+    pub perimeter: f64,
     pub area: f64,
     pub volume: Option<f64>,
     pub closed: usize,
@@ -37,6 +38,7 @@ pub struct Row {
     pub klic_detail: bool,
     pub kind: String,
     pub rules: Vec<Rule>,
+    pub lines_by_nature: bool,
 }
 
 impl Row {
@@ -75,20 +77,24 @@ impl Row {
         if self.symbols > 0 && self.symbols == self.count {
             return (self.count as f64, "st");
         }
-        if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
+        if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0 && !self.lines_by_nature) {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "T" {
-            (self.length, "m")
+        } else if self.length_of_lines() > 0.0 && self.element != "T" {
+            (self.length_of_lines(), "m")
         } else {
             (self.count as f64, "st")
         }
+    }
+
+    pub fn length_of_lines(&self) -> f64 {
+        self.length - self.perimeter
     }
 
     pub fn told(&self, looks: &Looks) -> String {
         let amount = |rule: Rule| {
             let metres = match rule {
                 Rule::Count => self.count as f64,
-                Rule::Length => self.length,
+                Rule::Length => self.length_of_lines(),
                 Rule::Area => self.area,
             };
             format!("{} {}", rule.formatted(looks, metres), rule.unit(looks))
@@ -1468,6 +1474,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
                 r.group = p.group;
                 r.object = p.object;
                 r.element = p.element;
+                r.lines_by_nature = nlcs::object_by_name(&r.group, &r.object).is_some_and(crate::things::views::is_a_line_by_nature);
             }
             r
         });
@@ -1530,6 +1537,9 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             continue;
         }
         row.length += len / f;
+        if closed && !row.lines_by_nature {
+            row.perimeter += len / f;
+        }
         if fills.holes.contains(&c.handle) {
             continue;
         }
@@ -1568,9 +1578,11 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
             ..Default::default()
         });
         e.klic_detail |= r.klic_detail;
+        e.lines_by_nature |= r.lines_by_nature;
         e.count += r.count;
         if !r.quantity_unit.is_empty() { e.quantity_unit = r.quantity_unit.clone(); }
         e.length += r.length;
+        e.perimeter += r.perimeter;
         e.area += r.area;
         if let Some(v) = r.volume { *e.volume.get_or_insert_default() += v; }
         e.closed += r.closed;
@@ -1618,6 +1630,7 @@ pub fn csv(q: &Quantities) -> String {
         format!("{} ({m})", tr("Dubbel", "Drawn twice")),
         tr("Materiaal", "Material").into(),
         format!("{} ({m3})", tr("Inhoud", "Volume")),
+        format!("{} ({m})", tr("Omtrek", "Perimeter")),
     ];
     let mut out = header.join(sep) + "\n";
     for r in q.rows.iter().filter(|r| r.is_quantity()) {
@@ -1630,12 +1643,13 @@ pub fn csv(q: &Quantities) -> String {
             field(&r.element),
             r.count.to_string(),
             r.closed.to_string(),
-            n(Rule::Length, r.length),
+            n(Rule::Length, r.length_of_lines()),
             n(Rule::Area, r.area),
             r.duplicates.to_string(),
             n(Rule::Length, r.duplicate_length),
             field(&r.material),
             r.volume.map(|v| n(Rule::Area, looks.from_metres(v))).unwrap_or_default(),
+            n(Rule::Length, r.perimeter),
         ];
         out.push_str(&cells.join(sep));
         out.push('\n');
@@ -1651,8 +1665,8 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0];
-    let width = 214.0;
+    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0, 222.0];
+    let width = 246.0;
     let row_h = 6.0;
     let mut g = Vec::new();
     let mut t = Vec::new();
@@ -1677,6 +1691,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         "status".into(),
         tr("aantal", "count").into(),
         format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)),
+        format!("{} ({})", tr("omtrek", "perimeter"), Rule::Length.unit(looks)),
         format!("{} ({})", tr("opp.", "area"), Rule::Area.unit(looks)),
     ];
     for (i, h) in header.iter().enumerate() {
@@ -1694,7 +1709,8 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         text(cols[1] + 2.0, y, &label, TEXT_MM, false);
         text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
         text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
-        text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
+        text(cols[5] - 2.0, y, &n(Rule::Length, row.length_of_lines()), TEXT_MM, true);
+        text(cols[6] - 2.0, y, &n(Rule::Length, row.perimeter), TEXT_MM, true);
         text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
     }
     let bottom = (rows.len() as f64 + 1.0) * row_h;
@@ -2011,6 +2027,24 @@ mod tests {
     }
 
     #[test]
+    fn what_goes_around_an_area_is_no_length_and_a_line_that_closes_stays_one() {
+        let around_an_area = ["VH-OPENVERHARDING_TEGEL", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL"].map(|object| (object, false));
+        let a_line = ["VH-KANTOPSLUITING_TROTTOIRBAND", "VH-KANTOPSLUITING_INRITBAND", "IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", "GR-HAAG", "BV-GELEIDECONSTRUCTIE_GELEIDERAIL", "KL-ET_LS", "OG-HOOGTELIJN"].map(|object| (object, true));
+        for (layer, line_by_nature) in around_an_area.into_iter().chain(a_line).map(|(object, line)| (format!("N-WE-{object}-G"), line)).chain([("PLATEAU".to_string(), false)]) {
+            let mut doc = CadDocument::new();
+            let mut around = square(0.0);
+            around.common_mut().layer = layer.clone();
+            let _ = doc.add_entity(around);
+            let only_closed = compute(&doc, 1.0, None);
+            assert_eq!(only_closed.rows[0].main(), if line_by_nature { (40.0, "m") } else { (100.0, "m²") }, "{layer}");
+            let _ = doc.add_entity(line((0.0, 20.0), (30.0, 20.0), &layer));
+            let row = &compute(&doc, 1.0, None).rows[0];
+            let (length, perimeter) = if line_by_nature { (70.0, 0.0) } else { (30.0, 40.0) };
+            assert!((row.length_of_lines() - length).abs() < 1e-9 && (row.perimeter - perimeter).abs() < 1e-9, "{row:?}");
+        }
+    }
+
+    #[test]
     fn klic_detail_area_is_a_quantity() {
         for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
             let mut doc = CadDocument::new();
@@ -2105,7 +2139,7 @@ mod tests {
         assert!((r.duplicate_length - (40.0 + 10.0 + 10.0 + 10.0004)).abs() < 1e-3, "{}", r.duplicate_length);
         assert!((r.area - 100.0).abs() < 1e-9);
         assert!(q.duplicates_note().unwrap().contains(L));
-        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().ends_with(crate::lang::tr(";4;70,00;;", ",4,70.00,,")));
+        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().contains(crate::lang::tr(";4;70,00;;", ",4,70.00,,")));
         assert_eq!(per_object(&q)[0].duplicates, 4);
     }
 }

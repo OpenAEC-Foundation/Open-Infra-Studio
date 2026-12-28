@@ -166,6 +166,47 @@ fn rows() -> &'static [Row] {
     })
 }
 
+fn names(layer: &str, object: &str) -> bool {
+    let mut literals = layer.split('{').map(|part| part.split_once('}').map_or(part, |(_, after)| after));
+    let Some(mut rest) = literals.next().and_then(|first| object.strip_prefix(first)) else { return false };
+    let mut literals = literals.peekable();
+    if literals.peek().is_none() {
+        return rest.is_empty();
+    }
+    while let Some(literal) = literals.next() {
+        let found = if literals.peek().is_none() { rest.ends_with(literal).then(|| rest.len() - literal.len()) } else { rest.find(literal) };
+        let Some(at) = found else { return false };
+        rest = &rest[at + literal.len()..];
+    }
+    true
+}
+
+fn shapes_drawn_as(object: &nlcs::Object) -> impl Iterator<Item = kinds::Shape> {
+    static DRAWN: std::sync::OnceLock<Vec<(&'static str, kinds::Shape)>> = std::sync::OnceLock::new();
+    let drawn = DRAWN.get_or_init(|| {
+        let kinds = Kinds::shipped().unwrap_or_default();
+        let shape = |row: &'static Row| kinds.iter().find(|kind| kind.kind == row.kind).map(|kind| (row.layer.as_str(), kind.shape));
+        rows().iter().filter(|row| row.standard == "nlcs" && row.view == View::Shape.code()).filter_map(shape).collect()
+    });
+    let name = format!("{}/{}", object.group, object.name);
+    drawn.iter().filter(move |(layer, _)| names(layer, &name)).map(|(_, shape)| *shape)
+}
+
+pub fn is_a_line_by_nature(object: &nlcs::Object) -> bool {
+    let mut looked_at = Some(object);
+    while let Some(object) = looked_at {
+        let mut shapes = shapes_drawn_as(object).peekable();
+        if object.is_filled() || shapes.peek().is_some() {
+            return !object.is_filled() && shapes.all(|shape| shape == kinds::Shape::Line);
+        }
+        if object.has_its_own_linetype() {
+            return true;
+        }
+        looked_at = object.parent.and_then(nlcs::object);
+    }
+    false
+}
+
 #[derive(Clone, Debug)]
 pub struct Look {
     pub layer: LayerSpec,

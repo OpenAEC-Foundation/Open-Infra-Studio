@@ -178,6 +178,16 @@ pub struct Object {
     pub styles: [Style; 4],
 }
 
+impl Object {
+    pub fn is_filled(&self) -> bool {
+        self.element.split('/').any(|element| element == "A")
+    }
+
+    pub fn has_its_own_linetype(&self) -> bool {
+        self.styles[..3].iter().any(|style| style.linetype.split_once('-').is_some_and(|(group, _)| group.len() == 2))
+    }
+}
+
 struct Tables {
     by_id: HashMap<u32, Object>,
     by_name: HashMap<(String, String), u32>,
