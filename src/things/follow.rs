@@ -1732,7 +1732,10 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         }
         let shapes: Vec<(u32, Option<Ring>, EntityType)> = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), (*e).clone())).collect();
         let value = |n: &str| r.value(kind, n);
-        let f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));
+        let mut f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));
+        if shapes.iter().any(|(.., e)| place::on_the_layer_of_an_older_table(e, kind, &r, &look, &looks)) {
+            f.keep_layers(&shown);
+        }
         if !f.is_empty() {
             followed += 1;
         }

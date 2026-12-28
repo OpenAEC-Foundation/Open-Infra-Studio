@@ -164,6 +164,11 @@ groundwater_tube	en	groundwater;groundwater level;water table;monitoring wells;p
 groundwater_tube	fr	piézomètres;nappe;eaux souterraines
 groundwater_tube	de	Grundwasser;Grundwasserstand;Messstellen
 groundwater_tube	es	piezómetros;aguas subterráneas;nivel freático
+water_level_station	nl	waterstand;waterstanden;waterhoogte;peilschaal;peilschalen;waterpeil
+water_level_station	en	water level;river level;tide gauge;gauging stations
+water_level_station	fr	niveau d'eau;hauteur d'eau;limnimètre;marégraphe;marée
+water_level_station	de	Pegel;Wasserstand;Wasserspiegel;Pegelstand
+water_level_station	es	nivel del agua;nivel del río;mareógrafo
 contour	nl	hoogtelijnen;isolijnen
 contour	en	contours;contour lines
 contour	fr	courbes de niveau
