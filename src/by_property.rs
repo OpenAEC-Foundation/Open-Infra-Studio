@@ -412,7 +412,8 @@ pub(crate) struct Swatch {
 
 #[derive(Default)]
 pub(crate) struct Answer {
-    pub(crate) told: String,
+    pub(crate) found: String,
+    pub(crate) done: String,
     pub(crate) legend: Vec<Swatch>,
 }
 
@@ -436,18 +437,18 @@ pub(crate) fn known() -> Result<Known, String> {
 pub(crate) fn act(question: &Question, only_selected: bool, doing: Doing, at: Option<[f64; 2]>) -> Result<Answer, String> {
     let doc = bridge::snapshot()?;
     match doing {
-        Doing::Uncolour => return Ok(Answer { told: shown::uncoloured(&doc)?, legend: Vec::new() }),
-        Doing::Unlabel => return Ok(Answer { told: shown::unlabelled()?, legend: Vec::new() }),
+        Doing::Uncolour => return Ok(Answer { done: shown::uncoloured(&doc)?, ..Answer::default() }),
+        Doing::Unlabel => return Ok(Answer { done: shown::unlabelled()?, ..Answer::default() }),
         _ => {}
     }
     let objects = objects(&doc, only_selected)?;
     let groups = matched(&objects, question);
     api::note("answer", groups.iter().map(Matched::data).collect::<Vec<_>>());
-    let mut answer = Answer { told: groups.iter().map(|group| group.told(&question.asked)).collect::<Vec<_>>().join(" "), legend: Vec::new() };
+    let mut answer = Answer { found: groups.iter().map(|group| group.told(&question.asked)).collect::<Vec<_>>().join(" "), ..Answer::default() };
     if groups.iter().all(|group| group.hits.is_empty()) {
         return Ok(answer);
     }
-    let done = match doing {
+    answer.done = match doing {
         Doing::Select => shown::select(&groups)?,
         Doing::Colour => {
             let (told, legend) = shown::colour(&doc, &groups, &question.asked)?;
@@ -458,7 +459,6 @@ pub(crate) fn act(question: &Question, only_selected: bool, doing: Doing, at: Op
         Doing::Table => shown::table(&doc, &groups, &question.asked, at)?,
         Doing::Tell | Doing::Uncolour | Doing::Unlabel => String::new(),
     };
-    answer.told.push_str(&done);
     Ok(answer)
 }
 
@@ -488,12 +488,13 @@ pub(crate) fn command(a: &Args) -> Result<String, String> {
     let at = a.points("AT")?.and_then(|points| points.first().copied()).map(bridge::to_drawing);
     let question = Question { group: a.str("GROUP").map(str::to_owned), key, asked: Asked::of(a)? };
     let answer = act(&question, only_selected, doing, at)?;
+    let told = [answer.found, answer.done].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
     if answer.legend.is_empty() {
-        return Ok(answer.told);
+        return Ok(told);
     }
     api::note("legend", answer.legend.iter().map(|Swatch { name, objects, colour: (r, g, b) }| json!({"class": name, "objects": objects, "colour": format!("#{r:02x}{g:02x}{b:02x}")})).collect::<Vec<_>>());
     let classes = answer.legend.iter().map(|class| format!("{}: {}", class.name, class.objects)).collect::<Vec<_>>().join("; ");
-    Ok(tr_format!("{} {classes}. DO=uncolour geeft de eigen kleuren terug.", "{} {classes}. DO=uncolour gives the own colours back.", answer.told))
+    Ok(tr_format!("{told} {classes}. DO=uncolour geeft de eigen kleuren terug.", "{told} {classes}. DO=uncolour gives the own colours back."))
 }
 
 #[cfg(test)]

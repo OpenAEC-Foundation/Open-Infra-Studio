@@ -13,7 +13,7 @@ use crate::quantity_table::corner;
 
 const CLASSES: usize = 6;
 const UNKNOWN: (u8, u8, u8) = (150, 150, 150);
-const LOW_TO_HIGH: [(u8, u8, u8); CLASSES] = [(68, 1, 84), (65, 68, 135), (42, 120, 142), (34, 168, 132), (122, 209, 81), (253, 231, 37)];
+const LOW_TO_HIGH: [(u8, u8, u8); CLASSES] = [(112, 72, 180), (82, 110, 200), (52, 148, 190), (52, 180, 140), (140, 210, 90), (253, 231, 60)];
 const APART: [(u8, u8, u8); 8] = [(31, 119, 180), (255, 127, 14), (44, 160, 44), (214, 39, 40), (148, 103, 189), (140, 86, 75), (227, 119, 194), (23, 190, 207)];
 const LABELS: &str = "Label · ";
 
@@ -99,7 +99,7 @@ fn heading(groups: &[Matched], asked: &Asked) -> String {
 pub(super) fn select(groups: &[Matched]) -> Result<String, String> {
     let handles: Vec<Handle> = groups.iter().flat_map(|group| &group.hits).flat_map(|(object, _)| object.parts.iter().copied()).collect();
     bridge::select(&handles)?;
-    Ok(tr_format!(" {} elementen geselecteerd.", " {} entities selected.", handles.len()))
+    Ok(tr_format!("{} elementen geselecteerd.", "{} entities selected.", handles.len()))
 }
 
 pub(super) fn is_coloured(doc: &CadDocument) -> bool {
@@ -156,7 +156,7 @@ pub(super) fn colour(doc: &CadDocument, groups: &[Matched], asked: &Asked) -> Re
         bridge::update_on_imported_layers(label, changed)?;
         put_sheet(doc, label, Shows::Legend, &heading(groups, asked), &columns, &lines, None)
     })?;
-    Ok((tr(" Gekleurd, met een legenda in de tekening.", " Coloured, with a legend in the drawing.").into(), legend))
+    Ok((tr("Gekleurd, met een legenda in de tekening.", "Coloured, with a legend in the drawing.").into(), legend))
 }
 
 fn is_the_same(a: &Shows, b: &Shows) -> bool {
@@ -225,7 +225,7 @@ pub(super) fn table(doc: &CadDocument, groups: &[Matched], asked: &Asked, at: Op
     let title = heading(groups, asked);
     let label = tr("Tabel per eigenschap", "Table by property");
     bridge::with_import_undo(label, || put_sheet(doc, label, Shows::ByProperty(title.clone()), &title, &columns, &lines, at))?;
-    Ok(tr(" De tabel staat in de tekening. Hij telt niet vanzelf opnieuw; vraag hem nog eens en hij wordt vervangen.", " The table is in the drawing. It is not counted again by itself; ask again and it is replaced.").into())
+    Ok(tr("De tabel staat in de tekening. Hij telt niet vanzelf opnieuw; vraag hem nog eens en hij wordt vervangen.", "The table is in the drawing. It is not counted again by itself; ask again and it is replaced.").into())
 }
 
 fn spot(object: &Object, drawn: &HashMap<Handle, &EntityType>) -> Option<([f64; 2], f64)> {
@@ -243,12 +243,12 @@ fn spot(object: &Object, drawn: &HashMap<Handle, &EntityType>) -> Option<([f64; 
 }
 
 pub(super) fn labels() -> Vec<ImportRecord> {
-    ImportRecord::all().into_iter().filter(|import| import.group.starts_with(LABELS)).collect()
+    ImportRecord::all().into_iter().filter(|import| import.source.starts_with(LABELS)).collect()
 }
 
 fn remove_labels(but: Option<&str>) -> Result<(usize, usize), String> {
     let mut told = (0, 0);
-    for import in labels().iter().filter(|import| but != Some(import.group.as_str())) {
+    for import in labels().iter().filter(|import| but != Some(import.source.as_str())) {
         let removal = bridge::remove_import(import)?;
         told = (told.0 + removal.removed, told.1 + removal.changed.len());
     }
@@ -292,5 +292,5 @@ pub(super) fn label(doc: &CadDocument, groups: &[Matched]) -> Result<String, Str
         bridge::ensure_layer(&layer, Color::Index(7));
         Ok((yours, bridge::refresh_own(&group, &group, texts, &delivery)?))
     })?;
-    Ok(written.tell(tr_format!(" {n} labels op laag {layer}.", " {n} labels on layer {layer}.")) + &left_of_yours(yours))
+    Ok(written.tell(tr_format!("{n} labels op laag {layer}.", "{n} labels on layer {layer}.")) + &left_of_yours(yours))
 }

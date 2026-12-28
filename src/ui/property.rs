@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 
-use super::app::{group, job_status, list_frame, page_header, primary_button, ERR_RED, WARN};
+use super::app::{group, job_status, list_frame, page_header, primary_button, ERR_RED};
 use super::jobs::{poll, Job};
 use crate::by_property::{self, Answer, Asked, Doing, Found, Known, Objects, Offered, OfferedProperty, Question};
 use crate::lang::{tr, tr_format};
@@ -109,6 +109,9 @@ impl PropertyPage {
             }
         }
         egui::Panel::bottom("property-actions").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8))).show(ui, |ui| self.actions(ui, &question));
+        if self.doing.is_some() || self.said.is_some() {
+            egui::Panel::bottom("property-answer").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8))).show(ui, |ui| self.answer(ui));
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             page_header(ui, "property", tr("Op eigenschap", "By property"), tr("Vind objecten op wat ervan bekend is.", "Find objects by what is known of them."));
             if self.known.is_none() {
@@ -154,6 +157,7 @@ impl PropertyPage {
             }
             let find = self.find.trim().to_lowercase();
             list_frame(ui, height, "properties", |ui| {
+                ui.set_min_height(height);
                 for Offered { group, objects, properties } in &offered {
                     let shown: Vec<&OfferedProperty> = properties.iter().filter(|property| property.name.to_lowercase().contains(&find) || group.to_lowercase().contains(&find)).collect();
                     if shown.is_empty() {
@@ -248,22 +252,23 @@ impl PropertyPage {
             self.start(question, doing);
         }
         let (coloured, labelled) = self.known.as_ref().map_or((false, false), |known| (known.coloured, known.labelled));
-        if coloured || labelled {
-            ui.horizontal(|ui| {
-                for (there, doing, name) in [(coloured, Doing::Uncolour, tr("Eigen kleuren terug", "Own colours back")), (labelled, Doing::Unlabel, tr("Labels weghalen", "Remove labels"))] {
-                    if there && ui.add_enabled(free, egui::Button::new(name)).clicked() {
-                        self.start(Question { group: None, key: String::new(), asked: Asked::default() }, doing);
-                    }
+        ui.horizontal(|ui| {
+            for (there, doing, name) in [(coloured, Doing::Uncolour, tr("Eigen kleuren terug", "Own colours back")), (labelled, Doing::Unlabel, tr("Labels weghalen", "Remove labels"))] {
+                if ui.add_enabled(free && there, egui::Button::new(name)).clicked() {
+                    self.start(Question { group: None, key: String::new(), asked: Asked::default() }, doing);
                 }
-            });
-        }
+            }
+        });
+    }
+
+    fn answer(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| job_status(ui, &self.doing));
         match &self.said {
             Some(Err(e)) => {
                 ui.add(egui::Label::new(RichText::new(e).color(ERR_RED)).wrap());
             }
             Some(Ok(answer)) => {
-                ui.add(egui::Label::new(&answer.told).wrap());
+                ui.add(egui::Label::new(&answer.done).wrap());
                 for class in &answer.legend {
                     ui.horizontal(|ui| {
                         let (r, g, b) = class.colour;
@@ -273,13 +278,7 @@ impl PropertyPage {
                     });
                 }
             }
-            None => {
-                if let (Some((_, found)), true) = (&self.found, question.is_ok()) {
-                    if found.hits == 0 && found.unknown > 0 {
-                        ui.colored_label(WARN, tr("Geen object voldoet.", "No object matches."));
-                    }
-                }
-            }
+            None => {}
         }
     }
 }
@@ -287,6 +286,7 @@ impl PropertyPage {
 fn row(ui: &mut egui::Ui, property: &OfferedProperty, objects: usize, is_chosen: bool) -> egui::Response {
     let name = if property.unit.is_empty() { property.name.clone() } else { format!("{} ({})", property.name, property.unit) };
     let known = if property.known == objects { String::new() } else { tr_format!("bekend van {}", "known of {}", property.known) };
-    let button = egui::Button::new(RichText::new(name)).right_text(RichText::new(known).small().weak()).selected(is_chosen).frame_when_inactive(is_chosen).min_size(Vec2::new(ui.available_width(), 22.0));
+    let known = if is_chosen { RichText::new(known).small() } else { RichText::new(known).small().weak() };
+    let button = egui::Button::new(RichText::new(name)).right_text(known).selected(is_chosen).frame_when_inactive(is_chosen).min_size(Vec2::new(ui.available_width(), 22.0));
     ui.add(button)
 }
