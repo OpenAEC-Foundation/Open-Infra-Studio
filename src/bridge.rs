@@ -18,7 +18,7 @@ use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
 mod asking;
-mod refresh;
+pub(crate) mod refresh;
 pub(crate) use refresh::{cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};

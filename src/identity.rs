@@ -314,11 +314,13 @@ impl Identities {
                     }
                 }
             }
+            let mut later = Vec::new();
             let original: HashMap<u32, [f64; 3]> = runs.first().into_iter().flatten().filter_map(|m| Some((m.1, anchor(doc.get_entity(m.0)?)))).collect();
             let mut split = runs.drain(..1.min(runs.len())).collect::<Vec<_>>();
             for run in runs {
                 let mut copies: Vec<Vec<(Handle, u32, bool)>> = Vec::new();
-                for m in run {
+                let (known, added): (Vec<_>, Vec<_>) = run.into_iter().partition(|m| original.contains_key(&m.1));
+                for m in known {
                     let at = |m: &(Handle, u32, bool)| Some((original.get(&m.1).copied()?, anchor(doc.get_entity(m.0)?)));
                     let fits = |copy: &Vec<(Handle, u32, bool)>| {
                         copy.iter().all(|c| match (at(&m), at(c)) {
@@ -335,6 +337,16 @@ impl Identities {
                     }
                 }
                 split.extend(copies);
+                later.extend(added);
+            }
+            for m in later {
+                let to = doc.get_entity(m.0).map(anchor);
+                let away = |run: &Vec<(Handle, u32, bool)>| run.iter().filter_map(|o| Some(dist(to?, anchor(doc.get_entity(o.0)?)))).fold(f64::INFINITY, f64::min);
+                if let Some(nearest) = split.iter_mut().filter(|run| run.iter().all(|o| o.1 != m.1)).min_by(|a, b| away(a).total_cmp(&away(b))) {
+                    nearest.push(m);
+                } else {
+                    split.push(vec![m]);
+                }
             }
             for (n, run) in split.into_iter().enumerate() {
                 let first = n == 0;
@@ -688,12 +700,16 @@ impl Described {
         let name = values
             .iter()
             .enumerate()
-            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| NAMING.contains(&k) && (object, k) != ("grading", "naar")))
-            .map(|(_, v)| v.as_str())
+            .filter(|(i, v)| *i == 0 || v.split_once('=').is_some_and(|(k, _)| (NAMING.contains(&k) || crate::bridge::refresh::IDS.contains(&k)) && (object, k) != ("grading", "naar")))
+            .map(|(i, v)| if i == 0 { without_detail(v) } else { v })
             .collect::<Vec<_>>()
             .join("\u{1f}");
         Described { record: values.join("\u{1f}"), name }
     }
+}
+
+fn without_detail(value: &str) -> &str {
+    value.split_once(" LoD ").map_or(value, |(source, _)| source)
 }
 
 fn pair(old: &[Retired], new: &[&Described]) -> Vec<(usize, usize)> {
