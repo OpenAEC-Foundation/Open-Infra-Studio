@@ -493,23 +493,24 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
     let mut origins = Origins::default();
     for (i, (f, props, surveyed)) in read.iter().enumerate() {
         let z = height.as_ref().map(|h| &f["properties"][h]).unwrap_or(&Value::Null);
-        let geoms = match surveyed {
+        let (geoms, from, used) = match surveyed {
             Some((from, exact)) => {
                 all_precise &= exact.is_some();
-                origins.add(Some(from), &survey[from]);
                 let geoms = geojson_geom(exact.as_ref().unwrap_or(&f["geometry"]), z, &survey[from]);
-                Ok(geoms.map_err(|e| format!("GeoJSON: {} {}: {e}", tr("object", "feature"), i + 1))?)
+                (Ok(geoms.map_err(|e| format!("GeoJSON: {} {}: {e}", tr("object", "feature"), i + 1))?), Some(from.as_str()), &survey[from])
             }
             None => {
                 let exact = precise.as_ref().and_then(|to_drawing| precise_geometry(f, props).and_then(|g| geojson_geom(&g, z, to_drawing).ok()));
                 all_precise &= exact.is_some();
                 let (from, used) = precise.as_ref().filter(|_| exact.is_some()).map_or((Some("EPSG:4326"), &shift), |precise| (precise_from.as_deref(), precise));
-                origins.add(from, used);
-                exact.map(Ok).unwrap_or_else(|| geojson_geom(&f["geometry"], z, &shift))
+                (exact.map(Ok).unwrap_or_else(|| geojson_geom(&f["geometry"], z, &shift)), from, used)
             }
         };
         match geoms {
-            Ok(geoms) if !geoms.is_empty() => out.features.extend(geoms.into_iter().map(|geom| GeoFeature { geom, props: props.clone() })),
+            Ok(geoms) if !geoms.is_empty() => {
+                origins.add(from, used);
+                out.features.extend(geoms.into_iter().map(|geom| GeoFeature { geom, props: props.clone() }));
+            }
             Ok(_) => out.warnings.push(format!("GeoJSON: {} {}: {}", tr("object", "feature"), i + 1, tr("geen tekenbare geometrie", "no drawable geometry"))),
             Err(e) => out.warnings.push(format!("GeoJSON: {} {}: {e}", tr("object", "feature"), i + 1)),
         }
