@@ -368,7 +368,7 @@ fn heights_in(e: &EntityType, f: f64) -> Vec<P3> {
     }
 }
 
-fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> String {
+fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, all_survey: bool) -> String {
     use crate::lang::tr;
     let mut counted: HashMap<Option<GroundClaim>, HashSet<[i64; 2]>> = HashMap::new();
     for e in doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)) {
@@ -379,7 +379,8 @@ fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> S
         let middle = [0, 1].map(|i| (points.iter().map(|p| p[i]).sum::<f64>() / points.len() as f64 / f * 1000.0).round() as i64);
         counted.entry(GroundClaim::of_heights(e)).or_default().insert(middle);
     }
-    let source = format!("{} {}", selection.len(), tr("geselecteerde elementen", "selected objects"));
+    let label = if all_survey { tr("meetpunten in de tekening", "survey points in drawing") } else { tr("geselecteerde elementen", "selected objects") };
+    let source = format!("{} {}", selection.len(), label);
     let Some(claim) = [GroundClaim::MoreThanGround, GroundClaim::Unstated].into_iter().find(|c| counted.contains_key(&Some(*c))) else { return source };
     let kinds = [Some(GroundClaim::MoreThanGround), Some(GroundClaim::Unstated), Some(GroundClaim::Ground), None];
     let counts: Vec<String> = kinds.iter().filter_map(|kind| Some(format!("{} {}", counted.get(kind)?.len(), kind.map_or(tr("andere", "others"), GroundClaim::heights)))).collect();
@@ -578,7 +579,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
-        (points, selection_source(&doc, &sel, ctx.f), None, reference)
+        (points, selection_source(&doc, &sel, ctx.f, matches!(source, TinSource::Coded { selected: false, .. })), None, reference)
     };
     progress(tr_format!("Driehoeken maken van {} punten…", "Making triangles from {} points…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;

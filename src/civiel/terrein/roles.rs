@@ -3,7 +3,7 @@ use crate::civiel::landmeten::{collect_lines, CodeDef, CodeTable, SurveyPoint};
 use crate::lang::tr;
 use crate::object_data::DrawingPoint;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 impl TinSource {
@@ -32,26 +32,37 @@ impl TinSource {
 
 fn role(value: &str) -> Result<&'static str, String> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "punt" => Ok("punt"),
-        "breuklijn" => Ok("breuklijn"),
-        "weg" => Ok("weg"),
-        _ => Err(format!("ROLLEN: {value} — punt | breuklijn | weg")),
+        "punt" | "point" => Ok("punt"),
+        "breuklijn" | "breakline" => Ok("breuklijn"),
+        "weg" | "weggelaten" | "omit" | "left out" => Ok("weg"),
+        _ => Err(format!(
+            "ROLLEN: {value} — {}",
+            tr("punt | breuklijn | weg", "point | breakline | omit")
+        )),
     }
 }
 
 fn configure(table: &mut CodeTable, roles: &str) -> Result<Vec<&'static str>, String> {
     let sep = table.stuurcodes.scheiding.as_str();
-    let invalid = |key: &str| key.is_empty() || key.contains(char::is_whitespace) || (!sep.is_empty() && key.contains(sep));
+    let invalid =
+        |key: &str| key.is_empty() || key.contains(char::is_whitespace) || (!sep.is_empty() && key.contains(sep));
     let mut keys = HashSet::new();
     for def in &table.codes {
         if invalid(&def.code) || !keys.insert(def.code.to_ascii_uppercase()) {
-            return Err(format!("{}: {}", tr("ongeldige of dubbele code", "invalid or duplicate code"), def.code));
+            return Err(format!(
+                "{}: {}",
+                tr("ongeldige of dubbele code", "invalid or duplicate code"),
+                def.code
+            ));
         }
     }
     let mut overrides = HashSet::new();
     if !roles.eq_ignore_ascii_case("AUTO") {
         for entry in roles.split(';') {
-            let (key, value) = entry.split_once(':').ok_or("ROLLEN=GRD:punt;FL:breuklijn;TREE:weg")?;
+            let (key, value) = entry.split_once(':').ok_or(tr(
+                "ROLLEN=GRD:punt;FL:breuklijn;TREE:weg",
+                "ROLLEN=GRD:point;FL:breakline;TREE:omit",
+            ))?;
             let key = key.trim().to_ascii_uppercase();
             if invalid(&key) || !overrides.insert(key.clone()) {
                 return Err(format!(
@@ -89,9 +100,14 @@ fn configure(table: &mut CodeTable, roles: &str) -> Result<Vec<&'static str>, St
         .collect()
 }
 
+pub(super) struct Breakline {
+    name: String,
+    points: Vec<P3>,
+}
+
 pub(super) struct Input {
     pub points: Vec<P3>,
-    pub lines: Vec<Vec<P3>>,
+    pub lines: Vec<Breakline>,
     pub report: String,
 }
 
@@ -105,19 +121,44 @@ pub(super) fn survey(
 ) -> Result<Input, String> {
     let mut table = CodeTable::load(path)?;
     let rules = configure(&mut table, roles)?;
-    let mut entities: Vec<_> = doc.model_space_entities().filter(|e| DrawingPoint::is_survey(e)).collect();
+    let mut entities: Vec<_> = doc
+        .model_space_entities()
+        .filter(|e| DrawingPoint::is_survey(e))
+        .collect();
     entities.sort_unstable_by_key(|e| u64::from(e.common().handle));
     let mut counts = BTreeMap::new();
     let mut sources: BTreeMap<&str, (Vec<SurveyPoint>, HashSet<usize>)> = BTreeMap::new();
     let mut points = Vec::new();
-    let mut missing = 0;
+    let mut missing = Vec::new();
+    let mut unassigned = BTreeSet::new();
+    let mut unused: BTreeSet<_> = table
+        .codes
+        .iter()
+        .filter(|d| d.tin.is_some())
+        .map(|d| d.code.as_str())
+        .collect();
     for e in entities {
         let selected = selection.contains(&e.common().handle);
         let Some(p) = DrawingPoint::read(e) else { continue };
         let code = p.code.unwrap_or_default();
         let (key, r) = match table.read(code) {
-            Some(c) => (table.codes[c.def].code.as_str(), rules[c.def]),
-            None => (code.split_whitespace().next().unwrap_or("—"), "punt"),
+            Some(c) => {
+                let def = &table.codes[c.def];
+                if selected {
+                    unused.remove(def.code.as_str());
+                    if def.tin.is_none() {
+                        unassigned.insert(def.code.to_ascii_uppercase());
+                    }
+                }
+                (def.code.as_str(), rules[c.def])
+            }
+            None => {
+                let raw = code.split_whitespace().next().unwrap_or("—");
+                if selected {
+                    unassigned.insert(raw.to_ascii_uppercase());
+                }
+                (raw, "punt")
+            }
         };
         if selected {
             *counts.entry((key.to_ascii_uppercase(), r)).or_insert(0usize) += 1;
@@ -128,7 +169,11 @@ pub(super) fn survey(
                 references.include(e);
                 points.push([p.xy[0], p.xy[1], z]);
             } else {
-                missing += 1;
+                missing.push(format!(
+                    "{} (#{:X})",
+                    p.number.unwrap_or("—"),
+                    u64::from(e.common().handle)
+                ));
             }
         }
         if r == "breuklijn" {
@@ -138,7 +183,10 @@ pub(super) fn survey(
                 gaps.insert(shots.len());
             }
             shots.push(SurveyPoint {
-                name: String::new(),
+                name: p
+                    .number
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("#{:X}", u64::from(e.common().handle))),
                 e: p.xy[0] / f,
                 n: p.xy[1] / f,
                 z: p.height_m(f),
@@ -156,58 +204,122 @@ pub(super) fn survey(
             if figure.closed && line.len() >= 3 && line.first() != line.last() {
                 line.push(line[0]);
             }
-            lines.push(line);
+            let name = format!(
+                "{}{} #{} ({})",
+                table.codes[figure.def].code,
+                figure.line,
+                lines.len() + 1,
+                figure.names.first().map_or("—", String::as_str)
+            );
+            lines.push(Breakline { name, points: line });
         }
     }
     let rows = counts
         .into_iter()
-        .map(|((code, r), n)| format!("{code}: {n} ({r})"))
+        .map(|((code, r), n)| {
+            let label = match r {
+                "breuklijn" => tr("breuklijn", "breakline"),
+                "weg" => tr("weggelaten", "left out"),
+                _ => tr("punt", "point"),
+            };
+            format!("{code}: {n} ({label})")
+        })
         .collect::<Vec<_>>();
     let mut report = format!(" {}", rows.join(", "));
-    if missing > 0 {
-        report.push_str(&format!("; {missing} {}", tr("zonder hoogte", "without height")));
+    if !unassigned.is_empty() {
+        report.push_str(&format!(
+            "; {}: {}",
+            tr(
+                "Waarschuwing, geen rol (als punt gebruikt)",
+                "Warning, no role (treated as point)"
+            ),
+            unassigned.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !unused.is_empty() {
+        report.push_str(&format!(
+            "; {}: {}",
+            tr(
+                "Waarschuwing, rol zonder meetpunt in invoer",
+                "Warning, role without matching input point"
+            ),
+            unused.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !missing.is_empty() {
+        report.push_str(&format!(
+            "; {} {}: {}",
+            missing.len(),
+            tr("zonder hoogte", "without height"),
+            missing.join(", ")
+        ));
     }
     if singles > 0 {
-        report.push_str(&format!("; {} {}", singles, tr("losse lijnpunten", "isolated line points")));
+        report.push_str(&format!(
+            "; {} {}",
+            singles,
+            tr("losse lijnpunten", "isolated line points")
+        ));
     }
     Ok(Input { points, lines, report })
 }
 
-pub(super) fn constrained(points: &[P3], lines: &[Vec<P3>], max_edge: f64) -> Result<Tin, String> {
+pub(super) fn constrained(points: &[P3], lines: &[Breakline], max_edge: f64) -> Result<Tin, String> {
     let mut mesh = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
     let mut vertices: Vec<P3> = Vec::new();
     let mut ids = HashMap::new();
     let key = |p: P3| ((p[0] * 1000.).round() as i64, (p[1] * 1000.).round() as i64);
-    for &p in points.iter().chain(lines.iter().flatten()) {
+    for &p in points.iter().chain(lines.iter().flat_map(|line| &line.points)) {
         if !p.iter().all(|v| v.is_finite()) {
             return Err(tr("ongeldig meetpunt", "invalid survey point").into());
         }
         if let Some(&i) = ids.get(&key(p)) {
             let q: P3 = vertices[i];
             if (q[2] - p[2]).abs() > 1e-8 {
-                return Err(format!("{}: {}, {}", tr("strijdige hoogtes", "conflicting heights"), p[0], p[1]));
+                return Err(format!(
+                    "{}: {}, {}",
+                    tr("strijdige hoogtes", "conflicting heights"),
+                    p[0],
+                    p[1]
+                ));
             }
             continue;
         }
-        let id = mesh.insert(Point2::new(p[0], p[1])).map_err(|e| format!("TIN: {e:?}"))?;
+        let id = mesh
+            .insert(Point2::new(p[0], p[1]))
+            .map_err(|e| format!("TIN: {e:?}"))?;
         ids.insert(key(p), id.index());
         vertices.push(p);
     }
     let edge = |a: usize, b: usize| (a.min(b), a.max(b));
-    let mut required = HashSet::new();
+    let mut required = HashMap::new();
     for line in lines {
-        for pair in line.windows(2) {
+        for pair in line.points.windows(2) {
             let [a, b] = [pair[0], pair[1]].map(|p| spade::handles::FixedVertexHandle::from_index(ids[&key(p)]));
             if a == b {
                 return Err(tr("breuklijn zonder lengte", "collapsed breakline").into());
             }
             let edges = mesh.try_add_constraint(a, b);
             if edges.is_empty() {
-                return Err(tr(
+                let reason = tr(
                     "kruisende breuklijnen zonder gedeeld meetpunt",
                     "crossing breaklines without a shared survey point",
-                )
-                .into());
+                );
+                for hit in spade::LineIntersectionIterator::new_from_handles(&mesh, a, b) {
+                    let spade::Intersection::EdgeIntersection(e) = hit else {
+                        continue;
+                    };
+                    let (i, j) = (e.from().index(), e.to().index());
+                    let Some(other) = required.get(&edge(i, j)) else {
+                        continue;
+                    };
+                    let [start, end] = [vertices[a.index()], vertices[b.index()]];
+                    let d = area2(vertices[i], vertices[j], start);
+                    let t = d / (d - area2(vertices[i], vertices[j], end));
+                    let [x, y] = [0, 1].map(|k| start[k] + t * (end[k] - start[k]));
+                    return Err(format!("{reason}: {other} × {} @ X={x:.3}, Y={y:.3}", line.name));
+                }
+                return Err(format!("{reason}: {}", line.name));
             }
             if edges.len() > 1 {
                 let [start, end] = [vertices[a.index()], vertices[b.index()]];
@@ -227,7 +339,9 @@ pub(super) fn constrained(points: &[P3], lines: &[Vec<P3>], max_edge: f64) -> Re
             }
             for h in edges {
                 let e = mesh.directed_edge(h);
-                required.insert(edge(e.from().index(), e.to().index()));
+                required
+                    .entry(edge(e.from().index(), e.to().index()))
+                    .or_insert(line.name.as_str());
             }
         }
     }
