@@ -696,7 +696,7 @@ mod tests {
                     PluginRequest::GetEntitiesBatch { .. } => return Err(PluginRequestError("disconnected".into())),
                     PluginRequest::TableOperation { .. } => PluginResponse::TableResult(Ok(Handle::new(1))),
                     PluginRequest::WriteRecord { .. } | PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty | PluginRequest::BumpGeometry => PluginResponse::Ok,
+                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::SetDirty => PluginResponse::Ok,
                     PluginRequest::RunCommand { request: ocs_plugin_api::host::CommandRequest::RunQuiet { line } } => {
                         self.lines.lock().unwrap().push(line);
                         PluginResponse::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() }))
@@ -715,7 +715,7 @@ mod tests {
 
         let spec = layer("OG", "HOOGTEPUNT", &NlcsOptions::default(), Element::S).unwrap();
         let mut out = Out::new();
-        let crosses = (0..2500).map(|i| {
+        let crosses = (0..7000).map(|i| {
             let mut l = EntityType::Line(Line::from_points(Vector3::new(i as f64, 0.0, 1.0), Vector3::new(i as f64, 1.0, 1.0)));
             l.common_mut().layer = spec.name.clone();
             l
