@@ -140,7 +140,7 @@ impl Objects {
             let group = tr("Onderdoorgangen", "Underpasses").to_owned();
             self.properties.entry(group.clone()).or_insert_with(|| building_data::properties(true).map(|(key, name, unit, adds_up)| (key.to_owned(), Property { name, unit, adds_up })).collect());
             let values = crate::object_data::fields(ceiling).filter(|(key, _)| building_data::is_of_an_underpass(key)).filter_map(|(key, told)| Some((key.to_owned(), Value::read(told)?))).collect();
-            self.all.push(Object { id: Uuid::new_v5(&id, format!("{:X}", ceiling.common().handle.value()).as_bytes()), group, parts: vec![ceiling.common().handle], values });
+            self.all.push(Object { id: crate::identity::from_source(&format!("{id}/{:X}", ceiling.common().handle.value())), group, parts: vec![ceiling.common().handle], values });
         }
     }
 
