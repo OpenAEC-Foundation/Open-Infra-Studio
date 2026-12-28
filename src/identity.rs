@@ -539,6 +539,41 @@ pub fn drawing_of(doc: &CadDocument) -> Option<Uuid> {
     })
 }
 
+fn one_object(data: &ExtendedDataRecord) -> (Option<Uuid>, Described, String) {
+    let field = |key: &str| {
+        data.values.iter().rev().find_map(|v| match v {
+            XDataValue::String(s) => s.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.trim().to_string()),
+            _ => None,
+        })
+    };
+    let terrain = field(TERRAIN_ID).and_then(|v| Uuid::parse_str(&v).ok());
+    let what = Described::of(data);
+    let key = match (terrain, field("infra_instance")) {
+        (Some(t), _) => format!("terrain:{t}"),
+        (None, Some(instance)) => format!("infra:{instance}"),
+        (None, None) => what.record.clone(),
+    };
+    (terrain, what, key)
+}
+
+pub fn join_standing<'a>(entities: &mut [EntityType], standing: &[Option<&EntityType>], in_drawing: impl Iterator<Item = &'a EntityType>) {
+    let key = |e: &EntityType| {
+        let data = e.common().extended_data.get_record(crate::bridge::XDATA_APP)?;
+        crate::bridge::object_key(data)?;
+        Some(one_object(data).2)
+    };
+    let object_of: HashMap<String, Uuid> = entities.iter().zip(standing).filter_map(|(e, now)| Some((key(e)?, stored_id((*now)?)?))).collect();
+    let mut last_part: HashMap<Uuid, u32> = HashMap::new();
+    for (object, part) in in_drawing.filter_map(stored) {
+        last_part.entry(object).and_modify(|last| *last = part.max(*last)).or_insert(part);
+    }
+    for e in entities.iter_mut().zip(standing).filter(|(e, now)| now.is_none() && e.common().extended_data.get_record(APP).is_none()).map(|(e, _)| e) {
+        let Some(object) = key(e).and_then(|key| object_of.get(&key).copied()) else { continue };
+        let part = last_part.entry(object).and_modify(|last| *last += 1).or_insert(1);
+        e.common_mut().extended_data.add_record(Identity { object, part: *part, state: State::Stored }.record());
+    }
+}
+
 pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
     let mut keys: HashMap<String, usize> = HashMap::new();
     let mut objects: Vec<(Option<Uuid>, Described, Vec<usize>)> = Vec::new();
@@ -551,19 +586,7 @@ pub fn stamp_new(entities: &mut [EntityType]) -> Stamped {
             continue;
         }
         let Some(data) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { continue };
-        let field = |key: &str| {
-            data.values.iter().rev().find_map(|v| match v {
-                XDataValue::String(s) => s.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v.trim().to_string()),
-                _ => None,
-            })
-        };
-        let terrain = field(TERRAIN_ID).and_then(|v| Uuid::parse_str(&v).ok());
-        let what = Described::of(data);
-        let key = match (terrain, field("infra_instance")) {
-            (Some(t), _) => format!("terrain:{t}"),
-            (None, Some(instance)) => format!("infra:{instance}"),
-            (None, None) => what.record.clone(),
-        };
+        let (terrain, what, key) = one_object(data);
         let at = *keys.entry(key).or_insert_with(|| {
             objects.push((terrain, what, Vec::new()));
             objects.len() - 1
