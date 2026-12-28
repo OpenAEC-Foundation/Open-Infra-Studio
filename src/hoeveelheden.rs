@@ -76,15 +76,24 @@ impl Row {
         };
         [object.as_str(), &self.unstated, &self.material].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" – ")
     }
+    fn label_of_its_kind(&self) -> String {
+        Row { product: String::new(), ..self.clone() }.object_label()
+    }
+    pub fn is_found_by(&self, words: &str) -> bool {
+        let words = words.trim().to_lowercase();
+        [self.layer.clone(), self.object_label(), self.label_of_its_kind()].iter().any(|told| told.to_lowercase().contains(&words))
+    }
     fn label_within(&self, most: usize) -> String {
         let label = self.object_label();
-        let first_size = label.find(|letter: char| letter.is_ascii_digit()).filter(|_| label.chars().count() > most);
-        let (name, sizes) = label.split_at(first_size.and_then(|at| label[..at].rfind(", ").or_else(|| label[..at].rfind(' '))).unwrap_or(label.len()));
-        let room = most.saturating_sub(sizes.chars().count());
-        match (label.chars().count() <= most, room > SHORTEST_NAME) {
-            (true, _) => label,
-            (_, true) => format!("{}…{sizes}", name.chars().take(room - 1).collect::<String>().trim_end()),
-            _ => label.chars().take(most - 1).chain(['…']).collect(),
+        if label.chars().count() <= most {
+            return label;
+        }
+        let room = |from: usize| most.saturating_sub(label[from..].chars().count());
+        let first_size = label.find(|letter: char| letter.is_ascii_digit()).and_then(|at| label[..at].rfind(", ").or_else(|| label[..at].rfind(' ')));
+        let mut sizes = first_size.into_iter().chain(label.match_indices(", ").map(|(at, _)| at).filter(|at| Some(*at) > first_size));
+        match first_size.and(sizes.find(|from| room(*from) > SHORTEST_NAME)) {
+            Some(from) => format!("{}…{}", label.chars().take(room(from) - 1).collect::<String>().trim_end(), &label[from..]),
+            None => label.chars().take(most - 1).chain(['…']).collect(),
         }
     }
     pub fn main(&self) -> (f64, &'static str) {
@@ -1746,7 +1755,7 @@ fn without_material(r: &Row) -> String {
 }
 
 pub fn measured_together(rows: &[Row]) -> bool {
-    let kind = |r: &Row| (Row { product: String::new(), ..r.clone() }.object_label(), r.status.clone());
+    let kind = |r: &Row| (r.label_of_its_kind(), r.status.clone());
     rows.windows(2).all(|pair| kind(&pair[0]) == kind(&pair[1]))
 }
 
