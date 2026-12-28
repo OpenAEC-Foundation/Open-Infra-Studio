@@ -36,6 +36,7 @@ pub enum ValueType {
     Number,
     Text,
     Term,
+    Date,
     Table,
 }
 
@@ -237,7 +238,11 @@ impl Property {
     }
 
     pub fn text_name(&self, text: &str, language: &str) -> String {
-        if self.value_type() == ValueType::Term { self.term_name(text, language) } else { text.to_string() }
+        match self.value_type() {
+            ValueType::Term => self.term_name(text, language),
+            ValueType::Date => super::moment::for_people(text, language),
+            _ => text.to_string(),
+        }
     }
 
     pub fn term_name(&self, term: &str, language: &str) -> String {
@@ -685,6 +690,7 @@ impl Kind {
         match (self.property(name), value) {
             (_, Value::Unknown(_)) => true,
             (Some(p), Value::Text(term)) if p.value_type() == ValueType::Term => p.terms.contains(term),
+            (Some(p), Value::Text(date)) if p.value_type() == ValueType::Date => super::moment::iso(date).is_some(),
             (p, _) => p.is_some(),
         }
     }

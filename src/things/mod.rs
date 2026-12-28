@@ -11,6 +11,7 @@ pub mod issue;
 pub mod journal;
 pub mod kinds;
 pub mod levels;
+pub mod moment;
 pub mod originals;
 pub mod overview;
 pub mod place;

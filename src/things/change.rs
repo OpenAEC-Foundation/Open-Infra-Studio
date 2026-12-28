@@ -252,6 +252,7 @@ pub fn typed(kind: &Kind, property: &str, raw: &str, datum: Option<crate::datum:
         ValueType::Number => Value::Number(p.from_people(number()?)),
         ValueType::Term if !p.terms.iter().any(|t| t == raw) => return Err(format!("{property} = {raw} · {} {}", tr("kies uit", "choose from"), p.terms.join(", "))),
         ValueType::Term | ValueType::Text => Value::Text(raw.to_string()),
+        ValueType::Date => Value::Text(super::moment::iso(raw).ok_or_else(|| format!("{property} = {raw} · {}", tr("geen datum; schrijf haar zoals 2026-12-28 of 2026-12-28T13:33", "not a date; write it as 2026-12-28 or 2026-12-28T13:33")))?),
         ValueType::Table => return Err(format!("{property} · {}", tr("een tabel wordt hier niet bewerkt", "a table is not edited here"))),
     })
 }

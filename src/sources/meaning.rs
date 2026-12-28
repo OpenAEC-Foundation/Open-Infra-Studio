@@ -7,11 +7,12 @@ use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::apart;
-use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, StartAt, StatusSource, Zero};
+use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, Sign, StartAt, StatusSource, Zero};
 
 pub const STATUS: &str = "status";
 pub const POSITION: &str = "position";
 use crate::things::kinds::{Kind, Kinds, LineEnd, Quantity, Shape, Unit, ValueType};
+use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Elevation, Reason, Status, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -338,7 +339,8 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         return if marked(&Json::from(out.as_str())) { Value::Unknown(Reason::Sentinel) } else { Value::Text(out) };
     }
     if let Some(value) = &source.value {
-        return Value::Text(value.as_str().unwrap_or_default().to_owned());
+        let fixed = value.as_str().unwrap_or_default();
+        return Value::Text(if property.value_type() == ValueType::Date { moment::iso(fixed).unwrap_or_default() } else { fixed.to_owned() });
     }
     let raw = match (&source.from, source.geometry) {
         (Some(field), _) => reader.get(field).clone(),
@@ -388,6 +390,15 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             let untranslated = if says_unknown(&word) { Reason::Sentinel } else { Reason::Unmapped };
             term.map(Value::Text).unwrap_or(Value::Unknown(untranslated))
         }
+        ValueType::Date if raw.as_str().is_some_and(says_unknown) => Value::Unknown(Reason::Sentinel),
+        ValueType::Date if text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
+        ValueType::Date => {
+            let read = match source.date {
+                Some(from @ (DateFrom::EpochS | DateFrom::EpochMs)) => number(&raw).and_then(|count| moment::since_1970(count, from)),
+                _ => text(&raw).and_then(|said| moment::iso(&said)),
+            };
+            read.map(Value::Text).unwrap_or(Value::Unknown(Reason::Unreadable))
+        }
         ValueType::Table => Value::Unknown(Reason::Absent),
         ValueType::Number if raw.as_str().is_some_and(tells_no_number) => Value::Unknown(Reason::Sentinel),
         ValueType::Number => {
@@ -397,6 +408,9 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
                 Some((found, None)) => found * source.unit.map_or(1.0, |u| u.to_si()),
                 None => return Value::Unknown(Reason::Unreadable),
             };
+            if source.sign == Some(Sign::Opposite) {
+                value = -value;
+            }
             if property.quantity == Some(Quantity::Angle) {
                 let zero = source.zero.map_or(0.0, Zero::from_east);
                 value = match source.direction {
@@ -914,7 +928,7 @@ pub fn check(form: &Form, kinds: &Kinds, check: &Check, outcomes: &BTreeMap<Stri
                 };
                 value.is_some_and(|value| (want - value).abs() <= expected.tolerance)
             }
-            (Expectation::Text(want), Value::Text(got)) => same_text(want, got),
+            (Expectation::Text(want), Value::Text(got)) => same_text(want, got) || moment::iso(want).is_some_and(|want| moment::iso(got) == Some(want)),
             (Expectation::Unknown { unknown }, Value::Unknown(reason)) => unknown == reason,
             _ => false,
         };

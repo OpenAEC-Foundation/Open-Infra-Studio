@@ -9,6 +9,7 @@ use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::apart;
+use crate::things::moment::DateFrom;
 use crate::things::record::{Reason, Status};
 use crate::things::kinds::{self, Kind, Kinds, Quantity, Shape, Unit, ValueType};
 
@@ -516,6 +517,13 @@ pub enum Axis {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum Sign {
+    Same,
+    Opposite,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum Direction {
     Ccw,
     Cw,
@@ -654,6 +662,10 @@ pub struct PropertySource {
     pub classes: BTreeMap<String, Option<f64>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uri_term: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<DateFrom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign: Option<Sign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1070,8 +1082,14 @@ impl Meaning {
             if self.evidence.contains_key(&format!("properties.{name}.defined")) {
                 claims.push(format!("properties.{name}.defined"));
             }
-            if source.unit.is_some() && source.from.is_some() {
+            if source.unit.is_some() && (source.from.is_some() || source.sign.is_some()) {
                 claims.push(format!("properties.{name}.unit"));
+            }
+            if source.sign.is_some() {
+                claims.push(format!("properties.{name}.sign"));
+            }
+            if source.date.is_some_and(|date| date != DateFrom::Iso) {
+                claims.push(format!("properties.{name}.date"));
             }
             if source.datum.is_some() || source.datum_field.is_some() {
                 claims.push(format!("properties.{name}.datum"));
@@ -1196,7 +1214,7 @@ impl Meaning {
 
     pub fn property_unproven(&self, unproven: &BTreeSet<String>, name: &str) -> bool {
         let behind = self.series_of_property(name).and_then(|name| Some(series_claims(name, self.series.get(name)?)));
-        ["", ".unit", ".datum"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
+        ["", ".unit", ".datum", ".sign", ".date"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
     }
 }
 
@@ -2394,8 +2412,18 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     if source.band == Some(0) || source.band.is_some() != shape.is_none() {
         p.add(format!("{at}.band"), format!("{:?}", source.band), tr("band vanaf 1, alleen bij hoogtes", "band from 1, only with heights"));
     }
-    if source.geometry.is_some() && (!matches!(shape, Some(Shape::Point | Shape::Line)) || quantity != Some(Quantity::Elevation)) {
-        p.add(format!("{at}.geometry"), "z", tr("geometry z geeft alleen een hoogte van een punt of een lijn: aan een eind van de lijn, of de hoogte van een lijn die overal even hoog ligt", "geometry z gives only an elevation of a point or a line: at an end of the line, or the elevation of a line that is level throughout"));
+    if source.geometry.is_some() && (!matches!(shape, Some(Shape::Point | Shape::Line)) || !number) {
+        p.add(format!("{at}.geometry"), "z", tr("geometry z geeft alleen een getal van een punt of een lijn: aan een eind van de lijn, of van een lijn waarvan alle punten hetzelfde getal hebben", "geometry z gives only a number of a point or a line: at an end of the line, or of a line whose points all have the same number"));
+    }
+    if source.geometry.is_some() && number && quantity != Some(Quantity::Elevation) && source.sign.is_none() {
+        p.add(format!("{at}.sign"), tr("ontbreekt", "missing"), tr("same als een positieve derde coördinaat een positieve waarde van deze eigenschap is, zoals een diepte die naar beneden telt; opposite als hij andersom telt. De leverancier moet het zeggen: een derde coördinaat heet in GeoJSON een hoogte", "same when a positive third coordinate is a positive value of this property, such as a depth that counts downwards; opposite when it counts the other way. The supplier must say so: GeoJSON calls a third coordinate a height"));
+    }
+    if source.sign.is_some() && (!number || quantity == Some(Quantity::Angle) || source.from.is_none() && source.geometry.is_none()) {
+        p.add(format!("{at}.sign"), tr("bij iets anders dan een getal van de leverancier", "with something else than a number of the supplier"), tr("weglaten: alleen voor een getal uit from of geometry, en niet voor een hoek", "leave it out: only for a number from from or geometry, and not for an angle"));
+    }
+    if (value_type == ValueType::Date && source.from.is_some()) != source.date.is_some() {
+        let right = if source.date.is_some() { tr("weglaten: alleen voor een datum uit een veld", "leave it out: only for a date from a field") } else { tr("hoe de leverancier de datum schrijft: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s of epoch_ms (seconden of milliseconden sinds 1970)", "how the supplier writes the date: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s or epoch_ms (seconds or milliseconds since 1970)") };
+        p.add(format!("{at}.date"), source.date.map_or_else(|| tr("ontbreekt", "missing").to_owned(), |date| words(&[date])), right);
     }
     if let Some(template) = &source.template {
         let fields = kinds::placeholders(template);
@@ -2407,6 +2435,7 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
         let fits = match value_type {
             ValueType::Term => value.as_str().is_some_and(|v| terms.iter().any(|t| t == v)),
             ValueType::Text => value.is_string(),
+            ValueType::Date => value.as_str().is_some_and(|date| crate::things::moment::iso(date).is_some()),
             _ => false,
         };
         if !fits {
@@ -2416,7 +2445,7 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     }
     if let Some(next) = &source.otherwise {
         let at = format!("{at}.otherwise");
-        if !matches!(value_type, ValueType::Text | ValueType::Term) {
+        if !matches!(value_type, ValueType::Text | ValueType::Term | ValueType::Date) {
             p.add(&at, tr("bij een getal", "with a number"), tr("alleen bij tekst of een term", "only for text or a term"));
         }
         if next.otherwise.is_some() {
