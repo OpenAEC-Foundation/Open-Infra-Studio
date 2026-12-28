@@ -3260,8 +3260,35 @@ pub(crate) struct ImportRecord {
     asked: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     service: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shared: Vec<SharedElements>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    notes_what_it_shares: bool,
     #[serde(skip)]
     unrecorded: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SharedElements {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own_values: Vec<String>,
+    handles: String,
+}
+
+impl SharedElements {
+    fn grouped(elements: impl IntoIterator<Item = (Handle, Option<String>, Vec<String>)>) -> Vec<Self> {
+        let mut groups: BTreeMap<(Option<String>, Vec<String>), BTreeSet<Handle>> = BTreeMap::new();
+        for (handle, asked, own_values) in elements {
+            groups.entry((asked, own_values)).or_default().insert(handle);
+        }
+        groups.into_iter().map(|((asked, own_values), handles)| Self { asked, own_values, handles: listed(handles.iter()) }).collect()
+    }
+
+    fn elements(&self) -> impl Iterator<Item = (Handle, Option<String>, Vec<String>)> + '_ {
+        handles_of(&self.handles).into_iter().map(|handle| (handle, self.asked.clone(), self.own_values.clone()))
+    }
 }
 
 const IMPORT_RECORD: &str = "IMPORT-";
@@ -3274,6 +3301,17 @@ fn handles_of(listed: &str) -> Vec<Handle> {
 
 fn listed<'a>(handles: impl Iterator<Item = &'a Handle>) -> String {
     handles.map(|handle| format!("{:X}", u64::from(*handle))).collect::<Vec<_>>().join(" ")
+}
+
+fn add_to_listing(listings: &mut BTreeMap<String, String>, what: &str, handles: &[Handle]) {
+    if handles.is_empty() {
+        return;
+    }
+    let listing = listings.entry(what.to_owned()).or_default();
+    if !listing.is_empty() {
+        listing.push(' ');
+    }
+    listing.push_str(&listed(handles.iter()));
 }
 
 impl ImportRecord {
@@ -3339,6 +3377,54 @@ impl ImportRecord {
         self.service.as_ref().or((self.source == KLIC_GROUP).then_some(&self.label))
     }
 
+    fn shared_handles(&self) -> impl Iterator<Item = Handle> + '_ {
+        self.shared.iter().flat_map(|shared| handles_of(&shared.handles))
+    }
+
+    fn share(&mut self, elements: Vec<(Handle, Option<String>, Vec<String>)>) {
+        let renewed: HashSet<Handle> = elements.iter().map(|(handle, ..)| *handle).collect();
+        let before: Vec<_> = self.shared.iter().flat_map(SharedElements::elements).filter(|(handle, ..)| !renewed.contains(handle)).collect();
+        self.shared = SharedElements::grouped(before.into_iter().chain(elements));
+    }
+
+    fn shares_all(&self, elements: &[(Handle, Option<String>, Vec<String>)]) -> bool {
+        let shared: HashSet<_> = self.shared.iter().flat_map(SharedElements::elements).collect();
+        elements.iter().all(|element| shared.contains(element))
+    }
+
+    fn no_longer_share(&mut self, handles: &HashSet<Handle>) {
+        let rest: Vec<_> = self.shared.iter().flat_map(SharedElements::elements).filter(|(handle, ..)| !handles.contains(handle)).collect();
+        self.shared = SharedElements::grouped(rest);
+    }
+
+    fn take_over(&mut self, from: &ImportRecord, handles: &HashSet<Handle>) {
+        let mut elements = self.elements();
+        elements.extend(from.elements().into_iter().filter(|(handle, _)| handles.contains(handle)));
+        self.set_elements(&elements);
+        let taken = |listing: &str| handles_of(listing).into_iter().filter(|handle| handles.contains(handle)).collect::<Vec<_>>();
+        for (layer, listing) in &from.layers {
+            add_to_listing(&mut self.layers, layer, &taken(listing));
+        }
+        for (look, listing) in &from.looks {
+            add_to_listing(&mut self.looks, look, &taken(listing));
+        }
+        for shared in &self.shared {
+            if let Some(asked) = &shared.asked {
+                add_to_listing(&mut self.asked, asked, &taken(&shared.handles));
+            }
+        }
+        self.no_longer_share(handles);
+    }
+
+    fn drop_elements(&mut self, gone: &HashSet<Handle>) {
+        let rest: Vec<_> = self.elements().into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
+        self.set_elements(&rest);
+    }
+
+    fn store(&self) -> Result<(), String> {
+        if self.handles.is_empty() && self.shared.is_empty() { self.delete() } else { self.write() }
+    }
+
     fn drawn_as(&mut self, looks: &HashMap<Handle, String>, gone: &HashSet<Handle>) {
         let elements = self.elements();
         let rest: Vec<_> = elements.iter().filter(|(handle, _)| !gone.contains(handle)).copied().collect();
@@ -3351,14 +3437,9 @@ impl ImportRecord {
         }
         self.looks.retain(|_, handles| !handles.is_empty());
         for handle in changed {
-            let listing = self.looks.entry(looks[&handle].clone()).or_default();
-            if !listing.is_empty() {
-                listing.push(' ');
-            }
-            listing.push_str(&listed([handle].iter()));
+            add_to_listing(&mut self.looks, &looks[&handle], &[handle]);
         }
         self.set_elements(&rest);
-        let _ = if rest.is_empty() { self.delete() } else { self.write() };
     }
 
     fn write(&self) -> Result<(), String> {
@@ -3413,8 +3494,9 @@ impl ImportRecord {
         let mut standing: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
         for import in Self::without_record()?.into_iter().chain(recorded) {
             let Some(number) = import.klic_number() else { continue };
-            if import.stands()? {
-                standing.entry(number.to_owned()).or_default().extend(import.handles());
+            let elements: Vec<Handle> = import.handles().into_iter().chain(import.shared_handles()).collect();
+            if any_stands(&elements)? {
+                standing.entry(number.to_owned()).or_default().extend(elements);
             }
         }
         Ok(standing)
@@ -3426,28 +3508,38 @@ impl ImportRecord {
         Some(if self.unrecorded && number == KLIC_GROUP { "" } else { number })
     }
 
-    fn stands(&self) -> Result<bool, String> {
-        for some in self.handles().chunks(LOOKED_UP_TOGETHER) {
-            if entities(some)?.iter().any(Option::is_some) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     fn all_readable() -> Result<Vec<ImportRecord>, String> {
         Self::each()?.into_iter().collect()
     }
 
-    fn each() -> Result<Vec<Result<ImportRecord, String>>, String> {
+    fn those_readable() -> Result<Vec<ImportRecord>, String> {
+        Ok(Self::each()?.into_iter().flatten().collect())
+    }
+
+    fn id_beside(first: Handle) -> String {
+        let taken: HashSet<String> = Self::all().into_iter().map(|import| import.id).collect();
+        (2u32..).map(|n| format!("{:X}-{n}", u64::from(first))).find(|id| !taken.contains(id)).unwrap_or_default()
+    }
+
+    pub(crate) fn each() -> Result<Vec<Result<ImportRecord, String>>, String> {
+        Ok(Self::ids()?.iter().map(|id| Self::read(id)).collect())
+    }
+
+    fn ids() -> Result<Vec<String>, String> {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let names = match request(PluginRequest::ListXRecords { dictionary_path: path })? {
-            PluginResponse::XRecordNames(names) => names.unwrap_or_default(),
-            other => return Err(format!("ListXRecords: {other:?}")),
+        let unread = |why: String| crate::lang::tr_format!(
+            "Open Infra kan niet lezen welke imports in deze tekening staan ({why}). Probeer het opnieuw.",
+            "Open Infra cannot read which imports are in this drawing ({why}). Try again.",
+        );
+        let names = match request(PluginRequest::ListXRecords { dictionary_path: path }).map_err(|why| unread(why.to_string()))? {
+            PluginResponse::XRecordNames(Ok(names)) => names,
+            PluginResponse::XRecordNames(Err(why)) if why.contains(&format!("{:?} does not exist", SITE_DICT[0])) => Vec::new(),
+            PluginResponse::XRecordNames(Err(why)) => return Err(unread(why)),
+            other => return Err(unread(format!("{other:?}"))),
         };
-        let mut ids: Vec<&str> = names.iter().filter_map(|name| name.strip_prefix(IMPORT_RECORD)).collect();
+        let mut ids: Vec<String> = names.iter().filter_map(|name| name.strip_prefix(IMPORT_RECORD)).map(str::to_owned).collect();
         ids.sort_by_key(|id| u64::from_str_radix(id, 16).unwrap_or(u64::MAX));
-        Ok(ids.into_iter().map(Self::read).collect())
+        Ok(ids)
     }
 
     fn read(id: &str) -> Result<ImportRecord, String> {
@@ -3459,9 +3551,181 @@ impl ImportRecord {
     }
 }
 
+fn any_stands(elements: &[Handle]) -> Result<bool, String> {
+    for some in elements.chunks(LOOKED_UP_TOGETHER) {
+        if entities(some)?.iter().any(Option::is_some) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Counted {
+    pub(crate) elements: usize,
+    pub(crate) of_another_too: usize,
+}
+
+pub(crate) fn counted(imports: &[ImportRecord]) -> Vec<Counted> {
+    let own: Vec<HashSet<Handle>> = imports.iter().map(|import| import.handles().into_iter().collect()).collect();
+    let owned: HashSet<Handle> = own.iter().flatten().copied().collect();
+    let shared: Vec<HashSet<Handle>> = imports.iter().map(|import| import.shared_handles().filter(|handle| owned.contains(handle)).collect()).collect();
+    let by_any: HashSet<Handle> = shared.iter().flatten().copied().collect();
+    own.iter().zip(&shared).map(|(own, shared)| Counted {
+        elements: own.len() + shared.len(),
+        of_another_too: own.intersection(&by_any).count() + shared.len(),
+    }).collect()
+}
+
+const CONTACT_DETAILS: &str = "contact";
+
+struct HandedOver {
+    to: BTreeMap<usize, HashSet<Handle>>,
+    own_values: HashMap<Handle, Vec<String>>,
+}
+
+impl HandedOver {
+    fn handles(&self) -> HashSet<Handle> {
+        self.to.values().flatten().copied().collect()
+    }
+
+    fn without_contact_details(&self) -> usize {
+        self.own_values.values().filter(|values| values.iter().any(|value| value == CONTACT_DETAILS)).count()
+    }
+}
+
+fn hand_over(imports: &mut [ImportRecord], leaving: &HashSet<Handle>, may_have: impl Fn(usize) -> bool) -> HandedOver {
+    let mut heirs: Vec<usize> = (0..imports.len()).filter(|&at| may_have(at)).collect();
+    heirs.sort_by_key(|&at| std::cmp::Reverse((imports[at].at, at)));
+    let mut handed = HandedOver { to: BTreeMap::new(), own_values: HashMap::new() };
+    let mut settled: HashSet<Handle> = HashSet::new();
+    for at in heirs {
+        for (handle, _, own_values) in imports[at].shared.iter().flat_map(SharedElements::elements) {
+            if leaving.contains(&handle) && settled.insert(handle) {
+                handed.to.entry(at).or_default().insert(handle);
+                handed.own_values.insert(handle, own_values);
+            }
+        }
+    }
+    if settled.is_empty() {
+        return handed;
+    }
+    let before = imports.to_vec();
+    for import in imports.iter_mut() {
+        import.drop_elements(&settled);
+    }
+    for (&heir, handles) in &handed.to {
+        for from in &before {
+            imports[heir].take_over(from, handles);
+        }
+    }
+    handed
+}
+
+fn values_of_its_own(standing: &EntityType, delivered: &EntityType) -> Vec<String> {
+    let (now, own): (BTreeMap<&str, &str>, BTreeMap<&str, &str>) = (crate::object_data::fields(standing).collect(), crate::object_data::fields(delivered).collect());
+    if own.is_empty() {
+        return Vec::new();
+    }
+    let differing = own.iter().filter(|(key, value)| now.get(*key) != Some(*value)).map(|(key, value)| match *key {
+        CONTACT_DETAILS => CONTACT_DETAILS.to_owned(),
+        _ => format!("{key}={value}"),
+    });
+    differing.chain(now.keys().filter(|key| !own.contains_key(*key)).map(|key| format!("{key}="))).collect()
+}
+
+struct NewValues {
+    before: EntityType,
+    after: EntityType,
+}
+
+impl NewValues {
+    fn beside(&self, own_values: &[String]) -> Vec<String> {
+        let Some(delivered) = with_its_own_values(self.before.clone(), own_values) else { return own_values.to_vec() };
+        let mut values = values_of_its_own(&self.after, &delivered);
+        if own_values.iter().any(|value| value == CONTACT_DETAILS) {
+            values.retain(|value| value.split('=').next() != Some(CONTACT_DETAILS));
+            values.push(CONTACT_DETAILS.to_owned());
+        }
+        values
+    }
+}
+
+fn keep_their_own_values(imports: &mut [ImportRecord], renewed: &[NewValues]) {
+    let renewed: HashMap<Handle, &NewValues> = renewed.iter().map(|values| (values.before.common().handle, values)).collect();
+    for import in imports {
+        if import.shared_handles().any(|handle| renewed.contains_key(&handle)) {
+            let elements: Vec<_> = import.shared.iter().flat_map(SharedElements::elements).map(|(handle, asked, own_values)| {
+                let own_values = renewed.get(&handle).map(|values| values.beside(&own_values)).unwrap_or(own_values);
+                (handle, asked, own_values)
+            }).collect();
+            import.shared = SharedElements::grouped(elements);
+        }
+    }
+}
+
+fn with_its_own_values(mut entity: EntityType, own_values: &[String]) -> Option<EntityType> {
+    let data = &mut entity.common_mut().extended_data;
+    let mut record = data.get_record(XDATA_APP)?.clone();
+    for (key, value) in own_values.iter().map(|pair| pair.split_once('=').unwrap_or((pair, ""))) {
+        let at = record.values.iter().position(|had| matches!(had, XDataValue::String(pair) if pair.split_once('=').is_some_and(|(had, _)| had == key)));
+        match (at, value.is_empty()) {
+            (Some(at), true) => drop(record.values.remove(at)),
+            (Some(at), false) => record.values[at] = XDataValue::String(format!("{key}={value}")),
+            (None, true) => {}
+            (None, false) => record.add_value(XDataValue::String(format!("{key}={value}"))),
+        }
+    }
+    data.upsert_record(record);
+    Some(entity)
+}
+
+fn give_their_new_values(layers: &mut ImportLayers, label: &str, handed: &HandedOver, imports: &mut [ImportRecord]) -> Result<(), String> {
+    let changing: Vec<(Handle, usize)> = handed.own_values.iter().filter(|(_, values)| !values.is_empty()).map(|(handle, _)| (*handle, UNKNOWN_SIZE)).collect();
+    if changing.is_empty() {
+        return Ok(());
+    }
+    let renewed: Vec<NewValues> = entities_bounded(&changing)?.into_iter().flatten()
+        .filter_map(|before| {
+            let after = with_its_own_values(before.clone(), &handed.own_values[&before.common().handle])?;
+            Some(NewValues { before, after })
+        }).collect();
+    keep_their_own_values(imports, &renewed);
+    layers.unlock(renewed.iter().map(|values| values.after.common().layer.clone()))?;
+    entity_batches(renewed.into_iter().map(|values| values.after).collect(), |batch| update_in_place(label, batch).map(drop))
+}
+
+pub(crate) fn told_of_missing_contact_details(elements: usize) -> String {
+    match elements {
+        0 => String::new(),
+        n => crate::lang::tr_format!(
+            " Bij {n} daarvan geeft de andere import andere contactgegevens. Die zijn nu leeg; importeer die levering opnieuw om ze te vullen.",
+            " For {n} of these the other import gives other contact details. They are empty now; import that delivery again to fill them in.",
+        ),
+    }
+}
+
+fn store_all<'a>(imports: impl IntoIterator<Item = &'a ImportRecord>) {
+    let failed: Vec<String> = imports.into_iter().filter_map(|import| import.store().err()).collect();
+    if let Some(error) = failed.first() {
+        tell_of_an_unwritten_record(error);
+    }
+}
+
+fn tell_of_an_unwritten_record(error: &str) {
+    push_info(&format!("{} {error}", crate::lang::tr(
+        "Open Infra kon deze import niet vastleggen; GIS_IMPORT_REMOVE kan hem niet verwijderen:",
+        "Open Infra could not record this import; GIS_IMPORT_REMOVE cannot remove it:",
+    )));
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Removal {
     pub(crate) removed: usize,
+    pub(crate) handed_over: BTreeMap<String, usize>,
+    pub(crate) without_contact_details: usize,
+    pub(crate) may_have_been_shared: bool,
+    pub(crate) unreadable_imports: Vec<String>,
     pub(crate) layers: Vec<String>,
     pub(crate) changed: Vec<Handle>,
     pub(crate) linked: Vec<Handle>,
@@ -3567,16 +3831,39 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let mut import = import.clone();
     import.drop_folders();
-    let elements = import.elements();
+    let (mut imports, mut unreadable) = (Vec::new(), Vec::new());
+    for id in ImportRecord::ids()?.into_iter().filter(|id| *id != import.id) {
+        match ImportRecord::read(&id) {
+            Ok(other) => imports.push(other),
+            Err(_) => unreadable.push(id),
+        }
+    }
+    let of_the_same_source = imports.iter().any(|other| other.source == import.source);
+    let others = imports.len();
+    imports.push(import.clone());
+    let before = imports.clone();
+    let handed = hand_over(&mut imports, &import.handles().into_iter().collect(), |at| at < others);
+    let elements = imports[others].elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
         IMPORTED.set(true);
-        let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| erase_unchanged(Some(layers), &elements))?;
+        let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| {
+            let erased = erase_unchanged(Some(layers), &elements)?;
+            give_their_new_values(layers, &label, &handed, &mut imports[..others])?;
+            Ok(erased)
+        })?;
+        for (other, _) in imports[..others].iter().zip(&before).filter(|(now, before)| now != before) {
+            other.store()?;
+        }
         let mut removal = Removal {
             removed: erased.removed.len(),
             changed: erased.changed,
             linked: erased.linked.iter().map(|(handle, _)| *handle).collect(),
             refused: erased.refused.iter().map(|(handle, _)| *handle).collect(),
+            handed_over: handed.to.iter().map(|(heir, handles)| (format!("{} ({})", imports[*heir].name(), imports[*heir].id), handles.len())).collect(),
+            without_contact_details: handed.without_contact_details(),
+            may_have_been_shared: !import.unrecorded && !import.notes_what_it_shares && handed.to.is_empty() && !erased.removed.is_empty() && (of_the_same_source || import.service().is_some()),
+            unreadable_imports: if erased.removed.is_empty() { Vec::new() } else { unreadable },
             ..Removal::default()
         };
         let mut seen = HashSet::new();
@@ -3605,7 +3892,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         if left.is_empty() {
             import.delete()?;
         } else {
-            let mut rest = import.clone();
+            let mut rest = ImportRecord { shared: Vec::new(), ..import.clone() };
             rest.set_elements(&left);
             rest.follow(&renamed);
             rest.write()?;
@@ -3779,11 +4066,9 @@ pub(crate) fn remove_recorded(label: &str, handles: &[Handle], as_drawn: impl Fn
 
 fn forget_removed(imports: Vec<ImportRecord>, gone: &HashSet<Handle>) {
     for mut import in imports {
-        let elements = import.elements();
-        if elements.iter().any(|(handle, _)| gone.contains(handle)) {
-            let rest: Vec<_> = elements.into_iter().filter(|(handle, _)| !gone.contains(handle)).collect();
-            import.set_elements(&rest);
-            let _ = if rest.is_empty() { import.delete() } else { import.write() };
+        if import.handles().iter().any(|handle| gone.contains(handle)) {
+            import.drop_elements(gone);
+            let _ = import.store();
         }
     }
 }
@@ -3928,6 +4213,18 @@ struct SourceWrite {
     drawn_on: BTreeMap<String, Vec<Handle>>,
     asked: BTreeMap<String, Vec<Handle>>,
     credits: Vec<String>,
+    shared: Vec<(Handle, Option<String>, Vec<String>)>,
+}
+
+impl SourceWrite {
+    fn take_credits(&mut self) {
+        CREDITED_WRITES.with(|open| for credited in open.borrow_mut().iter_mut() {
+            credited.held_by_import = true;
+            if !credited.credits.iter().all(|credit| self.credits.contains(credit)) {
+                add_credits(&mut self.credits, credited.credits.iter().cloned());
+            }
+        });
+    }
 }
 
 impl StepImports {
@@ -3944,13 +4241,20 @@ impl StepImports {
             if let Some(asked) = &origin.asked {
                 write.asked.entry(asked.clone()).or_default().push(handle);
             }
-            CREDITED_WRITES.with(|open| for credited in open.borrow_mut().iter_mut() {
-                credited.held_by_import = true;
-                if !credited.credits.iter().all(|credit| write.credits.contains(credit)) {
-                    add_credits(&mut write.credits, credited.credits.iter().cloned());
-                }
-            });
+            write.take_credits();
         }
+    }
+
+    fn shares(&mut self, source: &str, origin: &Origin, label: &str, elements: Vec<(Handle, Option<String>, Vec<String>)>) {
+        if elements.is_empty() {
+            return;
+        }
+        let write = self.sources.entry((source.trim().to_owned(), origin.service.clone())).or_default();
+        if write.label.is_empty() {
+            label.clone_into(&mut write.label);
+        }
+        write.shared.extend(elements);
+        write.take_credits();
     }
 
     fn take_back(&mut self, handles: &[Handle]) {
@@ -3974,13 +4278,18 @@ impl StepImports {
         let mut drawing = None;
         let at = chrono::Utc::now().timestamp();
         for ((source, service), write) in self.sources {
-            if write.layers.is_empty() && write.drawn.is_empty() {
+            if write.layers.is_empty() && write.drawn.is_empty() && write.shared.is_empty() {
                 continue;
             }
             let group = record.group_name(&source, &mut drawing);
-            if let Some((first, _)) = write.drawn.first() {
+            let id = match (write.drawn.first(), write.shared.first()) {
+                (Some((first, _)), _) => Some(format!("{:X}", u64::from(*first))),
+                (None, Some((first, ..))) => Some(ImportRecord::id_beside(*first)),
+                (None, None) => None,
+            };
+            if let Some(id) = id {
                 let mut import = ImportRecord {
-                    id: format!("{:X}", u64::from(*first)),
+                    id,
                     source,
                     group: group.clone(),
                     label: write.label,
@@ -3989,6 +4298,8 @@ impl StepImports {
                     layers: listings(write.drawn_on),
                     asked: listings(write.asked),
                     service,
+                    shared: SharedElements::grouped(write.shared),
+                    notes_what_it_shares: true,
                     ..ImportRecord::default()
                 };
                 let (elements, looks) = drawn_as_read(&write.drawn);
@@ -3996,10 +4307,7 @@ impl StepImports {
                 import.looks = listings(looks);
                 if let Err(error) = import.write() {
                     CREDITS_DUE.with(|due| add_credits(&mut due.borrow_mut(), import.credits));
-                    push_info(&format!("{} {error}", tr(
-                        "Open Infra kon deze import niet vastleggen; GIS_IMPORT_REMOVE kan hem niet verwijderen:",
-                        "Open Infra could not record this import; GIS_IMPORT_REMOVE cannot remove it:",
-                    )));
+                    tell_of_an_unwritten_record(&error);
                 }
             }
             queue_layer_group(&group, write.layers.into_values());
@@ -4388,6 +4696,11 @@ pub(crate) fn add_imported_entities(label: &str, group: &str, entities: Vec<Enti
         return Ok(Refreshed::default());
     }
     with_import_layers(label, Some(group), |layers| layers.write_entities(entities, position))
+}
+
+pub(crate) fn note_as_shared(label: &str, group: &str, standing: Vec<Handle>) {
+    let elements = standing.into_iter().map(|handle| (handle, None, Vec::new())).collect();
+    step_imports(|imports| imports.shares(group, &Origin::default(), label, elements));
 }
 
 pub(crate) fn append_entities(label: &str, group: Option<&str>, entities: Vec<EntityType>, originals: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
@@ -6850,6 +7163,41 @@ mod layer_group_tests {
             assert_eq!((two.drawn.len(), two.replaced + two.gone), (1, 0));
             assert_eq!(place("one/wfs", &[50.0]).gone, 1);
             assert_eq!(drawing.doc.lock().unwrap().model_space_entities().count(), 4);
+        });
+    }
+
+    #[test]
+    fn removing_an_import_leaves_what_another_import_delivers_too() {
+        in_drawing(143_025, |drawing| {
+            ensure_layer("GIS-KABEL", Color::from_index(7));
+            let place = |number: &str, contact: &str, about: &str, xs: &[f64]| {
+                let cable = |x: &f64| crate::emit::polyline(&[[*x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-KABEL", 1.0, Some(&data(&[("gmlId", &format!("cable{x}")), ("meldnummer", number), ("contact", contact), ("omschrijving", about)])));
+                let label = format!("KLIC {number}");
+                let delivery = Delivery { service: Service::Named(label.clone()), asked: vec![refresh::EVERYTHING.into()], ..Delivery::placed(Position::made_in_the_drawing()) };
+                refresh_import(&label, KLIC_GROUP, xs.iter().map(cable).collect(), &delivery).unwrap()
+            };
+            let standing = || {
+                let doc = drawing.doc.lock().unwrap();
+                let mut cables: Vec<String> = doc.model_space_entities().map(|cable| ["gmlId", "meldnummer", "contact", "omschrijving"].map(|key| crate::object_data::value(cable, key).unwrap_or("-").to_owned()).join(" ")).collect();
+                cables.sort();
+                cables
+            };
+            let remove = |number: &str| {
+                let removal = remove_import(ImportRecord::all().iter().find(|import| import.label == format!("KLIC {number}")).unwrap()).unwrap();
+                (removal.removed, removal.without_contact_details)
+            };
+            place("A", "x", "old", &[10.0, 20.0, 30.0]);
+            place("B", "x", "old", &[20.0, 30.0, 40.0]);
+            assert!(place("C", "y", "other", &[30.0]).drawn.is_empty());
+            assert_eq!(counted(&ImportRecord::all()).iter().map(|import| import.elements).sum::<usize>(), 7);
+            assert_eq!(place("A", "x", "new", &[10.0, 20.0, 30.0]).updated, 3);
+
+            assert_eq!(remove("A"), (1, 1));
+            assert_eq!(standing(), ["cable20 B x old", "cable30 C - other", "cable40 B x old"]);
+            assert_eq!(remove("C"), (0, 1));
+            assert_eq!(standing(), ["cable20 B x old", "cable30 B - old", "cable40 B x old"]);
+            assert_eq!(remove("B"), (3, 0));
+            assert!(standing().is_empty() && ImportRecord::all().is_empty());
         });
     }
 
