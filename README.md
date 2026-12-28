@@ -3,8 +3,8 @@
 [Our vision](vision.md) · [Onze visie](vision.nl.md)
 
 [![Release](https://img.shields.io/github/v/release/OpenAEC-Foundation/Open-Infra-Studio?label=release)](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/latest)
-[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.52-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
-[![Plugin API](https://img.shields.io/badge/plugin%20API-81-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
+[![Open CAD Studio](https://img.shields.io/badge/Open%20CAD%20Studio-v2026.53-2196dc)](https://github.com/HakanSeven12/OpenCADStudio)
+[![Plugin API](https://img.shields.io/badge/plugin%20API-108-6db7ed)](https://github.com/HakanSeven12/OpenCADStudio/tree/master/crates/ocs_plugin_api)
 [![NLCS](https://img.shields.io/badge/NLCS-5.02-98c379)](https://www.nlcs.nl)
 [![Licence](https://img.shields.io/badge/licence-GPL--3.0--only-lightgrey)](LICENSE)
 
@@ -593,6 +593,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
+| v2026.53 (API 108) | [v2026.53.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.0) |
 | v2026.52 (API 81) | [v2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5) |
 | v2026.51 (API 66) | [v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |
@@ -636,7 +637,7 @@ The test set in [`tests/`](tests) covers 16 locations: Dutch cities, a polder, t
 - AHN5 gaps;
 - one IMKL colour.
 
-`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.52 release tag. `scripts/check_host_api.py` checks that this is a released host and that the rest of the build matches it.
+`Cargo.toml` and `civiel/Cargo.toml` pin `ocs_plugin_api` to the Open CAD Studio v2026.53 release tag. `scripts/check_host_api.py` checks that this is a released host and that the rest of the build matches it.
 
 A new Open CAD Studio release needs no one to notice it. Every hour the `host-pin` workflow looks for one and opens a draft pull request, made with `scripts/pin_host.py`. That pull request moves the pin, `Cargo.lock`, `api_version` and the wire-schema hash, sets the next version and adds release notes. Its text says what to check in the new host before it is marked ready, and shows the failure if the plugins do not build or pass their tests against it. Until it merges, `main` stays on its own host and can still release for it. The build runs in a job without write access or secrets and hands over only the allow-listed files it may change; a second job checks them on a fresh checkout and opens the pull request. When a new version reaches `main` (from this pull request or a release pull request), `release-tag.yml` tags it, and that tag starts the release as a tag pushed by hand does. Both workflows use the repository secret `HOST_PIN_TOKEN`, because a pull request or tag made with `GITHUB_TOKEN` starts no workflows. Without it, `host-pin` pushes the branch and opens an issue instead of the pull request, and `release-tag` fails with a message instead of tagging.
 
