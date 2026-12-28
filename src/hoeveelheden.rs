@@ -32,6 +32,7 @@ pub struct Row {
     pub volume: Option<f64>,
     pub closed: usize,
     pub symbols: usize,
+    pub bodies: usize,
     pub duplicates: usize,
     pub duplicate_length: f64,
     pub klic_detail: bool,
@@ -77,7 +78,7 @@ impl Row {
         }
         if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "T" {
+        } else if self.length > 0.0 && self.element != "T" && self.bodies * 2 < self.count {
             (self.length, "m")
         } else {
             (self.count as f64, "st")
@@ -1534,6 +1535,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             continue;
         }
         row.count += 1;
+        row.bodies += usize::from(matches!(e, EntityType::Mesh(_)));
         if closed {
             row.closed += 1;
         }
@@ -1575,6 +1577,7 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
         if let Some(v) = r.volume { *e.volume.get_or_insert_default() += v; }
         e.closed += r.closed;
         e.symbols += r.symbols;
+        e.bodies += r.bodies;
         e.duplicates += r.duplicates;
         e.duplicate_length += r.duplicate_length;
         if r.element == "A" {
