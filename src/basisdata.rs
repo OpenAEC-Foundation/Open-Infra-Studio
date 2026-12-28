@@ -6,7 +6,7 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::bridge::{self, Target};
 use crate::emit;
-use crate::gis::crs::XY;
+use crate::gis::crs::{self, XY};
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Feature, Rect};
 use crate::gis::{bgt, imkl, klic, ogcapi};
@@ -30,11 +30,11 @@ impl Default for NlcsOptions {
 }
 
 impl NlcsOptions {
-    fn delivery(&self, area: Rect, asked: Vec<String>) -> bridge::Delivery {
-        bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::default() }
+    fn delivery(&self, area: Rect, asked: Vec<String>, position: crs::Position) -> bridge::Delivery {
+        bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::placed(position) }
     }
 
-    fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
+    pub(crate) fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
         mm * self.scale / 1000.0 * unit_factor
     }
 }
@@ -74,15 +74,15 @@ impl Batch {
         Ok((refreshed, self.layers.len()))
     }
 
-    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, asked: Vec<String>, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(usize, usize), String> {
+    pub(crate) fn write_with(self, label: &str, group: &str, credit: String, asked: Vec<String>, position: crs::Position, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(bridge::Refreshed, usize), String> {
         bridge::credited(label, [credit], || bridge::with_import_layers(label, Some(group), |layers| {
             for spec in self.layers.values() {
                 bridge::ensure_nlcs_layer(spec);
             }
             layers.asks(&asked);
-            let handles = layers.write_entities(self.entities)?;
+            let written = layers.write_entities(self.entities, position)?;
             finish(layers)?;
-            Ok((handles.len(), self.layers.len()))
+            Ok((written, self.layers.len()))
         }))
     }
 }
@@ -152,7 +152,7 @@ pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn 
 
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
     let drawn = bgt_draw(site, data, opt, &HashMap::new())?;
-    let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt));
+    let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt), crs::position("EPSG:28992", &site.crs));
     let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), &delivery)?;
     Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped)))
 }
@@ -190,12 +190,12 @@ pub(crate) fn bgt_place_with(
     finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<BgtKey>) -> Result<(), String>,
 ) -> Result<String, String> {
     let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt, within)?;
-    let (n, layers) = if batch.entities.is_empty() {
-        (0, 0)
+    let (written, layers) = if batch.entities.is_empty() {
+        (bridge::Refreshed::default(), 0)
     } else {
-        batch.write_with(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), bgt_asked(data, opt), |layers| finish(layers, &prepared))?
+        batch.write_with(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), bgt_asked(data, opt), crs::position("EPSG:28992", &site.crs), |layers| finish(layers, &prepared))?
     };
-    Ok(bgt_summary(data, n, layers, unmapped))
+    Ok(written.tell(bgt_summary(data, written.in_drawing(), layers, unmapped)))
 }
 
 pub(crate) fn bgt_marker(opt: &NlcsOptions, unit_factor: f64) -> f64 {
@@ -360,7 +360,7 @@ pub fn cadastre_place(site: &Site, data: &Cadastre, opt: &NlcsOptions) -> Result
         batch.push(&text_spec, vec![emit::text(at, &number, opt.paper(1.8, f), emit::readable(rot), &text_spec.name, d.as_ref())]);
     }
     let asked = ["kadastralegrens", "perceel"].into_iter().take(if opt.labels { 2 } else { 1 }).map(str::to_owned).collect();
-    let (refreshed, _) = batch.refresh(crate::lang::tr("Kadastrale kaart (NLCS)", "Cadastral map (NLCS)"), "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked))?;
+    let (refreshed, _) = batch.refresh(crate::lang::tr("Kadastrale kaart (NLCS)", "Cadastral map (NLCS)"), "Kadaster", "BRK kadastrale kaart (Kadaster, CC BY 4.0)".into(), &opt.delivery(site.drawing_rect(f), asked, crs::position("EPSG:28992", &site.crs)))?;
     Ok(refreshed.tell(crate::lang::tr_format!("Kadastrale kaart: {} grenzen en {} perceelnummers ({} elementen) op {}.", "Cadastral map: {} boundaries and {} parcel numbers ({} entities) on {}.", data.boundaries.len(), data.parcels.len(), refreshed.in_drawing(), line_spec.name)))
 }
 
@@ -381,17 +381,8 @@ impl Default for KlicOptions {
     }
 }
 
-pub fn last_klic() -> Option<std::path::PathBuf> {
-    let p = std::fs::read_to_string(crate::gis::servers::config_dir().join("laatste-klic.txt")).ok()?;
-    let p = std::path::PathBuf::from(p.trim());
-    p.exists().then_some(p)
-}
-
 pub fn klic(site: &Site, path: &Path, opt: &KlicOptions) -> Result<String, String> {
-    let lev = klic::read(path)?;
-    let dir = crate::gis::servers::config_dir();
-    let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("laatste-klic.txt"), path.to_string_lossy().as_bytes()));
-    klic_place(site, &lev, opt)
+    klic_place(site, &klic::read(path)?, opt)
 }
 
 pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Result<String, String> {
@@ -479,13 +470,14 @@ pub fn klic_place(site: &Site, lev: &klic::Levering, opt: &KlicOptions) -> Resul
         clipped: o.clip,
         unrecorded,
         on_its_earlier_layer: klic_unrecorded::on_its_earlier_layer,
-        ..bridge::Delivery::default()
+        ..bridge::Delivery::placed(crs::position("EPSG:28992", &site.crs))
     };
     let (refreshed, layers) = batch.refresh(&label, bridge::KLIC_GROUP, format!("KLIC-levering {} (Kadaster)", lev.meldnummer), &delivery)?;
     let mut extra = lev.lies_elsewhere(site)? + &klic::before_digging(&precautions, o.object_data) + &lev.told(&drawn, klic::View::Plan) + &standing.told + &kept_labels;
     if !lev.extras.attachments.is_empty() {
         extra.push_str(&format!(" {} {}.", lev.extras.attachments.len(), crate::lang::tr("bijlagen: open ze op de pagina BGT · Kadaster · KLIC", "attachments: open them on the BGT · Kadaster · KLIC page")));
     }
+    crate::klic_file::remember(lev);
     let (total, in_file) = (drawn.total(), lev.with_a_place());
     Ok(refreshed.tell(crate::lang::tr_format!("KLIC {}: {total} van de {in_file} objecten getekend → {} elementen op {layers} NLCS-lagen ({} netbeheerders).{extra}", "KLIC {}: {total} of the {in_file} objects drawn → {} entities on {layers} NLCS layers ({} network operators).{extra}", lev.meldnummer, refreshed.in_drawing(), lev.operators.len())))
 }

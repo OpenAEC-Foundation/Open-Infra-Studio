@@ -50,7 +50,7 @@ fn partially_readable_landxml_keeps_the_complete_original_success_message() {
     );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
     assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
-    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen.", "partial.xml: 1 points — 3 entities."));
+    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen. Het coördinatenstelsel van het bestand is niet bekend.", "partial.xml: 1 points — 3 entities. The coordinate system of the file is not known."));
 }
 
 #[test]

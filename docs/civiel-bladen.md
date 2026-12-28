@@ -139,7 +139,7 @@ The result (`ID=`) reports `bijgewerkt`, `verwijderd` and `ongewijzigd`.
 
 `CIV_IFC` / `GIS_IFC` leave the sheets out: every sheet part carries the object data `bladen=<set>`. That covers the view frames, match lines, sheet profile views and, in a large drawing read through the shared view, the paper-space parts too. The export reports them under "tekenblad en profielkader".
 
-Labels are exported as `IfcAnnotation`: texts as TEXT, ticks, crosses and slope arrows as annotation lines. Their object data (`label`, `bron`, `vingerafdruk`) goes into the `OpenInfra_ObjectData` property set. With `TEKST=nee` a label goes as a whole, its lines included.
+Labels are exported as `IfcAnnotation`: texts as TEXT, ticks, crosses and slope arrows as annotation lines. Their object data (`label`, `bron`, `vingerafdruk`) goes into the `OpenInfra_ObjectData` property set. With `TEKST=nee` a label goes as a whole, its lines included. The labels `pvi` and `hellingen` are part of a drawn profile and stay out of the exports with it.
 
 ## Limits
 

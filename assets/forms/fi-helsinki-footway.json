@@ -2,9 +2,9 @@
   "attribution": "Lähde: Helsingin kaupungin yleisten alueiden rekisteri, Helsingin kaupunkiympäristön toimiala / Rakennetun omaisuuden hallinta",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:03:22.932736255+01:00",
-    "digest": "01c7ec659d628930",
+    "by": "checker-gap-108",
+    "checked": "2026-12-26T17:38:15.005637888+01:00",
+    "digest": "f317a5a44f345e54",
     "expect": {
       "values": [
         {
@@ -50,7 +50,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "repair-gap-11",
   "form": 1,
   "id": "fi-helsinki-footway",
   "label": {
@@ -160,9 +160,13 @@
     "en": "Footways and shared paths (Helsinki)",
     "fi": "Jalankulkualueet ja puistokäytävät (Helsinki)"
   },
+  "note": {
+    "en": "The city says that its data has gaps and errors. Where it does not know the paving, it writes down a standard one, and the drawing does not show where: check the paving on site before you count it. Some edges were only roughly fitted from aerial photos. The status is unknown, because the city also updates this register from plans. Paths on a bridge are drawn like all others, also where they lie over another path; the drawing does not tell them apart. Cycle paths are in the source “Cycleways (Helsinki)”. Squares, stairs, nature trails, rescue routes and bridle paths are missing.",
+    "nl": "De stad zegt dat haar gegevens gaten en fouten bevatten. Waar ze de verharding niet kent, vult ze een standaardsoort in, en de tekening laat niet zien waar: controleer de verharding ter plaatse voordat je telt. Een deel van de randen is maar ruw overgenomen van luchtfoto's. De status is onbekend, omdat de stad dit register ook bijwerkt vanaf plannen. Paden op een brug zijn getekend als alle andere, ook waar ze over een ander pad liggen; de tekening maakt geen verschil. Fietspaden staan in de bron “Fietspaden (Helsinki)”. Pleinen, trappen, natuurpaden, reddingsroutes en ruiterpaden ontbreken."
+  },
   "provider": "Helsingin kaupunki",
   "request_crs": "EPSG:3067",
-  "revision": 2,
+  "revision": 3,
   "subject": "roads",
   "technique": "wfs",
   "terms": {

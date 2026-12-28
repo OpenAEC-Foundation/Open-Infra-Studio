@@ -107,10 +107,15 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
             ));
         }
         for (i, l) in net.leidingen.iter().enumerate() {
-            let pro = format!("{}{:.0}", material(l.materiaal), l.dn);
-            profiles.entry(pro.clone()).or_insert_with(|| {
-                format!("{pro};{};RND;{:.0};;;;{}\n", material(l.materiaal), l.materiaal.binnen(l.dn), field(&format!("{} DN {:.0}", l.materiaal.label(), l.dn)))
-            });
+            let (pro, size, note) = match &l.vorm {
+                None => (format!("{}{:.0}", material(l.materiaal), l.dn), format!("RND;{:.0};", l.materiaal.binnen(l.dn)), format!("{} DN {:.0}", l.materiaal.label(), l.dn)),
+                Some(vorm) => {
+                    let height = vorm.hoogte.map(|h| n(h, 0)).unwrap_or_default();
+                    let shape = if vorm.hydx().is_empty() { &vorm.soort } else { vorm.hydx() };
+                    (format!("{}{shape}{:.0}x{height}", material(l.materiaal), l.dn), format!("{};{:.0};{height}", vorm.hydx(), l.dn), l.label())
+                }
+            };
+            profiles.entry(pro.clone()).or_insert_with(|| format!("{pro};{};{size};;;{}\n", material(l.materiaal), field(&note)));
             vrb.push_str(&format!(
                 "{};{};{};{};{};{};{};OPN;{};{};;{};{};;;;;{}\n",
                 pipes[k][i],
