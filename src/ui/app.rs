@@ -1044,6 +1044,7 @@ pub struct App {
     placed: bool,
     saved_draft_base: Option<Site>,
     has_site: bool,
+    storing_site: Option<Job<&'static str>>,
     message: Option<(bool, String)>,
     map: MapView,
     fit_pending: bool,
@@ -1580,6 +1581,7 @@ impl App {
             placed: false,
             saved_draft_base: site,
             fit_pending: true,
+            storing_site: None,
             message: None,
             loc: LocationPage::default(),
             raster: RasterPage { server: None, menu: None, caps_job: None, layer: None, filter: String::new(), format: "image/png".into(), resolution: 0.25, fade: 0, preview: None, preview_texture: None, preview_job: None, run: None, question: None },
@@ -1634,6 +1636,10 @@ impl App {
             Ok(()) => self.placed = true,
             Err(e) => self.err(e),
         }
+    }
+
+    pub(super) fn store_site(&mut self, site: Site, stored: &'static str) {
+        self.storing_site = Some(Job::spawn(tr("Bezig…", "Working…"), move |_| bridge::save_site(&site).map(|_| stored)));
     }
 
     pub(super) fn sync_site(&mut self, site: Option<Site>) {
@@ -2938,7 +2944,7 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.nlcs.imkl_colors, tr("IMKL-themakleuren in plaats van NLCS-kleuren", "Use IMKL theme colours instead of NLCS colours"));
-                    if ui.button(tr("Importgebied op deze levering zetten", "Set import area to this delivery")).clicked() {
+                    if ui.add_enabled(self.storing_site.is_none(), egui::Button::new(tr("Importgebied op deze levering zetten", "Set import area to this delivery"))).clicked() {
                         if let Some(b) = klic_extent(&lev) {
                             let mut s = site.clone();
                             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
@@ -2948,15 +2954,8 @@ impl App {
                             } else {
                                 s.set_size_in_metres(((b[2] - b[0]) + 40.0).ceil(), ((b[3] - b[1]) + 40.0).ceil());
                                 s.label = format!("KLIC {}", lev.meldnummer);
-                                match bridge::save_site(&s) {
-                                    Ok(s) => {
-                                        self.draft = s;
-                                        self.fit_pending = true;
-                                        self.nlcs.fetched = None;
-                                        self.ok(tr("Importgebied aangepast aan de KLIC-levering.", "Import area updated to match the KLIC delivery."));
-                                    }
-                                    Err(e) => self.err(e),
-                                }
+                                self.nlcs.fetched = None;
+                                self.store_site(s, tr("Importgebied aangepast aan de KLIC-levering.", "Import area updated to match the KLIC delivery."));
                             }
                         }
                     }
@@ -4207,6 +4206,14 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
+        match poll(&mut self.storing_site) {
+            Some(Ok(stored)) => {
+                self.reload_site();
+                self.ok(stored);
+            }
+            Some(Err(e)) => self.err(e),
+            None => {}
+        }
         let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
         self.raster_polled(now.as_ref());
