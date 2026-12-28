@@ -659,7 +659,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_TIN",
         doc: "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE) from AHN in the project area, the survey points, the selection, a point cloud or a layer. status N makes a design surface.",
-        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface"), REPLACES, ABOVE, BELOW],
+        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("roles", "ROLLEN", Ty::Text, "Survey points only: AUTO for table roles or GRD:punt;FL:breuklijn;TREE:weg. Use SELECTIE to limit to selected points."), k("code_table", "CODETABEL", Ty::Text, "Survey code table with optional tin roles"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface"), REPLACES, ABOVE, BELOW],
     },
     Cmd {
         name: "CIV_TERRAIN_ORDER",
@@ -755,7 +755,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_BAG3D",
-        doc: "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2): roof and wall meshes per building. style mooi (roof colours from the aerial photo, walls by building year, windows per storey), maquette (white model), realistisch (two plain colours) or nlcs (layer colours).",
+        doc: "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2): roof and wall meshes per building, a closed outline for a building without a model, underpass ceilings on a layer of their own. Each building carries its data (heights in m NAP, floors, homes, volume, roof and wall areas, roof directions, reliability, year measured); a clearance under a building says whether it was measured or assumed. The answer counts what has no model, is a plain block, may be wrong or changed since measured. style mooi (roof colours from the aerial photo, walls by building year, windows per storey), maquette (white model), realistisch (two plain colours) or nlcs (layer colours).",
         args: &[k("lod", "LOD", Ty::Choice(&["1.2", "1.3", "2.2"]), "Level of detail"), k("max", "MAX", Ty::Int, "Most buildings"), k("style", "STIJL", STYLE, "Look"), k("windows", "RAMEN", Ty::Bool, "false: plain facades without windows")],
     },
     Cmd { name: "CIV_AERIAL_TERRAIN", doc: "The AHN ground of the project area as a 3D surface coloured by the PDOK aerial photo.", args: &[k("cell", "CEL", Ty::Num, "Grid cell (m)")] },
@@ -772,7 +772,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_KLIC3D",
-        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), in IMKL colours. Without path the delivery imported last (not in managed mode).",
+        doc: "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), in IMKL colours. Without path the one delivery that is in this drawing (not in managed mode); with none or several in it, or its file gone, the answer asks for the path. Where no ground height is known within 80 m a cable is not drawn: a text stands there and the answer names it.",
         args: &[w("path", Ty::Path, "KLIC delivery: the Kadaster zip, or its extracted GI_gebiedsinformatielevering_*.xml"), k("scale", "VERGROOT", Ty::Num, "Thicken the tubes for overview pictures")],
     },
     Cmd {

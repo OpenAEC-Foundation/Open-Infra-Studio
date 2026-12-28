@@ -1473,6 +1473,25 @@ def compared_versions(root):
     assert unrelated["geen_gedeelde_identiteit"] and not unrelated["rijen"], unrelated["telling"]
 
 
+def loose_elements_of_two_versions(root):
+    first, second = root / "first.dwg", root / "second.dwg"
+    versions = {first: ("LINE 0,0 10,0 ", "LINE 40,0 44,0 ", "CIRCLE 0,40 2", "LINE 200,0 204,0 "),
+                second: ("LINE 0,0 12,0 ", "LINE 47,0 43,0 ", "CIRCLE 5,40 2", "LINE 300,0 304,0 ", "LINE 400,0 404,0 ")}
+    for path, drawn in versions.items():
+        with drawing(root) as (send, _):
+            for command in drawn:
+                assert send("run", cmd=command)["status"] == "completed", command
+            send("save", path=str(path))
+    with drawing(root, first) as (send, command):
+        command(f"CIV_COMPARE MET={second} TEKENEN=nee", "loose", part=None)
+        data = compared(root, "loose")
+    listed = (root / "first_vergelijking.csv").read_text(encoding="utf-8-sig").splitlines()[1:]
+    assert {k: n for k, n in data["telling"]["los"].items() if n} == {"nieuw": 2, "gewijzigd": 3, "vervallen": 1} and len(listed) == 6, (data["telling"]["los"], listed)
+    changed = [row for row in data["rijen"] if row["wijziging"] == "gewijzigd"]
+    assert sorted(round(row["verplaatst_m"] or 0, 3) for row in changed) == [0, 3, 5], changed
+    assert any(re.search(r"10[,.]00 → 12[,.]00 m", word) for row in changed for word in row["wijzigingen"]), changed
+
+
 def sheets_belong_to_their_axis(root):
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -1514,7 +1533,7 @@ SHEETS = (sheets_belong_to_their_axis, sheet_active_draws_in_model)
 IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,
-            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions, gullies_left_by_the_kerb)
+            design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions, loose_elements_of_two_versions, gullies_left_by_the_kerb)
 LIBRARY = (exploded_edges, edited_routes, reused_instance, different_item_same_id, moved_branch, moved_hatch, separate_networks)
 
 

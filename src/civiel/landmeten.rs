@@ -6,7 +6,7 @@ use ocs_plugin_api::host::codec::{entities::TextHorizontalAlignment, CadDocument
 
 use super::heights::{HeightReference, HeightReferences};
 use super::{data_value, record, v3, Ctx, Maaiveld, Out};
-use crate::gis::crs::{HeightUnit, XY};
+use crate::gis::crs::{self, HeightUnit, XY};
 use crate::hoogte::nap;
 use crate::lang::{tr, tr_format};
 use crate::nlcs::Element;
@@ -295,8 +295,8 @@ pub(crate) fn draw_observations<'a>(
     Ok(count)
 }
 
-pub(super) fn from_a_file(name: &str, complete: bool, labels: bool) -> crate::bridge::Delivery {
-    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles(name.to_owned()), complete, labels, ..Default::default() }
+pub(super) fn from_a_file(name: &str, complete: bool, labels: bool, position: crs::Position) -> crate::bridge::Delivery {
+    crate::bridge::Delivery { service: crate::bridge::Service::OneOfFiles(name.to_owned()), complete, labels, ..crate::bridge::Delivery::placed(position) }
 }
 
 fn from_codes(e: &EntityType) -> bool {
@@ -342,7 +342,7 @@ pub fn import_referenced(
     let n = draw_referenced(&ctx, &parsed.points, &name, reference, &mut out)?;
     let label = crate::lang::tr_format!("Punten {name}", "Points {name}");
     let (refreshed, coded) = crate::bridge::with_import_undo(&label, || {
-        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(&name, parsed.every_line_read, ctx.opt.point_labels) };
+        let delivery = crate::bridge::Delivery { apart: from_codes, ..from_a_file(&name, parsed.every_line_read, ctx.opt.point_labels, ctx.position_of_unstated_numbers()) };
         let refreshed = out.refresh(&label, "Landmeten", &delivery)?;
         let points = index_points(&refreshed.placed, n);
         let coded = match &table {
@@ -514,6 +514,8 @@ fn yes() -> bool {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct CodeDef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tin: Option<String>,
     pub code: String,
     pub soort: String,
     #[serde(default)]
@@ -742,9 +744,13 @@ pub struct Linework {
 }
 
 pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
+    collect_lines(table, points, None)
+}
+
+pub(super) fn collect_lines(table: &CodeTable, points: &[SurveyPoint], gaps: Option<&HashSet<usize>>) -> Linework {
     let mut lw = Linework::default();
     let mut open: HashMap<(usize, String), usize> = HashMap::new();
-    let mut done: Vec<bool> = Vec::new();
+    let mut interrupted = HashSet::new();
     for (i, p) in points.iter().enumerate() {
         let Some(c) = table.read(&p.code) else {
             if let Some(w) = p.code.split_whitespace().next() {
@@ -759,14 +765,25 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
             CodeKind::Line => {
                 let key = (c.def, c.line.clone());
                 let has = |k: Control| c.controls.contains(&k);
+                let omitted = gaps.is_some_and(|indices| indices.contains(&i));
                 if has(Control::Begin) {
                     open.remove(&key);
+                    interrupted.remove(&key);
+                }
+                if omitted || (gaps.is_some() && p.z.is_none()) {
+                    if has(Control::End) || has(Control::Close) {
+                        open.remove(&key);
+                        interrupted.remove(&key);
+                    } else if omitted || has(Control::Begin) {
+                        open.remove(&key);
+                        interrupted.insert(key);
+                    }
+                    continue;
                 }
                 let f = match open.get(&key) {
                     Some(&f) => f,
                     None => {
                         lw.figures.push(Figure { def: c.def, line: c.line.clone(), nodes: Vec::new(), indices: Vec::new(), names: Vec::new(), closed: false });
-                        done.push(false);
                         open.insert(key.clone(), lw.figures.len() - 1);
                         lw.figures.len() - 1
                     }
@@ -777,9 +794,10 @@ pub fn linework(table: &CodeTable, points: &[SurveyPoint]) -> Linework {
                 fig.nodes.push(([p.e, p.n, p.z.unwrap_or(0.0)], mark));
                 fig.names.push(p.name.clone());
                 if has(Control::Close) {
-                    fig.closed = true;
+                    fig.closed = !interrupted.remove(&key);
                     open.remove(&key);
                 } else if has(Control::End) {
+                    interrupted.remove(&key);
                     open.remove(&key);
                 }
             }
@@ -797,10 +815,12 @@ pub fn arc3(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Vec<[f64; 3]> {
     if cross.abs() < 1e-6 * span * span {
         return vec![b, c];
     }
-    let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
-    let sq = |p: [f64; 3]| p[0] * p[0] + p[1] * p[1];
-    let ux = (sq(a) * (b[1] - c[1]) + sq(b) * (c[1] - a[1]) + sq(c) * (a[1] - b[1])) / d;
-    let uy = (sq(a) * (c[0] - b[0]) + sq(b) * (a[0] - c[0]) + sq(c) * (b[0] - a[0])) / d;
+    let (bx, by) = (b[0] - a[0], b[1] - a[1]);
+    let (cx, cy) = (c[0] - a[0], c[1] - a[1]);
+    let bb = bx * bx + by * by;
+    let cc = cx * cx + cy * cy;
+    let ux = a[0] + (bb * cy - cc * by) / (2.0 * cross);
+    let uy = a[1] + (bx * cc - cx * bb) / (2.0 * cross);
     let r = (a[0] - ux).hypot(a[1] - uy);
     let ang = |p: [f64; 3]| (p[1] - uy).atan2(p[0] - ux);
     let ccw = cross > 0.0;
@@ -1144,11 +1164,11 @@ fn apply_codes_from(
                 let label = format!("Codes {source}");
                 index.extend(match before {
                     Before::Compared { complete } => {
-                        let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(&source, complete, true) };
+                        let delivery = crate::bridge::Delivery { apart: |e| !from_codes(e), ..from_a_file(&source, complete, true, crs::Position::made_in_the_drawing()) };
                         crate::bridge::refresh_own(&label, "Landmeten", out.into_entities(), &delivery)?.placed
                     }
                     Before::Replaced(_) if out.is_empty() => Vec::new(),
-                    Before::Replaced(_) => out.write_from(&label, "Landmeten")?,
+                    Before::Replaced(_) => out.write_from(&label, "Landmeten", crs::Position::made_in_the_drawing())?.drawn,
                 });
             }
             Ok::<_, String>(index)
@@ -1237,6 +1257,11 @@ fn apply_codes_from(
     ))
 }
 
+pub(super) fn place_in_survey() -> impl Fn(Handle) -> (usize, u64) {
+    let surveyed: HashMap<Handle, usize> = crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "punten").flat_map(|(_, _, h)| h).enumerate().map(|(at, h)| (h, at)).collect();
+    move |handle| (surveyed.get(&handle).copied().unwrap_or(usize::MAX), u64::from(handle))
+}
+
 pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let table = CodeTable::load(codes.table.as_deref())?;
@@ -1254,11 +1279,8 @@ pub fn apply_in_drawing(opt: &super::CivielOptions, codes: CodeOptions) -> Resul
     if found.is_empty() {
         return Err(crate::lang::tr("geen meetpunten met een code in de tekening of de selectie", "no survey points with a code in the drawing or the selection").into());
     }
-    let surveyed: HashMap<Handle, usize> = crate::bridge::index_read().into_iter().filter(|(k, _, _)| k == "punten").flat_map(|(_, _, h)| h).enumerate().map(|(at, h)| (h, at)).collect();
-    found.sort_by_key(|(e, _)| {
-        let handle = e.common().handle;
-        (surveyed.get(&handle).copied().unwrap_or(usize::MAX), u64::from(handle))
-    });
+    let place = place_in_survey();
+    found.sort_by_key(|(e, _)| place(e.common().handle));
     let (entities, points): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     super::api::note("punten", points.len());
     let earlier: Option<Vec<EarlierPoint>> = sel.is_empty().then(|| entities.iter().zip(&points).map(|(e, p)| EarlierPoint::read(e, p)).collect());
@@ -1680,7 +1702,7 @@ mod tests {
                 scheiding: "/".into(),
                 lijnnummers: true,
             };
-            let def = |code: &str| CodeDef { code: code.into(), soort: "punt".into(), omschrijving: String::new(), nlcs: None, laag: Some("OI-TEST".into()), symbool: None, attributen: Vec::new() };
+            let def = |code: &str| CodeDef { tin: None, code: code.into(), soort: "punt".into(), omschrijving: String::new(), nlcs: None, laag: Some("OI-TEST".into()), symbool: None, attributen: Vec::new() };
             let table = CodeTable { versie: 1, toelichting: String::new(), stuurcodes, codes: vec![def(""), def("SBM")], bron: "test".into(), waarschuwingen: Vec::new() };
             let points = vec![
                 SurveyPoint { name: "".into(), e: 105000.0, n: 425000.0, z: Some(1.0), code: "123".into() },

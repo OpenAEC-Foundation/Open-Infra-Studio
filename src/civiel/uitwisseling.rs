@@ -212,7 +212,8 @@ pub fn gather(ctx: &Ctx, all: bool, progress: &dyn Fn(String)) -> Result<Model, 
     let index = crate::bridge::index_read();
     let scope = Scope { all, selection };
     let mut ground_warning = None;
-    let mut ground = Ground::new(Box::new(|laid_on| match laid_on.clone().and_then(|was| Maaiveld::find_again(ctx, &doc, &was)) {
+    let terrains = super::levering::Terrains::of(&doc);
+    let mut ground = Ground::new(Box::new(|laid_on| match laid_on.clone().and_then(|was| Maaiveld::find_again(ctx, &terrains, &was)) {
         Ok(g) => Some(g),
         Err(why) => {
             ground_warning = Some(format!("{} ({why})", tr("Maaiveldprofiel weggelaten", "Ground profile omitted")));

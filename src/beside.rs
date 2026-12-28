@@ -150,7 +150,7 @@ impl Way {
             part.as_entity_mut().translate(Vector3::new(by[0], by[1], 0.0));
             part
         })).collect();
-        bridge::entity_batches(parts, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+        bridge::entity_batches(parts, |batch| bridge::update_drawn(label, batch).map(drop))?;
         Ok(tr_format!("Verplaatst tot onder je projectgebied, zodat de kaart er niet overheen komt: {}.", "Moved to below your project area, so that the map does not cover it: {}.", names.join(", ")))
     }
 }

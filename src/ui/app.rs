@@ -2864,7 +2864,7 @@ impl App {
                 let combo = |ui: &mut egui::Ui, id: &str, value: &mut String| {
                     let current = disciplines.iter().find(|d| d.0 == value.as_str()).map(|d| format!("{} — {}", d.0, d.1)).unwrap_or(value.clone());
                     egui::ComboBox::from_id_salt(id).width(260.0).selected_text(current).show_ui(ui, |ui| {
-                        for (c, d) in &disciplines {
+                        for (c, d) in disciplines {
                             ui.selectable_value(value, c.to_string(), format!("{c} — {d}"));
                         }
                     });
@@ -3784,7 +3784,7 @@ impl App {
             });
             group(&mut cols[1], tr("Profielen", "Profiles"), |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(tr("Lengteprofiel: stap", "Longitudinal profile: step"));
+                    ui.label(tr("Lengteprofiel: stap", "Long section: step"));
                     num(ui, &mut o.step, 0.1, 50.0, 0.1, " m");
                     ui.label(tr("overhoging", "vertical exaggeration"));
                     num(ui, &mut o.exaggeration, 1.0, 50.0, 0.5, "×");
@@ -3807,7 +3807,7 @@ impl App {
                     ui.label(tr("per rij", "per row"));
                     ui.add(egui::DragValue::new(&mut o.per_row).range(1..=20));
                 });
-                ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Longitudinal profile or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the longitudinal profile and select it.")).small().weak());
+                ui.label(RichText::new(tr("Selecteer de as in de tekening en kies Lengteprofiel of Dwarsprofielen in het lint; klik dan waar ze komen. Ontwerpprofiel: teken een polylijn in het lengteprofiel en selecteer die.", "Select the alignment in the drawing and choose Long section or Cross sections on the ribbon. Click to place the result. For a design profile, draw a polyline in the long section and select it.")).small().weak());
             });
         });
         civiel::change_settings(&before, o);

@@ -289,15 +289,8 @@ fn source(shown: &Shown) -> String {
     shown.record.origin.as_ref().and_then(|o| o.source.clone()).unwrap_or_else(|| shown.id.to_string()[..8].to_string())
 }
 
-fn template(kind: &Kind) -> Option<&str> {
-    kind.plan.iter().find_map(|p| match p {
-        Plan::Label { text, .. } => Some(text.as_str()),
-        Plan::Hatch | Plan::Outline => None,
-    })
-}
-
 fn named(kind: &Kind, r: &Record, looks: &Looks) -> Option<String> {
-    let words = super::plan::text(kind, template(kind)?, &|n| r.value(kind, n), looks.language);
+    let words = super::plan::label_text(kind, looks.language, &|n| r.value(kind, n));
     (!words.is_empty() && words != "?").then_some(words)
 }
 

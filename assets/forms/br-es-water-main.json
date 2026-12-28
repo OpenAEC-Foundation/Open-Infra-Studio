@@ -2,9 +2,9 @@
   "attribution": "CESAN; GEOBASES, Governo do Estado do Espírito Santo",
   "axis_order": "auto",
   "check": {
-    "by": "opus-check-ground",
-    "checked": "2026-12-22T20:36:37.376930153+01:00",
-    "digest": "093c7e09e040788e",
+    "by": "checker-gap-102",
+    "checked": "2026-12-24T19:06:37.491413234+01:00",
+    "digest": "f350c77f988ba9ec",
     "expect": {
       "count": [
         248,
@@ -25,7 +25,7 @@
         }
       ]
     },
-    "result": "301 objects, 4 pieces of evidence found",
+    "result": "301 objects, 6 pieces of evidence found",
     "sample": {
       "area": [
         364000.0,
@@ -48,7 +48,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-latam2",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "br-es-water-main",
   "label": {
@@ -76,15 +76,18 @@
         "at": "field MATERIAL",
         "says": "PVC"
       },
-      "status": {
-        "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
-        "says": "Representa os segmentos do Sistema de Abastecimento de Água da CESAN que transportam água tratada."
+      "quality": {
+        "at": "field SITUACAO",
+        "says": "CONFIRMADO"
       }
     },
     "identifier": [
       "fid"
     ],
     "identity": "unknown",
+    "keep": [
+      "DIAMETRO"
+    ],
     "kind": "water_main",
     "position": null,
     "properties": {
@@ -93,20 +96,35 @@
         "map": {
           "AÇO": "steel",
           "PEAD": "pe",
-          "PVC": "pvc"
+          "PVC": "pvc",
+          "PVC_DEFOFO": "pvc"
         }
       }
     },
-    "status": {
-      "all": "existing"
+    "quality": {
+      "from": "SITUACAO",
+      "says": [
+        {
+          "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+          "says": "Os vetores com o atributo “Situação” = “Não confirmado” não possuem evidência comprovada in locu de todos os seus atributos"
+        },
+        {
+          "at": "page https://ide.geobases.es.gov.br/catalogue/csw?request=GetRecordById&service=CSW&version=2.0.2&id=825bc346-5693-11eb-808a-005056841014&outputschema=http%3A%2F%2Fwww.isotc211.org%2F2005%2Fgmd&elementsetname=full",
+          "says": "Usuários dos dados para fins de intervenção no subsolo deverão solicitar o cadastro atualizado à Cesan visando prevenir sinistros e danos patrimoniais."
+        }
+      ]
     }
   },
   "name": {
     "en": "Drinking water mains of CESAN, Espírito Santo",
     "pt": "Rede de água tratada da CESAN, Espírito Santo"
   },
+  "note": {
+    "en": "Do not dig or design on this. CESAN says that anyone who works in the ground must ask it for its current records, to prevent accidents and damage. This copy dates from December 2017: newer mains are missing and a main shown here may have been replaced. The source gives no depth and does not say how accurate the lines are. Mains marked NÃO CONFIRMADO (not confirmed, one in six) were not fully verified on site. Pipe size is not shown, because the supplier gives numbers without a unit. The material codes FOFO, FG and FC are not explained and stay unknown. Only mains of CESAN around Vitória are in it, not those in the rest of the state or of other owners.",
+    "nl": "Graaf of ontwerp hier niet op. Wie in de grond werkt, moet volgens CESAN de actuele gegevens bij CESAN zelf opvragen, om ongelukken en schade te voorkomen. Deze kopie is van december 2017: nieuwere leidingen ontbreken en een getekende leiding kan vervangen zijn. De bron geeft geen diepte en zegt niet hoe nauwkeurig de lijnen zijn. Leidingen met NÃO CONFIRMADO (niet bevestigd, één op de zes) zijn niet volledig ter plaatse gecontroleerd. De diameter wordt niet getoond, omdat de leverancier getallen zonder eenheid geeft. De materiaalcodes FOFO, FG en FC zijn niet uitgelegd en blijven onbekend. Alleen leidingen van CESAN rond Vitória staan erin, niet die in de rest van de staat of van andere eigenaren."
+  },
   "provider": "CESAN, via GEOBASES (Governo do Estado do Espírito Santo)",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {

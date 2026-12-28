@@ -13,6 +13,8 @@ use crate::gis::ground_claim::GroundClaim;
 use crate::hoogte::nap;
 use crate::nlcs::Element;
 
+mod roles;
+
 pub type P3 = [f64; 3];
 
 #[derive(Clone)]
@@ -366,7 +368,7 @@ fn heights_in(e: &EntityType, f: f64) -> Vec<P3> {
     }
 }
 
-fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> String {
+fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, all_survey: bool) -> String {
     use crate::lang::tr;
     let mut counted: HashMap<Option<GroundClaim>, HashSet<[i64; 2]>> = HashMap::new();
     for e in doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)) {
@@ -377,7 +379,8 @@ fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64) -> S
         let middle = [0, 1].map(|i| (points.iter().map(|p| p[i]).sum::<f64>() / points.len() as f64 / f * 1000.0).round() as i64);
         counted.entry(GroundClaim::of_heights(e)).or_default().insert(middle);
     }
-    let source = format!("{} {}", selection.len(), tr("geselecteerde elementen", "selected objects"));
+    let label = if all_survey { tr("meetpunten in de tekening", "survey points in drawing") } else { tr("geselecteerde elementen", "selected objects") };
+    let source = format!("{} {}", selection.len(), label);
     let Some(claim) = [GroundClaim::MoreThanGround, GroundClaim::Unstated].into_iter().find(|c| counted.contains_key(&Some(*c))) else { return source };
     let kinds = [Some(GroundClaim::MoreThanGround), Some(GroundClaim::Unstated), Some(GroundClaim::Ground), None];
     let counts: Vec<String> = kinds.iter().filter_map(|kind| Some(format!("{} {}", counted.get(kind)?.len(), kind.map_or(tr("andere", "others"), GroundClaim::heights)))).collect();
@@ -458,6 +461,7 @@ pub enum TinSource {
     Ahn,
     Selection,
     Points,
+    Coded { selected: bool, roles: String, table: Option<std::path::PathBuf> },
     Layer(String),
     Puntenwolk(super::puntenwolk::TinVraag),
     Form(Box<Heights>),
@@ -486,6 +490,12 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let mut sel: HashSet<Handle> = match &source {
         TinSource::Auto | TinSource::Selection => crate::bridge::selection()?.into_iter().collect(),
         TinSource::Ahn | TinSource::Form(_) | TinSource::Puntenwolk(_) => HashSet::new(),
+        TinSource::Coded { selected, .. } => {
+            let only = if *selected { Some(crate::bridge::selection()?.into_iter().collect::<HashSet<_>>()) } else { None };
+            doc.model_space_entities()
+                .filter(|e| only.as_ref().is_none_or(|set| set.contains(&e.common().handle)) && crate::object_data::DrawingPoint::is_survey(e))
+                .map(|e| e.common().handle).collect()
+        }
         TinSource::Points => doc
             .model_space_entities()
             .filter(|e| {
@@ -496,6 +506,9 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
             .collect(),
         TinSource::Layer(name) => doc.model_space_entities().filter(|e| e.common().layer.eq_ignore_ascii_case(name)).map(|e| e.common().handle).collect(),
     };
+    if sel.is_empty() && matches!(source, TinSource::Coded { .. }) {
+        return Err(crate::lang::tr("geen meetpunten voor ROLLEN", "no survey points for ROLLEN").into());
+    }
     if sel.is_empty() && matches!(source, TinSource::Selection | TinSource::Points | TinSource::Layer(_)) {
         return Err(match source {
             TinSource::Points => tr("geen meetpunten (OG-HOOGTEPUNT) of breuklijnen in de tekening", "no survey points (OG-HOOGTEPUNT) or breaklines in the drawing").into(),
@@ -511,7 +524,8 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     let mut claims = Vec::new();
     let mut spacing = opt.ahn_spacing;
     let mut site_edge = None;
-    let mut gaps = String::new();
+    let mut lines = Vec::new();
+    let mut report = String::new();
     let (points, source, provider, vertical) = if sel.is_empty() {
         let (bron, area) = match &source {
             TinSource::Form(h) => (super::Hoogtebron::of_form(&ctx, &h.form, h.layer.as_deref())?, h.area),
@@ -550,19 +564,26 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         }
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let (pts, without_height) = bron.grid_points_in(&ctx, area, used, site_edge.is_some(), progress)?;
-        gaps = without_height;
-        (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned())), bron.reference())
+        report = without_height;
+        (pts, bron.source().claim().after(tr_format!("{} om de {} m", "{} every {} m", bron.label(), spacing)), Some((bron.source().short().to_owned(), bron.attribution().to_owned(), bron.position())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
-        let points = points_from_in(&doc, &sel, ctx.f, &mut references);
+        let points = if let TinSource::Coded { roles, table, .. } = &source {
+            let input = roles::survey(&doc, &sel, ctx.f, &mut references, roles, table.as_deref())?;
+            lines = input.lines;
+            report = input.report;
+            input.points
+        } else {
+            points_from_in(&doc, &sel, ctx.f, &mut references)
+        };
         let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
-        (points, selection_source(&doc, &sel, ctx.f), None, reference)
+        (points, selection_source(&doc, &sel, ctx.f, matches!(source, TinSource::Coded { selected: false, .. })), None, reference)
     };
     progress(tr_format!("Driehoeken maken van {} punten…", "Making triangles from {} points…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;
-    let tin = Tin::build(&points, max_edge)?;
+    let tin = if lines.is_empty() { Tin::build(&points, max_edge)? } else { roles::constrained(&points, &lines, max_edge)? };
     let tin = match site_edge {
         Some(rect) => tin.cut_to(rect).ok_or_else(|| crate::lang::tr("de bron heeft geen hoogtes binnen het projectgebied", "the source has no heights inside the project area").to_owned())?,
         None => tin,
@@ -598,22 +619,23 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
     super::api::note("hoogte_max", zmax / ctx.f);
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let status = faces.name.chars().next().unwrap_or('B').to_string();
-    let credit = provider.as_ref().map(|(_, attribution)| attribution.clone());
-    let handles = crate::bridge::credited(&name, credit, || {
-        let handles = match &provider {
-            Some((group, _)) => out.write_from(&name, group.as_str())?,
-            None => out.write_handles(&name)?,
+    let credit = provider.as_ref().map(|(_, attribution, _)| attribution.clone());
+    let (drawn, replaced) = crate::bridge::credited(&name, credit, || {
+        let written = match provider {
+            Some((group, _, position)) => out.write_from(&name, group.as_str(), position)?,
+            None => crate::bridge::Refreshed { drawn: out.write_handles(&name)?, ..Default::default() },
         };
+        let handles = &written.drawn;
         let new = &handles[..meshes.min(handles.len())];
         crate::bridge::index_add("tin", &status, new, false);
         let replaced = placement.apply(&name, new)?;
-        Ok((handles, replaced))
+        Ok((written, replaced))
     })?;
-    let (handles, replaced) = handles;
+    let handles = &drawn.drawn;
     let written = handles.len();
-    Ok(tr_format!(
-        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}{gaps}",
-        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}{gaps}",
+    Ok(drawn.tell(tr_format!(
+        "{name}: {} punten, {} driehoeken, {} tot {} m{} ({source}) — {written} elementen op {}.{}{}{report}",
+        "{name}: {} points, {} triangles, {} to {} m{} ({source}) — {written} elements on {}.{}{}{report}",
         tin.points.len(),
         tin.triangles.len(),
         nap(zmin / ctx.f, 2),
@@ -622,7 +644,7 @@ pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::lev
         faces.name,
         placement.report(replaced, &handles[..meshes.min(handles.len())]),
         thinned.iter().chain(&claims).map(|n| format!(" {}", n.says())).collect::<String>(),
-    ))
+    )))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -803,7 +825,10 @@ pub(crate) struct TerrainGroups {
 
 impl TerrainGroups {
     pub(crate) fn new(doc: &CadDocument) -> Self {
-        let ids = crate::identity::Identities::read(doc, uuid::Uuid::nil());
+        Self::with(doc, &crate::identity::Identities::read(doc, uuid::Uuid::nil()))
+    }
+
+    pub(crate) fn with(doc: &CadDocument, ids: &crate::identity::Identities) -> Self {
         let mut copies = HashMap::new();
         let mut objects = HashMap::new();
         let mut records = HashMap::<String, (usize, Vec<(Handle, usize)>)>::new();
@@ -1130,7 +1155,7 @@ pub fn volume(opt: &super::CivielOptions, design: Design, ground: Option<Handle>
     let doc = super::document(&["tin"], ground.as_slice())?;
     let against = if design == Design::Auto { Against::Selection } else { Against::Level };
     let compared = volume_surfaces(&doc, against, ground)?;
-    let sources = afgeleid::sources(&doc, &compared.sources());
+    let sources = afgeleid::sources(&super::levering::Terrains::of(&doc), &compared.sources());
     let (design_key, ground_key) = compared.keys();
     let run = super::rerun::key("grondverzet", &format!("{design_key} {ground_key}"));
     let Comparison { ground, design: picked, selected, order, said, .. } = compared;

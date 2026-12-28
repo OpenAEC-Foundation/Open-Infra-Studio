@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east18",
-    "checked": "2026-12-22T20:32:22.909072543+01:00",
-    "digest": "8b1399f4e8b08544",
+    "by": "checker-gap-107",
+    "checked": "2026-12-26T17:04:29.039684085+01:00",
+    "digest": "9803b25478a5599b",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "1 objects, 6 pieces of evidence found",
+    "result": "1 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         -598212,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "cz-ruian-municipality",
   "label": {
@@ -78,10 +78,6 @@
       "properties.name": {
         "at": "field nazev",
         "says": "Název"
-      },
-      "status": {
-        "at": "layer",
-        "says": "Obec"
       }
     },
     "identifier": [
@@ -100,16 +96,17 @@
       "name": {
         "from": "nazev"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Municipalities (Czechia, RÚIAN)"
   },
+  "note": {
+    "en": "The four military areas (vojenský újezd) are drawn as municipalities too. The supplier does not state whether a border is still valid, so the status is unknown.",
+    "nl": "De vier militaire gebieden (vojenský újezd) staan er ook als gemeente in. De leverancier vermeldt niet of een grens nog geldt, dus de status is onbekend."
+  },
   "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
-  "revision": 1,
+  "revision": 2,
   "subject": "admin",
   "technique": "arcgis_layer",
   "terms": {

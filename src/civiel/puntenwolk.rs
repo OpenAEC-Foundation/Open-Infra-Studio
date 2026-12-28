@@ -269,6 +269,13 @@ impl Bron {
         crate::import::followed_by(self.way_out_after(said, command), self.older_edition().unwrap_or_default())
     }
 
+    fn position(&self) -> crs::Position {
+        match &self.site {
+            Some(site) => crs::Placement::current().position_of_a_file(self.crs_from != "project", &self.crs, &site.crs),
+            None => crs::Position::not_known(),
+        }
+    }
+
     pub fn crs_label(&self) -> String {
         if self.crs.is_empty() { tr("zonder projectlocatie", "without a project location").into() } else { format!("{} ({})", self.crs, crs_source(self.crs_from)) }
     }
@@ -502,21 +509,22 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
     bron.note_older_edition();
-    let handles = bridge::credited(&name, bron.attribution(), || {
-        let handles = out.write_from(&name, &bron.invoer.group())?;
+    let (drawn, replaced) = bridge::credited(&name, bron.attribution(), || {
+        let written = out.write_from(&name, &bron.invoer.group(), bron.position())?;
+        let handles = &written.drawn;
         let new = &handles[..meshes.min(handles.len())];
         bridge::index_add("tin", &status, new, false);
         let replaced = placement.apply(&name, new)?;
-        Ok((handles, replaced))
+        Ok((written, replaced))
     })?;
-    let (handles, replaced) = handles;
+    let handles = &drawn.drawn;
     let written = handles.len();
     let capped = if t.capped {
         trf!(", begrensd op {} driehoeken: grootste afwijking {} m", ", capped at {} triangles: largest deviation {} m", v.max_driehoeken, fmt((t.max_error / f * 100.0).round() / 100.0))
     } else {
         String::new()
     };
-    Ok(bron.way_out_after(trf!(
+    Ok(bron.way_out_after(drawn.tell(trf!(
         "{}: {} van {} {}, {} driehoeken, {} tot {} m ({}{}; {}, cel {} m, tol {} m{}) — {} elementen op {}.",
         "{}: {} of {} {}, {} triangles, {} to {} m ({}{}; {}, cell {} m, tol {} m{}) — {} entities on {}.",
         name,
@@ -534,7 +542,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
         capped,
         written,
         faces_l.name
-    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())]), COMMAND))
+    ) + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
 }
 
 

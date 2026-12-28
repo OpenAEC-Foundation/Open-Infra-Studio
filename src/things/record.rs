@@ -20,6 +20,26 @@ pub enum Layer {
     Designed,
 }
 
+impl Layer {
+    pub fn word(self) -> &'static str {
+        match self {
+            Layer::Supplied => "supplied",
+            Layer::Corrected => "corrected",
+            Layer::Designed => "designed",
+        }
+    }
+
+    pub fn told(word: &str, language: &str) -> Option<&'static str> {
+        match (word, language) {
+            ("corrected", "nl") => Some("gecorrigeerd"),
+            ("corrected", _) => Some("corrected"),
+            ("designed", "nl") => Some("ontwerp"),
+            ("designed", _) => Some("design"),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
@@ -234,7 +254,23 @@ impl Record {
         }
     }
 
+    pub fn number_replaced_in(&self, kind: &crate::things::kinds::Kind, name: &str) -> Option<Layer> {
+        let number = self.layer_of(kind.property(name)?.of.as_ref()?)?;
+        let typed = |layer: &Layer| *layer != Layer::Supplied;
+        let own = self.layer_of(name).as_ref().is_some_and(typed) && !self.never_measured(kind, name);
+        (typed(&number) && !own).then_some(number)
+    }
+
+    pub fn never_measured(&self, kind: &crate::things::kinds::Kind, name: &str) -> bool {
+        let of_a_design = |p: &crate::things::kinds::Property| p.of.as_ref().and_then(|number| self.layer_of(number)) == Some(Layer::Designed);
+        kind.property(name).is_some_and(|p| p.value_type() == crate::things::kinds::ValueType::Term && of_a_design(p))
+    }
+
     pub fn value(&self, kind: &crate::things::kinds::Kind, name: &str) -> Value {
+        if let Some(layer) = self.number_replaced_in(kind, name) {
+            let tells = kind.property(name).is_some_and(|p| p.value_type() == crate::things::kinds::ValueType::Term);
+            return if tells { Value::Text(layer.word().into()) } else { Value::Unknown(Reason::Absent) };
+        }
         let own = self.effective(name).cloned().unwrap_or(Value::Unknown(Reason::Absent));
         if !matches!(own, Value::Unknown(Reason::Absent | Reason::Sentinel | Reason::DeclaredEmpty)) {
             return own;

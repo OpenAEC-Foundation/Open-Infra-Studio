@@ -380,6 +380,7 @@ impl FilesPage {
                     let edit = ui.add(egui::TextEdit::singleline(&mut opt.crs).desired_width(140.0));
                     if edit.changed() {
                         self.chosen_crs = Some(opt.crs.trim().to_owned());
+                        opt.crs_given = true;
                     }
                     self.crs_typing = edit.has_focus();
                     if self.chosen_crs.is_some() {
@@ -881,9 +882,9 @@ mod tests {
                 assert_eq!(drawing.undo.lock().unwrap().len(), 1);
                 let layers = drawing.layers.lock().unwrap().len();
                 let summary = if dutch {
-                    format!("IMRO: 1 objecten, {n} elementen op {layers} lagen. Kaartgegevens; controleer actuele regels en rechtsgeldigheid.")
+                    format!("IMRO: 1 objecten, {n} elementen op {layers} lagen. Kaartgegevens; controleer actuele regels en rechtsgeldigheid. Geleverd in EPSG:28992, het stelsel van de tekening; niet omgerekend.")
                 } else {
-                    format!("IMRO: 1 features, {n} entities on {layers} layers. Map data; check current rules and legal validity.")
+                    format!("IMRO: 1 features, {n} entities on {layers} layers. Map data; check current rules and legal validity. Delivered in EPSG:28992, the drawing's own system; not converted.")
                 };
                 let message = result.unwrap();
                 assert_eq!(message, format!("{summary}\n{warnings}"));

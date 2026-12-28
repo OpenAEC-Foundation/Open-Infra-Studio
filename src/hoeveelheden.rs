@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType, Insert, Mesh};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use uuid::Uuid;
 
-use crate::civiel::as_profiel::{stands_for_axis, Alignment};
+use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
 use crate::lang::tr;
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
@@ -32,6 +32,7 @@ pub struct Row {
     pub volume: Option<f64>,
     pub closed: usize,
     pub symbols: usize,
+    pub bodies: usize,
     pub duplicates: usize,
     pub duplicate_length: f64,
     pub klic_detail: bool,
@@ -77,7 +78,7 @@ impl Row {
         }
         if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "T" {
+        } else if self.length > 0.0 && self.element != "T" && self.bodies * 2 < self.count {
             (self.length, "m")
         } else {
             (self.count as f64, "st")
@@ -378,8 +379,140 @@ pub(crate) struct RoadLines {
     corridor: HashSet<Handle>,
     junction_edges: Vec<Corner>,
     returns: HashSet<Handle>,
-    axes: Vec<(Handle, Alignment)>,
+    along_a_counted_axis: HashSet<Handle>,
     unit: f64,
+}
+
+struct Course {
+    sections: Vec<Station>,
+    slack: f64,
+}
+
+struct Station {
+    point: [f64; 2],
+    heading: Option<Heading>,
+}
+
+#[derive(Clone, Copy)]
+enum Heading {
+    Along(f64),
+    AlongOrBack(f64),
+}
+
+struct Pass {
+    station: f64,
+    runs_as_drawn: Option<bool>,
+}
+
+struct EdgeLine<'a> {
+    layer: &'a str,
+    points: Vec<[f64; 2]>,
+}
+
+impl Course {
+    fn of(line: &EntityType, drawn_in_order: &BTreeMap<u64, Option<EdgeLine>>) -> Option<Course> {
+        let drawn = Alignment::from_entity(line)?;
+        let slack = 1e-5 * drawn.length();
+        let points: Vec<[f64; 2]> = drawn.seg_starts().into_iter().chain([drawn.length()]).map(|s| drawn.at(s).0).collect();
+        let apart = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| distance(*p, *q) > slack);
+        let square_to = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).atan2(b[0] - a[0]) + FRAC_PI_2;
+        let own = line.common().handle.value();
+        let mut edges: Vec<&EdgeLine> = drawn_in_order.range(..own).rev().map_while(|(_, edge)| edge.as_ref()).collect();
+        edges.reverse();
+        edges.extend(drawn_in_order.range(own + 1..).map_while(|(_, edge)| edge.as_ref()));
+        edges.retain(|edge| apart(&edge.points, &points) && mostly_lies_square_to(&points, &edge.points.iter().zip(&points).map(|(edge, point)| square_to(*point, *edge)).collect::<Vec<_>>()));
+        let left_and_right = edges.iter().enumerate().find_map(|(i, left)| edges[i + 1..].iter().find(|right| right.layer == left.layer && apart(&left.points, &right.points)).map(|right| (left, right)));
+        let heading = |i: usize| match left_and_right {
+            Some((left, right)) => Some(Heading::Along(square_to(left.points[i], right.points[i]))),
+            None => edges.first().map(|edge| Heading::AlongOrBack(square_to(points[i], edge.points[i]))),
+        };
+        Some(Course { sections: points.iter().enumerate().map(|(i, point)| Station { point: *point, heading: heading(i) }).collect(), slack })
+    }
+
+    fn follows(&self, axis: &Alignment, unit: f64) -> bool {
+        (self.is_passed_in_order(axis, 1.0) || self.is_passed_in_order(axis, -1.0)) && self.has_a_section_at_every_change(axis, unit)
+    }
+
+    fn is_passed_in_order(&self, axis: &Alignment, way: f64) -> bool {
+        const STRAIGHT: f64 = 1.0;
+        const JUST_UNDER_HALF_A_TURN: f64 = 1.5;
+        let length = axis.length();
+        let closed = distance(axis.at(0.0).0, axis.at(length).0) <= self.slack;
+        let Some((first, rest)) = self.sections.split_first() else { return false };
+        self.passes(first, axis, way).into_iter().any(|start| {
+            let further = |s: f64| if closed && s - start.station <= self.slack { s - start.station + length } else { s - start.station };
+            let mut last = Pass { station: 0.0, ..start };
+            self.sections.iter().zip(rest).all(|(here, section)| {
+                let ahead = self.passes(section, axis, way).into_iter().map(|pass| Pass { station: further(pass.station), ..pass });
+                let Some(next) = ahead.filter(|pass| pass.station > last.station).min_by(|a, b| a.station.total_cmp(&b.station)) else { return false };
+                let longest_by_chord = match last.runs_as_drawn {
+                    Some(true) => f64::INFINITY,
+                    Some(false) => STRAIGHT,
+                    None => JUST_UNDER_HALF_A_TURN,
+                };
+                let goes_there = next.station - last.station <= longest_by_chord * distance(here.point, section.point) + self.slack;
+                last = next;
+                goes_there
+            })
+        })
+    }
+
+    fn passes(&self, section: &Station, axis: &Alignment, way: f64) -> Vec<Pass> {
+        const COSINE_OF_THE_SAME_HEADING: f64 = 1.0 - 5e-7;
+        let pass = |(start, seg): (f64, &Seg)| {
+            let (s, _, away) = seg.project(section.point);
+            let direction = seg.at(s).1 + if way < 0.0 { PI } else { 0.0 };
+            let turned = section.heading.map(|(Heading::Along(heading) | Heading::AlongOrBack(heading))| (direction - heading).cos());
+            let runs_as_drawn = turned.filter(|_| matches!(section.heading, Some(Heading::Along(_)))).map(|cosine| cosine > 0.0);
+            (away <= self.slack && turned.is_none_or(|cosine| cosine.abs() >= COSINE_OF_THE_SAME_HEADING)).then_some(Pass { station: way * (start + s), runs_as_drawn })
+        };
+        axis.seg_starts().into_iter().zip(&axis.segs).filter_map(pass).collect()
+    }
+
+    fn has_a_section_at_every_change(&self, axis: &Alignment, unit: f64) -> bool {
+        const SECTIONS_MERGE_WITHIN_M: f64 = 0.06;
+        const SECTIONS_MERGE_WITHIN_INTERVAL: f64 = 1e-3;
+        let interval = self.sections.windows(2).map(|pair| distance(pair[0].point, pair[1].point)).fold(0.0, f64::max);
+        let near = SECTIONS_MERGE_WITHIN_M * unit + SECTIONS_MERGE_WITHIN_INTERVAL * interval;
+        let stations: Vec<f64> = self.sections.iter().map(|section| axis.station_offset(section.point).0).collect();
+        let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
+        let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        axis.marks().iter().filter(|mark| first < mark.s && mark.s < last).all(|mark| {
+            let change = axis.at(mark.s).0;
+            self.sections.iter().any(|section| distance(section.point, change) <= near)
+        })
+    }
+}
+
+fn mostly_lies_square_to(points: &[[f64; 2]], headings: &[f64]) -> bool {
+    const SPIRAL_LEANS_PER_TURN: f64 = 0.4;
+    const NEARLY: f64 = 2e-3;
+    let within_half_a_turn = |angle: f64| angle.sin().atan2(angle.cos()).abs();
+    let square = points.windows(2).zip(headings.windows(2)).filter(|(ends, headings)| {
+        let chord = (ends[1][1] - ends[0][1]).atan2(ends[1][0] - ends[0][0]);
+        let leans = within_half_a_turn(headings[0] + headings[1] - 2.0 * chord);
+        leans <= SPIRAL_LEANS_PER_TURN * within_half_a_turn(headings[1] - headings[0]) + NEARLY
+    });
+    2 * square.count() >= headings.len() - 1
+}
+
+fn along_a_counted_axis(doc: &CadDocument, axes: &[(Handle, Alignment)], drawn_again: &[(&EntityType, Option<Handle>)], unit: f64) -> HashSet<Handle> {
+    let (of_a_counted_axis, others): (Vec<_>, Vec<_>) = drawn_again.iter().partition(|(_, made_for)| axes.iter().any(|(axis, _)| Some(*axis) == *made_for));
+    let edge_line = |e: &EntityType| match e {
+        EntityType::Polyline3D(line) if !on_the_axis_layer(e) && crate::object_data::data(e).is_empty() => Some(line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect()),
+        _ => None,
+    };
+    let drawn_in_order: BTreeMap<u64, Option<EdgeLine>> = if others.is_empty() || axes.is_empty() {
+        BTreeMap::new()
+    } else {
+        doc.model_space_entities().map(|e| (e.common().handle.value(), edge_line(e).map(|points| EdgeLine { layer: &e.common().layer, points }))).collect()
+    };
+    let along = others.into_iter().filter(|(line, _)| Course::of(line, &drawn_in_order).is_some_and(|course| axes.iter().any(|(_, axis)| course.follows(axis, unit))));
+    of_a_counted_axis.into_iter().chain(along).map(|(line, _)| line.common().handle).collect()
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 fn is_on_object(e: &EntityType, group: &str, object: &str) -> bool {
@@ -398,13 +531,19 @@ fn captioned_section_types(doc: &CadDocument) -> HashSet<&str> {
 impl RoadLines {
     pub(crate) fn of(doc: &CadDocument, unit: f64, counted: &dyn Fn(&EntityType) -> bool) -> RoadLines {
         let corridor = crate::bridge::index_read().into_iter().filter(|(kind, ..)| kind == "corridor").flat_map(|(_, _, hs)| hs).collect();
-        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), axes: Vec::new(), unit };
+        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), along_a_counted_axis: HashSet::new(), unit };
         let mut arcs = Vec::new();
         let mut loose = Vec::new();
+        let mut axes = Vec::new();
+        let mut drawn_again = Vec::new();
         for e in doc.model_space_entities().filter(|e| counted(e)) {
             let fields = crate::object_data::data(e);
-            if on_the_axis_layer(e) && !stands_for_axis(e) {
-                lines.axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+            if on_the_axis_layer(e) {
+                if stands_for_axis(e) {
+                    drawn_again.push((e, fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok())));
+                } else {
+                    axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+                }
             }
             match road(e, &fields) {
                 Some(Road::Layer(_)) => {
@@ -427,6 +566,7 @@ impl RoadLines {
                 loose.push(e);
             }
         }
+        lines.along_a_counted_axis = along_a_counted_axis(doc, &axes, &drawn_again, unit);
         lines.returns = return_lines(&arcs, &loose, 0.001 * unit).drawn;
         lines
     }
@@ -439,17 +579,8 @@ impl RoadLines {
         self.corridor.contains(&e.common().handle) || self.returns.contains(&e.common().handle)
     }
 
-    fn follows_a_counted_axis(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
-        if !stands_for_axis(e) || !on_the_axis_layer(e) {
-            return false;
-        }
-        let made_for = fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok());
-        self.axes.iter().any(|(axis, _)| Some(*axis) == made_for)
-            || Alignment::from_entity(e).is_some_and(|line| self.axes.iter().any(|(_, axis)| line.runs_along(axis)))
-    }
-
     fn drawn_elsewhere(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
-        if self.follows_a_counted_axis(e, fields) {
+        if self.along_a_counted_axis.contains(&e.common().handle) {
             return true;
         }
         let layer = &e.common().layer;
@@ -1417,6 +1548,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             continue;
         }
         row.count += 1;
+        row.bodies += usize::from(matches!(e, EntityType::Mesh(_)));
         if closed {
             row.closed += 1;
         }
@@ -1458,6 +1590,7 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
         if let Some(v) = r.volume { *e.volume.get_or_insert_default() += v; }
         e.closed += r.closed;
         e.symbols += r.symbols;
+        e.bodies += r.bodies;
         e.duplicates += r.duplicates;
         e.duplicate_length += r.duplicate_length;
         if r.element == "A" {

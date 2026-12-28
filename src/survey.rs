@@ -373,7 +373,8 @@ impl Description {
                 tr("Het dichtstbijzijnde punt ligt ver buiten het projectgebied. Controleer X/Y, het bronstelsel en het gebied.",
                     "The closest point is far outside the project area. Check X/Y order, source CRS and project area.")));
         }
-        let plan = Plan { id: self.id.clone(), source, source_crs, project_crs: site.crs.clone(), reference, rows, heights };
+        let position = crs::Position::after(Some(&source_crs), &site.crs, &[&transform]);
+        let plan = Plan { id: self.id.clone(), source, source_crs, project_crs: site.crs.clone(), position, reference, rows, heights };
         plan.unrecorded()?;
         Ok(plan)
     }
@@ -385,19 +386,19 @@ impl Description {
         let mut out = Out::default();
         let count = landmeten::draw_observations(&ctx, plan.rows.iter().map(|(p, f)| (p, f.as_slice())), &plan.source, &plan.reference, &mut out)?;
         let label = format!("{} {}", tr("Meetpunten", "Survey points"), plan.source);
-        bridge::with_import_undo(&label, || {
+        let refreshed = bridge::with_import_undo(&label, || {
             plan.unrecorded()?;
-            let handles = out.write_import(&label, "Landmeten")?;
-            landmeten::index_points(&handles, count);
-            Ok(())
+            let refreshed = out.write_import(&label, "Landmeten", plan.position.clone())?;
+            landmeten::index_points(&refreshed.drawn, count);
+            Ok(refreshed)
         })?;
         api::note("punten", count);
         api::note("met_hoogte", plan.heights.known);
         api::note("hoogtebereik_m", plan.heights.range);
         api::note("bron", self.id.clone());
         api::note("hoogtereferentie", plan.reference.datum.clone());
-        Ok(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
-            plan.heights.summary(count), self.height.datum, self.attribution))
+        Ok(refreshed.tell(format!("{count} {} · {} · {} · {}", tr("meetpunten", "survey points"),
+            plan.heights.summary(count), self.height.datum, self.attribution)))
     }
 }
 
@@ -406,6 +407,7 @@ pub(crate) struct Plan {
     source: String,
     pub source_crs: String,
     pub project_crs: String,
+    position: crs::Position,
     reference: HeightReference,
     rows: Vec<(SurveyPoint, Vec<(String, String)>)>,
     pub heights: Heights,

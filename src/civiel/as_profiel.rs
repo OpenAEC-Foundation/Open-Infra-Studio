@@ -1,9 +1,9 @@
 use super::doorsnede::Label;
+use super::levering::Terrains;
 use crate::lang::{tr, tr_format, DecimalMark};
 use crate::things::views::section::{Nearby, Strip};
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
-use std::sync::Arc;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LwPolyline, Vector2};
@@ -305,7 +305,7 @@ impl Alignment {
         Some(Alignment { name, start, segs })
     }
 
-    pub(crate) fn runs_along(&self, other: &Alignment) -> bool {
+    fn runs_along(&self, other: &Alignment) -> bool {
         let slack = 1e-5 * self.length();
         self.seg_starts().into_iter().chain([self.length()]).all(|s| {
             let p = self.at(s).0;
@@ -1028,7 +1028,6 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axis_t = ctx.layer("AM", "AS", Element::T)?;
     let mut out = Out::default();
-    let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, &[], &mut out)?;
     let revised_h = revised.as_ref().map(|r| r.0);
     let old: Option<EntityType> = match revised_h {
         Some(h) => match doc.get_entity(h) {
@@ -1037,6 +1036,10 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         },
         None => None,
     };
+    let chosen_before = revised_h.filter(|_| old.as_ref().and_then(guideline_of).is_some());
+    let guideline = input_axis.as_ref().map(|(line, _)| *line).filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, *line)))
+        .and_then(|line| doc.get_entity(line)).and_then(guideline_of);
+    let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
     let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
@@ -1280,11 +1283,18 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
     Ok((found, missing))
 }
 
+fn guideline_of(line: &EntityType) -> Option<(String, String)> {
+    let key = super::ontwerpcriteria::KEY;
+    super::data_value(line, key).map(|choice| (key.to_owned(), choice))
+}
+
 pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
+    let kept = if guideline_of(&new).is_none() { guideline_of(old) } else { None };
     let mut e = new;
     *e.common_mut() = old.common().clone();
-    if let Some(d) = data {
+    if let Some(mut d) = data {
+        d.values.extend(kept.map(|(key, choice)| ocs_plugin_api::host::XDataValue::String(format!("{key}={choice}"))));
         e.common_mut().extended_data.upsert_record(d);
     }
     e
@@ -1390,14 +1400,14 @@ pub fn section_points(al: &Alignment, layout: &super::graaf::Snijlijnen, offsets
 }
 
 pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let drawing = Arc::new(super::drawing(&["tin", "ontwerpprofiel"], &handle.into_iter().collect::<Vec<_>>())?);
+    let drawing = super::drawing(&["tin", "ontwerpprofiel"], &handle.into_iter().collect::<Vec<_>>())?;
     let line = axis(&drawing.doc, handle)?;
-    prepare_length_profile(opt, drawing, line, at, progress)?.write()
+    let terrains = Terrains::of(&drawing.doc);
+    prepare_length_profile(opt, &drawing, &terrains, line, at, progress)?.write(&terrains)
 }
 
 pub(super) struct PreparedProfile {
     out: Out,
-    drawing: Arc<super::Drawing>,
     kind: &'static str,
     axis: Handle,
     place: XY,
@@ -1435,13 +1445,13 @@ impl PreparedProfile {
         Ok(())
     }
 
-    pub(super) fn write(self) -> Result<String, String> {
+    pub(super) fn write(self, terrains: &Terrains) -> Result<String, String> {
         let label = self.title.clone();
-        Ok(write_profiles(&label, vec![self], &[])?.0.remove(0))
+        Ok(write_profiles(&label, vec![self], &[], terrains)?.0.remove(0))
     }
 }
 
-pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, gone: &[Handle]) -> Result<(Vec<String>, Vec<Handle>), String> {
+pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, gone: &[Handle], terrains: &Terrains) -> Result<(Vec<String>, Vec<Handle>), String> {
     let standing: Vec<HashSet<String>> = prepared.iter().map(PreparedProfile::layers_standing).collect::<Result<_, _>>()?;
     let layers: Vec<String> = prepared.iter().flat_map(|p| p.out.layers.iter().map(|(spec, _)| spec.name.clone())).chain(standing.iter().flatten().cloned()).collect();
     let mut outs: Vec<Out> = prepared.iter_mut().map(|p| std::mem::take(&mut p.out)).collect();
@@ -1483,7 +1493,7 @@ pub(super) fn write_profiles(label: &str, mut prepared: Vec<PreparedProfile>, go
                 }
             }
             let made: Vec<Handle> = handles.iter().copied().chain(old.into_iter().filter(|h| left.contains(h))).collect();
-            super::graaf::register(&p.drawing.doc, p.kind, p.axis, p.place, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
+            super::graaf::register(terrains, p.kind, p.axis, p.place, &p.opt, Some((p.cut_from.0, p.cut_from.1.as_slice())), p.things.as_deref(), p.ground.clone(), &made)?;
             done.push(tr_format!("{}, {} elementen.{}", "{}, {} elements.{}", p.summary, handles.len(), p.suffix));
         }
         Ok((done, gone.iter().copied().filter(|h| left.contains(h)).collect()))
@@ -1502,13 +1512,13 @@ fn levels_of_the_frame(axis: Handle, place: XY, v: f64, f: f64) -> Result<Option
     Ok(level_zero.filter(|_| same("x_nul", place[0]) && same("overhoging", v) && same("eenheid", f)))
 }
 
-pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super::Drawing, terrains: &Terrains, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let placed = super::graaf::placed("lengteprofiel", axis_h);
     let wanted = at.or(placed);
     let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
+    let mut ground = Maaiveld::find_again(&ctx, terrains, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let ss = profile_stations(&al, &opt, f);
@@ -1523,9 +1533,9 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     let (zmin, zmax) = known.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
     let v = opt.exaggeration.max(1.0);
     let (layout, _) = section_layout(&opt, f);
-    let around = read_around(&drawing, layout.area(&al))?;
+    let around = read_around(drawing, layout.area(&al))?;
     let strip = Strip { left: layout.links * f, right: layout.rechts * f };
-    let things = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground, std::slice::from_ref(&pts), Some(strip))?;
+    let things = super::doorsnede::Things::read(&ctx, terrains, &around, layout.area(&al), &ground, std::slice::from_ref(&pts), Some(strip))?;
     let station_at = {
         let mut run = vec![0.0];
         for w in pts.windows(2) {
@@ -1710,21 +1720,22 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: Arc<su
     super::api::note("maaiveld_max", zmax);
     super::api::note("plaats", serde_json::json!([at[0], at[1]]));
     let summary = format!("{title}: {} m, {} – {} m ({})", format!("{:.1}", len / f).with_decimal_mark(), nap(zmin, 2), nap(zmax, 2), ground.label());
-    Ok(PreparedProfile { out, drawing, kind: "lengteprofiel", axis: axis_h, place, frame, layers_of_things: traces.into_iter().map(|t| t.layer.name).collect(), name: al.name, title, summary, suffix: sewers.told() + &super::doorsnede::told(from_sources, &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, kind: "lengteprofiel", axis: axis_h, place, frame, layers_of_things: traces.into_iter().map(|t| t.layer.name).collect(), name: al.name, title, summary, suffix: sewers.told() + &super::doorsnede::told(from_sources, &missing) + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, Vec::new()), things: things.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn cross_sections(opt: &super::CivielOptions, handle: Option<Handle>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let drawing = Arc::new(super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?);
+    let drawing = super::drawing(&["tin"], &handle.into_iter().collect::<Vec<_>>())?;
     let line = axis(&drawing.doc, handle)?;
-    prepare_cross_sections(opt, drawing, line, at, progress)?.write()
+    let terrains = Terrains::of(&drawing.doc);
+    prepare_cross_sections(opt, &drawing, &terrains, line, at, progress)?.write(&terrains)
 }
 
-pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<super::Drawing>, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
+pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: &super::Drawing, terrains: &Terrains, (al, axis_h, _): Line, at: Option<XY>, progress: &dyn Fn(String)) -> Result<PreparedProfile, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let at = at.or_else(|| super::graaf::placed("dwarsprofielen", axis_h));
     let was = super::graaf::laid_on("dwarsprofielen", axis_h)?;
-    let mut ground = Maaiveld::find_again(&ctx, &drawing.doc, &was.or(super::graaf::laid_along(axis_h)?))?;
+    let mut ground = Maaiveld::find_again(&ctx, terrains, &was.or(super::graaf::laid_along(axis_h)?))?;
     let f = ctx.f;
     let (layout, offsets) = section_layout(&opt, f);
     let sections = section_points(&al, &layout, &offsets);
@@ -1732,7 +1743,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
         return Err(tr_format!("{} dwarsprofielen is te veel: kies een grotere afstand", "{} cross sections is too many: choose a larger spacing", sections.len()));
     }
     let (left, right) = (layout.links, layout.rechts);
-    let around = read_around(&drawing, layout.area(&al))?;
+    let around = read_around(drawing, layout.area(&al))?;
     progress(tr_format!("{} dwarsprofielen ({}) …", "{} cross sections ({}) …", sections.len(), ground.label()));
     ground.load(sections.iter().flat_map(|(_, points, p)| points.iter().chain([p])).copied());
     let mut views = Vec::new();
@@ -1751,7 +1762,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     let mut things = super::doorsnede::cuttables_in(&drawing.doc, f);
     things.extend(super::doorsnede::cuttables_in(&around, f));
     let (mut outlines, cut_labels, cut) = super::doorsnede::section_cuts(&things, &views, left, right, 0.15, f, 5.0 * ctx.k / f);
-    let placed = super::doorsnede::Things::read(&ctx, &drawing.doc, &around, layout.area(&al), &ground, &views.iter().map(|v| vec![v.plan.0, v.plan.1]).collect::<Vec<_>>(), None)?;
+    let placed = super::doorsnede::Things::read(&ctx, terrains, &around, layout.area(&al), &ground, &views.iter().map(|v| vec![v.plan.0, v.plan.1]).collect::<Vec<_>>(), None)?;
     let mut untraced = Vec::new();
     let mut sewers = super::riool_in_profiel::Traced::default();
     let mut traced = 0;
@@ -1801,7 +1812,7 @@ pub(super) fn prepare_cross_sections(opt: &super::CivielOptions, drawing: Arc<su
     super::api::note("meetpunten_in_profiel", cut.survey_points);
     let cut = cut.told() + &sewers.told() + &super::doorsnede::told(traced, &missing);
     let summary = tr_format!("{title}: {} profielen in {rows} rij(en) van {} ({label})", "{title}: {} sections in {rows} row(s) of {} ({label})", views.len(), opt.per_row.max(1));
-    Ok(PreparedProfile { out, drawing, kind: "dwarsprofielen", axis: axis_h, place: at, frame: ctx.layer("AL", "PROFIELBALK", Element::G)?, layers_of_things, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
+    Ok(PreparedProfile { out, kind: "dwarsprofielen", axis: axis_h, place: at, frame: ctx.layer("AL", "PROFIELBALK", Element::G)?, layers_of_things, name: al.name, title, summary, suffix: cut + &was.other_ground(&ctx, &ground).unwrap_or_default(), cut_from: (layout, things), things: placed.fingerprint(), ground: ground.id(), opt })
 }
 
 pub fn clear_area(ctx: &Ctx, al: &Alignment) -> [f64; 4] {
@@ -2089,7 +2100,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             let (frame, _) = frames
                 .iter()
                 .find(|(_, b)| pts.iter().all(|p| p[0] >= b[0] - 1e-6 && p[0] <= b[2] + 1e-6 && p[1] >= b[1] - 1e-6 && p[1] <= b[3] + 1e-6))
-                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line does not lie in a long section of Open Infra (Profiles → Long section)"))?;
+                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line is outside an Open Infra long section (Alignment and profile → Long section)"))?;
             (*frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
         }
     };

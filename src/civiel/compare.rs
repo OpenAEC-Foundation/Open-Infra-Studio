@@ -139,16 +139,55 @@ impl Drawn {
     }
 }
 
+const NEW: u8 = 3;
+const CHANGED: u8 = 30;
+const FOLLOWED: u8 = 51;
+const BEFORE: u8 = 8;
+const REMOVED: u8 = 1;
+
+fn colour_name(aci: u8) -> &'static str {
+    match aci {
+        NEW => tr("Groen", "Green"),
+        CHANGED => tr("Oranje", "Orange"),
+        FOLLOWED => tr("Lichtgeel", "Pale yellow"),
+        REMOVED => tr("Rood", "Red"),
+        _ => tr("Grijs", "Grey"),
+    }
+}
+
+pub fn not_drawn(o: &Outcome) -> Option<String> {
+    let loose = o.report.differing().filter(|r| r.role == Role::Plain).count();
+    (loose > PLAIN_DRAWN).then(|| format!("{} {} {} {loose} {}", tr("De overlay is niet compleet: hij toont", "The overlay is not complete: it shows"), PLAIN_DRAWN, tr("van de", "of the"), tr("losse elementen die verschillen. De CSV heeft ze allemaal.", "loose elements that differ. The CSV has them all.")))
+}
+
+pub fn colour_key(o: &Outcome) -> String {
+    let is_drawn = |change: Change| if o.drawn.is_empty() { o.report.differing().any(|r| r.change == change) } else { o.drawn.keys().any(|row| o.report.rows[*row].change == change) };
+    let own = [(Change::New, NEW), (Change::Removed, REMOVED), (Change::Changed, CHANGED), (Change::Followed, FOLLOWED)];
+    let own = own.into_iter().filter(|(change, _)| is_drawn(*change)).map(|(change, colour)| format!("{}: {}", colour_name(colour), change.label()));
+    let old = (is_drawn(Change::Changed) || is_drawn(Change::Followed)).then(|| format!("{}: {}", colour_name(BEFORE), tr("zoals het hier staat", "as it is here")));
+    format!("{}.", own.chain(old).collect::<Vec<_>>().join(" · "))
+}
+
+const POINT_MARK_MM: f64 = 1.5;
+
 fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<(usize, HashMap<usize, Vec<Handle>>), String> {
-    let new = tool_layer("OI-VERGELIJKING-NIEUW", "OI-COMPARE-NEW", 3);
-    let changed = tool_layer("OI-VERGELIJKING-GEWIJZIGD", "OI-COMPARE-CHANGED", 30);
-    let followed = tool_layer("OI-VERGELIJKING-MEEGEWIJZIGD", "OI-COMPARE-FOLLOWED", 51);
-    let old = tool_layer("OI-VERGELIJKING-OUD", "OI-COMPARE-OLD", 8);
-    let removed = tool_layer("OI-VERGELIJKING-VERVALLEN", "OI-COMPARE-REMOVED", 1);
+    let new = tool_layer("OI-VERGELIJKING-NIEUW", "OI-COMPARE-NEW", NEW);
+    let changed = tool_layer("OI-VERGELIJKING-GEWIJZIGD", "OI-COMPARE-CHANGED", CHANGED);
+    let followed = tool_layer("OI-VERGELIJKING-MEEGEWIJZIGD", "OI-COMPARE-FOLLOWED", FOLLOWED);
+    let old = tool_layer("OI-VERGELIJKING-OUD", "OI-COMPARE-OLD", BEFORE);
+    let removed = tool_layer("OI-VERGELIJKING-VERVALLEN", "OI-COMPARE-REMOVED", REMOVED);
     let text = tool_layer("OI-VERGELIJKING-TEKST", "OI-COMPARE-TEXT", 7);
     let f = ctx.f;
     let mut out = Drawn { out: Out::default(), owners: Vec::new() };
     let lines = |s: &State, layer: &LayerSpec| -> Vec<EntityType> {
+        if let (Some((min, max)), Some([x, y])) = (s.extent(), s.centre()) {
+            let r = POINT_MARK_MM * ctx.k;
+            if (max[0] - min[0]).max(max[1] - min[1]) * f < r {
+                let (x, y) = (x * f, y * f);
+                let around = (0..=24).map(|i| (i as f64 * std::f64::consts::TAU / 24.0).sin_cos()).map(|(sin, cos)| [x + r * cos, y + r * sin]).collect();
+                return crate::emit::polylines(&[(around, false), (vec![[x - r, y], [x + r, y]], false), (vec![[x, y - r], [x, y + r]], false)], &layer.name, 1.0, None);
+            }
+        }
         let rings: Vec<(Vec<[f64; 2]>, bool)> = s.shapes.values().flat_map(|sh| sh.outline.iter()).filter(|l| l.len() >= 2).map(|l| (l.iter().map(|p| [p[0] * f, p[1] * f]).collect(), false)).collect();
         crate::emit::polylines(&rings, &layer.name, ctx.k, None)
     };
@@ -195,7 +234,7 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<(usize, HashMap<usize, Vec
         if r.role == Role::Design {
             let Some((min, max)) = after.or(before).and_then(State::extent) else { continue };
             let first = r.words.iter().find(|w| !w.followed).or(r.words.first()).map(|w| format!(": {}", w.text)).unwrap_or_default();
-            let label = format!("{} {}{first}", compare::kind_label(&r.kind), r.name);
+            let label = format!("{}{first}", r.called());
             let h = 2.0 * ctx.k;
             let (cx, top) = ((min[0] + max[0]) / 2.0 * f, max[1] * f);
             let half = 0.4 * h * label.chars().count() as f64 + h;
@@ -243,14 +282,14 @@ pub fn message(o: &Outcome) -> String {
     if r.unrelated {
         return lines.join("\n");
     }
-    let listed: Vec<_> = r.listed().collect();
+    let listed: Vec<_> = r.differing().collect();
     let mut group = None;
     for row in listed.iter().take(LISTED) {
         if group != Some(&row.group) {
             lines.push(format!("— {} —", row.group));
             group = Some(&row.group);
         }
-        lines.push(format!("  {} {} {}{}", row.change.label(), compare::kind_label(&row.kind), row.name, words(row)));
+        lines.push(format!("  {} {}{}", row.change.label(), row.called(), words(row)));
     }
     if listed.len() > LISTED {
         lines.push(format!("  … {} {}", listed.len() - LISTED, tr("meer in de CSV en het venster", "more in the CSV and the window")));
@@ -265,6 +304,8 @@ pub fn message(o: &Outcome) -> String {
     }
     if o.overlay > 0 {
         lines.push(format!("{} {} {} {}", tr("Overlay:", "Overlay:"), o.overlay, tr("elementen op de lagen OI-VERGELIJKING-*.", "entities on the layers OI-COMPARE-*."), overlay_stays()));
+        lines.extend(not_drawn(o));
+        lines.push(colour_key(o));
     }
     lines.join("\n")
 }
