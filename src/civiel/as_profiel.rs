@@ -129,8 +129,12 @@ impl Seg {
         let (Seg::Spiral { a, dir, len, k0, k1 }, Seg::Spiral { len: more, k0: from, k1: to, .. }) = (self, next) else { return None };
         let (change, changes_on) = ((k1 - k0) / len, (to - from) / more);
         let one_curve = k0 * to < 0.0 && *k1 == 0.0 && *from == 0.0 && (change - changes_on).abs() <= 1e-6 * change.abs();
-        let whole = ((len + more) * 1e9).round() / 1e9;
-        one_curve.then_some(Seg::Spiral { a: *a, dir: *dir, len: whole, k0: *k0, k1: *to })
+        let whole = Seg::Spiral { a: *a, dir: *dir, len: ((len + more) * 1e9).round() / 1e9, k0: *k0, k1: *to };
+        let passes_through = |s: f64| {
+            let (here, there) = (whole.at(len + s).0, next.at(s).0);
+            (here[0] - there[0]).hypot(here[1] - there[1]) <= 1e-5 * (len + more)
+        };
+        (one_curve && passes_through(0.0) && passes_through(*more)).then_some(whole)
     }
 
     fn gives_way_at_an_end(&self) -> f64 {
