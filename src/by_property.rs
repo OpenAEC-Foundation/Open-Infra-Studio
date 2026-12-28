@@ -167,7 +167,6 @@ impl Objects {
         words.sort_by(|a, b| b.1.cmp(&a.1));
         Found {
             hits: groups.iter().map(|group| group.hits.len()).sum(),
-            unknown: groups.iter().map(|group| group.unknown.len()).sum(),
             told: groups.iter().map(|group| group.told(&question.asked)).collect::<Vec<_>>().join(" "),
             range: range.zip(all.first()).map(|((lowest, highest), group)| [lowest, highest].map(|n| group.property.told(n))),
             words,
@@ -256,7 +255,6 @@ impl Objects {
 
 pub(crate) struct Found {
     pub(crate) hits: usize,
-    pub(crate) unknown: usize,
     pub(crate) told: String,
     pub(crate) range: Option<[String; 2]>,
     pub(crate) words: Vec<(String, usize)>,
