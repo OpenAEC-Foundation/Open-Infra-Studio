@@ -715,7 +715,7 @@ impl InteractiveCommand for PlaceViewCmd {
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let (what, at) = (self.what, [pt[0], pt[1]]);
         match what {
-            Place::LengthProfile => job_after_pick(tr("Lengteprofiel", "Long profile"), move |p| as_profiel::length_profile(&civiel::settings(), None, Some(at), p)),
+            Place::LengthProfile => job_after_pick(tr("Lengteprofiel", "Long section"), move |p| as_profiel::length_profile(&civiel::settings(), None, Some(at), p)),
             Place::CrossSections => job_after_pick(tr("Dwarsprofielen", "Cross sections"), move |p| as_profiel::cross_sections(&civiel::settings(), None, Some(at), p)),
         }
         CommandStep::Done
