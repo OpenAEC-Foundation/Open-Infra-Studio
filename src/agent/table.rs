@@ -528,8 +528,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_THINGS_VIEW",
-        doc: "Redraw the sections and quantity tables, or freeze one so that it no longer follows the objects.",
-        args: &[k("view", "VIEW", Ty::Text, "Name of the view; default all"), k("frozen", "FROZEN", Ty::Bool, "true: freeze the named view; false: let it follow again")],
+        doc: "Redraw the sections and quantity tables, freeze one so that it no longer follows the objects, or set the plot scale of the drawing: names, symbols and hatching of all objects are then drawn for that scale.",
+        args: &[k("view", "VIEW", Ty::Text, "Name of the view; default all"), k("frozen", "FROZEN", Ty::Bool, "true: freeze the named view; false: let it follow again"), k("scale", "SCALE", Ty::Num, "Plot scale of the drawing, 1:scale, such as 50000; a new drawing has 500")],
     },
     Cmd {
         name: "GIS_THING",

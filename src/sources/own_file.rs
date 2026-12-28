@@ -52,7 +52,7 @@ fn located(form: &Form) -> Result<PathBuf, String> {
     let chosen = chosen(&form.id, &form.url).filter(|path| path.is_file());
     match (chosen, brought) {
         (Some(chosen), Some(brought)) if from_outside && !is_same_file(&chosen, &brought) => Err(format!(
-            "{} · {} {}, {} {}. {} GIS_FORM_FILE FORM={} FILE={}",
+            "{} · {} {}, {} {}. {} GIS_FORM_FILE FORM={} FILE=\"{}\"",
             form.id, tr("onder deze naam leest deze computer al", "under this name this computer already reads"), shown(&chosen), tr("en naast dit formulier ligt", "and beside this form lies"), shown(&brought),
             tr("Geef dit formulier een eigen id, of kies zijn bestand voortaan voor beide:", "Give this form an id of its own, or choose its file for both from now on:"), form.id, shown(&brought),
         )),
@@ -62,7 +62,7 @@ fn located(form: &Form) -> Result<PathBuf, String> {
             Ok(brought)
         }
         (None, None) => Err(format!(
-            "{} · {} {}. {} GIS_FORM_FILE FORM={} FILE=<{}>",
+            "{} · {} {}. {} GIS_FORM_FILE FORM={} FILE=\"<{}>\"",
             form.id, form.url, tr("is een eigen bestand en staat niet op deze computer", "is somebody's own file and is not on this computer"),
             tr("Heb je het, wijs het dan aan:", "If you have it, point at it:"), form.id, tr("het hele pad", "the whole path"),
         )),

@@ -731,7 +731,7 @@ fn built(tab: u64, read_at: &Revision, entities: &[(EntityType, u64)]) -> bool {
     };
     let all = || entities.iter().map(|(e, _)| e);
     let sheets = looking.as_ref().filter(|s| behind::followed(&s.views).next().is_some());
-    let looks = looking.as_ref().and_then(|_| views::looks(crate::basisdata::NlcsOptions::default().scale).ok());
+    let looks = looking.as_ref().and_then(|_| views::looks(crate::civiel::plot_scale()).ok());
     let dotted = looks.and_then(|looks| behind::dotted(all(), &looks));
     let (index, count, behind) = std::thread::scope(|s| {
         let labels = looking.as_ref().map(|setup| s.spawn(move || (if setup.frozen { BTreeSet::new() } else { behind::labels(all()) }, behind::stated(all()))));
@@ -1688,7 +1688,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         }
     }
     let read_ms = started.elapsed().as_millis() as u64;
-    let looks = views::looks(crate::basisdata::NlcsOptions::default().scale)?;
+    let looks = views::looks(crate::civiel::plot_scale())?;
     let mut update = Vec::new();
     let mut add = Vec::new();
     let mut remove = Vec::new();

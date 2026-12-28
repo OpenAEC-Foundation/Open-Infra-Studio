@@ -52,6 +52,11 @@ pub(super) const WARN: Color32 = Color32::from_rgb(229, 192, 123);
 const MAP_H: f32 = 360.0;
 const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
 
+fn plot_scales() -> &'static [f64] {
+    const SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
+    if crate::settings::things() { SCALES } else { &SCALES[..6] }
+}
+
 fn fonts_with_arrows() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     let knows_arrows = fonts.families[&egui::FontFamily::Monospace][0].clone();
@@ -3419,7 +3424,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(tr("Tekenschaal (voor teksthoogtes)", "Drawing scale (for text heights)"));
                 egui::ComboBox::from_id_salt("chk_scale").selected_text(format!("1:{}", self.controle.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
+                    for &sc in plot_scales() {
                         ui.selectable_value(&mut self.controle.scale, sc, format!("1:{sc}"));
                     }
                 });
@@ -3710,7 +3715,7 @@ impl App {
                 ui.add_enabled_ui(open, |ui| {
                     ui.label(tr("Schaal", "Scale"));
                     egui::ComboBox::from_id_salt("civ_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
-                        for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
+                        for &sc in plot_scales() {
                             ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
                         }
                     });

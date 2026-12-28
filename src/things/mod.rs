@@ -294,7 +294,7 @@ pub(crate) fn this_thread_heeds(stop: Option<Arc<AtomicBool>>) {
 }
 
 pub(crate) fn setting(target: &Target, site: &Site) -> Result<place::Setting, String> {
-    let looks = views::Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, target.unit_factor);
+    let looks = views::Looks::of_the_drawing(site.region, target.unit_factor);
     Ok(place::Setting { site: site.clone(), unit_factor: target.unit_factor, looks, datum: place::project_datum(site), plan_view: place::plan_view()? })
 }
 
@@ -633,10 +633,14 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
 
 fn quantities(a: &Args) -> Result<Json, String> {
     let at = drawn(a, "AT")?.and_then(|p| p.first().copied());
-    views::create_quantities(listed(a, "KINDS"), at, a.f64("SCALE")?.unwrap_or(crate::basisdata::NlcsOptions::default().scale), a.str("CSV").map(std::path::PathBuf::from))
+    views::create_quantities(listed(a, "KINDS"), at, a.f64("SCALE")?.unwrap_or_else(crate::civiel::plot_scale), a.str("CSV").map(std::path::PathBuf::from))
 }
 
 fn view(a: &Args) -> Result<Json, String> {
+    if let Some(scale) = a.f64("SCALE")? {
+        crate::civiel::set_plot_scale(scale)?;
+        return Ok(json!({"scale": scale}));
+    }
     let which = a.str("VIEW");
     match (which, a.str("FROZEN")) {
         (Some(id), Some(_)) => {

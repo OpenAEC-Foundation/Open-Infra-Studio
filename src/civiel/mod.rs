@@ -122,6 +122,20 @@ pub fn settings() -> CivielOptions {
     o
 }
 
+pub fn plot_scale() -> f64 {
+    settings().nlcs.scale
+}
+
+pub fn set_plot_scale(scale: f64) -> Result<(), String> {
+    if !SCALES.contains(&scale) {
+        return Err(tr_format!("schaal 1:{scale} kan niet; geef een getal van 1 tot 1000000, zoals 50000 voor 1:50000", "scale 1:{scale} is not possible; give a number from 1 to 1000000, such as 50000 for 1:50000"));
+    }
+    let tab = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.tab_id;
+    let style = Style { scale, ..Style::of(&settings()) };
+    styles().lock().unwrap().insert(tab, DrawingStyle { style, in_the_drawing: false });
+    write_style(tab)
+}
+
 pub fn set_settings(o: CivielOptions) {
     change_settings(&settings(), o);
 }
@@ -135,6 +149,8 @@ pub fn change_settings(before: &CivielOptions, mut after: CivielOptions) {
     Style::of(&shared).put_on(&mut after);
     *shared = after;
 }
+
+const SCALES: std::ops::RangeInclusive<f64> = 1.0..=1_000_000.0;
 
 pub(crate) const STYLE_RECORD: &str = "CIVIEL";
 
@@ -154,7 +170,7 @@ impl Style {
     }
 
     fn from_record(text: &str) -> Option<Style> {
-        serde_json::from_str::<Style>(text).ok().filter(|s| (1.0..=1_000_000.0).contains(&s.scale))
+        serde_json::from_str::<Style>(text).ok().filter(|s| SCALES.contains(&s.scale))
     }
 }
 
@@ -204,6 +220,9 @@ fn write_style(tab: u64) -> Result<(), String> {
     bridge::json_record_write(STYLE_RECORD, &serde_json::to_string(&style).map_err(|e| e.to_string())?)?;
     if let Some(kept) = styles().lock().unwrap().get_mut(&tab).filter(|kept| kept.style == style) {
         kept.in_the_drawing = true;
+    }
+    if crate::settings::things() {
+        crate::things::follow::thaw();
     }
     Ok(())
 }

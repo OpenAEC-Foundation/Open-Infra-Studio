@@ -335,6 +335,7 @@ fn open(form: &Form) -> Form {
 
 fn unreachable(form: &Form, fault: &Fault) -> String {
     let what = match fault {
+        _ if crate::sources::own_file::is_name(&form.url) => tr("Dit bestand is niet te lezen.", "This file cannot be read."),
         Fault::Keyless(_) | Fault::Locked(_) => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in op het paneel Bronnen of vraag de leverancier om toegang.", "The source now asks for a key or a login. Fill in the key on the Sources panel or ask the supplier for access."),
         Fault::Axes(_) => tr("De bron levert coördinaten in een ander stelsel of een andere asvolgorde dan het formulier zegt. Pas crs of axis_order in het formulier aan.", "The source delivers coordinates in another coordinate system or axis order than the form says. Correct crs or axis_order in the form."),
         Fault::Unreachable(_) | Fault::Answered { status: 404 | 410, .. } => tr("De bron is niet meer te bereiken op het adres in het formulier. Staat ze ergens anders, pas dan het adres in het formulier aan.", "The source can no longer be reached at the address in the form. If it moved, change the address in the form."),
@@ -725,7 +726,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         }
     };
     let new_reference_agreed = a.str("REFERENCE").or(a.str("PEIL")).is_some_and(|word| matches!(word.to_lowercase().as_str(), "new" | "nieuw"));
-    let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, here.unit_factor);
+    let looks = Looks::of_the_drawing(site.region, here.unit_factor);
     let mut groups = Vec::new();
     let found: Vec<_> = members.keys().filter_map(|at| Some((at, named(&at.0, &at.1)?))).collect();
     let mut forms: BTreeMap<&(String, String), Result<Form, String>> = BTreeMap::new();
@@ -1931,7 +1932,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     if Frame::of(&site, here.unit_factor) != look.frame {
         return Err(tr("De projectlocatie, het coördinatenstelsel of de tekeneenheid is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The project location, coordinate system or drawing unit changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
     }
-    let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, here.unit_factor);
+    let looks = Looks::of_the_drawing(site.region, here.unit_factor);
     let choice = Choice::parse(a.str("TAKE").or(a.str("OVERNEMEN")).unwrap_or("all"))?;
     let word = |k: &str, n: &str| a.str(k).or(a.str(n)).map(str::to_lowercase);
     let source_wins = Wins::of(a.str("CHOOSE").or(a.str("KIES")).unwrap_or_default());
@@ -2138,7 +2139,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         return Ok(nothing_to_draw_again(0, Vec::new(), 0, tr("Geen gewiste objecten om opnieuw te tekenen.", "No erased objects to draw again.").to_string()));
     }
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
-    let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, here.unit_factor);
+    let looks = Looks::of_the_drawing(site.region, here.unit_factor);
     let view = place::plan_view()?;
     let mut writes = Vec::new();
     let mut without = 0usize;

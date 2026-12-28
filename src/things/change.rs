@@ -385,7 +385,7 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
         }
     }
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
-    let looks = Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, d.unit_factor);
+    let looks = Looks::of_the_drawing(site.region, d.unit_factor);
     let status = place::status_of(&r);
     let mut layers = Vec::new();
     let look = place::shape_look(&kind, &r, &looks);
@@ -434,7 +434,7 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
 }
 
 fn labels_apart(d: &Drawing, writes: &mut [Write]) -> Result<(), String> {
-    let looks = views::looks(crate::basisdata::NlcsOptions::default().scale)?;
+    let looks = views::looks(crate::civiel::plot_scale())?;
     let read = |handles: &[Handle]| bridge::entities(handles).unwrap_or_default().into_iter().flatten().collect();
     let moved = views::spots::apart_in_writes(&looks, &d.doc, &d.frozen, writes.iter_mut().map(|w| (&mut w.entities, &mut w.adds, w.removes.as_slice())), super::follow::standing()?, read);
     if let Some(first) = writes.first_mut() {

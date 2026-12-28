@@ -195,6 +195,10 @@ impl Looks {
         Looks { standard: Standard::of(region), scale, unit_factor, language, dotted: super::follow::keeps_the_dotted_layer() }
     }
 
+    pub fn of_the_drawing(region: Region, unit_factor: f64) -> Looks {
+        Looks::new(region, crate::civiel::plot_scale(), unit_factor)
+    }
+
     pub fn paper(&self, mm: f64) -> f64 {
         mm * self.scale / 1000.0 * self.unit_factor
     }

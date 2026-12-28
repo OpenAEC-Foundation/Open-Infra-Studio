@@ -117,7 +117,7 @@ pub fn written_as() -> Result<Json, String> {
             "label": "text beside the object: {property} is filled in, {property:unit} in that unit, {level:datum} names the height reference. Where a value is unknown the label says so. rotation names an angle",
             "hatch": "fills an area",
             "outline": "draws a point at its true size on the ground; needs a section of recipe point_vertical that names size, or outline (a term of round, square, rectangular) with width and length",
-            "symbol": "draws a point as a sign that keeps its size on paper, at any scale: size_mm is a number of mm, or {\"by\": \"<number>\", \"from\": [[3, 2.5], [5, 5]], \"otherwise\": 1.5}: from magnitude 3 on 2.5 mm, from 5 on 5 mm, and 1.5 mm below that or when it is unknown. Without it a point of unknown size is a small circle",
+            "symbol": "draws a point as a sign that keeps its size on paper, at any scale: size_mm is a number of mm, or {\"by\": \"<number>\", \"from\": [[3, 2.5], [5, 5]], \"otherwise\": 1.5}: from magnitude 3 on 2.5 mm, from 5 on 5 mm, and 1.5 mm below that or when it is unknown. The scale of the paper belongs to the drawing: 1:500 until GIS_THINGS_VIEW SCALE=50000 sets another. Without it a point of unknown size is a small circle",
         },
         "section_recipes": recipe::<Section>("recipe"),
         "count_rules": recipe::<Count>("rule"),
