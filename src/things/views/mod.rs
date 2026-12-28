@@ -16,6 +16,7 @@ use crate::identity::Identities;
 use crate::lang::tr;
 use crate::localisation::Region;
 use crate::nlcs::{self, Element, LayerSpec};
+use crate::things::body::Role;
 use crate::things::copies;
 use crate::things::ground::Ground;
 use crate::things::journal::Named;
@@ -80,6 +81,7 @@ pub enum View {
     Label,
     Hatch,
     Section,
+    Body(Role),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,12 +110,13 @@ impl View {
             View::Label => "label",
             View::Hatch => "hatch",
             View::Section => "section",
+            View::Body(role) => role.word(),
         }
     }
 
     fn element(self) -> Element {
         match self {
-            View::Shape | View::Section => Element::G,
+            View::Shape | View::Section | View::Body(_) => Element::G,
             View::Label => Element::T,
             View::Hatch => Element::A,
         }
@@ -124,6 +127,11 @@ impl View {
             View::Shape | View::Section => "",
             View::Label => "-TEXT",
             View::Hatch => "-HATCH",
+            View::Body(Role::Roof) => "-ROOF",
+            View::Body(Role::Wall) => "-WALL",
+            View::Body(Role::Ground) => "-FLOOR",
+            View::Body(Role::Ceiling) => "-CEILING",
+            View::Body(Role::Other) => "-BODY",
         }
     }
 }
@@ -341,7 +349,8 @@ const DOTTED: &str = "UNKN";
 
 pub fn view_on_the_dotted_layer(layer: &str) -> Option<View> {
     let name = layer.to_ascii_uppercase();
-    let (subject, view) = [View::Label, View::Hatch].into_iter().find_map(|view| Some((name.strip_suffix(view.suffix())?, view))).unwrap_or((&name, View::Shape));
+    let bodies = Role::ALL.map(View::Body);
+    let (subject, view) = [View::Label, View::Hatch].into_iter().chain(bodies).find_map(|view| Some((name.strip_suffix(view.suffix())?, view))).unwrap_or((&name, View::Shape));
     subject.strip_suffix(DOTTED)?.ends_with('-').then_some(view)
 }
 

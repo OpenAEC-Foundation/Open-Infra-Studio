@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
 use super::geopackage::{Package, RemoteLayer, Stop, Table};
+use crate::gis::{citygml, cityjson};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
 use crate::gis::http::{self, Standing};
@@ -19,13 +20,15 @@ use crate::sources::form::Filter;
 use crate::sources::sheets::Index;
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
-use crate::sources::{gml, recognise};
+use crate::sources::{city, gml, recognise};
 use crate::things::kinds::Shape;
 
 pub struct Reader;
 
-const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv", "shp", "gpx"];
-const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx"];
+const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv", "shp", "gpx", CITYGML, CITYJSON, "jsonl"];
+const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx", CITYGML, CITYJSON];
+const CITYGML: &str = "citygml";
+const CITYJSON: &str = "cityjson";
 const HEAD: usize = 4096;
 const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
@@ -137,12 +140,21 @@ pub(super) fn suffix(name: &str) -> Option<String> {
 
 fn kind_of(path: &Path) -> String {
     let ext = suffix(&path.to_string_lossy()).unwrap_or_default();
+    if !["xml", "gml", "json", "jsonl"].contains(&ext.as_str()) {
+        return ext;
+    }
+    let mut head = [0u8; HEAD];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    let text = String::from_utf8_lossy(&head[..read]);
+    if city::is_city_xml(&text) {
+        return CITYGML.into();
+    }
+    if city::is_city_json(&text) {
+        return CITYJSON.into();
+    }
     if ext != "xml" {
         return ext;
     }
-    let mut head = [0u8; 4096];
-    let read = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
-    let text = String::from_utf8_lossy(&head[..read]);
     let features = ["FeatureCollection", "SpatialDataSet", "featureMember", ":member>"].iter().any(|t| text.contains(t));
     if text.contains("http://www.opengis.net/gml") && features { "gml".into() } else { ext }
 }
@@ -161,7 +173,14 @@ fn sniffed(head: &[u8]) -> Option<&'static str> {
     if head.starts_with(b"SQLite format 3") {
         return Some("gpkg");
     }
-    let text = String::from_utf8_lossy(&head[..head.len().min(4096)]).to_ascii_lowercase();
+    let text = String::from_utf8_lossy(&head[..head.len().min(HEAD)]);
+    if city::is_city_xml(&text) {
+        return Some(CITYGML);
+    }
+    if city::is_city_json(&text) {
+        return Some(CITYJSON);
+    }
+    let text = text.to_ascii_lowercase();
     if text.contains("<kml") {
         return Some("kml");
     }
@@ -633,6 +652,12 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> R
             let mut crs = None;
             scan(&layer.path, &mut |_| false, &mut crs)?;
             plain(Source::Stream { path: layer.path.clone() }, Some(crs.unwrap_or_else(|| "EPSG:4326".into())))
+        }
+        (CITYGML | CITYJSON, _) => {
+            let text = whole(&layer.path, size)?;
+            let mut read = if ext == CITYGML { citygml::wholes(&text)? } else { cityjson::wholes(&text)? };
+            let (crs, unread) = (read.crs.take(), read.unread as u64);
+            plain(Source::Whole { features: city::features(read), unread }, crs)
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;

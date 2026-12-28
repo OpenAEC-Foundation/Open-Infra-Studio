@@ -137,6 +137,10 @@ fn view_tie(e: &EntityType) -> Option<&ExtendedDataRecord> {
     data.get_record(VIEW_APP).or_else(|| data.get_record(APP).filter(|r| field(r, VIEW).is_some()))
 }
 
+pub fn view_says<'a>(e: &'a EntityType, key: &str) -> Option<&'a str> {
+    field(view_tie(e)?, key)
+}
+
 pub fn dress_as_view(e: &mut EntityType, made: &EntityType) {
     if let Some(tie) = view_tie(made) {
         e.common_mut().extended_data.upsert_record(tie.clone());

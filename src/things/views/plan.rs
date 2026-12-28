@@ -7,6 +7,7 @@ use super::{status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::sources::form::pieces;
+use crate::things::body;
 use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Shape, Unit, DATUM};
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
@@ -207,7 +208,7 @@ fn fill(rings: &[Vec<XY>], layer: &str) -> EntityType {
 const OUTLINE: &str = "outline";
 
 pub fn followed(tag: &str) -> bool {
-    matches!(tag, "label" | "hatch" | OUTLINE)
+    matches!(tag, "label" | "hatch" | OUTLINE | body::TAG)
 }
 
 pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
@@ -238,6 +239,7 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
                 e.common_mut().extended_data.add_record(crate::identity::thing_view(id, OUTLINE, record));
                 out.push(Drawn { layer: look.layer, entity: e });
             }
+            Plan::Body => {}
             Plan::Hatch => {
                 let Placed::Areas(polygons) = placed else { continue };
                 let look = looks.look(&kind.kind, View::Hatch, status, &said);
@@ -353,6 +355,7 @@ pub fn went_with(view: &EntityType, placed: &Placed) -> bool {
             let (Some(m), Some(p), Some(a)) = (crate::identity::marks_of(view), spot(view), anchor(placed)) else { return false };
             !near(a, m.of) && near(plus(p, m.of, a), m.at)
         }
+        EntityType::Mesh(_) => body::went_with(view, placed),
         _ => hatch_corner(view).zip(first_corner(placed)).is_some_and(|(p, q)| near(p, q)),
     }
 }
@@ -363,6 +366,7 @@ pub fn left_behind(view: &EntityType, placed: &Placed) -> bool {
     let apart = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) > HARDLY;
     match view {
         EntityType::Text(_) => crate::identity::marks_of(view).zip(anchor(placed)).is_some_and(|(m, a)| apart(a, m.of)),
+        EntityType::Mesh(_) => body::left_behind(view, placed),
         EntityType::Hatch(h) => {
             let Placed::Areas(polygons) = placed else { return true };
             let drawn: Vec<Vec<XY>> = h.paths.iter().map(|p| match p.edges.first() {
@@ -475,6 +479,22 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
                     continue;
                 }
                 (n, made.layer.clone())
+            }
+            body::TAG => {
+                let look = looks.look(&kind.kind, View::Body(body::role_of(v)), status, &|p| Some(value(p)));
+                let mut n = match body::follow(v, placed) {
+                    body::Follow::Stays => v.clone(),
+                    body::Follow::Moves(n) => *n,
+                    body::Follow::NoLongerFits => {
+                        out.remove.push(v.common().handle);
+                        continue;
+                    }
+                };
+                n.common_mut().layer.clone_from(&look.layer.name);
+                if n == *v {
+                    continue;
+                }
+                (n, look.layer)
             }
             "hatch" | OUTLINE => {
                 let Some(made) = hatches.next() else {

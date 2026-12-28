@@ -33,6 +33,7 @@ pub enum Part {
     Roof,
     Wall,
     Ground,
+    Ceiling,
     Any,
 }
 
@@ -49,6 +50,22 @@ pub struct CityObject {
     pub surfaces: Vec<(Part, Rings)>,
     pub look: String,
     pub flat: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Whole {
+    pub id: String,
+    pub theme: Option<Theme>,
+    pub attributes: serde_json::Map<String, serde_json::Value>,
+    pub footprint: Vec<Rings>,
+    pub surfaces: Vec<(Part, Rings)>,
+}
+
+#[derive(Debug, Default)]
+pub struct Wholes {
+    pub crs: Option<String>,
+    pub objects: Vec<Whole>,
+    pub unread: usize,
 }
 
 #[derive(Debug, Default)]
@@ -191,7 +208,8 @@ fn part_of(p: Node, stop: Node) -> Part {
         }
         match local(&a) {
             "RoofSurface" => return Part::Roof,
-            "WallSurface" | "ClosureSurface" | "OuterCeilingSurface" | "InteriorWallSurface" => return Part::Wall,
+            "WallSurface" | "ClosureSurface" | "InteriorWallSurface" => return Part::Wall,
+            "OuterCeilingSurface" => return Part::Ceiling,
             "GroundSurface" | "OuterFloorSurface" | "FloorSurface" => return Part::Ground,
             _ => {}
         }
@@ -203,17 +221,65 @@ fn text_of(o: Node, name: &str) -> Option<String> {
     o.descendants().find(|d| local(d) == name).and_then(|d| d.text()).map(|t| t.trim().to_string())
 }
 
-fn object(o: Node, fallback_dim: usize) -> Result<Option<CityObject>, String> {
-    let class = local(&o).to_string();
-    let polys: Vec<Node> = o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect();
-    let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
+fn surfaces_at(o: Node, polys: &[Node], lod: u8, fallback_dim: usize) -> Result<Vec<(Part, Rings)>, String> {
     let mut surfaces = Vec::new();
-    for p in polys.iter().filter(|p| lod_of(**p, o) == top) {
+    for p in polys.iter().filter(|p| lod_of(**p, o) == lod) {
         let rings = polygon(*p, fallback_dim)?;
         if !rings.is_empty() {
             surfaces.push((part_of(*p, o), rings));
         }
     }
+    Ok(surfaces)
+}
+
+fn polygons_of<'a, 'i>(o: Node<'a, 'i>) -> Vec<Node<'a, 'i>> {
+    o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect()
+}
+
+fn told(o: Node) -> serde_json::Map<String, serde_json::Value> {
+    let mut said = serde_json::Map::new();
+    for child in o.children().filter(Node::is_element) {
+        let words = |n: &Node| Some(xml_text(*n).trim().to_owned()).filter(|t| !t.is_empty());
+        let (name, value) = match (child.attribute("name"), child.children().find(|c| local(c) == "value")) {
+            (Some(name), Some(value)) => (name, words(&value)),
+            _ if child.children().any(|c| c.is_element()) => continue,
+            _ => (local(&child), words(&child)),
+        };
+        if let Some(value) = value {
+            said.entry(name).or_insert_with(|| value.into());
+        }
+    }
+    if let Some(number) = o.children().filter(|c| local(c) == "externalReference").find_map(|r| text_of(r, "name")) {
+        said.entry("externalReference").or_insert_with(|| number.into());
+    }
+    said
+}
+
+fn told_alike(parts: Vec<serde_json::Map<String, serde_json::Value>>) -> serde_json::Map<String, serde_json::Value> {
+    let mut parts = parts.into_iter();
+    let mut alike = parts.next().unwrap_or_default();
+    for part in parts {
+        alike.retain(|name, value| part.get(name) == Some(value));
+    }
+    alike
+}
+
+fn whole(o: Node, fallback_dim: usize) -> Result<Option<Whole>, String> {
+    let polys = polygons_of(o);
+    let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
+    let footprint = surfaces_at(o, &polys, 0, fallback_dim)?.into_iter().map(|(_, rings)| rings).collect();
+    let surfaces = if top == 0 { Vec::new() } else { surfaces_at(o, &polys, top, fallback_dim)? };
+    let mut attributes = told_alike(o.children().filter(|c| local(c) == "consistsOfBuildingPart").filter_map(|c| c.first_element_child()).map(told).collect());
+    attributes.extend(told(o));
+    let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value().to_string()).unwrap_or_default();
+    Ok(Some(Whole { id, theme: Some(theme_of(local(&o))), attributes, footprint, surfaces }))
+}
+
+fn object(o: Node, fallback_dim: usize) -> Result<Option<CityObject>, String> {
+    let class = local(&o).to_string();
+    let polys = polygons_of(o);
+    let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
+    let surfaces = surfaces_at(o, &polys, top, fallback_dim)?;
     if surfaces.is_empty() {
         return Ok(None);
     }
@@ -315,11 +381,14 @@ fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
     })
 }
 
-pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+fn unavailable() -> String {
+    crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found").to_string()
+}
+
+fn walk(xml: &str, progress: &dyn Fn(String), each: &mut dyn FnMut(Node, usize) -> Result<bool, String>) -> Result<Vec<String>, String> {
     let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
     xml[root_start..].find('>').ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
-    let mut model = CityModel { crs: crs_of(xml), ..Default::default() };
-    let unavailable = || crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found").to_string();
+    let mut warnings = Vec::new();
     let (list, attrs, depth) = members(xml).map_err(|_| unavailable())?;
     let mut envelope = String::new();
     let mut previous = 0;
@@ -337,29 +406,45 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
         let chunk = format!("<wrap {attrs}>{}</wrap>", &xml[*s..*e]);
         let doc = match document(&chunk, depth) {
             Ok(doc) => doc,
-            Err(error) => { model.warnings.push(crate::lang::tr_format!("CityGML: member {} overgeslagen: onleesbare XML: {error}", "CityGML: member {} skipped: unreadable XML: {error}", k + 1)); continue; }
+            Err(error) => { warnings.push(crate::lang::tr_format!("CityGML: member {} overgeslagen: onleesbare XML: {error}", "CityGML: member {} skipped: unreadable XML: {error}", k + 1)); continue; }
         };
         for member in doc.root_element().children().filter(|c| c.is_element()) {
             for o in member.children().filter(|c| c.is_element()) {
-                match object(o, fallback_dim) {
-                    Ok(Some(obj)) => {
-                        seen += 1;
-                        if keep(&obj) { model.objects.push(obj); }
-                    }
+                match each(o, fallback_dim) {
+                    Ok(true) => seen += 1,
                     result => {
                         let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value()).unwrap_or(crate::lang::tr("zonder id", "without id"));
                         let error = result.err().unwrap_or_else(|| crate::lang::tr("geen leesbare geometrie", "no readable geometry").into());
-                        model.warnings.push(crate::lang::tr_format!("CityGML: object {id} overgeslagen: {error}", "CityGML: object {id} skipped: {error}"));
+                        warnings.push(crate::lang::tr_format!("CityGML: object {id} overgeslagen: {error}", "CityGML: object {id} skipped: {error}"));
                     }
                 }
             }
         }
     }
-    model.seen = seen;
-    if seen == 0 {
-        return Err(unavailable());
-    }
+    if seen == 0 { Err(unavailable()) } else { Ok(warnings) }
+}
+
+pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+    let mut model = CityModel { crs: crs_of(xml), ..Default::default() };
+    model.warnings = walk(xml, progress, &mut |o, fallback_dim| {
+        let Some(found) = object(o, fallback_dim)? else { return Ok(false) };
+        model.seen += 1;
+        if keep(&found) {
+            model.objects.push(found);
+        }
+        Ok(true)
+    })?;
     Ok(model)
+}
+
+pub fn wholes(xml: &str) -> Result<Wholes, String> {
+    let mut objects = Vec::new();
+    let unread = walk(xml, &|_| {}, &mut |o, fallback_dim| {
+        let Some(found) = whole(o, fallback_dim)? else { return Ok(false) };
+        objects.push(found);
+        Ok(true)
+    })?.len();
+    Ok(Wholes { crs: crs_of(xml), objects, unread })
 }
 
 pub fn parse(xml: &str) -> Result<CityModel, String> {

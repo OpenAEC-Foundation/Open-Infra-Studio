@@ -356,6 +356,7 @@ pub enum Plan {
     },
     Hatch,
     Outline,
+    Body,
 }
 
 pub const ROUND: &str = "round";
@@ -605,6 +606,10 @@ pub struct Kind {
 }
 
 impl Kind {
+    pub fn has_a_body(&self) -> bool {
+        self.plan.contains(&Plan::Body)
+    }
+
     pub fn is_a_boundary(&self) -> bool {
         self.shape == Shape::Area && self.subject == Some(crate::sources::form::Subject::Admin)
     }
@@ -755,8 +760,8 @@ impl Kind {
             if matches!(plan, Plan::Outline) && !matches!(&self.section, Some(Section::PointVertical { size, outline, .. }) if size.is_some() || outline.is_some()) {
                 return Err(fail(&id, tr("Een omtrek tekent de maat van een punt met point_vertical: size of outline.", "An outline draws the size of a point with point_vertical: size or outline.")));
             }
-            if matches!(plan, Plan::Hatch) && self.shape != Shape::Area {
-                return Err(fail(&id, tr("Alleen een vlak krijgt een arcering.", "Only an area gets a hatch.")));
+            if matches!(plan, Plan::Hatch | Plan::Body) && self.shape != Shape::Area {
+                return Err(fail(&id, tr("Alleen een vlak krijgt een arcering of een model in 3D.", "Only an area gets a hatch or a model in 3D.")));
             }
         }
         if let Some(section) = &self.section {
