@@ -516,11 +516,16 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, brought
                 })
                 .collect();
             super::follow::expect(added.iter().map(|e| (e.common().handle, e)), []);
+            super::views::beneath::lay_written_fills_beneath(added.iter().map(|e| (e, e.common().handle)));
             bridge::remove_entities(label, &removes)?;
-            let view_added = views.as_ref().map(|v| bridge::replace_view_parts(label, &v.remove, v.add.clone()));
+            let view_added = views.as_ref().map(|v| {
+                let added = bridge::replace_view_parts(label, &v.remove, v.add.clone())?;
+                super::views::beneath::lay_written_fills_beneath(v.add.iter().zip(added.iter().copied()));
+                Ok::<_, String>(added)
+            });
             let mut update = in_place;
             update.extend(views.iter().flat_map(|v| v.update.iter().cloned()));
-            bridge::entity_batches(update, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+            bridge::entity_batches(update, |batch| bridge::update_drawn(label, batch).map(drop))?;
             also()?;
             bridge::xrecords_write(&path(journal::PATH), records)?;
             super::schema::state()?;

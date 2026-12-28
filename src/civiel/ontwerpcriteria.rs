@@ -367,7 +367,7 @@ fn store_on(given: Handle, choice: &Choice) -> Result<String, String> {
     let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     let mut with_choice = e.clone();
     with_choice.common_mut().extended_data.upsert_record(record(&refs));
-    crate::bridge::update_drawn_in_place(crate::lang::tr("Ontwerpcriteria", "Design criteria"), vec![with_choice])?;
+    crate::bridge::update_drawn(crate::lang::tr("Ontwerpcriteria", "Design criteria"), vec![with_choice])?;
     chosen(h);
     Ok(super::data_value(e, "as").unwrap_or(ht))
 }
