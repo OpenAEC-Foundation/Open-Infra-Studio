@@ -61,7 +61,7 @@ fn a_landxml_says_what_it_leaves_out_and_its_curves_survive_the_export() {
           <Surface name="Ground"><SourceData><Boundaries><Boundary bndType="void"><PntList2D>5700005 420002 5700005 420006 5700012 420006 5700012 420002</PntList2D></Boundary></Boundaries></SourceData>
             <Definition surfType="TIN"><Pnts><P id="1">5700000 420000 1</P><P id="2">5700000 420010 1</P><P id="3">5700010 420000 1</P><P id="4">5700010 420010 1</P></Pnts>
             <Faces><F>1 2 3</F></Faces><Faces><F>2 4 3</F></Faces></Definition></Surface>
-          <Surface name="Doubtful"><Definition surfType="TIN"><Pnts><P id="1">5700000 420000 1</P><P id="2">5700000 420010 1</P><P id="3">5700010 420000 1</P><P id="3">5700010 420000 101</P></Pnts>
+          <Surface name="Doubtful"><Definition surfType="TIN"><Pnts><P id="1">5700000 420000 1</P><P id="2">5700000 420010 1</P><P id="3">5700010 420000 1</P><P id="03">5700010 420000 101</P></Pnts>
             <Faces><F>1 2 3</F></Faces></Definition></Surface>
         </Surfaces>
         <Alignments>
