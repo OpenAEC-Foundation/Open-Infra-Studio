@@ -1,5 +1,5 @@
 use std::f64::consts::PI;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::EntityType;
 
@@ -57,19 +57,41 @@ fn numbers(s: &str, unit: f64) -> Result<Vec<f64>, String> {
     }).collect()
 }
 
-fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>, depth: usize) -> Result<Vec<f64>, String> {
+#[derive(Default)]
+struct NamedPoints<'a, 'i> {
+    first: HashMap<String, roxmltree::Node<'a, 'i>>,
+    at_two_places: HashSet<String>,
+}
+
+impl<'a, 'i> NamedPoints<'a, 'i> {
+    fn of(survey_points: &[roxmltree::Node<'a, 'i>], unit: f64) -> Self {
+        let named = || survey_points.iter().filter_map(|p| Some((p.attribute("name").or(p.attribute("oID"))?.trim().to_string(), *p)));
+        let mut points = NamedPoints::default();
+        for (name, p) in named() {
+            points.first.entry(name).or_insert(p);
+        }
+        let place = |p| point_values(p, unit, &points, 0).ok();
+        let at_two_places = named().filter(|(name, p)| place(*p).is_some_and(|here| place(points.first[name]).is_some_and(|first| first != here))).map(|(name, _)| name).collect();
+        NamedPoints { at_two_places, ..points }
+    }
+}
+
+fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoints<'a, 'i>, depth: usize) -> Result<Vec<f64>, String> {
     let text = n.text().unwrap_or("");
     if !text.trim().is_empty() { return numbers(text, unit); }
     if depth > 64 { return Err(crate::lang::tr("puntverwijzing te diep of cyclisch", "point reference too deep or cyclic").into()); }
     if let Some(reference) = n.attribute("pntRef") {
         let reference = reference.trim();
-        let target = points.get(reference).ok_or_else(|| crate::lang::tr_format!("onbekende puntverwijzing '{reference}'", "unknown point reference '{reference}'"))?;
+        if points.at_two_places.contains(reference) {
+            return Err(trf!("het bestand geeft puntnaam {} twee verschillende plaatsen", "the file gives point name {} two different places", reference));
+        }
+        let target = points.first.get(reference).ok_or_else(|| crate::lang::tr_format!("onbekende puntverwijzing '{reference}'", "unknown point reference '{reference}'"))?;
         return point_values(*target, unit, points, depth + 1);
     }
     numbers(text, unit)
 }
 
-fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>) -> Result<Option<XY>, String> {
+fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &NamedPoints<'a, 'i>) -> Result<Option<XY>, String> {
     let Some(n) = n else { return Ok(None) };
     let v = point_values(n, unit, points, 0)?;
     if !(2..=3).contains(&v.len()) { return Err(crate::lang::tr_format!("{} verwacht twee of drie coördinaten", "{} needs two or three coordinates", local(&n))); }
@@ -220,7 +242,7 @@ fn first_few<T: AsRef<str>>(items: &[T], between: &str) -> String {
     }
 }
 
-fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>) -> Result<Vec<[P3; 3]>, String> {
+fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoints<'a, 'i>) -> Result<(Vec<[P3; 3]>, Vec<String>), String> {
     use crate::lang::tr;
     let def = child(surf, "Definition").ok_or(tr("er staan geen driehoeken in (Definition)", "it holds no triangles (Definition)"))?;
     let mut corners: HashMap<&str, P3> = HashMap::new();
@@ -235,8 +257,10 @@ fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &
         }
     }
     let mut faces = Vec::new();
-    let mut doubtful = std::collections::BTreeSet::new();
-    let mut unknown = std::collections::BTreeSet::new();
+    let mut drawn = HashSet::new();
+    let (mut double, mut flat) = (0, 0);
+    let mut doubtful = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
     for f in children(def, "Faces").flat_map(|group| children(group, "F")).filter(|f| f.attribute("i") != Some("1")) {
         let named: Vec<&str> = f.text().unwrap_or("").split_whitespace().collect();
         let Ok(triangle) = <[&str; 3]>::try_from(named.as_slice()) else {
@@ -245,7 +269,15 @@ fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &
         doubtful.extend(triangle.into_iter().filter(|id| two_places.contains_key(id)));
         unknown.extend(triangle.into_iter().filter(|id| !corners.contains_key(id)));
         if let [Some(a), Some(b), Some(c)] = triangle.map(|id| corners.get(id)) {
-            faces.push([*a, *b, *c]);
+            let mut place = [a, b, c].map(|p| p.map(|v| (v + 0.0).to_bits()));
+            place.sort_unstable();
+            if place[0] == place[1] || place[1] == place[2] {
+                flat += 1;
+            } else if drawn.insert(place) {
+                faces.push([*a, *b, *c]);
+            } else {
+                double += 1;
+            }
         }
     }
     if !doubtful.is_empty() {
@@ -259,41 +291,103 @@ fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &
         let named: Vec<&str> = unknown.into_iter().collect();
         return Err(trf!("driehoeken verwijzen naar een punt dat niet in het bestand staat: {}", "triangles refer to a point that is not in the file: {}", first_few(&named, ", ")));
     }
-    if faces.is_empty() { Err(tr("er staan geen zichtbare driehoeken in", "it holds no visible triangles").into()) } else { Ok(faces) }
+    if faces.is_empty() {
+        return Err(tr("er staan geen zichtbare driehoeken in", "it holds no visible triangles").into());
+    }
+    let mut notes = Vec::new();
+    if double > 0 {
+        notes.push(trf!("dubbele driehoeken, één keer geteld: {}", "double triangles, counted once: {}", double));
+    }
+    if flat > 0 {
+        notes.push(trf!("vlakken zonder oppervlakte, weggelaten: {}", "faces without an area, left out: {}", flat));
+    }
+    Ok((faces, notes))
 }
 
-const EDGE_ROUNDING: f64 = 0.01;
+fn ring_of(boundary: roxmltree::Node, unit: f64) -> Result<Vec<XY>, String> {
+    let (list, size) = match (child(boundary, "PntList2D"), child(boundary, "PntList3D")) {
+        (Some(list), _) => (list, 2),
+        (None, Some(list)) => (list, 3),
+        (None, None) => return Err(crate::lang::tr("er staan geen punten in", "it holds no points").into()),
+    };
+    let values = numbers(list.text().unwrap_or(""), unit)?;
+    if values.len() % size != 0 {
+        return Err(crate::lang::tr("er ontbreekt een coördinaat", "a coordinate is missing").into());
+    }
+    Ok(values.chunks_exact(size).map(|p| [p[1], p[0]]).collect())
+}
 
-fn covered_voids(surf: roxmltree::Node, faces: &[[P3; 3]], unit: f64) -> Result<Option<f64>, String> {
-    let mut voids = Vec::new();
-    let mut islands = Vec::new();
+fn area_in_voids(triangle: &[P3; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> f64 {
+    let from = triangle[0];
+    let corners = triangle.map(|p| [p[0] - from[0], p[1] - from[1]]);
+    let across = |axis: usize| corners.iter().map(|p| p[axis]).fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], v| [low.min(v), high.max(v)]);
+    let ([left, right], [bottom, top]) = (across(0), across(1));
+    let rings = voids.iter().chain(islands).map(|ring| ring.iter().map(|p| [p[0] - from[0], p[1] - from[1]]).collect::<Vec<XY>>());
+    let sides: Vec<(usize, XY, XY)> = std::iter::once(corners.to_vec()).chain(rings).enumerate()
+        .flat_map(|(ring, points)| (0..points.len()).map(|i| (ring, points[i], points[(i + 1) % points.len()])).collect::<Vec<_>>())
+        .filter(|(_, a, b)| a[0].max(b[0]) > left && a[0].min(b[0]) < right && a[1].min(b[1]) < top)
+        .collect();
+    let beside: Vec<&(usize, XY, XY)> = sides.iter().filter(|(_, a, b)| a[1].max(b[1]) > bottom).collect();
+    let mut cuts = vec![left, right];
+    for (i, (_, a, b)) in beside.iter().enumerate() {
+        cuts.extend([a[0], b[0]]);
+        for (_, c, d) in &beside[i + 1..] {
+            let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / (r[0] * s[1] - r[1] * s[0]);
+            if (0.0..=1.0).contains(&t) {
+                cuts.push(a[0] + r[0] * t);
+            }
+        }
+    }
+    cuts.retain(|x| (left..=right).contains(x));
+    cuts.sort_by(f64::total_cmp);
+    cuts.windows(2).filter(|strip| strip[1] > strip[0]).map(|strip| {
+        let middle = (strip[0] + strip[1]) / 2.0;
+        let mut crossed: Vec<(f64, usize)> = sides.iter()
+            .filter(|(_, a, b)| (a[0] > middle) != (b[0] > middle))
+            .map(|(ring, a, b)| (a[1] + (b[1] - a[1]) * (middle - a[0]) / (b[0] - a[0]), *ring))
+            .collect();
+        crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut inside = vec![false; 1 + voids.len() + islands.len()];
+        let mut length = 0.0;
+        for (i, (y, ring)) in crossed.iter().enumerate() {
+            inside[*ring] = !inside[*ring];
+            let (of_voids, of_islands) = inside[1..].split_at(voids.len());
+            if inside[0] && of_voids.contains(&true) && !of_islands.contains(&true) {
+                length += crossed.get(i + 1).map_or(0.0, |next| next.0 - y);
+            }
+        }
+        length * (strip[1] - strip[0])
+    }).sum()
+}
+
+fn covered_voids(surf: roxmltree::Node, faces: &[[P3; 3]], unit: f64) -> Vec<String> {
+    const EDGE_ROUNDING: f64 = 0.01;
+    let (mut voids, mut islands, mut notes) = (Vec::new(), Vec::new(), Vec::new());
     for boundary in children(surf, "SourceData").flat_map(|d| children(d, "Boundaries")).flat_map(|b| children(b, "Boundary")) {
         let rings = match boundary.attribute("bndType") {
             Some("void") => &mut voids,
             Some("island") => &mut islands,
             _ => continue,
         };
-        let (list, size) = match (child(boundary, "PntList2D"), child(boundary, "PntList3D")) {
-            (Some(list), _) => (list, 2),
-            (None, Some(list)) => (list, 3),
-            (None, None) => continue,
-        };
-        rings.push(numbers(list.text().unwrap_or(""), unit)?.chunks_exact(size).map(|p| [p[1], p[0]]).collect::<Vec<XY>>());
+        match ring_of(boundary, unit) {
+            Ok(ring) => rings.push(ring),
+            Err(why) => notes.push(trf!("een uitsparing is niet te lezen en dus niet gecontroleerd: {}", "a void cannot be read, so it is not checked: {}", why)),
+        }
     }
-    let covered = |ring: &[XY]| -> f64 {
-        let [low, high] = ring.iter().fold([[f64::MAX; 2], [f64::MIN; 2]], |[l, h], p| [[l[0].min(p[0]), l[1].min(p[1])], [h[0].max(p[0]), h[1].max(p[1])]]);
-        faces.iter()
-            .filter(|t| (0..2).all(|i| t.iter().any(|p| p[i] > low[i]) && t.iter().any(|p| p[i] < high[i])))
-            .map(|t| super::terrein::area_centroid(&super::terrein::clip_to_triangle(ring, t.map(|p| [p[0], p[1]]), 1e-9)).0.abs())
-            .sum()
-    };
-    let total: f64 = voids.iter().map(|void| {
-        let kept: f64 = islands.iter().filter(|island| island.first().is_some_and(|p| super::kruispunt::inside(std::slice::from_ref(void), *p))).map(|island| covered(island)).sum();
-        let around: f64 = void.iter().zip(void.iter().cycle().skip(1)).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
-        let area = covered(void) - kept;
+    let covered: f64 = faces.iter().map(|triangle| {
+        let around: f64 = [(0, 1), (1, 2), (2, 0)].iter().map(|(a, b)| (triangle[*a][0] - triangle[*b][0]).hypot(triangle[*a][1] - triangle[*b][1])).sum();
+        let area = if voids.is_empty() { 0.0 } else { area_in_voids(triangle, &voids, &islands) };
         if area > around * EDGE_ROUNDING { area } else { 0.0 }
     }).sum();
-    Ok((total > 0.0).then_some(total))
+    if covered > 0.0 {
+        notes.push(trf!(
+            "het bestand geeft een uitsparing op die nog door driehoeken is bedekt; die {} m² telt mee in het volume",
+            "the file gives a void that triangles still cover; those {} m² count in the volume",
+            super::corridor::num(covered, 1)
+        ));
+    }
+    notes
 }
 
 fn station_equation(e: roxmltree::Node, unit: f64) -> Result<(f64, f64), String> {
@@ -313,12 +407,25 @@ fn left_out_of(al: roxmltree::Node, geom: roxmltree::Node, unit: f64) -> Vec<Str
         .filter(|g| g.is_element() && !matches!(local(g), "Line" | "Curve" | "Spiral" | "Feature"))
         .map(|g| trf!("een deel van de lijn ({})", "a part of the line ({})", local(&g)))
         .collect();
+    unsupported.sort();
+    unsupported.dedup();
     let mut said = Vec::new();
+    let (mut equations, mut invalid) = (Vec::new(), Vec::new());
     for e in children(al, "StaEquation") {
         match station_equation(e, unit) {
-            Ok((at, ahead)) => unsupported.push(trf!("stationssprong op {} (loopt verder als {})", "station equation at {} (goes on as {})", super::station(at), super::station(ahead))),
-            Err(why) => said.push(trf!("ongeldige stationssprong, niet gebruikt: {}", "invalid station equation, not used: {}", why)),
+            Ok((at, ahead)) => equations.push(trf!("{} (loopt verder als {})", "{} (goes on as {})", super::station(at), super::station(ahead))),
+            Err(why) => invalid.push(why),
         }
+    }
+    if !equations.is_empty() {
+        unsupported.push(trf!("stationssprong op {}", "station equation at {}", first_few(&equations, ", ")));
+    }
+    if !invalid.is_empty() {
+        said.push(trf!("ongeldige stationssprong, niet gebruikt: {}", "invalid station equation, not used: {}", first_few(&invalid, ", ")));
+    }
+    let other_spirals: BTreeSet<&str> = children(geom, "Spiral").filter_map(|g| g.attribute("spiType")).map(str::trim).filter(|kind| !kind.eq_ignore_ascii_case("clothoid")).collect();
+    if !other_spirals.is_empty() {
+        said.push(trf!("overgangsboog van een ander type ({}) gelezen als clothoïde; de lijn wijkt daar iets af", "transition curve of another type ({}) read as a clothoid; the line differs a little there", other_spirals.into_iter().collect::<Vec<_>>().join(", ")));
     }
     for profile in children(al, "Profile") {
         for (element, what) in [("ProfAlign", tr("ontwerpprofiel", "design profile")), ("ProfSurf", tr("maaiveldprofiel", "ground profile"))] {
@@ -331,7 +438,7 @@ fn left_out_of(al: roxmltree::Node, geom: roxmltree::Node, unit: f64) -> Vec<Str
         }
     }
     if !unsupported.is_empty() {
-        said.insert(0, trf!("niet ingelezen, want dat kan nog niet: {}", "not read, because that is not supported yet: {}", first_few(&unsupported, ", ")));
+        said.insert(0, trf!("niet ingelezen, want dat kan nog niet: {}", "not read, because that is not supported yet: {}", unsupported.join(", ")));
     }
     said
 }
@@ -350,12 +457,8 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     }
     let unit = out.unit;
     let survey_points: Vec<_> = children(root, "CgPoints").flat_map(|set| set.descendants().filter(|n| n.is_element() && local(n) == "CgPoint")).collect();
-    let mut points = HashMap::new();
-    for p in &survey_points {
-        if let Some(name) = p.attribute("name").or(p.attribute("oID")) {
-            points.entry(name.trim().to_string()).or_insert(*p);
-        }
-    }
+    let points = NamedPoints::of(&survey_points, unit);
+    let mut unread_points = Vec::new();
     for p in survey_points {
         let parsed = (|| -> Result<(), String> {
         let v = point_values(p, unit, &points, 0)?;
@@ -374,12 +477,11 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         });
         Ok(())
         })();
-        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("punt {} overgeslagen: {error}", "point {} skipped: {error}", p.attribute("name").or(p.attribute("pntRef")).unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
+        if let Err(error) = parsed { unread_points.push(format!("{} ({error})", p.attribute("name").or(p.attribute("pntRef")).unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
     for surf in root.descendants().filter(|n| n.is_element() && local(n) == "Surface") {
         let name = surf.attribute("name");
-        let read = visible_triangles(surf, unit, &points).and_then(|faces| Ok((covered_voids(surf, &faces, unit)?, faces)));
-        let (covered, faces) = match read {
+        let (faces, notes) = match visible_triangles(surf, unit, &points) {
             Ok(read) => read,
             Err(error) => {
                 out.warnings.push(trf!("oppervlak {} overgeslagen: {}", "surface {} skipped: {}", name.unwrap_or(crate::lang::tr("zonder naam", "without a name")), error));
@@ -387,13 +489,8 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             }
         };
         let name = name.unwrap_or("Oppervlak").to_string();
-        if let Some(area) = covered {
-            out.warnings.push(trf!(
-                "oppervlak {}: het bestand geeft een uitsparing op die nog door driehoeken is bedekt; die {} m² telt mee in het volume",
-                "surface {}: the file gives a void that triangles still cover; those {} m² count in the volume",
-                name, super::corridor::num(area, 1)
-            ));
-        }
+        let notes = notes.into_iter().chain(covered_voids(surf, &faces, unit));
+        out.warnings.extend(notes.map(|note| trf!("oppervlak {}: {}", "surface {}: {}", name, note)));
         if surf.attribute("state").is_some_and(|s| s.eq_ignore_ascii_case("proposed")) {
             out.proposed.push(name.clone());
         }
@@ -464,11 +561,14 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         })();
         if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("as {} overgeslagen: {error}", "alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
+    if !unread_points.is_empty() {
+        out.warnings.push(trf!("punten overgeslagen: {}", "points skipped: {}", first_few(&unread_points, ", ")));
+    }
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
         return Err(if out.warnings.is_empty() {
             crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file").into()
         } else {
-            trf!("er is niets ingelezen: {}", "nothing was read: {}", first_few(&out.warnings, "; "))
+            trf!("er is niets ingelezen: {}", "nothing was read: {}", out.warnings.join("; "))
         });
     }
     if let Some(crs) = child(root, "CoordinateSystem") {
@@ -484,7 +584,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
 }
 
 fn left_out_note(warnings: &[String]) -> String {
-    if warnings.is_empty() { String::new() } else { trf!(" Let op: {}.", " Note: {}.", first_few(warnings, "; ")) }
+    if warnings.is_empty() { String::new() } else { trf!(" Let op: {}.", " Note: {}.", warnings.join("; ")) }
 }
 
 fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, bool, super::levering::Dates)> {
@@ -1114,8 +1214,8 @@ mod tests {
     fn a_landxml_with_nothing_readable_says_why() {
         let text = "<LandXML><CgPoints><CgPoint name=\"bad\">bad</CgPoint></CgPoints></LandXML>";
         assert_eq!(parse(text).unwrap_err(), crate::lang::tr(
-            "er is niets ingelezen: punt bad overgeslagen: ongeldig getal 'bad'",
-            "nothing was read: point bad skipped: invalid number 'bad'",
+            "er is niets ingelezen: punten overgeslagen: bad (ongeldig getal 'bad')",
+            "nothing was read: points skipped: bad (invalid number 'bad')",
         ));
     }
 
@@ -1206,6 +1306,8 @@ mod tests {
             let data = surface("", points, faces);
             assert!(data.surfaces[0].1.len() == 2 && data.warnings.is_empty(), "{:?}", data.warnings);
         }
+        let twice = surface("", "", &format!("{both}<Faces><F>50 20 10</F></Faces>"));
+        assert!(twice.surfaces[0].1.len() == 2 && twice.warnings.len() == 1, "{:?}", twice.warnings);
     }
 
     #[test]
@@ -1216,6 +1318,8 @@ mod tests {
         for (boundaries, faces, counted) in [
             (void.clone(), both, Some("4")),
             (format!("{void}{}", ring("island", 6.5, 12.5, 7.5, 13.5)), both, Some("3")),
+            (format!("{void}{}", ring("void", 6.0, 13.0, 8.0, 15.0)), both, Some("6")),
+            (format!("{void}{}", ring("island", 7.0, 11.0, 9.0, 15.0)), both, Some("2")),
             (void.clone(), "<Faces><F>10 20 50</F></Faces>", None),
             (ring("outer", 0.0, 0.0, 10.0, 20.0), both, None),
             ("<Boundary bndType=\"void\"><PntList2D>0 10 10 20 10 10 0 10</PntList2D></Boundary>".into(), "<Faces><F>10 20 50</F></Faces>", None),
@@ -1261,6 +1365,23 @@ mod tests {
             let axis = parse(&text).unwrap().alignments.remove(0);
             let (line, _) = Alignment { name: axis.name, start: axis.start, segs: axis.segs }.to_polyline_data(0.001);
             assert_eq!(line.vertices.len(), 3, "at {n} {e}");
+        }
+    }
+
+    #[test]
+    fn a_curve_keeps_its_own_numbers_where_the_next_line_starts_just_beside_its_end() {
+        let circle = "<Curve rot=\"ccw\"><Start>0 10</Start><Center>0 0</Center><End>-0.001 10.0009</End></Curve><Line><Start>-0.001 10.0009</Start><End>-20 10.0009</End></Line>";
+        let spiral = "<Spiral length=\"10\" radiusStart=\"INF\" radiusEnd=\"100\" rot=\"ccw\"><Start>0 0</Start><PI>0 5</PI><End>0.167 9.998</End></Spiral><Line><Start>0.167 9.998</Start><End>1.2 20</End></Line>";
+        for geometry in [circle, spiral] {
+            let text = format!("<LandXML><Alignments><Alignment name=\"road\"><CoordGeom>{geometry}</CoordGeom></Alignment></Alignments></LandXML>");
+            let axis = parse(&text).unwrap().alignments.remove(0);
+            let given = axis.segs[0].clone();
+            let (line, spirals) = Alignment { name: axis.name, start: axis.start, segs: axis.segs }.to_polyline_data(0.001);
+            let mut drawn = EntityType::LwPolyline(line);
+            drawn.common_mut().extended_data.add_record(record(&spirals.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
+            let back = Alignment::from_entity(&drawn).unwrap();
+            assert_eq!(back.segs.len(), 2, "{:?}", back.segs);
+            assert!((back.segs[0].length() - given.length()).abs() < 1e-6 && (back.segs[0].curvature(5.0) - given.curvature(5.0)).abs() < 1e-9, "{given:?} came back as {:?}", back.segs[0]);
         }
     }
 

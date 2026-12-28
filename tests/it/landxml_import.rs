@@ -50,7 +50,7 @@ fn partially_readable_landxml_names_what_it_skipped() {
     );
     assert_eq!(*drawing.undo.lock().unwrap(), vec!["LandXML partial.xml"]);
     assert_eq!(*progress.borrow(), vec![open_infra::lang::tr("LandXML lezen…", "Reading LandXML…")]);
-    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen. Let op: punt bad overgeslagen: ongeldig getal 'bad'. Het coördinatenstelsel van het bestand is niet bekend.", "partial.xml: 1 points — 3 entities. Note: point bad skipped: invalid number 'bad'. The coordinate system of the file is not known."));
+    assert_eq!(result.unwrap(), open_infra::lang::tr("partial.xml: 1 punten — 3 elementen. Let op: punten overgeslagen: bad (ongeldig getal 'bad'). Het coördinatenstelsel van het bestand is niet bekend.", "partial.xml: 1 points — 3 entities. Note: points skipped: bad (invalid number 'bad'). The coordinate system of the file is not known."));
 }
 
 #[test]
