@@ -262,7 +262,9 @@ impl PropertyPage {
     }
 
     fn answer(&self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| job_status(ui, &self.doing));
+        if self.doing.is_some() {
+            ui.horizontal(|ui| job_status(ui, &self.doing));
+        }
         match &self.said {
             Some(Err(e)) => {
                 ui.add(egui::Label::new(RichText::new(e).color(ERR_RED)).wrap());
@@ -286,7 +288,10 @@ impl PropertyPage {
 fn row(ui: &mut egui::Ui, property: &OfferedProperty, objects: usize, is_chosen: bool) -> egui::Response {
     let name = if property.unit.is_empty() { property.name.clone() } else { format!("{} ({})", property.name, property.unit) };
     let known = if property.known == objects { String::new() } else { tr_format!("bekend van {}", "known of {}", property.known) };
-    let known = if is_chosen { RichText::new(known).small() } else { RichText::new(known).small().weak() };
-    let button = egui::Button::new(RichText::new(name)).right_text(known).selected(is_chosen).frame_when_inactive(is_chosen).min_size(Vec2::new(ui.available_width(), 22.0));
+    let (name, known) = match is_chosen {
+        true => (RichText::new(name).strong(), RichText::new(known).small().strong()),
+        false => (RichText::new(name), RichText::new(known).small().weak()),
+    };
+    let button = egui::Button::new(name).right_text(known).selected(is_chosen).frame_when_inactive(is_chosen).min_size(Vec2::new(ui.available_width(), 22.0));
     ui.add(button)
 }

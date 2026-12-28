@@ -292,5 +292,5 @@ pub(super) fn label(doc: &CadDocument, groups: &[Matched]) -> Result<String, Str
         bridge::ensure_layer(&layer, Color::Index(7));
         Ok((yours, bridge::refresh_own(&group, &group, texts, &delivery)?))
     })?;
-    Ok(written.tell(tr_format!("{n} labels op laag {layer}.", "{n} labels on layer {layer}.")) + &left_of_yours(yours))
+    Ok(tr_format!("{n} labels op laag {layer}.", "{n} labels on layer {layer}.") + &left_of_yours(yours + written.yours))
 }

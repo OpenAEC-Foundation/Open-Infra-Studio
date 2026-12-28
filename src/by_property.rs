@@ -50,7 +50,9 @@ struct Property {
 
 impl Property {
     fn of_a_record(key: &str) -> Property {
-        Property { name: key.replace('_', " "), unit: String::new(), adds_up: key.starts_with("aantal_") }
+        let told = key.replace('_', " ");
+        let name = told.chars().take(1).flat_map(char::to_uppercase).chain(told.chars().skip(1)).collect();
+        Property { name, unit: String::new(), adds_up: key.starts_with("aantal_") }
     }
 
     fn told(&self, n: f64) -> String {
