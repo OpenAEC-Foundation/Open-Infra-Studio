@@ -755,7 +755,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_BAG3D",
-        doc: "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2): roof and wall meshes per building. style mooi (roof colours from the aerial photo, walls by building year, windows per storey), maquette (white model), realistisch (two plain colours) or nlcs (layer colours).",
+        doc: "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2): roof and wall meshes per building, a closed outline for a building without a model, underpass ceilings on a layer of their own. Each building carries its data (heights in m NAP, floors, homes, volume, roof and wall areas, roof directions, reliability, year measured); a clearance under a building says whether it was measured or assumed. The answer counts what has no model, is a plain block, may be wrong or changed since measured. style mooi (roof colours from the aerial photo, walls by building year, windows per storey), maquette (white model), realistisch (two plain colours) or nlcs (layer colours).",
         args: &[k("lod", "LOD", Ty::Choice(&["1.2", "1.3", "2.2"]), "Level of detail"), k("max", "MAX", Ty::Int, "Most buildings"), k("style", "STIJL", STYLE, "Look"), k("windows", "RAMEN", Ty::Bool, "false: plain facades without windows")],
     },
     Cmd { name: "CIV_AERIAL_TERRAIN", doc: "The AHN ground of the project area as a 3D surface coloured by the PDOK aerial photo.", args: &[k("cell", "CEL", Ty::Num, "Grid cell (m)")] },

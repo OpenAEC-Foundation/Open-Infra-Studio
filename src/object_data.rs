@@ -3,6 +3,7 @@ use ocs_plugin_api::host::{codec::EntityType, ExtendedDataRecord, XDataValue};
 use crate::gis::vector::AreaId;
 
 pub const PART_APP: &str = "OPENINFRA-PART";
+pub const BUILDING_APP: &str = "OPENINFRA-BUILDING";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -47,10 +48,9 @@ impl Part {
 }
 
 pub(crate) fn fields(e: &EntityType) -> impl DoubleEndedIterator<Item = (&str, &str)> {
-    e.common()
-        .extended_data
-        .get_record(crate::bridge::XDATA_APP)
+    [crate::bridge::XDATA_APP, BUILDING_APP]
         .into_iter()
+        .filter_map(|app| e.common().extended_data.get_record(app))
         .flat_map(|record| &record.values)
         .filter_map(|v| match v {
             XDataValue::String(s) => s.split_once('='),

@@ -15,4 +15,4 @@ acadrust_source = "__ACADRUST_SOURCE__"
 wire_schema = "da732df122af90b6"
 ribbon_order = 61
 command_prefixes = ["CIV_"]
-xdata_apps = ["OPENINFRA"]
+xdata_apps = ["OPENINFRA", "OPENINFRA-BUILDING"]

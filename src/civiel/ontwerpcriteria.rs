@@ -150,6 +150,22 @@ fn store() -> &'static std::sync::Mutex<Option<Choice>> {
     S.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+static CHOSEN_ON: std::sync::Mutex<Vec<(u64, Handle)>> = std::sync::Mutex::new(Vec::new());
+
+fn chosen(on: Handle) {
+    let Some(tab) = crate::bridge::target().map(|t| t.tab_id) else { return };
+    let mut order = CHOSEN_ON.lock().unwrap();
+    order.retain(|before| *before != (tab, on));
+    order.push((tab, on));
+}
+
+pub(super) fn chosen_later(one: Handle, other: Handle) -> bool {
+    let Some(tab) = crate::bridge::target().map(|t| t.tab_id) else { return false };
+    let order = CHOSEN_ON.lock().unwrap();
+    let at = |on: Handle| order.iter().position(|chosen| *chosen == (tab, on));
+    at(one) > at(other)
+}
+
 pub const KEY: &str = "ontwerpcriteria";
 
 pub fn choice_for(arg: Option<Choice>, axis: Option<&EntityType>) -> Option<Choice> {
@@ -327,6 +343,35 @@ pub fn limits_text(l: &Limits) -> String {
     parts.join(" · ")
 }
 
+fn store_on(given: Handle, choice: &Choice) -> Result<String, String> {
+    let doc = super::document_without_selection(&[], &[given])?;
+    let (_, h, _) = as_profiel::axis(&doc, Some(given))?;
+    let ht = super::api::handle_text(h);
+    let e = doc.get_entity(h).ok_or_else(|| crate::lang::tr_format!("geen element met handle {ht}", "no entity with handle {ht}"))?;
+    let mut pairs: Vec<(String, String)> = e
+        .common()
+        .extended_data
+        .get_record(crate::bridge::XDATA_APP)
+        .map(|r| {
+            r.values
+                .iter()
+                .filter_map(|v| match v {
+                    ocs_plugin_api::host::XDataValue::String(s) => s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    pairs.retain(|(k, _)| k != KEY);
+    pairs.push((KEY.to_string(), choice.text()));
+    let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let mut with_choice = e.clone();
+    with_choice.common_mut().extended_data.upsert_record(record(&refs));
+    crate::bridge::update_drawn_in_place(crate::lang::tr("Ontwerpcriteria", "Design criteria"), vec![with_choice])?;
+    chosen(h);
+    Ok(super::data_value(e, "as").unwrap_or(ht))
+}
+
 pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String, String> {
     let all = guidelines();
     let Some(choice) = choice else {
@@ -353,29 +398,7 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
     super::api::note("criteria", limits_json(&g, &c, &l));
     let mut on_axis = String::new();
     if let Some(given) = axis_h {
-        let doc = super::document_without_selection(&[], &[given])?;
-        let (_, h, _) = as_profiel::axis(&doc, Some(given))?;
-        let ht = super::api::handle_text(h);
-        let e = doc.get_entity(h).ok_or_else(|| crate::lang::tr_format!("geen element met handle {ht}", "no entity with handle {ht}"))?;
-        let mut pairs: Vec<(String, String)> = e
-            .common()
-            .extended_data
-            .get_record(crate::bridge::XDATA_APP)
-            .map(|r| {
-                r.values
-                    .iter()
-                    .filter_map(|v| match v {
-                        ocs_plugin_api::host::XDataValue::String(s) => s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        pairs.retain(|(k, _)| k != KEY);
-        pairs.push((KEY.to_string(), choice.text()));
-        let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-        crate::bridge::register_object_data(h, record(&refs));
-        let axis_name = super::data_value(e, "as").unwrap_or_else(|| ht.clone());
+        let axis_name = crate::bridge::with_writes_held(|| store_on(given, &choice))?;
         on_axis = crate::lang::tr_format!(" Vastgelegd op {axis_name}.", " Stored on {axis_name}.");
     }
     Ok(format!("{} — {} {} km/h: {}.{on_axis}", g.naam, c.naam, l.v, limits_text(&l)))

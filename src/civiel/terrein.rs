@@ -825,7 +825,10 @@ pub(crate) struct TerrainGroups {
 
 impl TerrainGroups {
     pub(crate) fn new(doc: &CadDocument) -> Self {
-        let ids = crate::identity::Identities::read(doc, uuid::Uuid::nil());
+        Self::with(doc, &crate::identity::Identities::read(doc, uuid::Uuid::nil()))
+    }
+
+    pub(crate) fn with(doc: &CadDocument, ids: &crate::identity::Identities) -> Self {
         let mut copies = HashMap::new();
         let mut objects = HashMap::new();
         let mut records = HashMap::<String, (usize, Vec<(Handle, usize)>)>::new();

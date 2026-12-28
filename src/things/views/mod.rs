@@ -2,6 +2,7 @@ pub mod ifc;
 pub mod plan;
 pub mod quantity;
 pub mod section;
+pub mod spots;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -138,7 +139,10 @@ struct Row {
     color: Option<u8>,
     lineweight: Option<f64>,
     linetype: String,
+    edition: u8,
 }
+
+const EDITIONS: [u8; 2] = [1, 2];
 
 fn rows() -> &'static [Row] {
     static ROWS: std::sync::OnceLock<Vec<Row>> = std::sync::OnceLock::new();
@@ -160,6 +164,7 @@ fn rows() -> &'static [Row] {
                     color: at(6).parse().ok(),
                     lineweight: at(7).parse().ok(),
                     linetype: at(8).into(),
+                    edition: at(9).parse().unwrap_or(1),
                 }
             })
             .collect()
@@ -229,14 +234,21 @@ impl Looks {
         known.then_some(name)
     }
 
+    fn fitting<'a>(&'a self, name: &'a str, view: View, said: &'a dyn Fn(&str) -> Option<Value>) -> impl Iterator<Item = (&'static Row, String)> + 'a {
+        rows().iter()
+            .filter(move |r| r.standard == self.standard.code() && r.kind == name && r.view == view.code())
+            .filter(move |r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Text(found)) if found == *t)))
+            .filter_map(move |r| self.layer_name(name, &r.layer, said).map(|layer| (r, layer)))
+    }
+
     pub fn look(&self, kind: &str, view: View, status: Status, said: &dyn Fn(&str) -> Option<Value>) -> Look {
         let name = kind.split('@').next().unwrap_or(kind);
-        let find = |v: View| rows().iter()
-            .filter(|r| r.standard == self.standard.code() && r.kind == name && r.view == v.code())
-            .filter(|r| r.when.as_ref().is_none_or(|(p, t)| matches!(said(p), Some(Value::Text(found)) if found == *t)))
-            .find_map(|r| self.layer_name(name, &r.layer, said).map(|layer| (r, layer)));
-        let shape = find(View::Shape);
-        let own = find(view);
+        let shape = self.fitting(name, View::Shape, said).next();
+        let own = self.fitting(name, view, said).next();
+        self.dressed(name, view, status, own, shape)
+    }
+
+    fn dressed(&self, name: &str, view: View, status: Status, own: Option<(&'static Row, String)>, shape: Option<(&'static Row, String)>) -> Look {
         let layer = own.iter().chain(&shape).map(|(_, layer)| layer.as_str()).find(|layer| !layer.is_empty());
         let row = own.as_ref().or(shape.as_ref()).map(|(r, _)| *r);
         let (code, status_linetype) = self.status(status);
@@ -268,9 +280,11 @@ impl Looks {
     }
 
     pub fn gives(&self, kind: &str, said: &dyn Fn(&str) -> Option<Value>, layer: &str) -> bool {
+        let name = kind.split('@').next().unwrap_or(kind);
         on_the_dotted_layer(layer)
-            || [Standard::Nlcs, Standard::Neutral].into_iter().any(|standard| {
-                Status::ALL.into_iter().any(|status| Looks { standard, ..*self }.look(kind, View::Shape, status, said).layer.name.eq_ignore_ascii_case(layer))
+            || [Standard::Nlcs, Standard::Neutral].into_iter().map(|standard| Looks { standard, ..*self }).any(|looks| {
+                let first_choices = EDITIONS.map(|edition| looks.fitting(name, View::Shape, said).find(|(row, _)| row.edition <= edition));
+                first_choices.into_iter().any(|row| Status::ALL.into_iter().any(|status| looks.dressed(name, View::Shape, status, row.clone(), None).layer.name.eq_ignore_ascii_case(layer)))
             })
     }
 

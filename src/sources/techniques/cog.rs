@@ -378,7 +378,11 @@ impl Files {
         }
         if !self.open.contains_key(url) {
             let grids = if is_file(url) {
-                Cog::open(server.caller(), url).map(|cog| vec![Grid::Cog(Box::new(cog))]).map_err(|e| if e.is_missing() { None } else { Some(Fault::from(e)) })
+                let cog = server.unless_silent(|| match Cog::open(server.caller(), url) {
+                    Err(e) if e.is_missing() => Ok(None),
+                    cog => Ok(Some(cog?)),
+                });
+                cog.map_err(Some).and_then(|cog| cog.ok_or(None)).map(|cog| vec![Grid::Cog(Box::new(cog))])
             } else {
                 let kept = file::grids(server, url).and_then(|files| {
                     let grids = files.iter().map(Grid::on_disk).collect::<Result<Vec<_>, _>>()?;
