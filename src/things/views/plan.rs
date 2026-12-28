@@ -213,7 +213,8 @@ pub fn followed(tag: &str) -> bool {
     matches!(tag, "label" | "hatch" | OUTLINE | body::TAG)
 }
 
-pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
+#[allow(clippy::too_many_arguments)]
+pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, model: Option<&body::Body>, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
     let said = |p: &str| Some(value(p));
     let mut out = Vec::new();
     let mut spoken = first_known(kind, looks.language, value);
@@ -241,7 +242,7 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
                 e.common_mut().extended_data.add_record(crate::identity::thing_view(id, OUTLINE, record));
                 out.push(Drawn { layer: look.layer, entity: e });
             }
-            Plan::Body => {}
+            Plan::Body => out.extend(model.into_iter().flat_map(|model| model.views(kind, looks, id, record, status, placed, value))),
             Plan::Hatch => {
                 let Placed::Areas(polygons) = placed else { continue };
                 let look = looks.look(&kind.kind, View::Hatch, status, &said);
@@ -434,7 +435,7 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
         out.remove = shown.iter().map(|v| v.common().handle).collect();
         return out;
     };
-    let fresh = views(kind, looks, id, record, status, placed, value);
+    let fresh = views(kind, looks, id, record, status, placed, None, value);
     let a = anchor(placed).unwrap_or_default();
     let (labels, hatches): (Vec<Drawn>, Vec<Drawn>) = fresh.into_iter().partition(|d| matches!(d.entity, EntityType::Text(_)));
     let mut hatches = hatches.into_iter();

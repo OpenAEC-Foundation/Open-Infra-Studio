@@ -379,6 +379,7 @@ struct Index {
     print: HashMap<Handle, u64>,
     terrain: BTreeMap<Handle, (u64, Arc<EntityType>)>,
     standing: HashMap<Handle, Standing>,
+    models: HashSet<Handle>,
 }
 
 impl Index {
@@ -402,6 +403,9 @@ impl Index {
             Some(standing) => self.standing.insert(h, standing),
             None => self.standing.remove(&h),
         };
+        if super::body::is_body(e) {
+            self.models.insert(h);
+        }
         let (thing, view) = thing_of(e)?;
         self.of.insert(h, (thing, view));
         self.by.entry(thing).or_default().insert(h);
@@ -413,6 +417,7 @@ impl Index {
 
     fn forget(&mut self, h: Handle) {
         self.standing.remove(&h);
+        self.models.remove(&h);
         self.print.remove(&h);
         self.terrain.remove(&h);
         if let Some((thing, _)) = self.of.remove(&h) {
@@ -430,7 +435,7 @@ impl Index {
     fn band(&self, view: Uuid, met: &BTreeSet<Uuid>, due: &BTreeSet<Uuid>) -> Vec<Handle> {
         let mut handles: BTreeSet<Handle> = self.drawing.get(&view).into_iter().flatten().copied().collect();
         for thing in met.union(due) {
-            handles.extend(self.by.get(thing).into_iter().flatten().filter(|h| !self.in_view.contains_key(h) || self.in_view.get(h) == Some(&view)));
+            handles.extend(self.by.get(thing).into_iter().flatten().filter(|h| !self.in_view.contains_key(h) || self.in_view.get(h) == Some(&view) || self.models.contains(h)));
         }
         handles.into_iter().collect()
     }
@@ -1304,7 +1309,7 @@ fn section_things(tab: u64, view: Option<Uuid>, due: &BTreeSet<Uuid>, drawn: &mu
         let Some((index, met)) = tabs.get(&tab).and_then(|t| t.index.as_ref().zip(Some(&t.met))) else { return Ok(Vec::new()) };
         match view.and_then(|id| Some((id, met.get(&id)?))) {
             Some((id, met)) => index.band(id, met, due),
-            None => index.of.iter().filter_map(|(h, (_, view))| (!view).then_some(*h)).collect(),
+            None => index.of.iter().filter_map(|(h, (_, view))| (!view || index.models.contains(h)).then_some(*h)).collect(),
         }
     };
     let written: HashMap<Handle, _> = fresh.iter().map(|e| (e.common().handle, e)).collect();
@@ -1315,7 +1320,7 @@ fn section_things(tab: u64, view: Option<Uuid>, due: &BTreeSet<Uuid>, drawn: &mu
             bridge::adopt(&mut doc, e.clone());
         }
     }
-    Ok(views::things(&doc))
+    Ok(views::with_their_models(&doc))
 }
 
 fn redraw(tab: u64, setup: &Setup, kinds: Option<&BTreeSet<String>>, due: &BTreeSet<Uuid>, drawn: &mut HashMap<Handle, EntityType>, fresh: &[EntityType], cause: Redraw) -> Result<Option<views::Redraw>, String> {

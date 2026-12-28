@@ -309,7 +309,10 @@ pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
         *c -= if i % 2 == 0 { ou } else { ov };
     }
     match earcutr::earcut(&flat, &holes, 2) {
-        Ok(idx) => idx.chunks_exact(3).map(|t| [pts[t[0]], pts[t[1]], pts[t[2]]]).collect(),
+        Ok(idx) => idx.chunks_exact(3).map(|t| [pts[t[0]], pts[t[1]], pts[t[2]]]).map(|t| {
+            let faces = across(&t);
+            if (0..3).map(|i| faces[i] * n[i]).sum::<f64>() < 0.0 { [t[0], t[2], t[1]] } else { t }
+        }).collect(),
         Err(_) => Vec::new(),
     }
 }

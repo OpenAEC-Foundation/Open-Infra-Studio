@@ -25,6 +25,7 @@ pub enum Quantity {
     Elevation,
     Area,
     Angle,
+    Volume,
     Flow,
     Number,
 }
@@ -62,6 +63,10 @@ pub enum Unit {
     SquareFoot,
     #[serde(rename = "acre")]
     Acre,
+    #[serde(rename = "m3")]
+    CubicMetre,
+    #[serde(rename = "ft3")]
+    CubicFoot,
     #[serde(rename = "deg")]
     Degree,
     #[serde(rename = "gon")]
@@ -89,7 +94,7 @@ pub enum PlainUnit {
 impl Unit {
     pub fn to_si(self) -> f64 {
         match self {
-            Unit::Metre | Unit::SquareMetre | Unit::Radian | Unit::CubicMetrePerSecond | Unit::One => 1.0,
+            Unit::Metre | Unit::SquareMetre | Unit::CubicMetre | Unit::Radian | Unit::CubicMetrePerSecond | Unit::One => 1.0,
             Unit::Centimetre | Unit::Percent => 0.01,
             Unit::Millimetre | Unit::LitrePerSecond => 0.001,
             Unit::CubicMetrePerHour => 1.0 / 3600.0,
@@ -100,6 +105,7 @@ impl Unit {
             Unit::Hectare => 10_000.0,
             Unit::SquareFoot => 0.3048 * 0.3048,
             Unit::Acre => 4046.8564224,
+            Unit::CubicFoot => 0.3048 * 0.3048 * 0.3048,
             Unit::Degree => std::f64::consts::PI / 180.0,
             Unit::Gon => std::f64::consts::PI / 200.0,
         }
@@ -112,7 +118,7 @@ impl Unit {
 
 impl Quantity {
     pub fn units(self) -> String {
-        const ALL: [Unit; 19] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::Degree, Unit::Gon, Unit::Radian, Unit::CubicMetrePerSecond, Unit::CubicMetrePerHour, Unit::LitrePerSecond, Unit::One, Unit::Percent];
+        const ALL: [Unit; 21] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::CubicMetre, Unit::CubicFoot, Unit::Degree, Unit::Gon, Unit::Radian, Unit::CubicMetrePerSecond, Unit::CubicMetrePerHour, Unit::LitrePerSecond, Unit::One, Unit::Percent];
         ALL.iter().filter(|u| self.accepts(**u)).filter_map(|u| serde_json::to_value(u).ok()?.as_str().map(str::to_owned)).collect::<Vec<_>>().join(", ")
     }
 
@@ -121,6 +127,7 @@ impl Quantity {
         match self {
             Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Inch | Foot | UsSurveyFoot),
             Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot | Acre),
+            Quantity::Volume => matches!(unit, CubicMetre | CubicFoot),
             Quantity::Angle => matches!(unit, Degree | Gon | Radian),
             Quantity::Flow => matches!(unit, CubicMetrePerSecond | CubicMetrePerHour | LitrePerSecond),
             Quantity::Number => matches!(unit, One | Percent),
@@ -208,6 +215,7 @@ impl Property {
         match (self.quantity, self.unit) {
             (Some(Quantity::Length | Quantity::Elevation), _) => "m",
             (Some(Quantity::Area), _) => "m²",
+            (Some(Quantity::Volume), _) => "m³",
             (Some(Quantity::Angle), _) => "°",
             (Some(Quantity::Flow), _) => "m³/h",
             (_, Some(PlainUnit::Watt)) => "W",
@@ -759,6 +767,9 @@ impl Kind {
             }
             if matches!(plan, Plan::Outline) && !matches!(&self.section, Some(Section::PointVertical { size, outline, .. }) if size.is_some() || outline.is_some()) {
                 return Err(fail(&id, tr("Een omtrek tekent de maat van een punt met point_vertical: size of outline.", "An outline draws the size of a point with point_vertical: size or outline.")));
+            }
+            if matches!(plan, Plan::Body) && self.cut_at_area {
+                return Err(fail(&id, tr("Een model in 3D wordt niet afgesneden (cut_at_area).", "A model in 3D is not cut (cut_at_area).")));
             }
             if matches!(plan, Plan::Hatch | Plan::Body) && self.shape != Shape::Area {
                 return Err(fail(&id, tr("Alleen een vlak krijgt een arcering of een model in 3D.", "Only an area gets a hatch or a model in 3D.")));

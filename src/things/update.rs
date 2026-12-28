@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
+use super::body::{self, Body};
 use super::border::Borders;
 use super::journal::{self, Cause, Journal, Patch};
 use super::kinds::{with_unit, without_revision, Kind, Kinds};
@@ -392,7 +393,7 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
             let identifier = number_in(now, layer, &format!("{}@{}", form.id, form.revision), &features[thing.row], recorded.clone());
             let numbered_by = if identifier.is_some() { now } else { form };
             let identifier_parts = numbered_by.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
-            out.push(Old { index: i, identifier_parts, recorded, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape } });
+            out.push(Old { index: i, identifier_parts, recorded, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape, model: thing.body.map(|b| b.print) } });
         }
     }
     Ok(out)
@@ -735,16 +736,17 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
             let read_now = |(kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
                 let clock = Instant::now();
-                let outcome = meaning::objects(&form, layer, &here.kinds, &kept)?;
+                let mut outcome = meaning::objects(&form, layer, &here.kinds, &kept)?;
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
                 let transform = form.placing(layer, &placement, crs::Served { crs: &crs_new, stored: stored.as_deref() }, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
                 transform.rounded_to(fetch::rounding(&kept, &crs_new));
                 let mut news = Vec::with_capacity(outcome.things.len());
-                for t in &outcome.things {
+                for t in &mut outcome.things {
                     let shape = compare::shape_of(t, &|x, y| transform.apply([x, y]))?;
+                    t.body = t.body.take().map(|b| b.placed(&|x, y| transform.apply([x, y]), 1.0)).transpose()?;
                     placement.end_object(true);
-                    news.push(Supplied { kind: t.kind.clone(), identifier: t.identifier.clone(), quality: t.quality.clone(), status: t.status, properties: t.properties.clone(), relations: t.relations.iter().map(|(role, to)| (role.clone(), to.trim_start_matches("src:").to_string())).collect(), shape });
+                    news.push(Supplied { kind: t.kind.clone(), identifier: t.identifier.clone(), quality: t.quality.clone(), status: t.status, properties: t.properties.clone(), relations: t.relations.iter().map(|(role, to)| (role.clone(), to.trim_start_matches("src:").to_string())).collect(), shape, model: t.body.as_ref().map(|b| b.print.clone()) });
                 }
                 if let Some(shortfall) = placement.shortfall(&site.crs) {
                     return Err(format!("{form_id} · {shortfall}"));
@@ -1180,6 +1182,7 @@ fn item_json(here: &Here, g: &Group, it: &Item) -> Json {
         "status": it.difference.status,
         "quality": it.difference.quality,
         "moved": it.difference.moved,
+        "model": it.difference.model,
         "own": it.own,
         "renewed": it.renewed,
         "conflicts": it.conflicts.iter().map(|c| {
@@ -1263,6 +1266,9 @@ fn item_line(here: &Here, it: &Item) -> String {
                 Some(Moved::By(m)) => parts.push(format!("{} {}", tr("verplaatst", "moved"), metres(m))),
                 Some(Moved::Reshaped(m)) => parts.push(format!("{} {})", tr("vorm veranderd (tot", "shape changed (up to"), metres(m))),
                 None => {}
+            }
+            if it.difference.model {
+                parts.push(tr("model in 3D veranderd", "3D model changed").into());
             }
             if let Some((old, new)) = &it.relabelled {
                 let word = |w: &String| if w.is_empty() { tr("leeg", "empty").to_owned() } else { w.clone() };
@@ -1479,26 +1485,42 @@ fn build(kind: &Kind, id: Uuid, r: &mut Record, g: &Group, j: usize, looks: &Loo
     place::build(kind, id, r, geometry, placed, looks, borders.unit)
 }
 
+fn model_of(g: &Group, j: usize, borders: &Borders) -> Result<Option<Body>, String> {
+    let to = |x: f64, y: f64| Ok(borders.site.to_drawing([x, y], borders.unit));
+    g.things[j].body.as_ref().map(|b| b.placed(&to, borders.unit)).transpose()
+}
+
+enum Model {
+    AsItStands,
+    Supplied(Option<Body>),
+}
+
 fn same_variant(a: &EntityType, b: &EntityType) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
-fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record, placed: &Placed, view: Uuid) -> (Vec<EntityType>, Vec<EntityType>, Vec<Handle>, Vec<LayerSpec>) {
+fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record, placed: &Placed, model: &Model, view: Uuid) -> (Vec<EntityType>, Vec<EntityType>, Vec<Handle>, Vec<LayerSpec>) {
     if here.frozen.contains(&view) {
         return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     }
-    let shown: Vec<EntityType> = t.views.iter().filter_map(|h| here.entity(h)).filter(|v| crate::identity::view_record_of(v) == Some(view) && crate::identity::view_of(v).is_some_and(|(_, tag)| plan::followed(&tag))).cloned().collect();
+    let mut shown: Vec<EntityType> = t.views.iter().filter_map(|h| here.entity(h)).filter(|v| crate::identity::view_record_of(v) == Some(view) && crate::identity::view_of(v).is_some_and(|(_, tag)| plan::followed(&tag))).cloned().collect();
     let value = |n: &str| r.value(kind, n);
+    let (renewed, model) = match model {
+        Model::AsItStands => (false, None),
+        Model::Supplied(model) => (!model.as_ref().is_some_and(|m| m.stands_as(&shown)), model.as_ref()),
+    };
+    let nothing_shown = shown.is_empty();
+    let replaced: Vec<Handle> = shown.extract_if(.., |v| renewed && body::is_body(v)).map(|v| v.common().handle).collect();
     let followed = plan::follow_placed(kind, looks, t.id, place::status_of(r), &value, Some(placed), &shown, &|_| false);
     let (mut adds, mut layers) = (followed.add, followed.layers);
     let labelled = shown.iter().any(|v| matches!(v, EntityType::Text(_)));
-    for d in plan::views(kind, looks, t.id, view, place::status_of(r), placed, &value) {
-        if shown.is_empty() || (!labelled && matches!(d.entity, EntityType::Text(_))) {
+    for d in plan::views(kind, looks, t.id, view, place::status_of(r), placed, model, &value) {
+        if nothing_shown || (!labelled && matches!(d.entity, EntityType::Text(_))) || (renewed && body::is_body(&d.entity)) {
             layers.push(d.layer);
             adds.push(d.entity);
         }
     }
-    (followed.update, adds, followed.remove, layers)
+    (followed.update, adds, followed.remove.into_iter().chain(replaced).collect(), layers)
 }
 
 fn labels_apart<'a>(here: &Here, looks: &Looks, writes: impl Iterator<Item = &'a mut Write>) -> Vec<EntityType> {
@@ -1613,6 +1635,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Corrected, old: Some(old), new: None });
     }
     let whole = !choice.aspects_only();
+    let model = if whole && (reshape || (shape_mine.is_none() && !it.shape_stays)) { Model::Supplied(model_of(g, j, borders)?) } else { Model::AsItStands };
     if reshape || (whole && !it.shape_stays) {
         let (delivery, row) = rows.row(gi, j, g.bounds_of(id, j));
         r.origin = Some(origin_of(g, j, delivery, row));
@@ -1678,7 +1701,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     for e in updates.iter_mut().chain(adds.iter_mut()) {
         node.onto(e)?;
     }
-    let (vu, va, vr, vl) = redrawn_views(here, t, &kind, looks, &r, &placed, view);
+    let (vu, va, vr, vl) = redrawn_views(here, t, &kind, looks, &r, &placed, &model, view);
     updates.extend(vu);
     adds.extend(va);
     removes.extend(vr);
@@ -1705,7 +1728,8 @@ fn placed_new(here: &Here, g: &Group, j: usize, id: Uuid, origin: Origin, looks:
     let mut layers = vec![built.layer];
     let mut adds: Vec<EntityType> = built.shapes.into_iter().map(|(_, _, e)| e).collect();
     if !view.1 {
-        for d in plan::views(&kind, looks, id, view.0, place::status_of(&r), &built.placed, &|n| r.value(&kind, n)) {
+        let model = model_of(g, j, borders)?;
+        for d in plan::views(&kind, looks, id, view.0, place::status_of(&r), &built.placed, model.as_ref(), &|n| r.value(&kind, n)) {
             layers.push(d.layer);
             adds.push(d.entity);
         }
@@ -1977,7 +2001,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
                 fitting.pop()
             }
         };
-        let Some((layer, thing)) = read_as else {
+        let Some((layer, mut thing)) = read_as else {
             without += 1;
             continue;
         };
@@ -1985,6 +2009,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         let placement = Placement::start();
         let transform = form.placing(&layer, &placement, crs.as_str().into(), &site.crs)?;
         let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
+        thing.body = thing.body.take().map(|b| b.placed(&|x, y| transform.apply([x, y]), 1.0)).transpose()?;
         let as_its_neighbours = || placement.routes().iter().all(|route| header.routes_without_grid.contains(route));
         if let Some(shortfall) = placement.shortfall(&site.crs).filter(|_| !as_its_neighbours()) {
             beside_neighbours += 1;
@@ -2037,14 +2062,15 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
         let built = build(&kind, t.id, &mut r, &g, 0, &looks, &Borders::new(&site, here.unit_factor))?;
         w.adds = built.shapes.into_iter().map(|(_, _, e)| e).collect();
         w.layers = vec![built.layer];
+        let model = model_of(&g, 0, &Borders::new(&site, here.unit_factor))?;
         if !t.views.is_empty() {
-            let (updates, adds, removes, layers) = redrawn_views(&here, t, &kind, &looks, &r, &built.placed, view.0);
+            let (updates, adds, removes, layers) = redrawn_views(&here, t, &kind, &looks, &r, &built.placed, &Model::Supplied(model), view.0);
             w.updates = updates;
             w.adds.extend(adds);
             w.removes = removes;
             w.layers.extend(layers);
         } else if !view.1 {
-            for d in plan::views(&kind, &looks, t.id, view.0, place::status_of(&r), &built.placed, &|n| r.value(&kind, n)) {
+            for d in plan::views(&kind, &looks, t.id, view.0, place::status_of(&r), &built.placed, model.as_ref(), &|n| r.value(&kind, n)) {
                 w.layers.push(d.layer);
                 w.adds.push(d.entity);
             }

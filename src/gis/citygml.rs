@@ -259,7 +259,7 @@ fn told_alike(parts: Vec<serde_json::Map<String, serde_json::Value>>) -> serde_j
     let mut parts = parts.into_iter();
     let mut alike = parts.next().unwrap_or_default();
     for part in parts {
-        alike.retain(|name, value| part.get(name) == Some(value));
+        alike.retain(|name, value| part.get(name) == Some(&*value));
     }
     alike
 }

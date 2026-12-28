@@ -8,6 +8,7 @@ use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand, XRecordEntr
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
+use super::body::Models;
 use super::follow::UpToDate;
 use super::journal::{self, Change, Named};
 use super::kinds::Kind;
@@ -154,7 +155,7 @@ fn parts(path: &[String]) -> Vec<&str> {
 
 pub fn contents(store: &dyn Store, doc: &CadDocument, drawing: Uuid) -> Result<Contents, String> {
     let kinds = things_ifc::kinds_in(store)?;
-    let (found, _) = things_ifc::gather(doc.model_space_entities(), &Identities::read(doc, drawing));
+    let (found, _) = things_ifc::gather(doc.model_space_entities(), &Models::default(), &Identities::read(doc, drawing));
     let mut by_kind = BTreeMap::new();
     for t in &found {
         let name = kinds.get(&t.record.kind).map(shown).unwrap_or_else(|| t.record.kind.clone());
@@ -391,7 +392,7 @@ pub fn remains(back: &CadDocument, c: &Contents, ch: &Choices, sent: &Sent, draw
     if journal::dictionary(back, PATH).is_some() {
         out.push(tr("eerdere uitgiften", "earlier issues").to_string());
     }
-    let (found, _) = things_ifc::gather(back.model_space_entities(), &Identities::read(back, drawing));
+    let (found, _) = things_ifc::gather(back.model_space_entities(), &Models::default(), &Identities::read(back, drawing));
     if found.len() != c.things.len() {
         out.push(format!("{} {} {} {}", grouped(found.len()), tr("van", "of"), grouped(c.things.len()), tr("dingen in de kopie", "things in the copy")));
     }
@@ -593,7 +594,7 @@ fn stale(doc: &CadDocument) -> Result<Stale, String> {
     }
     let languages: HashMap<Uuid, String> = out.views.iter().filter_map(|(n, e)| Some((Uuid::parse_str(n).ok()?, e.get(3).and_then(|v| v.value.as_string()).unwrap_or("nl").to_string()))).collect();
     let kinds = copies::kinds()?;
-    let (things, _) = things_ifc::gather(doc.model_space_entities(), &Identities::read(doc, DrawingId::read().id));
+    let (things, _) = things_ifc::gather(doc.model_space_entities(), &Models::default(), &Identities::read(doc, DrawingId::read().id));
     let records: HashMap<Uuid, &Record> = things.iter().map(|t| (t.id, &t.record)).collect();
     for e in doc.model_space_entities() {
         let EntityType::Text(t) = e else { continue };

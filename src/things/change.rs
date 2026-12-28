@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
+use super::body;
 use super::journal::{self, Cause, Change, Journal, Listed, Patch, ThingChange};
 use super::kinds::{with_unit, Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
@@ -401,12 +402,14 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
                     let mut removes: Vec<Handle> = t.views.iter().filter_map(|h| d.entity(h)).filter(|e| plan_view(e)).map(|e| e.common().handle).collect();
                     removes.extend(went_with_copy(d, from, &placed));
                     let replaced = removes.iter().filter_map(|h| d.doc.get_entity(*h)).find(|e| crate::identity::marks_of(e).is_some_and(|m| !m.hand));
-                    let mut fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, &|n| r.value(&kind, n));
+                    let mut fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, None, &|n| r.value(&kind, n));
                     for (label, before) in fresh.iter_mut().map(|v| &mut v.entity).filter(|e| crate::identity::marks_of(e).is_some()).zip(replaced) {
                         *label = views::spots::lowered(label, views::spots::lines_below(before, label));
                     }
                     layers.extend(fresh.iter().map(|v| v.layer.clone()));
-                    (Vec::new(), fresh.into_iter().map(|v| v.entity).collect(), removes)
+                    let models: Vec<EntityType> = removes.iter().filter_map(|h| d.doc.get_entity(*h)).filter(|e| body::is_body(e) && !body::left_behind(e, &placed)).map(|e| views::plan::handed_over(e, t.id, &placed)).collect();
+                    removes.retain(|h| !models.iter().any(|e| e.common().handle == *h));
+                    (models, fresh.into_iter().map(|v| v.entity).collect(), removes)
                 }
                 None => (Vec::new(), Vec::new(), Vec::new()),
             }

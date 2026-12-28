@@ -961,7 +961,7 @@ impl<'a> Server<'a> {
         let unused = [
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
-            ("tiles", form.tiles.is_some() && !form.names_come_from_a_list()),
+            ("tiles", form.tiles.is_some() && !form.names_come_from_a_list() && !form.is_a_grid_of_files()),
             ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
             ("sheets", form.sheets.is_some() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),

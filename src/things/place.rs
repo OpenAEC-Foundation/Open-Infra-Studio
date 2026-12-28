@@ -504,15 +504,12 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
     let mut r = record_of(kind, thing, origin);
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
     layers.entry(built.layer.name.clone()).or_insert(built.layer);
-    let body = thing.body.as_ref().filter(|_| reach != Reach::Cut).map(|body| body.placed(&to, setting.unit_factor)).transpose()?;
+    let body = thing.body.as_ref().map(|body| body.placed(&to, setting.unit_factor)).transpose()?;
     let views = if setting.plan_view.1 {
         Vec::new()
     } else {
-        let value = |n: &str| r.value(kind, n);
-        let in_3d = body.iter().flat_map(|body| body.views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, &value));
-        plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, &value)
+        plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, body.as_ref(), &|n| r.value(kind, n))
             .into_iter()
-            .chain(in_3d)
             .map(|d| {
                 layers.entry(d.layer.name.clone()).or_insert(d.layer);
                 d.entity

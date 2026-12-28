@@ -14,6 +14,8 @@ use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Techn
 use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::{form, sheets};
 
+use super::file_grid::FileGrid;
+
 pub struct Reader;
 
 const OPEN: usize = 24;
@@ -21,7 +23,7 @@ const ITEMS: usize = 400;
 
 enum Locator {
     File(String),
-    Pattern { template: String, span: f64, origin: [f64; 2], index: Option<Index> },
+    Grid(FileGrid),
     Stac { items: String },
     Catalogue { collection: String, items: Option<Vec<Item>> },
     Sheets { asked: form::Sheets, index: sheets::Index },
@@ -136,34 +138,6 @@ fn is_grid(url: &str) -> bool {
     is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
 }
 
-struct Index {
-    url: String,
-    names: Option<Vec<String>>,
-}
-
-impl Index {
-    fn find(&mut self, server: &Server, pattern: &str) -> Result<Vec<String>, Fault> {
-        let names = match &mut self.names {
-            Some(names) => names,
-            unread => {
-                let text = http::decode_text(server.get(&self.url)?.body);
-                let mut names: Vec<String> = text.split(|c: char| c.is_whitespace() || "\"'<>/=,;".contains(c)).filter(|n| is_grid(n)).map(str::to_owned).collect();
-                names.sort_unstable();
-                names.dedup();
-                unread.insert(names)
-            }
-        };
-        let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-        let (start, end) = name.split_once('*').unwrap_or((name, ""));
-        let from = names.partition_point(|n| n.as_str() < start);
-        let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
-            .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
-            .map(|n| format!("{folder}/{n}")).collect();
-        found.reverse();
-        Ok(found)
-    }
-}
-
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Item {
     bbox: [f64; 4],
@@ -218,53 +192,6 @@ fn catalogued(caller: &Caller, collection: &Json, url: &str, asset: &std::collec
     Ok(items)
 }
 
-fn edge(spec: &str, value: f64) -> String {
-    let (spec, divisor) = spec.split_once('/').map_or((spec, 1.0), |(s, d)| (s, d.parse().unwrap_or(1.0)));
-    let value = value / divisor;
-    let letters: String = spec.chars().take_while(char::is_ascii_alphabetic).collect();
-    let width: usize = spec[letters.len()..].parse().unwrap_or(0);
-    let hemisphere = match letters.as_str() {
-        "ns" | "NS" | "ew" | "EW" => {
-            let mut l = letters.chars();
-            let (positive, negative) = (l.next().unwrap_or('n'), l.next().unwrap_or('s'));
-            Some(if value >= 0.0 { positive } else { negative })
-        }
-        _ => None,
-    };
-    let magnitude = if hemisphere.is_some() { value.abs() } else { value };
-    let number = if (magnitude - magnitude.round()).abs() < 1e-9 { format!("{:0width$}", magnitude.round() as i64, width = width) } else { format!("{magnitude}") };
-    format!("{}{number}", hemisphere.map(String::from).unwrap_or_default())
-}
-
-pub fn fill(template: &str, west: f64, south: f64, span: f64) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else { break };
-        let inner = &rest[open + 1..open + close];
-        let (name, spec) = inner.split_once(':').unwrap_or((inner, ""));
-        let value = match name {
-            "west" => Some(west),
-            "south" => Some(south),
-            "east" => Some(west + span),
-            "north" => Some(south + span),
-            _ => None,
-        };
-        match value {
-            Some(v) => out.push_str(&edge(spec, v)),
-            None => out.push_str(&rest[open..=open + close]),
-        }
-        rest = &rest[open + close + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn patterned(url: &str) -> bool {
-    ["{west", "{south", "{east", "{north"].iter().any(|p| url.contains(p))
-}
-
 fn catalogue(url: &str) -> bool {
     url.split('?').next().unwrap_or(url).to_ascii_lowercase().ends_with(".json")
 }
@@ -307,26 +234,7 @@ impl Files {
                 self.sheets.extend(links.iter().map(|link| (link.url.clone(), link.clone())));
                 Ok(links.into_iter().map(|link| link.url).collect())
             }
-            Locator::Pattern { template, span, origin, index } => {
-                let (span, [x0, y0]) = (*span, *origin);
-                let b = [b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0];
-                let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
-                let (j0, j1) = ((b[1] / span).floor() as i64, ((b[3] / span).ceil() as i64 - 1).max((b[1] / span).floor() as i64));
-                if (i1 - i0 + 1) * (j1 - j0 + 1) > ITEMS as i64 {
-                    return Err(Fault::Failed(format!("{} {}", (i1 - i0 + 1) * (j1 - j0 + 1), tr("bestanden is te veel voor één keer", "files is too many at once"))));
-                }
-                let mut urls = Vec::new();
-                for j in j0..=j1 {
-                    for i in i0..=i1 {
-                        let url = fill(template, x0 + i as f64 * span, y0 + j as f64 * span, span);
-                        match index {
-                            Some(index) => urls.extend(index.find(server, &url)?),
-                            None => urls.push(url),
-                        }
-                    }
-                }
-                Ok(urls)
-            }
+            Locator::Grid(grid) => grid.addresses(server, b, ITEMS),
             Locator::Catalogue { collection, items } => {
                 if items.is_none() {
                     let answer = server.json(collection)?;
@@ -532,17 +440,8 @@ fn files(server: &Server) -> Result<Files, Fault> {
             return Err(Fault::Failed(format!("crs · {}", tr("het stelsel van de bladen", "the CRS of the sheets"))));
         }
         files.locator = Locator::Sheets { asked, index: sheets::Index::seen_in(&files.crs) };
-    } else if patterned(&url) {
-        let span = form.tiles.as_ref().and_then(|t| t.span).filter(|s| *s > 0.0).ok_or_else(|| Fault::Failed(format!("tiles.span · {}", tr("de breedte van één bestand in het stelsel van crs, bij een adres met {west}/{south}", "the width of one file in the CRS of crs, with an address holding {west}/{south}"))))?;
-        if form.crs.is_none() {
-            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel waarin {west} en {south} staan", "the CRS {west} and {south} are given in"))));
-        }
-        if let Some((_, unknown)) = fill(&url, 0.0, 0.0, span).split_once('{') {
-            return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
-        }
-        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None });
-        let origin = form.tiles.as_ref().and_then(|t| t.origin).unwrap_or_default();
-        files.locator = Locator::Pattern { template: url, span, origin, index };
+    } else if form.is_a_grid_of_files() {
+        files.locator = Locator::Grid(FileGrid::of(form, is_grid)?);
     } else if catalogue(&url) {
         let collection = server.json(&url)?;
         if files.crs.is_empty() {
@@ -597,7 +496,7 @@ impl Technique for Reader {
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
-        if is_file(address) || patterned(address) {
+        if is_file(address) || form::names_a_side(address) && is_grid(address) {
             return Some((address.to_owned(), Some("file".to_owned())));
         }
         if answer.is_some_and(|a| a.text.starts_with("II*\0") || a.text.starts_with("MM\0*")) {
@@ -613,7 +512,7 @@ impl Technique for Reader {
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let url = &server.form.url;
-        if is_file(url) || patterned(url) {
+        if is_file(url) || form::names_a_side(url) {
             return Ok(vec![Offered { name: "file".into(), title: url.clone(), ..Offered::default() }]);
         }
         let root = url.trim_end_matches('/');

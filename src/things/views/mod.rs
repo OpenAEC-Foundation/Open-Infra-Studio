@@ -6,6 +6,7 @@ pub mod section;
 pub mod spots;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{XRecordEntry, XRecordValue};
@@ -18,7 +19,7 @@ use crate::identity::Identities;
 use crate::lang::tr;
 use crate::localisation::Region;
 use crate::nlcs::{self, Element, LayerSpec};
-use crate::things::body::Role;
+use crate::things::body::{self, Role};
 use crate::things::copies;
 use crate::things::ground::Ground;
 use crate::things::journal::Named;
@@ -428,6 +429,7 @@ pub struct Shown {
     pub geometry: Geometry,
     pub length: f64,
     pub area: f64,
+    pub model: Option<Arc<body::Model>>,
 }
 
 impl Shown {
@@ -443,6 +445,17 @@ impl Shown {
 
 pub fn things(doc: &CadDocument) -> Vec<Shown> {
     counted(doc).into_iter().map(|(_, s)| s).collect()
+}
+
+pub fn with_their_models(doc: &CadDocument) -> Vec<Shown> {
+    let models = body::Models::among(doc.entities());
+    let mut shown = things(doc);
+    for s in &mut shown {
+        if let Geometry::Areas(polygons) = &s.geometry {
+            s.model = models.standing_on(&s.stored, Some(&plan::Placed::Areas(polygons.clone()))).map(Arc::new);
+        }
+    }
+    shown
 }
 
 pub fn counted(doc: &CadDocument) -> Vec<(Uuid, Shown)> {
@@ -481,7 +494,7 @@ pub(super) fn shown(id: Uuid, parts: &mut [(u32, Option<Ring>, &EntityType)]) ->
     parts.sort_by_key(|(part, ..)| *part);
     let (length, area) = amounts(parts);
     let stored = parts.first().and_then(|(.., e)| crate::identity::stored_id(e)).unwrap_or(id);
-    Some(Shown { id, stored, record, geometry: geometry(parts)?, length, area })
+    Some(Shown { id, stored, record, geometry: geometry(parts)?, length, area, model: None })
 }
 
 pub(super) fn amounts(parts: &[(u32, Option<Ring>, &EntityType)]) -> (f64, f64) {
@@ -677,11 +690,11 @@ pub fn ground(doc: &CadDocument) -> Result<Option<Ground>, String> {
 }
 
 pub fn draw(view: &Stored, doc: &CadDocument, kinds: &Kinds) -> Result<Drawn, String> {
-    let shown = things(doc);
-    match view.what.as_str() {
-        section::WHAT => section::draw(view, &shown, kinds, ground(doc)?.as_ref()),
-        _ => quantity::draw(view, &shown, kinds, &marked(view, doc, &shown, kinds)),
+    if view.what == section::WHAT {
+        return section::draw(view, &with_their_models(doc), kinds, ground(doc)?.as_ref());
     }
+    let shown = things(doc);
+    quantity::draw(view, &shown, kinds, &marked(view, doc, &shown, kinds))
 }
 
 fn marked(view: &Stored, doc: &CadDocument, shown: &[Shown], kinds: &Kinds) -> Levels {
@@ -811,7 +824,7 @@ pub fn create_section(mut spec: section::Spec, fit: bool) -> Result<Json, String
     }
     let doc = drawing(Vec::new())?;
     let kinds = copies::kinds()?;
-    let shown = things(&doc);
+    let shown = with_their_models(&doc);
     let ground = ground(&doc)?;
     let ground = ground.as_ref();
     let id = Uuid::new_v4();

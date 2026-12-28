@@ -1575,7 +1575,7 @@ impl<'a, W: Write> Exporter<'a, W> {
 
     fn prepare_things(&mut self, opt: &Options, report: &mut Report, heights: &mut HeightReferences) -> io::Result<Vec<things_ifc::Element>> {
         let doc = self.src.doc;
-        let (found, unread) = things_ifc::gather(doc.model_space_entities().filter(|e| opt.only.as_ref().is_none_or(|s| s.contains(&e.common().handle))), &self.ids);
+        let (found, unread) = things_ifc::gather(doc.model_space_entities().filter(|e| opt.only.as_ref().is_none_or(|s| s.contains(&e.common().handle))), &crate::things::body::Models::among(doc.model_space_entities()), &self.ids);
         if unread > 0 {
             *report.things_skipped.entry(crate::lang::tr("onleesbaar record", "unreadable record").into()).or_insert(0) += unread;
         }
@@ -1677,6 +1677,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let value = match &p.value {
                 Some(Measure::Length(v)) => format!("IFCLENGTHMEASURE({})", real(*v)),
                 Some(Measure::Area(v)) => format!("IFCAREAMEASURE({})", real(*v)),
+                Some(Measure::Volume(v)) => format!("IFCVOLUMEMEASURE({})", real(*v)),
                 Some(Measure::Angle(v)) => format!("IFCPLANEANGLEMEASURE({})", real(*v)),
                 Some(Measure::Number(v)) => format!("IFCREAL({})", real(*v)),
                 Some(Measure::Text(t)) => format!("IFCTEXT({})", text(t)),

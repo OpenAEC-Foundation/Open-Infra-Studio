@@ -17,6 +17,11 @@ nlcs	tree		shape	GR/BOOM_KROON
 nlcs	tree		label	GR/BOOM	1.8
 nlcs	building		shape	OG/BEBOUWING
 nlcs	building		hatch		2.5
+nlcs	building		roof	OG/BEBOUWING
+nlcs	building		wall	OG/BEBOUWING_HOOFDGEBOUW
+nlcs	building		ground	OG/BEBOUWING
+nlcs	building		ceiling	OG/BEBOUWING_OVERBOUWING
+nlcs	building		other	OG/BEBOUWING
 nlcs	sewer_pipe	flow=pressure	shape	RI/PERSLEIDING
 nlcs	sewer_pipe	flow=vacuum	shape	RI/VACUUMLEIDING
 nlcs	sewer_pipe		shape	RI/{system}_RIOOLLEIDING_{material}_{diameter:mm}
@@ -52,6 +57,11 @@ neutral	tree		shape	TREE		92	0.18	CONTINUOUS
 neutral	tree		label	TREE	1.8	92	0.13	CONTINUOUS
 neutral	building		shape	BUILDING		32	0.35	CONTINUOUS
 neutral	building		hatch	BUILDING	2.5	32	0.09	CONTINUOUS
+neutral	building		roof	BUILDING		14	0.18	CONTINUOUS
+neutral	building		wall	BUILDING		32	0.18	CONTINUOUS
+neutral	building		ground	BUILDING		252	0.18	CONTINUOUS
+neutral	building		ceiling	BUILDING		30	0.18	CONTINUOUS
+neutral	building		other	BUILDING		32	0.18	CONTINUOUS
 neutral	sewer_pipe	flow=pressure	shape	SEWER-PRESSURE		114	0.35	CONTINUOUS	2
 neutral	sewer_pipe	flow=vacuum	shape	SEWER-VACUUM		203	0.35	CONTINUOUS	2
 neutral	sewer_pipe	system=foul	shape	SEWER-FOUL		30	0.35	CONTINUOUS

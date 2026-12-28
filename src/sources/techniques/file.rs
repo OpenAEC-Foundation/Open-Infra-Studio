@@ -1065,8 +1065,8 @@ impl Technique for Reader {
         (typed || sniffed(answer.text.as_bytes()).is_some()).then_some((plain, None))
     }
 
-    fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let first = listed_here(server, None)?.map(first_of).transpose()?;
+    fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault> {
+        let first = listed_here(server, here.filter(|_| server.form.is_a_grid_of_files()))?.map(first_of).transpose()?;
         let url = first.as_ref().unwrap_or(&server.form.url);
         let size = server.caller().content_length(url).ok();
         let cached = std::fs::read(folder_for(url).join(ABOUT)).is_ok();
@@ -1104,7 +1104,9 @@ impl Technique for Reader {
     fn open<'a>(&self, server: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
         server.objects_only()?;
         let area = server.area.clone().or_else(|| sample_of(server));
-        if server.form.names_come_from_a_list() {
+        let is_a_grid = server.form.is_a_grid_of_files();
+        if is_a_grid || server.form.names_come_from_a_list() {
+            let has_a_list = !is_a_grid || server.form.tiles.as_ref().is_some_and(|tiles| tiles.index.is_some());
             let read = || listed_here(server, area.as_ref())?.ok_or_else(names_no_file).and_then(|listed| Several::of_a_list(server, listed));
             let is_gone = |error: &Fault| matches!(error, Fault::Answered { status: 404 | 410, .. });
             let first = read();
@@ -1112,7 +1114,7 @@ impl Technique for Reader {
                 Ok(several) => several.left_out.iter().any(|short| matches!(short, Short::Without { error, .. } if is_gone(error))),
                 Err(error) => is_gone(error),
             };
-            if list_is_old {
+            if has_a_list && list_is_old {
                 listing::forget(server);
                 return Ok(Box::new(read()?));
             }
@@ -1178,7 +1180,18 @@ fn sample_of(server: &Server) -> Option<Area> {
 }
 
 fn listed_here(server: &Server, area: Option<&Area>) -> Result<Option<listing::Here>, Fault> {
+    if server.form.is_a_grid_of_files() {
+        return in_the_grid(server, area).map(Some);
+    }
     server.form.names_come_from_a_list().then(|| listing::here(server, area.and_then(Area::lonlat))).transpose()
+}
+
+fn in_the_grid(server: &Server, area: Option<&Area>) -> Result<listing::Here, Fault> {
+    let mut grid = FileGrid::of(server.form, |name| suffix(name).is_some_and(|ending| SUFFIXES.contains(&ending.as_str())))?;
+    let area = area.cloned().or_else(|| sample_of(server)).ok_or_else(|| tr("Deze bestanden liggen per vierkant; geef een gebied.", "These files lie per square; give an area."))?;
+    let crs = server.form.crs.as_deref().unwrap_or_default();
+    crs::ensure(crs)?;
+    Ok(listing::Here { urls: grid.addresses(server, area.within(crs)?, MOST_FILES)?, absent: Vec::new() })
 }
 
 fn first_of(listed: listing::Here) -> Result<String, Fault> {

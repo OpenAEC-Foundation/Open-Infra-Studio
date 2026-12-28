@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use serde_json::{json, Map, Value as Json};
 
 use crate::gis::citygml::{Part, Rings, Whole, Wholes};
+use crate::gis::cityjson;
+use crate::lang::tr;
 
+pub const CITY_FEATURE: &str = "CityJSONFeature";
 pub const BODY: &str = "body";
 pub const OF_THE_BODY: &str = "body.";
 pub const LOWEST: &str = "body.lowest";
@@ -101,6 +104,18 @@ fn feature(whole: Whole) -> Json {
         feature[BODY] = Json::Object(body);
     }
     feature
+}
+
+pub fn crs_of_a_page(page: &Json) -> Option<&str> {
+    (page["features"][0]["type"] == CITY_FEATURE).then(|| page["metadata"]["metadata"]["referenceSystem"].as_str().or(page["metadata"]["referenceSystem"].as_str()))?
+}
+
+pub fn of_a_page(page: &Json) -> Result<Vec<Json>, String> {
+    let wholes = cityjson::wholes_of_a_page(page, &Json::Null)?;
+    match wholes.unread {
+        0 => Ok(features(wholes)),
+        unread => Err(format!("CityJSON: {unread} {}", tr("objecten zijn niet leesbaar", "objects are not readable"))),
+    }
 }
 
 pub fn features(wholes: Wholes) -> Vec<Json> {

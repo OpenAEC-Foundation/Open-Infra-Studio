@@ -141,6 +141,14 @@ pub fn view_says<'a>(e: &'a EntityType, key: &str) -> Option<&'a str> {
     field(view_tie(e)?, key)
 }
 
+pub fn view_says_now(e: &mut EntityType, key: &str, told: &str) {
+    let Some(mut tie) = view_tie(e).cloned() else { return };
+    let of_key = |v: &XDataValue| matches!(v, XDataValue::String(s) if s.split_once('=').is_some_and(|(k, _)| k == key));
+    tie.values.retain(|v| !of_key(v));
+    tie.add_value(XDataValue::String(format!("{key}={told}")));
+    e.common_mut().extended_data.upsert_record(tie);
+}
+
 pub fn dress_as_view(e: &mut EntityType, made: &EntityType) {
     if let Some(tie) = view_tie(made) {
         e.common_mut().extended_data.upsert_record(tie.clone());

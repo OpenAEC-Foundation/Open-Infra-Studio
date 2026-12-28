@@ -1,6 +1,7 @@
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::HashMap;
 
-use ocs_plugin_api::host::codec::{EntityType, XDataValue};
+use ocs_plugin_api::host::codec::EntityType;
+use ocs_plugin_api::host::XDataValue;
 use serde_json::Value as Json;
 use uuid::Uuid;
 
@@ -53,7 +54,8 @@ impl Role {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Body {
     pub datum: Option<Datum>,
-    pub faces: Vec<(Role, Rings)>,
+    pub print: String,
+    faces: Vec<(Role, Rings)>,
 }
 
 fn rings(told: &Json, metres: f64) -> Option<Rings> {
@@ -62,41 +64,36 @@ fn rings(told: &Json, metres: f64) -> Option<Rings> {
     }).collect::<Option<Rings>>().filter(|rings| !rings.is_empty())
 }
 
+fn print(datum: Option<Datum>, faces: &[(Role, Rings)]) -> String {
+    let words = |(role, rings): &(Role, Rings)| rings.iter().flatten().fold(role.word().to_owned(), |said, p| format!("{said} {:.3} {:.3} {:.3}", p[0], p[1], p[2]));
+    let mut faces: Vec<String> = faces.iter().map(words).collect();
+    faces.sort_unstable();
+    let datum = datum.map(|d| d.to_string()).unwrap_or_default();
+    let hash = faces.iter().flat_map(|face| face.bytes()).chain(datum.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{hash:016x}")
+}
+
 impl Body {
     pub fn read(told: &Json, metres: f64, datum: Option<Datum>) -> Option<Body> {
         let of_role = |role: Role| told[role.word()].as_array().into_iter().flatten().map(move |face| Some((role, rings(face, metres)?)));
         let faces: Vec<(Role, Rings)> = Role::ALL.into_iter().flat_map(of_role).collect::<Option<_>>()?;
-        (!faces.is_empty()).then_some(Body { datum, faces })
+        (!faces.is_empty()).then(|| Body { datum, print: print(datum, &faces), faces })
     }
 
     pub fn placed(&self, to: &dyn Fn(f64, f64) -> Result<XY, String>, unit_factor: f64) -> Result<Body, String> {
         let point = |p: &[f64; 3]| to(p[0], p[1]).map(|[x, y]| [x, y, p[2] * unit_factor]);
         let faces = self.faces.iter().map(|(role, rings)| Ok((*role, rings.iter().map(|ring| ring.iter().map(point).collect::<Result<_, String>>()).collect::<Result<_, String>>()?)));
-        Ok(Body { datum: self.datum, faces: faces.collect::<Result<_, String>>()? })
-    }
-
-    fn print(&self) -> String {
-        let mut hasher = DefaultHasher::new();
-        self.datum.map(|d| d.to_string()).hash(&mut hasher);
-        for (role, rings) in &self.faces {
-            role.word().hash(&mut hasher);
-            for p in rings.iter().flatten() {
-                p.map(|v| (v * 1000.0).round() as i64).hash(&mut hasher);
-            }
-        }
-        format!("{:016x}", hasher.finish())
+        Ok(Body { datum: self.datum, print: self.print.clone(), faces: faces.collect::<Result<_, String>>()? })
     }
 
     pub fn stands_as(&self, shown: &[EntityType]) -> bool {
-        let print = self.print();
         let mut bodies = shown.iter().filter(|e| is_body(e)).peekable();
-        bodies.peek().is_some() && bodies.all(|e| identity::view_says(e, PRINT) == Some(print.as_str()))
+        bodies.peek().is_some() && bodies.all(|e| identity::view_says(e, PRINT) == Some(self.print.as_str()))
     }
 
     #[allow(clippy::too_many_arguments)]
     pub fn views(&self, kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
         let Some(outline) = Pose::of_outline(placed) else { return Vec::new() };
-        let print = self.print();
         let mut out = Vec::new();
         for role in Role::ALL {
             let mut mesh = MeshBuilder::default();
@@ -108,7 +105,7 @@ impl Body {
                 let Some(pose) = Pose::of_mesh(&entity) else { continue };
                 let mut tie = identity::thing_view(id, TAG, record);
                 let datum = self.datum.map(|d| d.to_string()).unwrap_or_default();
-                for (key, told) in [(ROLE, role.word().to_owned()), (DATUM, datum), (PRINT, print.clone()), (POSE, pose.told()), (STANDS_ON, outline.told())] {
+                for (key, told) in [(ROLE, role.word().to_owned()), (DATUM, datum), (PRINT, self.print.clone()), (POSE, pose.told()), (STANDS_ON, outline.told())] {
                     tie.add_value(XDataValue::String(format!("{key}={told}")));
                 }
                 entity.common_mut().extended_data.upsert_record(tie);
@@ -136,6 +133,128 @@ pub fn triangles(e: &EntityType) -> Vec<[[f64; 3]; 3]> {
     let at = |i: usize| mesh.vertices.get(i).map(|v| [v.x, v.y, v.z]);
     let fan = |face: &[usize]| (1..face.len().saturating_sub(1)).filter_map(|i| Some([at(face[0])?, at(face[i])?, at(face[i + 1])?])).collect::<Vec<_>>();
     mesh.faces.iter().flat_map(|face| fan(&face.vertices)).collect()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Model {
+    pub datum: Option<Datum>,
+    pub triangles: Vec<[[f64; 3]; 3]>,
+}
+
+impl Model {
+    fn of<'a>(bodies: impl Iterator<Item = &'a EntityType>) -> Option<Model> {
+        let mut bodies = bodies.peekable();
+        let datum = datum_of(bodies.peek()?);
+        Some(Model { datum, triangles: bodies.flat_map(triangles).collect() })
+    }
+
+    pub fn corners(&self, metres: f64) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
+        let (mut points, mut known) = (Vec::new(), HashMap::new());
+        let triangles = self.triangles.iter().map(|t| {
+            t.map(|[x, y, z]| {
+                *known.entry([x, y, z].map(|v| (v / metres * 1000.0).round() as i64)).or_insert_with(|| {
+                    points.push([x, y, z / metres]);
+                    points.len() - 1
+                })
+            })
+        }).filter(|[a, b, c]| a != b && b != c && a != c).collect();
+        (points, triangles)
+    }
+
+    pub fn cut(&self, from: XY, to: XY) -> Vec<Vec<XY>> {
+        let length = apart(from, to);
+        let way = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+        let off = |p: [f64; 3]| (p[0] - from[0]) * way[1] - (p[1] - from[1]) * way[0];
+        let crossing = |a: [f64; 3], b: [f64; 3]| {
+            let (a, b) = if a.map(f64::to_bits) < b.map(f64::to_bits) { (a, b) } else { (b, a) };
+            let t = off(a) / (off(a) - off(b));
+            let at = [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t);
+            [(at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1], at[2]]
+        };
+        let pieces = self.triangles.iter().filter_map(|t| {
+            let ends: Vec<XY> = (0..3).map(|i| (t[i], t[(i + 1) % 3])).filter(|(a, b)| (off(*a) >= 0.0) != (off(*b) >= 0.0)).map(|(a, b)| crossing(a, b)).collect();
+            within([*ends.first()?, *ends.get(1)?], length)
+        });
+        chained(pieces.collect())
+    }
+}
+
+fn within([a, b]: [XY; 2], length: f64) -> Option<[XY; 2]> {
+    let clipped = |p: XY, q: XY| {
+        let d = p[0].clamp(0.0, length);
+        if d == p[0] { p } else { [d, p[1] + (q[1] - p[1]) * (d - p[0]) / (q[0] - p[0])] }
+    };
+    let outside = a[0].max(b[0]) <= 0.0 || a[0].min(b[0]) >= length;
+    (!outside && apart(a, b) > 1e-6).then(|| [clipped(a, b), clipped(b, a)])
+}
+
+fn chained(pieces: Vec<[XY; 2]>) -> Vec<Vec<XY>> {
+    let key = |p: XY| p.map(|v| (v * 1e4).round() as i64);
+    let mut at: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+    for (i, piece) in pieces.iter().enumerate() {
+        piece.iter().for_each(|p| at.entry(key(*p)).or_default().push(i));
+    }
+    let mut left: Vec<bool> = vec![true; pieces.len()];
+    let mut onward = |from: XY, left: &mut Vec<bool>| {
+        let next = at.get(&key(from))?.iter().copied().find(|i| left[*i])?;
+        left[next] = false;
+        let [a, b] = pieces[next];
+        Some(if key(a) == key(from) { b } else { a })
+    };
+    let mut out = Vec::new();
+    for i in 0..pieces.len() {
+        if !std::mem::take(&mut left[i]) {
+            continue;
+        }
+        let mut line = std::collections::VecDeque::from(pieces[i]);
+        while let Some(p) = line.back().copied().and_then(|end| onward(end, &mut left)) {
+            line.push_back(p);
+        }
+        while let Some(p) = line.front().copied().and_then(|end| onward(end, &mut left)) {
+            line.push_front(p);
+        }
+        out.push(straightened(line.into()));
+    }
+    out
+}
+
+fn straightened(line: Vec<XY>) -> Vec<XY> {
+    let mut out: Vec<XY> = Vec::new();
+    for p in line {
+        while let [.., a, b] = out[..] {
+            let bend = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+            let onward = (b[0] - a[0]) * (p[0] - b[0]) + (b[1] - a[1]) * (p[1] - b[1]) >= 0.0;
+            if !onward || bend.abs() > HARDLY * apart(a, p) {
+                break;
+            }
+            out.pop();
+        }
+        out.push(p);
+    }
+    out
+}
+
+#[derive(Default)]
+pub struct Models<'a>(HashMap<Uuid, Vec<&'a EntityType>>);
+
+impl<'a> Models<'a> {
+    pub fn among(entities: impl Iterator<Item = &'a EntityType>) -> Models<'a> {
+        let mut found: HashMap<Uuid, Vec<&EntityType>> = HashMap::new();
+        for e in entities {
+            if let Some((thing, _)) = identity::view_of(e).filter(|(_, tag)| tag == TAG) {
+                found.entry(thing).or_default().push(e);
+            }
+        }
+        Models(found)
+    }
+
+    pub fn standing_on(&self, stored: &Uuid, placed: Option<&Placed>) -> Option<Model> {
+        let bodies = self.0.get(stored)?;
+        let placed = placed?;
+        let mut here = bodies.iter().copied().filter(|e| !left_behind(e, placed)).peekable();
+        let drawn_as = identity::view_record_of(here.peek()?);
+        Model::of(here.filter(|e| identity::view_record_of(e) == drawn_as))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -226,8 +345,13 @@ fn end_at_the_same(t: &Travelled) -> Option<bool> {
     Some([t.stood.from, t.stood.to].into_iter().all(|p| apart(mesh.of(p), outline.of(p)) <= HARDLY))
 }
 
+fn at_rest(t: &Travelled) -> bool {
+    let stays = |motion: Motion| [t.stood.from, t.stood.to].into_iter().all(|p| apart(motion.of(p), p) <= HARDLY);
+    t.outline.is_some_and(stays) && t.mesh.is_some_and(stays)
+}
+
 pub fn went_with(e: &EntityType, placed: &Placed) -> bool {
-    travelled(e, placed).is_some_and(|t| end_at_the_same(&t) == Some(true) && t.outline.is_some_and(|m| apart(m.of(t.stood.from), t.stood.from) > HARDLY || apart(m.of(t.stood.to), t.stood.to) > HARDLY))
+    travelled(e, placed).is_some_and(|t| end_at_the_same(&t) == Some(true) && !at_rest(&t))
 }
 
 pub fn left_behind(e: &EntityType, placed: &Placed) -> bool {
@@ -243,15 +367,21 @@ pub enum Follow {
 pub fn follow(e: &EntityType, placed: &Placed) -> Follow {
     let Some(t) = travelled(e, placed) else { return Follow::NoLongerFits };
     let Some(outline) = t.outline else { return Follow::NoLongerFits };
-    if end_at_the_same(&t) == Some(true) {
+    if at_rest(&t) {
         return Follow::Stays;
     }
     let Some(mesh) = t.mesh else { return Follow::NoLongerFits };
     let mut moved = e.clone();
-    if let EntityType::Mesh(m) = &mut moved {
+    let goes_along = end_at_the_same(&t) == Some(true);
+    if let (EntityType::Mesh(m), false) = (&mut moved, goes_along) {
         for v in &mut m.vertices {
             let [x, y] = outline.of(mesh.back().of([v.x, v.y]));
             (v.x, v.y) = (x, y);
+        }
+    }
+    for (key, pose) in [(POSE, Pose::of_mesh(&moved)), (STANDS_ON, Pose::of_outline(placed))] {
+        if let Some(pose) = pose {
+            identity::view_says_now(&mut moved, key, &pose.told());
         }
     }
     Follow::Moves(Box::new(moved))
@@ -278,6 +408,8 @@ mod tests {
         let corners = |e: &EntityType| triangles(e).into_iter().flatten().map(|[x, y, z]| [x, y, z].map(|v| (v * 1000.0).round() as i64)).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(corners(&moved), [[100_000, 50_000, 8000], [100_000, 60_000, 8000], [95_000, 60_000, 8000], [95_000, 50_000, 8000]].into_iter().collect());
         assert!(matches!(follow(&moved, &outline(&quarter)), Follow::Stays) && went_with(&moved, &outline(&quarter)));
+        let cut = Model::of(drawn.iter().map(|d| &d.entity)).unwrap().cut([2.0, -5.0], [2.0, 5.0]);
+        assert_eq!(cut, [[[5.0, 1.0], [5.0, 8.0], [10.0, 8.0]]]);
         assert!(matches!(follow(roof, &outline(&|[x, y]| [x * 1.5, y])), Follow::NoLongerFits));
         assert!(matches!(follow(roof, &outline(&|[x, y]| [-x, y])), Follow::NoLongerFits));
     }
