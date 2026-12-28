@@ -232,7 +232,7 @@ fn shift(moves: Vec<Move>, label: &str) -> Result<Vec<String>, String> {
         part.as_entity_mut().translate(Vector3::new(by[0], by[1], 0.0));
         part
     })).collect();
-    bridge::entity_batches(parts, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+    bridge::entity_batches(parts, |batch| bridge::update_drawn(label, batch).map(drop))?;
     Ok(names)
 }
 

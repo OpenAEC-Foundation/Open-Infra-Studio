@@ -1,6 +1,7 @@
 use super::*;
 use crate::gis::vector::{clip_area, clip_line};
 use crate::object_data::{BUILDING_APP, PART_APP};
+use crate::things::views::beneath;
 use std::mem::Discriminant;
 
 #[derive(Clone, Debug, Default)]
@@ -149,6 +150,7 @@ struct Piece {
     shape_on_its_point: Option<u64>,
     form: Discriminant<EntityType>,
     kind: Option<String>,
+    of_a_map: bool,
     id: Option<String>,
     text: Option<String>,
     layer: String,
@@ -159,13 +161,15 @@ impl Piece {
     fn of(entity: &EntityType) -> Self {
         let print = geometry_print(entity);
         let on_its_point = drawn_on_its_point(entity);
+        let map = crate::sources::detail::Placed::read(entity);
         Self {
             print,
             print_on_its_point: on_its_point.as_ref().map(geometry_print),
             shape: shape(entity).unwrap_or(print),
             shape_on_its_point: on_its_point.as_ref().and_then(shape),
             form: std::mem::discriminant(entity),
-            kind: value_of(entity, &KINDS),
+            of_a_map: map.is_some(),
+            kind: value_of(entity, &KINDS).or_else(|| map.map(|map| map.variant())),
             id: value_of(entity, &IDS)
                 .or_else(|| matches!(entity, EntityType::Point(_)).then(|| value_of(entity, &["puntnummer"]))?)
                 .or_else(|| is_a_klic_area(entity).then(|| value_of(entity, &["id"]))?),
@@ -1024,6 +1028,7 @@ impl<'a> Rule<'a> {
 
     fn not_delivered(&mut self) -> bool {
         let kinds: HashSet<(&Option<String>, Discriminant<EntityType>)> = self.arriving.iter().map(|piece| (&piece.kind, piece.form)).collect();
+        let maps: HashSet<Discriminant<EntityType>> = self.arriving.iter().filter(|piece| piece.of_a_map).map(|piece| piece.form).collect();
         let mut kept_for_incomplete = false;
         let reached: Vec<Reach> = self.earlier.iter().map(|old| self.delivery.area.map_or(Reach::Inside, |area| reach(&old.now, area))).collect();
         let at_the_edge: HashSet<ObjectKey> = self.earlier.iter().zip(&reached).filter(|(old, reached)| **reached != Reach::Inside && old.piece.text.is_none() && outline(&old.now).is_some()).filter_map(|(old, _)| old.piece.key()).collect();
@@ -1046,9 +1051,9 @@ impl<'a> Rule<'a> {
                 Old::Uncertain
             } else if old.mine {
                 Old::Yours
-            } else if reached == Reach::Inside && old.was_asked(&self.delivery.asked) == Some(true) && kinds.contains(&(&old.piece.kind, old.piece.form)) {
+            } else if reached == Reach::Inside && old.was_asked(&self.delivery.asked) == Some(true) && (kinds.contains(&(&old.piece.kind, old.piece.form)) || old.piece.kind.is_none() && maps.contains(&old.piece.form)) {
                 if self.delivery.complete {
-                    Old::Gone
+                    if maps.contains(&old.piece.form) { Old::Replaced } else { Old::Gone }
                 } else {
                     kept_for_incomplete = true;
                     Old::Uncertain
@@ -1389,7 +1394,14 @@ pub(crate) fn refresh_import(label: &str, group: &str, entities: Vec<EntityType>
     if entities.is_empty() && delivery.left_out.is_empty() {
         return Ok(Judged::of(group, &entities, delivery)?.counted().0);
     }
-    with_import_layers(label, Some(group), |layers| layers.refresh_entities(entities, delivery, None))
+    let covers = entities.iter().any(beneath::is_opaque);
+    with_import_layers(label, Some(group), |layers| {
+        let refreshed = layers.refresh_entities(entities, delivery, None)?;
+        if let Some(drawn) = (covers && !refreshed.drawn.is_empty()).then(view_once_free).flatten() {
+            beneath::lay_fills_beneath(&refreshed.drawn.iter().copied().collect(), &drawn);
+        }
+        Ok(refreshed)
+    })
 }
 
 pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {

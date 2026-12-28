@@ -297,6 +297,8 @@ pub fn of(prefix: &str) -> impl Iterator<Item = &'static Cmd> + '_ {
 
 const AXIS: Arg = k("axis", "AS", Ty::Handle, "Handle of the axis (alignment); empty: the selection");
 const GROUND: Arg = k("ground", "GROND", Ty::Handle, "Handle of a mesh of the existing ground when several surveys overlap; the selection is then the design");
+const ESTIMATE: Arg = k("estimate", "ESTIMATE", Ty::Bool, "true: say how much it would be, for heights and images also how fine, and place nothing. GIS_UPDATE: heights and images only");
+const LARGE: Arg = k("large", "LARGE", Ty::Bool, "true fetches a very large request that was held back");
 const REPLACES: Arg = k("replaces", "VERVANGT", Ty::Text, "The survey this new existing ground replaces (terrain name or handle; several with ;), or GEEN for the default order");
 const ABOVE: Arg = k("above", "BOVEN", Ty::Text, "Put the new existing ground directly above this terrain (name or handle) instead of in the default order");
 const BELOW: Arg = k("below", "ONDER", Ty::Text, "Put the new existing ground directly under this terrain (name or handle) instead of in the default order");
@@ -469,6 +471,8 @@ pub static COMMANDS: &[Cmd] = &[
             k("again", "AGAIN", Ty::Bool, "Objects: true places what is already there a second time"),
             k("datum", "DATUM", Ty::Text, "Objects: vertical datum of the project as EPSG:code"),
             k("resolution", "RESOLUTION", Ty::Num, "Heights and images: metres per height point or pixel; default fitted to the area"),
+            ESTIMATE,
+            LARGE,
             k("alternative", "ALTERNATIVE", Ty::Text, "Images: name of another layer the form offers, such as another year"),
             k("fade", "FADE", Ty::Int, "Images: fade in percent, 0 to 90"),
             k("legend", "LEGEND", Ty::Bool, "Maps: true places the supplier's legend beside the map; an aerial photo has none"),
@@ -488,6 +492,9 @@ pub static COMMANDS: &[Cmd] = &[
             k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
             k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),
             k("gone", "GONE", Ty::Choice(&["remove"]), "remove: also remove objects with own work that the supplier no longer has"),
+            k("resolution", "RESOLUTION", Ty::Num, "Heights and images: fetch them again at this size, metres per height point or pixel; default as they were placed"),
+            ESTIMATE,
+            LARGE,
         ],
     },
     Cmd {
@@ -673,7 +680,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_TIN",
         doc: "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE) from AHN in the project area, the survey points, the selection, a point cloud or a layer. status N makes a design surface.",
-        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface"), REPLACES, ABOVE, BELOW],
+        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("roles", "ROLLEN", Ty::Text, "Survey points only: AUTO for table roles or GRD:punt;FL:breuklijn;TREE:weg. Use SELECTIE to limit to selected points."), k("code_table", "CODETABEL", Ty::Text, "Survey code table with optional tin roles"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface"), LARGE, REPLACES, ABOVE, BELOW],
     },
     Cmd {
         name: "CIV_TERRAIN_ORDER",

@@ -14,6 +14,7 @@ use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Origin, Record, Status, Value};
 use super::shape::{self, Ring};
 use super::views::plan::{self, Placed};
+use super::views::spots;
 use super::views::{self, Looks};
 use super::{change, copies, originals, place};
 use crate::bridge;
@@ -624,7 +625,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         }
     }
     if members.is_empty() {
-        return Err(tr("Er staan geen objecten uit een bron in deze tekening.", "There are no objects from a source in this drawing.").into());
+        let none = tr("Er staan geen objecten uit een bron in deze tekening.", "There are no objects from a source in this drawing.");
+        return Err(std::iter::once(none.to_owned()).chain(crate::sources::detail::updated_by_name()).collect::<Vec<_>>().join(" "));
     }
     let file = match wanted.filter(|w| std::path::Path::new(w).is_file()) {
         Some(f) => Some(Form::parse(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?, &here.kinds)?),
@@ -641,7 +643,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         }
     };
     let mut groups = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = if wanted.is_none() { crate::sources::detail::updated_by_name().into_iter().collect() } else { Vec::new() };
     let mut failed: Vec<String> = Vec::new();
     let mut layers: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
     for (form_id, layer) in members.keys() {
@@ -697,7 +699,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
-                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
+                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, large: true, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
                 *timings.entry("fetch_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {
                     return Err(place::cancelled_text());
@@ -721,7 +723,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     }
                 }
             }
-            let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+            let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
             let measured = series::gather(&of_series(), &mut features, None).map_err(|e| unreachable(&form, &e))?;
             notes.extend(measured.lines().into_iter().map(|said| format!("{form_id}: {said}")));
             let clock = Instant::now();
@@ -779,7 +781,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 progress(format!("{form_id} · {layer} · {}", tr("zoeken wat niet meer in het gebied ligt…", "looking for what is no longer in the area…")));
                 let clock = Instant::now();
                 let delivered = looked.now.kept.iter().chain(&looked.now.left).find(|f| meaning::identifier_of(&form, layer, f).is_some());
-                let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+                let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
                 let traced = fetch::trace(&request, &areas, &sought, delivered);
                 *timings.entry("trace_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {
@@ -812,7 +814,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let still_delivered = old_list.iter().enumerate().filter(|(i, _)| none_recognised || !gone.contains(i)).map(|(i, old)| (old, recognised.get(&i).copied()));
                 let lost = values_lost(&here, still_delivered, layer, &form, &looked.now)?;
                 if !lost.is_empty() {
-                    let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+                    let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
                     let described = fetch::server(&request).and_then(|server| server.fields());
                     if cancelled() {
                         return Err(place::cancelled_text());
@@ -1500,6 +1502,11 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
     (followed.update, adds, followed.remove, layers)
 }
 
+fn labels_apart<'a>(here: &Here, looks: &Looks, writes: impl Iterator<Item = &'a mut Write>) -> Vec<EntityType> {
+    let read = |handles: &[Handle]| handles.iter().filter_map(|h| here.doc.get_entity(*h).cloned()).collect();
+    spots::apart_in_writes(looks, &here.doc, &here.frozen, writes.map(|w| (&mut w.updates, &mut w.adds, w.removes.as_slice())), spots::standing_in(&here.doc), read)
+}
+
 fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     let t = &g.things[j];
     Origin {
@@ -1794,6 +1801,10 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         LOOKED.lock().unwrap().insert(tab, look);
         return Ok((json!({"taken": 0, "asked": asked, "failed": failed, "says": says}), says));
     }
+    let moved = labels_apart(&here, &looks, writes.iter_mut());
+    if let Some(first) = writes.first_mut() {
+        first.updates.extend(moved);
+    }
     let mut puts: Vec<(Vec<String>, journal::Named)> = Vec::new();
     let mut added_bytes = 0usize;
     let ids: HashMap<(usize, usize), Uuid> = writes.iter().filter_map(|w| w.row.map(|r| (r, w.id))).collect();
@@ -2053,6 +2064,10 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             [] => tr("Voor deze objecten is de levering niet meer te vinden; ze kunnen niet opnieuw getekend worden.", "The delivery of these objects cannot be found anymore; they cannot be drawn again.").to_string(),
         };
         return Ok(nothing_to_draw_again(without, unclear, beside_neighbours, says));
+    }
+    let moved = labels_apart(&here, &looks, writes.iter_mut().map(|(w, _)| w));
+    if let Some((first, _)) = writes.first_mut() {
+        first.updates.extend(moved);
     }
     let lost = writes.iter().filter(|(_, l)| *l).count();
     let writes: Vec<Write> = writes.into_iter().map(|(w, _)| w).collect();

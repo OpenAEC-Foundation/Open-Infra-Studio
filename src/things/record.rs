@@ -257,7 +257,13 @@ impl Record {
     pub fn number_replaced_in(&self, kind: &crate::things::kinds::Kind, name: &str) -> Option<Layer> {
         let number = self.layer_of(kind.property(name)?.of.as_ref()?)?;
         let typed = |layer: &Layer| *layer != Layer::Supplied;
-        (typed(&number) && !self.layer_of(name).as_ref().is_some_and(typed)).then_some(number)
+        let own = self.layer_of(name).as_ref().is_some_and(typed) && !self.never_measured(kind, name);
+        (typed(&number) && !own).then_some(number)
+    }
+
+    pub fn never_measured(&self, kind: &crate::things::kinds::Kind, name: &str) -> bool {
+        let of_a_design = |p: &crate::things::kinds::Property| p.of.as_ref().and_then(|number| self.layer_of(number)) == Some(Layer::Designed);
+        kind.property(name).is_some_and(|p| p.value_type() == crate::things::kinds::ValueType::Term && of_a_design(p))
     }
 
     pub fn value(&self, kind: &crate::things::kinds::Kind, name: &str) -> Value {

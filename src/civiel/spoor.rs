@@ -347,7 +347,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let mut tracks = rail_axes(&doc, &axis);
     let next = tracks.iter().filter_map(|(_, e)| numbers(e)).max().unwrap_or(0) + 1;
     let earlier = match along {
-        Some(h) => tracks.into_iter().find(|((of, _), _)| *of == h),
+        Some(h) => doc.get_entity(h).and_then(|e| Some(((h, Alignment::from_entity(e)?), e.clone()))),
         None => {
             let numbered = |(_, e): &Drawn| numbers(e).is_some();
             let may_be = |track: &Drawn| if al.name.is_empty() { numbered(track) } else { track_name(&track.1).as_ref() == Some(&al.name) };
@@ -409,20 +409,30 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         parallel += 1;
     }
-    let own_line = earlier.as_ref().filter(|_| along.is_some()).map(|(_, e)| e.clone());
+    let named = earlier.as_ref().filter(|_| along.is_some()).and_then(|(_, line)| named_track(line, &al, &data));
+    let diagram_run = |axis: Option<Handle>| super::rerun::key("verkantingsdiagram", &axis.map(super::api::handle_text).unwrap_or_default());
+    let diagram = |run: &str, at: Option<XY>| {
+        let mut band = Out::default();
+        let at = cant_diagram(&ctx, &al, &plan, req.v, &table, at, run, &mut band)?;
+        Ok::<_, String>((at, band))
+    };
     let (laid, at, band_handles) = crate::bridge::with_import_undo(&al.name, || {
-        let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
+        const ANYWHERE: XY = [0.0, 0.0];
+        let standing = earlier.as_ref().map(|((h, _), _)| [super::rerun::drawn(&as_profiel::axis_run(*h)), super::rerun::drawn(&diagram_run(Some(*h)))].concat()).unwrap_or_default();
+        let (_, band) = diagram(&diagram_run(along), Some(ANYWHERE))?;
+        let drawn_on = out.counts().into_iter().chain(band.counts()).filter(|(_, count)| *count > 0).map(|(layer, _)| layer);
+        let changed = crate::bridge::entities(&standing)?.into_iter().flatten().chain(named.clone()).map(|e| e.common().layer.clone());
+        crate::bridge::refuse_locked(&al.name, &drawn_on.chain(changed).collect::<Vec<_>>())?;
+        let was_track = |((h, _), line): &Drawn| along.is_none() || !super::rerun::drawn(&as_profiel::axis_run(*h)).is_empty() || line.common().layer == axis.name && track_name(line).is_some();
+        let (revised, old) = earlier.filter(was_track).map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
         let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
         if let (Some(line), Some(h), None) = (line, laid.axis, along) {
             super::rerun::keep(&made_from("spoor", line, &al.name), &[h]);
         }
-        if let (Some(h), Some(e)) = (along, own_line.filter(|e| super::data_value(e, "as").as_ref() != Some(&al.name))) {
-            crate::bridge::register_object_data(h, named_track(&e, &al, &data));
-        }
-        let run = super::rerun::key("verkantingsdiagram", &laid.axis.map(super::api::handle_text).unwrap_or_default());
-        let mut band = Out::default();
-        let at = cant_diagram(&ctx, &al, &plan, req.v, &table, req.diagram, &run, &mut band)?;
+        let run = diagram_run(laid.axis);
+        let (at, band) = diagram(&run, req.diagram)?;
         let handles = super::rerun::replace_each(&format!("{} {}", crate::lang::tr("Verkantingsdiagram", "Cant diagram"), al.name), vec![(run, band)])?;
+        crate::bridge::update_drawn(&al.name, named.into_iter().collect())?;
         Ok((laid, at, handles))
     })?;
     if let (Some(h), None) = (laid.axis, along) {
@@ -486,12 +496,17 @@ fn rail_axes(doc: &CadDocument, axis: &LayerSpec) -> Vec<Drawn> {
         .collect()
 }
 
-fn named_track(line: &EntityType, al: &Alignment, data: &[(String, String)]) -> ExtendedDataRecord {
+fn named_track(line: &EntityType, al: &Alignment, data: &[(String, String)]) -> Option<EntityType> {
     let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
     pairs.extend(data.iter().cloned());
+    if pairs.iter().all(|(key, value)| super::data_value(line, key).unwrap_or_default() == *value) {
+        return None;
+    }
     let before = super::grading::data_pairs(line);
     pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
-    record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>())
+    let mut named = line.clone();
+    named.common_mut().extended_data.upsert_record(record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
+    Some(named)
 }
 
 fn made_from(tool: &str, line: Handle, name: &str) -> String {

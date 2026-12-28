@@ -40,7 +40,7 @@ use crate::bridge::{self, Target};
 use crate::civiel::api::{self, Args, Reply};
 use crate::gis::site::Site;
 use crate::lang::tr;
-use crate::sources::fetch::Area;
+use crate::sources::fetch::{self, Area};
 use crate::sources::form::Form;
 
 use kinds::{Kind, Kinds};
@@ -124,6 +124,8 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
         "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::image::delivers) => return crate::sources::image::place(target, site, reply, &a),
         "GIS_SOURCE" => return source(target, site, reply, &a),
         "GIS_ISSUE" => return issue::command(host, &a, target, site, reply),
+        "GIS_UPDATE" if a.str("FORM").is_some_and(crate::sources::detail::delivers) => return crate::sources::detail::update(target, site, reply, &a),
+        "GIS_UPDATE" if estimate(&a) => return bridge::with_command_context(target, site, reply, || bridge::error(tr("ESTIMATE= werkt bij GIS_UPDATE alleen voor grond en beelden. Objecten worden bij GIS_UPDATE opgehaald om ze te vergelijken; zonder TAKE= verandert er niets in de tekening. Hoeveel objecten er bij de bron zijn, zegt GIS_SOURCE FORM=… ESTIMATE=yes.", "With GIS_UPDATE, ESTIMATE= works for ground and images only. Objects are fetched by GIS_UPDATE to compare them; without TAKE= nothing changes in the drawing. How many objects the source has, GIS_SOURCE FORM=… ESTIMATE=yes tells."))),
         "GIS_UPDATE" if a.str("TAKE").or(a.str("OVERNEMEN")).is_none() => return look(target, site, reply, a),
         "GIS_UPDATE" => return bridge::with_command_context(target, site, reply, || answer(update::take(&a))),
         "GIS_THINGS_SECTION" if a.str("LINE").is_none() && reply.is_none() => {
@@ -206,6 +208,10 @@ pub(crate) fn yes(a: &Args, key: &str) -> bool {
     a.str(key).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1"))
 }
 
+pub(crate) fn estimate(a: &Args) -> bool {
+    yes(a, "ESTIMATE") || yes(a, "SCHATTING")
+}
+
 pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
     let here = update::project_area(site);
     match a.str("AREA") {
@@ -252,7 +258,7 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers })
+    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), large: crate::sources::image::large(a), other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers })
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {
@@ -371,9 +377,20 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
             return bridge::with_command_context(target, Some(site), reply, || bridge::error(&e));
         }
     };
+    if estimate(a) {
+        let named = if a.str("AREA").is_some() { tr("het gevraagde gebied", "the area asked for") } else { tr("het projectgebied", "the project area") };
+        std::thread::spawn(move || {
+            bridge::with_command_context(target, Some(site), reply, || {
+                let counted = fetch::count_layers(&request.form, &request.layers, &request.area, None, &stopped).map_err(|e| e.message());
+                drop(placing);
+                answer(counted.map(|counted| (json!({"estimate": {"objects": counted.objects, "before_filter": counted.before_filter, "bytes": counted.bytes, "still_to_fetch": counted.coming}}), format!("{}: {}", request.form.called(crate::sources::draft::language()), counted.told(request.layers.len() > 1, named)))));
+            });
+        });
+        return;
+    }
     std::thread::spawn(move || {
         bridge::with_command_context(target.clone(), Some(site), reply, || {
-            let outcome = place::prepare(request, setting, &stopped, &|m| bridge::post_info(&m)).and_then(|prepared| {
+            let outcome = place::prepare(request, setting, &stopped, &|m| bridge::post_info(&m)).map_err(String::from).and_then(|prepared| {
                 if stopped() {
                     return Err(place::cancelled_text());
                 }

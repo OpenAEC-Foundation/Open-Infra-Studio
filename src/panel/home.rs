@@ -12,7 +12,7 @@ use crate::sources::forms::kinds;
 use crate::bridge::{self, Target};
 use crate::gis::site::Site;
 use crate::lang::tr;
-use crate::sources::fetch::{self, Area, Counted, Request};
+use crate::sources::fetch::{self, Area};
 use crate::sources::form::{Delivery, Form, Op};
 use crate::sources::store::{self, Kept};
 use crate::sources::{heights, image};
@@ -20,13 +20,14 @@ use crate::things::kinds::Kind;
 use crate::things::record::Reason;
 use crate::things::{self, copies, place, present};
 
-const RESOLUTIONS: [f64; 10] = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0];
+const TYPING: std::time::Duration = std::time::Duration::from_millis(500);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asking {
     Delete,
     Remove,
     Incomplete(Vec<String>),
+    Large(String),
 }
 
 pub fn areas(panel: &Panel) -> usize {
@@ -140,42 +141,69 @@ pub fn refreshed() -> Result<(), String> {
     Ok(())
 }
 
-pub fn resolutions(panel: &Panel) -> Vec<f64> {
-    let finest = panel.detail.map_or(0.0, |d| d.finest);
-    let mut steps: Vec<f64> = RESOLUTIONS.into_iter().filter(|r| *r > finest * 1.01).collect();
-    if finest > 0.0 {
-        steps.insert(0, finest);
+pub fn in_centimetres(kept: &Kept) -> bool {
+    kept.delivery == Delivery::Image
+}
+
+pub fn typed_as(kept: &Kept, metres: f64) -> String {
+    let shown = if in_centimetres(kept) { metres * 100.0 } else { metres };
+    crate::sources::draft::number((shown * 1000.0).round() / 1000.0)
+}
+
+pub fn typed_resolution(panel: &Panel) -> Result<Option<f64>, String> {
+    let text = panel.resolution.trim();
+    if text.is_empty() {
+        return Ok(None);
     }
-    steps
+    let number = text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0);
+    let number = number.ok_or_else(|| format!("«{text}» · {}", tr("typ een getal boven 0, of laat het leeg", "type a number above 0, or leave it empty")))?;
+    Ok(Some(if chosen(panel).is_some_and(|k| in_centimetres(&k)) { number / 100.0 } else { number }))
+}
+
+fn refuse_detail(host: &mut dyn HostApi, why: String) {
+    PANEL.lock().unwrap().counted = Some((TextStyle::Warning, why));
+    redraw(Some(host));
+}
+
+#[derive(Clone)]
+pub struct Seen {
+    form: String,
+    resolution: Option<f64>,
+    area: Area,
+}
+
+impl Seen {
+    fn holds_for(&self, form: &str, resolution: Option<f64>, area: &Area) -> bool {
+        const ROUNDED: f64 = 1.01;
+        let surface = |a: &Area| (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]);
+        self.form == form && self.resolution == resolution && self.area.crs == area.crs && surface(area) <= surface(&self.area) * ROUNDED
+    }
 }
 
 fn see_detail(host: &mut dyn HostApi, kept: Kept, site: Site, area: Area) {
-    let asked = PANEL.lock().unwrap().resolution;
-    spawn(Some(host), tr("Vragen hoe fijn de bron is…", "Asking how fine the source is…").into(), move |_| {
+    let typed = typed_resolution(&PANEL.lock().unwrap());
+    let asked = match typed {
+        Ok(asked) => asked,
+        Err(why) => return refuse_detail(host, why),
+    };
+    spawn(Some(host), tr("Vragen hoe fijn de bron is…", "Asking how fine the source is…").into(), move |cancelled| {
+        std::thread::sleep(TYPING);
+        if cancelled() {
+            return Box::new(|_: &mut Panel| {}) as Apply;
+        }
         let seen = store::open(&kept.id).and_then(|(form, _)| match kept.delivery {
-            Delivery::Heights => heights::detail(&form, &site, &area, asked).map(Some),
+            Delivery::Heights => heights::detail(&form, None, &site, &area, asked),
             _ => image::detail(&form, &site, &area, asked),
         });
         Box::new(move |panel: &mut Panel| match seen {
-            Ok(Some(detail)) => {
+            Ok(detail) => {
+                panel.seen = Some(Seen { form: kept.id.clone(), resolution: asked, area });
                 panel.detail = Some(detail);
-                let gone = panel.resolution.is_some_and(|chosen| !resolutions(panel).contains(&chosen));
-                let then = if gone {
-                    panel.resolution = None;
-                    tr("je keuze bestaat hier niet en staat weer op passend", "your choice does not exist here and is back to what suits").to_owned()
-                } else {
-                    format!("{} {}", tr("dit gebied komt op", "this area comes at"), metres(detail.used))
-                };
-                panel.counted = Some((TextStyle::Normal, format!("{} {}, {then}.", tr("De bron is op zijn fijnst", "The source is at its finest"), metres(detail.finest))));
+                panel.counted = Some((if detail.needs_a_word() { TextStyle::Warning } else { TextStyle::Normal }, detail.says()));
             }
-            Ok(None) => panel.counted = Some((TextStyle::Muted, tr("Hoe fijn het beeld is, zegt deze bron niet.", "This source does not say how fine the image is.").into())),
             Err(e) => panel.counted = Some((TextStyle::Warning, e)),
         }) as Apply
     });
-}
-
-pub fn metres(size: f64) -> String {
-    if size < 1.0 { format!("{} cm", (size * 1000.0).round() / 10.0) } else { format!("{} m", (size * 100.0).round() / 100.0) }
 }
 
 pub fn count_now(host: &mut dyn HostApi) {
@@ -183,6 +211,9 @@ pub fn count_now(host: &mut dyn HostApi) {
     let (kept, at) = {
         let mut panel = PANEL.lock().unwrap();
         panel.counted = None;
+        if let Some(detail) = panel.detail.as_mut() {
+            detail.lighter = None;
+        }
         (chosen(&panel), panel.area)
     };
     let Some(kept) = kept.filter(|k| k.finished) else { return redraw(Some(host)) };
@@ -205,29 +236,15 @@ pub fn count_now(host: &mut dyn HostApi) {
     }
     let key = store::own_key(&kept.id).released();
     spawn(Some(host), tr("Vragen hoeveel het er zijn…", "Asking how many there are…").into(), move |cancelled| {
-        let counted = store::open(&kept.id).map(|(form, _)| form).map(|form| {
-            let mut total: Option<Counted> = None;
-            let mut failed = None;
+        let counted = store::open(&kept.id).and_then(|(form, _)| {
             let layers = layers_of(&form);
-            let together = fetch::Together::of(&layers);
-            for layer in &layers {
-                match fetch::count(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: None, cancelled, progress: &|_| {} }) {
-                    Ok(counted) => total = Some(total.map_or(counted, |sum| sum.with(counted))),
-                    Err(e) => failed = Some(e.message()),
-                }
-            }
-            (total.unwrap_or_default(), failed, layers.len() > 1)
+            let counted = fetch::count_layers(&form, &layers, &area, key.as_deref(), cancelled).map_err(|e| e.message())?;
+            Ok((counted, layers.len() > 1))
         });
         Box::new(move |panel: &mut Panel| {
-            let only_when_fetched = tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.");
             panel.counted = Some(match counted {
-                Ok((_, Some(e), ..)) | Err(e) => (TextStyle::Warning, e),
-                Ok((Counted { objects: Some(n), bytes: Some(whole), coming: Some(coming), .. }, None, several)) => (TextStyle::Normal, format!("{n} {} {}. {} {}{}, {} {}.", tr("objecten in", "objects in"), area_name(at),
-                    tr("Daarvoor is", "That takes"), if several { tr("hoogstens ", "at most ") } else { "" }, fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
-                Ok((Counted { objects: Some(n), before_filter, .. }, None, _)) => (TextStyle::Normal, format!("{} {n} {} {}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"), area_name(at),
-                    if before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" })),
-                Ok((Counted { objects: None, bytes: Some(whole), coming: Some(coming), .. }, None, _)) => (TextStyle::Muted, format!("{only_when_fetched} {} {} {} {}.", tr("Daarvoor is minstens", "That takes at least"), fetch::megabytes(whole), tr("nodig; nog op te halen:", "from the source; still to fetch:"), fetch::megabytes(coming))),
-                Ok((Counted { objects: None, .. }, None, ..)) => (TextStyle::Muted, only_when_fetched.into()),
+                Ok((counted, several)) => (if counted.objects.is_some() { TextStyle::Normal } else { TextStyle::Muted }, counted.told(several, area_name(at))),
+                Err(e) => (TextStyle::Warning, e),
             });
         }) as Apply
     });
@@ -275,7 +292,7 @@ fn finish(cancel: &Arc<AtomicBool>, apply: impl FnOnce(&mut Panel)) {
     super::changed();
 }
 
-pub fn place_now(host: &mut dyn HostApi) {
+pub fn place_now(host: &mut dyn HostApi, large: bool) {
     bridge::attach(host);
     let (kept, at) = {
         let panel = PANEL.lock().unwrap();
@@ -288,15 +305,23 @@ pub fn place_now(host: &mut dyn HostApi) {
     };
     let (Some(target), Some(site)) = (bridge::target(), bridge::site()) else { return fail(host, no_site()) };
     if kept.delivery != Delivery::Objects {
-        let choices = {
-            let panel = PANEL.lock().unwrap();
-            let resolution = panel.resolution.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
-            format!("{resolution}{}", if panel.legend { " LEGEND=yes" } else { "" })
+        let typed = typed_resolution(&PANEL.lock().unwrap());
+        let metres = match typed {
+            Ok(metres) => metres,
+            Err(why) => return fail(host, why),
         };
+        let resolution = metres.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
+        let confirmed = if large { " LARGE=yes" } else { "" };
+        let legend = if PANEL.lock().unwrap().legend { " LEGEND=yes" } else { "" };
         let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || area(at, &target, &site));
+        let seen = PANEL.lock().unwrap().seen.clone();
         return match asked {
+            Ok(area) if large && !seen.is_some_and(|seen| seen.holds_for(&kept.id, metres, &area)) => {
+                count_now(host);
+                fail(host, tr("Het gebied is groter geworden sinds de maat werd bepaald. Kijk naar de nieuwe hoeveelheid en klik dan opnieuw.", "The area has grown since its size was worked out. Look at the new amount and click again.").into());
+            }
             Ok(Area { crs, bbox: [w, s, e, n] }) => {
-                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{choices}", kept.id));
+                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{resolution}{confirmed}{legend}", kept.id));
                 PANEL.lock().unwrap().message = Some((TextStyle::Normal, tr("Wordt opgehaald; de opdrachtregel zegt hoe ver het is.", "Being fetched; the command line says how far it is.").into()));
                 redraw(Some(host));
             }
@@ -312,7 +337,7 @@ pub fn place_now(host: &mut dyn HostApi) {
         let layers = layers_of(&form);
         let words = words(&form);
         let kinds = copies::kinds()?;
-        let request = place::Request { other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers, area, incomplete: true, again: false };
+        let request = place::Request { other_revisions: copies::other_revisions(&form, &kinds)?, form, kinds, layers, area, incomplete: true, again: false, large };
         Ok((request, things::setting(&target, &site)?, words))
     });
     let (request, setting, words) = match prepared {
@@ -331,8 +356,10 @@ pub fn place_now(host: &mut dyn HostApi) {
         let outcome = bridge::with_command_context(target.clone(), Some(site.clone()), None, || place::prepare(request, setting, &cancelled, &said));
         drop(placing);
         match outcome {
-            Err(e) => finish(&cancel, |panel| {
-                panel.message = Some(if cancelled() { (TextStyle::Warning, tr("Gestopt; de tekening is niet veranderd.", "Stopped; the drawing is unchanged.").into()) } else { (TextStyle::Danger, e) });
+            Err(e) => finish(&cancel, |panel| match e.how_large() {
+                _ if cancelled() => panel.message = Some((TextStyle::Warning, tr("Gestopt; de tekening is niet veranderd.", "Stopped; the drawing is unchanged.").into())),
+                Some(how_large) => panel.asking = Some(Asking::Large(how_large)),
+                None => panel.message = Some((TextStyle::Danger, e.message())),
             }),
             Ok(_) if cancelled() => finish(&cancel, |panel| panel.message = Some((TextStyle::Warning, tr("Gestopt; de tekening is niet veranderd.", "Stopped; the drawing is unchanged.").into()))),
             Ok(prepared) => {
@@ -497,9 +524,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
     if noted("taken-as-one") > 0 {
         lines.push((TextStyle::Normal, format!("{} {}", noted("taken-as-one"), tr("objecten zijn op hun nummer na gelijk aan een ander en staan er één keer in.", "objects equal another one in all but their number and are placed once."))));
     }
-    if layers.iter().any(|l| l["left_out_at_supplier"] == true) {
-        lines.push((TextStyle::Muted, tr("De leverancier liet zelf weg wat je weglaat; hoeveel zegt hij niet.", "The supplier itself left out what you leave out; it does not say how many.").into()));
-    }
+    lines.extend(crate::things::place::shows_only(report).into_iter().map(|only| (TextStyle::Normal, only)));
     lines.extend(crate::things::place::left_out_for_being_empty(report).into_iter().map(|why| (TextStyle::Warning, why)));
     lines.extend(crate::things::place::refused(report).map(|why| (TextStyle::Danger, format!("{why}."))));
     lines.extend(crate::things::place::beyond_the_area(report).into_iter().chain(crate::things::place::updated(report)).map(|said| (TextStyle::Normal, format!("{said}."))));
@@ -538,7 +563,7 @@ fn outcome(report: &Json, words: &Words, present: &[present::Present]) -> Vec<(T
                 lines.push((TextStyle::Warning, format!("{} {s}", tr("Onvolledig, en zo gemarkeerd:", "Incomplete, and marked so:"))));
             }
         }
-        if let Some(position) = layer["position"]["says"].as_str().filter(|_| layer["position"]["metres"] != 0.0) {
+        if let Some(position) = layer["position"]["says"].as_str().filter(|_| layer["position"]["system_within_metres"] != 0.0) {
             lines.push((TextStyle::Muted, position.to_owned()));
         }
         let datum = &layer["datum"];

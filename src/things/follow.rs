@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::record::{self, Read};
 use super::shape::{self, Ring};
+use super::views::spots::{self, Arrived, Standing};
 use super::views;
 use super::kinds::Kinds;
 use super::behind::{self, Behind, Dotted};
@@ -377,6 +378,7 @@ struct Index {
     drawing: HashMap<Uuid, BTreeSet<Handle>>,
     print: HashMap<Handle, u64>,
     terrain: BTreeMap<Handle, (u64, Arc<EntityType>)>,
+    standing: HashMap<Handle, Standing>,
 }
 
 impl Index {
@@ -396,6 +398,10 @@ impl Index {
             self.in_view.insert(h, v);
             self.drawing.entry(v).or_default().insert(h);
         }
+        match Standing::of(e) {
+            Some(standing) => self.standing.insert(h, standing),
+            None => self.standing.remove(&h),
+        };
         let (thing, view) = thing_of(e)?;
         self.of.insert(h, (thing, view));
         self.by.entry(thing).or_default().insert(h);
@@ -406,6 +412,7 @@ impl Index {
     }
 
     fn forget(&mut self, h: Handle) {
+        self.standing.remove(&h);
         self.print.remove(&h);
         self.terrain.remove(&h);
         if let Some((thing, _)) = self.of.remove(&h) {
@@ -943,6 +950,37 @@ fn absorb(tab: u64) -> Result<(), String> {
     Ok(())
 }
 
+pub fn standing() -> Result<Vec<(Handle, Standing)>, String> {
+    let tab = here()?;
+    absorb(tab)?;
+    Ok(standing_known(tab))
+}
+
+fn standing_known(tab: u64) -> Vec<(Handle, Standing)> {
+    TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).into_iter().flat_map(|index| &index.standing).map(|(h, s)| (*h, *s)).collect()
+}
+
+fn labels_apart(tab: u64, looks: &views::Looks, drawn: &mut HashMap<Handle, EntityType>, update: &mut Vec<EntityType>, add: &mut [EntityType], remove: &[Handle]) {
+    let mut arrived = Arrived::default();
+    drawn.values().for_each(|e| arrived.see_point(e));
+    let mut elsewhere = remove.to_vec();
+    for e in update.iter_mut() {
+        elsewhere.push(e.common().handle);
+        let before = drawn.get(&e.common().handle);
+        arrived.add(e, before);
+    }
+    add.iter_mut().for_each(|e| arrived.add(e, None));
+    let mut read = Vec::new();
+    let moved = spots::apart(looks, arrived, &elsewhere, standing_known(tab), |handles| {
+        read = bridge::entities(handles).unwrap_or_default().into_iter().flatten().collect();
+        read.clone()
+    });
+    for label in read {
+        drawn.entry(label.common().handle).or_insert(label);
+    }
+    update.extend(moved);
+}
+
 fn correct(tab: u64, drawn: &HashMap<Handle, EntityType>, due: &mut BTreeSet<Uuid>) -> Vec<Handle> {
     let mut tabs = TABS.lock().unwrap();
     let Some(index) = tabs.get_mut(&tab).and_then(|t| t.index.as_mut()) else { return Vec::new() };
@@ -1078,8 +1116,10 @@ fn write_views(tab: u64, label: Option<&str>, layers: Vec<crate::nlcs::LayerSpec
     let made = view_layers(tab, &layers);
     let added = match label {
         Some(label) => bridge::with_import_undo(label, || {
-            bridge::entity_batches(update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(|_| ()))?;
-            bridge::replace_view_parts(label, remove, add.clone())
+            bridge::entity_batches(update.clone(), |batch| bridge::update_drawn(label, batch).map(|_| ()))?;
+            let added = bridge::replace_view_parts(label, remove, add.clone())?;
+            super::views::beneath::lay_written_fills_beneath(add.iter().zip(added.iter().copied()));
+            Ok(added)
         }),
         None => bridge::follow_views(update.clone(), add.clone(), remove),
     }.inspect_err(|_| stale(tab))?;
@@ -1635,6 +1675,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             if index.of.get(h).is_some_and(|(_, view)| !view) {
                 index.print.insert(*h, bridge::print_of(e));
             }
+            index.standing.extend(Standing::of(e).map(|standing| (*h, standing)));
         }
     }
     let views_changed: HashSet<Handle> = changed.iter().filter(|h| drawn.get(h).is_some_and(|e| crate::identity::view_of(e).is_some())).copied().collect();
@@ -1751,6 +1792,9 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     }
     let handed_over = handed.len();
     update.extend(handed);
+    if !setup.frozen {
+        labels_apart(tab, &looks, &mut drawn, &mut update, &mut add, &remove);
+    }
     if !setup.frozen {
         let shapes: HashMap<Uuid, Vec<&EntityType>> = {
             let tabs = TABS.lock().unwrap();
