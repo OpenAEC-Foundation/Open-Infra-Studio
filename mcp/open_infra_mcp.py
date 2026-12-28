@@ -848,7 +848,9 @@ def t_roundabout(a):
                                          PROFIELTYPE=_assembly(a.get("assembly")), NIVEAU=a.get("level")))
 
 
-@tool("civ_bag3d", "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2): roof and wall meshes per building. "
+@tool("civ_bag3d", "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2, standard 2.2): roof and wall meshes per building with their data, "
+      "an outline for a building without a model, and underpass ceilings that say whether their clearance was measured or assumed. "
+      "Read the counts in the answer: no model, plain block, possibly wrong, changed since measured. "
       "style: mooi (roof colours from the aerial photo, walls by building year, windows per storey, crisp planes), "
       "maquette (white architectural model), realistisch (two plain colours) or nlcs (layer colours).",
       {"lod": {"type": "string", "enum": ["1.2", "1.3", "2.2"]}, "max": NUM, "style": {"type": "string", "enum": ["mooi", "maquette", "realistisch", "nlcs"]},

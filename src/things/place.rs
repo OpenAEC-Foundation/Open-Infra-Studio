@@ -446,6 +446,11 @@ pub(crate) fn layer_of_the_user(kind: &Kind, before: Option<&Record>, looks: &Lo
     (!given).then(|| layer.clone())
 }
 
+pub(crate) fn on_the_layer_of_an_older_table(e: &EntityType, kind: &Kind, r: &Record, look: &Look, looks: &Looks) -> bool {
+    let layer = &e.common().layer;
+    !layer.eq_ignore_ascii_case(&look.layer.name) && !super::views::on_the_dotted_layer(layer) && looks.gives(&kind.kind, &|p| r.effective(p).cloned(), layer)
+}
+
 pub(crate) fn wear_again(e: &mut EntityType, kind: &Kind, before: Option<&Record>, look: &Look, looks: &Looks) -> bool {
     if e.common().layer.eq_ignore_ascii_case(&look.layer.name) {
         wear(e, look);
