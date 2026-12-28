@@ -1,6 +1,7 @@
 use super::*;
 use crate::gis::vector::{clip_area, clip_line};
 use crate::object_data::PART_APP;
+use crate::things::views::beneath;
 use std::mem::Discriminant;
 
 #[derive(Clone, Debug, Default)]
@@ -1260,7 +1261,14 @@ pub(crate) fn refresh_import(label: &str, group: &str, entities: Vec<EntityType>
     if entities.is_empty() && delivery.left_out.is_empty() {
         return Ok(Judged::of(group, &entities, delivery)?.counted().0);
     }
-    with_import_layers(label, Some(group), |layers| layers.refresh_entities(entities, delivery, None))
+    let covers = entities.iter().any(beneath::is_opaque);
+    with_import_layers(label, Some(group), |layers| {
+        let refreshed = layers.refresh_entities(entities, delivery, None)?;
+        if let Some(drawn) = (covers && !refreshed.drawn.is_empty()).then(view_once_free).flatten() {
+            beneath::lay_fills_beneath(&refreshed.drawn.iter().copied().collect(), &drawn);
+        }
+        Ok(refreshed)
+    })
 }
 
 pub(crate) fn refresh_own(label: &str, group: &str, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {

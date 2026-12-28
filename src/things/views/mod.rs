@@ -1,3 +1,4 @@
+pub mod beneath;
 pub mod ifc;
 pub mod plan;
 pub mod quantity;
@@ -633,6 +634,7 @@ fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json,
         }
     }
     let handles = bridge::add_entities_handles(label, entities.clone())?;
+    beneath::lay_written_fills_beneath(entities.iter().zip(handles.iter().copied()));
     super::follow::views_written(&old, &mut entities, &handles);
     let mut report = drawn.report;
     report["view"] = json!(view.simple().to_string().to_uppercase());
