@@ -1957,7 +1957,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
                 recorded.push(Some(at));
                 moved.push(false);
                 changes.push(match existing {
-                    Some(_) => t!("bestaande put {} gewist: komt terug, {}", "existing manhole {} deleted: comes back, {}", name, gwsw::told(gwsw::SIZE_NOT_GIVEN)),
+                    Some(_) => t!("bestaande put {} gewist: komt terug, {}, maaiveld uit het terrein", "existing manhole {} deleted: comes back, {}, ground level from the terrain", name, gwsw::told(gwsw::SIZE_NOT_GIVEN)),
                     None => t!("put {} gewist: komt terug, {}", "manhole {} deleted: comes back, {}", name, gwsw::told(gwsw::SIZE_NOT_GIVEN)),
                 });
             }

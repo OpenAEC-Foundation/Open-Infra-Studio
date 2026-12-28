@@ -44,7 +44,7 @@ A run whose last (or first) point lies in a manhole of another network joins tha
 
 Without arguments it picks up what was changed in the drawing:
 - a manhole moved (its circle), or a pipe end dragged: the manhole follows;
-- a manhole deleted with one pipe in and one out: the two design pipes become one; otherwise the manhole comes back. Existing pipes are never joined: their manhole comes back as an existing one. A manhole that comes back has no size: "size not given", until you give it with `PUT=`;
+- a manhole deleted with one pipe in and one out: the two design pipes become one; otherwise the manhole comes back. Existing pipes are never joined: their manhole comes back as an existing one. A manhole that comes back has no size ("size not given", until you give it with `PUT=`), and its ground level is read from the terrain (`MAAIVELD=` gives it the measured one again);
 - a pipe deleted: the network loses it;
 - edited object data on a pipe or manhole (diameter, material, levels).
 
