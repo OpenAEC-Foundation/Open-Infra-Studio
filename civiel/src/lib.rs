@@ -340,7 +340,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
 }
 
 fn job_after_pick(label: &'static str, f: impl FnOnce(&dyn Fn(String)) -> Result<String, String> + Send + 'static) {
-    bridge::spawn_command(move || match bridge::with_signs_of_life(label, f) {
+    bridge::spawn_command(move || match bridge::as_one_step(label, || bridge::with_signs_of_life(label, f)) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("{label}: {e}")),
     });

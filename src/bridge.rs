@@ -954,6 +954,7 @@ fn write_site_held(site: &Site) -> Result<Site, String> {
     let mut written = written.lock().unwrap();
     let sender = t.sender.clone();
     let step = if IMPORT_UNDO_OPEN.get() { None } else { Some(UndoGroup::open(&t, crate::lang::tr("Projectlocatie", "Project location"))?) };
+    let site = &keep_placed_objects_in_place(site)?;
     let stored = store_site(site, t.clone());
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
@@ -1853,6 +1854,7 @@ pub(crate) fn burst_checked(b: Burst, take_back_unless_whole: impl FnOnce() -> R
     let post = |p: PluginRequest| t.sender.post(p).map_err(|e| e.0);
     with_writes_held(|| {
         let _step = UndoGroup::open(&t, &label)?;
+        crate::things::unless_stopping()?;
         let left = if draws { into_model_space(&t)? } else { None };
         let written = posts.into_iter().try_for_each(post)
             .and_then(|()| take_back_unless_whole())

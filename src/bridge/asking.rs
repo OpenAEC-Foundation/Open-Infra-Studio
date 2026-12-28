@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -162,10 +162,14 @@ fn another_plugin_is_busy() -> PluginRequestError {
 pub(super) struct Asking {
     reached_after: AtomicU64,
     undo_group: Mutex<Option<String>>,
+    left_open: AtomicBool,
+    posting: AtomicBool,
 }
 
 impl Asking {
     pub(super) fn ask(&self, sender: &dyn PluginRequestSender, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+        self.posting.store(false, SeqCst);
+        self.close_what_stayed_open(sender);
         match req {
             PluginRequest::BeginUndoGroup { label } => self.open_the_undo_group(sender, label),
             PluginRequest::EndUndoGroup => self.close_the_undo_group(sender),
@@ -186,8 +190,9 @@ impl Asking {
 
     fn close_the_undo_group(&self, sender: &dyn PluginRequestSender) -> Result<PluginResponse, PluginRequestError> {
         *self.undo_group() = None;
-        self.ask_until_answered(sender, PluginRequest::EndUndoGroup)
-            .map(|answer| if belongs_to_another_plugin(&answer) { PluginResponse::Ok } else { answer })
+        let answer = self.ask_until_answered(sender, PluginRequest::EndUndoGroup);
+        self.left_open.store(answer.is_err(), SeqCst);
+        answer.map(|answer| if belongs_to_another_plugin(&answer) { PluginResponse::Ok } else { answer })
     }
 
     fn undo_group(&self) -> MutexGuard<'_, Option<String>> {
@@ -241,18 +246,37 @@ impl Asking {
     }
 
     pub(super) fn post(&self, sender: &dyn PluginRequestSender, req: PluginRequest) -> Result<(), PluginRequestError> {
-        self.keep_in_the_undo_group(sender, &req)?;
+        if host_waits_for_this_thread() || self.posting.swap(true, SeqCst) {
+            self.keep_in_the_undo_group_unanswered(sender, &req)?;
+        } else {
+            self.keep_in_the_undo_group(sender, &req)?;
+        }
         sender.post(req)
+    }
+
+    fn keep_in_the_undo_group_unanswered(&self, sender: &dyn PluginRequestSender, req: &PluginRequest) -> Result<(), PluginRequestError> {
+        let group = self.undo_group();
+        match group.as_ref().filter(|_| when_sent_twice(req) == SentTwice::AnswerTellsItWasDone) {
+            Some(label) => sender.post(PluginRequest::BeginUndoGroup { label: label.clone() }),
+            None => Ok(()),
+        }
     }
 
     fn keep_in_the_undo_group(&self, sender: &dyn PluginRequestSender, req: &PluginRequest) -> Result<(), PluginRequestError> {
         if when_sent_twice(req) != SentTwice::AnswerTellsItWasDone {
             return Ok(());
         }
-        let group = self.undo_group();
-        match group.as_ref() {
-            Some(label) => sender.post(PluginRequest::BeginUndoGroup { label: label.clone() }),
-            None => Ok(()),
+        let Some(label) = self.undo_group().clone() else { return Ok(()) };
+        self.ask_until_answered(sender, PluginRequest::BeginUndoGroup { label })?;
+        if self.undo_group().is_none() {
+            sender.post(PluginRequest::EndUndoGroup)?;
+        }
+        Ok(())
+    }
+
+    fn close_what_stayed_open(&self, sender: &dyn PluginRequestSender) {
+        if self.left_open.load(SeqCst) && !host_waits_for_this_thread() && sender.request(PluginRequest::EndUndoGroup).is_ok_and(|answer| !asks_to_send_again(&answer)) {
+            self.left_open.store(false, SeqCst);
         }
     }
 

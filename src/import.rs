@@ -162,6 +162,7 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
     let label = format!("GIS {name}");
     let text_m = (span[3] - span[1]) / 60.0;
     let (layer, refreshed) = bridge::credited(&label, [form.credit()], || {
+        crate::things::unless_stopping()?;
         destination.reserve()?;
         let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, placed.fade);
         entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));

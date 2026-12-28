@@ -1037,6 +1037,17 @@ struct CoordsPage {
     job: Option<Job<CrsInfo>>,
 }
 
+struct StoredSite {
+    says: String,
+    then: Option<LocationExtras>,
+}
+
+struct LocationExtras {
+    site: Site,
+    origin_scale: Option<f64>,
+    aerial: bool,
+}
+
 pub struct App {
     pub(super) widget_scope: u64,
     tab: Tab,
@@ -1044,7 +1055,7 @@ pub struct App {
     placed: bool,
     saved_draft_base: Option<Site>,
     has_site: bool,
-    storing_site: Option<Job<&'static str>>,
+    storing_site: Option<Job<StoredSite>>,
     message: Option<(bool, String)>,
     map: MapView,
     fit_pending: bool,
@@ -1639,7 +1650,24 @@ impl App {
     }
 
     pub(super) fn store_site(&mut self, site: Site, stored: &'static str) {
-        self.storing_site = Some(Job::spawn(tr("Bezig…", "Working…"), move |_| bridge::save_site(&site).map(|_| stored)));
+        self.store_site_with(move || bridge::save_site(&site).map(|_| StoredSite { says: stored.into(), then: None }));
+    }
+
+    fn store_site_with(&mut self, store: impl FnOnce() -> Result<StoredSite, String> + Send + 'static) {
+        self.storing_site = Some(Job::spawn(tr("Projectlocatie opslaan…", "Storing the project location…"), move |_| store()));
+    }
+
+    fn site_stored(&mut self, stored: StoredSite) {
+        self.reload_site();
+        if let Some(LocationExtras { site, origin_scale, aerial }) = stored.then {
+            let says = stored.says.clone();
+            self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
+                let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
+                let placed = import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?;
+                Ok(std::iter::once(says).chain(placed).collect::<Vec<_>>().join(" "))
+            }));
+        }
+        self.ok(stored.says);
     }
 
     pub(super) fn sync_site(&mut self, site: Option<Site>) {
@@ -2610,7 +2638,7 @@ impl App {
         let mut site = self.draft.clone();
         let placed = self.placed;
         let (origin_scale, aerial) = (self.loc.geo_origin.then_some(self.nlcs.scale), self.loc.aerial);
-        self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
+        self.store_site_with(move || {
             if placed {
                 site.use_crs(&site.crs.clone())?;
             }
@@ -2619,12 +2647,9 @@ impl App {
             let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
             out.extend(site.outside_caution());
             out.extend(site.position_caution(&crs::Placement::current()));
-            if origin_scale.is_some() || aerial {
-                let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
-                out.extend(import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?);
-            }
-            Ok(out.join(" "))
-        }));
+            let then = (origin_scale.is_some() || aerial).then_some(LocationExtras { site, origin_scale, aerial });
+            Ok(StoredSite { says: out.join(" "), then })
+        });
     }
 
     fn location_actions(&mut self, ui: &mut egui::Ui) {
@@ -2944,7 +2969,7 @@ impl App {
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut self.nlcs.imkl_colors, tr("IMKL-themakleuren in plaats van NLCS-kleuren", "Use IMKL theme colours instead of NLCS colours"));
-                    if ui.add_enabled(self.storing_site.is_none(), egui::Button::new(tr("Importgebied op deze levering zetten", "Set import area to this delivery"))).clicked() {
+                    if ui.button(tr("Importgebied op deze levering zetten", "Set import area to this delivery")).clicked() {
                         if let Some(b) = klic_extent(&lev) {
                             let mut s = site.clone();
                             let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
@@ -4211,10 +4236,7 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
         match poll(&mut self.storing_site) {
-            Some(Ok(stored)) => {
-                self.reload_site();
-                self.ok(stored);
-            }
+            Some(Ok(stored)) => self.site_stored(stored),
             Some(Err(e)) => self.err(e),
             None => {}
         }
@@ -4316,6 +4338,10 @@ impl App {
             });
         });
         egui::Panel::bottom("status").show(ui, |ui| {
+            if self.storing_site.is_some() {
+                ui.horizontal(|ui| job_status(ui, &self.storing_site));
+                return;
+            }
             let said = match &self.message {
                 Some((true, m)) => RichText::new(m).color(OK_GREEN),
                 Some((false, m)) => RichText::new(m).color(ERR_RED),
@@ -4325,6 +4351,9 @@ impl App {
             egui::ScrollArea::vertical().id_salt(("said", said.text())).max_height(highest).min_scrolled_height(highest).auto_shrink([false, true]).show(ui, |ui| ui.add(egui::Label::new(said).wrap()));
         });
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.storing_site.is_some() {
+                ui.disable();
+            }
             let has_actions = matches!(self.tab, Tab::Location | Tab::Raster | Tab::Wfs | Tab::Osm | Tab::Pdok | Tab::Nlcs | Tab::Ahn | Tab::Controle | Tab::Hoeveelheden | Tab::Civiel | Tab::Services | Tab::Compare);
             if has_actions {
                 egui::Panel::bottom("actions").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 8))).show(ui, |ui| match self.tab {
@@ -4371,7 +4400,9 @@ impl App {
                 }
             });
         });
-        self.limit_questions(ui.ctx());
+        if self.storing_site.is_none() {
+            self.limit_questions(ui.ctx());
+        }
     }
 }
 
