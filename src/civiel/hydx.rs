@@ -103,7 +103,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 breadth,
                 length,
                 if p.bestaand { "ACT" } else { "ONT" },
-                field(&format!("{} {}", p.stelsel.told(), p.maat_text())),
+                field(&format!("{} {}{}", p.stelsel.told(), p.maat_text(), if net.bob_laagst_is_estimate(i) { ", KNP_BOK geschat" } else { "" })),
             ));
         }
         for (i, l) in net.leidingen.iter().enumerate() {
