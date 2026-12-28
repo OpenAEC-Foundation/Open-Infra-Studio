@@ -1823,30 +1823,11 @@ const HOST_ENTITY_BATCH: usize = 100_000;
 const HOST_XRECORD_BATCH: usize = 10_000;
 const HOST_HANDLE_BATCH: usize = 1_000_000;
 
-fn burst_batches(entities: Vec<EntityType>) -> Vec<Vec<EntityType>> {
-    let mut batches = Vec::new();
-    let mut chunk = Vec::new();
-    let mut bytes = 0;
-    for e in entities {
-        let size = estimated_size(&e);
-        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() == HOST_ENTITY_BATCH) {
-            batches.push(std::mem::take(&mut chunk));
-            bytes = 0;
-        }
-        bytes += size;
-        chunk.push(e);
-    }
-    if !chunk.is_empty() {
-        batches.push(chunk);
-    }
-    batches
-}
-
 fn burst_posts(b: Burst) -> Vec<PluginRequest> {
     let mut posts: Vec<PluginRequest> = b.linetypes.into_iter().map(|operation| PluginRequest::TableOperation { operation }).collect();
     posts.extend(b.layers.into_iter().map(PluginRequest::AddLayer));
-    posts.extend(burst_batches(b.entities).into_iter().map(PluginRequest::AddEntities));
-    posts.extend(burst_batches(b.replaced).into_iter().map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
+    posts.extend(batches(with_sizes(b.entities)).into_iter().map(PluginRequest::AddEntities));
+    posts.extend(batches(with_sizes(b.replaced)).into_iter().map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
     posts.extend(b.removes.chunks(HOST_HANDLE_BATCH).map(|handles| PluginRequest::RemoveEntities { handles: handles.to_vec() }));
     posts.extend(b.deletes.into_iter().map(|(dictionary_path, name)| PluginRequest::DeleteXRecord { dictionary_path, name }));
     posts.extend(b.creates.into_iter().map(|(dictionary_path, name, entries)| PluginRequest::CreateXRecord { dictionary_path, name, entries }));
@@ -2859,27 +2840,29 @@ pub(crate) fn entity_batches(
     entities: Vec<EntityType>,
     send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
 ) -> Result<(), String> {
-    sized_batches(entities.into_iter().map(|entity| (estimated_size(&entity), entity)), send)
+    batches(with_sizes(entities)).into_iter().try_for_each(send)
 }
 
-fn sized_batches(
-    entities: impl IntoIterator<Item = (usize, EntityType)>,
-    mut send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut chunk = Vec::new();
+fn with_sizes(entities: Vec<EntityType>) -> impl Iterator<Item = (usize, EntityType)> {
+    entities.into_iter().map(|entity| (estimated_size(&entity), entity))
+}
+
+fn batches(entities: impl IntoIterator<Item = (usize, EntityType)>) -> Vec<Vec<EntityType>> {
+    let mut batches = Vec::new();
+    let mut batch = Vec::new();
     let mut bytes = 0;
     for (size, entity) in entities {
-        if !chunk.is_empty() && (bytes + size > batch_bytes() || chunk.len() >= 2000) {
-            send(std::mem::take(&mut chunk))?;
+        if !batch.is_empty() && (bytes + size > batch_bytes() || batch.len() == HOST_ENTITY_BATCH) {
+            batches.push(std::mem::take(&mut batch));
             bytes = 0;
         }
         bytes += size;
-        chunk.push(entity);
+        batch.push(entity);
     }
-    if !chunk.is_empty() {
-        send(chunk)?;
+    if !batch.is_empty() {
+        batches.push(batch);
     }
-    Ok(())
+    batches
 }
 
 fn change_layer_locks(names: impl IntoIterator<Item = String>, locked: bool) -> Result<(), String> {
@@ -3789,7 +3772,7 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
     }).collect();
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
-        sized_batches(sized, |batch| update_entities(label, batch).map(drop))
+        batches(sized).into_iter().try_for_each(|batch| update_entities(label, batch).map(drop))
     })?;
     Ok(renamed)
 }
@@ -5631,7 +5614,7 @@ mod tests {
                     PluginRequest::EndUndoGroup => ("end", PluginResponse::Ok),
                     PluginRequest::PushUndo { .. } => ("push", PluginResponse::Ok),
                     PluginRequest::AddEntities(ents) => {
-                        let name = if ents.len() == 2000 { "first chunk" } else { "second chunk" };
+                        let name = if ents.len() == 2 { "first chunk" } else { "second chunk" };
                         (name, PluginResponse::Handles(vec![Handle::new(1); ents.len()]))
                     }
                     PluginRequest::SetDirty => return Ok(PluginResponse::Ok),
@@ -5646,9 +5629,11 @@ mod tests {
 
         let sender = Arc::new(Sender::default());
         let drawing = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        let points = vec![EntityType::Point(Point::from_coords(1.0, 2.0, 0.0)); 2001];
+        let point = EntityType::Point(Point::from_coords(1.0, 2.0, 0.0));
+        BATCH_BYTES_IN_TEST.set(2 * estimated_size(&point));
+        let points = vec![point; 3];
         let count = with_command_context(drawing, None, None, || add_entities("Import", points)).unwrap();
-        assert_eq!(count, 2001);
+        assert_eq!(count, 3);
         assert_eq!(*sender.0.lock().unwrap(), ["begin", "first chunk", "second chunk", "end"]);
     }
 
