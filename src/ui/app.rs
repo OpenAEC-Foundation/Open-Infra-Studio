@@ -1037,17 +1037,6 @@ struct CoordsPage {
     job: Option<Job<CrsInfo>>,
 }
 
-struct StoredSite {
-    says: String,
-    then: Option<LocationExtras>,
-}
-
-struct LocationExtras {
-    site: Site,
-    origin_scale: Option<f64>,
-    aerial: bool,
-}
-
 pub struct App {
     pub(super) widget_scope: u64,
     tab: Tab,
@@ -1055,7 +1044,7 @@ pub struct App {
     placed: bool,
     saved_draft_base: Option<Site>,
     has_site: bool,
-    storing_site: Option<Job<StoredSite>>,
+    storing_site: Option<Job<String>>,
     message: Option<(bool, String)>,
     map: MapView,
     fit_pending: bool,
@@ -1650,24 +1639,11 @@ impl App {
     }
 
     pub(super) fn store_site(&mut self, site: Site, stored: &'static str) {
-        self.store_site_with(move || bridge::save_site(&site).map(|_| StoredSite { says: stored.into(), then: None }));
+        self.hold_until_stored(move || bridge::save_site(&site).map(|_| stored.into()));
     }
 
-    fn store_site_with(&mut self, store: impl FnOnce() -> Result<StoredSite, String> + Send + 'static) {
-        self.storing_site = Some(Job::spawn(tr("Projectlocatie opslaan…", "Storing the project location…"), move |_| store()));
-    }
-
-    fn site_stored(&mut self, stored: StoredSite) {
-        self.reload_site();
-        if let Some(LocationExtras { site, origin_scale, aerial }) = stored.then {
-            let says = stored.says.clone();
-            self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
-                let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
-                let placed = import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?;
-                Ok(std::iter::once(says).chain(placed).collect::<Vec<_>>().join(" "))
-            }));
-        }
-        self.ok(stored.says);
+    fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
+        self.storing_site = Some(Job::spawn(tr("Projectlocatie opslaan…", "Storing the project location…"), move |_| stored()));
     }
 
     pub(super) fn sync_site(&mut self, site: Option<Site>) {
@@ -2635,21 +2611,21 @@ impl App {
     }
 
     fn apply_location(&mut self) {
-        let mut site = self.draft.clone();
-        let placed = self.placed;
+        let (draft, placed) = (self.draft.clone(), self.placed);
         let (origin_scale, aerial) = (self.loc.geo_origin.then_some(self.nlcs.scale), self.loc.aerial);
-        self.store_site_with(move || {
-            if placed {
-                site.use_crs(&site.crs.clone())?;
+        let (tell, told) = std::sync::mpsc::channel();
+        self.hold_until_stored(move || told.recv().map_err(|_| tr("Opslaan mislukt.", "Save failed.").to_string())?);
+        self.loc.apply = Some(Job::spawn(tr("Bezig…", "Working…"), move |p| {
+            let stored = store_draft(draft, placed);
+            let _ = tell.send(stored.as_ref().map(|(_, says)| says.clone()).map_err(String::clone));
+            let (site, says) = stored?;
+            if origin_scale.is_none() && !aerial {
+                return Ok(says);
             }
-            let site = bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
-            let [width, height] = site.rounded_size_in_metres();
-            let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
-            out.extend(site.outside_caution());
-            out.extend(site.position_caution(&crs::Placement::current()));
-            let then = (origin_scale.is_some() || aerial).then_some(LocationExtras { site, origin_scale, aerial });
-            Ok(StoredSite { says: out.join(" "), then })
-        });
+            let photos = if aerial { vec![import::prepare_aerial(&site, p)?] } else { Vec::new() };
+            let placed = import::place_datasets(&site, tr("Locatiegegevens importeren", "Import location data"), origin_scale, photos)?;
+            Ok(std::iter::once(says).chain(placed).collect::<Vec<_>>().join(" "))
+        }));
     }
 
     fn location_actions(&mut self, ui: &mut egui::Ui) {
@@ -4222,6 +4198,18 @@ fn server_combo(ui: &mut egui::Ui, id: &str, all: &[MapServer], kinds: &[ServerK
     picked
 }
 
+fn store_draft(mut site: Site, placed: bool) -> Result<(Site, String), String> {
+    if placed {
+        site.use_crs(&site.crs.clone())?;
+    }
+    let site = bridge::save_site(&site).map_err(|e| tr_format!("Opslaan mislukt: {e}", "Save failed: {e}"))?;
+    let [width, height] = site.rounded_size_in_metres();
+    let mut out = vec![tr_format!("Projectlocatie opgeslagen: {} — {} X {:.2} Y {:.2}, {}×{} m.", "Project location saved: {} — {} X {:.2} Y {:.2}, {}×{} m.", site.label, site.crs, site.origin_e, site.origin_n, width, height)];
+    out.extend(site.outside_caution());
+    out.extend(site.position_caution(&crs::Placement::current()));
+    Ok((site, out.join(" ")))
+}
+
 fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
     let before = *aci;
     let name = ACI_CHOICES.iter().find(|(a, _, _)| a == aci).map(|(_, nl, en)| tr(nl, en)).unwrap_or("?");
@@ -4236,7 +4224,10 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 impl App {
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
         match poll(&mut self.storing_site) {
-            Some(Ok(stored)) => self.site_stored(stored),
+            Some(Ok(stored)) => {
+                self.reload_site();
+                self.ok(stored);
+            }
             Some(Err(e)) => self.err(e),
             None => {}
         }

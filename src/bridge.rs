@@ -918,18 +918,21 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
     let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
-    let before = self::site();
     let site = keep_placed_objects_in_place(site)?;
-    let way = match before.filter(|before| before.crs == site.crs) {
+    let way = || match self::site().filter(|before| before.crs == site.crs) {
         Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
-        None => return write_site(&site),
+        None => Ok(Way::default()),
     };
-    if way.as_ref().is_ok_and(Way::is_free) {
+    if way().is_ok_and(|way| way.is_free()) {
         return write_site(&site);
     }
     let label = crate::lang::tr("Projectlocatie", "Project location");
     with_import_undo(label, || {
+        let way = way();
         let site = write_site(&site)?;
+        if way.as_ref().is_ok_and(Way::is_free) {
+            return Ok(site);
+        }
         match way.and_then(|way| way.make(label)) {
             Ok(moved) => push_info(&moved),
             Err(why) => push_error(&crate::lang::tr_format!(
@@ -2203,18 +2206,18 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = send_update(label, entities)?;
-    if n > 0 {
-        note_unsaved_changes();
+    if entities.is_empty() {
+        return Ok(0);
     }
-    Ok(n)
+    with_import_undo(label, || {
+        let n = send_update(label, entities)?;
+        note_unsaved_changes();
+        Ok(n)
+    })
 }
 
 fn send_update(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
-    if n == 0 {
-        return Ok(0);
-    }
     match request(PluginRequest::UpdateEntitiesTransaction { label: label.into(), entities })? {
         PluginResponse::EntityTransactionResult(Ok(())) => Ok(n),
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
