@@ -1987,7 +1987,10 @@ impl<'a, W: Write> Exporter<'a, W> {
             let g = self.guid(object, "vnest");
             self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{vertical},{}", refs(&vs)))?;
         }
-        let cant = get(data, "verkanting_mm").map(|c| crate::civiel::spoor::cant_segments(al, self.fr.f, c)).unwrap_or_default();
+        let (speed, given) = (get(data, "snelheid_kmh"), get(data, "verkanting_mm"));
+        let is_track = speed.or(given).is_some();
+        let speed_kmh = speed.and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let cant = is_track.then(|| crate::civiel::spoor::cant_segments(al, self.fr.f, speed_kmh, given.unwrap_or_default())).unwrap_or_default();
         if let Some(last) = cant.last().cloned() {
             let g = self.guid(object, "cant");
             let layout = self.step.add("IFCALIGNMENTCANT", &format!("{g},$,$,$,$,$,$,{}", real(crate::civiel::spoor::RAIL_HEAD_DISTANCE)))?;

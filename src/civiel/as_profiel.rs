@@ -125,6 +125,14 @@ impl Seg {
         }
     }
 
+    fn continued_by(&self, next: &Seg) -> Option<Seg> {
+        let (Seg::Spiral { a, dir, len, k0, k1 }, Seg::Spiral { len: more, k0: from, k1: to, .. }) = (self, next) else { return None };
+        let (change, changes_on) = ((k1 - k0) / len, (to - from) / more);
+        let one_curve = k0 * to < 0.0 && *k1 == 0.0 && *from == 0.0 && (change - changes_on).abs() <= 1e-6 * change.abs();
+        let whole = ((len + more) * 1e9).round() / 1e9;
+        one_curve.then_some(Seg::Spiral { a: *a, dir: *dir, len: whole, k0: *k0, k1: *to })
+    }
+
     fn gives_way_at_an_end(&self) -> f64 {
         match self {
             Seg::Line { .. } => self.length() / 2.0,
@@ -266,6 +274,7 @@ impl Seg {
 
 const SPIRAL_CHORD_SLACK: f64 = 1e-6;
 const SPIRAL_KEY: &str = "spiraal";
+const SECOND_HALF: char = 'b';
 
 fn spiral_records(e: &EntityType) -> Vec<(usize, usize, f64, f64, f64)> {
     let Some(r) = e.common().extended_data.get_record(crate::bridge::XDATA_APP) else { return Vec::new() };
@@ -301,17 +310,36 @@ pub struct Mark {
 
 impl Alignment {
     pub fn from_entity(e: &EntityType) -> Option<Alignment> {
-        let segs: Vec<Seg> = Self::segs_as_drawn(e)?.into_iter().flat_map(Seg::split_where_it_changes_direction).collect();
+        let segs = Self::segs_as_drawn(e)?;
         let name = line_name(e);
         let start = super::data_value(e, "beginstation").and_then(|s| s.replace(',', ".").parse().ok()).unwrap_or(0.0);
-        Some(Alignment { name, start, segs })
+        Some(Alignment { name, start, segs }.turning_one_way_per_piece())
+    }
+
+    pub fn turning_one_way_per_piece(self) -> Alignment {
+        Alignment { segs: self.segs.into_iter().flat_map(Seg::split_where_it_changes_direction).collect(), ..self }
+    }
+
+    pub fn in_the_pieces_of(self, drawn_before: Option<&EntityType>) -> Alignment {
+        let Some(before) = drawn_before else { return self };
+        let numbers = Self::seg_numbers(before);
+        let mut segs: Vec<Seg> = Vec::new();
+        let al = self.turning_one_way_per_piece();
+        for (i, seg) in al.segs.into_iter().enumerate() {
+            let second_half = numbers.get(i).is_some_and(|number| number.ends_with(SECOND_HALF));
+            match segs.last().and_then(|last| last.continued_by(&seg)).filter(|_| second_half) {
+                Some(whole) => *segs.last_mut().unwrap() = whole,
+                None => segs.push(seg),
+            }
+        }
+        Alignment { segs, name: al.name, start: al.start }
     }
 
     pub fn seg_numbers(e: &EntityType) -> Vec<String> {
         let drawn = Self::segs_as_drawn(e).unwrap_or_default();
         let end = drawn.len().to_string();
         let numbers = drawn.into_iter().enumerate().flat_map(|(i, seg)| {
-            let second_half = (seg.split_where_it_changes_direction().len() == 2).then(|| format!("{i}b"));
+            let second_half = (seg.split_where_it_changes_direction().len() == 2).then(|| format!("{i}{SECOND_HALF}"));
             std::iter::once(i.to_string()).chain(second_half)
         });
         numbers.chain([end]).collect()
@@ -677,11 +705,13 @@ fn with_spirals(pieces: Vec<Seg>, v: &[(XY, f64)], records: &[(usize, usize, f64
         .filter(|r| r.0 < r.1 && r.1 < v.len() && r.1 <= pieces.len())
         .filter_map(|&(v0, v1, len, k0, k1)| {
             let g = Seg::spiral_between(v[v0].0, v[v1].0, len, k0, k1)?;
-            let mid = (v0 + v1) / 2;
-            if mid > v0 && g.project(v[mid].0).2 > 1e-4 * len.max(1.0) {
-                return None;
-            }
-            Some((v0, v1, g))
+            let mut along = 0.0;
+            let passes_every_vertex = (v0 + 1..v1).all(|i| {
+                along += pieces[i - 1].length();
+                let on_curve = g.at(along).0;
+                (on_curve[0] - v[i].0[0]).hypot(on_curve[1] - v[i].0[1]) <= 1e-4 * len.max(1.0)
+            });
+            passes_every_vertex.then_some((v0, v1, g))
         })
         .collect();
     if found.is_empty() {
@@ -959,6 +989,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
     let (poly, spiral_data) = al.to_polyline_data(0.001 * f);
+    let al = &al.clone().turning_one_way_per_piece();
     let mut pairs: Vec<(&str, String)> = vec![("as", al.name.clone()), ("beginstation", format!("{:.3}", al.start)), ("lengte_m", format!("{:.3}", len / f))];
     pairs.extend(data.iter().map(|(k, v)| (k.as_str(), v.clone())));
     pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
@@ -1083,7 +1114,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let chosen_before = revised_h.filter(|_| old.as_ref().and_then(guideline_of).is_some());
     let guideline = input_axis.as_ref().map(|(line, _)| *line).filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, *line)))
         .and_then(|line| doc.get_entity(line)).and_then(guideline_of);
-    let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
+    let drawing = draw_axis(&ctx, &al.clone().in_the_pieces_of(old.as_ref()), &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
     let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
@@ -2548,9 +2579,9 @@ mod tests {
                 assert!((was[0] - is[0]).hypot(was[1] - is[1]) < 1e-3, "{first} to {last} at {along}: {was:?} {is:?}");
             }
         }
-        let cant = spoor::cant_segments(&drawn(vec![Seg::Spiral { a: [0.0, 0.0], dir: 0.0, len: 120.0, k0: 1.0 / 800.0, k1: -1.0 / 800.0 }]), 1.0, "100;100");
+        let cant = spoor::cant_segments(&drawn(vec![Seg::Spiral { a: [0.0, 0.0], dir: 0.0, len: 120.0, k0: 1.0 / 800.0, k1: -1.0 / 800.0 }]), 1.0, 80.0, "");
         assert_eq!(cant.iter().map(|c| (c.len, c.side)).collect::<Vec<_>>(), [(60.0, 1.0), (60.0, -1.0)]);
-        assert_eq!((cant[0].d1, cant[1].d0), (0.0, 0.0));
+        assert!(cant[0].d0 > 90.0 && cant[0].d1 == 0.0 && cant[1].d0 == 0.0 && cant[1].d1 > 90.0, "{cant:?}");
     }
 
     #[test]
