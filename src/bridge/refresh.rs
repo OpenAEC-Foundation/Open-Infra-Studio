@@ -1353,6 +1353,14 @@ impl<'a> Judged<'a> {
         (refreshed, updates)
     }
 
+    fn reaches_beyond(&self, area: Option<Rect>) -> Vec<bool> {
+        let Some(area) = area else { return vec![false; self.imports.len()] };
+        let beyond: HashSet<Handle> = self.earlier.iter().zip(&self.decision.old)
+            .filter(|(old, fate)| **fate == Old::Aside && !old.mine && old.piece.text.is_none() && reach(&old.now, area) == Reach::Outside)
+            .map(|(old, _)| old.handle()).collect();
+        self.imports.iter().map(|import| import.handles().into_iter().chain(import.shared_handles()).any(|handle| beyond.contains(&handle))).collect()
+    }
+
     fn shares(&self, entities: &[EntityType], delivery: &Delivery) -> Shares {
         let asked = (!delivery.asked.is_empty()).then(|| delivery.asked.join(ASKED_SEPARATOR));
         let recorded: HashMap<Handle, usize> = self.earlier.iter().enumerate().map(|(at, old)| (old.handle(), at)).collect();
@@ -1447,6 +1455,7 @@ impl ImportLayers {
         let renewed: Vec<NewValues> = updates.iter().filter(|after| shared.contains(&after.common().handle))
             .map(|after| NewValues { before: now[&after.common().handle].clone(), after: after.clone() }).collect();
         let Shares { own, of_another, given_up } = judged.shares(&entities, delivery);
+        let reaches_beyond = judged.reaches_beyond(delivery.area);
         let handed: HashSet<Handle> = judged.standing().filter(|(_, fate)| **fate == Old::HandedOver).map(|(old, _)| old.common().handle).collect();
         let Judged { mut imports, relations, decision, .. } = judged;
         self.asks(&delivery.asked);
@@ -1477,11 +1486,18 @@ impl ImportLayers {
                 import.no_longer_share(given_up);
             }
         }
-        let latest_of_this_delivery = (0..imports.len()).filter(|&at| relations.of_record[at] == Relation::Same).max_by_key(|&at| imports[at].at);
+        let of_this_source: Vec<usize> = (0..imports.len()).filter(|&at| relations.of_record[at] == Relation::Same).collect();
+        let has: Vec<HashSet<Handle>> = imports.iter().map(|import| import.handles().into_iter().chain(import.shared_handles()).collect()).collect();
+        let has_all = |at: usize| own.iter().chain(&of_another).all(|(handle, ..)| has[at].contains(handle));
+        let latest_of_this_delivery = of_this_source.iter().copied().filter(|&at| !reaches_beyond[at]).max_by_key(|&at| (has_all(at), imports[at].at));
         match latest_of_this_delivery.filter(|_| refreshed.drawn.is_empty()) {
-            Some(at) if of_another.is_empty() || imports[at].shares_all(&of_another) => {}
-            Some(at) => imports[at].share(of_another),
-            None if refreshed.drawn.is_empty() && of_another.is_empty() => {}
+            Some(at) => {
+                let delivered: Vec<_> = own.into_iter().filter(|(handle, ..)| !has[at].contains(handle)).chain(of_another).collect();
+                if !imports[at].shares_all(&delivered) {
+                    imports[at].share(delivered);
+                }
+            }
+            None if refreshed.drawn.is_empty() && of_another.is_empty() && (own.is_empty() || of_this_source.is_empty()) => {}
             None => {
                 refreshed.has_its_own_record = true;
                 step_imports(|step| step.shares(&source, &self.origin, &self.label, own.into_iter().chain(of_another).collect()));

@@ -7339,6 +7339,40 @@ mod layer_group_tests {
     }
 
     #[test]
+    fn an_area_imported_again_stays_when_an_earlier_area_is_removed() {
+        in_drawing(143_026, |drawing| {
+            ensure_layer("GIS-PAND", Color::from_index(7));
+            let place = |west: f64, east: f64| {
+                let building = |x: f64| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-PAND", 1.0, Some(&data(&[("lokaal_id", &format!("building{x}"))])));
+                let buildings = [10.0, 110.0, 120.0, 210.0].into_iter().filter(|x| (west..east).contains(x)).map(building).collect();
+                refresh_import("BGT", "BGT", buildings, &Delivery { service: Service::Named("BGT".into()), asked: vec!["pand".into()], area: Some([west, 0.0, east, 100.0]), clipped: true, ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap()
+            };
+            let as_an_earlier_version_wrote_them = || ImportRecord::all().into_iter().for_each(|import| ImportRecord { shared: Vec::new(), notes_what_it_shares: false, ..import }.store().unwrap());
+            let remove_the_first = || {
+                let mut imports = ImportRecord::all();
+                imports.sort_by_key(|import| std::cmp::Reverse(import.handles().len()));
+                remove_import(&imports[0]).unwrap();
+                drawing.doc.lock().unwrap().model_space_entities().count()
+            };
+
+            place(0.0, 200.0);
+            place(100.0, 300.0);
+            as_an_earlier_version_wrote_them();
+            assert!(place(100.0, 300.0).drawn.is_empty());
+            assert_eq!(remove_the_first(), 3);
+
+            place(0.0, 300.0);
+            assert_eq!(ImportRecord::all().len(), 2);
+            assert!(place(100.0, 200.0).has_its_own_record);
+            let recorded = ImportRecord::all();
+            assert_eq!(recorded.len(), 3);
+            place(100.0, 200.0);
+            place(0.0, 300.0);
+            assert!(ImportRecord::all() == recorded);
+        });
+    }
+
+    #[test]
     fn a_file_brings_its_changes_and_another_file_of_that_name_stays_apart() {
         in_drawing(143_024, |drawing| {
             ensure_layer("GIS-WEGEN", Color::from_index(7));
