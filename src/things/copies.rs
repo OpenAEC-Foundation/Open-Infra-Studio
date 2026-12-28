@@ -59,7 +59,7 @@ fn parsed(records: Vec<Named>) -> Vec<Kind> {
 }
 
 pub fn kinds_of(records: Vec<Named>) -> Result<Kinds, String> {
-    Ok(Kinds::shipped()?.beneath(Kinds::default().with(parsed(records))?))
+    Ok(Kinds::shipped()?.beneath(Kinds::default().with(parsed(records))?.of_the_drawing()))
 }
 
 pub fn kinds() -> Result<Kinds, String> {
@@ -76,6 +76,12 @@ fn reading_in(key: &str) -> u32 {
 
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
     records.into_iter().filter_map(|(key, e)| Some(Form { reading: reading_in(key.rsplit('@').next()?), ..accepted_before(&text(&e), kinds)? })).collect()
+}
+
+fn another_dataset(own: &Form, drawn: &Form) -> String {
+    let asks = |form: &Form| format!("{} ({})", form.url, form.layers.iter().map(|layer| layer.name.as_str()).collect::<Vec<_>>().join(", "));
+    format!("{} · {} {}, {} {}. {}", own.id, tr("onder deze naam vraagt het formulier van deze computer een andere bron:", "under this name the form on this computer asks for another source:"), asks(own), tr("de tekening houdt haar eigen:", "the drawing keeps its own:"), asks(drawn),
+        tr("Is het dezelfde bron op een nieuw adres, wijs dan het bestand aan: GIS_UPDATE FORM=<bestand>.", "If it is the same source at a new address, point at the file: GIS_UPDATE FORM=<file>."))
 }
 
 #[derive(Clone)]
@@ -102,9 +108,10 @@ impl Drawn {
     pub fn now(&self, id: &str) -> Option<(Form, Option<String>)> {
         let drawn = self.latest(id)?;
         let unlike_the_drawn = |own: &Form| self.clone().settle(own).map_or(true, |(settled, _)| self.form(&settled.key()).is_none());
-        let same_source = |own: &Form| own.url == drawn.url || own.same_owner(&drawn.url);
+        let of_the_program = |own: &Form| store::in_this_program(id).is_some_and(|shipped| shipped == own);
         Some(match store::open(id) {
-            Ok((own, None)) if (own.revision > drawn.revision || own.revision == drawn.revision && same_source(&own)) && unlike_the_drawn(&own) => (own, None),
+            Ok((own, _)) if !of_the_program(&own) && !own.same_dataset(drawn) => (drawn.clone(), Some(another_dataset(&own, drawn))),
+            Ok((own, None)) if own.revision >= drawn.revision && unlike_the_drawn(&own) => (own, None),
             Ok((own, Some(why))) if unlike_the_drawn(&own) => (drawn.clone(), Some(format!("{id} · {} {why}", tr("gebruikt is het formulier uit deze tekening, niet dat van deze computer:", "the form in this drawing was used, not the one on this computer:")))),
             _ => (drawn.clone(), None),
         })

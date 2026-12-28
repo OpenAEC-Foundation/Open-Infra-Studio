@@ -309,7 +309,7 @@ fn filled(template: &str, reader: &mut Reader) -> Option<String> {
 }
 
 fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader, z: Result<Option<f64>, Reason>) -> Value {
-    let property = kind.property(name).expect("validated property");
+    let Some(property) = kind.property(name) else { return Value::Unknown(Reason::Unproven) };
     for missing in &source.missing {
         match missing {
             Missing::When(when) => {
@@ -826,6 +826,9 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     if form.delivery != form::Delivery::Objects {
         return Err(tr("Deze bron levert geen objecten.", "This source does not deliver objects.").into());
     }
+    if let Some((kind, name)) = meaning.kinds_named().filter_map(|kind| kinds.get(kind)).find_map(|kind| Some((kind, meaning.properties.keys().find(|name| kind.property(name).is_none())?))) {
+        return Err(format!("{} · {} {name}, {} {}", form.key(), tr("het formulier leest", "the form reads"), tr("maar die eigenschap staat niet in", "but that property is not in"), kind.id()));
+    }
     let mut outcome = Outcome { unproven: unproven.iter().cloned().collect(), ..Outcome::default() };
     let mut seen = BTreeSet::new();
     let mut alike = BTreeSet::new();
@@ -847,8 +850,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
             Err(Refusal { reason, cause, word }) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), reason, cause, word, supplier_fault: feature["geometry"].is_null() }),
         }
     }
-    let possible = meaning.kind.iter().chain(meaning.kind_from.iter().flat_map(|f| f.map.values())).filter_map(|k| kinds.get(k));
-    let possible: Vec<&Kind> = possible.collect();
+    let possible: Vec<&Kind> = meaning.kinds_named().filter_map(|kind| kinds.get(kind)).collect();
     if (meaning.start.is_none() || unproven.contains("start")) && possible.iter().any(|k| ends_mapped(meaning, k)) && !outcome.unproven.iter().any(|u| u == "start") {
         outcome.unproven.push("start".into());
     }

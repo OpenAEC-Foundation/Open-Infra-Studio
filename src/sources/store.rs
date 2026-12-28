@@ -104,6 +104,14 @@ fn own_kinds() -> (Kinds, Vec<(PathBuf, String)>) {
     if crate::settings::things() { kinds_in(&own_kind_files()) } else { Default::default() }
 }
 
+fn may_hold(path: &Path, kind: &str) -> bool {
+    path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|file| kind == file || without_revision(kind) == without_revision(file) && !(kind.contains('@') && file.contains('@')))
+}
+
+pub fn why_not_read(kind: &str) -> Option<String> {
+    own_kinds().1.into_iter().find(|(path, _)| may_hold(path, kind)).map(|(path, why)| format!("{}: {why}", path.display()))
+}
+
 pub fn kinds() -> Kinds {
     Kinds::shipped().unwrap_or_default().beneath(own_kinds().0)
 }
@@ -128,7 +136,8 @@ impl Catalogue {
         let beside = whole(path).and_then(|path| path.parent().map(Path::to_owned)).filter(|beside| ![true, false].into_iter().any(|finished| whole(&folder(finished)).as_ref() == Some(beside)));
         let own = own_kinds();
         let (theirs, unread) = beside.map_or_else(Default::default, |beside| kinds_in(&beside.join("kinds")));
-        let needed = |path: &Path| path.file_stem().and_then(|stem| stem.to_str()).map(without_revision).is_some_and(|kind| form.contains(&format!("\"{kind}\"")) || form.contains(&format!("\"{kind}@")));
+        let named = form_file::kinds_named_in(form);
+        let needed = |path: &Path| named.iter().any(|kind| may_hold(path, kind));
         if let Some((path, why)) = unread.iter().chain(&own.1).find(|(path, _)| needed(path)) {
             return Err(format!("{}: {why}", path.display()));
         }
@@ -238,6 +247,10 @@ pub(super) fn keep(form: &Form) -> Result<Saved, String> {
     let (saved, _) = with_kinds_settled_here(form, file(&form.id, false)?, false)?;
     write(&saved.path, &saved.form)?;
     Ok(saved)
+}
+
+pub(super) fn is_installed(path: &Path) -> bool {
+    path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| folder(true).canonicalize().is_ok_and(|installed| installed == parent))
 }
 
 pub fn path_of(id: &str) -> Result<PathBuf, String> {
