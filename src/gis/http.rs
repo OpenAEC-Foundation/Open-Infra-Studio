@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
-use super::reach::agent_that_reaches;
+use super::reach::{self, agent_that_reaches, Nearness};
+use super::routes::Routes;
 use super::secret::Secret;
 use crate::lang::tr;
 
@@ -23,8 +24,9 @@ pub(super) const DOWNLOAD_IDLE_LIMIT: Duration = Duration::from_secs(30);
 const CONNECT_LIMIT: Duration = Duration::from_secs(12);
 const FIRST_LOOK_LIMIT: Duration = Duration::from_secs(40);
 
-fn agent(timeout_s: u64) -> Agent {
+fn agent(up_to: Nearness, timeout_s: u64) -> Agent {
     agent_that_reaches(
+        up_to,
         Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(timeout_s)))
             .max_idle_connections_per_host(super::downloads::CONNECTIONS)
@@ -34,9 +36,9 @@ fn agent(timeout_s: u64) -> Agent {
     )
 }
 
-fn default_agent() -> &'static Agent {
-    static AGENT: OnceLock<Agent> = OnceLock::new();
-    AGENT.get_or_init(|| agent(120))
+fn default_agent(up_to: Nearness) -> &'static Agent {
+    static AGENTS: [OnceLock<Agent>; 3] = [const { OnceLock::new() }; 3];
+    AGENTS[up_to as usize].get_or_init(|| agent(up_to, 120))
 }
 
 #[derive(Clone)]
@@ -250,10 +252,11 @@ pub struct Downloaded {
     pub content_type: String,
 }
 
-fn download_agent() -> &'static Agent {
-    static AGENT: OnceLock<Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
+fn download_agent(up_to: Nearness) -> &'static Agent {
+    static AGENTS: [OnceLock<Agent>; 3] = [const { OnceLock::new() }; 3];
+    AGENTS[up_to as usize].get_or_init(|| {
         agent_that_reaches(
+            up_to,
             Agent::config_builder()
                 .timeout_connect(Some(Duration::from_secs(30)))
                 .timeout_recv_response(Some(Duration::from_secs(120)))
@@ -562,18 +565,62 @@ pub struct Caller {
     credential: Option<Credential>,
     own: Option<OwnFile>,
     guessing: bool,
+    way: Way,
+}
+
+#[derive(Clone, Debug)]
+enum Way {
+    AsTyped,
+    NoNearerThan(Nearness),
+    Of(Arc<Routes>),
+}
+
+impl Way {
+    fn to(&self, at: String, start: &str, hop: usize) -> Result<(String, Nearness), String> {
+        match self {
+            Way::AsTyped if hop == 0 => Ok((at, Nearness::ThisComputer)),
+            Way::AsTyped => Ok((at, Nearness::of_the_host_in(start).unwrap_or_default())),
+            Way::NoNearerThan(up_to) => Ok((at, *up_to)),
+            Way::Of(routes) => routes.way_to(&at),
+        }
+    }
+
+    fn too_near(&self, at: &str, found: Nearness) -> String {
+        match self {
+            Way::Of(routes) => routes.too_near(at, found),
+            _ => super::routes::led_too_near(at, found),
+        }
+    }
 }
 
 impl Caller {
-    pub const ANONYMOUS: Caller = Caller { credential: None, own: None, guessing: false };
-    pub const GUESSING: Caller = Caller { credential: None, own: None, guessing: true };
+    pub const ANONYMOUS: Caller = Caller { credential: None, own: None, guessing: false, way: Way::AsTyped };
+
+    pub fn no_nearer_than(up_to: Nearness) -> Caller {
+        Caller { way: Way::NoNearerThan(up_to), ..Caller::ANONYMOUS }
+    }
+
+    pub fn guessing(self) -> Caller {
+        Caller { guessing: true, ..self }
+    }
+
+    pub fn with_key(&self, credential: Option<Credential>) -> Caller {
+        Caller { credential, ..self.clone() }
+    }
+
+    pub fn along(self, routes: Routes) -> Caller {
+        Caller { way: Way::Of(Arc::new(routes)), ..self }
+    }
+
+    pub fn to_any_page(&self) -> Caller {
+        match &self.way {
+            Way::Of(routes) => self.clone().along(Routes { any_page: true, ..Routes::clone(routes) }),
+            _ => self.clone(),
+        }
+    }
 
     pub fn with(credential: Option<Credential>) -> Caller {
         Caller { credential, ..Caller::ANONYMOUS }
-    }
-
-    pub fn guessing_with(credential: Option<Credential>) -> Caller {
-        Caller { credential, ..Caller::GUESSING }
     }
 
     pub fn reading(self, own: Option<OwnFile>) -> Caller {
@@ -652,7 +699,7 @@ impl Caller {
     }
 
     pub fn told_how_long(&self, refused: &str, ask: &str, seconds_in: impl Fn(&str) -> Option<u64>) -> Option<u64> {
-        let answer = self.follow(ask, Asking::HowLong, |at, key| carrying(default_agent().get(at), key).call()).and_then(|response| self.read(response, None)).ok()?;
+        let answer = self.follow(ask, Asking::HowLong, |up_to, at, key| carrying(default_agent(up_to).get(at), key).call()).and_then(|response| self.read(response, None)).ok()?;
         let seconds = seconds_in(&decode_text(answer.body))?;
         let mut refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(refusal) = refusals.get_mut(&(origin(refused)?, Asker::Anybody)) {
@@ -670,17 +717,17 @@ impl Caller {
         })
     }
 
-    fn call(&self, url: &str, asking: Asking, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
+    fn call(&self, url: &str, asking: Asking, request: impl Fn(Nearness, &str) -> Request) -> Result<Response, Error> {
         const NOWHERE: &str = "http://localhost/";
         if let Some(place) = self.own.as_ref().and_then(|own| own.asked_for(url)) {
-            let mut response = from_disk(&place?, request(NOWHERE).headers_ref(), asking).map_err(|e| Error::from(format!("{url}: {e}")))?;
+            let mut response = from_disk(&place?, request(Nearness::default(), NOWHERE).headers_ref(), asking).map_err(|e| Error::from(format!("{url}: {e}")))?;
             response.extensions_mut().insert(Asked { url: url.to_owned(), asking });
             return self.opened(response);
         }
-        self.follow(url, asking, |at, key| carrying(request(at), key).call())
+        self.follow(url, asking, |up_to, at, key| carrying(request(up_to, at), key).call())
     }
 
-    fn follow(&self, url: &str, asking: Asking, send: impl Fn(&str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
+    fn follow(&self, url: &str, asking: Asking, send: impl Fn(Nearness, &str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
         for _ in 0..MOMENTS {
             match self.once(url, asking, &send) {
                 Err(error) if error.asks_for_a_moment().is_some() => error.asks_for_a_moment().into_iter().for_each(wait),
@@ -690,10 +737,12 @@ impl Caller {
         self.once(url, asking, &send)
     }
 
-    fn once(&self, url: &str, asking: Asking, send: &impl Fn(&str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
+    fn once(&self, url: &str, asking: Asking, send: &impl Fn(Nearness, &str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
         let unreadable = |at: &str| self.cleaned(Error::unanswered(at, tr("geen leesbaar adres", "not a readable address")));
-        let mut at = joined(url, "").ok_or_else(|| unreadable(url))?;
-        for _ in 0..=HOPS {
+        let start = joined(url, "").ok_or_else(|| unreadable(url))?;
+        let mut next = start.clone();
+        for hop in 0..=HOPS {
+            let (mut at, up_to) = self.way.to(next, &start, hop).map_err(|why| self.cleaned(why.into()))?;
             let credential = self.credential.as_ref().filter(|c| c.reaches(&at));
             at = if credential.is_some() { at } else { self.without_key(&at) };
             if credential.is_none() && self.is_secret_in(&at) {
@@ -701,16 +750,22 @@ impl Caller {
                 return Err(self.cleaned(Error::unanswered(&at, why)));
             }
             self.may_ask(&at, asking)?;
-            let sent = heard(|| match credential {
-                Some(c) if c.in_query => send(&with_params(&at, &[(&c.name, c.secret.value.clone())]), None),
-                Some(c) => send(&at, Some((&c.name, &c.secret.value))),
-                None => send(&at, None),
+            let sent = heard(|| {
+                reach::checked_before_a_proxy(&at, up_to)?;
+                match credential {
+                    Some(c) if c.in_query => send(up_to, &with_params(&at, &[(&c.name, c.secret.value.clone())]), None),
+                    Some(c) => send(up_to, &at, Some((&c.name, &c.secret.value))),
+                    None => send(up_to, &at, None),
+                }
             });
-            let mut response = sent.map_err(|(e, silence)| self.cleaned(Error { silence, ..Error::unanswered(&at, e) }))?;
+            let mut response = sent.map_err(|(e, silence)| self.cleaned(match reach::too_near(&e) {
+                Some(found) => self.way.too_near(&at, found).into(),
+                None => Error { silence, ..Error::unanswered(&at, e) },
+            }))?;
             response.extensions_mut().insert(Asked { url: at.clone(), asking });
             let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308).then(|| said_in(&response, "location")).flatten();
             match onward {
-                Some(location) => at = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
+                Some(location) => next = joined(&at, &location).ok_or_else(|| unreadable(&at))?,
                 None => return self.opened(response),
             }
         }
@@ -760,7 +815,7 @@ impl Caller {
     }
 
     fn ask(&self, url: &str, headers: &[(&str, &str)]) -> Result<Response, Error> {
-        self.call(url, Asking::Service, |at| headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)))
+        self.call(url, Asking::Service, |up_to, at| headers.iter().fold(default_agent(up_to).get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value)))
     }
 
     pub fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
@@ -772,24 +827,24 @@ impl Caller {
     }
 
     pub fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<Fetched, Error> {
-        let response = self.follow(url, Asking::ServiceByPost, |at, key| {
-            carrying(default_agent().post(at).header("Accept-Language", "nl,en"), key).send_form(form.iter().map(|(name, value)| (*name, value.as_str())))
+        let response = self.follow(url, Asking::ServiceByPost, |up_to, at, key| {
+            carrying(default_agent(up_to).post(at).header("Accept-Language", "nl,en"), key).send_form(form.iter().map(|(name, value)| (*name, value.as_str())))
         })?;
         self.read(response, None)
     }
 
     pub fn post_query(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
         let (address, query) = url.split_once('?').unwrap_or((url, ""));
-        let response = self.follow(address, Asking::ServiceByPost, |at, key| {
-            let request = default_agent().post(at).header("Accept-Language", "nl,en").header("Content-Type", "application/x-www-form-urlencoded");
+        let response = self.follow(address, Asking::ServiceByPost, |up_to, at, key| {
+            let request = default_agent(up_to).post(at).header("Accept-Language", "nl,en").header("Content-Type", "application/x-www-form-urlencoded");
             carrying(headers.iter().fold(request, |r, (name, value)| r.header(*name, *value)), key).send(query)
         })?;
         self.read(response, None)
     }
 
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
-        let response = self.call(url, Asking::Service, |at| {
-            let request = headers.iter().fold(default_agent().get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
+        let response = self.call(url, Asking::Service, |up_to, at| {
+            let request = headers.iter().fold(default_agent(up_to).get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
             request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
         })?;
         self.read(response, Some(most))
@@ -815,19 +870,19 @@ impl Caller {
 
     pub fn standing(&self, url: &str) -> Result<Standing, Error> {
         let about = |response: &Response| Standing { address: self.reached(response), ..Standing::told_by(response) };
-        let headers_only = self.call(url, Asking::AboutFile, |at| default_agent().head(at).header("Accept-Encoding", "identity"));
+        let headers_only = self.call(url, Asking::AboutFile, |up_to, at| default_agent(up_to).head(at).header("Accept-Encoding", "identity"));
         if let Some(told) = headers_only.ok().map(|response| about(&response)).filter(|told| told.size.is_some_and(|size| size > 0)) {
             return Ok(told);
         }
-        self.call(url, Asking::File, |at| default_agent().get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| about(&response))
+        self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| about(&response))
     }
 
     pub fn parts(&self, url: &str, spans: &[std::ops::Range<u64>], of: &Standing, wanted: &dyn Fn() -> bool) -> Result<Ranged, Error> {
         use std::io::Read;
         const HEAD_OF_A_PIECE: u64 = 1024;
         let range = format!("bytes={}", spans.iter().map(|s| format!("{}-{}", s.start, s.end - 1)).collect::<Vec<_>>().join(","));
-        let answer = self.call(url, Asking::File, |at| {
-            let request = default_agent().get(at).header("Range", &range).header("Accept-Encoding", "identity");
+        let answer = self.call(url, Asking::File, |up_to, at| {
+            let request = default_agent(up_to).get(at).header("Range", &range).header("Accept-Encoding", "identity");
             match of.if_range() {
                 Some(version) => request.header("If-Range", version),
                 None => request,
@@ -878,7 +933,7 @@ impl Caller {
 
     pub fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
         let range = format!("bytes={start}-{end}");
-        let once = || self.read(self.call(url, Asking::File, |at| default_agent().get(at).header("Range", &range))?, None).map(|f| f.body);
+        let once = || self.read(self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", &range))?, None).map(|f| f.body);
         let mut answer = once();
         for attempt in 1..3 {
             if answer.as_ref().map_or_else(|error| error.is_refused() || error.retry_after.is_some(), |_| true) {
@@ -891,7 +946,7 @@ impl Caller {
     }
 
     pub fn content_length(&self, url: &str) -> Result<u64, Error> {
-        let response = self.call(url, Asking::AboutFile, |at| default_agent().head(at))?;
+        let response = self.call(url, Asking::AboutFile, |up_to, at| default_agent(up_to).head(at))?;
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
@@ -900,8 +955,8 @@ impl Caller {
         const RESUMES: usize = 5;
         const ASKED_PER_UNTOLD: u64 = 101_000_000;
         let asked = |range: Option<String>| {
-            self.call(url, Asking::File, |at| {
-                let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
+            self.call(url, Asking::File, |up_to, at| {
+                let request = headers.iter().fold(download_agent(up_to).get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
                 match &range {
                     Some(range) => request.header("Range", range),
                     None => request,
@@ -1016,9 +1071,10 @@ pub fn joined(base: &str, link: &str) -> Option<String> {
 }
 
 pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
-    static AGENT: OnceLock<Agent> = OnceLock::new();
-    let agent = AGENT.get_or_init(|| {
+    static AGENTS: [OnceLock<Agent>; 3] = [const { OnceLock::new() }; 3];
+    let agent = |up_to: Nearness| AGENTS[up_to as usize].get_or_init(|| {
         agent_that_reaches(
+            up_to,
             Agent::config_builder()
                 .timeout_connect(Some(CONNECT_LIMIT))
                 .timeout_recv_response(Some(DOWNLOAD_IDLE_LIMIT))
@@ -1028,11 +1084,7 @@ pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<
                 .build(),
         )
     });
-    let mut resp = agent.get(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)));
-    }
+    let mut resp = Caller::ANONYMOUS.call(url, Asking::File, |up_to, at| agent(up_to).get(at))?;
     let total = resp.body().content_length();
     let mut reader = resp.body_mut().with_config().limit(MAX_BODY).reader();
     let mut body = Vec::with_capacity(total.unwrap_or(0).min(MAX_BODY) as usize);
@@ -1098,7 +1150,7 @@ fn retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<u64> {
 }
 
 pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Answer, Transport> {
-    let mut resp = agent(timeout_s).post(url).send_form(form.iter().copied()).map_err(transport)?;
+    let mut resp = agent(Nearness::ThisComputer, timeout_s).post(url).config().max_redirects(0).build().send_form(form.iter().copied()).map_err(transport)?;
     let status = resp.status().as_u16();
     let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| retry_after(v, chrono::Utc::now()));
     if !(200..300).contains(&status) {
@@ -1109,8 +1161,8 @@ pub fn post_form(url: &str, form: &[(&str, &str)], timeout_s: u64) -> Result<Ans
 }
 
 pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<Fetched, Error> {
-    let answer = Caller::ANONYMOUS.follow(url, Asking::ServiceByPost, |at, key| {
-        carrying(agent(timeout_s).post(at).header("Content-Type", "application/json").header("Accept-Language", "nl,en"), key).send(body.to_string())
+    let answer = Caller::ANONYMOUS.follow(url, Asking::ServiceByPost, |up_to, at, key| {
+        carrying(agent(up_to, timeout_s).post(at).header("Content-Type", "application/json").header("Accept-Language", "nl,en"), key).send(body.to_string())
     })?;
     Caller::ANONYMOUS.read(answer, None)
 }

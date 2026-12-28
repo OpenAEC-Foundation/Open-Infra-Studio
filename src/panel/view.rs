@@ -4,6 +4,7 @@ use ocs_plugin_api::dialog::{ButtonStyle, DialogControl, PanelDef, TableColumnKi
 
 use super::review::{self, Group};
 use super::{chosen, home, Panel, Part, ID};
+use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::detail::size;
 use crate::sources::draft;
@@ -339,6 +340,10 @@ fn home(panel: &Panel, out: &mut Out) {
         out.controls.push(said(TextStyle::Warning, format!("{supplier} {}", tr("vraagt een sleutel. Je krijgt hem bij de leverancier. Hij blijft op deze computer, alleen voor jou leesbaar.", "asks for a key. You get it from the supplier. It stays on this computer, readable only by you."))));
         out.controls.push(DialogControl::Password { id: format!("key:{supplier}"), label: tr("Sleutel", "Key").into(), default: String::new() });
         out.controls.push(button(&format!("key_save:{supplier}"), tr("Sleutel bewaren", "Keep the key"), true));
+    }
+    for asked in routes::waiting_for_a_yes() {
+        out.controls.push(said(TextStyle::Warning, format!("{} {} {}. {}", asked.form, tr("wil lezen van", "wants to read from"), asked.host, tr("Dat is een adres op je eigen netwerk. Je ja geldt alleen voor deze bron en deze host, en blijft op deze computer.", "That is an address on your own network. Your yes holds only for this source and this host, and stays on this computer."))));
+        out.controls.push(button(&asked.button(), &format!("{} {}", tr("Lezen toestaan van", "Allow reading from"), asked.host), true));
     }
     if mine.len() > 1 {
         filters(panel, out);

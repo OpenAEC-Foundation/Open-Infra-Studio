@@ -8,6 +8,7 @@ pub use crate::datum::epsg;
 use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
+use crate::sources::reader::ReadFrom;
 use crate::sources::{apart, own_file};
 use crate::things::moment::DateFrom;
 use crate::things::units::fifteen_digits;
@@ -1418,6 +1419,8 @@ pub struct Form {
     pub key: Option<Key>,
     pub technique: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follows: Vec<String>,
     #[serde(default)]
     pub layers: Vec<Layer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1460,7 +1463,7 @@ pub struct Form {
     #[serde(skip)]
     pub reading: u32,
     #[serde(skip)]
-    pub read_from: own_file::ReadFrom,
+    pub read_from: ReadFrom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1556,6 +1559,19 @@ impl Form {
 
     pub fn named_origins(&self) -> Vec<String> {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
+    }
+
+    pub fn named_addresses(&self) -> Vec<String> {
+        let layers = self.layers.iter().filter_map(|layer| layer.meaning.as_ref()).chain(&self.meaning);
+        let series = layers.flat_map(|meaning| meaning.series.values()).flat_map(|series| series.addresses.iter().chain(&series.origin));
+        let editions = self.alternatives.iter().flat_map(|edition| edition.url.iter().chain(edition.tiles.iter().filter_map(|tiles| tiles.index.as_ref())));
+        let index = self.tiles.iter().filter_map(|tiles| tiles.index.as_ref());
+        let key = self.key.iter().flat_map(|key| &key.origins);
+        std::iter::once(&self.url).chain(editions).chain(index).chain(series).chain(key).cloned().collect()
+    }
+
+    fn may_follow(&self, start: &str) -> bool {
+        crate::gis::routes::is_a_start(start) && (start.starts_with("https://") || self.url.starts_with("http://"))
     }
 
     fn kinds_named(&self) -> impl Iterator<Item = &String> {
@@ -1758,7 +1774,7 @@ impl Form {
     }
 
     pub fn read_at(self, path: &std::path::Path) -> Form {
-        Form { read_from: own_file::ReadFrom::FormFile(path.to_owned()), ..self }
+        Form { read_from: ReadFrom::FormFile(path.to_owned()), ..self }
     }
 
     pub fn terms_note(&self) -> Option<String> {
@@ -1976,6 +1992,9 @@ impl Form {
         }
         for origin in self.key.iter().flat_map(|k| &k.origins).filter(|o| crate::gis::http::origin(o).is_none()) {
             p.add("key.origins", format!("«{origin}»"), tr("een adres met https://, waarvan de host ook de sleutel krijgt", "an address with https://, whose host also receives the key"));
+        }
+        for start in self.follows.iter().filter(|start| !self.may_follow(start)) {
+            p.add("follows", format!("«{start}»"), tr("het begin van een adres met https:// waar de bron zelf naar doorstuurt, zoals https://opslag.voorbeeld/gegevens/; van een host die velen delen ook de eerste map", "the start of an address with https:// that the source itself leads on to, such as https://storage.example/data/; at a host that many share, its first folder too"));
         }
         for (at, code) in [("crs", &self.crs), ("request_crs", &self.request_crs)] {
             if let Some(code) = code.as_ref().filter(|c| !horizontal(c)) {

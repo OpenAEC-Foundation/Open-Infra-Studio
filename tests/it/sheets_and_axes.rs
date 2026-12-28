@@ -5,7 +5,9 @@ use serde_json::{json, Value as Json};
 
 use open_infra::gis::crs::Transformer;
 use open_infra::sources::fetch::{self, Area, Request};
+use open_infra::gis::reach::Nearness;
 use open_infra::sources::form::Form;
+use open_infra::sources::reader::ReadFrom;
 use open_infra::sources::heights::Ground;
 use open_infra::things::kinds::Kinds;
 
@@ -31,7 +33,7 @@ fn form(change: Json) -> Form {
         "layers": [{"name": "file"}]
     });
     form.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
-    Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap()
+    Form { read_from: ReadFrom::typed(Nearness::ThisComputer), ..Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap() }
 }
 
 fn evidence(says: &str) -> Json {

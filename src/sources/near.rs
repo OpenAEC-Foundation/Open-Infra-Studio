@@ -1,0 +1,101 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::gis::reach::Nearness;
+use crate::gis::routes::{self, Routes};
+use crate::lang::tr;
+use crate::sources::form::Form;
+use crate::sources::reader::{ReadFrom, Reader, Remembered};
+
+pub(super) const PERMITTED: Remembered = Remembered("hosts.json");
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+struct Permitted {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    made_here: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    hosts: BTreeMap<String, Nearness>,
+}
+
+impl Permitted {
+    fn known(reader: &str) -> Option<Permitted> {
+        serde_json::from_value(PERMITTED.of(reader)?).ok()
+    }
+
+    fn of(form: &Form) -> Permitted {
+        match &form.read_from {
+            ReadFrom::Typed { up_to, .. } => Permitted { made_here: true, hosts: host_of(&form.url).map(|host| (host, *up_to)).into_iter().filter(|(_, up_to)| *up_to > Nearness::Internet).collect() },
+            _ => Reader::of(form).and_then(|reader| Permitted::known(&reader.key())).unwrap_or_default(),
+        }
+    }
+
+    fn write(self, reader: &str) -> Result<(), String> {
+        if Permitted::known(reader).unwrap_or_default() == self {
+            return Ok(());
+        }
+        PERMITTED.put(reader, json!(self))
+    }
+}
+
+fn host_of(address: &str) -> Option<String> {
+    routes::parsed(address)?.host_str().map(str::to_owned)
+}
+
+pub fn routes(form: &Form) -> Routes {
+    Routes {
+        form: form.id.clone(),
+        reader: Reader::of(form).map(|reader| reader.key()),
+        named: form.named_addresses(),
+        follows: form.follows.clone(),
+        near: Permitted::of(form).hosts,
+        led_to: match &form.read_from {
+            ReadFrom::Typed { led_to, .. } => Some(led_to.clone()),
+            _ => None,
+        },
+        any_page: false,
+    }
+}
+
+pub fn followed(form: &Form) -> Vec<String> {
+    let led_to = match &form.read_from {
+        ReadFrom::Typed { led_to, .. } => led_to.addresses(),
+        _ => Vec::new(),
+    };
+    form.follows.iter().cloned().chain(led_to).collect()
+}
+
+pub(super) fn hand_over(form: &Form, to: &Reader) -> Result<(), String> {
+    Permitted::of(form).write(&to.key())
+}
+
+pub fn permit(reader: &str, host: &str, nearness: Nearness) -> Result<(), String> {
+    let mut permitted = Permitted::known(reader).unwrap_or_default();
+    permitted.hosts.insert(host.to_owned(), nearness);
+    permitted.write(reader)?;
+    routes::no_longer_waiting(reader, host);
+    Ok(())
+}
+
+pub fn allow(forms: &[&Form], host: &str) -> Result<String, String> {
+    let id = forms.first().map_or("", |form| form.id.as_str());
+    let host = host_of(&format!("http://{}/", host.trim())).ok_or_else(|| format!("HOST={host} · {}", tr("geef de hele naam van de host, zonder https:// en zonder pad", "give the full name of the host, without https:// and without a path")))?;
+    let asking: Vec<(&&Form, Routes)> = forms.iter().map(|form| (form, routes(form))).filter(|(_, routes)| routes.may_be_asked(&host)).collect();
+    if asking.is_empty() {
+        let named: Vec<String> = forms.iter().flat_map(|form| routes(form).hosts()).collect();
+        return Err(format!("{id} · {} {host}; {} {}", tr("dit formulier leest niet van", "this form does not read from"), tr("het noemt", "it names"), named.join(", ")));
+    }
+    let found = Nearness::of_the_host_in(&format!("http://{host}/")).ok_or_else(|| format!("{host} · {}", tr("deze naam is hier niet te vinden", "this name cannot be found here")))?;
+    for (form, routes) in asking {
+        let reader = routes.reader.ok_or_else(|| format!("{id} · {}", tr("dit formulier staat niet in een bestand en niet in de tekening", "this form is in no file and not in the drawing")))?;
+        match found {
+            Nearness::Internet => return Err(format!("{host} · {}", tr("dit is een gewoon adres op internet; daar is geen toestemming voor nodig", "this is an ordinary address on the internet; it needs no permission"))),
+            Nearness::ThisComputer if !Permitted::of(form).made_here => {
+                return Err(format!("{host} · {}", tr("dit adres wijst naar deze computer zelf. Dat mag alleen een formulier dat je hier zelf maakte (GIS_FORM_DRAFT ADDRESS=…).", "this address points at this computer itself. Only a form you made here yourself (GIS_FORM_DRAFT ADDRESS=…) may do that.")));
+            }
+            found => permit(&reader, &host, found)?,
+        }
+    }
+    Ok(host)
+}

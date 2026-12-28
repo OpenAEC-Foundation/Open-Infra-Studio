@@ -1,29 +1,14 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value as Json};
 
 use crate::gis::http::{OwnFile, Place};
 use crate::lang::tr;
 use crate::sources::form::Form;
+use crate::sources::reader::{ReadFrom, Reader, Remembered};
 use crate::sources::store;
 
 pub const TECHNIQUES: [&str; 3] = ["parquet", "cog", "file"];
-
-#[derive(Clone, Debug, Default)]
-pub enum ReadFrom {
-    #[default]
-    Elsewhere,
-    FormFile(PathBuf),
-    Drawing(String),
-    Picked(PathBuf),
-}
-
-impl PartialEq for ReadFrom {
-    fn eq(&self, _: &ReadFrom) -> bool {
-        true
-    }
-}
 
 pub fn is_name(url: &str) -> bool {
     let refused = |c: char| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' | '{' | '}');
@@ -40,38 +25,13 @@ pub fn said(form: &Form) -> Option<String> {
     Some(format!("{} · {} {}", form.id, tr("gelezen uit jouw bestand", "read from your file"), place.name()))
 }
 
-enum Reader {
-    Installed(String),
-    Elsewhere(PathBuf),
-    Drawing(String),
-}
-
-impl Reader {
-    fn of(form: &Form) -> Option<Reader> {
-        match &form.read_from {
-            ReadFrom::FormFile(path) if path.parent().is_some_and(store::is_own_folder) => Some(Reader::Installed(path.file_stem()?.to_str()?.to_owned())),
-            ReadFrom::FormFile(path) => Some(Reader::Elsewhere(path.canonicalize().ok()?)),
-            ReadFrom::Drawing(digest) => Some(Reader::Drawing(digest.clone())),
-            ReadFrom::Picked(_) | ReadFrom::Elsewhere => None,
-        }
-    }
-
-    fn key(&self) -> String {
-        match self {
-            Reader::Installed(id) => id.clone(),
-            Reader::Elsewhere(path) => format!("form:{}", path.display()),
-            Reader::Drawing(digest) => format!("drawing:{digest}"),
-        }
-    }
-}
-
 fn located(form: &Form) -> Result<Place, String> {
     let known = Reader::of(form).and_then(|reader| chosen(&reader, &form.url));
     let place = match (&form.read_from, known) {
         (ReadFrom::Picked(path), _) => Some(Place::picked(path)),
         (_, Some(known)) => Some(known),
         (ReadFrom::FormFile(path), None) => path.parent().and_then(|folder| Place::beside(folder, &form.url).ok()),
-        (ReadFrom::Drawing(_) | ReadFrom::Elsewhere, None) => None,
+        (ReadFrom::Drawing(_) | ReadFrom::Program | ReadFrom::Typed { .. }, None) => None,
     };
     match place.map(|place| place.open().map(|_| place)) {
         Some(Ok(place)) => Ok(place),
@@ -112,55 +72,23 @@ struct Choice {
     place: Place,
 }
 
-fn choices() -> PathBuf {
-    crate::settings::path().with_file_name("files.json")
-}
+pub(super) const CHOICES: Remembered = Remembered("files.json");
 
 fn chosen(reader: &Reader, name: &str) -> Option<Place> {
-    let mut all: Json = serde_json::from_str(&std::fs::read_to_string(choices()).ok()?).ok()?;
-    let choice: Choice = serde_json::from_value(all[reader.key()].take()).ok()?;
+    let choice: Choice = serde_json::from_value(CHOICES.of(&reader.key())?).ok()?;
     (choice.name == name).then_some(choice.place)
-}
-
-fn change(edit: impl FnOnce(&mut Map<String, Json>)) -> Result<(), String> {
-    let path = choices();
-    let _lock = crate::settings::hold(&path)?;
-    crate::settings::update(&path, edit)
 }
 
 fn choose(reader: &Reader, name: &str, place: Place) -> Result<(), String> {
     let written = serde_json::to_value(Choice { name: name.to_owned(), place }).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
-    change(|all| {
-        all.insert(reader.key(), written);
-    })
+    CHOICES.put(&reader.key(), written)
 }
 
-fn forget_choice(reader: &Reader) -> Result<(), String> {
-    if !choices().exists() {
-        return Ok(());
-    }
-    change(|all| {
-        all.remove(&reader.key());
-    })
-}
-
-fn hand_over(form: &Form, to: Reader) -> Result<(), String> {
+pub(super) fn hand_over(form: &Form, to: &Reader) -> Result<(), String> {
     match of(form) {
-        Some(OwnFile { name, place: Ok(place) }) => choose(&to, &name, place),
-        _ => forget_choice(&to),
+        Some(OwnFile { name, place: Ok(place) }) => choose(to, &name, place),
+        _ => CHOICES.forget(&to.key()),
     }
-}
-
-pub fn installed_as(id: &str, form: &Form) -> Result<(), String> {
-    hand_over(form, Reader::Installed(id.to_owned()))
-}
-
-pub fn drawn_as(digest: String, form: &Form) -> Result<(), String> {
-    if is_name(&form.url) { hand_over(form, Reader::Drawing(digest)) } else { Ok(()) }
-}
-
-pub fn forget(id: &str) -> Result<(), String> {
-    forget_choice(&Reader::Installed(id.to_owned()))
 }
 
 pub fn point(forms: &[&Form], text: &str) -> Result<String, String> {

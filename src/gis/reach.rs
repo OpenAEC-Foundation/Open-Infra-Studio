@@ -1,28 +1,132 @@
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
-use ureq::Agent;
+use ureq::{Agent, Proxy};
 
 const SILENT_AFTER: Duration = Duration::from_secs(1);
 const FINDING_HOLDS: Duration = Duration::from_secs(300);
 
-pub(super) fn agent_that_reaches(config: Config) -> Agent {
-    Agent::with_parts(config, DefaultConnector::default(), SilentLast(DefaultResolver::default()))
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Nearness {
+    #[default]
+    Internet,
+    OwnNetwork,
+    ThisComputer,
+}
+
+impl Nearness {
+    pub fn of(address: IpAddr) -> Nearness {
+        let kind = match address {
+            IpAddr::V4(address) => kind_of_v4(address),
+            IpAddr::V6(address) => kind_of_v6(address),
+        };
+        if kind == Nearness::Internet && is_an_address_of_this_computer(address) { Nearness::ThisComputer } else { kind }
+    }
+
+    pub fn of_the_host_in(url: &str) -> Option<Nearness> {
+        let url = url::Url::parse(url).ok()?;
+        let port = url.port_or_known_default()?;
+        match url.host()? {
+            url::Host::Ipv4(address) => Some(Nearness::of(address.into())),
+            url::Host::Ipv6(address) => Some(Nearness::of(address.into())),
+            url::Host::Domain(name) => (name, port).to_socket_addrs().ok()?.map(|found| Nearness::of(found.ip())).min(),
+        }
+    }
+}
+
+fn kind_of_v4(address: Ipv4Addr) -> Nearness {
+    const TELL_A_CLOUD_COMPUTER_ABOUT_ITSELF: [Ipv4Addr; 2] = [Ipv4Addr::new(100, 100, 100, 200), Ipv4Addr::new(192, 0, 0, 192)];
+    match address.octets() {
+        [0 | 127, ..] | [169, 254, ..] => Nearness::ThisComputer,
+        _ if TELL_A_CLOUD_COMPUTER_ABOUT_ITSELF.contains(&address) => Nearness::ThisComputer,
+        [10, ..] | [172, 16..=31, ..] | [192, 168, ..] | [100, 64..=127, ..] | [192, 0, 0, _] | [224..=255, ..] => Nearness::OwnNetwork,
+        _ => Nearness::Internet,
+    }
+}
+
+fn kind_of_v6(address: Ipv6Addr) -> Nearness {
+    const TELL_A_CLOUD_COMPUTER_ABOUT_ITSELF: [Ipv6Addr; 2] = [Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254), Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254)];
+    let v4 = |high: u16, low: u16| kind_of_v4(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)));
+    match address.segments() {
+        [0, 0, 0, 0, 0, 0, 0, 0 | 1] | [0xfe80..=0xfebf, ..] => Nearness::ThisComputer,
+        _ if TELL_A_CLOUD_COMPUTER_ABOUT_ITSELF.contains(&address) => Nearness::ThisComputer,
+        [0, 0, 0, 0, 0, 0 | 0xffff, high, low] | [0, 0, 0, 0, 0xffff, 0, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] | [0x2002, high, low, ..] => v4(high, low),
+        [0xfc00..=0xfdff | 0xfec0..=0xffff, ..] | [0x64, 0xff9b, 1, ..] => Nearness::OwnNetwork,
+        _ => Nearness::Internet,
+    }
+}
+
+fn is_an_address_of_this_computer(address: IpAddr) -> bool {
+    const ANY_PORT: u16 = 9;
+    let from: IpAddr = if address.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
+    let way_there = || -> std::io::Result<IpAddr> {
+        let socket = UdpSocket::bind((from, 0))?;
+        socket.connect((address, ANY_PORT))?;
+        Ok(socket.local_addr()?.ip())
+    };
+    way_there().is_ok_and(|own| own == address)
 }
 
 #[derive(Debug)]
-struct SilentLast(DefaultResolver);
+pub(super) struct TooNear(pub Nearness);
 
-impl Resolver for SilentLast {
+impl std::fmt::Display for TooNear {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.0)
+    }
+}
+
+impl std::error::Error for TooNear {}
+
+pub(super) fn too_near(error: &ureq::Error) -> Option<Nearness> {
+    match error {
+        ureq::Error::Other(why) => why.downcast_ref::<TooNear>().map(|TooNear(found)| *found),
+        _ => None,
+    }
+}
+
+pub(super) fn agent_that_reaches(up_to: Nearness, config: Config) -> Agent {
+    Agent::with_parts(config, DefaultConnector::default(), NoNearerThan { up_to, names: DefaultResolver::default() })
+}
+
+pub(super) fn checked_before_a_proxy(url: &str, up_to: Nearness) -> Result<(), ureq::Error> {
+    static PROXY: OnceLock<Option<Proxy>> = OnceLock::new();
+    let looks_names_up_itself = |proxy: &&Proxy| !proxy.resolve_target() && url.parse().is_ok_and(|uri| !proxy.is_no_proxy(&uri));
+    let unseen = PROXY.get_or_init(Proxy::try_from_env).as_ref().filter(looks_names_up_itself).and_then(|_| Nearness::of_the_host_in(url));
+    match unseen.filter(|found| *found > up_to) {
+        Some(found) => Err(ureq::Error::Other(Box::new(TooNear(found)))),
+        None => Ok(()),
+    }
+}
+
+fn is_the_proxy(uri: &Uri, config: &Config) -> bool {
+    config.proxy().is_some_and(|proxy| uri.host() == Some(proxy.host()) && uri.port_u16().is_none_or(|port| port == proxy.port()) && !proxy.is_no_proxy(uri))
+}
+
+#[derive(Debug)]
+struct NoNearerThan {
+    up_to: Nearness,
+    names: DefaultResolver,
+}
+
+impl Resolver for NoNearerThan {
     fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let mut addresses = self.0.resolve(uri, config, timeout)?;
+        let found = self.names.resolve(uri, config, timeout)?;
+        let mut addresses = self.empty();
+        let up_to = if is_the_proxy(uri, config) { Nearness::ThisComputer } else { self.up_to };
+        found.iter().filter(|address| Nearness::of(address.ip()) <= up_to).for_each(|address| addresses.push(*address));
+        if addresses.is_empty() {
+            return Err(ureq::Error::Other(Box::new(TooNear(found.iter().map(|address| Nearness::of(address.ip())).min().unwrap_or_default()))));
+        }
         let first = addresses[0];
         let other_kind = addresses.iter().position(|a| a.is_ipv4() != first.is_ipv4());
         if let Some(other) = other_kind.filter(|_| is_silent(first)) {

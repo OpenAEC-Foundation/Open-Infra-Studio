@@ -1598,7 +1598,7 @@ impl OpenInfra {
             "GIS_INFRA_LIBRARY" => { open(host, ui::Tab::Library); ui::send(ui::UiMsg::InfraLibrary); bridge::reply(true, lang::tr("Infra-bibliotheek geopend", "Infra library opened")); }
             "GIS_INFRA_CATALOG" | "GIS_INFRA_PLACE" | "GIS_INFRA_INSPECT" | "GIS_INFRA_UPDATE" => library::infra::commands::dispatch(host, cmd),
             "GIS_SOURCE" if settings::things() && cmd.split_whitespace().nth(1).is_none() => panel::show(host),
-            v if v.starts_with("GIS_FORM_") && settings::things() => sources::forms::command(host, cmd),
+            v if v.starts_with("GIS_FORM_") && (settings::things() || v == "GIS_FORM_ALLOW") => sources::forms::command(host, cmd, call.is_none()),
             v if things::handles(v) => things::dispatch(host, cmd),
             "GIS_LOCATION" => open(host, ui::Tab::Location),
             "GIS_WMS" => open(host, ui::Tab::Raster),

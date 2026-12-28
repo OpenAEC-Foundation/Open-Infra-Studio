@@ -11,8 +11,10 @@ use ocs_plugin_api::dialog::{DialogValue, PanelDef, TextStyle};
 use ocs_plugin_api::host::{HostApi, HostNotification, PluginRequestSender};
 use ocs_plugin_api::ipc::protocol::PluginRequest;
 
+use crate::gis::reach::Nearness;
+use crate::gis::routes;
 use crate::lang::tr;
-use crate::sources::store;
+use crate::sources::{near, store};
 use crate::things::change::Question;
 use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
@@ -382,6 +384,14 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
                 },
             });
             if for_address { Next::Redraw } else { Next::Count }
+        }
+        (other, "click") if other.starts_with(routes::ALLOWS) => {
+            let asked = routes::waiting_for_a_yes().into_iter().find(|asked| asked.button() == other);
+            panel.message = asked.map(|asked| match near::permit(&asked.reader, &asked.host, Nearness::OwnNetwork) {
+                Ok(()) => (TextStyle::Success, format!("{} {} {}. {}", asked.form, tr("mag lezen van", "may read from"), asked.host, tr("Doe het nu opnieuw.", "Now do it again."))),
+                Err(e) => (TextStyle::Danger, e),
+            });
+            Next::Redraw
         }
         ("cancel", "click") if !panel.writing => {
             panel.cancel.store(true, Ordering::SeqCst);

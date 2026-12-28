@@ -207,7 +207,7 @@ fn on_this_computer(path: PathBuf) -> Found {
     spot.map_or_else(|| Found::NotRecognised(name), Found::Recognised)
 }
 
-pub fn recognise(text: &str) -> Found {
+pub fn recognise(caller: &Caller, text: &str) -> Found {
     if let Some(path) = own_file::pointed_at(text) {
         return on_this_computer(path);
     }
@@ -224,9 +224,9 @@ pub fn recognise(text: &str) -> Found {
         return Found::Choose(addresses.iter().map(|a| Spot { technique: "", url: a.clone(), layer: None, own: None }).collect());
     }
     let address = &addresses[0];
-    let without = asked(address, None);
+    let without = asked(caller, address, None);
     let saved = matches!(without, Found::NeedsKey { .. }).then(|| store::key_at(address)).flatten();
-    match saved.map_or(without, |key| asked(address, Some(&key))) {
+    match saved.map_or(without, |key| asked(caller, address, Some(&key))) {
         Found::Recognised(spot) => Found::Recognised(with_layer(spot)),
         Found::NeedsKey { spot, refusal } => {
             store::ask_for_key(address);
@@ -236,8 +236,8 @@ pub fn recognise(text: &str) -> Found {
     }
 }
 
-fn asked(address: &str, key: Option<&str>) -> Found {
-    let caller = Caller::guessing_with(key.map(|k| http::Credential {
+fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
+    let caller = caller.with_key(key.map(|k| http::Credential {
         name: KEY_NAME.into(),
         secret: Secret::new(k),
         in_query: true,
@@ -265,7 +265,7 @@ fn asked(address: &str, key: Option<&str>) -> Found {
         return Found::Recognised(spot);
     }
     let whole = http::decode_text(fetched.body.clone());
-    if let Some(listing) = portals::dataset(address, &Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &whole }) {
+    if let Some(listing) = portals::dataset(&caller, address, &Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &whole }) {
         return Found::Dataset(listing);
     }
     if head.contains("ExceptionReport") || head.contains("ServiceException") {

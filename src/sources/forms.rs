@@ -8,6 +8,7 @@ use serde_json::{json, Value as Json};
 use crate::civiel::api::{note, Args};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::http::{self, Caller};
+use crate::gis::reach::Nearness;
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Revisions, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
@@ -15,7 +16,7 @@ use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::rounded::{self, Rounded};
 use crate::sources::strict::Judged;
-use crate::sources::{apart, beyond, draft, form_file, kind_help, meaning, measure, own_file, propose, series, store, strict, techniques};
+use crate::sources::{apart, beyond, draft, form_file, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
@@ -691,7 +692,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
         return Err(failed(tr("check.expect.values kan niet mislukken: geef minstens één bekende waarde (geen unknown) van een eigenschap of status die het formulier uit een veld van de leverancier leest, of de plek van een object: {\"id\": …, \"property\": \"position\", \"equals\": \"x y\", \"tolerance\": <meter>}.", "check.expect.values cannot fail: give at least one known value (not unknown) of a property or status the form reads from a supplier's field, or the position of an object: {\"id\": …, \"property\": \"position\", \"equals\": \"x y\", \"tolerance\": <metres>}.")));
     }
     let key = store::key_for(&form).released();
-    let mut pages = Pages { caller: fetch::caller(&form, key.as_deref()), read: BTreeMap::new() };
+    let mut pages = Pages { caller: fetch::caller(&form, key.as_deref()).to_any_page(), read: BTreeMap::new() };
     let together = Together::asking_once(form.layers.iter().map(|l| &l.name));
     let titles: Vec<String> = form.layers.iter().filter_map(|layer| {
         let server = Server::new(&form, layer, key.as_deref(), cancelled).sharing(&together);
@@ -1298,6 +1299,7 @@ fn kinds_answer() -> Json {
     answer["series"] = series_help();
     answer["heights_in_files_by_place"] = json!("technique cog with an address that holds {west} and {south} (or {east}, {north}; {west:/1000} divides, {south:04} pads with zeros): one file per square, tiles.span is its side in the units of crs. Squares count from 0,0; where they do not, such as 2 km squares on odd kilometres, give tiles.origin: [x, y], a corner of any one of them. Several grids beside each other in one zip are read together");
     answer["credit_with_a_year"] = json!("write {year} in attribution where the supplier wants the year the data was fetched, such as © Supplier {year}. The drawing shows the year of the delivery; the form keeps {year}");
+    answer["follows"] = json!("a source that hands its files out from another owner's server, such as a storage service, needs that address in follows: [\"https://storage.example/data/\"]. Every address beneath it may then be read; nothing else outside the addresses the form names. GIS_FORM_DRAFT fills it in where it sees it happen. A server on the user's own network needs the user's yes on this computer: the user types GIS_FORM_ALLOW FORM=<id> HOST=<full name>, or presses the button on the Sources panel");
     answer["values_file"] = json!(apart::SHAPE);
     answer["limits_on_use"] = json!("terms.limits: [{\"name\": {\"en\": \"Only for own use\", \"nl\": \"Alleen voor eigen gebruik\"}, \"evidence\": {\"says\": …, \"at\": \"page https://…\"}}]: what the owner limits, other than commercial use, which commercial: no already says. A person reads it before placing; it blocks nothing");
     answer["values_apart"] = json!("when no words of the owner allow copies: leave equals out of every expected value and keep id, property, layer, tolerance and datum. The checker finds the values apart from the form, writes them in a file outside the git folder (shape in values_file; rows of a measurement go there too, never in the form) and gives GIS_FORM_CHECK VALUES=<file>; the program then writes check.expect.digest and measured.<round>.rows_digest. Without the file the check says whether the values are still the same as the checker saw. Images keep equals: that is an address, not a value");
@@ -1343,8 +1345,10 @@ fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
     needs_key(Some(spot.clone()), Some(says))
 }
 
-fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json, Failed> {
-    let found = recognise::recognise(address);
+fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bool) -> Result<Json, Failed> {
+    let up_to = typed(address, by_a_person)?;
+    let caller = Caller::no_nearer_than(up_to).guessing();
+    let found = recognise::recognise(&caller, address);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
         Found::NeedsKey { spot, refusal } => return Err(needs_key(spot.clone(), refusal.clone())),
@@ -1353,13 +1357,13 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json,
         }
         Found::Dataset(listing) => return Ok(listed(listing, search)),
         other => {
-            return match portals::search(address, &words_of(search)) {
+            return match portals::search(&caller, address, &words_of(search)) {
                 Some(listing) => Ok(listed(&listing, search)),
                 None => Err(Failed { message: other.says(), data: json!({"found": "not_usable"}) }),
             };
         }
     };
-    let mut form = draft::start(&spot);
+    let mut form = draft::start(&spot, up_to);
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
     form.layers = vec![layer.clone()];
     let technique = techniques::find(spot.technique).map_err(failed)?;
@@ -1645,7 +1649,7 @@ fn terms_of(reference: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Faile
     let key = store::key_for(&form).released();
     let server = Server::new(&form, layer, key.as_deref(), cancelled);
     let described = server.describe().map_err(failed)?;
-    let owner = techniques::find(&form.technique).map(|t| t.owner_says(&form, server.caller())).unwrap_or_default();
+    let owner = techniques::find(&form.technique).map(|t| t.owner_says(&form, &server.caller().to_any_page())).unwrap_or_default();
     Ok(json!({"form": form.id, "file": path, "terms": form.terms, "note": form.terms_note(), "terms_first": terms_seen(&described, &owner, None)}))
 }
 
@@ -1661,13 +1665,40 @@ fn own_file_question() -> Question {
         "Did you make this file yourself, or may you do with it as you like? Then put \"own_file\": true in the form; terms and attribution are not needed then, and evidence may be at: owner with your own words. Is it somebody else's, then fill in terms and attribution as for a service. The form names only the name of the file: if you pass the form on, pass the file on beside it."), Vec::new())
 }
 
+fn typed(address: &str, by_a_person: bool) -> Result<Nearness, Failed> {
+    let found = recognise::clean(address).0.iter().filter_map(|address| Nearness::of_the_host_in(address)).min().unwrap_or_default();
+    if by_a_person || found == Nearness::Internet {
+        return Ok(found);
+    }
+    Err(failed(format!("{address} · {}", tr("dit adres ligt op het eigen netwerk of op deze computer. Dat mag alleen als de gebruiker zelf deze opdracht op de opdrachtregel typt; vraag dat.", "this address is on the user's own network or on this computer. That may only be when the user types this command on the command line; ask for that."))))
+}
+
+fn allow_host(args: &Args) -> Result<Json, Failed> {
+    let (Some(reference), Some(host)) = (args.str("FORM"), args.str("HOST")) else {
+        return Err(failed(tr("FORM=<id of formulierbestand> HOST=<de hele naam van de host>", "FORM=<id or form file> HOST=<the full name of the host>")));
+    };
+    let own = load(reference).map(|loaded| loaded.form).or_else(|why| store::in_this_program(reference).cloned().ok_or(why));
+    let drawn = drawn_with_the_id(reference);
+    if let (Err(why), true) = (&own, drawn.is_empty()) {
+        return Err(failed(why.message.clone()));
+    }
+    let forms: Vec<&Form> = drawn.iter().chain(own.as_ref().ok()).collect();
+    let host = near::allow(&forms, host).map_err(failed)?;
+    Ok(json!({"form": forms[0].id, "may_read": host}))
+}
+
+fn drawn_with_the_id(reference: &str) -> Vec<Form> {
+    let drawn = if Path::new(reference).is_file() { Vec::new() } else { crate::things::copies::Drawn::read().map(|drawn| drawn.forms).unwrap_or_default() };
+    drawn.into_iter().filter(|form| form.id == reference).collect()
+}
+
 fn point_at_file(args: &Args) -> Result<Json, Failed> {
     let (Some(reference), Some(file)) = (args.str("FORM"), args.str("FILE")) else {
         return Err(failed(tr("FORM=<id of formulierbestand> FILE=<het hele pad van jouw bestand>", "FORM=<id or form file> FILE=<the whole path of your file>")));
     };
     let own = load(reference).map(|loaded| loaded.form);
-    let drawn = if Path::new(reference).is_file() { Vec::new() } else { crate::things::copies::Drawn::read().map(|drawn| drawn.forms).unwrap_or_default() };
-    let in_the_drawing: Vec<&Form> = drawn.iter().filter(|form| form.id == reference).collect();
+    let drawn = drawn_with_the_id(reference);
+    let in_the_drawing: Vec<&Form> = drawn.iter().collect();
     let (forms, whose) = match own.as_ref() {
         Err(why) if in_the_drawing.is_empty() => return Err(failed(why.message.clone())),
         Ok(own) if in_the_drawing.iter().all(|drawn| own_file::read_the_same(own, drawn)) => (in_the_drawing.into_iter().chain([own]).collect::<Vec<_>>(), "form"),
@@ -1677,8 +1708,11 @@ fn point_at_file(args: &Args) -> Result<Json, Failed> {
     Ok(json!({"form": forms[0].id, "reads_own_file": name, "for": whose}))
 }
 
-fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
+fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let address = args.str("ADDRESS").ok_or_else(|| failed("ADDRESS=…"))?;
+    let up_to = typed(address, by_a_person)?;
+    let asking = |address: &str| typed(address, by_a_person).map(|up_to| Caller::no_nearer_than(up_to).guessing());
+    let caller = asking(address)?;
     let by = args.str("BY").filter(|b| !b.trim().is_empty()).ok_or_else(|| failed(tr("BY=… : wie het formulier invult", "BY=… : who fills in the form")))?;
     let kinds = store::kinds();
     let kind_name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {} {}", tr("één van", "one of"), kinds.ids().join(", "))))?;
@@ -1688,11 +1722,11 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         kinds.get(kind_name).cloned().ok_or_else(|| failed(format!("KIND={kind_name} · {} {}, {}", tr("één van", "one of"), kinds.ids().join(", "), tr("of het bestand van een eigen soort", "or the file of a kind of your own"))))?
     };
     let named = if Path::new(kind_name).is_file() { kind.id() } else { kind_name.to_owned() };
-    let recognised = |address: &str| recognise::recognise(address);
+    let recognised = |address: &str| recognise::recognise(&caller, address);
     let mut dataset = match args.str("DATASET") {
-        Some(page) => Some(match portals::holding(page) {
-            Some(listing) => listing,
-            None => match recognised(page) {
+        Some(page) => Some(match (portals::holding(&asking(page)?, page), asking(page)?) {
+            (Some(listing), _) => listing,
+            (None, caller) => match recognise::recognise(&caller, page) {
                 Found::Dataset(listing) => listing,
                 other => return Err(failed(format!("DATASET · {}", other.says()))),
             },
@@ -1712,8 +1746,8 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         Found::Recognised(spot) => spot,
         other => return Err(failed(other.says())),
     };
-    let dataset = dataset.or_else(|| portals::holding(address));
-    let mut form = draft::start(&spot);
+    let dataset = dataset.or_else(|| portals::holding(&caller, address));
+    let mut form = draft::start(&spot, up_to);
     form.crs = args.str("CRS").map(str::to_owned);
     let technique = techniques::find(spot.technique).map_err(failed)?;
     let layer_name = match args.str("LAYER").map(str::to_owned).or(spot.layer.clone()) {
@@ -1767,7 +1801,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if let Err(e) = reaches(&form, &layer_name, &delivery, rounded::metres(&delivery.features, &delivery.crs), &area) {
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
-    let owner = technique.owner_says(&form, &fetch::caller(&form, key.as_deref()));
+    let owner = technique.owner_says(&form, &fetch::caller(&form, key.as_deref()).to_any_page());
     let [w, s, e, n] = area.bbox;
     let doubt = Transformer::new(&area.crs, &delivery.crs).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0]))
         .and_then(|c| Transformer::new(&delivery.crs, &area.crs).map(|t| t.doubt_near(c))).unwrap_or(0.0);
@@ -1795,6 +1829,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), ..Expect::default() }, ..Check::default() });
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
+    form.follows = near::followed(&form);
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
@@ -1828,8 +1863,8 @@ fn only_layer(spot: &recognise::Spot, form: &mut Form, here: Option<&Area>, canc
 
 const PAGE_PART: usize = 20_000;
 
-fn page(url: &str, from: usize) -> Result<Json, Failed> {
-    let (kind, text, found) = page_text(&Caller::ANONYMOUS, url).map_err(failed)?;
+fn page(url: &str, from: usize, by_a_person: bool) -> Result<Json, Failed> {
+    let (kind, text, found) = page_text(&Caller::no_nearer_than(typed(url, by_a_person)?), url).map_err(failed)?;
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let total = text.chars().count();
     let shown: String = text.chars().skip(from).take(PAGE_PART).collect();
@@ -1891,6 +1926,7 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
             + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved")),
         "GIS_FORM_FILE" => format!("{} {} {}. {}", text("form"), tr("leest op deze computer", "reads on this computer"), text("reads_own_file"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
+        "GIS_FORM_ALLOW" => format!("{} {} {}. {}", text("form"), tr("mag op deze computer lezen van", "may read, on this computer, from"), text("may_read"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
         "GIS_FORM_PAGE" => format!("{} {} {}", data["characters"], tr("tekens van", "characters from"), text("url")),
         _ => verb.to_owned(),
@@ -1913,7 +1949,7 @@ fn answer(outcome: Result<Json, Failed>, says: &str) {
     }
 }
 
-pub fn command(host: &mut dyn HostApi, cmd: &str) {
+pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
     let (verb, rest) = cmd.split_once(char::is_whitespace).unwrap_or((cmd, ""));
     let verb = verb.to_ascii_uppercase();
     let args = Args::parse(rest);
@@ -1924,16 +1960,17 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
     match verb.as_str() {
         "GIS_FORM_KINDS" => answer(args.str("KIND").map_or_else(|| Ok(kinds_answer()), about_kind), tr("Soorten en woorden van het formulier", "Kinds and words of the form")),
         "GIS_FORM_FILE" => answer(point_at_file(&args), &verb),
+        "GIS_FORM_ALLOW" => answer(allow_host(&args), &verb),
         "GIS_FORM_LIST" => answer(Ok(list()), tr("Eigen bronnen", "Own sources")),
         "GIS_FORM_FIND" | "GIS_FORM_DRAFT" | "GIS_FORM_TERMS" | "GIS_FORM_CHECK" | "GIS_FORM_SAVE" | "GIS_FORM_PAGE" => {
             crate::bridge::spawn_command(move || {
                 let none = || false;
                 let outcome = match verb.as_str() {
                     "GIS_FORM_FIND" => match args.str("ADDRESS") {
-                        Some(address) => find(address, args.str("SEARCH"), here),
+                        Some(address) => find(address, args.str("SEARCH"), here, by_a_person),
                         None => Err(failed("ADDRESS=…")),
                     },
-                    "GIS_FORM_DRAFT" => draft_form(&args, here, &none),
+                    "GIS_FORM_DRAFT" => draft_form(&args, here, by_a_person, &none),
                     "GIS_FORM_CHECK" => match (args.str("FORM"), args.str("BY").filter(|b| !b.trim().is_empty())) {
                         (Some(reference), Some(by)) => check(reference, by, args.str("VALUES"), &none),
                         _ => Err(failed(tr("FORM=<id of bestand> BY=<wie controleert>", "FORM=<id or file> BY=<who checks>"))),
@@ -1947,7 +1984,7 @@ pub fn command(host: &mut dyn HostApi, cmd: &str) {
                         None => Err(failed("FORM=<id or file>")),
                     },
                     _ => match args.str("URL") {
-                        Some(url) => page(url, args.str("FROM").and_then(|f| f.parse().ok()).unwrap_or(0)),
+                        Some(url) => page(url, args.str("FROM").and_then(|f| f.parse().ok()).unwrap_or(0), by_a_person),
                         None => Err(failed("URL=https://…")),
                     },
                 };

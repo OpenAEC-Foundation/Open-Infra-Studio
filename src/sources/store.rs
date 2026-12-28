@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::lang::tr;
 use crate::sources::form::{Delivery, Form, Subject};
-use crate::sources::{form_file, own_file};
+use crate::sources::{form_file, reader};
 use crate::sources::forms::why_not_finished;
 use crate::things::kinds::{without_revision, Kind, Kinds};
 use crate::things::settle::settle;
@@ -240,14 +240,14 @@ pub(super) fn save_checked(form: &Form, text: &str) -> Result<Saved, String> {
         write(&saved.path, &document)?;
     }
     let _ = std::fs::remove_file(file(&form.id, false)?);
-    own_file::installed_as(&form.id, form)?;
+    reader::installed_as(&form.id, form)?;
     Ok(saved)
 }
 
 pub(super) fn keep(form: &Form) -> Result<Saved, String> {
     let (saved, _) = with_kinds_settled_here(form, file(&form.id, false)?, false)?;
     write(&saved.path, &saved.form)?;
-    own_file::installed_as(&form.id, form)?;
+    reader::installed_as(&form.id, form)?;
     Ok(saved)
 }
 
@@ -318,7 +318,7 @@ pub fn copy(id: &str) -> Result<String, String> {
     let (mut form, unfinished) = open(id)?;
     let original = form.clone();
     form.id = free(&format!("{id}-copy"));
-    own_file::installed_as(&form.id, &original)?;
+    reader::installed_as(&form.id, &original)?;
     for name in form.name.values_mut() {
         name.push_str(" (copy)");
     }
@@ -334,7 +334,7 @@ pub fn delete(id: &str) -> Result<(), String> {
             std::fs::remove_file(&path).map_err(|e| format!("{} · {e}", path.display()))?;
         }
     }
-    own_file::forget(id)?;
+    reader::forget(id)?;
     let saved = keys();
     let used: BTreeSet<usize> = list().iter().filter(|kept| kept.key.is_some()).filter_map(|kept| open(&kept.id).ok()).filter_map(|(form, _)| best_for(&saved, &form)).collect();
     let its_own = deleted.filter(|form| form.key.is_some()).and_then(|form| best_for(&saved, &form));

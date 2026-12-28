@@ -465,6 +465,7 @@ impl Client {
             return Err(crate::lang::tr("Een eigen Ruimtelijke Plannen API-sleutel is nodig; een lokaal GML-bestand kan zonder sleutel worden ingelezen.", "You need your own Ruimtelijke Plannen API key; a local GML file can be read without a key.").into());
         }
         let agent = super::reach::agent_that_reaches(
+            super::reach::Nearness::ThisComputer,
             ureq::Agent::config_builder()
                 .timeout_global(Some(std::time::Duration::from_secs(60)))
                 .max_redirects(0)

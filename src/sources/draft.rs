@@ -6,7 +6,8 @@ use crate::lang::tr;
 use crate::gis::crs;
 use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
-use crate::sources::own_file::ReadFrom;
+use crate::gis::reach::Nearness;
+use crate::sources::reader::ReadFrom;
 use crate::sources::{meaning, rounded, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
@@ -47,13 +48,13 @@ pub fn slug(text: &str) -> String {
     if out.is_empty() { "source".into() } else { out.trim_end_matches('-').to_owned() }
 }
 
-pub fn start(spot: &Spot) -> Form {
+pub fn start(spot: &Spot, up_to: Nearness) -> Form {
     let listed = spot.technique == "file" && ["*", form::NEWEST].iter().any(|mark| form::folder_and_file(&spot.url).1.contains(mark));
     Form {
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,
-        read_from: spot.own.clone().map_or_else(Default::default, ReadFrom::Picked),
+        read_from: spot.own.clone().map_or_else(|| ReadFrom::typed(up_to), ReadFrom::Picked),
         own_file: false,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
@@ -73,6 +74,7 @@ pub fn start(spot: &Spot) -> Form {
         key: None,
         technique: spot.technique.to_owned(),
         url: spot.url.clone(),
+        follows: Vec::new(),
         layers: Vec::new(),
         alternatives: Vec::new(),
         note: Default::default(),

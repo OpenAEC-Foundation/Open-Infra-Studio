@@ -6,12 +6,12 @@ use crate::gis::http::Caller;
 pub struct Reader;
 
 impl Portal for Reader {
-    fn search(&self, address: &str, words: &[String]) -> Option<Listing> {
+    fn search(&self, caller: &Caller, address: &str, words: &[String]) -> Option<Listing> {
         let base = address.split(['?', '#']).next().unwrap_or(address).trim_end_matches('/');
         let lower = base.to_ascii_lowercase();
         let root_end = lower.find("/rest/services").map(|i| i + "/rest/services".len())?;
         let root = &base[..root_end];
-        let json = Caller::GUESSING.get_json(&format!("{base}?f=json")).ok()?;
+        let json = caller.get_json(&format!("{base}?f=json")).ok()?;
         let mut entries: Vec<Json> = Vec::new();
         for folder in json["folders"].as_array().into_iter().flatten().filter_map(Json::as_str) {
             entries.push(json!({"folder": folder, "url": format!("{root}/{folder}")}));

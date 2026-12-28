@@ -16,7 +16,7 @@ use crate::gis::secret::Secret;
 use crate::gis::{downloads, http, vector};
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
-use crate::sources::{heights, image, meaning, own_file, store, techniques};
+use crate::sources::{heights, image, meaning, near, own_file, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
@@ -730,7 +730,7 @@ pub struct Server<'a> {
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
-    with_the_key(form, given).reading(own_file::of(form))
+    with_the_key(form, given).reading(own_file::of(form)).along(near::routes(form))
 }
 
 fn with_the_key(form: &Form, given: Option<&str>) -> http::Caller {

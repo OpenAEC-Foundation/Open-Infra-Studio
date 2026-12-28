@@ -8,20 +8,20 @@ use crate::sources::recognise;
 pub struct Reader;
 
 impl Portal for Reader {
-    fn search(&self, address: &str, words: &[String]) -> Option<Listing> {
+    fn search(&self, caller: &Caller, address: &str, words: &[String]) -> Option<Listing> {
         let origin = origin(address)?;
         let given = address.split(['?', '#']).next()?.trim_end_matches('/');
-        ckan(&origin, words).or_else(|| (given != origin).then(|| ckan(given, words)).flatten())
+        ckan(caller, &origin, words).or_else(|| (given != origin).then(|| ckan(caller, given, words)).flatten())
     }
 
-    fn dataset(&self, address: &str, answer: &Answer) -> Option<Listing> {
-        ckan_dataset(address, answer.json)
+    fn dataset(&self, caller: &Caller, address: &str, answer: &Answer) -> Option<Listing> {
+        ckan_dataset(caller, address, answer.json)
     }
 }
 
-fn ckan(origin: &str, words: &[String]) -> Option<Listing> {
+fn ckan(caller: &Caller, origin: &str, words: &[String]) -> Option<Listing> {
     let url = format!("{origin}/api/3/action/package_search?rows={SHOWN}{}", asked(words, "q"));
-    let json = Caller::GUESSING.get_json(&url).ok()?;
+    let json = caller.get_json(&url).ok()?;
     let result = json.get("result")?;
     let entries = result["results"].as_array()?.iter().map(|p| {
         let resources: Vec<Json> = p["resources"].as_array().into_iter().flatten()
@@ -54,7 +54,7 @@ fn ckan_listing(package: &Json, read_at: &str, page: String) -> Listing {
     Listing { entries, about: Some(about), ..Listing::default() }
 }
 
-fn ckan_dataset(address: &str, answer: &Json) -> Option<Listing> {
+fn ckan_dataset(caller: &Caller, address: &str, answer: &Json) -> Option<Listing> {
     if let Some(package) = Some(&answer["result"]).filter(|p| p["resources"].is_array()) {
         let page = format!("{}/dataset/{}", origin(address)?, package["name"].as_str().unwrap_or_default());
         return Some(ckan_listing(package, address, page));
@@ -69,7 +69,7 @@ fn ckan_dataset(address: &str, answer: &Json) -> Option<Listing> {
     }
     bases.into_iter().find_map(|base| {
         let asked = format!("{base}/api/3/action/package_show?id={}", http::encode(&recognise::decoded(name)));
-        let json = Caller::GUESSING.get_json(&asked).ok()?;
+        let json = caller.get_json(&asked).ok()?;
         (json["success"].as_bool() == Some(true)).then(|| ckan_listing(&json["result"], &asked, address.to_owned()))
     })
 }
