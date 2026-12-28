@@ -102,11 +102,22 @@ impl Seg {
         }
         let local = clothoid_local(k0, (k1 - k0) / len, len);
         let (chord, want) = ((p1[0] - p0[0]).hypot(p1[1] - p0[1]), local[0].hypot(local[1]));
-        if (chord - want).abs() > 1e-6 * len.max(1.0) {
+        if (chord - want).abs() > SPIRAL_CHORD_SLACK * len.max(1.0) {
             return None;
         }
         let dir = (p1[1] - p0[1]).atan2(p1[0] - p0[0]) - local[1].atan2(local[0]);
         Some(Seg::Spiral { a: p0, dir, len, k0, k1 })
+    }
+
+    fn gives_way_at_an_end(&self) -> f64 {
+        match self {
+            Seg::Line { .. } => self.length() / 2.0,
+            Seg::Arc { .. } => {
+                let (a, b) = (self.at(0.0).0, self.at(self.length()).0);
+                1e-4 * (b[0] - a[0]).hypot(b[1] - a[1])
+            }
+            Seg::Spiral { len, .. } => SPIRAL_CHORD_SLACK / 2.0 * len.max(1.0),
+        }
     }
 
     pub fn from_bulge(a: XY, b: XY, bulge: f64) -> Seg {
@@ -237,6 +248,7 @@ impl Seg {
 
 }
 
+const SPIRAL_CHORD_SLACK: f64 = 1e-6;
 const SPIRAL_KEY: &str = "spiraal";
 
 fn spiral_records(e: &EntityType) -> Vec<(usize, usize, f64, f64, f64)> {
@@ -305,7 +317,7 @@ impl Alignment {
         Some(Alignment { name, start, segs })
     }
 
-    pub(crate) fn runs_along(&self, other: &Alignment) -> bool {
+    fn runs_along(&self, other: &Alignment) -> bool {
         let slack = 1e-5 * self.length();
         self.seg_starts().into_iter().chain([self.length()]).all(|s| {
             let p = self.at(s).0;
@@ -588,19 +600,23 @@ impl Alignment {
     pub fn to_polyline_data(&self, tol: f64) -> (LwPolyline, Vec<(String, String)>) {
         let mut v: Vec<(XY, f64)> = Vec::new();
         let mut data = Vec::new();
+        let mut starts_at = None;
         for (i, seg) in self.segs.iter().enumerate() {
             let first = v.len();
             v.extend(seg.vertices(0.0, tol));
-            let end = seg.at(seg.length()).0;
-            let joined = self.segs.get(i + 1).is_some_and(|n| {
-                let s = n.at(0.0).0;
-                (s[0] - end[0]).hypot(s[1] - end[1]) <= 1e-9 * (1.0 + end[0].abs().max(end[1].abs()))
-            });
+            if let Some(end_before) = starts_at.take() {
+                v[first].0 = end_before;
+            }
             if let Seg::Spiral { len, k0, k1, .. } = seg {
                 data.push((format!("{SPIRAL_KEY}{}", data.len() + 1), format!("{first};{};{len};{k0};{k1}", v.len())));
             }
-            if !joined && i + 1 < self.segs.len() {
+            let Some(next) = self.segs.get(i + 1) else { continue };
+            let (end, start) = (seg.at(seg.length()).0, next.at(0.0).0);
+            let (own, its) = (seg.gives_way_at_an_end(), next.gives_way_at_an_end());
+            if (start[0] - end[0]).hypot(start[1] - end[1]) > tol.min(own.max(its)) {
                 v.push((end, 0.0));
+            } else if its > own {
+                starts_at = Some(end);
             }
         }
         if let Some(last) = self.segs.last() {
@@ -1028,7 +1044,6 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axis_t = ctx.layer("AM", "AS", Element::T)?;
     let mut out = Out::default();
-    let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, &[], &mut out)?;
     let revised_h = revised.as_ref().map(|r| r.0);
     let old: Option<EntityType> = match revised_h {
         Some(h) => match doc.get_entity(h) {
@@ -1037,6 +1052,10 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         },
         None => None,
     };
+    let chosen_before = revised_h.filter(|_| old.as_ref().and_then(guideline_of).is_some());
+    let guideline = input_axis.as_ref().map(|(line, _)| *line).filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, *line)))
+        .and_then(|line| doc.get_entity(line)).and_then(guideline_of);
+    let drawing = draw_axis(&ctx, &al, &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().and_then(|e| super::data_value(e, "bron"));
     let Laid { handles, axis: axis_h, changed, unmatched } = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), input_axis.filter(|_| !drawn).map(|(h, _)| h), out)?;
     let written = handles.len() + usize::from(revised_h.is_some() && drawn);
@@ -1280,11 +1299,18 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
     Ok((found, missing))
 }
 
+fn guideline_of(line: &EntityType) -> Option<(String, String)> {
+    let key = super::ontwerpcriteria::KEY;
+    super::data_value(line, key).map(|choice| (key.to_owned(), choice))
+}
+
 pub(super) fn revise_axis(old: &EntityType, new: EntityType) -> EntityType {
     let data = new.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned();
+    let kept = if guideline_of(&new).is_none() { guideline_of(old) } else { None };
     let mut e = new;
     *e.common_mut() = old.common().clone();
-    if let Some(d) = data {
+    if let Some(mut d) = data {
+        d.values.extend(kept.map(|(key, choice)| ocs_plugin_api::host::XDataValue::String(format!("{key}={choice}"))));
         e.common_mut().extended_data.upsert_record(d);
     }
     e
@@ -2090,7 +2116,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             let (frame, _) = frames
                 .iter()
                 .find(|(_, b)| pts.iter().all(|p| p[0] >= b[0] - 1e-6 && p[0] <= b[2] + 1e-6 && p[1] >= b[1] - 1e-6 && p[1] <= b[3] + 1e-6))
-                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line does not lie in a long section of Open Infra (Profiles → Long section)"))?;
+                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line is outside an Open Infra long section (Alignment and profile → Long section)"))?;
             (*frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
         }
     };

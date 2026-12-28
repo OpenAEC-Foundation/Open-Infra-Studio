@@ -2,9 +2,9 @@
   "attribution": "Contains Ordnance Survey data © Crown copyright and database right 2026",
   "axis_order": "auto",
   "check": {
-    "by": "checker-ceuk-seven",
-    "checked": "2026-12-22T20:51:55.781343674+01:00",
-    "digest": "3d19442a5b2db8a5",
+    "by": "checker-gap-87",
+    "checked": "2026-12-24T18:02:25.423968183+01:00",
+    "digest": "a9bda60c9cf47360",
     "expect": {
       "values": [
         {
@@ -114,8 +114,12 @@
   "name": {
     "en": "Parks, playing fields, cemeteries and allotments (Great Britain, OS Open Greenspace)"
   },
+  "note": {
+    "en": "A cemetery, a golf course, an allotment and a park all look the same: a green area. The drawing does not show which one it is, and more than half have no name either. Look it up on a map before you plan work there; a cemetery asks for something else than a park. Play areas, tennis courts and other sports grounds are missing, and with them some parks that the source files as a sports ground, such as Salt Hill in Slough. Some areas lie on top of each other, such as a bowling green in a park, and count twice.",
+    "nl": "Een begraafplaats, een golfbaan, een volkstuin en een park zien er hetzelfde uit: een groenvlak. De tekening laat niet zien welke het is, en meer dan de helft heeft ook geen naam. Zoek het op een kaart op voordat je er werk plant; een begraafplaats vraagt iets anders dan een park. Speelplaatsen, tennisbanen en andere sportterreinen ontbreken, en daarmee ook enkele parken die de bron als sportterrein opgeeft, zoals Salt Hill in Slough. Sommige vlakken liggen over elkaar, zoals een bowlingbaan in een park, en tellen dubbel."
+  },
   "provider": "Ordnance Survey",
-  "revision": 1,
+  "revision": 2,
   "subject": "vegetation",
   "technique": "file",
   "terms": {

@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, H
 use ocs_plugin_api::host::codec::{EntityType, Vector2};
 use uuid::Uuid;
 
-use super::{status_word, Looks, Standard, View};
+use super::{spots, status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::sources::form::pieces;
@@ -19,6 +19,8 @@ pub enum Placed {
     Lines(Vec<Vec<XY>>),
     Areas(Vec<Vec<Vec<XY>>>),
 }
+
+pub const LIFT_ABOVE_A_LINE: f64 = 0.8;
 
 pub struct Drawn {
     pub layer: LayerSpec,
@@ -70,11 +72,17 @@ fn datum_words(level: &Value, language: &str) -> String {
     }
 }
 
-pub fn label_text(kind: &Kind, language: &str, value: &dyn Fn(&str) -> Value) -> String {
-    kind.plan.iter().find_map(|p| match p {
-        Plan::Label { text: template, .. } => Some(text(kind, template, value, language)),
+fn first_known<'a>(kind: &'a Kind, language: &str, value: &dyn Fn(&str) -> Value) -> Option<(String, Option<&'a str>)> {
+    let mut labels = kind.plan.iter().filter_map(|p| match p {
+        Plan::Label { text: template, rotation } => Some((text(kind, template, value, language), rotation.as_deref())),
         _ => None,
-    }).unwrap_or_default()
+    });
+    let first = labels.next()?;
+    if first.0.is_empty() { labels.find(|(words, _)| !words.is_empty()).or(Some(first)) } else { Some(first) }
+}
+
+pub fn label_text(kind: &Kind, language: &str, value: &dyn Fn(&str) -> Value) -> String {
+    first_known(kind, language, value).map(|(words, _)| words).unwrap_or_default()
 }
 
 fn angle(value: Value) -> Option<f64> {
@@ -84,20 +92,21 @@ fn angle(value: Value) -> Option<f64> {
     }
 }
 
-pub fn label_words(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, status: Status, language: &str) -> String {
-    let words = text(kind, template, value, language);
+fn with_status(words: String, status: Status, language: &str) -> String {
     if matches!(status, Status::Disused | Status::Temporary | Status::UnderConstruction) {
         return format!("{words} ({})", status_word(status, language)).trim().to_string();
     }
     words
 }
 
-fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, placed: &Placed, layer: &LayerSpec, height: f64, value: &dyn Fn(&str) -> Value, status: Status) -> Option<EntityType> {
-    let words = label_words(kind, template, value, status, looks.language);
+pub fn label_words(kind: &Kind, value: &dyn Fn(&str) -> Value, status: Status, language: &str) -> Option<String> {
+    first_known(kind, language, value).map(|(words, _)| with_status(words, status, language))
+}
+
+fn label(kind: &Kind, words: &str, turn: Option<f64>, placed: &Placed, layer: &LayerSpec, height: f64) -> Option<EntityType> {
     if words.is_empty() {
         return None;
     }
-    let turn = rotation.and_then(|r| angle(value(r)));
     let (at, rotation, left) = match placed {
         Placed::Point { at, radius } => match turn {
             Some(a) => (*at, crate::emit::readable(a), false),
@@ -108,7 +117,7 @@ fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, pla
             let (mid, a) = crate::emit::label_spot(longest)?;
             let r = crate::emit::readable(a);
             let side = if kind.shape == Shape::Area { a } else { r };
-            let lift = height * 0.8;
+            let lift = height * LIFT_ABOVE_A_LINE;
             ([mid[0] - side.sin() * lift, mid[1] + side.cos() * lift], r, false)
         }
         Placed::Areas(polygons) => {
@@ -116,7 +125,7 @@ fn label(kind: &Kind, template: &str, rotation: Option<&str>, looks: &Looks, pla
             (crate::plannen::label_point(rings)?, turn.map_or(0.0, crate::emit::readable), false)
         }
     };
-    let mut e = crate::emit::text(at, &words, height, rotation, &layer.name, None);
+    let mut e = crate::emit::text(at, words, height, rotation, &layer.name, None);
     if let (true, EntityType::Text(t)) = (left, &mut e) {
         t.horizontal_alignment = TextHorizontalAlignment::Left;
     }
@@ -206,12 +215,15 @@ pub fn followed(tag: &str) -> bool {
 pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
     let said = |p: &str| Some(value(p));
     let mut out = Vec::new();
+    let mut spoken = first_known(kind, looks.language, value);
     for recipe in &kind.plan {
         match recipe {
-            Plan::Label { text, rotation } => {
+            Plan::Label { .. } => {
+                let Some((words, rotation)) = spoken.take() else { continue };
+                let turn = rotation.and_then(|r| angle(value(r)));
                 let look = looks.look(&kind.kind, View::Label, status, &said);
                 let height = looks.paper(look.paper);
-                if let Some(mut e) = label(kind, text, rotation.as_deref(), looks, placed, &look.layer, height, value, status) {
+                if let Some(mut e) = label(kind, &with_status(words, status, looks.language), turn, placed, &look.layer, height) {
                     let marks = Marks { at: spot(&e).unwrap_or_default(), of: anchor(placed).unwrap_or_default(), hand: false };
                     e.common_mut().extended_data.add_record(crate::identity::label_view(id, record, &marks));
                     out.push(Drawn { layer: look.layer, entity: e });
@@ -264,6 +276,16 @@ pub struct Followed {
 impl Followed {
     pub fn is_empty(&self) -> bool {
         self.update.is_empty() && self.add.is_empty() && self.remove.is_empty()
+    }
+
+    pub fn keep_layers(&mut self, shown: &[EntityType]) {
+        for e in &mut self.update {
+            if let Some(before) = shown.iter().find(|v| v.common().handle == e.common().handle) {
+                e.common_mut().layer.clone_from(&before.common().layer);
+            }
+        }
+        self.update.retain(|e| !shown.contains(e));
+        self.layers.retain(|layer| self.update.iter().chain(&self.add).any(|e| e.common().layer.eq_ignore_ascii_case(&layer.name)));
     }
 }
 
@@ -416,7 +438,7 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
         let Some((_, tag)) = crate::identity::view_of(v) else { continue };
         let (n, layer) = match tag.as_str() {
             "label" => {
-                let Some(made) = labels.first() else {
+                let Some(first) = labels.first() else {
                     let mut n = v.clone();
                     if let EntityType::Text(t) = &mut n {
                         t.value.clear();
@@ -426,8 +448,12 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
                     }
                     continue;
                 };
+                let marks = crate::identity::marks_of(v);
+                let stays_in_line = marks.as_ref().zip(spot(v)).is_some_and(|(m, p)| !m.hand && (near(a, m.of) || !near(p, m.at)));
+                let lines = if stays_in_line { spots::lines_below(v, &first.entity) } else { 0 };
+                let made = Drawn { layer: first.layer.clone(), entity: spots::lowered(&first.entity, lines) };
                 let rule = spot(&made.entity).unwrap_or(a);
-                let n = match (crate::identity::marks_of(v), spot(v)) {
+                let n = match (marks, spot(v)) {
                     (Some(m), Some(p)) => {
                         let (to, by_rule) = if near(p, m.at) {
                             if m.hand { (plus(a, m.at, m.of), false) } else { (rule, true) }

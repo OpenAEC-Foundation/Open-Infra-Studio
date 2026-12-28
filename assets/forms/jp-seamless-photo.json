@@ -2,9 +2,9 @@
   "attribution": "出典：国土地理院 (地理院タイル, https://maps.gsi.go.jp/development/ichiran.html); データソース：Landsat8画像（GSI,TSIC,GEO Grid/AIST）, Landsat8画像（courtesy of the U.S. Geological Survey）, 海底地形（GEBCO）; GRUS画像（© Axelspace）",
   "axis_order": "auto",
   "check": {
-    "by": "checker-bo-six",
-    "checked": "2026-12-22T20:02:39.719650770+01:00",
-    "digest": "01d29d5fdf59f723",
+    "by": "checker-gap-93",
+    "checked": "2026-12-24T18:24:26.570909729+01:00",
+    "digest": "fdc03c5738f1c764",
     "expect": {
       "values": [
         {
@@ -47,8 +47,12 @@
   "name": {
     "en": "Seamless aerial photo of Japan (GSI)"
   },
+  "note": {
+    "en": "The year of the photo differs per place and is not in the drawing. GSI takes the newest photo it has, and that can be decades old: photos from its collection of 1974 to 1990 are among the sources. For the date at your place, open maps.gsi.go.jp and, under «年代別の写真», turn on «撮影期間», just below «全国最新写真（シームレス）». Zoom in and click on the map: you get the source and the period of the photo. Zoomed far out you see a satellite picture instead of a photo.",
+    "nl": "Het jaar van de foto verschilt per plek en staat niet in de tekening. GSI neemt de nieuwste foto die het heeft, en die kan tientallen jaren oud zijn: ook foto's uit de verzameling van 1974 tot 1990 zijn gebruikt. De datum op jouw plek vind je op maps.gsi.go.jp: zet onder «年代別の写真» de laag «撮影期間» aan, vlak onder «全国最新写真（シームレス）». Zoom in en klik op de kaart: je krijgt de bron en de periode van de foto. Bij een groot gebied zie je een satellietbeeld in plaats van een foto."
+  },
   "provider": "Geospatial Information Authority of Japan (GSI)",
-  "revision": 1,
+  "revision": 2,
   "subject": "aerial",
   "technique": "xyz",
   "terms": {

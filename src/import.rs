@@ -54,12 +54,21 @@ impl MapDestination {
             self.group = self.layer.trim_start_matches("GIS-").to_owned();
             return Ok(());
         }
+        if let (Service::Named(service), [topic]) = (&self.delivery.service, self.delivery.asked.as_slice()) {
+            let names = bridge::ImportNames::read(&self.group, Some((service, topic)))?;
+            let (layer, group) = names.web(&self.layer, &self.group)?;
+            if layer != self.layer || self.former.as_ref().is_some_and(|old| !names.can_adopt(old)) {
+                self.former = None;
+            }
+            self.layer = layer;
+            self.group = group;
+        }
         ensure_map_layer(&self.layer, self.former.as_deref())
     }
 }
 
-fn asked_of(name: &str, narrowed: Option<String>) -> Vec<String> {
-    vec![format!("{name}{}", narrowed.unwrap_or_default())]
+fn asked_of(name: &str, narrowed: Option<String>) -> String {
+    format!("{name}{}", narrowed.unwrap_or_default())
 }
 
 fn wms_destination(server: &MapServer, layer: &WmsLayer, complete: bool, position: crs::Position) -> MapDestination {
@@ -76,7 +85,7 @@ fn wms_destination_of(server: &MapServer, layer: &WmsLayer, position: crs::Posit
     } else {
         let (name, former) = bridge::map_layer("GIS-WMS", &layer.title);
         let (service, narrowed) = crate::gis::http::service_identity(&server.url);
-        let delivery = Delivery { service: Service::Named(service), asked: asked_of(&layer.name, narrowed), ..Delivery::placed(position) };
+        let delivery = Delivery { service: Service::Named(service), asked: vec![asked_of(&layer.name, narrowed)], ..Delivery::placed(position) };
         MapDestination { layer: name, former, group: format!("WMS-{}", layer.title), owner: None, delivery, credit: Some(server.credit()) }
     }
 }
@@ -124,7 +133,7 @@ fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
 pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = target()?;
     let placement = crs::Placement::start();
-    let placed = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, server, opt, &bridge::image_dir(), progress)?.images;
+    let placed = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, server, opt, raster::MAX_TILES, &bridge::image_dir(), progress)?.images;
     let (layer_name, refreshed) = place_map(site, &placed, MapDestination::xyz(server, placement.position_of_a_map(&site.crs)), t.unit_factor, fade, &format!("GIS {}", server.name))?;
     bridge::show_project_area();
     Ok(refreshed.tell(xyz_summary(site, server, &layer_name, &placed)))
@@ -132,7 +141,7 @@ pub fn xyz(site: &Site, server: &MapServer, opt: &RasterOptions, fade: u8, progr
 
 const ROWS_BETWEEN_LEGENDS: u32 = 12;
 
-pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], fade: u8, placement: &crs::Placement) -> Result<String, String> {
+pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster::PlacedImage], legends: &[(std::path::PathBuf, [u32; 2])], complete: bool, placed: &crate::sources::detail::Placed, placement: &crs::Placement) -> Result<String, String> {
     let t = target()?;
     let first = images.first().ok_or_else(|| crate::lang::tr("geen beeld", "no image").to_string())?;
     let name = form.lasting_name().to_owned();
@@ -149,14 +158,19 @@ pub fn form_map(site: &Site, form: &crate::sources::form::Form, images: &[raster
         raster::PlacedImage { path: path.clone(), bbox, px: *px, blank: false }
     }).collect();
     let mut destination = MapDestination::named(&name, format!("FORM-{}", form.id), placement.position_of_a_map(&site.crs));
+    destination.delivery.complete = complete;
     let label = format!("GIS {name}");
     let text_m = (span[3] - span[1]) / 60.0;
     let (layer, refreshed) = bridge::credited(&label, [form.credit()], || {
         destination.reserve()?;
-        let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, fade);
+        let mut entities = emit::images(site, images, &destination.layer, t.unit_factor, placed.fade);
         entities.extend(emit::images(site, &legend_images, &destination.layer, t.unit_factor, 0));
         let at = site.to_drawing([span[0], span[1] - text_m * 1.5], t.unit_factor);
         entities.push(emit::text(at, &form.credit(), text_m * t.unit_factor, 0.0, &destination.layer, None));
+        let kept = bridge::object_data(placed.pairs());
+        for entity in &mut entities {
+            entity.common_mut().extended_data.add_record(kept.clone());
+        }
         let refreshed = bridge::refresh_map(&label, &destination.group, entities, &destination.delivery)?;
         Ok((destination.layer.clone(), refreshed))
     })?;
@@ -286,7 +300,10 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
     let (service, narrowed) = crate::gis::http::service_identity(&result.address);
-    let delivery = Delivery { service: Service::Named(service), asked: asked_of(&ft.name, narrowed), complete: result.is_complete(), ..Delivery::placed(result.placement.position(&result.data_crs, &site.crs)) };
+    let topic = asked_of(&ft.name, narrowed);
+    let names = bridge::ImportNames::read(&group, Some((&service, &topic)))?;
+    let delivery = Delivery { service: Service::Named(service), asked: vec![topic], complete: result.is_complete(), ..Delivery::placed(result.placement.position(&result.data_crs, &site.crs)) };
+    let (layer, group) = names.web(&layer, &group)?;
     let label = format!("GIS WFS {}", ft.title);
     let refreshed = bridge::credited(&label, result.credit.clone(), || place_features(&result.placement, site, &result.features, &result.data_crs, &layer, &label, &group, style, true, delivery))?;
     let message = refreshed.tell(crate::lang::tr_format!("{} objecten van {} op laag {layer}.", "{} objects of {} on layer {layer}.", refreshed.in_drawing(), ft.title));
@@ -498,7 +515,7 @@ pub(crate) fn prepare_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(Str
             if srv.kind == ServerKind::Xyz {
                 let opt = RasterOptions { resolution: raster::xyz_map_resolution(&Caller::ANONYMOUS, site, &srv)?, format: "image/png".into(), confirmed_large: false };
                 let placement = crs::Placement::start();
-                let images = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, &srv, &opt, &bridge::image_dir(), progress)?.images;
+                let images = raster::import_xyz(&Caller::ANONYMOUS, &placement, site, &srv, &opt, raster::MAX_TILES, &bridge::image_dir(), progress)?.images;
                 let destination = MapDestination::xyz(&srv, placement.position_of_a_map(&site.crs));
                 let label = format!("GIS {}", srv.name);
                 let summary = xyz_summary(site, &srv, &destination.layer, &images);
@@ -546,7 +563,7 @@ pub(crate) fn place_datasets(site: &Site, label: &str, origin_scale: Option<f64>
         if let Some(scale) = origin_scale {
             messages.push(geo_origin(site, scale)?);
         }
-        bridge::image_to_back(&rasters)?;
+        bridge::image_to_back(&rasters);
         Ok(messages)
     })?;
     bridge::show_project_area();
@@ -653,7 +670,7 @@ mod import_layer_tests {
                 Q::RemoveEntity { handle } => A::Bool(doc.remove_entity(handle).is_some()),
                 Q::RemoveEntities { handles } => A::Bools(handles.into_iter().map(|h| doc.remove_entity(h).is_some()).collect()),
                 Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|h| doc.get_entity(*h).cloned()).collect())),
-                Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::BumpGeometry => A::Ok,
+                Q::PushUndo { .. } | Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),
                 Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
                 Q::ListXRecords { .. } => A::XRecordNames(Ok(Vec::new())),
@@ -730,7 +747,7 @@ mod import_layer_tests {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "Luchtfoto 2025".into(), crs: vec![], bbox: None };
                 let image = raster::PlacedImage { path: "luchtfoto.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
-                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false, crs::Position::made_in_the_drawing());
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![], nothing_there: 0 }, false, crs::Position::made_in_the_drawing());
                 let summary = bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap();
                 assert!(summary.contains("GIS-WMS-LUCHTFOTO 2025 "), "{summary}");
             });
@@ -751,7 +768,7 @@ mod import_layer_tests {
                 let server = servers::find("pdok-luchtfoto").unwrap();
                 let layer = WmsLayer { name: server.default_layer.clone(), title: "DTM 0,5m".into(), crs: vec![], bbox: None };
                 let image = raster::PlacedImage { path: "dtm.png".into(), bbox: [0.0, 0.0, 10.0, 10.0], px: [10, 10], blank: false };
-                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![] }, false, crs::Position::made_in_the_drawing());
+                let map = prepared_wms(&Site::default(), &server, &layer, WmsImport { image, parts: 1, missing: vec![], nothing_there: 0 }, false, crs::Position::made_in_the_drawing());
                 bridge::with_import_layers("PDOK", None, |layers| map.write(&Site::default(), layers, &mut Vec::new())).unwrap()
             });
             (host, summary)
@@ -779,6 +796,7 @@ mod import_layer_tests {
             image: raster::PlacedImage { path: "photo.png".into(), bbox: [0.0, 0.0, 160.0, 120.0], px: [2000, 1500], blank: false },
             parts: 3,
             missing: vec![2],
+            nothing_there: 0,
         };
         let prepared = bridge::with_workbench_document(None, None, || prepared_wms(&Site::default(), &server, &layer, result, true, crs::Position::made_in_the_drawing()));
         let PreparedDataset::Map { images, summary, destination, .. } = prepared else {
@@ -1001,6 +1019,7 @@ mod tests {
                     PluginResponse::Handles(handles)
                 }
                 PluginRequest::ModifyLayer(_) => PluginResponse::Bool(true),
+                PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
                 _ => PluginResponse::Ok,
             })
         }

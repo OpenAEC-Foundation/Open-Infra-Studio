@@ -1,6 +1,6 @@
 [package]
 name = "open-infra"
-version = "2026.52.5"
+version = "2026.53.0"
 edition = "2021"
 description = "Open Infra — GIS-workbench voor Open CAD Studio (infra en civiele techniek, NL en wereldwijd)."
 license = "GPL-3.0-only"
@@ -16,10 +16,10 @@ members = [".", "gis", "civiel", "nlcspp"]
 default-members = [".", "gis", "civiel"]
 
 [dependencies]
-# Stable host contract, pinned to the Open CAD Studio v2026.52 release tag (API 81).
+# Stable host contract, pinned to the Open CAD Studio v2026.53 release tag (API 108).
 # From API 14 the plugin runs its own runner loop: the host no longer compares
 # compiler and opencadcodec commit, only the shape of the types on the wire.
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "a9f1cba740f1cf0665d356f4d4ab710a8258600b", features = ["host"] }
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ee68090f69da8216cb73d8d25d8a2f1caef09f03", features = ["host"] }
 
 # GIS engine
 proj4rs = "0.3.1"
@@ -62,6 +62,7 @@ laz = "0.12"
 las-crs = "0.1"
 # Civil: TIN (Delaunay) for terrain from survey points
 delaunator = "1"
+spade = "2.15.1"
 # 3D: triangulating planar polygons with holes (3D BAG surfaces, BGT areas)
 earcutr = "0.4"
 # Point clouds (Civiel → Puntenwolk): the E57, PLY, PTS and XYZ readers and

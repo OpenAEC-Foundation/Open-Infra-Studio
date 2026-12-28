@@ -173,11 +173,12 @@ pub fn lonlat_extent(service: &Json, named: &str) -> Option<[f64; 4]> {
 fn lonlat(b: [f64; 4], from: &str) -> Option<[f64; 4]> {
     let code = crs::ensure(from).ok()?.code;
     let t = crs::Transformer::new(&code, "EPSG:4326").ok()?;
-    let corners = [[b[0], b[1]], [b[2], b[3]], [b[0], b[3]], [b[2], b[1]]].map(|p| t.apply(p).ok());
-    let corners: Vec<[f64; 2]> = corners.into_iter().collect::<Option<_>>()?;
-    let lon = corners.iter().map(|p| p[0]);
-    let lat = corners.iter().map(|p| p[1]);
-    Some([lon.clone().fold(f64::MAX, f64::min), lat.clone().fold(f64::MAX, f64::min), lon.fold(f64::MIN, f64::max), lat.fold(f64::MIN, f64::max)])
+    let along = |from: f64, to: f64, step: u32| from + (to - from) * f64::from(step) / 4.0;
+    let rows: Vec<Vec<[f64; 2]>> = (0..=4).map(|row| (0..=4).map(|column| t.apply([along(b[0], b[2], column), along(b[1], b[3], row)]).ok()).collect()).collect::<Option<_>>()?;
+    let past_the_date_line = rows.iter().any(|row| row.windows(2).any(|p| (p[1][0] - p[0][0]).abs() > 180.0));
+    let (lon, lat) = (rows.iter().flatten().map(|p| p[0]), rows.iter().flatten().map(|p| p[1]));
+    let (west, east) = if past_the_date_line { (-180.0, 180.0) } else { (lon.clone().fold(f64::MAX, f64::min), lon.fold(f64::MIN, f64::max)) };
+    Some([west, lat.clone().fold(f64::MAX, f64::min), east, lat.fold(f64::MIN, f64::max)])
 }
 
 fn counted(server: &Server, offered: &[Offered], here: Option<&Area>) -> BTreeMap<String, u64> {

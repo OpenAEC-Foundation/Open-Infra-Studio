@@ -134,6 +134,7 @@ pub struct Error {
     pub firewall: bool,
     pub unanswered: bool,
     pub unasked: bool,
+    pub nothing_there: bool,
     pub retry_after: Option<u64>,
     pub silence: Duration,
     said: String,
@@ -141,8 +142,12 @@ pub struct Error {
 }
 
 impl Error {
+    pub(super) fn nothing_there(says: &str) -> Error {
+        Error { nothing_there: true, ..says.into() }
+    }
+
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
@@ -159,6 +164,7 @@ impl Error {
             firewall: status != 429 && is_firewall_page(body),
             unanswered: false,
             unasked: false,
+            nothing_there: false,
             retry_after: None,
             silence: Duration::ZERO,
             without_markup: markup.then(|| says(start(&without_tags(body)))),
@@ -187,7 +193,7 @@ impl Error {
     }
 
     pub fn is_passing(&self) -> bool {
-        !self.firewall && (self.unanswered || self.status.is_some_and(|s| s >= 500))
+        !self.firewall && (self.unanswered || self.status.is_some_and(asks_to_try_again))
     }
 
     fn asks_for_a_moment(&self) -> Option<Duration> {
@@ -196,8 +202,12 @@ impl Error {
     }
 
     pub fn is_missing(&self) -> bool {
-        self.status.is_some_and(|s| (400..500).contains(&s)) && !self.is_refused()
+        self.status.is_some_and(|s| (400..500).contains(&s)) && !self.is_refused() && !self.is_passing()
     }
+}
+
+pub fn asks_to_try_again(status: u16) -> bool {
+    status >= 500 || matches!(status, 408 | 425)
 }
 
 impl std::fmt::Display for Error {
@@ -210,7 +220,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -228,6 +238,7 @@ impl From<Error> for String {
 
 pub struct Downloaded {
     pub unchanged: bool,
+    pub held_back: Option<u64>,
     pub from: String,
     pub size: u64,
     pub etag: Option<String>,
@@ -711,9 +722,10 @@ impl Caller {
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
-    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>, cancelled: &dyn Fn() -> bool) -> Result<Downloaded, Error> {
+    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>, cancelled: &dyn Fn() -> bool, wanted: &dyn Fn(u64) -> bool) -> Result<Downloaded, Error> {
         use std::io::{Read, Write};
         const RESUMES: usize = 5;
+        const ASKED_PER_UNTOLD: u64 = 101_000_000;
         let asked = |range: Option<String>| {
             self.call(url, Asking::File, |at| {
                 let request = headers.iter().fold(download_agent().get(at).header("Accept-Encoding", "identity"), |r, (name, value)| r.header(*name, *value));
@@ -727,6 +739,7 @@ impl Caller {
         let status = resp.status().as_u16();
         let mut got = Downloaded {
             unchanged: status == 304,
+            held_back: None,
             from: self.reached(&resp),
             size: 0,
             etag: said_in(&resp, "etag"),
@@ -734,6 +747,14 @@ impl Caller {
             content_type: said_in(&resp, "content-type").unwrap_or_default().to_ascii_lowercase(),
         };
         if got.unchanged {
+            return Ok(got);
+        }
+        let mut told_at = match resp.body().content_length() {
+            Some(_) => u64::MAX,
+            None => ASKED_PER_UNTOLD,
+        };
+        got.held_back = resp.body().content_length().filter(|size| !wanted(*size));
+        if got.held_back.is_some() {
             return Ok(got);
         }
         let resumable = said_in(&resp, "accept-ranges").is_some_and(|r| r.contains("bytes")) && said_in(&resp, "content-encoding").is_none_or(|e| e == "identity");
@@ -751,6 +772,13 @@ impl Caller {
                     Ok(n) => {
                         file.write_all(&buffer[..n]).map_err(|e| format!("{}: {e}", to.display()))?;
                         got.size += n as u64;
+                        if got.size >= told_at {
+                            told_at += ASKED_PER_UNTOLD;
+                            if !wanted(got.size) {
+                                got.held_back = Some(got.size);
+                                return Ok(got);
+                            }
+                        }
                         if most.is_some_and(|most| got.size > most) {
                             return Err(self.cleaned(Error::from(format!("{url} · {}", tr("dit bestand is groter dan we ongevraagd binnenhalen. Download het zelf en open het als eigen bestand.", "this file is larger than we download unasked. Download it yourself and open it as a file of your own.")))));
                         }
@@ -1050,7 +1078,7 @@ mod tests {
         for code in [401, 403, 407, 429] {
             assert!(answered(code).is_refused() && !answered(code).is_missing(), "{code}");
         }
-        assert!(!answered(500).is_missing() && !Error::unanswered("https://tiles.example", "timeout").is_missing());
+        assert!(!answered(500).is_missing() && !answered(408).is_missing() && !Error::unanswered("https://tiles.example", "timeout").is_missing());
     }
 
     #[test]

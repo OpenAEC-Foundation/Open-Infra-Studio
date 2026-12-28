@@ -1,16 +1,18 @@
 use std::f64::consts::PI;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::EntityType;
 
 use super::as_profiel::{Alignment, Seg};
 use super::landmeten::SurveyPoint;
-use super::terrein::{Tin, P3};
+use super::terrein::{area_centroid, Tin, P3};
 use super::uitwisseling::map_segment;
 use crate::gis::site::{Metric, Site};
 use super::{record, Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
 use crate::gis::crs::{self, XY};
+use crate::gis::vector::segment_distance;
+use crate::lang::DecimalMark;
 use crate::nlcs::Element;
 use super::puntenwolk::trf;
 
@@ -48,37 +50,73 @@ fn children<'a, 'i>(n: roxmltree::Node<'a, 'i>, name: &'static str) -> impl Iter
     n.children().filter(move |c| c.is_element() && local(c) == name)
 }
 
+fn text_of(n: roxmltree::Node) -> String {
+    n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect()
+}
+
+fn by_number(id: &str) -> &str {
+    let id = id.trim();
+    let digits = id.strip_prefix('+').unwrap_or(id);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return id;
+    }
+    let number = digits.trim_start_matches('0');
+    if number.is_empty() { "0" } else { number }
+}
+
 fn numbers(s: &str, unit: f64) -> Result<Vec<f64>, String> {
     s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(|t| {
-        let value = t.parse::<f64>().map_err(|_| crate::lang::tr_format!("LandXML: ongeldig getal '{t}'", "LandXML: invalid number '{t}'"))? * unit;
-        if !value.is_finite() { return Err(crate::lang::tr_format!("LandXML: niet-eindig getal '{t}' na eenhedenconversie", "LandXML: number '{t}' is not finite after unit conversion")); }
+        let value = t.parse::<f64>().map_err(|_| crate::lang::tr_format!("ongeldig getal '{t}'", "invalid number '{t}'"))? * unit;
+        if !value.is_finite() { return Err(crate::lang::tr_format!("niet-eindig getal '{t}' na eenhedenconversie", "number '{t}' is not finite after unit conversion")); }
         Ok(value)
     }).collect()
 }
 
-fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>, depth: usize) -> Result<Vec<f64>, String> {
-    let text = n.text().unwrap_or("");
-    if !text.trim().is_empty() { return numbers(text, unit); }
-    if depth > 64 { return Err(crate::lang::tr("LandXML: puntverwijzing te diep of cyclisch", "LandXML: point reference too deep or cyclic").into()); }
-    if let Some(reference) = n.attribute("pntRef") {
-        let reference = reference.trim();
-        let target = points.get(reference).ok_or_else(|| crate::lang::tr_format!("LandXML: onbekende puntverwijzing '{reference}'", "LandXML: unknown point reference '{reference}'"))?;
-        return point_values(*target, unit, points, depth + 1);
-    }
-    numbers(text, unit)
+#[derive(Default)]
+struct NamedPoints<'a, 'i> {
+    first: HashMap<String, roxmltree::Node<'a, 'i>>,
+    at_two_places: HashSet<String>,
 }
 
-fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &HashMap<String, roxmltree::Node<'a, 'i>>) -> Result<Option<XY>, String> {
+impl<'a, 'i> NamedPoints<'a, 'i> {
+    fn of(survey_points: &[roxmltree::Node<'a, 'i>], unit: f64) -> Self {
+        let named = || survey_points.iter().filter_map(|p| Some((p.attribute("name").or(p.attribute("oID"))?.trim().to_string(), *p)));
+        let mut points = NamedPoints::default();
+        for (name, p) in named() {
+            points.first.entry(name).or_insert(p);
+        }
+        let place = |p| point_values(p, unit, &points, 0).ok();
+        let at_two_places = named().filter(|(name, p)| place(*p).is_some_and(|here| place(points.first[name]).is_some_and(|first| first != here))).map(|(name, _)| name).collect();
+        NamedPoints { at_two_places, ..points }
+    }
+}
+
+fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoints<'a, 'i>, depth: usize) -> Result<Vec<f64>, String> {
+    let text = text_of(n);
+    if !text.trim().is_empty() { return numbers(&text, unit); }
+    if depth > 64 { return Err(crate::lang::tr("puntverwijzing te diep of cyclisch", "point reference too deep or cyclic").into()); }
+    if let Some(reference) = n.attribute("pntRef") {
+        let reference = reference.trim();
+        if points.at_two_places.contains(reference) {
+            return Err(trf!("het bestand geeft puntnaam {} twee verschillende plaatsen", "the file gives point name {} two different places", reference));
+        }
+        let target = points.first.get(reference).ok_or_else(|| crate::lang::tr_format!("onbekende puntverwijzing '{reference}'", "unknown point reference '{reference}'"))?;
+        return point_values(*target, unit, points, depth + 1);
+    }
+    numbers(&text, unit)
+}
+
+fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &NamedPoints<'a, 'i>) -> Result<Option<XY>, String> {
     let Some(n) = n else { return Ok(None) };
     let v = point_values(n, unit, points, 0)?;
-    if !(2..=3).contains(&v.len()) { return Err(crate::lang::tr_format!("LandXML: {} verwacht twee of drie coördinaten", "LandXML: {} needs two or three coordinates", local(&n))); }
+    if !(2..=3).contains(&v.len()) { return Err(crate::lang::tr_format!("{} verwacht twee of drie coördinaten", "{} needs two or three coordinates", local(&n))); }
     Ok(Some([v[1], v[0]]))
 }
 
 fn number_attr(n: roxmltree::Node, name: &str, unit: f64) -> Result<Option<f64>, String> {
     n.attribute(name).map(|text| {
-        let value = text.trim().parse::<f64>().map_err(|_| crate::lang::tr_format!("LandXML: ongeldig {name}: '{text}'", "LandXML: invalid {name}: '{text}'"))? * unit;
-        if !value.is_finite() { return Err(crate::lang::tr_format!("LandXML: niet-eindig {name}", "LandXML: {name} is not finite")); }
+        let value = text.trim().parse::<f64>().map_err(|_| crate::lang::tr_format!("ongeldig {name}: '{text}'", "invalid {name}: '{text}'"))? * unit;
+        if !value.is_finite() { return Err(crate::lang::tr_format!("niet-eindig {name}", "{name} is not finite")); }
         Ok(value)
     }).transpose()
 }
@@ -209,6 +247,267 @@ fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<crs::Position
     Ok(placement.position(system, &site.crs))
 }
 
+const JOINED: f64 = 0.001;
+const NAMED: usize = 5;
+
+fn first_few<T: AsRef<str>>(items: &[T], between: &str) -> String {
+    let named = items.iter().take(NAMED).map(AsRef::as_ref).collect::<Vec<_>>().join(between);
+    match items.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named}{between}{}", trf!("en nog {}", "and {} more", more)),
+    }
+}
+
+fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoints<'a, 'i>) -> Result<(Vec<[P3; 3]>, Vec<String>), String> {
+    use crate::lang::tr;
+    let def = child(surf, "Definition").ok_or(tr("er staan geen driehoeken in (Definition)", "it holds no triangles (Definition)"))?;
+    let mut corners: HashMap<&str, P3> = HashMap::new();
+    let mut two_places: HashMap<&str, [P3; 2]> = HashMap::new();
+    let mut unreadable: HashMap<&str, String> = HashMap::new();
+    let place = |p| match point_values(p, unit, points, 0)?[..] {
+        [n, e, z] => Ok([e, n, z]),
+        _ => Err(tr("een TIN-punt verwacht drie coördinaten", "a TIN point needs three coordinates").to_string()),
+    };
+    for p in children(def, "Pnts").flat_map(|pnts| children(pnts, "P")) {
+        let Some(id) = p.attribute("id").map(by_number) else { continue };
+        let [e, n, z] = match place(p) {
+            Ok(place) => place,
+            Err(why) => {
+                unreadable.insert(id, why);
+                continue;
+            }
+        };
+        let first = *corners.entry(id).or_insert([e, n, z]);
+        if first != [e, n, z] {
+            two_places.entry(id).or_insert([first, [e, n, z]]);
+        }
+    }
+    let mut faces = Vec::new();
+    let mut drawn = HashSet::new();
+    let (mut double, mut flat) = (0, 0);
+    let mut doubtful = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
+    for f in children(def, "Faces").flat_map(|group| children(group, "F")).filter(|f| f.attribute("i").map(by_number) != Some("1")) {
+        let text = text_of(f);
+        let named: Vec<&str> = text.split_whitespace().map(by_number).collect();
+        let Ok(triangle) = <[&str; 3]>::try_from(named.as_slice()) else {
+            return Err(trf!("vlak '{}' heeft {} punten in plaats van drie", "face '{}' has {} points instead of three", named.join(" "), named.len()));
+        };
+        if let Some(why) = triangle.iter().find_map(|id| unreadable.get(id)) {
+            return Err(why.clone());
+        }
+        doubtful.extend(triangle.into_iter().filter(|id| two_places.contains_key(id)).map(str::to_string));
+        unknown.extend(triangle.into_iter().filter(|id| !corners.contains_key(id)).map(str::to_string));
+        if let [Some(a), Some(b), Some(c)] = triangle.map(|id| corners.get(id)) {
+            let mut place = [a, b, c].map(|p| p.map(|v| (v * 1000.0).round() as i64));
+            place.sort_unstable();
+            if place[0] == place[1] || place[1] == place[2] {
+                flat += 1;
+            } else if drawn.insert(place) {
+                faces.push([*a, *b, *c]);
+            } else {
+                double += 1;
+            }
+        }
+    }
+    if !doubtful.is_empty() {
+        let named: Vec<String> = doubtful.into_iter().map(|id| match two_places[id.as_str()] {
+            [a, b] if a[2] != b[2] => trf!("{} (hoogte {} en {} m)", "{} (height {} and {} m)", id, n4(a[2]).with_decimal_mark(), n4(b[2]).with_decimal_mark()),
+            _ => id,
+        }).collect();
+        return Err(trf!("het bestand geeft een puntnummer twee verschillende plaatsen: {}", "the file gives one point number two different places: {}", first_few(&named, ", ")));
+    }
+    if !unknown.is_empty() {
+        let named: Vec<String> = unknown.into_iter().collect();
+        return Err(trf!("driehoeken verwijzen naar een punt dat niet in het bestand staat: {}", "triangles refer to a point that is not in the file: {}", first_few(&named, ", ")));
+    }
+    if faces.is_empty() {
+        return Err(tr("er staan geen zichtbare driehoeken in", "it holds no visible triangles").into());
+    }
+    let mut notes = Vec::new();
+    if double > 0 {
+        notes.push(trf!("dubbele driehoeken, één keer geteld: {}", "double triangles, counted once: {}", double));
+    }
+    if flat > 0 {
+        notes.push(trf!("vlakken zonder oppervlakte, weggelaten: {}", "faces without an area, left out: {}", flat));
+    }
+    Ok((faces, notes))
+}
+
+fn ring_of(boundary: roxmltree::Node, unit: f64) -> Result<Vec<XY>, String> {
+    let (list, size) = match (child(boundary, "PntList2D"), child(boundary, "PntList3D")) {
+        (Some(list), _) => (list, 2),
+        (None, Some(list)) => (list, 3),
+        (None, None) => return Err(crate::lang::tr("er staan geen punten in", "it holds no points").into()),
+    };
+    let values = numbers(&text_of(list), unit)?;
+    if values.len() % size != 0 {
+        return Err(crate::lang::tr("er ontbreekt een coördinaat", "a coordinate is missing").into());
+    }
+    let ring: Vec<XY> = values.chunks_exact(size).map(|p| [p[1], p[0]]).collect();
+    if ring.iter().map(|p| p.map(f64::to_bits)).collect::<HashSet<_>>().len() < 3 {
+        return Err(crate::lang::tr("er zijn minstens drie verschillende punten nodig", "it needs at least three different points").into());
+    }
+    Ok(ring)
+}
+
+fn bounds(points: &[XY]) -> [XY; 2] {
+    points.iter().fold([[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]], |[low, high], p| [[low[0].min(p[0]), low[1].min(p[1])], [high[0].max(p[0]), high[1].max(p[1])]])
+}
+
+fn pieces_in_voids(triangle: &[XY; 3], voids: &[Vec<XY>], islands: &[Vec<XY>]) -> Vec<(XY, f64)> {
+    let from = triangle[0];
+    let near = move |p: &XY| [p[0] - from[0], p[1] - from[1]];
+    let [[left, bottom], [right, top]] = bounds(&triangle.map(|p| near(&p)));
+    let sides: Vec<(usize, XY, XY)> = std::iter::once(&triangle[..]).chain(voids.iter().chain(islands).map(Vec::as_slice)).enumerate()
+        .flat_map(|(ring, points)| points.iter().zip(points.iter().cycle().skip(1)).map(move |(a, b)| (ring, near(a), near(b))))
+        .filter(|(_, a, b)| a[0].max(b[0]) > left && a[0].min(b[0]) < right && a[1].min(b[1]) <= top)
+        .collect();
+    let beside: Vec<&(usize, XY, XY)> = sides.iter().filter(|(_, a, b)| a[1].max(b[1]) > bottom).collect();
+    let mut cuts = vec![left, right];
+    for (i, (_, a, b)) in beside.iter().enumerate() {
+        cuts.extend([a[0], b[0]]);
+        for (_, c, d) in &beside[i + 1..] {
+            let (r, s) = ([b[0] - a[0], b[1] - a[1]], [d[0] - c[0], d[1] - c[1]]);
+            let t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / (r[0] * s[1] - r[1] * s[0]);
+            if (0.0..=1.0).contains(&t) {
+                cuts.push(a[0] + r[0] * t);
+            }
+        }
+    }
+    cuts.retain(|x| (left..=right).contains(x));
+    cuts.sort_by(f64::total_cmp);
+    let mut pieces = Vec::new();
+    for strip in cuts.windows(2).filter(|strip| strip[1] > strip[0]) {
+        let middle = (strip[0] + strip[1]) / 2.0;
+        let mut crossed: Vec<(f64, usize)> = sides.iter()
+            .filter(|(_, a, b)| (a[0] > middle) != (b[0] > middle))
+            .map(|(ring, a, b)| (a[1] + (b[1] - a[1]) * (middle - a[0]) / (b[0] - a[0]), *ring))
+            .collect();
+        crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut inside = vec![false; 1 + voids.len() + islands.len()];
+        for piece in crossed.windows(2) {
+            let [(low, ring), (high, _)] = piece else { continue };
+            inside[*ring] = !inside[*ring];
+            let (of_voids, of_islands) = inside[1..].split_at(voids.len());
+            if high > low && inside[0] && of_voids.contains(&true) && !of_islands.contains(&true) {
+                pieces.push(([middle + from[0], (low + high) / 2.0 + from[1]], (high - low) * (strip[1] - strip[0])));
+            }
+        }
+    }
+    pieces
+}
+
+fn on_the_edge(p: XY, ring: &[XY]) -> bool {
+    const ROUNDING: f64 = 0.005;
+    ring.iter().zip(ring.iter().cycle().skip(1)).any(|(a, b)| segment_distance(p, *a, *b) < ROUNDING)
+}
+
+fn covered_voids(surf: roxmltree::Node, faces: &[[P3; 3]], unit: f64) -> Vec<String> {
+    let (mut voids, mut islands, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for boundary in children(surf, "SourceData").flat_map(|d| children(d, "Boundaries")).flat_map(|b| children(b, "Boundary")) {
+        let rings = match boundary.attribute("bndType") {
+            Some("void") => &mut voids,
+            Some("island") => &mut islands,
+            _ => continue,
+        };
+        match ring_of(boundary, unit) {
+            Ok(ring) => rings.push(ring),
+            Err(why) => notes.push(trf!("een uitsparing is niet te lezen en dus niet gecontroleerd: {}", "a void cannot be read, so it is not checked: {}", why)),
+        }
+    }
+    let outlines: Vec<[XY; 3]> = faces.iter().map(|face| face.map(|p| [p[0], p[1]])).collect();
+    let covered_in = |voids: &[Vec<XY>]| {
+        let boxes: Vec<[XY; 2]> = voids.iter().map(|void| bounds(void)).collect();
+        outlines.iter()
+            .filter(|outline| {
+                let [low, high] = bounds(*outline);
+                boxes.iter().any(|[from, to]| (0..2).all(|axis| from[axis] < high[axis] && to[axis] > low[axis]))
+            })
+            .flat_map(|outline| pieces_in_voids(outline, voids, &islands))
+            .collect::<Vec<_>>()
+    };
+    voids.retain(|void| {
+        let pieces = covered_in(std::slice::from_ref(void));
+        pieces.iter().map(|(_, area)| area).sum::<f64>() > area_centroid(void).0.abs() / 2.0
+            || pieces.iter().any(|(middle, _)| !std::iter::once(void).chain(&islands).any(|ring| on_the_edge(*middle, ring)))
+    });
+    if !voids.is_empty() {
+        let covered: f64 = covered_in(&voids).iter().map(|(_, area)| area).sum();
+        notes.push(trf!(
+            "het bestand geeft een uitsparing op die nog door driehoeken is bedekt; die {} m² telt mee in het volume",
+            "the file gives a void that triangles still cover; those {} m² count in the volume",
+            super::corridor::num(covered, if covered < 1.0 { 3 } else { 1 })
+        ));
+    }
+    notes
+}
+
+fn station_equation(e: roxmltree::Node, unit: f64) -> Result<(f64, f64), String> {
+    let needed = |name: &str| number_attr(e, name, unit)?.ok_or_else(|| trf!("{} ontbreekt", "{} is missing", name));
+    let at = needed("staInternal")?;
+    let ahead = needed("staAhead")?;
+    number_attr(e, "staBack", unit)?;
+    match e.attribute("staIncrement").map(str::trim) {
+        None | Some("increasing" | "decreasing") => Ok((at, ahead)),
+        Some(other) => Err(trf!("ongeldig staIncrement: '{}'", "invalid staIncrement: '{}'", other)),
+    }
+}
+
+fn left_out_of(al: roxmltree::Node, geom: roxmltree::Node, unit: f64) -> Vec<String> {
+    use crate::lang::tr;
+    let mut unsupported: Vec<String> = geom.children()
+        .filter(|g| g.is_element() && !matches!(local(g), "Line" | "Curve" | "Spiral" | "Feature"))
+        .map(|g| trf!("een deel van de lijn ({})", "a part of the line ({})", local(&g)))
+        .collect();
+    unsupported.sort();
+    unsupported.dedup();
+    let mut said = Vec::new();
+    let (mut equations, mut invalid) = (Vec::new(), Vec::new());
+    for e in children(al, "StaEquation") {
+        match station_equation(e, unit) {
+            Ok((at, ahead)) => equations.push(trf!("{} (loopt verder als {})", "{} (goes on as {})", super::station(at), super::station(ahead))),
+            Err(why) => invalid.push(why),
+        }
+    }
+    if !equations.is_empty() {
+        unsupported.push(trf!("stationssprong op {}", "station equation at {}", first_few(&equations, ", ")));
+    }
+    if !invalid.is_empty() {
+        said.push(trf!("ongeldige stationssprong, niet gebruikt: {}", "invalid station equation, not used: {}", first_few(&invalid, ", ")));
+    }
+    let other_spirals: BTreeSet<&str> = children(geom, "Spiral").filter_map(|g| g.attribute("spiType")).map(str::trim).filter(|kind| !kind.eq_ignore_ascii_case("clothoid")).collect();
+    if !other_spirals.is_empty() {
+        said.push(trf!("overgangsboog van een ander type ({}) gelezen als clothoïde; de lijn wijkt daar iets af", "transition curve of another type ({}) read as a clothoid; the line differs a little there", other_spirals.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    for profile in children(al, "Profile") {
+        for (element, what) in [("ProfAlign", tr("ontwerpprofiel", "design profile")), ("ProfSurf", tr("maaiveldprofiel", "ground profile"))] {
+            unsupported.extend(children(profile, element).map(|p| format!("{what} {}", p.attribute("name").unwrap_or_default()).trim_end().to_string()));
+        }
+    }
+    for (element, what) in [("CrossSects", tr("dwarsprofielen", "cross sections")), ("Superelevation", tr("verkanting", "superelevation")), ("Cant", tr("spoorverkanting", "cant"))] {
+        if child(al, element).is_some() {
+            unsupported.push(what.into());
+        }
+    }
+    if !unsupported.is_empty() {
+        said.insert(0, trf!("niet ingelezen, want dat kan nog niet: {}", "not read, because that is not supported yet: {}", unsupported.join(", ")));
+    }
+    said
+}
+
+fn gaps_in(segs: &[Seg], start: f64) -> Vec<String> {
+    let mut station = start;
+    segs.windows(2).filter_map(|pair| {
+        let (end, next) = (pair[0].at(pair[0].length()).0, pair[1].at(0.0).0);
+        let gap = (next[0] - end[0]).hypot(next[1] - end[1]);
+        station += pair[0].length();
+        let at = station;
+        station += gap;
+        (gap > JOINED).then(|| trf!("{} m op {}", "{} m at {}", n4(gap).with_decimal_mark(), super::station(at)))
+    }).collect()
+}
+
 pub fn parse(text: &str) -> Result<LandXml, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| crate::lang::tr_format!("geen geldige XML: {e}", "not valid XML: {e}"))?;
     let root = doc.root_element();
@@ -223,20 +522,16 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     }
     let unit = out.unit;
     let survey_points: Vec<_> = children(root, "CgPoints").flat_map(|set| set.descendants().filter(|n| n.is_element() && local(n) == "CgPoint")).collect();
-    let mut points = HashMap::new();
-    for p in &survey_points {
-        if let Some(name) = p.attribute("name").or(p.attribute("oID")) {
-            points.entry(name.trim().to_string()).or_insert(*p);
-        }
-    }
+    let points = NamedPoints::of(&survey_points, unit);
+    let mut unread_points = Vec::new();
     for p in survey_points {
         let parsed = (|| -> Result<(), String> {
         let v = point_values(p, unit, &points, 0)?;
         if !(2..=3).contains(&v.len()) {
-            return Err(crate::lang::tr("LandXML: CgPoint verwacht twee of drie coördinaten", "LandXML: CgPoint needs two or three coordinates").into());
+            return Err(crate::lang::tr("CgPoint verwacht twee of drie coördinaten", "CgPoint needs two or three coordinates").into());
         }
         let name = p.attribute("name").or(p.attribute("oID")).unwrap_or("").to_string();
-        if p.attribute("pntRef").is_some() && name.is_empty() && p.text().is_none_or(|text| text.trim().is_empty()) { return Ok(()); }
+        if p.attribute("pntRef").is_some() && name.is_empty() && text_of(p).trim().is_empty() { return Ok(()); }
         let code = p.attribute("code").or(p.attribute("desc")).unwrap_or("").to_string();
         out.points.push(SurveyPoint {
             name: if name.is_empty() { (out.points.len() + 1).to_string() } else { name },
@@ -247,63 +542,42 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         });
         Ok(())
         })();
-        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("LandXML: CgPoint {} overgeslagen: {error}", "LandXML: CgPoint {} skipped: {error}", p.attribute("name").or(p.attribute("pntRef")).unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
+        if let Err(error) = parsed { unread_points.push(format!("{} ({error})", p.attribute("name").or(p.attribute("pntRef")).unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
     }
     for surf in root.descendants().filter(|n| n.is_element() && local(n) == "Surface") {
-        let Some(def) = child(surf, "Definition") else { continue };
-        let parsed = (|| -> Result<(), String> {
-        let mut ids = std::collections::HashMap::new();
-        if let Some(pnts) = child(def, "Pnts") {
-            for p in children(pnts, "P") {
-                let v = point_values(p, unit, &points, 0)?;
-                if v.len() != 3 { return Err(crate::lang::tr("LandXML: TIN-punt verwacht drie coördinaten", "LandXML: a TIN point needs three coordinates").into()); }
-                if let Some(id) = p.attribute("id") {
-                    ids.insert(id.to_string(), [v[1], v[0], v[2]]);
-                }
+        let name = surf.attribute("name");
+        let (faces, notes) = match visible_triangles(surf, unit, &points) {
+            Ok(read) => read,
+            Err(error) => {
+                out.warnings.push(trf!("oppervlak {} overgeslagen: {}", "surface {} skipped: {}", name.unwrap_or(crate::lang::tr("zonder naam", "without a name")), error));
+                continue;
             }
+        };
+        let name = name.unwrap_or("Oppervlak").to_string();
+        let notes = notes.into_iter().chain(covered_voids(surf, &faces, unit));
+        out.warnings.extend(notes.map(|note| trf!("oppervlak {}: {}", "surface {}: {}", name, note)));
+        if surf.attribute("state").is_some_and(|s| s.eq_ignore_ascii_case("proposed")) {
+            out.proposed.push(name.clone());
         }
-        let mut faces = Vec::new();
-        if let Some(fs) = child(def, "Faces") {
-            for f in children(fs, "F") {
-                if f.attribute("i") == Some("1") {
-                    continue;
-                }
-                let t: Vec<&str> = f.text().unwrap_or("").split_whitespace().collect();
-                if t.len() >= 3 {
-                    if let (Some(a), Some(b), Some(c)) = (ids.get(t[0]), ids.get(t[1]), ids.get(t[2])) {
-                        faces.push([*a, *b, *c]);
-                    }
-                }
-            }
-        }
-        if !faces.is_empty() {
-            let name = surf.attribute("name").unwrap_or("Oppervlak").to_string();
-            if surf.attribute("state").is_some_and(|s| s.eq_ignore_ascii_case("proposed")) {
-                out.proposed.push(name.clone());
-            }
-            out.surface_dates.push(surface_dates(surf, &out.dates));
-            out.surfaces.push((name, faces));
-        }
-        Ok(())
-        })();
-        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("LandXML: Surface {} overgeslagen: {error}", "LandXML: Surface {} skipped: {error}", surf.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
+        out.surface_dates.push(surface_dates(surf, &out.dates));
+        out.surfaces.push((name, faces));
     }
     for al in root.descendants().filter(|n| n.is_element() && local(n) == "Alignment") {
-        let Some(geom) = child(al, "CoordGeom") else { continue };
         let parsed = (|| -> Result<(), String> {
+        let geom = child(al, "CoordGeom").ok_or(crate::lang::tr("er staat geen lijn in (CoordGeom)", "it holds no line (CoordGeom)"))?;
         let mut segs = Vec::new();
         let mut spirals = 0;
         for g in geom.children().filter(|c| c.is_element()) {
             if !matches!(local(&g), "Line" | "Curve" | "Spiral") { continue; }
             let start = en(child(g, "Start"), unit, &points)?;
             let end = en(child(g, "End"), unit, &points)?;
-            if start.is_none() || end.is_none() { return Err(crate::lang::tr_format!("LandXML: {} zonder Start of End", "LandXML: {} without Start or End", local(&g))); }
+            if start.is_none() || end.is_none() { return Err(crate::lang::tr_format!("{} zonder Start of End", "{} without Start or End", local(&g))); }
             match (local(&g), start, end) {
                 ("Line", Some(a), Some(b)) => segs.push(Seg::Line { a, b }),
                 ("Curve", Some(a), Some(b)) => {
-                    let c = en(child(g, "Center"), unit, &points)?.ok_or(crate::lang::tr("LandXML: Curve zonder Center", "LandXML: Curve without Center"))?;
+                    let c = en(child(g, "Center"), unit, &points)?.ok_or(crate::lang::tr("Curve zonder Center", "Curve without Center"))?;
                     let r = (a[0] - c[0]).hypot(a[1] - c[1]);
-                    if !r.is_finite() || r <= 0.0 { return Err(crate::lang::tr("LandXML: ongeldige boogstraal", "LandXML: invalid curve radius").into()); }
+                    if !r.is_finite() || r <= 0.0 { return Err(crate::lang::tr("ongeldige boogstraal", "invalid curve radius").into()); }
                     let a0 = (a[1] - c[1]).atan2(a[0] - c[0]);
                     let a1 = (b[1] - c[1]).atan2(b[0] - c[0]);
                     let ccw = g.attribute("rot") != Some("cw");
@@ -317,7 +591,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 }
                 ("Spiral", Some(a), Some(b)) => {
                     let len = number_attr(g, "length", unit)?.unwrap_or_else(|| (b[0] - a[0]).hypot(b[1] - a[1]));
-                    if !len.is_finite() || len <= 0.0 { return Err(crate::lang::tr("LandXML: ongeldige spiraallengte", "LandXML: invalid spiral length").into()); }
+                    if !len.is_finite() || len <= 0.0 { return Err(crate::lang::tr("ongeldige spiraallengte", "invalid spiral length").into()); }
                     let left = if g.attribute("rot") == Some("cw") { -1.0 } else { 1.0 };
                     let k = |attr: &str| -> Result<f64, String> {
                         match g.attribute(attr).map(str::trim) {
@@ -328,7 +602,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                     };
                     let (k0, k1) = (k("radiusStart")?, k("radiusEnd")?);
                     let turn = if k0 * k1 >= 0.0 { (k0 + k1).abs() / 2.0 * len } else { (k0 * k0 + k1 * k1) / (2.0 * (k0.abs() + k1.abs())) * len };
-                    if turn > 2.0 * PI { return Err(crate::lang::tr("LandXML: overgangsboog draait meer dan een volle slag", "LandXML: spiral turns more than a full circle").into()); }
+                    if turn > 2.0 * PI { return Err(crate::lang::tr("overgangsboog draait meer dan een volle slag", "spiral turns more than a full circle").into()); }
                     let dir = match en(child(g, "PI"), unit, &points)? {
                         Some(pi) if (pi[0] - a[0]).hypot(pi[1] - a[1]) > 1e-9 => (pi[1] - a[1]).atan2(pi[0] - a[0]),
                         _ => {
@@ -336,27 +610,39 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                             (b[1] - a[1]).atan2(b[0] - a[0]) - l[1].atan2(l[0])
                         }
                     };
-                    if !dir.is_finite() || !k0.is_finite() || !k1.is_finite() { return Err(crate::lang::tr("LandXML: niet-eindige spiraalgegevens", "LandXML: spiral data is not finite").into()); }
+                    if !dir.is_finite() || !k0.is_finite() || !k1.is_finite() { return Err(crate::lang::tr("niet-eindige spiraalgegevens", "spiral data is not finite").into()); }
                     segs.push(Seg::Spiral { a, dir, len, k0, k1 });
                     spirals += 1;
                 }
                 _ => {}
             }
         }
-        if !segs.is_empty() {
-            out.alignments.push(XmlAlignment {
-                name: al.attribute("name").unwrap_or("As").to_string(),
-                start: number_attr(al, "staStart", unit)?.unwrap_or(0.0),
-                segs,
-                spirals,
-            });
+        if segs.is_empty() { return Err(crate::lang::tr("er staat geen rechte, boog of overgangsboog in", "it holds no line, curve or spiral").into()); }
+        let name = al.attribute("name").unwrap_or("As").to_string();
+        let start = number_attr(al, "staStart", unit)?.unwrap_or(0.0);
+        out.warnings.extend(left_out_of(al, geom, unit).into_iter().map(|what| trf!("as {}: {}", "alignment {}: {}", name, what)));
+        let gaps = gaps_in(&segs, start);
+        if !gaps.is_empty() {
+            out.warnings.push(trf!("as {}: de delen sluiten niet aan; een rechte vult het gat: {}", "alignment {}: the parts do not meet; a straight line fills the gap: {}", name, first_few(&gaps, ", ")));
         }
+        out.alignments.push(XmlAlignment { name, start, segs, spirals });
         Ok(())
         })();
-        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("LandXML: Alignment {} overgeslagen: {error}", "LandXML: Alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
+        if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("as {} overgeslagen: {error}", "alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
+    }
+    let feature_lines: Vec<&str> = root.descendants().filter(|n| n.is_element() && local(n) == "PlanFeature").map(|n| n.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name"))).collect();
+    if !feature_lines.is_empty() {
+        out.warnings.push(trf!("lijnen die nog niet worden gelezen (PlanFeature): {}", "lines that are not read yet (PlanFeature): {}", first_few(&feature_lines, ", ")));
+    }
+    if !unread_points.is_empty() {
+        out.warnings.push(trf!("punten overgeslagen: {}", "points skipped: {}", first_few(&unread_points, ", ")));
     }
     if out.points.is_empty() && out.surfaces.is_empty() && out.alignments.is_empty() {
-        return Err(crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file").into());
+        return Err(if out.warnings.is_empty() {
+            crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file").into()
+        } else {
+            trf!("er is niets ingelezen: {}", "nothing was read: {}", out.warnings.join("; "))
+        });
     }
     if let Some(crs) = child(root, "CoordinateSystem") {
         out.stated_systems = stated_systems(crs);
@@ -368,6 +654,10 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         }
     }
     Ok(out)
+}
+
+fn left_out_note(warnings: &[String]) -> String {
+    if warnings.is_empty() { String::new() } else { trf!(" Let op: {}.", " Note: {}.", warnings.join("; ")) }
 }
 
 fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, bool, super::levering::Dates)> {
@@ -395,10 +685,11 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(n) = design.iter().find(|n| !x.surfaces.iter().any(|(s, _)| s.eq_ignore_ascii_case(n))) {
         return Err(trf!(
-            "ONTWERP: geen oppervlak '{}' in dit bestand (wel: {})",
-            "ONTWERP: no surface '{}' in this file (there are: {})",
+            "ONTWERP: geen oppervlak '{}' in dit bestand (wel: {}){}",
+            "ONTWERP: no surface '{}' in this file (there are: {}){}",
             n,
-            x.surfaces.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join(", ")
+            x.surfaces.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>().join(", "),
+            left_out_note(&x.warnings)
         ));
     }
     let given = ctx.given_system()?;
@@ -472,7 +763,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
     for a in &x.alignments {
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect() };
-        let (poly, spiral_data) = al.to_polyline_data(0.001 * ctx.f);
+        let (poly, spiral_data) = al.to_polyline_data(JOINED * ctx.f);
         let mut pairs = vec![("as", a.name.clone()), ("beginstation", format!("{:.3}", a.start)), ("lengte_m", format!("{:.3}", al.length() / ctx.f)), ("bron", file.clone())];
         pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
         let d = record(&pairs);
@@ -599,6 +890,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             own.iter().map(|(a, b, top)| trf!("{} en {} ({} ligt boven)", "{} and {} ({} lies on top)", a, b, top)).collect::<Vec<_>>().join(", ")
         ));
     }
+    super::api::note("waarschuwingen", x.warnings.clone());
+    after.push_str(&left_out_note(&x.warnings));
     Ok(refreshed.tell(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", "))))
 }
 
@@ -836,7 +1129,9 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
             x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\">\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start)));
             let mut station = a.start;
             for seg in &a.segs {
-                coord_geom_segment(&mut x, seg, station);
+                if n4(seg.length()) != "0" {
+                    coord_geom_segment(&mut x, seg, station);
+                }
                 station += seg.length();
             }
             x.push_str("      </CoordGeom>\n");
@@ -877,7 +1172,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         ));
         for l in lines {
             x.push_str(&format!("    <PlanFeature name=\"{}\" desc=\"{}\" state=\"proposed\">\n      <CoordGeom>\n", esc(&l.name), l.kind.label()));
-            for w in l.pts.windows(2) {
+            for w in l.pts.windows(2).filter(|w| nez(w[0]) != nez(w[1])) {
                 x.push_str(&format!("        <Line><Start>{}</Start><End>{}</End></Line>\n", nez(w[0]), nez(w[1])));
             }
             x.push_str("      </CoordGeom>\n    </PlanFeature>\n");
@@ -938,6 +1233,12 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
         parts.push(format!("{} corridor(s), {} {}", m.corridors.len(), m.corridors.iter().map(|c| c.lines.len()).sum::<usize>(), tr("kantlijnen", "feature lines")));
     }
     let mut warnings = Vec::new();
+    if m.crs.is_none() {
+        warnings.push(tr(
+            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie; stel die in met het stelsel van deze coördinaten (GIS → Locatie, of GIS_SITE) en exporteer opnieuw",
+            "the file does not state its coordinate system, because the drawing has no project location; set it in the system of these coordinates (GIS → Location, or GIS_SITE) and export again",
+        ).into());
+    }
     if let Some(warning) = m.ground_warning {
         warnings.push(warning);
     }
@@ -976,16 +1277,19 @@ mod tests {
             let options = super::super::CivielOptions { point_labels: false, ..Default::default() };
             crate::bridge::with_command_context(target, None, None, || import(&path, &options, &super::super::levering::Choice::Default, &[], &|_| {}).unwrap());
             let group = "LandXML B-XX-AM-AS-G B-XX-OG-GRENS-G B-XX-OG-HOOGTEPUNT-S B-XX-OG-TRIANGULATIE-G";
-            assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
+            assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "draw order", "end"]);
         });
     }
 
     const SITE: &str = include_str!("../../tests/fixtures/landxml/site.xml");
 
     #[test]
-    fn sol_unreadable_landxml_returns_the_complete_original_error() {
+    fn a_landxml_with_nothing_readable_says_why() {
         let text = "<LandXML><CgPoints><CgPoint name=\"bad\">bad</CgPoint></CgPoints></LandXML>";
-        assert_eq!(parse(text).unwrap_err(), crate::lang::tr("geen punten, oppervlakken of assen in dit LandXML-bestand", "no points, surfaces or alignments in this LandXML file"));
+        assert_eq!(parse(text).unwrap_err(), crate::lang::tr(
+            "er is niets ingelezen: punten overgeslagen: bad (ongeldig getal 'bad')",
+            "nothing was read: points skipped: bad (invalid number 'bad')",
+        ));
     }
 
     #[test]

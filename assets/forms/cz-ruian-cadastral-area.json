@@ -2,9 +2,9 @@
   "attribution": "© ČÚZK, CC BY 4.0",
   "axis_order": "auto",
   "check": {
-    "by": "checker-east18",
-    "checked": "2026-12-22T20:32:28.697326471+01:00",
-    "digest": "a429c938d1b7ba09",
+    "by": "checker-gap-109",
+    "checked": "2026-12-26T18:07:10.603604310+01:00",
+    "digest": "84837ecb7b1c5d8a",
     "expect": {
       "values": [
         {
@@ -21,7 +21,7 @@
         }
       ]
     },
-    "result": "1 objects, 6 pieces of evidence found",
+    "result": "1 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         -598212,
@@ -44,7 +44,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "agent-east",
+  "filled_by": "source-gap-lead",
   "form": 1,
   "id": "cz-ruian-cadastral-area",
   "label": {
@@ -78,10 +78,6 @@
       "properties.name": {
         "at": "field nazev",
         "says": "Název"
-      },
-      "status": {
-        "at": "layer",
-        "says": "KatastralniUzemi"
       }
     },
     "identifier": [
@@ -95,21 +91,22 @@
         "from": "kod"
       },
       "level": {
-        "value": "district"
+        "value": "cadastral_area"
       },
       "name": {
         "from": "nazev"
       }
-    },
-    "status": {
-      "all": "existing"
     }
   },
   "name": {
     "en": "Cadastral areas (Czechia, RÚIAN)"
   },
+  "note": {
+    "en": "The supplier does not state whether a border is still valid, so the status is unknown. Of a few cadastral areas it says there is no digital cadastral map yet (existujedigitalnimapa = 0).",
+    "nl": "De leverancier vermeldt niet of een grens nog geldt, dus de status is onbekend. Van enkele kadastrale gemeenten zegt hij dat er nog geen digitale kadasterkaart is (existujedigitalnimapa = 0)."
+  },
   "provider": "Český úřad zeměměřický a katastrální (ČÚZK)",
-  "revision": 1,
+  "revision": 2,
   "subject": "admin",
   "technique": "arcgis_layer",
   "terms": {

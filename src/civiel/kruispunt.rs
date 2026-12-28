@@ -7,7 +7,7 @@ use ocs_plugin_api::host::ExtendedDataRecord;
 
 use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment, Pvi};
-use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly};
+use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly, FoundType};
 use super::model3d::MeshBuilder;
 use super::terrein::{self, Tin, P3};
 use super::{record, station, v3, Ctx, Out};
@@ -148,6 +148,7 @@ fn profile_z(p: &[(f64, f64)], o: f64) -> f64 {
 pub struct Road {
     pub al: Alignment,
     pub asm: Assembly,
+    pub found: FoundType,
     pub pvis: Option<Vec<Pvi>>,
 }
 
@@ -406,16 +407,15 @@ fn shark_teeth(a: XY, b: XY, toward: XY, base: f64, height: f64, gap: f64) -> Ve
         .collect()
 }
 
-fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>) -> Result<Road, String> {
+fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>, meeting: Option<XY>, f: f64) -> Result<Road, String> {
     let (al, _, _) = as_profiel::axis(doc, Some(h))?;
-    let name = asm.map(str::to_string).or_else(|| corridor::assembly_of(doc, h, &al.name)).unwrap_or_else(|| "weg".into());
-    let asm = super::profieltype::find(&name)?;
+    let (asm, found) = corridor::section_of_the_road(doc, h, &al.name, asm, meeting.map(|p| al.station_offset(p).0 / f))?;
     let pvis = corridor::profile_of(doc, h, &al.name);
-    Ok(Road { al, asm, pvis })
+    Ok(Road { al, asm, found, pvis })
 }
 
 fn drawn_from<'a>(axes: &[Handle], roads: &'a [Road]) -> Vec<Source<'a>> {
-    axes.iter().flat_map(|h| [Source::Axis(*h), Source::Profile(*h)]).chain(roads.iter().map(|r| Source::Assembly(&r.asm))).collect()
+    axes.iter().flat_map(|h| [Source::Axis(*h), Source::Profile(*h)]).chain(roads.iter().map(|r| Source::Assembly(&r.found.assembly))).collect()
 }
 
 fn axis_label(al: &Alignment) -> String {
@@ -553,11 +553,13 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     let ctx = Ctx::new(&opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let doc = super::document(&["ontwerpprofiel", "corridor"], &[req.main, req.side])?;
-    let axes = [as_profiel::axis(&doc, Some(req.main))?.1, as_profiel::axis(&doc, Some(req.side))?.1];
-    let mut roads = [road_of(&doc, axes[0], req.main_asm.as_deref())?, road_of(&doc, axes[1], req.side_asm.as_deref())?];
+    let (main, side) = (as_profiel::axis(&doc, Some(req.main))?, as_profiel::axis(&doc, Some(req.side))?);
+    let axes = [main.1, side.1];
+    let meeting = crossings(&axis_points(&main.0, 0.5 * f, 60.0 * f), &axis_points(&side.0, 0.5 * f, 60.0 * f)).first().copied();
+    let crossing = meeting.map(|x| x.2);
+    let mut roads = [road_of(&doc, axes[0], req.main_asm.as_deref(), crossing, f)?, road_of(&doc, axes[1], req.side_asm.as_deref(), crossing, f)?];
     if req.auto_order {
-        let xs = crossings(&axis_points(&roads[0].al, 0.5 * f, 60.0 * f), &axis_points(&roads[1].al, 0.5 * f, 60.0 * f));
-        if let Some(x) = xs.first() {
+        if let Some(x) = meeting {
             let end = |s: f64, l: f64| s.abs().min((l - s).abs());
             let (e0, e1) = (end(x.0, roads[0].al.length()), end(x.1, roads[1].al.length()));
             let swap = if (e0 - e1).abs() < 5.0 * f { roads[1].al.length() > roads[0].al.length() } else { e0 < e1 };
@@ -759,7 +761,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     super::api::note("haaientanden", teeth);
     super::api::note("profieltypen", serde_json::json!([roads[0].asm.name, roads[1].asm.name]));
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb;
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb + &corridor::told_from_the_drawing(roads.iter().map(|road| &road.found));
     Ok(trf!(
         "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.{}",
         "{} ({} junction, {} arms, {} corners R {} m): {} triangles at {} m; the arms end at {} — build the corridors from there (VAN=/TOT=). {} entities.{}",
@@ -1035,17 +1037,18 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     }
     let doc = super::document(&["ontwerpprofiel", "corridor"], &req.axes)?;
     let axes = as_profiel::axes(&doc, &req.axes)?;
-    let roads: Vec<Road> = axes.iter().map(|h| road_of(&doc, *h, req.asm.as_deref())).collect::<Result<_, _>>()?;
     let c = match req.centre {
         Some(c) => c,
         None => {
-            if roads.len() < 2 {
+            let [first, second, ..] = axes.as_slice() else {
                 return Err(tr("geef MIDDEN=x,y of twee assen die elkaar kruisen", "give MIDDEN=x,y or two axes that cross").into());
-            }
-            let xs = crossings(&axis_points(&roads[0].al, 0.5 * f, 0.0), &axis_points(&roads[1].al, 0.5 * f, 0.0));
+            };
+            let line = |h: &Handle| as_profiel::axis(&doc, Some(*h)).map(|(al, _, _)| axis_points(&al, 0.5 * f, 0.0));
+            let xs = crossings(&line(first)?, &line(second)?);
             xs.first().map(|x| x.2).ok_or_else(|| tr("de eerste twee assen kruisen elkaar niet: geef MIDDEN=x,y", "the first two axes do not cross: give MIDDEN=x,y").to_string())?
         }
     };
+    let roads: Vec<Road> = axes.iter().map(|h| road_of(&doc, *h, req.asm.as_deref(), Some(c), f)).collect::<Result<_, _>>()?;
     progress(tr("Rotonde: geometrie…", "Roundabout: geometry…").into());
     let dims = req.dims.clone();
     let plan = plan_roundabout(c, &roads, &dims, f)?;
@@ -1225,7 +1228,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
     let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
-    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb;
+    let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb + &corridor::told_from_the_drawing(roads.iter().map(|road| &road.found));
     Ok(trf!(
         "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.{}",
         "{}: D = {} m, carriageway {} m, overrunnable strip {} m, {} arms; {} triangles, inner edge {} m, outer edge {} m ({} % outward); the arms end at {} — build the corridors from there. {} entities.{}",
@@ -1258,7 +1261,7 @@ mod tests {
     fn road(pis: &[XY], z: f64) -> Road {
         let al = Alignment::from_pis(pis, &[]).unwrap();
         let l = al.length();
-        Road { al, asm: street(), pvis: Some(vec![Pvi { s: 0.0, z, l: 0.0 }, Pvi { s: l, z, l: 0.0 }]) }
+        Road { al, asm: street(), found: FoundType::on_this_computer(street()), pvis: Some(vec![Pvi { s: 0.0, z, l: 0.0 }, Pvi { s: l, z, l: 0.0 }]) }
     }
 
     #[test]

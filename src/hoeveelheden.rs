@@ -1,13 +1,13 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::f64::consts::PI;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{BoundaryEdge, Hatch, HatchStyleType, Insert, Mesh};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use uuid::Uuid;
 
-use crate::civiel::as_profiel::{stands_for_axis, Alignment};
-use crate::lang::tr;
+use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
+use crate::lang::{tr, tr_format};
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
 use crate::things::record::{self, Read, Status};
@@ -28,10 +28,12 @@ pub struct Row {
     pub unstated: String,
     pub count: usize,
     pub length: f64,
+    pub perimeter: f64,
     pub area: f64,
     pub volume: Option<f64>,
     pub closed: usize,
     pub symbols: usize,
+    pub bodies: usize,
     pub duplicates: usize,
     pub duplicate_length: f64,
     pub klic_detail: bool,
@@ -45,6 +47,9 @@ impl Row {
     }
     pub fn nlcs(&self) -> bool {
         !self.group.is_empty()
+    }
+    fn has_an_object(&self) -> bool {
+        self.nlcs() || self.is_thing()
     }
     fn words(&self) -> bool {
         self.quantity_unit.is_empty() && matches!(self.element.as_str(), "T" | "M" | "L")
@@ -75,10 +80,13 @@ impl Row {
         if self.symbols > 0 && self.symbols == self.count {
             return (self.count as f64, "st");
         }
-        if self.element == "A" || (self.closed * 2 > self.count && self.area > 0.0) {
+        let measures = self.element != "T" && self.bodies * 2 < self.count;
+        if self.element == "A" || self.closed * 2 > self.count && self.area > 0.0 {
             (self.area, "m²")
-        } else if self.length > 0.0 && self.element != "T" {
+        } else if measures && self.length > 0.0 {
             (self.length, "m")
+        } else if measures && self.area > 0.0 {
+            (self.area, "m²")
         } else {
             (self.count as f64, "st")
         }
@@ -259,6 +267,14 @@ pub(crate) fn shape_key(e: &EntityType, f: f64) -> Option<Vec<i64>> {
             }
             (key.len() > 2).then_some(key)
         }
+        EntityType::Solid(s) => {
+            let mut corners = [&s.first_corner, &s.second_corner, &s.fourth_corner, &s.third_corner].map(|p| [mm(p.x), mm(p.y), mm(p.z), 0]).to_vec();
+            corners.dedup();
+            if corners.len() > 1 && corners.first() == corners.last() {
+                corners.pop();
+            }
+            Some(poly(9, corners, true))
+        }
         _ => None,
     }
 }
@@ -378,8 +394,140 @@ pub(crate) struct RoadLines {
     corridor: HashSet<Handle>,
     junction_edges: Vec<Corner>,
     returns: HashSet<Handle>,
-    axes: Vec<(Handle, Alignment)>,
+    along_a_counted_axis: HashSet<Handle>,
     unit: f64,
+}
+
+struct Course {
+    sections: Vec<Station>,
+    slack: f64,
+}
+
+struct Station {
+    point: [f64; 2],
+    heading: Option<Heading>,
+}
+
+#[derive(Clone, Copy)]
+enum Heading {
+    Along(f64),
+    AlongOrBack(f64),
+}
+
+struct Pass {
+    station: f64,
+    runs_as_drawn: Option<bool>,
+}
+
+struct EdgeLine<'a> {
+    layer: &'a str,
+    points: Vec<[f64; 2]>,
+}
+
+impl Course {
+    fn of(line: &EntityType, drawn_in_order: &BTreeMap<u64, Option<EdgeLine>>) -> Option<Course> {
+        let drawn = Alignment::from_entity(line)?;
+        let slack = 1e-5 * drawn.length();
+        let points: Vec<[f64; 2]> = drawn.seg_starts().into_iter().chain([drawn.length()]).map(|s| drawn.at(s).0).collect();
+        let apart = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| distance(*p, *q) > slack);
+        let square_to = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).atan2(b[0] - a[0]) + FRAC_PI_2;
+        let own = line.common().handle.value();
+        let mut edges: Vec<&EdgeLine> = drawn_in_order.range(..own).rev().map_while(|(_, edge)| edge.as_ref()).collect();
+        edges.reverse();
+        edges.extend(drawn_in_order.range(own + 1..).map_while(|(_, edge)| edge.as_ref()));
+        edges.retain(|edge| apart(&edge.points, &points) && mostly_lies_square_to(&points, &edge.points.iter().zip(&points).map(|(edge, point)| square_to(*point, *edge)).collect::<Vec<_>>()));
+        let left_and_right = edges.iter().enumerate().find_map(|(i, left)| edges[i + 1..].iter().find(|right| right.layer == left.layer && apart(&left.points, &right.points)).map(|right| (left, right)));
+        let heading = |i: usize| match left_and_right {
+            Some((left, right)) => Some(Heading::Along(square_to(left.points[i], right.points[i]))),
+            None => edges.first().map(|edge| Heading::AlongOrBack(square_to(points[i], edge.points[i]))),
+        };
+        Some(Course { sections: points.iter().enumerate().map(|(i, point)| Station { point: *point, heading: heading(i) }).collect(), slack })
+    }
+
+    fn follows(&self, axis: &Alignment, unit: f64) -> bool {
+        (self.is_passed_in_order(axis, 1.0) || self.is_passed_in_order(axis, -1.0)) && self.has_a_section_at_every_change(axis, unit)
+    }
+
+    fn is_passed_in_order(&self, axis: &Alignment, way: f64) -> bool {
+        const STRAIGHT: f64 = 1.0;
+        const JUST_UNDER_HALF_A_TURN: f64 = 1.5;
+        let length = axis.length();
+        let closed = distance(axis.at(0.0).0, axis.at(length).0) <= self.slack;
+        let Some((first, rest)) = self.sections.split_first() else { return false };
+        self.passes(first, axis, way).into_iter().any(|start| {
+            let further = |s: f64| if closed && s - start.station <= self.slack { s - start.station + length } else { s - start.station };
+            let mut last = Pass { station: 0.0, ..start };
+            self.sections.iter().zip(rest).all(|(here, section)| {
+                let ahead = self.passes(section, axis, way).into_iter().map(|pass| Pass { station: further(pass.station), ..pass });
+                let Some(next) = ahead.filter(|pass| pass.station > last.station).min_by(|a, b| a.station.total_cmp(&b.station)) else { return false };
+                let longest_by_chord = match last.runs_as_drawn {
+                    Some(true) => f64::INFINITY,
+                    Some(false) => STRAIGHT,
+                    None => JUST_UNDER_HALF_A_TURN,
+                };
+                let goes_there = next.station - last.station <= longest_by_chord * distance(here.point, section.point) + self.slack;
+                last = next;
+                goes_there
+            })
+        })
+    }
+
+    fn passes(&self, section: &Station, axis: &Alignment, way: f64) -> Vec<Pass> {
+        const COSINE_OF_THE_SAME_HEADING: f64 = 1.0 - 5e-7;
+        let pass = |(start, seg): (f64, &Seg)| {
+            let (s, _, away) = seg.project(section.point);
+            let direction = seg.at(s).1 + if way < 0.0 { PI } else { 0.0 };
+            let turned = section.heading.map(|(Heading::Along(heading) | Heading::AlongOrBack(heading))| (direction - heading).cos());
+            let runs_as_drawn = turned.filter(|_| matches!(section.heading, Some(Heading::Along(_)))).map(|cosine| cosine > 0.0);
+            (away <= self.slack && turned.is_none_or(|cosine| cosine.abs() >= COSINE_OF_THE_SAME_HEADING)).then_some(Pass { station: way * (start + s), runs_as_drawn })
+        };
+        axis.seg_starts().into_iter().zip(&axis.segs).filter_map(pass).collect()
+    }
+
+    fn has_a_section_at_every_change(&self, axis: &Alignment, unit: f64) -> bool {
+        const SECTIONS_MERGE_WITHIN_M: f64 = 0.06;
+        const SECTIONS_MERGE_WITHIN_INTERVAL: f64 = 1e-3;
+        let interval = self.sections.windows(2).map(|pair| distance(pair[0].point, pair[1].point)).fold(0.0, f64::max);
+        let near = SECTIONS_MERGE_WITHIN_M * unit + SECTIONS_MERGE_WITHIN_INTERVAL * interval;
+        let stations: Vec<f64> = self.sections.iter().map(|section| axis.station_offset(section.point).0).collect();
+        let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
+        let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        axis.marks().iter().filter(|mark| first < mark.s && mark.s < last).all(|mark| {
+            let change = axis.at(mark.s).0;
+            self.sections.iter().any(|section| distance(section.point, change) <= near)
+        })
+    }
+}
+
+fn mostly_lies_square_to(points: &[[f64; 2]], headings: &[f64]) -> bool {
+    const SPIRAL_LEANS_PER_TURN: f64 = 0.4;
+    const NEARLY: f64 = 2e-3;
+    let within_half_a_turn = |angle: f64| angle.sin().atan2(angle.cos()).abs();
+    let square = points.windows(2).zip(headings.windows(2)).filter(|(ends, headings)| {
+        let chord = (ends[1][1] - ends[0][1]).atan2(ends[1][0] - ends[0][0]);
+        let leans = within_half_a_turn(headings[0] + headings[1] - 2.0 * chord);
+        leans <= SPIRAL_LEANS_PER_TURN * within_half_a_turn(headings[1] - headings[0]) + NEARLY
+    });
+    2 * square.count() >= headings.len() - 1
+}
+
+fn along_a_counted_axis(doc: &CadDocument, axes: &[(Handle, Alignment)], drawn_again: &[(&EntityType, Option<Handle>)], unit: f64) -> HashSet<Handle> {
+    let (of_a_counted_axis, others): (Vec<_>, Vec<_>) = drawn_again.iter().partition(|(_, made_for)| axes.iter().any(|(axis, _)| Some(*axis) == *made_for));
+    let edge_line = |e: &EntityType| match e {
+        EntityType::Polyline3D(line) if !on_the_axis_layer(e) && crate::object_data::data(e).is_empty() => Some(line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect()),
+        _ => None,
+    };
+    let drawn_in_order: BTreeMap<u64, Option<EdgeLine>> = if others.is_empty() || axes.is_empty() {
+        BTreeMap::new()
+    } else {
+        doc.model_space_entities().map(|e| (e.common().handle.value(), edge_line(e).map(|points| EdgeLine { layer: &e.common().layer, points }))).collect()
+    };
+    let along = others.into_iter().filter(|(line, _)| Course::of(line, &drawn_in_order).is_some_and(|course| axes.iter().any(|(_, axis)| course.follows(axis, unit))));
+    of_a_counted_axis.into_iter().chain(along).map(|(line, _)| line.common().handle).collect()
+}
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 fn is_on_object(e: &EntityType, group: &str, object: &str) -> bool {
@@ -398,13 +546,19 @@ fn captioned_section_types(doc: &CadDocument) -> HashSet<&str> {
 impl RoadLines {
     pub(crate) fn of(doc: &CadDocument, unit: f64, counted: &dyn Fn(&EntityType) -> bool) -> RoadLines {
         let corridor = crate::bridge::index_read().into_iter().filter(|(kind, ..)| kind == "corridor").flat_map(|(_, _, hs)| hs).collect();
-        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), axes: Vec::new(), unit };
+        let mut lines = RoadLines { paved: HashSet::new(), kerbs: HashSet::new(), corridor, junction_edges: Vec::new(), returns: HashSet::new(), along_a_counted_axis: HashSet::new(), unit };
         let mut arcs = Vec::new();
         let mut loose = Vec::new();
+        let mut axes = Vec::new();
+        let mut drawn_again = Vec::new();
         for e in doc.model_space_entities().filter(|e| counted(e)) {
             let fields = crate::object_data::data(e);
-            if on_the_axis_layer(e) && !stands_for_axis(e) {
-                lines.axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+            if on_the_axis_layer(e) {
+                if stands_for_axis(e) {
+                    drawn_again.push((e, fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok())));
+                } else {
+                    axes.extend(Alignment::from_entity(e).map(|axis| (e.common().handle, axis)));
+                }
             }
             match road(e, &fields) {
                 Some(Road::Layer(_)) => {
@@ -427,6 +581,7 @@ impl RoadLines {
                 loose.push(e);
             }
         }
+        lines.along_a_counted_axis = along_a_counted_axis(doc, &axes, &drawn_again, unit);
         lines.returns = return_lines(&arcs, &loose, 0.001 * unit).drawn;
         lines
     }
@@ -439,17 +594,8 @@ impl RoadLines {
         self.corridor.contains(&e.common().handle) || self.returns.contains(&e.common().handle)
     }
 
-    fn follows_a_counted_axis(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
-        if !stands_for_axis(e) || !on_the_axis_layer(e) {
-            return false;
-        }
-        let made_for = fields.get("as_handle").and_then(|handle| crate::civiel::api::parse_handle(handle).ok());
-        self.axes.iter().any(|(axis, _)| Some(*axis) == made_for)
-            || Alignment::from_entity(e).is_some_and(|line| self.axes.iter().any(|(_, axis)| line.runs_along(axis)))
-    }
-
     fn drawn_elsewhere(&self, e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
-        if self.follows_a_counted_axis(e, fields) {
+        if self.along_a_counted_axis.contains(&e.common().handle) {
             return true;
         }
         let layer = &e.common().layer;
@@ -573,7 +719,7 @@ pub fn measure(e: &EntityType) -> (f64, f64, bool) {
         EntityType::Solid(s) => {
             let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner];
             let pts: Vec<([f64; 2], f64)> = c.iter().map(|p| ([p.x, p.y], 0.0)).collect();
-            (0.0, ring_measure(&pts, true).1, true)
+            ring_measure(&pts, true)
         }
         _ => (0.0, 0.0, false),
     }
@@ -904,6 +1050,10 @@ impl<'a> Drawn<'a> {
         Drawn { round: None, handle, reach: ring_measure(&edge.ring, true).0 / 2.0, edge, around }
     }
 
+    fn length(&self) -> f64 {
+        2.0 * self.reach
+    }
+
     fn is_same_as(&self, other: &Drawn, f: f64) -> bool {
         self.is_followed_by(&other.edge, f) || other.is_followed_by(&self.edge, f)
     }
@@ -966,12 +1116,14 @@ fn take_off_holes<'a>(doc: &CadDocument, entities: impl Iterator<Item = &'a Enti
             found.leave_out(hole.outline, &ring, f);
             *found.net.entry(hole.outline).or_insert_with(|| area(hole.outline)) -= area(hole.handle);
         }
+        found.areas_with_holes.extend([hole.outline, hole.handle]);
         found.holes.insert(hole.handle);
     }
 }
 
 struct Area<'a> {
     object: &'a [String; 4],
+    hatch: Handle,
     edge: Drawn<'a>,
     counted_by: Handle,
     islands: Vec<Drawn<'a>>,
@@ -980,6 +1132,43 @@ struct Area<'a> {
 impl Area<'_> {
     fn filled(&self) -> f64 {
         without(self.islands.iter().map(|island| island.edge.area), self.edge.edge.area)
+    }
+
+    fn without_an_outline(&self, edge: &Drawn) -> f64 {
+        if edge.handle == self.hatch { edge.length() } else { 0.0 }
+    }
+
+    fn is_a_line(&self) -> bool {
+        let [_, _, group, object] = self.object;
+        nlcs::is_a_line(group, object)
+    }
+}
+
+struct FilledIslands {
+    open: Vec<Vec<usize>>,
+    fillers: HashSet<usize>,
+}
+
+impl FilledIslands {
+    fn among(parts: &[Area], f: f64) -> Self {
+        let mut by_size: HashMap<&[String; 4], Vec<usize>> = HashMap::new();
+        for (i, part) in parts.iter().enumerate() {
+            by_size.entry(part.object).or_default().push(i);
+        }
+        let area = |i: usize| parts[i].edge.edge.area;
+        by_size.values_mut().for_each(|of_one_object| of_one_object.sort_by(|a, b| area(*a).total_cmp(&area(*b))));
+        let mut fillers = HashSet::new();
+        let mut is_open = |part: &Area, island: &Drawn| {
+            let of_one_object = &by_size[part.object];
+            let (least, most) = (island.edge.area * (1.0 - 2.0 * LOST_BETWEEN_CORNERS), island.edge.area * (1.0 + 2.0 * LOST_BETWEEN_CORNERS));
+            let from = of_one_object.partition_point(|i| area(*i) < least);
+            let as_large = of_one_object[from..].iter().copied().take_while(|i| area(*i) <= most);
+            let filler = as_large.filter(|i| parts[*i].hatch != part.hatch).find(|i| parts[*i].edge.is_same_as(island, f));
+            fillers.extend(filler);
+            filler.is_none()
+        };
+        let open = parts.iter().map(|part| (0..part.islands.len()).filter(|i| is_open(part, &part.islands[*i])).collect()).collect();
+        FilledIslands { open, fillers }
     }
 }
 
@@ -1027,7 +1216,7 @@ fn touch(a: [f64; 4], b: [f64; 4], slack: f64) -> bool {
     (0..2).all(|axis| a[axis] <= b[axis + 2] + slack && b[axis] <= a[axis + 2] + slack)
 }
 
-fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> HashMap<Handle, f64> {
+fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityType>, hatched: impl Fn(Handle) -> bool, f: f64) -> Vec<Option<(Handle, f64)>> {
     let mut by_object: HashMap<[String; 4], Vec<&EntityType>> = parts.iter().map(|part| (part.object.clone(), Vec::new())).collect();
     for e in entities {
         if let Some(drawn) = by_object.get_mut(&object_drawn_by(e)) {
@@ -1043,21 +1232,18 @@ fn hatched_within<'a>(parts: &[Area], entities: impl Iterator<Item = &'a EntityT
             (!open.is_empty()).then_some((object, [open, hatched]))
         })
         .collect();
-    let mut within = HashMap::new();
-    for part in parts {
-        let Some([open, hatched]) = around.get(part.object) else { continue };
+    let within = |part: &Area| {
+        let [open, hatched] = around.get(part.object)?;
         let area = part.edge.edge.area;
         let nearest = |outlines: &[Around]| {
             let larger = outlines.partition_point(|around| around.outline.edge.area < area * (1.0 - LOST_BETWEEN_CORNERS));
             let holds = |around: &&Around| around.outline.handle != part.counted_by && around.holds(&part.edge.edge, f);
             outlines[larger..].iter().find(holds).map(|around| (around.outline.handle, around.outline.edge.area))
         };
-        let Some((outline, size)) = nearest(open) else { continue };
-        if nearest(hatched).is_none_or(|(_, nearer)| nearer >= size) {
-            *within.entry(outline).or_default() += part.filled();
-        }
-    }
-    within
+        let (outline, size) = nearest(open)?;
+        nearest(hatched).is_none_or(|(_, nearer)| nearer >= size).then_some((outline, size))
+    };
+    parts.iter().map(within).collect()
 }
 
 struct Fills {
@@ -1065,8 +1251,10 @@ struct Fills {
     left_out: HashMap<Handle, u64>,
     drawn_twice: HashSet<Handle>,
     holes: HashSet<Handle>,
+    areas_with_holes: HashSet<Handle>,
     hatched_within: HashMap<Handle, f64>,
     hatched: HashMap<Handle, f64>,
+    without_an_outline: HashMap<Handle, f64>,
 }
 
 impl Fills {
@@ -1103,7 +1291,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
             by_object.entry(object_drawn_by(e)).or_default().push(drawn);
         }
     }
-    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new() };
+    let mut found = Fills { net: HashMap::new(), left_out: HashMap::new(), drawn_twice: HashSet::new(), holes: HashSet::new(), areas_with_holes: HashSet::new(), hatched_within: HashMap::new(), hatched: HashMap::new(), without_an_outline: HashMap::new() };
     let mut parts: Vec<Area> = Vec::new();
     let mut outlined: HashMap<Handle, usize> = HashMap::new();
     let mut without_outline: HashMap<_, Vec<([f64; 4], usize)>> = HashMap::new();
@@ -1119,7 +1307,10 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
             };
             on.into_iter().filter(|(outline, _)| counts_it(*outline)).collect()
         };
-        let measured = |edge: Edge, on: &[(Handle, f64)]| Drawn::by_hatch(*handle, Edge { area: on.first().map_or(edge.area, |(_, area)| *area), ..edge });
+        let measured = |edge: Edge, on: &[(Handle, f64)]| match on.first() {
+            Some((outline, area)) => Drawn::by_hatch(*outline, Edge { area: *area, ..edge }),
+            None => Drawn::by_hatch(*handle, edge),
+        };
         let loose = without_outline.entry((object, is_symbol)).or_default();
         let filled = filled_by(h);
         found.hatched.insert(*handle, area_of(&filled));
@@ -1156,7 +1347,7 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
                     own += 1;
                 }
             }
-            parts.push(Area { object, edge, counted_by: free.unwrap_or(*handle), islands: left_open });
+            parts.push(Area { object, hatch: *handle, edge, counted_by: free.unwrap_or(*handle), islands: left_open });
         }
         if own == 0 && areas > 0 {
             found.drawn_twice.insert(*handle);
@@ -1175,7 +1366,26 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
     }
     parts.retain(|part| !symbols.contains(&part.counted_by));
     let areas = entities.filter(|e| !symbols.contains(&e.common().handle));
-    found.hatched_within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
+    let within = hatched_within(&parts, areas, |outline| outlined.contains_key(&outline), f);
+    let islands = FilledIslands::among(&parts, f);
+    let mut hatched_of: HashMap<Handle, f64> = HashMap::new();
+    for (i, within) in within.iter().enumerate().filter(|(i, _)| !islands.fillers.contains(i)) {
+        if let Some((outline, _)) = within {
+            *hatched_of.entry(*outline).or_default() += parts[i].edge.edge.area;
+        }
+    }
+    for (i, (part, within)) in parts.iter().zip(within).enumerate() {
+        let open = || islands.open[i].iter().map(|island| &part.islands[*island]);
+        let fills_the_outline = within.is_some_and(|(outline, size)| hatched_of.get(&outline).is_some_and(|hatched| *hatched >= size * (1.0 - LOST_BETWEEN_CORNERS)));
+        if let Some((outline, _)) = within {
+            let left_open: f64 = if fills_the_outline { open().map(|island| island.edge.area).sum() } else { 0.0 };
+            *found.hatched_within.entry(outline).or_default() += part.filled() + left_open;
+        }
+        let has_edges_of_its_own = fills_the_outline || within.is_none() || part.is_a_line();
+        let is_an_edge = !fills_the_outline && !islands.fillers.contains(&i);
+        let edges = std::iter::once(&part.edge).filter(|_| is_an_edge).chain(open()).filter(|_| has_edges_of_its_own);
+        *found.without_an_outline.entry(part.counted_by).or_default() += edges.map(|edge| part.without_an_outline(edge)).sum::<f64>();
+    }
     let mut taken: HashSet<Handle> = outlined.into_keys().collect();
     for on in inner {
         if let Some((h, _)) = on.into_iter().find(|(h, _)| !taken.contains(h)) {
@@ -1412,11 +1622,18 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             row.symbols += pieces;
             continue;
         }
-        row.length += len / f;
+        let is_an_area = || matches!(e, EntityType::Hatch(_) | EntityType::Solid(_)) || fills.areas_with_holes.contains(&c.handle) || fills.holes.contains(&c.handle) || !nlcs::is_a_line(&row.group, &row.object);
+        if closed && is_an_area() {
+            row.perimeter += len / f;
+        } else {
+            row.length += len / f;
+        }
+        row.perimeter += fills.without_an_outline.get(&c.handle).unwrap_or(&0.0) / f;
         if fills.holes.contains(&c.handle) {
             continue;
         }
         row.count += 1;
+        row.bodies += usize::from(matches!(e, EntityType::Mesh(_)));
         if closed {
             row.closed += 1;
         }
@@ -1434,9 +1651,17 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     q
 }
 
+pub fn left_out_per_object(q: &Quantities) -> Option<String> {
+    const NAMED: usize = 3;
+    let layers: BTreeSet<&str> = q.rows.iter().filter(|r| r.is_quantity() && !r.has_an_object()).map(|r| r.layer.as_str()).collect();
+    let named = layers.iter().take(NAMED).copied().collect::<Vec<_>>().join(", ");
+    let more = if layers.len() > NAMED { format!(" (+{})", layers.len() - NAMED) } else { String::new() };
+    (!layers.is_empty()).then(|| tr_format!("Niet in deze lijst, want geen NLCS-laag: {named}{more}. Het CSV-bestand heeft ze wel", "Not in this list, because not on an NLCS layer: {named}{more}. The CSV file does have them"))
+}
+
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
-    for r in q.rows.iter().filter(|r| (r.nlcs() || r.is_thing()) && r.is_quantity()) {
+    for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity()) {
         let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
             layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
@@ -1454,10 +1679,12 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
         e.count += r.count;
         if !r.quantity_unit.is_empty() { e.quantity_unit = r.quantity_unit.clone(); }
         e.length += r.length;
+        e.perimeter += r.perimeter;
         e.area += r.area;
         if let Some(v) = r.volume { *e.volume.get_or_insert_default() += v; }
         e.closed += r.closed;
         e.symbols += r.symbols;
+        e.bodies += r.bodies;
         e.duplicates += r.duplicates;
         e.duplicate_length += r.duplicate_length;
         if r.element == "A" {
@@ -1501,6 +1728,7 @@ pub fn csv(q: &Quantities) -> String {
         format!("{} ({m})", tr("Dubbel", "Drawn twice")),
         tr("Materiaal", "Material").into(),
         format!("{} ({m3})", tr("Inhoud", "Volume")),
+        format!("{} ({m})", tr("Omtrek", "Perimeter")),
     ];
     let mut out = header.join(sep) + "\n";
     for r in q.rows.iter().filter(|r| r.is_quantity()) {
@@ -1519,6 +1747,7 @@ pub fn csv(q: &Quantities) -> String {
             n(Rule::Length, r.duplicate_length),
             field(&r.material),
             r.volume.map(|v| n(Rule::Area, looks.from_metres(v))).unwrap_or_default(),
+            n(Rule::Length, r.perimeter),
         ];
         out.push_str(&cells.join(sep));
         out.push('\n');
@@ -1534,8 +1763,8 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0];
-    let width = 214.0;
+    let cols = [0.0, 22.0, 110.0, 142.0, 164.0, 190.0, 222.0];
+    let width = 246.0;
     let row_h = 6.0;
     let mut g = Vec::new();
     let mut t = Vec::new();
@@ -1560,6 +1789,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         "status".into(),
         tr("aantal", "count").into(),
         format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)),
+        format!("{} ({})", tr("omtrek", "perimeter"), Rule::Length.unit(looks)),
         format!("{} ({})", tr("opp.", "area"), Rule::Area.unit(looks)),
     ];
     for (i, h) in header.iter().enumerate() {
@@ -1578,6 +1808,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
         text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
         text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
         text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);
+        text(cols[6] - 2.0, y, &n(Rule::Length, row.perimeter), TEXT_MM, true);
         text(width - 2.0, y, &n(Rule::Area, row.area), TEXT_MM, true);
     }
     let bottom = (rows.len() as f64 + 1.0) * row_h;
@@ -1730,7 +1961,7 @@ mod tests {
         assert!(measured.contains(&"B-OI-ZZ-GRENS_WERK-G") && measured.contains(&"B-OI-ZZ-GRENS-A"), "{measured:?}");
         let row = q.rows.iter().find(|r| r.layer == "B-OI-ZZ-GRENS-A").unwrap();
         assert!((row.area - 1500.0).abs() < 1e-6, "{row:?}");
-        assert!((row.length - 200.0).abs() < 1e-6, "{row:?}");
+        assert!((row.perimeter - 200.0).abs() < 1e-6, "{row:?}");
         let table = csv(&q);
         assert_eq!(table.lines().count(), 3, "the header and both boundaries: {table}");
         let objects: Vec<String> = per_object(&q).into_iter().filter(|r| !r.annotation()).map(|r| r.object).collect();
@@ -1894,6 +2125,105 @@ mod tests {
     }
 
     #[test]
+    fn what_goes_around_an_area_is_no_length_and_a_line_that_closes_stays_one() {
+        let around_an_area = ["VH-OPENVERHARDING_STRAATBAKSTEEN", "GK-BESCHOEIING_BETON", "OG-BEBOUWING", "OG-WATER_SLOOT", "KG-GRENS_PERCEEL", "FV-FAUNAPASSAGE_GELEIDING"].map(|object| (object, false));
+        let a_line = ["VH-KANTOPSLUITING_TROTTOIRBAND", "VH-GOOT_BSS_VOORKANT", "IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", "GR-HAAG", "GW-TALUD_TEEN", "BV-GELEIDECONSTRUCTIE_GELEIDERAIL", "KL-CCTV_KABEL", "KL-GAS_HD_PE", "VW-MARKERING_LANGS_STREEP_DOORGETROKKEN_015", "OG-HOOGTELIJN"].map(|object| (object, true));
+        for (layer, line_by_nature) in around_an_area.into_iter().chain(a_line).map(|(object, line)| (format!("N-WE-{object}-G"), line)).chain([("PLATEAU".to_string(), false)]) {
+            let mut doc = CadDocument::new();
+            let mut around = square(0.0);
+            around.common_mut().layer = layer.clone();
+            let _ = doc.add_entity(around);
+            assert_eq!(compute(&doc, 1.0, None).rows[0].main(), (100.0, "m²"), "{layer}");
+            let _ = doc.add_entity(line((0.0, 20.0), (1.235, 20.0), &layer));
+            let row = &compute(&doc, 1.0, None).rows[0];
+            let expected = if line_by_nature { (40.0 + 1.235, 0.0, 100.0) } else { (1.235, 40.0, 100.0) };
+            assert_eq!((row.length, row.perimeter, row.area), expected, "{layer}");
+        }
+    }
+
+    #[test]
+    fn a_hatch_has_a_perimeter_with_and_without_a_drawn_outline() {
+        let ring = |from: f64, to: f64| vec![[from, from], [to, from], [to, to], [from, to]];
+        let outline = |ring: &[[f64; 2]]| {
+            let mut p = LwPolyline::new();
+            ring.iter().for_each(|at| p.add_point_with_bulge(Vector2::new(at[0], at[1]), 0.0));
+            p.is_closed = true;
+            EntityType::LwPolyline(p)
+        };
+        let (outer, inner) = (ring(0.0, 10.0), ring(4.0, 6.0));
+        let hatch = EntityType::Hatch(Box::new(crate::plannen::hatch(&[outer.clone(), inner.clone()], true, 1.0)));
+        for outlines in [vec![], vec![outline(&outer)], vec![outline(&inner)], vec![outline(&outer), outline(&inner)]] {
+            let mut doc = CadDocument::new();
+            let drawn = outlines.len();
+            for mut e in outlines.into_iter().chain([hatch.clone()]) {
+                e.common_mut().layer = "PLATEAU".into();
+                let _ = doc.add_entity(e);
+            }
+            let row = &compute(&doc, 1.0, None).rows[0];
+            assert!((row.perimeter - 48.0).abs() < 1e-9 && (row.area - 96.0).abs() < 1e-9 && row.length == 0.0, "{drawn} outlines: {row:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_drawn_in_parts_has_the_perimeter_and_the_length_of_the_whole() {
+        let block = |[x0, y0, x1, y1]: [f64; 4]| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        let hatch = |rings: &[[f64; 4]]| EntityType::Hatch(Box::new(crate::plannen::hatch(&rings.iter().map(|ring| block(*ring)).collect::<Vec<_>>(), true, 1.0)));
+        let solid = EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(4.0, 0.0, 0.0), Vector3::new(0.0, 3.0, 0.0), Vector3::new(4.0, 3.0, 0.0)));
+        let triangle = |corners: [[f64; 2]; 3]| {
+            let [first, second, third] = corners.map(|[x, y]| Vector3::new(x, y, 0.0));
+            EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(first, second, third, third))
+        };
+        let ring = |around: [f64; 4]| crate::emit::polylines(&[(block(around), true)], "0", 1.0, None).remove(0);
+        let with_a_hole = |[outer, hole]: [Vec<[f64; 2]>; 2]| {
+            let area = crate::gis::vector::AreaId::of([&outer, &hole]);
+            let marked = |ring: Vec<[f64; 2]>, part: Part| {
+                let mut e = crate::emit::polylines(&[(ring, true)], "0", 1.0, None).remove(0);
+                part.mark(&mut e);
+                (e, "G")
+            };
+            vec![marked(outer, Part::Outline(area)), marked(hole, Part::Hole(area))]
+        };
+        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
+        let (paving, kerb, building) = ("N-WE-VH-OPENVERHARDING_TEGEL", "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND", "N-WE-OG-BEBOUWING");
+        let cases = [
+            ("two hatches that share an outline", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a kerb filled around a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 8.0, 96.0), "m²"),
+            ("a run of kerb with a filled piece beside it", kerb, vec![(line((0.0, 20.0), (30.0, 20.0), "0"), "G"), (hatch(&[[0.0, 0.0, 2.0, 2.0]]), "A")], (30.0, 8.0, 4.0), "m²"),
+            ("a solid", paving, vec![(solid.clone(), "A")], (0.0, 14.0, 12.0), "m²"),
+            ("a solid drawn twice", paving, vec![(solid.clone(), "A"), (solid, "A")], (0.0, 14.0, 12.0), "m²"),
+            ("two hatches that share an outline, one with a hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 48.0, 96.0), "m²"),
+            ("two hatches that share an outline, and one in the hole", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a kerb filled by two hatches, one with a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0], [1.0, 4.0, 3.0, 6.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (40.0, 8.0, 96.0), "m²"),
+            ("a hatch with an island, and one in the island", paving, vec![(hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A"), (hatch(&[[4.0, 4.0, 6.0, 6.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a drawn outline filled around an island, and one in the island", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A"), (hatch(&[[4.0, 4.0, 6.0, 6.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a kerb filled around a hole that is drawn as well", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A"), (ring([4.0, 4.0, 6.0, 6.0]), "G")], (40.0, 8.0, 96.0), "m²"),
+            ("a closed fence with a filled piece with an opening in it", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", vec![(square(0.0), "G"), (hatch(&[[2.0, 2.0, 8.0, 8.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 32.0, 100.0), "m²"),
+            ("a paved area with a filled piece with an opening in it", paving, vec![(square(0.0), "G"), (hatch(&[[2.0, 2.0, 8.0, 8.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
+            ("a garden wall", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_MUUR", vec![(square(0.0), "G")], (0.0, 40.0, 100.0), "m²"),
+            ("a row of piles", "N-WE-GK-BESCHOEIING_HOUT_PERKOENPALENRIJ", vec![(square(0.0), "G")], (0.0, 40.0, 100.0), "m²"),
+            ("a triangle drawn twice from another corner", paving, vec![(triangle([[0.0, 0.0], [4.0, 0.0], [0.0, 3.0]]), "A"), (triangle([[4.0, 0.0], [0.0, 3.0], [0.0, 0.0]]), "A")], (0.0, 12.0, 6.0), "m²"),
+            ("a closed fence with a filled piece in it", "N-WE-IE-TERREINAFSCHEIDING_KUNSTMATIG_HEKWERK", vec![(square(0.0), "G"), (hatch(&[[4.0, 1.0, 6.0, 3.0]]), "A")], (40.0, 8.0, 100.0), "m²"),
+            ("the edges of a gutter", "N-WE-VH-GOOT_BSS_VOORKANT", vec![(square(0.0), "G")], (40.0, 0.0, 100.0), "m²"),
+            ("the crest of a slope", "N-WE-GW-TALUD_KRUIN", vec![(square(0.0), "G")], (40.0, 0.0, 100.0), "m²"),
+            ("paving of clinkers", "N-WE-VH-OPENVERHARDING_STRAATBAKSTEEN", vec![(square(0.0), "G")], (0.0, 40.0, 100.0), "m²"),
+            ("a hedge drawn as an area with an opening", "N-GV-GR-HAAG", with_a_hole([[0.0, 0.0, 20.0, 5.0], [1.0, 1.0, 19.0, 4.0]].map(block)), (0.0, 92.0, 46.0), "m²"),
+            ("buildings in 3D with a line", building, vec![(body(), "G"), (body(), "G"), (body(), "G"), (line((0.0, 0.0), (5.0, 0.0), "0"), "G")], (5.0, 0.0, 0.0), "st"),
+            ("lines with one building in 3D", building, vec![(body(), "G"), (line((0.0, 0.0), (5.0, 0.0), "0"), "G"), (line((0.0, 1.0), (5.0, 1.0), "0"), "G")], (10.0, 0.0, 0.0), "m"),
+        ];
+        for (name, object, drawn, expected, unit) in cases {
+            let mut doc = CadDocument::new();
+            for (mut e, element) in drawn {
+                e.common_mut().layer = format!("{object}-{element}");
+                let _ = doc.add_entity(e);
+            }
+            let rows = per_object(&compute(&doc, 1.0, None));
+            let [row] = &rows[..] else { panic!("{name}: {rows:?}") };
+            let measured = [row.length, row.perimeter, row.area].map(|v| (v * 1e6).round() / 1e6);
+            assert_eq!((measured, row.main().1), ([expected.0, expected.1, expected.2], unit), "{name}");
+        }
+    }
+
+    #[test]
     fn klic_detail_area_is_a_quantity() {
         for layer in ["B-OI-ZZ-DETAIL1-G", "B-XX-ZZ-DETAIL1-G"] {
             let mut doc = CadDocument::new();
@@ -1907,7 +2237,7 @@ mod tests {
             let only = HashSet::from([detail]);
             for q in [compute(&doc, 1.0, None), compute(&doc, 1.0, Some(&only))] {
                 let row = q.rows.iter().find(|r| r.layer == layer && !r.annotation()).expect("the detail outline");
-                assert!((row.length - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
+                assert!((row.perimeter - 40.0).abs() < 1e-9 && (row.area - 100.0).abs() < 1e-9 && row.count == 1, "{row:?}");
                 for r in q.rows.iter().filter(|r| !std::ptr::eq(*r, row)) {
                     assert!(r.annotation(), "{r:?}");
                 }
@@ -1915,7 +2245,7 @@ mod tests {
                 assert_eq!(table.lines().count(), 2, "the header and the detail: {table}");
                 let objects: Vec<Row> = per_object(&q).into_iter().filter(|r| !r.annotation()).collect();
                 assert_eq!(objects.iter().map(|r| r.object.as_str()).collect::<Vec<_>>(), ["DETAIL1"]);
-                assert!((objects[0].length - 40.0).abs() < 1e-9 && (objects[0].area - 100.0).abs() < 1e-9, "{:?}", objects[0]);
+                assert!((objects[0].perimeter - 40.0).abs() < 1e-9 && (objects[0].area - 100.0).abs() < 1e-9, "{:?}", objects[0]);
             }
             let all = compute(&doc, 1.0, None);
             assert_eq!(all.rows.iter().filter(|r| r.annotation()).count(), 3, "the sheet line beside the outline, DETAIL3 and NAP");
@@ -1984,11 +2314,11 @@ mod tests {
         let q = compute(&doc, 1.0, None);
         let r = q.rows.iter().find(|r| r.layer == L).unwrap();
         assert_eq!((r.count, r.duplicates, q.duplicates.len()), (5, 4, 4), "{r:?}");
-        assert!((r.length - (40.0 + 10.0 + 11.0 + 20.0)).abs() < 1e-6, "{}", r.length);
+        assert!((r.perimeter - 40.0).abs() < 1e-6 && (r.length - (10.0 + 11.0 + 20.0)).abs() < 1e-6, "{r:?}");
         assert!((r.duplicate_length - (40.0 + 10.0 + 10.0 + 10.0004)).abs() < 1e-3, "{}", r.duplicate_length);
         assert!((r.area - 100.0).abs() < 1e-9);
         assert!(q.duplicates_note().unwrap().contains(L));
-        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().ends_with(crate::lang::tr(";4;70,00;;", ",4,70.00,,")));
+        assert!(csv(&q).lines().find(|l| l.starts_with(L)).unwrap().contains(crate::lang::tr(";4;70,00;;", ",4,70.00,,")));
         assert_eq!(per_object(&q)[0].duplicates, 4);
     }
 }

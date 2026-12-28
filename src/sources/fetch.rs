@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::atomic::{self, AtomicBool};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -98,6 +98,8 @@ struct Kept {
 }
 
 const LARGEST_KEPT_ANSWER: usize = 4 << 20;
+const MUCH: u64 = 100_000_000;
+const WORTH_TELLING: u64 = 1_000_000;
 
 impl Together {
     pub fn of<'l>(layers: impl IntoIterator<Item = &'l String>) -> Together {
@@ -116,6 +118,7 @@ pub struct Request<'a> {
     pub area: Area,
     pub key: Option<&'a str>,
     pub most: Option<u64>,
+    pub large: bool,
     pub cancelled: &'a dyn Fn() -> bool,
     pub progress: &'a dyn Fn(String),
 }
@@ -264,6 +267,12 @@ impl Delivery {
         let unseen = self.notes.iter().any(|note| matches!(note, Note::EnclosingAreaUnseen)).then(|| tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned());
         let why: Vec<String> = outside.into_iter().chain(dropped).chain(sent).chain(unseen).collect();
         Some(if why.is_empty() { tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned() } else { why.join(" ") })
+    }
+
+    pub fn shows_only(&self) -> Option<String> {
+        let there: Vec<&String> = self.notes.iter().filter_map(|note| if let Note::FilteredThere { fields } = note { Some(fields) } else { None }).flatten().collect();
+        let kept: Vec<String> = self.asked.filter.iter().filter(|filter| there.contains(&&filter.field)).map(Filter::says).collect();
+        (!kept.is_empty()).then(|| format!("{} {}.", tr("Deze bron toont alleen:", "This source shows only:"), kept.join("; ")))
     }
 
     pub fn without_position(&self) -> Option<String> {
@@ -416,6 +425,9 @@ pub trait Technique: Sync {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault>;
     fn describe(&self, server: &Server) -> Result<Offered, Fault>;
+    fn fields(&self, server: &Server) -> Result<Vec<Field>, Fault> {
+        self.describe(server).map(|offered| offered.fields)
+    }
     fn count(&self, _server: &Server) -> Option<Result<Counted, Fault>> {
         None
     }
@@ -563,11 +575,13 @@ pub enum Fault {
     Renewed(String),
     OnlyWhole(String),
     Failed(String),
+    Large { source: String, bytes: u64 },
 }
 
 impl Fault {
     pub fn message(self) -> String {
         match self {
+            Fault::Large { .. } => format!("{} {} LARGE=yes.", self.how_large().unwrap_or_default(), tr("Toch ophalen:", "To fetch it anyway:")),
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
             Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
@@ -576,6 +590,11 @@ impl Fault {
 
     pub fn says(&self) -> String {
         self.clone().message()
+    }
+
+    pub fn how_large(&self) -> Option<String> {
+        let Fault::Large { source, bytes } = self else { return None };
+        Some(format!("{source}: {} {}. {}", megabytes(*bytes), tr("op te halen", "to fetch"), tr("Dat is veel.", "That is a lot.")))
     }
 
     pub fn is_refusal(&self) -> bool {
@@ -588,7 +607,7 @@ impl Fault {
 
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
         match self {
-            Fault::Cancelled | Fault::Keyless(_) => self,
+            Fault::Cancelled | Fault::Keyless(_) | Fault::Large { .. } => self,
             Fault::Locked(says) => Fault::Locked(change(&says)),
             Fault::Answered { status, says, wait } => Fault::Answered { status, says: change(&says), wait },
             Fault::Withheld(says) => Fault::Withheld(change(&says)),
@@ -655,6 +674,41 @@ impl From<Fault> for End {
     }
 }
 
+const MISSES_THAT_ARE_SILENCE: usize = 2;
+
+#[derive(Clone, Default)]
+pub(crate) struct Heard(Arc<Mutex<Answers>>);
+
+#[derive(Default)]
+struct Answers {
+    any: bool,
+    misses: usize,
+    first_miss: Option<Fault>,
+}
+
+impl Heard {
+    fn answers(&self) -> MutexGuard<'_, Answers> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn silence(&self) -> Option<Fault> {
+        let answers = self.answers();
+        answers.first_miss.clone().filter(|_| !answers.any && answers.misses >= MISSES_THAT_ARE_SILENCE)
+    }
+
+    fn note<T>(&self, answer: &Result<T, Fault>) {
+        let mut answers = self.answers();
+        match answer {
+            Err(Fault::Cancelled | Fault::Failed(_)) => {}
+            Err(miss @ Fault::Unreachable(_)) => {
+                answers.misses += 1;
+                answers.first_miss.get_or_insert_with(|| miss.clone());
+            }
+            Ok(_) | Err(_) => answers.any = true,
+        }
+    }
+}
+
 pub struct Server<'a> {
     pub form: &'a Form,
     pub layer: &'a Layer,
@@ -665,10 +719,12 @@ pub struct Server<'a> {
     caller: http::Caller,
     cancelled: &'a dyn Fn() -> bool,
     progress: Option<&'a dyn Fn(String)>,
+    asks_before_much: bool,
     gap: Duration,
     last: Cell<Option<Instant>>,
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
+    heard: RefCell<Option<Heard>>,
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
@@ -699,11 +755,27 @@ impl<'a> Server<'a> {
             caller: caller(form, key),
             cancelled,
             progress: None,
+            asks_before_much: false,
             gap: form.limits.requests_per_minute.filter(|r| *r > 0).map_or(Duration::ZERO, |r| Duration::from_secs_f64(60.0 / r as f64)),
             last: Cell::new(None),
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
+            heard: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn ending_at_silence(self, heard: Option<Heard>) -> Self {
+        Server { heard: RefCell::new(heard), ..self }
+    }
+
+    pub(crate) fn unless_silent<T>(&self, ask: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+        let Some(heard) = self.heard.borrow().clone() else { return ask() };
+        if let Some(silence) = heard.silence() {
+            return Err(silence);
+        }
+        let answer = ask();
+        heard.note(&answer);
+        answer
     }
 
     pub fn shape(&self) -> Option<Shape> {
@@ -727,10 +799,25 @@ impl<'a> Server<'a> {
         Server { progress: Some(progress), ..self }
     }
 
+    fn asking_before_much(self, asks_before_much: bool) -> Self {
+        Server { asks_before_much, ..self }
+    }
+
     pub fn tell(&self, text: String) {
         if let Some(progress) = self.progress {
             progress(text);
         }
+    }
+
+    pub fn will_fetch(&self, bytes: u64) -> Result<(), Fault> {
+        let source = self.form.called(crate::sources::draft::language()).to_owned();
+        if self.asks_before_much && bytes > MUCH {
+            return Err(Fault::Large { source, bytes });
+        }
+        if bytes >= WORTH_TELLING {
+            self.tell(format!("{source}: {} {}…", megabytes(bytes), tr("op te halen", "to fetch")));
+        }
+        Ok(())
     }
 
     pub fn standing(&self, url: &str) -> Result<http::Standing, Fault> {
@@ -961,6 +1048,11 @@ impl<'a> Server<'a> {
         self.technique()?.describe(self).map(|o| o.told(self)).map_err(|f| self.told(f))
     }
 
+    pub fn fields(&self) -> Result<BTreeSet<String>, Fault> {
+        let fields = self.technique()?.fields(self).map_err(|f| self.told(f))?;
+        Ok(fields.into_iter().map(|field| field.name).collect())
+    }
+
     pub fn coverage(&self) -> Result<Box<dyn heights::Coverage>, Fault> {
         let grids = self.technique()?.grids().ok_or_else(|| format!("{} · {}", self.form.technique, tr("levert geen hoogtes", "delivers no heights")))?;
         grids.coverage(self).map_err(|f| self.told(f))
@@ -1008,6 +1100,10 @@ impl<'a> Server<'a> {
     }
 
     fn asked<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
+        self.unless_silent(|| self.tried(url, attempts, worth_repeating, ask))
+    }
+
+    fn tried<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
         self.urls.borrow_mut().push(self.clean(url));
         let mut attempt = 0;
         loop {
@@ -1021,6 +1117,9 @@ impl<'a> Server<'a> {
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
             };
+            if let (Some(heard), Some(_)) = (&*self.heard.borrow(), error.status) {
+                heard.answers().any = true;
+            }
             attempt += 1;
             if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
                 return Err(error.into());
@@ -1066,10 +1165,10 @@ impl<'a> Server<'a> {
                 settle(job, answer)
             });
         }
-        let (form, layer, caller, stopped) = (self.form, self.layer, &self.caller, AtomicBool::new(false));
+        let (form, layer, caller, heard, stopped) = (self.form, self.layer, &self.caller, self.heard.borrow().clone(), AtomicBool::new(false));
         let ask = |job: &Job| {
             let stopping = || stopped.load(atomic::Ordering::Relaxed);
-            let server = Server { caller: caller.clone(), ..Server::new(form, layer, None, &stopping) };
+            let server = Server { caller: caller.clone(), heard: RefCell::new(heard.clone()), ..Server::new(form, layer, None, &stopping) };
             let answer = get(&server, job);
             (answer, server.requests.get(), server.urls.take())
         };
@@ -1095,7 +1194,8 @@ impl<'a> Server<'a> {
     }
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>) -> Result<http::Downloaded, Fault> {
-        self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most, self.cancelled))
+        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most, self.cancelled, &|bytes| self.will_fetch(bytes).is_ok()))?;
+        got.held_back.map_or(Ok(()), |bytes| self.will_fetch(bytes)).map(|()| got)
     }
 
     pub fn json(&self, url: &str) -> Result<Json, Fault> {
@@ -1807,7 +1907,7 @@ pub(crate) fn server<'a>(request: &Request<'a>) -> Result<Server<'a>, Fault> {
         let names: Vec<&str> = form.layers.iter().map(|l| l.name.as_str()).collect();
         format!("{} · {} {}", request.layer, tr("geen laag van dit formulier; het kent", "not a layer of this form; it knows"), names.join(", "))
     })?;
-    Ok(Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together).telling(request.progress))
+    Ok(Server::new(form, layer, request.key, request.cancelled).within(Some(request.area.clone())).sharing(request.together).telling(request.progress).asking_before_much(!request.large))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1832,6 +1932,18 @@ impl Counted {
     pub fn says(&self) -> String {
         let objects = self.objects.map(|n| format!("{n} {}", tr("objecten", "objects")));
         objects.into_iter().chain(self.size_says()).collect::<Vec<_>>().join("; ")
+    }
+
+    pub fn told(&self, several: bool, area: &str) -> String {
+        let only_when_fetched = tr("Hoeveel het er zijn, zegt deze bron pas bij het ophalen.", "This source tells how many there are only when they are fetched.");
+        let still_to_fetch = tr("nodig; nog op te halen:", "from the source; still to fetch:");
+        match (self.objects, self.bytes.zip(self.coming)) {
+            (Some(n), Some((whole, coming))) => format!("{n} {} {area}. {} {}{}, {still_to_fetch} {}.", tr("objecten in", "objects in"), tr("Daarvoor is", "That takes"), if several { tr("hoogstens ", "at most ") } else { "" }, megabytes(whole), megabytes(coming)),
+            (Some(n), None) => format!("{} {n} {} {area}{}.", tr("De leverancier meldt", "The supplier reports"), tr("objecten in", "objects in"),
+                if self.before_filter { tr(", geteld vóór het filter van de bron; er kunnen er minder in de tekening komen", ", counted before the source's filter; fewer may come into the drawing") } else { "" }),
+            (None, Some((whole, coming))) => format!("{only_when_fetched} {} {} {still_to_fetch} {}.", tr("Daarvoor is minstens", "That takes at least"), megabytes(whole), megabytes(coming)),
+            (None, None) => only_when_fetched.into(),
+        }
     }
 }
 
@@ -1957,6 +2069,23 @@ fn asked_by_identifier(request: &Request, areas: &[Area], sought: &Sought, deliv
 }
 
 pub fn count(request: Request) -> Result<Counted, Fault> {
+    match counted(request) {
+        Err(Fault::Large { bytes, .. }) => Ok(Counted { bytes: Some(bytes), coming: Some(bytes), ..Counted::default() }),
+        counted => counted,
+    }
+}
+
+pub fn count_layers(form: &Form, layers: &[String], area: &Area, key: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Counted, Fault> {
+    let together = Together::of(layers);
+    let mut total: Option<Counted> = None;
+    for layer in layers {
+        let counted = count(Request { form, layer, together: &together, area: area.clone(), key, most: None, large: false, cancelled, progress: &|_| {} })?;
+        total = Some(total.map_or(counted, |sum| sum.with(counted)));
+    }
+    Ok(total.unwrap_or_default())
+}
+
+fn counted(request: Request) -> Result<Counted, Fault> {
     let server = server(&request)?;
     match server.technique()?.count(&server) {
         Some(counted) => counted.map_err(|fault| server.told(fault)),

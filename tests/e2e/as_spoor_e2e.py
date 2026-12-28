@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -160,6 +161,11 @@ def main():
         state["diagram"] = d.get("diagram_plaats")
         return ok, f"{r['message']} | D {bogen[0]['d_mm'] if bogen else None} mm, ramps {[round(x['helling_mm_per_m'], 2) for x in ramps]}"
 
+    def revised_rail():
+        r = result("sp2", f"CIV_TRACK AS={state['spoor']} V=100 VERKANTING=120 NAAM=Spoor", timeout=300)
+        bogen = r.get("data", {}).get("bogen", [])
+        return r["ok"] and [b["d_mm"] for b in bogen] == [120], r["message"]
+
     def turnout():
         r = result("w1", f"CIV_TURNOUT AS={state['spoor']} STATION=60 TYPE=1:9 ZIJDE=rechts LENGTE=40")
         d = r.get("data", {})
@@ -176,6 +182,9 @@ def main():
         if not path.exists():
             return False, r["message"]
         text = path.read_text(errors="replace")
+        cants = {float(v) for s in re.findall(r"IFCALIGNMENTCANTSEGMENT\((.*?)\);", text) for v in s.split(",")[4:8] if v != "$"}
+        if state.get("spoor") and max(cants, default=0) != 0.12:
+            return False, f"the cant in the IFC is {cants}, not 0.12 m"
         found = {k: text.count(k) for k in ("IFCCLOTHOID(", "IFCALIGNMENTCANT(", ".LINEARTRANSITION.", "IFCALIGNMENT(")}
         if not py.exists():
             return all(found.values()), f"{r['message']} | {found} | IfcOpenShell not installed in target/venv"
@@ -223,6 +232,7 @@ def main():
         step("design criteria check", criteria)
         step("sight distance", sight)
     if step("rail with cant", rail):
+        step("the same rail with another speed and cant", revised_rail)
         step("turnout 1:9", turnout)
     step("IFC 4.3 export", ifc)
     step("captures", captures)

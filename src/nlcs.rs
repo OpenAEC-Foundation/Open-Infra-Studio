@@ -129,16 +129,19 @@ pub fn element_allowed(obj: &Object, element: &str) -> bool {
     ANNOTATION_ELEMENTS.contains(&element) || obj.element.split('/').any(|e| e.trim() == element) || (obj.element.trim().is_empty() && element == "G")
 }
 
-pub fn disciplines() -> Vec<(&'static str, &'static str)> {
-    DISCIPLINES
-        .lines()
-        .skip(1)
-        .filter_map(|l| {
-            let (code, desc) = l.split_once('\t')?;
-            let short = desc.split([',', '.', ':']).next().unwrap_or(desc).trim();
-            Some((code, short))
-        })
-        .collect()
+pub fn disciplines() -> &'static [(&'static str, &'static str)] {
+    static D: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
+    D.get_or_init(|| {
+        DISCIPLINES
+            .lines()
+            .skip(1)
+            .filter_map(|l| {
+                let (code, desc) = l.split_once('\t')?;
+                let short = desc.split([',', '.', ':']).next().unwrap_or(desc).trim();
+                Some((code, short))
+            })
+            .collect()
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +179,18 @@ pub struct Object {
     pub element: String,
     pub discipline: String,
     pub styles: [Style; 4],
+}
+
+const NETWORKS: [&str; 5] = ["AM", "BV", "KL", "OV", "RI"];
+const LINES: [&str; 3] = ["LEIDING", "LEIDINGEN", "TEEN"];
+const WALLS: [&str; 2] = ["MUUR", "PERKOENPALENRIJ"];
+const LINE_ENDINGS: [&str; 18] = ["AFZETTING", "BALUSTRADE", "BELIJNING", "HAAG", "HEK", "INSTEEK", "KABEL", "KANT", "KANTOPSLUITING", "KRUIN", "LANGS", "LIJN", "RASTER", "RIJ", "ROUTE", "SCHEIDING", "SNEDE", "STREEP"];
+
+pub fn is_a_line(group: &str, object: &str) -> bool {
+    let object = object.to_ascii_uppercase();
+    let words = || object.split(|c: char| !c.is_ascii_uppercase());
+    let means_a_line = |word: &str| LINES.contains(&word) || LINE_ENDINGS.iter().any(|ending| word.ends_with(ending));
+    NETWORKS.contains(&group.to_ascii_uppercase().as_str()) || words().any(means_a_line) && !words().any(|word| WALLS.contains(&word))
 }
 
 struct Tables {

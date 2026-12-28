@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-VERSION = "2026.52.5"
+VERSION = "2026.53.0"
 PROTOCOL = "2025-06-18"
 
 
@@ -848,7 +848,9 @@ def t_roundabout(a):
                                          PROFIELTYPE=_assembly(a.get("assembly")), NIVEAU=a.get("level")))
 
 
-@tool("civ_bag3d", "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2): roof and wall meshes per building. "
+@tool("civ_bag3d", "3D BAG buildings of the project area (LoD 1.2, 1.3 or 2.2, standard 2.2): roof and wall meshes per building with their data, "
+      "an outline for a building without a model, and underpass ceilings that say whether their clearance was measured or assumed. "
+      "Read the counts in the answer: no model, plain block, possibly wrong, changed since measured. "
       "style: mooi (roof colours from the aerial photo, walls by building year, windows per storey, crisp planes), "
       "maquette (white architectural model), realistisch (two plain colours) or nlcs (layer colours).",
       {"lod": {"type": "string", "enum": ["1.2", "1.3", "2.2"]}, "max": NUM, "style": {"type": "string", "enum": ["mooi", "maquette", "realistisch", "nlcs"]},
@@ -880,7 +882,7 @@ def t_server(a):
 
 
 @tool("civ_klic3d", "KLIC cables and pipes as 3D tubes under the AHN ground (at the usual cover depth per network type; depths in the delivery are named in the answer, not used yet), "
-      "in IMKL colours. Without path: the delivery imported last. scale thickens the tubes for overview pictures.",
+      "in IMKL colours. Without path: the one delivery that is in this drawing. Where no ground height is known within 80 m a cable is not drawn: a text stands there and the answer names it. scale thickens the tubes for overview pictures.",
       {"path": STR, "scale": NUM})
 def t_klic3d(a):
     if managed() and not (a.get("path") and os.path.exists(confine(a["path"]))):

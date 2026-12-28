@@ -2,9 +2,9 @@
   "attribution": "Provincia Autonoma di Bolzano - Alto Adige, CC0",
   "axis_order": "east-north",
   "check": {
-    "by": "reader-gap-B",
-    "checked": "2026-12-24T15:14:17.794787349+01:00",
-    "digest": "fd0743e2eb88efe4",
+    "by": "checker-gap-107",
+    "checked": "2026-12-26T16:51:07.810256788+01:00",
+    "digest": "d2f3a7b0fc8620ca",
     "expect": {
       "values": [
         {
@@ -48,7 +48,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "existing-by-word",
+  "filled_by": "repair-gap-11",
   "form": 1,
   "id": "it-bolzano-spot-height",
   "label": {
@@ -67,7 +67,8 @@
           ]
         }
       ],
-      "name": "p_bz-Elevation:Spots"
+      "name": "p_bz-Elevation:Spots",
+      "one_per_place": true
     }
   ],
   "limits": {},
@@ -820,9 +821,13 @@
     "en": "Spot heights of South Tyrol",
     "it": "Punti quotati (Alto Adige)"
   },
+  "note": {
+    "en": "Do not design on these heights without a check. We compared 57 of them with the province's own terrain model: one in four differed by more than 1 m, and one on a steep slope by 24 m. Only the spot heights of the province's base map are drawn. The high and low points that the province took from its terrain model are missing; there are almost as many, and in some places they are most of what the source has. At Gossensass and on the Brenner pass nothing is drawn at all. Mountain tops, passes and survey points are missing too. For more heights, ask the province for its terrain model.",
+    "nl": "Ontwerp niet op deze hoogten zonder controle. We vergeleken er 57 met het eigen terreinmodel van de provincie: een op de vier verschilde meer dan 1 m, en één op een steile helling 24 m. Alleen de hoogtepunten van de basiskaart van de provincie zijn getekend. De hoge en lage punten die de provincie uit haar terreinmodel heeft gehaald, ontbreken; dat zijn er bijna evenveel, en op sommige plekken zijn ze het meeste wat de bron heeft. Bij Gossensass en op de Brennerpas is helemaal niets getekend. Ook bergtoppen, passen en meetpunten ontbreken. Vraag de provincie om haar terreinmodel als je meer hoogten nodig hebt."
+  },
   "provider": "Provincia Autonoma di Bolzano - Alto Adige",
   "request_crs": "EPSG:25832",
-  "revision": 2,
+  "revision": 3,
   "subject": "height",
   "technique": "wfs",
   "terms": {
