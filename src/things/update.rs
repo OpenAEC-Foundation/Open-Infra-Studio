@@ -183,16 +183,16 @@ impl Here {
     }
 
     fn form(&self, id_rev: &str) -> Option<&Form> {
-        self.forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == id_rev)
-    }
-
-    fn latest(&self, id: &str) -> Option<&Form> {
-        self.forms.iter().filter(|f| f.id == id).max_by_key(|f| f.revision)
+        self.forms.iter().find(|f| f.key() == id_rev)
     }
 
     fn revision_for(&self, r: &Record, offered: &str) -> String {
-        let enough = without_revision(&r.kind) != without_revision(offered) || self.kinds.get(&r.kind).is_some_and(|own| own.describes(r));
+        let enough = without_revision(&r.kind) != without_revision(offered) || self.kinds.get(&r.kind).is_some_and(|own| own.describes(r)) && !self.improves(r, offered);
         if enough { r.kind.clone() } else { offered.to_string() }
+    }
+
+    fn improves(&self, r: &Record, offered: &str) -> bool {
+        self.kinds.get(offered).zip(self.kinds.get(&r.kind)).is_some_and(|(new, own)| new.revision > own.revision && !Kinds::ships(new) && new.describes(r))
     }
 
     fn labelled(&self, kind: &str, r: &Record) -> String {
@@ -390,7 +390,7 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
             let (status, properties) = supplied(r);
             let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
             let recorded = r.origin.as_ref().and_then(|o| o.source.clone());
-            let identifier = number_in(now, layer, &format!("{}@{}", form.id, form.revision), &features[thing.row], recorded.clone());
+            let identifier = number_in(now, layer, &form.key(), &features[thing.row], recorded.clone());
             let numbered_by = if identifier.is_some() { now } else { form };
             let identifier_parts = numbered_by.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
             out.push(Old { index: i, identifier_parts, recorded, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape, model: thing.body.map(|b| b.print) } });
@@ -549,7 +549,7 @@ pub(crate) fn placed_by_another_conversion(doc: &CadDocument, headers: &HashMap<
     let mut found: BTreeMap<String, f64> = BTreeMap::new();
     for ((delivery, layer), things) in samples {
         let Some(header) = headers.get(&delivery).filter(|h| !h.crs.is_empty()) else { continue };
-        let Some(form) = forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == header.form) else { continue };
+        let Some(form) = forms.iter().find(|f| f.key() == header.form) else { continue };
         let placement = Placement::start();
         let Ok(transform) = form.placing(layer, &placement, header.crs.as_str().into(), &site.crs) else { continue };
         let areas = areas_of(&header.area);
@@ -626,31 +626,43 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
         }
     }
     if members.is_empty() {
-        return Err(tr("Er staan geen objecten uit een bron in deze tekening.", "There are no objects from a source in this drawing.").into());
+        let none = tr("Er staan geen objecten uit een bron in deze tekening.", "There are no objects from a source in this drawing.");
+        return Err(std::iter::once(none.to_owned()).chain(crate::sources::detail::updated_by_name()).collect::<Vec<_>>().join(" "));
     }
     let file = match wanted.filter(|w| std::path::Path::new(w).is_file()) {
-        Some(f) => Some(crate::sources::store::from_file(std::path::Path::new(f))?),
+        Some(f) => Some(crate::sources::store::pointed_at(std::path::Path::new(f))?),
         None => None,
     };
-    let named = |here: &Here, id: &str, layer: &str| -> Option<Result<Form, String>> {
+    let (file, unchecked) = file.unzip();
+    let mut drawn = copies::Drawn { kinds: std::mem::take(&mut here.kinds), forms: std::mem::take(&mut here.forms) };
+    let by_name = if wanted.is_none() { crate::sources::detail::updated_by_name() } else { None };
+    let mut notes: Vec<String> = unchecked.flatten().into_iter().chain(by_name).collect();
+    let mut named = |id: &str, layer: &str| -> Option<Result<Form, String>> {
         if let Some(f) = &file {
             return (f.id == id).then(|| Ok(f.clone()));
         }
         match wanted {
             Some(w) if w.split('@').next() != Some(id) => None,
-            Some(w) if w.contains('@') => Some(here.form(w).cloned().ok_or_else(|| format!("{w} · {}", tr("dit formulier staat niet in de tekening", "this form is not in the drawing")))),
-            _ => Some(here.latest(id).map(|drawn| copies::newer_in_program(drawn).filter(|newer| newer.meaning(layer).is_some()).unwrap_or_else(|| drawn.clone())).ok_or_else(|| format!("{id} · {}", tr("het formulier staat niet in de tekening", "the form is not in the drawing")))),
+            Some(w) if w.contains('@') => Some(drawn.form(w).cloned().ok_or_else(|| format!("{w} · {}", tr("dit formulier staat niet in de tekening", "this form is not in the drawing")))),
+            _ => Some(drawn.now(id).map(|(form, why)| {
+                notes.extend(why.filter(|why| !notes.contains(why)));
+                if form.meaning(layer).is_some() { form } else { drawn.latest(id).cloned().unwrap_or(form) }
+            }).ok_or_else(|| format!("{id} · {}", tr("het formulier staat niet in de tekening", "the form is not in the drawing")))),
         }
     };
     let mut groups = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
-    for (form_id, layer) in members.keys() {
-        if let Some(Ok(form)) = named(&here, form_id, layer) {
-            let (form, renamed) = form.among(&here.kinds);
-            notes.extend(renamed.iter().filter(|kind| here.kinds.get(&kind.to).is_none()).map(|kind| format!("{form_id}: {}", kind.says())));
-            here.kinds = std::mem::take(&mut here.kinds).beneath(form.kinds);
-        }
+    let found: Vec<_> = members.keys().filter_map(|at| Some((at, named(&at.0, &at.1)?))).collect();
+    let mut forms: BTreeMap<&(String, String), Result<Form, String>> = BTreeMap::new();
+    for (at, form) in found {
+        let before = drawn.latest(&at.0).map(|form| form.revision);
+        let settled = form.and_then(|form| drawn.settle(&form)).map(|(form, said)| {
+            let newer = before.filter(|before| *before < form.revision && file.is_none()).map(|before| format!("{} {before} {} {}", tr("deze tekening is gemaakt met uitgave", "this drawing was made with revision"), tr("van dit formulier; er is gekeken met de nieuwere uitgave", "of this form; the newer revision was used, number"), form.revision));
+            notes.extend(newer.into_iter().chain(said).map(|said| format!("{}: {said}", at.0)));
+            form
+        });
+        forms.insert(at, settled);
     }
+    (here.kinds, here.forms) = (drawn.kinds, drawn.forms);
     let here = here;
     let mut failed: Vec<String> = Vec::new();
     let mut layers: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
@@ -660,16 +672,8 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
     let together: BTreeMap<&String, fetch::Together> = layers.into_iter().map(|(form_id, layers)| (form_id, fetch::Together::of(layers))).collect();
     for ((form_id, layer), list) in &members {
         let looked_at = (|| -> Result<Option<Group>, String> {
-            let Some(form) = named(&here, form_id, layer) else { return Ok(None) };
-            let (form, _) = form?.among(&here.kinds);
-            if file.is_none() {
-                if let Some(drawn) = here.latest(form_id).filter(|drawn| drawn.revision < form.revision) {
-                    let note = format!("{form_id}: {} {} {} {}", tr("deze tekening is gemaakt met uitgave", "this drawing was made with revision"), drawn.revision, tr("van dit formulier; er is gekeken met de nieuwere uitgave", "of this form; the newer revision was used, number"), form.revision);
-                    if !notes.contains(&note) {
-                        notes.push(note);
-                    }
-                }
-            }
+            let Some(form) = forms.remove(&(form_id.clone(), layer.clone())) else { return Ok(None) };
+            let form = form?;
             let meaning_of = form.meaning(layer).cloned().unwrap_or_default();
             let deliveries: BTreeSet<Uuid> = list.iter().filter_map(|&i| here.things[i].record.as_ref()?.origin.as_ref().map(|o| o.delivery)).collect();
             let headers: Vec<&originals::Header> = deliveries.iter().filter_map(|d| here.headers.get(d)).collect();
@@ -707,7 +711,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
-                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
+                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, large: true, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
                 *timings.entry("fetch_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {
                     return Err(place::cancelled_text());
@@ -731,7 +735,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                     }
                 }
             }
-            let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+            let of_series = || fetch::Request { form: &form, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
             let measured = series::gather(&of_series(), &mut features, None).map_err(|e| unreachable(&form, &e))?;
             notes.extend(measured.lines().into_iter().map(|said| format!("{form_id}: {said}")));
             let clock = Instant::now();
@@ -790,7 +794,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 progress(format!("{form_id} · {layer} · {}", tr("zoeken wat niet meer in het gebied ligt…", "looking for what is no longer in the area…")));
                 let clock = Instant::now();
                 let delivered = looked.now.kept.iter().chain(&looked.now.left).find(|f| meaning::identifier_of(&form, layer, f).is_some());
-                let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+                let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
                 let traced = fetch::trace(&request, &areas, &sought, delivered);
                 *timings.entry("trace_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {
@@ -823,7 +827,7 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let still_delivered = old_list.iter().enumerate().filter(|(i, _)| none_recognised || !gone.contains(i)).map(|(i, old)| (old, recognised.get(&i).copied()));
                 let lost = values_lost(&here, still_delivered, layer, &form, &looked.now)?;
                 if !lost.is_empty() {
-                    let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, cancelled, progress };
+                    let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
                     let described = fetch::server(&request).and_then(|server| server.fields());
                     if cancelled() {
                         return Err(place::cancelled_text());
@@ -911,12 +915,12 @@ pub fn look(a: &crate::civiel::api::Args, cancelled: &dyn Fn() -> bool, progress
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
                 d.properties.retain(|(property, _, _)| !r.unread(property, Layer::Supplied));
-                if d.none() {
-                    continue;
-                }
-                let renewed = only_new_readings(here.kinds.get(&r.kind), &d);
                 let after = with_taken(r, &d);
                 let kind = here.revision_for(&after, &news[*j].kind);
+                if d.none() && kind == r.kind {
+                    continue;
+                }
+                let renewed = !d.none() && only_new_readings(here.kinds.get(&r.kind), &d);
                 let relabelled = (kind != r.kind).then(|| (here.labelled(&r.kind, r), here.labelled(&kind, &after))).filter(|(old, new)| old != new);
                 items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), kind, relabelled, source: news[*j].identifier.clone(), conflicts: conflicts(t, r, &d), own: own_work(r) || edited_unanswered(t), designed: designed(r, &d), difference: d, shape_stays: false, renewed });
             }
@@ -1282,6 +1286,9 @@ fn item_line(here: &Here, it: &Item) -> String {
                 let word = |w: &String| if w.is_empty() { tr("leeg", "empty").to_owned() } else { w.clone() };
                 parts.push(format!("{} {} → {}", tr("label in de plattegrond", "label in the plan"), word(old), word(new)));
             }
+            if parts.is_empty() {
+                parts.push(format!("{} {}", tr("de soort is verbeterd:", "the kind was improved:"), it.kind));
+            }
             if it.shape_stays {
                 parts.push(tr("de nieuwe vorm valt buiten wat je van de bron neemt, dus de vorm blijft zoals hij is", "the new shape falls outside what you take from the source, so the shape stays as it is").into());
             }
@@ -1354,7 +1361,7 @@ fn report(here: &Here, groups: &[Group], notes: &[String], ms: u64) -> (Json, St
         "renewed": renewed,
         "own": own,
         "forms": groups.iter().map(|g| json!({
-            "form": format!("{}@{}", g.form.id, g.form.revision),
+            "form": g.form.key(),
             "layer": g.layer,
             "areas": g.areas,
             "complete": g.complete,
@@ -1539,7 +1546,7 @@ fn labels_apart<'a>(here: &Here, looks: &Looks, writes: impl Iterator<Item = &'a
 fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
     let t = &g.things[j];
     Origin {
-        form: format!("{}@{}", g.form.id, g.form.revision),
+        form: g.form.key(),
         layer: g.layer.clone(),
         delivery,
         row: row as u32,
@@ -1770,9 +1777,8 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let tab = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.tab_id;
     let look = LOOKED.lock().unwrap().remove(&tab).ok_or_else(|| tr("Kijk eerst wat er veranderd is: GIS_UPDATE.", "First look at what changed: GIS_UPDATE.").to_string())?;
     let mut here = Here::read()?;
-    for group in &look.groups {
-        here.kinds = std::mem::take(&mut here.kinds).beneath(group.form.kinds.clone());
-    }
+    let brought = look.groups.iter().fold(Kinds::default(), |brought, group| brought.beneath(group.form.kinds.clone()));
+    here.kinds = std::mem::take(&mut here.kinds).beneath(brought.clone());
     let read_ms = started.elapsed().as_millis() as u64;
     if here.journal.next != look.head {
         return Err(tr("De tekening is veranderd sinds je keek; kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The drawing changed since you looked; look again with GIS_UPDATE. Nothing was updated.").into());
@@ -1846,7 +1852,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         let store = originals::path(delivery);
         let g = &look.groups[*gi];
         let header = originals::Header {
-            form: format!("{}@{}", g.form.id, g.form.revision),
+            form: g.form.key(),
             address: g.form.url.clone(),
             area: serde_json::to_string(bounds).unwrap_or_default(),
             time: g.at.clone(),
@@ -1881,7 +1887,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
         added_bytes += size(&things.1);
         puts.push((store, things));
     }
-    let new_form = look.groups.iter().map(|g| &g.form).filter(|f| here.form(&format!("{}@{}", f.id, f.revision)).is_none()).collect::<Vec<_>>();
+    let new_form = look.groups.iter().map(|g| &g.form).filter(|f| here.form(&f.key()).is_none()).collect::<Vec<_>>();
     for f in new_form {
         puts.push((path(copies::FORM_PATH), copies::form(f)?));
     }
@@ -1925,7 +1931,7 @@ pub fn take(a: &crate::civiel::api::Args) -> Result<(Json, String), String> {
     let label = tr("Open Infra: bijwerken uit de bron", "Open Infra: update from the source");
     let built_ms = started.elapsed().as_millis() as u64;
     let writes: Vec<change::Write> = writes.into_iter().map(Write::into_change).collect();
-    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied()), writes, here.kinds.clone(), || {
+    let (seq, followed) = change::commit_with(label, Cause::Update(rows.deliveries().first().copied()), writes, brought, || {
         let mut by_path: BTreeMap<Vec<String>, Vec<journal::Named>> = BTreeMap::new();
         for (p, named) in puts {
             by_path.entry(p).or_default().push(named);

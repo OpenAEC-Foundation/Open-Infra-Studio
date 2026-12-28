@@ -1,6 +1,7 @@
 pub mod apart;
 pub mod beyond;
 pub mod city;
+pub mod detail;
 pub mod draft;
 pub mod fetch;
 pub mod form;

@@ -1149,23 +1149,33 @@ fn compiled_in() -> Result<Kinds, String> {
     Kinds::default().with(kinds)
 }
 
+static OF_THE_PROGRAM: LazyLock<Result<Kinds, String>> = LazyLock::new(compiled_in);
+
 impl Kinds {
     pub fn shipped() -> Result<Kinds, String> {
-        static KINDS: LazyLock<Result<Kinds, String>> = LazyLock::new(compiled_in);
-        KINDS.clone()
+        OF_THE_PROGRAM.clone()
+    }
+
+    pub fn ships(kind: &Kind) -> bool {
+        OF_THE_PROGRAM.as_ref().is_ok_and(|shipped| shipped.get(&kind.id()) == Some(kind))
     }
 
     pub fn with(mut self, more: Vec<Kind>) -> Result<Kinds, String> {
         for kind in more {
-            kind.validate()?;
-            if self.another_meaning_of(&kind).is_some() {
-                return Err(format!("{} · {}", kind.id(), tr("een revisie verandert nooit; geef een nieuwe revisie", "a revision never changes; give a new revision")));
-            }
-            if self.get(&kind.id()).is_none() {
-                self.0.push(Known { kind: Arc::new(kind), beside_the_form: false });
-            }
+            self.add(kind)?;
         }
         Ok(self)
+    }
+
+    pub fn add(&mut self, kind: Kind) -> Result<(), String> {
+        kind.validate()?;
+        if self.another_meaning_of(&kind).is_some() {
+            return Err(format!("{} · {}", kind.id(), tr("een revisie verandert nooit; geef een nieuwe revisie", "a revision never changes; give a new revision")));
+        }
+        if self.get(&kind.id()).is_none() {
+            self.0.push(Known { kind: Arc::new(kind), beside_the_form: false });
+        }
+        Ok(())
     }
 
     pub fn beneath(mut self, first: Kinds) -> Kinds {
@@ -1191,13 +1201,6 @@ impl Kinds {
 
     pub fn another_meaning_of(&self, kind: &Kind) -> Option<&Kind> {
         self.get(&kind.id()).filter(|known| *known != kind)
-    }
-
-    pub fn under_a_free_name(&self, kind: &Kind) -> Kind {
-        (1..)
-            .map(|n| Kind { kind: if n == 1 { kind.kind.clone() } else { format!("{}-{n}", kind.kind) }, ..kind.clone() })
-            .find(|named| self.another_meaning_of(named).is_none())
-            .unwrap_or_else(|| kind.clone())
     }
 
     pub fn ids(&self) -> Vec<String> {

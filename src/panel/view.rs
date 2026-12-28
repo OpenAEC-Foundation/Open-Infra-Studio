@@ -5,6 +5,7 @@ use ocs_plugin_api::dialog::{ButtonStyle, DialogControl, PanelDef, TableColumnKi
 use super::review::{self, Group};
 use super::{chosen, home, Panel, Part, ID};
 use crate::lang::tr;
+use crate::sources::detail::size;
 use crate::sources::draft;
 use crate::sources::form::{Delivery, Subject};
 use crate::sources::store;
@@ -346,7 +347,7 @@ fn home(panel: &Panel, out: &mut Out) {
         0 => tr("— geen bron past bij het zoeken —", "— no source fits the search —").to_owned(),
         _ => tr("— kies een bron —", "— choose a source —").to_owned(),
     }];
-    options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished { k.name.clone() } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
+    options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished() { k.name.clone() } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
     out.controls.push(choice("mine", tr("Bron", "Source"), options, panel.picked));
     if let Some(kept) = kept.as_ref() {
         let about: Vec<String> = [kept.subject.map(|s| subject_name(s).to_owned()), (!kept.provider.is_empty()).then(|| kept.provider.clone())].into_iter().flatten().collect();
@@ -360,8 +361,8 @@ fn home(panel: &Panel, out: &mut Out) {
             out.controls.push(said(TextStyle::Warning, terms.clone()));
         }
         let saved_key = kept.key.is_some().then(|| store::own_key(&kept.id)).filter(|k| !matches!(k, store::SavedKey::Released(_)));
-        if !kept.finished {
-            out.controls.push(said(TextStyle::Warning, tr("Deze bron is nog niet af en nog niet gecontroleerd; plaatsen kan pas daarna.", "This source is not finished and not checked yet; it can be placed only then.")));
+        if let Some(why) = &kept.unfinished {
+            out.controls.push(said(TextStyle::Warning, format!("{} {why}", tr("Deze bron is nog niet te plaatsen.", "This source cannot be placed yet."))));
         } else if let Some(saved_key) = &saved_key {
             if *saved_key == store::SavedKey::ForOtherAddresses {
                 out.controls.push(said(TextStyle::Warning, tr("Je bewaarde een sleutel voor een deel van de adressen van deze bron, niet voor alle. Typ hem opnieuw.", "You saved a key for some of the addresses of this source, not for all. Type it again.")));
@@ -376,12 +377,11 @@ fn home(panel: &Panel, out: &mut Out) {
                 out.tooltips.insert("area".into(), tr("Wat in beeld is, kan pas gekozen worden als Open CAD Studio de tekening getoond heeft.", "What is in view can be chosen only once Open CAD Studio has shown the drawing.").into());
             }
             if kept.delivery != Delivery::Objects {
-                let steps = home::resolutions(panel);
-                let mut options = vec![tr("Passend bij bron en gebied", "To suit source and area").to_owned()];
-                options.extend(steps.iter().map(|m| home::metres(*m)));
-                let at = panel.resolution.and_then(|r| steps.iter().position(|s| *s == r)).map_or(0, |i| i + 1);
-                out.controls.push(choice("resolution", tr("Fijnheid", "Detail"), options, at));
-                out.tooltips.insert("resolution".into(), tr("De maat van een pixel van het beeld, of de afstand tussen de hoogtepunten.", "The size of a pixel of the image, or the distance between the height points.").into());
+                let label = if home::in_centimetres(kept) { tr("Fijnheid (cm per pixel)", "Detail (cm per pixel)") } else { tr("Fijnheid (m per cel)", "Detail (m per cell)") };
+                out.controls.push(DialogControl::Text { id: "resolution".into(), label: label.into(), default: panel.resolution.clone() });
+                out.tooltips.insert("resolution".into(), tr("Typ elk getal. Leeg: passend bij de bron en het gebied.", "Type any number. Empty: to suit the source and the area.").into());
+                let finest = panel.detail.and_then(|d| d.finest).map(|finest| button("resolution_finest", &format!("{}: {}", tr("Zo fijn als de bron", "As fine as the source"), size(finest)), false));
+                out.controls.push(row(finest.into_iter().chain([button("resolution_to_suit", tr("Passend bij het gebied", "To suit the area"), false)]).collect()));
             }
             if kept.delivery == Delivery::Image && kept.subject != Some(Subject::Aerial) {
                 out.controls.push(DialogControl::Checkbox { id: "legend".into(), label: tr("Legenda van de leverancier ernaast", "The supplier's legend beside it").into(), default: panel.legend });
@@ -389,9 +389,15 @@ fn home(panel: &Panel, out: &mut Out) {
             if let Some((style, line)) = &panel.counted {
                 out.controls.push(said(*style, line.clone()));
             }
-            out.controls.push(button("place", tr("In de tekening zetten", "Place in the drawing"), true));
+            match panel.detail.filter(|_| kept.delivery != Delivery::Objects).and_then(|d| Some((d.used, d.lighter?))) {
+                Some((used, lighter)) => {
+                    out.controls.push(button("place_large", &format!("{} {}", tr("Toch alles op", "Fetch all of it at"), size(used)), true));
+                    out.controls.push(button("resolution_lighter", &format!("{} {}", tr("Liever lichter, op", "Rather lighter, at"), size(lighter)), false));
+                }
+                None => out.controls.push(button("place", tr("In de tekening zetten", "Place in the drawing"), true)),
+            }
             if busy_now {
-                out.disabled.push("place".into());
+                out.disabled.extend(["place", "place_large"].map(String::from));
             }
         }
         busy(panel, out, Part::Home);
@@ -403,6 +409,10 @@ fn home(panel: &Panel, out: &mut Out) {
                 out.controls.push(said(TextStyle::Warning, tr("De levering is onvolledig. Toch plaatsen? Wat er staat, blijft gemarkeerd als onvolledig.", "The delivery is incomplete. Place it anyway? What is placed stays marked as incomplete.")));
                 out.controls.push(row(vec![button("place_anyway", tr("Toch plaatsen", "Place anyway"), false), button("place_not", tr("Niet plaatsen", "Do not place"), false)]));
             }
+            Some(home::Asking::Large(how_large)) => {
+                out.controls.push(said(TextStyle::Warning, how_large.clone()));
+                out.controls.push(row(vec![button("place_large", tr("Toch ophalen", "Fetch it anyway"), false), button("ask_no", tr("Niet ophalen", "Do not fetch"), false)]));
+            }
             Some(home::Asking::Delete) => {
                 out.controls.push(said(TextStyle::Warning, format!("«{}» {}", kept.name, tr("uit je eigen bronnen verwijderen? Wat al in tekeningen staat, blijft staan.", "delete from your own sources? What already stands in drawings stays."))));
                 out.controls.push(row(vec![button("delete_yes", tr("Ja, verwijderen", "Yes, delete"), false), button("ask_no", tr("Nee", "No"), false)]));
@@ -412,7 +422,7 @@ fn home(panel: &Panel, out: &mut Out) {
         for (style, line) in &panel.outcome {
             out.controls.push(said(*style, line.clone()));
         }
-        if kept.finished && kept.key.is_some() && saved_key.is_none() {
+        if kept.finished() && kept.key.is_some() && saved_key.is_none() {
             out.controls.push(row(vec![
                 DialogControl::Password { id: format!("key:{}", kept.id), label: tr("Andere sleutel", "Another key").into(), default: String::new() },
                 button(&format!("key_save:{}", kept.id), tr("Sleutel vervangen", "Replace the key"), false),

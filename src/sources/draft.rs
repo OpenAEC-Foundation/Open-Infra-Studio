@@ -48,7 +48,9 @@ pub fn slug(text: &str) -> String {
 pub fn start(spot: &Spot) -> Form {
     let listed = spot.technique == "file" && ["*", form::NEWEST].iter().any(|mark| form::folder_and_file(&spot.url).1.contains(mark));
     Form {
+        kind_names: Default::default(),
         kinds: Default::default(),
+        reading: 0,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,
@@ -185,7 +187,7 @@ pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(
     grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
     grids.into_iter().find_map(|grid| {
         let asked = Form { request_crs: Some(grid.clone()), ..request.form.clone() };
-        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, cancelled: request.cancelled, progress: request.progress }).ok()?;
+        let found = fetch::fetch(Request { form: &asked, layer: request.layer, together: request.together, area: request.area.clone(), key: request.key, most: request.most, large: true, cancelled: request.cancelled, progress: request.progress }).ok()?;
         (found.features.len() == delivery.features.len() && fetch::rounding(&found.features, &found.crs) < blur / 10.0).then_some((grid, found))
     })
 }

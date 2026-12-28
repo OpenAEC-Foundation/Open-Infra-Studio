@@ -71,7 +71,7 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
     let mut delivered = BTreeMap::new();
     for layer in form.layers.iter().map(|l| l.name.clone()) {
         let at = |text: String| if form.layers.len() > 1 { format!("{layer} · {text}") } else { text };
-        let request = || Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), cancelled, progress: &|_| {} };
+        let request = || Request { form, layer: &layer, together, area: area.clone(), key, most: Some(CHECKED), large: true, cancelled, progress: &|_| {} };
         let mut delivery = match fetch::fetch(request()) {
             Ok(d) => d,
             Err(e) => return red(at(e.message())),
@@ -260,16 +260,29 @@ fn wrong(problems: Vec<Problem>) -> Failed {
     }
 }
 
-fn load(reference: &str) -> Result<(Form, PathBuf, String), Failed> {
+struct Loaded {
+    form: Form,
+    path: PathBuf,
+    text: String,
+    kinds_not_read: Vec<String>,
+}
+
+fn load(reference: &str) -> Result<Loaded, Failed> {
     load_with(reference, None)
 }
 
-fn load_with(reference: &str, revisions: Option<Revisions>) -> Result<(Form, PathBuf, String), Failed> {
+fn load_with(reference: &str, revisions: Option<Revisions>) -> Result<Loaded, Failed> {
     let file = Path::new(reference);
     let path = if file.is_file() { file.to_owned() } else { store::path_of(reference).map_err(failed)? };
     let text = std::fs::read_to_string(&path).map_err(|e| failed(format!("{reference} · {} ({e})", tr("geen formulierbestand en geen eigen bron met deze id; GIS_FORM_LIST noemt ze", "no form file and no own source with this id; GIS_FORM_LIST names them"))))?;
-    let form = form_file::read_with(&text, &store::kinds_of_file(&path).map_err(failed)?, revisions).map_err(wrong)?;
-    Ok((form, path, text))
+    let store::Catalogue { kinds, not_read: kinds_not_read } = store::Catalogue::beside(&path, &text).map_err(failed)?;
+    match form_file::read_with(&text, &kinds, revisions).map_err(wrong) {
+        Ok(form) => Ok(Loaded { form, path, text, kinds_not_read }),
+        Err(mut why) => {
+            why.data["kinds_not_read"] = json!(kinds_not_read);
+            Err(why)
+        }
+    }
 }
 
 fn same_person(a: &str, b: &str) -> bool {
@@ -277,9 +290,31 @@ fn same_person(a: &str, b: &str) -> bool {
 }
 
 pub fn checked(form: &Form, text: &str) -> bool {
-    form.check.as_ref().is_some_and(|c| {
-        c.by.as_deref().zip(form.filled_by.as_deref()).is_some_and(|(by, filler)| !same_person(by, filler)) && c.digest.is_some() && c.digest == form_file::digest(text)
-    }) && form.has_the_kinds_of_its_check()
+    why_not_checked(form, text).is_none()
+}
+
+pub fn why_not_checked(form: &Form, text: &str) -> Option<String> {
+    let check = form.check.as_ref();
+    let Some(by) = check.and_then(|check| check.by.as_deref()) else {
+        return Some(tr("Laat eerst GIS_FORM_CHECK draaien door iemand die het niet invulde.", "First have GIS_FORM_CHECK run by somebody who did not fill it in.").to_owned());
+    };
+    let digest = check.and_then(|check| check.digest.as_ref());
+    if form.filled_by.as_deref().is_none_or(|filler| same_person(filler, by)) {
+        Some(tr("De controle is niet gedaan door een ander dan wie het invulde.", "The check was not done by somebody other than who filled it in.").to_owned())
+    } else if digest.is_none() || digest != form_file::digest(text).as_ref() {
+        Some(changed())
+    } else if let Some(kind) = form.missing_kind() {
+        Some(format!("{} {kind}", tr("Het bestand van deze soort is er niet:", "The file of this kind is not here:")))
+    } else {
+        (!form.has_the_kinds_of_its_check()).then(|| other_kinds(form))
+    }
+}
+
+pub fn why_not_finished(form: &Form, text: &str, saved: bool) -> Option<String> {
+    if !form.questions.is_empty() {
+        return Some(format!("{} {}", tr("Er staan nog vragen open:", "Questions are still open:"), form.questions.iter().map(|question| question.claim.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    why_not_checked(form, text).or_else(|| (!saved).then(|| format!("{} GIS_FORM_SAVE FORM={}", tr("Gecontroleerd, maar nog niet opgeslagen:", "Checked, but not saved yet:"), form.id)))
 }
 
 fn middle_of(extent: Option<[f64; 4]>) -> Option<Area> {
@@ -604,10 +639,10 @@ fn first_of(read: &[Json]) -> Vec<Json> {
 }
 
 fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
-    let (form, path, text) = load(reference)?;
+    let Loaded { form, path, text, kinds_not_read } = load(reference)?;
     let expect = form.check.as_ref().map(|c| c.expect.clone()).unwrap_or_default();
     let apart = expect.values_apart();
-    let form = if apart && values.is_none() { form } else { load_with(reference, Some(Revisions::Newest))?.0 };
+    let form = if apart && values.is_none() { form } else { load_with(reference, Some(Revisions::Newest))?.form };
     let filled = match values {
         Some(_) if !apart => return Err(failed(tr("Dit formulier noemt zijn waarden zelf (equals); VALUES hoort bij een formulier zonder equals.", "This form names its values itself (equals); VALUES belongs with a form without equals."))),
         Some(file) => Some(apart::with_values(&form, file).map_err(failed)?),
@@ -641,7 +676,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
     let (terms_doubts, terms_evidence, terms_warnings) = terms_verdict(&form, &titles, &mut pages);
     let area = Area { crs: sample.crs.clone(), bbox: sample.area };
     let verdict = verdict(&form, area.clone(), key.as_deref(), &together, apart, cancelled);
-    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), cancelled, progress: &|_| {} }).map_err(Fault::message);
+    let read_sample = |layer: &str| fetch::fetch(Request { form: &form, layer, together: &together, area: area.clone(), key: key.as_deref(), most: Some(CHECKED), large: true, cancelled, progress: &|_| {} }).map_err(Fault::message);
     let (first_read, delivered_crs, updated) = match read_sample(&form.layers[0].name) {
         Ok(d) => {
             let unread = d.notes.iter().find_map(|n| if let fetch::Note::UpdatedUnread { error } = n { Some(error.says()) } else { None });
@@ -818,7 +853,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
         findings.failures.push(apart::different());
     }
     if as_before && !form.has_the_kinds_of_its_check() {
-        findings.failures.push(other_kinds());
+        findings.failures.push(other_kinds(&form));
     }
     let covers = form.coverage.as_ref().and_then(|promised| {
         findings.take("coverage.box", strict::sample_inside(promised.bbox, area.lonlat()));
@@ -855,6 +890,7 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
         "doubts": doubts,
         "kinds": form.kinds.iter().map(Kind::id).collect::<Vec<_>>(),
         "kinds_said": form.own_kinds_over_the_program(),
+        "kinds_not_read": kinds_not_read,
         "sample": {"count": verdict.count, "known": verdict.known, "lines": verdict.lines.iter().map(|(_, l)| l.clone()).collect::<Vec<_>>(), "things": verdict.things.iter().take(20).cloned().collect::<Vec<_>>()},
         "failures": failures,
         "stamped": passed && !as_before,
@@ -869,15 +905,19 @@ fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -
     if let Some((filled, seen)) = filled.zip(seen) {
         filled.write_digests(&mut document, seen);
     }
+    let check = &mut document["check"];
+    check["kinds"] = json!(form.digests_of_its_kinds());
+    if form.kinds.iter().next().is_none() {
+        check.as_object_mut().map(|check| check.remove("kinds"));
+    }
     let digest = form_file::digest_of(&document);
     let check = &mut document["check"];
     check["by"] = json!(by.trim());
     check["checked"] = json!(chrono::Local::now().to_rfc3339());
     check["result"] = json!(format!("{} {}, {} {}", verdict.count, tr("objecten", "objects"), evidence.len(), tr("bewijzen gevonden", "pieces of evidence found")));
     check["digest"] = json!(digest);
-    check["kinds"] = json!(form.digests_of_its_kinds());
     if std::fs::read_to_string(&path).map_err(|e| failed(e.to_string()))? != text {
-        return Err(changed());
+        return Err(failed(changed()));
     }
     store::write(&path, &document).map_err(failed)?;
     Ok(answer)
@@ -986,37 +1026,28 @@ fn unshown_licence() -> String {
         "terms.applies is missing: the owner's words that this licence applies to this dataset, or to all data there, in steps from the service itself: each step {says, at}, the first at the service, its metadata or the owner's dataset page, naming this dataset, each next one on a page the step before links to. Without them the terms are unclear and no rows are read").to_owned()
 }
 
-fn changed() -> Failed {
-    failed(tr("Het formulier is veranderd sinds de controle; laat het opnieuw controleren.", "The form changed since the check; have it checked again."))
+fn changed() -> String {
+    tr("Het formulier is veranderd sinds de controle; laat het opnieuw controleren.", "The form changed since the check; have it checked again.").to_owned()
 }
 
-fn other_kinds() -> String {
-    tr("Een soort van dit formulier zegt nu iets anders dan bij de controle; laat het formulier opnieuw controleren, met VALUES=<bestand> als het zijn waarden niet zelf noemt.", "A kind of this form says something else now than at the check; have the form checked again, with VALUES=<file> if it does not name its values itself.").to_owned()
+fn other_kinds(form: &Form) -> String {
+    let unlike = match form.kinds_unlike_its_check() {
+        Some((then, now)) => format!("{} {then}, {} {now}.", tr("De controle is gedaan met", "The check was done with"), tr("nu is het", "now it is")),
+        None => tr("De controle zegt niet met welke eigen soort zij is gedaan.", "The check does not say with which own kind it was done.").to_owned(),
+    };
+    format!("{unlike} {}", tr("Laat het formulier opnieuw controleren, met VALUES=<bestand> als het zijn waarden niet zelf noemt.", "Have the form checked again, with VALUES=<file> if it does not name its values itself."))
 }
 
 fn save(reference: &str) -> Result<Json, Failed> {
-    let (form, _, text) = load(reference)?;
-    if !form.questions.is_empty() {
-        return Err(failed(tr("Er staan nog vragen open.", "Questions are still open.")));
-    }
-    let check = form.check.clone().unwrap_or_default();
-    let Some(by) = check.by.clone() else {
-        return Err(failed(tr("Niet gecontroleerd: eerst GIS_FORM_CHECK door iemand die het niet invulde.", "Not checked: first GIS_FORM_CHECK by somebody who did not fill it in.")));
-    };
-    if form.filled_by.as_deref().is_none_or(|f| same_person(f, &by)) {
-        return Err(failed(tr("De controle is niet gedaan door een ander dan wie het invulde.", "The check was not done by somebody other than who filled it in.")));
-    }
-    if check.digest.is_none() || check.digest != form_file::digest(&text) {
-        return Err(changed());
-    }
-    if !form.has_the_kinds_of_its_check() {
-        return Err(failed(other_kinds()));
+    let Loaded { form, text, .. } = load(reference)?;
+    if let Some(why) = why_not_finished(&form, &text, true) {
+        return Err(failed(why));
     }
     let saved = store::save_checked(&form, &text).map_err(failed)?;
     Ok(json!({
-        "form": form.id, "saved": saved.path.display().to_string(), "checked_by": by, "filled_by": form.filled_by,
+        "form": form.id, "revision": saved.form.revision, "saved": saved.path.display().to_string(), "checked_by": form.check.as_ref().and_then(|check| check.by.as_ref()), "filled_by": form.filled_by,
         "kinds": saved.kinds.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
-        "kinds_said": saved.renamed.iter().map(form::RenamedKind::says).collect::<Vec<_>>(),
+        "kinds_said": saved.said,
     }))
 }
 
@@ -1157,8 +1188,9 @@ fn levels_and_numbers() -> Json {
 }
 
 fn kinds_answer() -> Json {
+    let own = store::Catalogue::own();
     let mut answer = json!({
-        "kinds": store::kinds().iter().map(kind_json).collect::<Vec<_>>(),
+        "kinds": own.kinds.iter().map(kind_json).collect::<Vec<_>>(),
         "subject": {"when": "only in a form for images or heights; a source of objects has the subject of its kind", "one_of": form::subjects()},
         "statuses": {
             "existing": "there now, and the design keeps it",
@@ -1208,7 +1240,7 @@ fn kinds_answer() -> Json {
         ],
     });
     answer["own_kinds"] = json!("a kind that is not in this list is a file of your own: kinds/<kind>@1.json beside the form file, or KIND=<that file> with GIS_FORM_DRAFT. GIS_FORM_SAVE puts it with your own sources; to give somebody the form, give the kinds folder along. A revision never changes: an improvement is the next revision. A checked form stays with the revision it was checked with until it is checked again");
-    answer["own_kinds_not_read"] = json!(store::own_kinds().1);
+    answer["own_kinds_not_read"] = json!(own.not_read);
     if let (Json::Object(answer), Json::Object(more)) = (&mut answer, levels_and_numbers()) {
         answer.extend(more);
     }
@@ -1298,7 +1330,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>) -> Result<Json,
         let Some(area) = here.clone().filter(|_| matched <= COUNTED || spot.layer.as_deref() == Some(o.name.as_str())) else { return Json::Null };
         let mut probe = form.clone();
         probe.layers = vec![form::Layer { name: o.name.clone(), ..form::Layer::default() }];
-        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), cancelled: &|| false, progress: &|_| {} })) {
+        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), large: true, cancelled: &|| false, progress: &|_| {} })) {
             Ok(d) if d.features.len() as u64 >= COUNT_UP_TO => json!(format!("{COUNT_UP_TO}+")),
             Ok(d) => json!(d.features.len()),
             Err(e) => json!(format!("? {e}")),
@@ -1549,7 +1581,7 @@ fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option<&Listing>)
 }
 
 fn terms_of(reference: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
-    let (form, path, _) = load(reference)?;
+    let Loaded { form, path, .. } = load(reference)?;
     let layer = form.layers.first().ok_or_else(|| failed(tr("Kies een laag.", "Choose a layer.")))?;
     let key = store::key_for(&form).released();
     let server = Server::new(&form, layer, key.as_deref(), cancelled);
@@ -1569,14 +1601,12 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     let by = args.str("BY").filter(|b| !b.trim().is_empty()).ok_or_else(|| failed(tr("BY=… : wie het formulier invult", "BY=… : who fills in the form")))?;
     let kinds = store::kinds();
     let kind_name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {} {}", tr("één van", "one of"), kinds.ids().join(", "))))?;
-    let (kind, renamed_kind) = if Path::new(kind_name).is_file() {
-        let given = std::fs::read_to_string(kind_name).map_err(|e| e.to_string()).and_then(|text| Kind::parse(&text)).map_err(|e| failed(format!("{kind_name}: {e}")))?;
-        let kind = kinds.under_a_free_name(&given);
-        let renamed = (kind.kind != given.kind).then(|| form::RenamedKind { from: given.id(), to: kind.id() });
-        (kind, renamed)
+    let kind = if Path::new(kind_name).is_file() {
+        store::read_kind(Path::new(kind_name)).map_err(|e| failed(format!("{kind_name}: {e}")))?
     } else {
-        (kinds.get(kind_name).cloned().ok_or_else(|| failed(format!("KIND={kind_name} · {} {}, {}", tr("één van", "one of"), kinds.ids().join(", "), tr("of het bestand van een eigen soort", "or the file of a kind of your own"))))?, None)
+        kinds.get(kind_name).cloned().ok_or_else(|| failed(format!("KIND={kind_name} · {} {}, {}", tr("één van", "one of"), kinds.ids().join(", "), tr("of het bestand van een eigen soort", "or the file of a kind of your own"))))?
     };
+    let named = if Path::new(kind_name).is_file() { kind.id() } else { kind_name.to_owned() };
     let recognised = |address: &str| recognise::recognise(address);
     let mut dataset = match args.str("DATASET") {
         Some(page) => Some(match portals::holding(page) {
@@ -1635,9 +1665,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         Some(area) => area,
         None => here.clone().or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
+    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
     let key = store::key_at(&spot.url);
-    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), cancelled, progress: &|_| {} }, &delivery) {
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} }, &delivery) {
         form.request_crs = Some(grid);
         delivery = sharper;
     }
@@ -1676,8 +1706,9 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     form.questions.push(question("check.expect.values", tr("Reken voor één object uit het voorbeeld met de hand uit wat er in de tekening moet komen (eenheid, leeg, term) en zet dat in check.expect.values.", "Work out by hand, for one object of the sample, what must come into the drawing (unit, empty, term) and put it in check.expect.values."), Vec::new()));
     let n = sample.len();
     form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), ..Expect::default() }, ..Check::default() });
-    form.kinds = kinds.beneath(Kinds::default().with(vec![kind.clone()]).map_err(failed)?).only([kind.id().as_str()]);
-    let path = store::keep(&form).map_err(failed)?;
+    draft::meaning_mut(&mut form).kind = Some(named);
+    form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
+    let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
         json!({"name": f.name, "alias": f.alias, "description": f.description, "number": f.number, "values": f.values.iter().take(30).collect::<Vec<_>>(), "sample": seen.iter().take(8).collect::<Vec<_>>()})
@@ -1686,7 +1717,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
         "form": form.id,
         "file": path.display().to_string(),
         "questions": form.questions,
-        "kinds_said": renamed_kind.iter().map(form::RenamedKind::says).collect::<Vec<_>>(),
+        "kinds_said": kinds_said,
         "meaning": form.meaning,
         "layer": {"name": described.name, "title": described.title, "description": described.description, "crs": described.crs, "extent": described.extent, "links": pages_of(&said)},
         "terms_first": terms_seen(&described, &owner, dataset.as_ref()),
@@ -1723,20 +1754,20 @@ fn page(url: &str, from: usize) -> Result<Json, Failed> {
 }
 
 fn list() -> Json {
-    json!(store::list().into_iter().map(|k| {
-        let form = store::open(&k.id).ok().map(|(f, _)| f);
+    json!(store::listed().into_iter().map(|(k, form)| {
         json!({
             "form": k.id,
             "name": k.name,
-            "finished": k.finished,
+            "finished": k.finished(),
+            "why_not_finished": k.unfinished,
             "terms": k.terms,
             "note": k.note,
             "subject": k.subject,
-            "coverage": form.as_ref().and_then(|f| f.coverage.clone()),
-            "filled_by": form.as_ref().and_then(|f| f.filled_by.clone()),
-            "checked_by": form.as_ref().and_then(|f| f.check.as_ref()).and_then(|c| c.by.clone()),
-            "questions": form.as_ref().map_or(0, |f| f.questions.len()),
-            "kinds": form.as_ref().map_or_else(Vec::new, |f| f.kinds.iter().map(Kind::id).collect()),
+            "coverage": form.coverage,
+            "filled_by": form.filled_by,
+            "checked_by": form.check.as_ref().and_then(|c| c.by.as_ref()),
+            "questions": form.questions.len(),
+            "kinds": form.kinds.iter().map(Kind::id).collect::<Vec<_>>(),
             "file": k.own.then(|| store::path_of(&k.id).ok()).flatten().map(|p| p.display().to_string()),
         })
     }).collect::<Vec<_>>())

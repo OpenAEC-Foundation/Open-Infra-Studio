@@ -307,7 +307,7 @@ fn terrain_from_observations(doc: CadDocument, tab_id: u64, unit_factor: f64, op
         doc_path: None,
         writes: Default::default(),
     };
-    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, &Choice::Default, &|_| {})).unwrap();
+    bridge::with_command_context(target, None, None, || terrein::create(options, terrein::TinSource::Points, false, &Choice::Default, &|_| {})).unwrap();
     let mut output = CadDocument::new();
     for e in reopened.entities.lock().unwrap().drain(..) {
         output.add_entity(e).unwrap();
@@ -391,7 +391,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
         doc_path: None, writes: Default::default(),
     };
     let error = bridge::with_command_context(target, None, None, || {
-        terrein::create(&options, terrein::TinSource::Points, &Choice::Default, &|_| {})
+        terrein::create(&options, terrein::TinSource::Points, false, &Choice::Default, &|_| {})
     }).unwrap_err();
     assert!(error.contains("Yard & quay") && error.contains("Pier"), "{error}");
     assert!(output.entities.lock().unwrap().is_empty());
