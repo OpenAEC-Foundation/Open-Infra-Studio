@@ -12,6 +12,7 @@ use super::kinds::{without_revision, Kind, Kinds, Shape};
 use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
+use super::views::spots::{self, Arrived, Standing};
 use super::views::{Look, Looks, View};
 use super::border::{Border, Borders};
 use super::{copies, levels, originals, reconcile};
@@ -893,6 +894,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let here = here(&doc, &p.form, &p.other_revisions, &earlier)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
+    let standing: Vec<(Handle, Standing)> = spots::standing_in(&doc).collect();
     drop(doc);
     let again = p.again;
     let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>());
@@ -976,6 +978,18 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     burst.linetypes.extend(linetypes.iter().filter_map(|l| bridge::linetype_create(l)));
     let mut ids = Vec::with_capacity(placed);
     let mut extent = None;
+    let mut arrived = Arrived::default();
+    for t in p.deliveries.iter_mut().flat_map(|d| &mut d.things) {
+        t.shapes.iter().for_each(|e| arrived.see_point(e));
+        t.views.iter_mut().for_each(|e| arrived.add(e, None));
+    }
+    let mut made_room = Vec::new();
+    if !p.plan_view.1 {
+        burst.replaced = spots::apart(&p.looks, arrived, &[], standing, |handles| {
+            made_room = bridge::entities(handles).unwrap_or_default().into_iter().flatten().collect();
+            made_room.clone()
+        });
+    }
     for d in &mut p.deliveries {
         for t in &mut d.things {
             ids.push(t.id);
@@ -1082,6 +1096,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         p.timings.insert("check_ms", checked.elapsed().as_millis() as u64);
         let whole = landed == count && journaled;
         if !whole {
+            back.replaced = std::mem::take(&mut made_room);
             back.removes = drawn.iter().flat_map(|(_, h)| h.iter().copied()).collect();
         }
         outcome = Some((drawn, marked, part, landed, journaled));
