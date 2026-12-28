@@ -432,7 +432,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         let run = diagram_run(laid.axis);
         let (at, band) = diagram(&run, req.diagram)?;
         let handles = super::rerun::replace_each(&format!("{} {}", crate::lang::tr("Verkantingsdiagram", "Cant diagram"), al.name), vec![(run, band)])?;
-        crate::bridge::update_drawn_in_place(&al.name, named.into_iter().collect())?;
+        crate::bridge::update_drawn(&al.name, named.into_iter().collect())?;
         Ok((laid, at, handles))
     })?;
     if let (Some(h), None) = (laid.axis, along) {

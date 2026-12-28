@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ocs_plugin_api::host::codec::entities::TextHorizontalAlignment;
+use ocs_plugin_api::host::codec::entities::{Insert, TextHorizontalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
@@ -40,9 +40,163 @@ pub struct Shape {
     pub bends: Vec<i64>,
     pub closed: bool,
     pub view: Vec<i64>,
+    pub block: Option<BlockUse>,
     pub length: f64,
     pub area: f64,
     pub outline: Vec<Vec<[f64; 3]>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct BlockUse {
+    pub turned: f64,
+    pub scale: [f64; 2],
+    pub definition: u64,
+}
+
+impl BlockUse {
+    fn of(i: &Insert, f: f64) -> BlockUse {
+        let half_turn = i.x_scale() < 0.0 && i.y_scale() < 0.0;
+        let (turned, sign) = if half_turn { (i.rotation + std::f64::consts::PI, -1.0) } else { (i.rotation, 1.0) };
+        BlockUse { turned, scale: [i.x_scale(), i.y_scale()].map(|s| sign * s / f), definition: 0 }
+    }
+
+    fn words(&self, before: &BlockUse, same_block: Option<&str>) -> Vec<String> {
+        const SAME_ANGLE_DEG: f64 = 0.01;
+        const SAME_RATIO: f64 = 1e-4;
+        let mut words = Vec::new();
+        let turned = (self.turned - before.turned).to_degrees().rem_euclid(360.0);
+        let turned = if turned > 180.0 { turned - 360.0 } else { turned };
+        if turned.abs() > SAME_ANGLE_DEG {
+            words.push(format!("{} {}°", tr("gedraaid", "turned"), num(turned, 2)));
+        }
+        let [x, y] = [0, 1].map(|c| self.scale[c] / before.scale[c]);
+        if x.is_finite() && y.is_finite() {
+            let differs = |a: f64, b: f64| (a - b).abs() > SAME_RATIO * b.abs();
+            if x * y < 0.0 {
+                words.push(tr("gespiegeld", "mirrored").into());
+            }
+            if differs(x.abs(), y.abs()) {
+                words.push(format!("{} {} × {}", tr("schaal in x en y", "scale in x and y"), num(x.abs(), 3), num(y.abs(), 3)));
+            } else if differs(x.abs(), 1.0) {
+                words.push(format!("{} {}", num(x.abs(), 3), tr("keer zo groot", "times as large")));
+            }
+        }
+        if let Some(name) = same_block.filter(|_| self.definition != before.definition) {
+            words.push(format!("{} '{name}' {}", tr("blok", "block"), tr("is anders getekend", "is drawn differently")));
+        }
+        words
+    }
+}
+
+struct Definitions<'a> {
+    doc: &'a CadDocument,
+    known: HashMap<String, u64>,
+}
+
+impl<'a> Definitions<'a> {
+    fn of(doc: &'a CadDocument) -> Definitions<'a> {
+        Definitions { doc, known: HashMap::new() }
+    }
+
+    fn print(&mut self, name: &str) -> u64 {
+        if let Some(print) = self.known.get(name) {
+            return *print;
+        }
+        self.known.insert(name.to_string(), 0);
+        let doc = self.doc;
+        let Some(record) = doc.block_records.get(name) else { return 0 };
+        let base = match doc.get_entity(record.block_entity_handle) {
+            Some(EntityType::Block(b)) => b.base_point,
+            _ => record.base_point,
+        };
+        let parts = record.entity_handles.iter().filter_map(|h| doc.get_entity(*h)).filter(|e| !matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::AttributeDefinition(_)));
+        let print = parts.fold(0u64, |sum, e| {
+            let mut h = Fnv::new();
+            let mut shape = self.shape(e, 1.0);
+            shape.points.iter_mut().for_each(|p| *p = [p[0] - base.x, p[1] - base.y, p[2] - base.z]);
+            shape.write(&mut h);
+            sum.wrapping_add(h.0)
+        });
+        self.known.insert(name.to_string(), print);
+        print
+    }
+
+    fn shape(&mut self, e: &EntityType, f: f64) -> Shape {
+        let mut shape = shape_of(e, f);
+        if let (EntityType::Insert(i), Some(block)) = (e, &mut shape.block) {
+            block.definition = self.print(&i.block_name);
+        }
+        shape
+    }
+}
+
+impl Shape {
+    fn write(&self, h: &mut Fnv) {
+        h.text(&self.entity);
+        h.text(&self.layer.to_lowercase());
+        h.text(&self.style);
+        let millimetres = |v: f64| if v.is_nan() { u64::MAX } else { (v / TOLERANCE_M).round() as i64 as u64 };
+        self.points.iter().flatten().for_each(|c| h.u64(millimetres(*c)));
+        self.texts.iter().for_each(|t| h.text(t));
+        self.counts.iter().for_each(|c| h.u64(*c as u64));
+        self.bends.iter().chain(&self.view).for_each(|b| h.u64(*b as u64));
+        h.u64(self.closed as u64);
+        h.u64(millimetres(self.length));
+        h.u64(millimetres(self.area));
+        if let Some(block) = &self.block {
+            h.u64((block.turned.rem_euclid(std::f64::consts::TAU) * 1e4).round() as u64);
+            block.scale.iter().for_each(|s| h.text(&format!("{s:.4e}")));
+            h.u64(block.definition);
+        }
+    }
+
+    fn is_a_run(&self) -> bool {
+        matches!(self.entity.as_str(), "Line" | "LwPolyline" | "Polyline2D" | "Polyline3D" | "Polyline")
+    }
+
+    fn point_from(&self, way: Way, i: usize) -> [f64; 3] {
+        let n = self.points.len();
+        let at = (i + way.start) % n;
+        self.points[if way.back { n - 1 - at } else { at }]
+    }
+
+    fn bend_from(&self, way: Way, i: usize) -> i64 {
+        let n = self.bends.len();
+        let at = (i + way.start) % n;
+        let last = if self.closed { 2 * n - 2 } else { n - 1 };
+        if way.back { -self.bends[(last - at) % n] } else { self.bends[at] }
+    }
+
+    fn drawn(&self, way: Way) -> Shape {
+        Shape {
+            points: (0..self.points.len()).map(|i| self.point_from(way, i)).collect(),
+            bends: (0..self.bends.len()).map(|i| self.bend_from(way, i)).collect(),
+            ..self.clone()
+        }
+    }
+
+    fn same_form_as(&self, other: &Shape, by: [f64; 2]) -> Option<Way> {
+        let n = self.points.len();
+        if n == 0 || n != other.points.len() || self.bends.len() != other.bends.len() || (self.closed, &self.counts, &self.texts) != (other.closed, &other.counts, &other.texts) {
+            return None;
+        }
+        let alike = |way: Way, i: usize, at: usize| {
+            let (p, q) = (self.point_from(way, i), other.points[at]);
+            (0..2).all(|c| (p[c] + by[c] - q[c]).abs() <= TOLERANCE_M)
+        };
+        let ways = if self.is_a_run() { &[false, true][..] } else { &[false][..] };
+        let starts = if self.is_a_run() && self.closed { n } else { 1 };
+        ways.iter().find_map(|back| {
+            let ways = (0..starts).map(|start| Way { back: *back, start }).filter(|way| alike(*way, 0, 0)).take(STARTS_TRIED);
+            ways.filter(|way| (0..n).all(|i| alike(*way, i, i)) && (0..self.bends.len()).all(|i| self.bend_from(*way, i) == other.bends[i])).next()
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Way {
+    back: bool,
+    start: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -89,24 +243,7 @@ impl State {
         }
         for (part, s) in &self.shapes {
             h.u64(u64::from(*part));
-            h.text(&s.entity);
-            h.text(&s.layer.to_lowercase());
-            h.text(&s.style);
-            for p in &s.points {
-                for c in p {
-                    h.u64(if c.is_nan() { u64::MAX } else { (c / TOLERANCE_M).round() as i64 as u64 });
-                }
-            }
-            for t in &s.texts {
-                h.text(t);
-            }
-            for c in &s.counts {
-                h.u64(*c as u64);
-            }
-            for b in s.bends.iter().chain(&s.view) {
-                h.u64(*b as u64);
-            }
-            h.u64(s.closed as u64);
+            s.write(&mut h);
         }
         h.0
     }
@@ -151,6 +288,7 @@ impl Side {
         let mut described = HashSet::new();
         let mut states = Vec::new();
         let papers = paper_owners(doc);
+        let mut definitions = Definitions::of(doc);
         for e in doc.model_space_entities() {
             if papers.contains(&e.common().owner_handle) || is_overlay(e) || matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) | EntityType::Viewport(_)) {
                 continue;
@@ -159,7 +297,7 @@ impl Side {
             let mut id = ids.get(h);
             if id.state == IdState::Derived {
                 let Some(object) = described_id(e, namespace) else {
-                    states.push(plain_state(e, f));
+                    states.push(plain_state(e, definitions.shape(e, f)));
                     continue;
                 };
                 described.insert(object);
@@ -188,7 +326,7 @@ impl Side {
                 while shapes.contains_key(&part) {
                     part += 1 << 20;
                 }
-                shapes.insert(part, shape_of(e, f));
+                shapes.insert(part, definitions.shape(e, f));
             }
             let first = parts[0].1;
             let (kind, name, group) = describe(&fields, first_field(first).unwrap_or(""), &first.common().layer);
@@ -304,11 +442,11 @@ fn described_id(e: &EntityType, namespace: Uuid) -> Option<Uuid> {
     Some(crate::identity::derive(namespace, &format!("described:{kind}|{group}|{name}")))
 }
 
-fn plain_state(e: &EntityType, f: f64) -> State {
+fn plain_state(e: &EntityType, shape: Shape) -> State {
     let layer = e.common().layer.clone();
-    let shape = shape_of(e, f);
     let kind = format!("cad/{}", shape.entity);
-    let mut s = State::new(Uuid::nil(), kind, shape.entity.clone(), layer, BTreeMap::new(), BTreeMap::from([(0, shape)]));
+    let name = shape.texts.first().filter(|_| shape.entity == "Insert").cloned().unwrap_or_default();
+    let mut s = State::new(Uuid::nil(), kind, name, layer, BTreeMap::new(), BTreeMap::from([(0, shape)]));
     s.role = Role::Plain;
     s.handles = vec![e.common().handle];
     s
@@ -516,7 +654,9 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
         }
         EntityType::Ellipse(el) => {
             let c0 = m(&el.center);
-            s.points = vec![c0, [c0[0] + el.major_axis.x / f, c0[1] + el.major_axis.y / f, c0[2]]];
+            let minor = [-el.major_axis.y * el.minor_axis_ratio, el.major_axis.x * el.minor_axis_ratio];
+            let at = |t: f64| [c0[0] + (el.major_axis.x * t.cos() + minor[0] * t.sin()) / f, c0[1] + (el.major_axis.y * t.cos() + minor[1] * t.sin()) / f, c0[2]];
+            s.points = vec![c0, at(0.0), at(el.start_parameter), at(el.end_parameter)];
             s.counts = vec![(el.minor_axis_ratio * 1e6).round() as usize];
             s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
         }
@@ -536,10 +676,8 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
             s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
         }
         EntityType::Insert(i) => {
-            let p = m(&i.insert_point);
-            let (sx, sy) = (i.x_scale(), i.y_scale());
-            let (cos, sin) = (i.rotation.cos(), i.rotation.sin());
-            s.points = vec![p, [p[0] + sx * cos / f, p[1] + sx * sin / f, p[2]], [p[0] - sy * sin / f, p[1] + sy * cos / f, p[2]]];
+            s.points = vec![m(&i.insert_point)];
+            s.block = Some(BlockUse::of(i, f));
             s.texts = vec![i.block_name.clone()];
             s.outline = vec![box_of(&e.as_entity().bounding_box(), f)];
         }
@@ -723,6 +861,16 @@ pub struct Row {
     pub after: Option<usize>,
 }
 
+impl Row {
+    pub fn called(&self) -> String {
+        [kind_label(&self.kind).as_str(), &self.name].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+
+    fn known_id(&self) -> Option<Uuid> {
+        Some(self.id).filter(|id| !id.is_nil())
+    }
+}
+
 pub struct Report {
     pub before: Side,
     pub after: Side,
@@ -744,8 +892,9 @@ impl Report {
         self.rows.iter().filter(|r| r.role == role && r.change == change).count()
     }
 
-    pub fn listed(&self) -> impl Iterator<Item = &Row> {
-        self.rows.iter().filter(|r| !self.unrelated && r.role == Role::Design && r.change != Change::Unchanged)
+    pub fn differing(&self) -> impl Iterator<Item = &Row> {
+        let of = |role| self.rows.iter().filter(move |r| !self.unrelated && r.role == role && r.change != Change::Unchanged);
+        of(Role::Design).chain(of(Role::Plain))
     }
 
     pub fn after_state(&self, r: &Row) -> Option<&State> {
@@ -764,8 +913,8 @@ impl Report {
             )
             .into(),
             PlainRule::Geometry => tr(
-                "Losse CAD-elementen zijn op gelijke geometrie vergeleken: de tekeningen delen geen tekening-ID, dus een verschoven element telt als vervallen en nieuw.",
-                "Plain CAD entities were matched by identical geometry: the drawings share no drawing ID, so a moved entity counts as removed and new.",
+                "Losse CAD-elementen zijn vergeleken op vorm, laag en plaats: de tekeningen delen geen tekening-ID. Hetzelfde element op dezelfde laag telt tot 25 m verderop als verplaatst, en een ander element op dezelfde plek als gewijzigd. Wat verder weg staat, telt als vervallen en nieuw.",
+                "Plain CAD entities were matched by shape, layer and place: the drawings share no drawing ID. The same entity on the same layer counts as moved up to 25 m away, and another entity in the same place as changed. Anything further away counts as removed and new.",
             )
             .into(),
             PlainRule::None => tr("De andere versie heeft geen losse CAD-elementen.", "The other version has no plain CAD entities.").into(),
@@ -827,7 +976,7 @@ impl Report {
         let cell = |s: &str| {
             if s.contains(';') || s.contains('"') || s.contains('\n') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
         };
-        for r in self.listed() {
+        for r in self.differing() {
             let own: Vec<&str> = r.words.iter().filter(|w| !w.followed).map(|w| w.text.as_str()).collect();
             let followed: Vec<&str> = r.words.iter().filter(|w| w.followed).map(|w| w.text.as_str()).collect();
             let row = [
@@ -837,7 +986,7 @@ impl Report {
                 r.name.clone(),
                 own.join(", "),
                 followed.join(", "),
-                r.id.to_string(),
+                r.known_id().map(|id| id.to_string()).unwrap_or_default(),
                 self.before_state(r).map(|s| handles_text(&s.handles)).unwrap_or_default(),
                 self.after_state(r).map(|s| s.source.clone().unwrap_or_else(|| handles_text(&s.handles))).unwrap_or_default(),
             ];
@@ -854,13 +1003,15 @@ impl Report {
             let m: serde_json::Map<String, serde_json::Value> = Change::ALL.iter().map(|c| (c.key().to_string(), json!(self.count(role, *c)))).collect();
             counts.insert(key.into(), m.into());
         }
-        let rows: Vec<serde_json::Value> = self.listed().map(|r| {
+        let loose = || self.differing().filter(|r| r.role == Role::Plain);
+        let told = self.differing().filter(|r| r.role != Role::Plain).chain(loose().take(MOST_LOOSE_ROWS_TOLD));
+        let rows: Vec<serde_json::Value> = told.map(|r| {
             json!({
                 "wijziging": r.change.key(),
                 "soort": r.kind,
                 "groep": r.group,
                 "naam": r.name,
-                "id": r.id.to_string(),
+                "id": r.known_id().map(|id| id.to_string()),
                 "wijzigingen": r.words.iter().filter(|w| !w.followed).map(|w| w.text.clone()).collect::<Vec<_>>(),
                 "gevolgd": r.words.iter().filter(|w| w.followed).map(|w| w.text.clone()).collect::<Vec<_>>(),
                 "verplaatst_m": r.moved.map(|m| m.dx.hypot(m.dy)),
@@ -876,6 +1027,7 @@ impl Report {
             "geen_gedeelde_identiteit": self.unrelated,
             "losse_elementen": match self.plain_rule { PlainRule::Handle => "handle", PlainRule::Geometry => "geometrie", PlainRule::None => "geen" },
             "rijen": rows,
+            "rijen_niet_genoemd": loose().count().saturating_sub(MOST_LOOSE_ROWS_TOLD),
         })
     }
 }
@@ -986,7 +1138,18 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
     let a: Vec<usize> = (0..after.states.len()).filter(|&j| after.states[j].role == Role::Plain).collect();
     let mut left: Vec<usize> = Vec::new();
     let mut taken: HashSet<usize> = HashSet::new();
-    let row = |change, s: &State, before: Option<usize>, after: Option<usize>| Row { change, role: Role::Plain, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words: Vec::new(), moved: None, before, after };
+    let row = |change, s: &State, before: Option<usize>, after: Option<usize>| Row {
+        change,
+        role: Role::Plain,
+        kind: s.kind.clone(),
+        name: s.name.clone(),
+        group: s.group.clone(),
+        id: s.id,
+        words: if before.is_none() || after.is_none() { own_words(s) } else { Vec::new() },
+        moved: None,
+        before,
+        after,
+    };
     if same_drawing {
         let by_handle: HashMap<u64, usize> = a.iter().map(|&j| (after.states[j].handles[0].value(), j)).collect();
         for &i in &b {
@@ -994,7 +1157,7 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
             match by_handle.get(&s.handles[0].value()) {
                 Some(&j) if after.states[j].kind == s.kind => {
                     taken.insert(j);
-                    let (change, words, moved) = differ(s, &after.states[j], Fields::All);
+                    let (change, words, moved) = differ(&drawn_as_there(s, &after.states[j]), &after.states[j], Fields::All);
                     let mut r = row(change, s, Some(i), Some(j));
                     r.words = words;
                     r.moved = moved;
@@ -1012,6 +1175,7 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
             by_print.entry(after.states[j].fingerprint).or_default().push(j);
         }
     }
+    let mut gone: Vec<usize> = Vec::new();
     for i in left {
         let s = &before.states[i];
         match by_print.get_mut(&s.fingerprint).and_then(|v| v.pop()) {
@@ -1019,8 +1183,20 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
                 taken.insert(j);
                 rows.push(row(Change::Unchanged, s, Some(i), Some(j)));
             }
-            None => rows.push(row(Change::Removed, s, Some(i), None)),
+            None => gone.push(i),
         }
+    }
+    let come: Vec<usize> = a.iter().copied().filter(|j| !same_drawing && !taken.contains(j)).collect();
+    let again = seen_again(&before.states, &gone, &after.states, &come);
+    for i in gone {
+        let s = &before.states[i];
+        let Some(&j) = again.get(&i) else {
+            rows.push(row(Change::Removed, s, Some(i), None));
+            continue;
+        };
+        taken.insert(j);
+        let (change, words, moved) = differ(&drawn_as_there(s, &after.states[j]), &after.states[j], Fields::All);
+        rows.push(Row { words, moved, ..row(change, s, Some(i), Some(j)) });
     }
     for &j in &a {
         if !taken.contains(&j) {
@@ -1034,6 +1210,202 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
     } else {
         PlainRule::Geometry
     }
+}
+
+const MOST_LOOSE_ROWS_TOLD: usize = 1000;
+const STARTS_TRIED: usize = 8;
+
+const MOVED_AT_MOST_M: f64 = 25.0;
+const BESIDE_IT_M: f64 = 1.0;
+const CENTRES_OF_NEIGHBOURS: f64 = 0.75;
+const NEAREST_LOOKED_AT: usize = 16;
+const ROUNDS: usize = 8;
+const ASKED_HOW_FAR: usize = 32;
+const MOVES_TRIED: usize = 8;
+const FEWEST_THAT_MOVE_TOGETHER: usize = 3;
+const MUCH_CLOSER: f64 = 0.25;
+const FEW_ENOUGH_TO_FINISH: usize = 2000;
+
+struct Candidate<'a> {
+    at: usize,
+    state: &'a State,
+    shape: &'a Shape,
+    centre: [f64; 2],
+    min: [f64; 2],
+    max: [f64; 2],
+}
+
+fn farthest_apart<'a>(a: impl Iterator<Item = &'a [f64; 3]>, b: impl Iterator<Item = &'a [f64; 3]>) -> f64 {
+    a.zip(b).map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1])).fold(0.0, f64::max)
+}
+
+fn drawn_as_there<'a>(before: &'a State, after: &State) -> Cow<'a, State> {
+    let way = || {
+        let (a, b) = (before.shapes.values().next()?, after.shapes.values().next()?);
+        let (from, to) = (before.centre()?, after.centre()?);
+        let from_the_nearest_end = || {
+            let back = a.is_a_run() && !a.closed && farthest_apart(a.points.iter().rev(), b.points.iter()) < farthest_apart(a.points.iter(), b.points.iter());
+            Way { back, start: 0 }
+        };
+        Some(a.same_form_as(b, [to[0] - from[0], to[1] - from[1]]).unwrap_or_else(from_the_nearest_end))
+    };
+    match way() {
+        Some(way) if way.back || way.start > 0 => {
+            let mut state = before.clone();
+            state.reshape(|shape| *shape = shape.drawn(way));
+            Cow::Owned(state)
+        }
+        _ => Cow::Borrowed(before),
+    }
+}
+
+impl Candidate<'_> {
+    fn all<'a>(states: &'a [State], which: impl Iterator<Item = usize>, by_name: bool) -> HashMap<(&'a str, &'a str), Vec<Candidate<'a>>> {
+        let mut all: HashMap<_, Vec<Candidate>> = HashMap::new();
+        for at in which {
+            let state = &states[at];
+            let (Some(shape), Some(centre), Some((min, max))) = (state.shapes.values().next(), state.centre(), state.extent()) else { continue };
+            all.entry((state.kind.as_str(), if by_name { state.name.as_str() } else { "" })).or_default().push(Candidate { at, state, shape, centre, min, max });
+        }
+        all
+    }
+
+    fn same_form(&self, other: &Candidate) -> bool {
+        self.shape.same_form_as(other.shape, [0, 1].map(|c| other.centre[c] - self.centre[c])).is_some()
+    }
+
+    fn same_layer(&self, other: &Candidate) -> bool {
+        self.state.group.eq_ignore_ascii_case(&other.state.group)
+    }
+
+    fn stands_where(&self, other: &Candidate, away: f64) -> bool {
+        let room = |min: [f64; 2], max: [f64; 2]| (0..2).map(|c| (max[c] - min[c] + BESIDE_IT_M).max(0.0)).product::<f64>();
+        let common = room([0, 1].map(|c| self.min[c].max(other.min[c])), [0, 1].map(|c| self.max[c].min(other.max[c])));
+        let lies_on_beyond = || away >= CENTRES_OF_NEIGHBOURS * (self.shape.length + other.shape.length) / 2.0;
+        let shares_a_point = self.shape.points.iter().any(|p| other.shape.points.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= TOLERANCE_M));
+        let overlaps = || 2.0 * common >= room(self.min, self.max).max(room(other.min, other.max));
+        let goes_on = || self.shape.is_a_run() && !self.shape.closed && lies_on_beyond();
+        common > 0.0 && if shares_a_point { !goes_on() && (overlaps() || !lies_on_beyond()) } else { overlaps() }
+    }
+
+    fn becomes(&self, other: &Candidate) -> Option<f64> {
+        let away = (self.centre[0] - other.centre[0]).hypot(self.centre[1] - other.centre[1]);
+        let same_layer = self.same_layer(other);
+        let near = away <= if same_layer { MOVED_AT_MOST_M } else { TOLERANCE_M };
+        (near && (self.same_form(other) || same_layer && self.stands_where(other, away))).then_some(away)
+    }
+
+    fn nearest(&self, there: &[Candidate], along: usize) -> Vec<(f64, usize)> {
+        let (before, after) = there.split_at(there.partition_point(|b| b.centre[along] < self.centre[along]));
+        let (mut before, mut after) = (before.iter().rev().peekable(), after.iter().peekable());
+        let mut nearest: Vec<(f64, usize)> = Vec::new();
+        loop {
+            let sideways = |b: Option<&&Candidate>| b.map_or(f64::INFINITY, |b| (b.centre[along] - self.centre[along]).abs());
+            let (left, right) = (sideways(before.peek()), sideways(after.peek()));
+            let reach = nearest.get(NEAREST_LOOKED_AT - 1).map_or(MOVED_AT_MOST_M, |(away, _)| *away);
+            if left.min(right) > reach {
+                return nearest;
+            }
+            let Some(b) = (if left <= right { before.next() } else { after.next() }) else { return nearest };
+            if let Some(away) = self.becomes(b).filter(|away| *away <= reach) {
+                nearest.insert(nearest.partition_point(|(other, _)| *other <= away), (away, b.at));
+                nearest.truncate(NEAREST_LOOKED_AT);
+            }
+        }
+    }
+}
+
+fn sorted_along_the_widest<'a>(here: &mut [Candidate<'a>], there: &mut [Candidate<'a>]) -> usize {
+    let wide = |c: usize| {
+        let (least, most) = there.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(least, most), b| (least.min(b.centre[c]), most.max(b.centre[c])));
+        most - least
+    };
+    let along = usize::from(wide(1) > wide(0));
+    for side in [here, there] {
+        side.sort_by(|a, b| a.centre[along].total_cmp(&b.centre[along]).then(a.at.cmp(&b.at)));
+    }
+    along
+}
+
+fn moved_together(here: &[Candidate], there: &[Candidate], along: usize) -> Vec<(usize, usize)> {
+    const BESIDE_WHOLE_MILLIMETRES: f64 = 0.25;
+    let cell = |[x, y]: [f64; 2]| [x, y].map(|c| (c / (2.0 * TOLERANCE_M) + BESIDE_WHOLE_MILLIMETRES).round() as i64);
+    let mut by_place: HashMap<[i64; 2], Vec<&Candidate>> = HashMap::new();
+    there.iter().for_each(|b| by_place.entry(cell(b.centre)).or_default().push(b));
+    let after_moving = |a: &Candidate, by: [f64; 2]| {
+        let to = [a.centre[0] + by[0], a.centre[1] + by[1]];
+        let [x, y] = cell(to);
+        let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| [x + dx, y + dy]));
+        let found = around.filter_map(|cell| by_place.get(&cell)).flatten().find(|b| (0..2).all(|c| (b.centre[c] - to[c]).abs() <= TOLERANCE_M) && a.same_layer(b) && a.same_form(b));
+        found.map(|b| (a.at, b.at))
+    };
+    let mut votes: HashMap<[i64; 2], (usize, [f64; 2])> = HashMap::new();
+    for a in here.iter().step_by(here.len().div_ceil(ASKED_HOW_FAR)) {
+        for b in there {
+            let by = [b.centre[0] - a.centre[0], b.centre[1] - a.centre[1]];
+            if by[0].hypot(by[1]) <= MOVED_AT_MOST_M && a.same_layer(b) && a.same_form(b) {
+                votes.entry(cell(by)).or_insert((0, by)).0 += 1;
+            }
+        }
+    }
+    let mut votes: Vec<(usize, [f64; 2])> = votes.into_values().collect();
+    let shortest_first = |a: &[f64; 2], b: &[f64; 2]| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])).then(a[0].total_cmp(&b[0]));
+    votes.sort_by(|a, b| b.0.cmp(&a.0).then(shortest_first(&a.1, &b.1)));
+    let moves = votes.into_iter().take(MOVES_TRIED).map(|(_, by)| (here.iter().filter_map(|a| after_moving(a, by)).collect::<Vec<_>>(), by[0].hypot(by[1])));
+    let (most, moved) = moves.reduce(|best, next| if next.0.len() > best.0.len() { next } else { best }).unwrap_or_default();
+    let the_nearest = |a: &Candidate, among: &[Candidate]| a.nearest(among, along).first().filter(|(away, _)| *away < MUCH_CLOSER * moved).map(|(_, at)| *at);
+    let has_one_much_closer = |(a, _): &(usize, usize)| {
+        let a = here.iter().find(|c| c.at == *a)?;
+        let b = the_nearest(a, there)?;
+        let b = there.iter().find(|c| c.at == b)?;
+        the_nearest(b, here).filter(|back| *back == a.at)
+    };
+    let explains_all = most.len() == there.len();
+    let enough = most.len() >= FEWEST_THAT_MOVE_TOGETHER && 2 * most.len() >= here.len().min(there.len()) && (explains_all || !most.iter().all(|pair| has_one_much_closer(pair).is_some()));
+    let mut taken = HashSet::new();
+    if enough { most.into_iter().filter(|(_, b)| taken.insert(*b)).collect() } else { Vec::new() }
+}
+
+fn seen_again(before: &[State], gone: &[usize], after: &[State], come: &[usize]) -> HashMap<usize, usize> {
+    let (mut again, mut used) = (HashMap::new(), HashSet::new());
+    for by_name in [true, false] {
+        let mut there = Candidate::all(after, come.iter().copied().filter(|j| !used.contains(j)), by_name);
+        let here = Candidate::all(before, gone.iter().copied().filter(|i| !again.contains_key(i)), by_name);
+        for (kind, mut here) in here {
+            let Some(there) = there.get_mut(&kind) else { continue };
+            let along = sorted_along_the_widest(&mut here, there);
+            for round in 0.. {
+                let mut pairs: Vec<(f64, usize, usize)> = match round {
+                    0 => moved_together(&here, there, along).into_iter().map(|(i, j)| (0.0, i, j)).collect(),
+                    _ => here.iter().flat_map(|a| a.nearest(there, along).into_iter().map(|(away, j)| (away, a.at, j))).collect(),
+                };
+                if round > 0 && (pairs.is_empty() || round >= ROUNDS && here.len() > FEW_ENOUGH_TO_FINISH) {
+                    break;
+                }
+                pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+                for (_, i, j) in pairs {
+                    if !again.contains_key(&i) && used.insert(j) {
+                        again.insert(i, j);
+                    }
+                }
+                here.retain(|a| !again.contains_key(&a.at));
+                there.retain(|b| !used.contains(&b.at));
+            }
+        }
+    }
+    again
+}
+
+fn own_words(s: &State) -> Vec<Word> {
+    let texts = s.shapes.values().filter(|shape| shape.entity != "Insert").flat_map(|shape| &shape.texts).filter(|text| !text.is_empty()).map(|text| format!("'{text}'"));
+    let total = |f: fn(&Shape) -> f64| s.shapes.values().map(f).sum::<f64>();
+    let size = match (total(|shape| shape.area), total(|shape| shape.length)) {
+        (area, _) if area > 0.0 => Some(format!("{} {} m²", tr("oppervlak", "area"), num(area, 1))),
+        (_, length) if length > 0.0 => Some(format!("{} {} m", tr("lengte", "length"), num(length, 2))),
+        _ => None,
+    };
+    let place = s.centre().map(|[x, y]| format!("{} {} {}", tr("bij", "at"), num(x, 1), num(y, 1)));
+    texts.chain(size).chain(place).map(|text| Word { text, followed: false, field: String::new() }).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1134,6 +1506,9 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
         }
         words.push(Word { text: w.0, followed: follows, field: String::new() });
     }
+    for text in block_words(after, before) {
+        words.push(Word { text, followed: after.role != Role::Plain, field: String::new() });
+    }
     let layers = |s: &State| s.shapes.values().map(|sh| sh.layer.to_ascii_uppercase()).filter(|l| !l.is_empty()).collect::<std::collections::BTreeSet<_>>();
     let (lo, lt) = (layers(after), layers(before));
     if words.is_empty() && !lo.is_empty() && !lt.is_empty() && lo != lt {
@@ -1163,13 +1538,36 @@ fn in_drawing_order(s: &State) -> State {
     out
 }
 
+fn block_words(after: &State, before: &State) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for (a, b) in after.shapes.values().zip(before.shapes.values()) {
+        let (Some(now), Some(was)) = (&a.block, &b.block) else { continue };
+        let same_block = a.texts.first().filter(|name| b.texts.first().is_some_and(|other| other.eq_ignore_ascii_case(name)));
+        let new = now.words(was, same_block.map(String::as_str)).into_iter().filter(|word| !words.contains(word)).collect::<Vec<_>>();
+        words.extend(new);
+    }
+    words
+}
+
+fn moved_sideways(after: &Shape, before: &Shape) -> Option<Move> {
+    let ([a, b], [p, q]) = (after.points.as_slice(), before.points.as_slice()) else { return None };
+    let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+    let length = dx.hypot(dy);
+    let from_the_old_line = |point: &[f64; 3]| (dx * (point[1] - p[1]) - dy * (point[0] - p[0])) / length;
+    let (at_one_end, at_the_other) = (from_the_old_line(a), from_the_old_line(b));
+    let level = (a[2] - p[2]).abs().max((b[2] - q[2]).abs()) <= TOLERANCE_M;
+    let sideways = after.entity == "Line" && level && (at_one_end - at_the_other).abs() <= TOLERANCE_M && at_one_end.abs() > TOLERANCE_M;
+    sideways.then(|| Move { dx: -dy / length * at_one_end, dy: dx / length * at_one_end, dz: 0.0 })
+}
+
 fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Move>) {
     let mut out = Vec::new();
     let o: Vec<&Shape> = after.shapes.values().collect();
     let t: Vec<&Shape> = before.shapes.values().collect();
-    let texts = |v: &[&Shape]| v.iter().flat_map(|s| s.texts.iter().map(|t| t.to_lowercase())).collect::<Vec<_>>();
+    let texts = |v: &[&Shape]| v.iter().flat_map(|s| s.texts.iter().cloned()).collect::<Vec<_>>();
     let (to, tt) = (texts(&o), texts(&t));
-    let texts_differ = !to.is_empty() && !tt.is_empty() && to != tt;
+    let same_text = |a: &String, b: &String| a.to_lowercase() == b.to_lowercase();
+    let texts_differ = !to.is_empty() && !tt.is_empty() && !(to.len() == tt.len() && to.iter().zip(&tt).all(|(a, b)| same_text(a, b)));
     let same_layout = o.len() == t.len() && o.iter().zip(&t).all(|(a, b)| a.points.len() == b.points.len());
     let mut moved = None;
     if same_layout {
@@ -1187,8 +1585,12 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
                 (a[0] - b[0]).hypot(a[1] - b[1]).hypot(dz)
             }).fold(0.0, f64::max);
             if biggest > TOLERANCE_M {
-                if uniform {
-                    let m = Move { dx: d[0], dy: d[1], dz: d[2] };
+                let as_one = uniform.then_some(Move { dx: d[0], dy: d[1], dz: d[2] });
+                let sideways = || match (o.as_slice(), t.as_slice()) {
+                    ([a], [b]) => moved_sideways(a, b),
+                    _ => None,
+                };
+                if let Some(m) = as_one.or_else(sideways) {
                     out.push((move_words(&m), false));
                     moved = Some(m);
                 } else {
@@ -1196,7 +1598,7 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
                 }
             }
             let counts_differ = o.iter().zip(&t).any(|(a, b)| (!a.counts.is_empty() && !b.counts.is_empty() && a.counts != b.counts) || a.bends != b.bends || a.closed != b.closed);
-            if biggest <= TOLERANCE_M && counts_differ {
+            if (biggest <= TOLERANCE_M || uniform) && counts_differ {
                 out.push((tr("vorm gewijzigd", "shape changed").into(), false));
             }
         }
@@ -1208,23 +1610,23 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
             out.push((format!("{} ({} → {} {})", tr("vorm gewijzigd", "shape changed"), n(&t), n(&o), tr("punten", "points")), false));
         }
     }
-    if moved.is_none() {
-        let total = |v: &[&Shape], f: fn(&Shape) -> f64| v.iter().map(|s| f(s)).sum::<f64>();
-        let (lo, lt) = (total(&o, |s| s.length), total(&t, |s| s.length));
-        if lo > 0.0 && lt > 0.0 && (lo - lt).abs() > TOLERANCE_M {
-            out.push((format!("{} {} → {} m", tr("lengte", "length"), num(lt, 2), num(lo, 2)), true));
-        }
-        let (ao, at) = (total(&o, |s| s.area), total(&t, |s| s.area));
-        if ao > 0.0 && at > 0.0 && (ao - at).abs() > 0.01 {
-            out.push((format!("{} {} → {} m²", tr("oppervlak", "area"), num(at, 1), num(ao, 1)), false));
-        }
+    let total = |v: &[&Shape], f: fn(&Shape) -> f64| v.iter().map(|s| f(s)).sum::<f64>();
+    let (lo, lt) = (total(&o, |s| s.length), total(&t, |s| s.length));
+    if lo > 0.0 && lt > 0.0 && (lo - lt).abs() > TOLERANCE_M {
+        let along = if total(&o, |s| s.area) > 0.0 { tr("omtrek", "perimeter") } else { tr("lengte", "length") };
+        out.push((format!("{along} {} → {} m", num(lt, 2), num(lo, 2)), true));
+    }
+    let (ao, at) = (total(&o, |s| s.area), total(&t, |s| s.area));
+    if ao > 0.0 && at > 0.0 && (ao - at).abs() > 0.01 {
+        out.push((format!("{} {} → {} m²", tr("oppervlak", "area"), num(at, 1), num(ao, 1)), false));
     }
     if o.len() == t.len() && o.iter().zip(&t).any(|(a, b)| a.view != b.view) {
         out.push((tr("venster of het beeld erin gewijzigd", "viewport or its view changed").into(), false));
     }
     if texts_differ {
-        let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| a != b).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
-        let text = if to.len() == tt.len() && !changed.is_empty() { format!("{} {}", tr("tekst", "text"), changed.join(", ")) } else { tr("tekst gewijzigd", "text changed").into() };
+        let other_block = o.iter().all(|s| s.entity == "Insert");
+        let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| !same_text(a, b)).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
+        let text = if to.len() == tt.len() && !changed.is_empty() { format!("{} {}", if other_block { tr("blok", "block") } else { tr("tekst", "text") }, changed.join(", ")) } else { tr("tekst gewijzigd", "text changed").into() };
         out.push((text, false));
     }
     (out, moved)
@@ -1456,9 +1858,30 @@ pub fn kind_label(kind: &str) -> String {
         return f.to_string();
     }
     if let Some(e) = kind.strip_prefix("cad/") {
-        return e.to_string();
+        return drawn_as(e).to_string();
     }
     kind.rsplit('/').next().unwrap_or(kind).replace('_', " ")
+}
+
+fn drawn_as(entity: &str) -> &str {
+    match entity {
+        "Line" => tr("lijn", "line"),
+        "LwPolyline" | "Polyline" | "Polyline2D" | "Polyline3D" => tr("polylijn", "polyline"),
+        "Circle" => tr("cirkel", "circle"),
+        "Arc" => tr("boog", "arc"),
+        "Ellipse" => tr("ellips", "ellipse"),
+        "Spline" => "spline",
+        "Point" => tr("punt", "point"),
+        "Text" | "MText" => tr("tekst", "text"),
+        "Insert" => tr("blok", "block"),
+        "Hatch" | "Solid" => tr("arcering", "hatch"),
+        "Dimension" => tr("maatlijn", "dimension"),
+        "Leader" | "MultiLeader" => tr("verwijslijn", "leader"),
+        "RasterImage" => tr("beeld", "picture"),
+        "Table" => tr("tabel", "table"),
+        "Entity" => tr("element", "entity"),
+        other => other,
+    }
 }
 
 fn kind_order(kind: &str) -> u8 {
