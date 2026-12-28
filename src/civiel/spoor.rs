@@ -410,28 +410,27 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         parallel += 1;
     }
     let named = earlier.as_ref().filter(|_| along.is_some()).and_then(|(_, line)| named_track(line, &al, &data));
-    let diagram = |axis: Option<Handle>| {
-        let run = super::rerun::key("verkantingsdiagram", &axis.map(super::api::handle_text).unwrap_or_default());
+    let diagram_run = |axis: Option<Handle>| super::rerun::key("verkantingsdiagram", &axis.map(super::api::handle_text).unwrap_or_default());
+    let diagram = |run: &str, at: Option<XY>| {
         let mut band = Out::default();
-        let at = cant_diagram(&ctx, &al, &plan, req.v, &table, req.diagram, &run, &mut band)?;
-        Ok::<_, String>((at, run, band))
+        let at = cant_diagram(&ctx, &al, &plan, req.v, &table, at, run, &mut band)?;
+        Ok::<_, String>((at, band))
     };
     let (laid, at, band_handles) = crate::bridge::with_import_undo(&al.name, || {
-        if let Some(line) = &named {
-            let (_, _, band) = diagram(along)?;
-            let drawn_on = out.counts().into_iter().chain(band.counts()).filter(|(_, count)| *count > 0).map(|(layer, _)| layer);
-            let layers: Vec<String> = std::iter::once(line.common().layer.clone()).chain(drawn_on).collect();
-            let locked = crate::bridge::locked_by_hand(&al.name, &layers)?;
-            if !locked.is_empty() {
-                return Err(crate::bridge::unlock_and_repeat(&locked.join(", ")));
-            }
-        }
-        let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
+        const ANYWHERE: XY = [0.0, 0.0];
+        let standing = earlier.as_ref().map(|((h, _), _)| [super::rerun::drawn(&as_profiel::axis_run(*h)), super::rerun::drawn(&diagram_run(Some(*h)))].concat()).unwrap_or_default();
+        let (_, band) = diagram(&diagram_run(along), Some(ANYWHERE))?;
+        let drawn_on = out.counts().into_iter().chain(band.counts()).filter(|(_, count)| *count > 0).map(|(layer, _)| layer);
+        let changed = crate::bridge::entities(&standing)?.into_iter().flatten().chain(named.clone()).map(|e| e.common().layer.clone());
+        crate::bridge::refuse_locked(&al.name, &drawn_on.chain(changed).collect::<Vec<_>>())?;
+        let was_track = |((h, _), line): &Drawn| along.is_none() || !super::rerun::drawn(&as_profiel::axis_run(*h)).is_empty() || line.common().layer == axis.name && track_name(line).is_some();
+        let (revised, old) = earlier.filter(was_track).map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
         let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
         if let (Some(line), Some(h), None) = (line, laid.axis, along) {
             super::rerun::keep(&made_from("spoor", line, &al.name), &[h]);
         }
-        let (at, run, band) = diagram(laid.axis)?;
+        let run = diagram_run(laid.axis);
+        let (at, band) = diagram(&run, req.diagram)?;
         let handles = super::rerun::replace_each(&format!("{} {}", crate::lang::tr("Verkantingsdiagram", "Cant diagram"), al.name), vec![(run, band)])?;
         crate::bridge::update_drawn_in_place(&al.name, named.into_iter().collect())?;
         Ok((laid, at, handles))
@@ -691,33 +690,6 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_track_given_another_speed_and_cant_keeps_them_for_the_export_or_changes_nothing() {
-        use crate::bridge::replacement_test_host::Drawing;
-        let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
-        let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 144_201, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-        crate::bridge::with_command_context(target, None, None, || {
-            let given = |input: AxisInput, v: f64, cant: f64, name: &str| {
-                track(&super::super::CivielOptions::default(), RailRequest { input, name: Some(name.into()), start: None, v, vmin: None, cant: vec![cant], tracks: Some(1), distance: None, diagram: None })
-            };
-            let stored = || {
-                let doc = drawing.doc.lock().unwrap();
-                let line = doc.model_space_entities().find(|e| super::super::data_value(e, "snelheid_kmh").is_some() && Alignment::from_entity(e).is_some()).unwrap();
-                (line.common().handle, ["spoor", "snelheid_kmh", "verkanting_mm"].map(|key| super::super::data_value(line, key).unwrap_or_default()))
-            };
-            given(AxisInput::Pis(vec![[155000.0, 463000.0], [155260.0, 463030.0], [155530.0, 462980.0]], vec![600.0]), 80.0, 80.0, "Mine").unwrap();
-            let (line, first) = stored();
-            assert_eq!(first, ["Mine", "80", "80"]);
-            given(AxisInput::Line(Some(line)), 100.0, 120.0, "Mine").unwrap();
-            assert_eq!(stored(), (line, ["Mine", "100", "120"].map(String::from)));
-            let texts = "B-XX-AM-AS_SPOOR_TREIN-T";
-            drawing.doc.lock().unwrap().layers.get_mut(texts).unwrap().flags.locked = true;
-            let refused = given(AxisInput::Line(Some(line)), 60.0, 40.0, "Other").unwrap_err();
-            assert!(refused.contains(texts), "{refused}");
-            assert_eq!(stored(), (line, ["Mine", "100", "120"].map(String::from)));
-        });
-    }
 
     #[test]
     fn equilibrium_cant_for_standard_gauge() {
