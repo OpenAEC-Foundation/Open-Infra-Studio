@@ -1819,15 +1819,15 @@ pub(crate) struct Burst {
     pub deletes: Vec<(Vec<String>, String)>,
 }
 
-const HOST_ENTITY_BATCH: usize = 100_000;
+const HOST_ENTITY_BATCH: usize = 6_000;
 const HOST_XRECORD_BATCH: usize = 10_000;
 const HOST_HANDLE_BATCH: usize = 1_000_000;
 
 fn burst_posts(b: Burst) -> Vec<PluginRequest> {
     let mut posts: Vec<PluginRequest> = b.linetypes.into_iter().map(|operation| PluginRequest::TableOperation { operation }).collect();
     posts.extend(b.layers.into_iter().map(PluginRequest::AddLayer));
-    posts.extend(batches(with_sizes(b.entities)).into_iter().map(PluginRequest::AddEntities));
-    posts.extend(batches(with_sizes(b.replaced)).into_iter().map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
+    posts.extend(batches(with_sizes(b.entities)).map(PluginRequest::AddEntities));
+    posts.extend(batches(with_sizes(b.replaced)).map(|entities| PluginRequest::UpdateEntitiesTransaction { label: b.label.clone(), entities }));
     posts.extend(b.removes.chunks(HOST_HANDLE_BATCH).map(|handles| PluginRequest::RemoveEntities { handles: handles.to_vec() }));
     posts.extend(b.deletes.into_iter().map(|(dictionary_path, name)| PluginRequest::DeleteXRecord { dictionary_path, name }));
     posts.extend(b.creates.into_iter().map(|(dictionary_path, name, entries)| PluginRequest::CreateXRecord { dictionary_path, name, entries }));
@@ -2646,15 +2646,8 @@ pub(crate) fn hold_writes() -> WritesHeld {
     WritesHeld(Some(held))
 }
 
-fn estimated_size(e: &EntityType) -> usize {
-    match e {
-        EntityType::Mesh(m) => 40 * m.vertices.len() + 48 * m.faces.len() + 2000,
-        EntityType::PolyfaceMesh(m) => 400 * (m.vertices.len() + m.faces.len()) + 2000,
-        EntityType::Polyline3D(p) => 300 * p.vertices.len() + 2000,
-        EntityType::LwPolyline(p) => 64 * p.vertices.len() + 2000,
-        EntityType::Hatch(_) => 20_000,
-        _ => 2000,
-    }
+fn sent_size(entity: &EntityType) -> usize {
+    bincode::serialized_size(entity).map_or(UNKNOWN_SIZE, |size| size as usize)
 }
 
 pub fn add_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
@@ -2676,16 +2669,8 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
 }
 
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_entities)
-}
-
-pub(crate) fn update_drawn_in_place(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    update_drawn_with(label, entities, update_entities)
-}
-
-fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Vec<EntityType>) -> Result<usize, String>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
-        let refused = match update(label, entities.clone()) {
+        let refused = match update_entities(label, entities.clone()) {
             Ok(n) => return Ok(n),
             Err(e) => e,
         };
@@ -2696,7 +2681,7 @@ fn update_drawn_with(label: &str, entities: Vec<EntityType>, update: fn(&str, Ve
         if layers.relock.is_empty() {
             return Err(refused);
         }
-        update(label, entities)
+        update_entities(label, entities)
     })
 }
 
@@ -2840,29 +2825,24 @@ pub(crate) fn entity_batches(
     entities: Vec<EntityType>,
     send: impl FnMut(Vec<EntityType>) -> Result<(), String>,
 ) -> Result<(), String> {
-    batches(with_sizes(entities)).into_iter().try_for_each(send)
+    batches(with_sizes(entities)).try_for_each(send)
 }
 
 fn with_sizes(entities: Vec<EntityType>) -> impl Iterator<Item = (usize, EntityType)> {
-    entities.into_iter().map(|entity| (estimated_size(&entity), entity))
+    entities.into_iter().map(|entity| (sent_size(&entity), entity))
 }
 
-fn batches(entities: impl IntoIterator<Item = (usize, EntityType)>) -> Vec<Vec<EntityType>> {
-    let mut batches = Vec::new();
-    let mut batch = Vec::new();
-    let mut bytes = 0;
-    for (size, entity) in entities {
-        if !batch.is_empty() && (bytes + size > batch_bytes() || batch.len() == HOST_ENTITY_BATCH) {
-            batches.push(std::mem::take(&mut batch));
-            bytes = 0;
+fn batches(entities: impl IntoIterator<Item = (usize, EntityType)>) -> impl Iterator<Item = Vec<EntityType>> {
+    let mut entities = entities.into_iter().peekable();
+    std::iter::from_fn(move || {
+        let (mut bytes, first) = entities.next()?;
+        let mut batch = vec![first];
+        while let Some((size, entity)) = entities.next_if(|(size, _)| batch.len() < HOST_ENTITY_BATCH && bytes + size <= batch_bytes()) {
+            bytes += size;
+            batch.push(entity);
         }
-        bytes += size;
-        batch.push(entity);
-    }
-    if !batch.is_empty() {
-        batches.push(batch);
-    }
-    batches
+        Some(batch)
+    })
 }
 
 fn change_layer_locks(names: impl IntoIterator<Item = String>, locked: bool) -> Result<(), String> {
@@ -2987,7 +2967,7 @@ impl ImportLayers {
             STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().surfaces.push(handle));
         }
         if let Some(source) = &self.group {
-            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, estimated_size(entity), true));
+            step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, sent_size(entity), true));
         }
     }
 
@@ -3426,7 +3406,7 @@ impl ImportRecord {
                 ..Self::default()
             };
             let elements: Vec<_> = entities.iter().map(|entity| {
-                let size = bincode::serialized_size(entity).map_or(UNKNOWN_SIZE, |size| size as usize);
+                let size = sent_size(entity);
                 (entity.common().handle, Some((geometry_print(entity), size)))
             }).collect();
             import.set_elements(&elements);
@@ -3766,13 +3746,13 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
     }
     let sized: Vec<(usize, EntityType)> = found.iter().map(|old| {
         let new = named_by_file(old);
-        let size = bincode::serialized_size(&new).map_or(UNKNOWN_SIZE, |size| size as usize);
+        let size = sent_size(&new);
         renamed.insert(old.common().handle, Renamed { old_print: geometry_print(old), print: geometry_print(&new), size });
         (size, new)
     }).collect();
     with_layer_writes(label, false, Locks::Open, None, |layers| {
         layers.unlock(found.iter().map(|entity| entity.common().layer.clone()))?;
-        batches(sized).into_iter().try_for_each(|batch| update_entities(label, batch).map(drop))
+        batches(sized).try_for_each(|batch| update_entities(label, batch).map(drop))
     })?;
     Ok(renamed)
 }
@@ -5630,7 +5610,7 @@ mod tests {
         let sender = Arc::new(Sender::default());
         let drawing = Target { sender: sender.clone(), tab_id: 141, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
         let point = EntityType::Point(Point::from_coords(1.0, 2.0, 0.0));
-        BATCH_BYTES_IN_TEST.set(2 * estimated_size(&point));
+        BATCH_BYTES_IN_TEST.set(2 * sent_size(&point));
         let points = vec![point; 3];
         let count = with_command_context(drawing, None, None, || add_entities("Import", points)).unwrap();
         assert_eq!(count, 3);
