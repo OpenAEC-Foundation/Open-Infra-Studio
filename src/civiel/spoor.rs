@@ -412,12 +412,14 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let own_line = earlier.as_ref().filter(|_| along.is_some()).map(|(_, e)| e.clone());
     let (laid, at, band_handles) = crate::bridge::with_import_undo(&al.name, || {
         let (revised, old) = earlier.map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
+        if let Some(mut line) = own_line.filter(|e| super::data_value(e, "as").as_ref() != Some(&al.name)) {
+            let named = named_track(&line, &al, &data);
+            line.common_mut().extended_data.upsert_record(named);
+            crate::bridge::update_drawn_in_place(&al.name, vec![line])?;
+        }
         let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
         if let (Some(line), Some(h), None) = (line, laid.axis, along) {
             super::rerun::keep(&made_from("spoor", line, &al.name), &[h]);
-        }
-        if let (Some(h), Some(e)) = (along, own_line.filter(|e| super::data_value(e, "as").as_ref() != Some(&al.name))) {
-            crate::bridge::register_object_data(h, named_track(&e, &al, &data));
         }
         let run = super::rerun::key("verkantingsdiagram", &laid.axis.map(super::api::handle_text).unwrap_or_default());
         let mut band = Out::default();
