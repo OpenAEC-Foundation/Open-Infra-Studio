@@ -5,9 +5,11 @@ use super::browse::Browse;
 use super::jobs::{poll, Job};
 use crate::bridge;
 use crate::civiel::compare::{self as run, Outcome};
-use crate::compare::{kind_label, Change, Role, Row};
+use crate::compare::{Change, Role, Row};
 use crate::lang::tr;
 use crate::project;
+
+const ROWS_PER_CHANGE: usize = 200;
 
 pub struct ComparePage {
     path: String,
@@ -59,8 +61,8 @@ impl ComparePage {
         if let Some(r) = poll(&mut self.job) {
             match r {
                 Ok(o) => {
-                    let n = o.report.listed().count();
-                    self.message = Some((true, format!("{} {} ({} s)", n, tr("objecten verschillen", "objects differ"), crate::compare::num(o.seconds, 1))));
+                    let n = o.report.differing().count();
+                    self.message = Some((true, format!("{} {} ({} s)", n, tr("verschillen", "differences"), crate::compare::num(o.seconds, 1))));
                     self.outcome = Some(o);
                 }
                 Err(e) => self.message = Some((false, e)),
@@ -119,24 +121,25 @@ impl ComparePage {
             }
             ui.horizontal_wrapped(|ui| {
                 for c in [Change::New, Change::Changed, Change::Followed, Change::Removed, Change::Unchanged] {
-                    badge(ui, &format!("{} {}", r.count(Role::Design, c), c.label()), colour(c));
+                    badge(ui, &format!("{} {}", r.count(Role::Design, c) + r.count(Role::Plain, c), c.label()), colour(c));
                 }
             });
-            for line in [Role::Derived, Role::Plain].into_iter().filter_map(|role| r.count_line(role)).chain(r.outside_line()) {
+            for line in [Role::Design, Role::Derived, Role::Plain].into_iter().filter_map(|role| r.count_line(role)).chain(r.outside_line()) {
                 ui.label(RichText::new(line).small());
             }
             if o.overlay > 0 {
                 ui.label(RichText::new(run::overlay_stays()).small());
+                ui.label(RichText::new(run::colour_key(r)).small());
             }
         });
         if r.unrelated {
             return;
         }
-        let listed: Vec<&Row> = r.listed().collect();
+        let listed: Vec<&Row> = r.differing().collect();
         let mut clicked: Option<&Row> = None;
-        group(ui, tr("Objecten die verschillen", "Objects that differ"), |ui| {
+        group(ui, tr("Wat er verschilt", "What differs"), |ui| {
             if listed.is_empty() {
-                ui.label(RichText::new(tr("Geen verschil in objecten.", "No object differs.")).weak());
+                ui.label(RichText::new(tr("Er is geen verschil.", "There is no difference.")).weak());
                 return;
             }
             list_frame(ui, 420.0, "compare-rows", |ui| {
@@ -147,20 +150,22 @@ impl ComparePage {
                     }
                     egui::CollapsingHeader::new(RichText::new(format!("{} ({})", change.label(), rows.len())).strong().color(colour(change))).id_salt(change.key()).default_open(true).show(ui, |ui| {
                         let mut group = None;
-                        for row in rows {
+                        for row in rows.iter().take(ROWS_PER_CHANGE) {
                             if group != Some(&row.group) {
                                 ui.label(RichText::new(&row.group).small().strong().color(ACCENT));
                                 group = Some(&row.group);
                             }
                             ui.horizontal_wrapped(|ui| {
-                                let name = format!("{} {}", kind_label(&row.kind), row.name);
-                                if ui.add(egui::Button::new(RichText::new(name).strong()).small()).on_hover_text(tr("Selecteren en inzoomen", "Select and zoom")).clicked() {
+                                if ui.add(egui::Button::new(RichText::new(row.called()).strong()).small()).on_hover_text(tr("Selecteren en inzoomen", "Select and zoom")).clicked() {
                                     clicked = Some(row);
                                 }
                                 for w in &row.words {
                                     word(ui, &w.text, w.followed);
                                 }
                             });
+                        }
+                        if rows.len() > ROWS_PER_CHANGE {
+                            ui.label(RichText::new(format!("… {} {}", rows.len() - ROWS_PER_CHANGE, tr("meer in de CSV", "more in the CSV"))).small().weak());
                         }
                     });
                 }

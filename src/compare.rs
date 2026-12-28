@@ -308,7 +308,8 @@ fn plain_state(e: &EntityType, f: f64) -> State {
     let layer = e.common().layer.clone();
     let shape = shape_of(e, f);
     let kind = format!("cad/{}", shape.entity);
-    let mut s = State::new(Uuid::nil(), kind, shape.entity.clone(), layer, BTreeMap::new(), BTreeMap::from([(0, shape)]));
+    let name = shape.texts.first().filter(|_| shape.entity == "Insert").cloned().unwrap_or_default();
+    let mut s = State::new(Uuid::nil(), kind, name, layer, BTreeMap::new(), BTreeMap::from([(0, shape)]));
     s.role = Role::Plain;
     s.handles = vec![e.common().handle];
     s
@@ -723,6 +724,16 @@ pub struct Row {
     pub after: Option<usize>,
 }
 
+impl Row {
+    pub fn called(&self) -> String {
+        [kind_label(&self.kind).as_str(), &self.name].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+
+    fn known_id(&self) -> Option<Uuid> {
+        Some(self.id).filter(|id| !id.is_nil())
+    }
+}
+
 pub struct Report {
     pub before: Side,
     pub after: Side,
@@ -744,8 +755,9 @@ impl Report {
         self.rows.iter().filter(|r| r.role == role && r.change == change).count()
     }
 
-    pub fn listed(&self) -> impl Iterator<Item = &Row> {
-        self.rows.iter().filter(|r| !self.unrelated && r.role == Role::Design && r.change != Change::Unchanged)
+    pub fn differing(&self) -> impl Iterator<Item = &Row> {
+        let of = |role| self.rows.iter().filter(move |r| !self.unrelated && r.role == role && r.change != Change::Unchanged);
+        of(Role::Design).chain(of(Role::Plain))
     }
 
     pub fn after_state(&self, r: &Row) -> Option<&State> {
@@ -764,8 +776,8 @@ impl Report {
             )
             .into(),
             PlainRule::Geometry => tr(
-                "Losse CAD-elementen zijn op gelijke geometrie vergeleken: de tekeningen delen geen tekening-ID, dus een verschoven element telt als vervallen en nieuw.",
-                "Plain CAD entities were matched by identical geometry: the drawings share no drawing ID, so a moved entity counts as removed and new.",
+                "Losse CAD-elementen zijn vergeleken op vorm, laag en plaats: de tekeningen delen geen tekening-ID. Hetzelfde element op dezelfde laag telt tot 25 m verderop als verplaatst, en een ander element op dezelfde plek als gewijzigd. Wat verder weg staat, telt als vervallen en nieuw.",
+                "Plain CAD entities were matched by shape, layer and place: the drawings share no drawing ID. The same entity on the same layer counts as moved up to 25 m away, and another entity in the same place as changed. Anything further away counts as removed and new.",
             )
             .into(),
             PlainRule::None => tr("De andere versie heeft geen losse CAD-elementen.", "The other version has no plain CAD entities.").into(),
@@ -827,7 +839,7 @@ impl Report {
         let cell = |s: &str| {
             if s.contains(';') || s.contains('"') || s.contains('\n') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
         };
-        for r in self.listed() {
+        for r in self.differing() {
             let own: Vec<&str> = r.words.iter().filter(|w| !w.followed).map(|w| w.text.as_str()).collect();
             let followed: Vec<&str> = r.words.iter().filter(|w| w.followed).map(|w| w.text.as_str()).collect();
             let row = [
@@ -837,7 +849,7 @@ impl Report {
                 r.name.clone(),
                 own.join(", "),
                 followed.join(", "),
-                r.id.to_string(),
+                r.known_id().map(|id| id.to_string()).unwrap_or_default(),
                 self.before_state(r).map(|s| handles_text(&s.handles)).unwrap_or_default(),
                 self.after_state(r).map(|s| s.source.clone().unwrap_or_else(|| handles_text(&s.handles))).unwrap_or_default(),
             ];
@@ -854,13 +866,13 @@ impl Report {
             let m: serde_json::Map<String, serde_json::Value> = Change::ALL.iter().map(|c| (c.key().to_string(), json!(self.count(role, *c)))).collect();
             counts.insert(key.into(), m.into());
         }
-        let rows: Vec<serde_json::Value> = self.listed().map(|r| {
+        let rows: Vec<serde_json::Value> = self.differing().take(MOST_ROWS_TOLD).map(|r| {
             json!({
                 "wijziging": r.change.key(),
                 "soort": r.kind,
                 "groep": r.group,
                 "naam": r.name,
-                "id": r.id.to_string(),
+                "id": r.known_id().map(|id| id.to_string()),
                 "wijzigingen": r.words.iter().filter(|w| !w.followed).map(|w| w.text.clone()).collect::<Vec<_>>(),
                 "gevolgd": r.words.iter().filter(|w| w.followed).map(|w| w.text.clone()).collect::<Vec<_>>(),
                 "verplaatst_m": r.moved.map(|m| m.dx.hypot(m.dy)),
@@ -876,6 +888,7 @@ impl Report {
             "geen_gedeelde_identiteit": self.unrelated,
             "losse_elementen": match self.plain_rule { PlainRule::Handle => "handle", PlainRule::Geometry => "geometrie", PlainRule::None => "geen" },
             "rijen": rows,
+            "rijen_niet_genoemd": self.differing().count().saturating_sub(MOST_ROWS_TOLD),
         })
     }
 }
@@ -973,7 +986,7 @@ pub fn compare(mut before: Side, mut after: Side) -> Report {
         plain(&before, &after, same_drawing, &mut rows)
     };
     own_levels(&before, &after, &mut rows);
-    let matched = shared || rows.iter().any(|r| r.before.is_some_and(|i| !sheet_material(&before.states[i])) && r.after.is_some());
+    let matched = shared || rows.iter().filter(|r| r.role != Role::Plain || r.change == Change::Unchanged || r.moved.is_some()).any(|r| r.before.is_some_and(|i| !sheet_material(&before.states[i])) && r.after.is_some());
     let unrelated = !matched && !same_drawing && !before.states.is_empty() && !after.states.is_empty();
     rows.sort_by(|a, b| {
         (a.change, a.role, &a.group, kind_order(&a.kind), &a.kind, natural(&a.name)).cmp(&(b.change, b.role, &b.group, kind_order(&b.kind), &b.kind, natural(&b.name)))
@@ -986,7 +999,18 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
     let a: Vec<usize> = (0..after.states.len()).filter(|&j| after.states[j].role == Role::Plain).collect();
     let mut left: Vec<usize> = Vec::new();
     let mut taken: HashSet<usize> = HashSet::new();
-    let row = |change, s: &State, before: Option<usize>, after: Option<usize>| Row { change, role: Role::Plain, kind: s.kind.clone(), name: s.name.clone(), group: s.group.clone(), id: s.id, words: Vec::new(), moved: None, before, after };
+    let row = |change, s: &State, before: Option<usize>, after: Option<usize>| Row {
+        change,
+        role: Role::Plain,
+        kind: s.kind.clone(),
+        name: s.name.clone(),
+        group: s.group.clone(),
+        id: s.id,
+        words: if before.is_none() || after.is_none() { own_words(s) } else { Vec::new() },
+        moved: None,
+        before,
+        after,
+    };
     if same_drawing {
         let by_handle: HashMap<u64, usize> = a.iter().map(|&j| (after.states[j].handles[0].value(), j)).collect();
         for &i in &b {
@@ -1012,6 +1036,7 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
             by_print.entry(after.states[j].fingerprint).or_default().push(j);
         }
     }
+    let mut gone: Vec<usize> = Vec::new();
     for i in left {
         let s = &before.states[i];
         match by_print.get_mut(&s.fingerprint).and_then(|v| v.pop()) {
@@ -1019,8 +1044,20 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
                 taken.insert(j);
                 rows.push(row(Change::Unchanged, s, Some(i), Some(j)));
             }
-            None => rows.push(row(Change::Removed, s, Some(i), None)),
+            None => gone.push(i),
         }
+    }
+    let come: Vec<usize> = a.iter().copied().filter(|j| !same_drawing && !taken.contains(j)).collect();
+    let again = seen_again(&before.states, &gone, &after.states, &come);
+    for i in gone {
+        let s = &before.states[i];
+        let Some(&j) = again.get(&i) else {
+            rows.push(row(Change::Removed, s, Some(i), None));
+            continue;
+        };
+        taken.insert(j);
+        let (change, words, moved) = differ(s, &after.states[j], Fields::All);
+        rows.push(Row { words, moved, ..row(change, s, Some(i), Some(j)) });
     }
     for &j in &a {
         if !taken.contains(&j) {
@@ -1034,6 +1071,90 @@ fn plain(before: &Side, after: &Side, same_drawing: bool, rows: &mut Vec<Row>) -
     } else {
         PlainRule::Geometry
     }
+}
+
+const MOST_ROWS_TOLD: usize = 1000;
+
+const MOVED_AT_MOST_M: f64 = 25.0;
+const BESIDE_IT_M: f64 = 1.0;
+
+struct Candidate<'a> {
+    at: usize,
+    state: &'a State,
+    shape: &'a Shape,
+    centre: [f64; 2],
+    min: [f64; 2],
+    max: [f64; 2],
+}
+
+impl Candidate<'_> {
+    fn all<'a>(states: &'a [State], which: &[usize]) -> HashMap<(&'a str, &'a str), Vec<Candidate<'a>>> {
+        let mut all: HashMap<_, Vec<Candidate>> = HashMap::new();
+        for &at in which {
+            let state = &states[at];
+            let (Some(shape), Some(centre), Some((min, max))) = (state.shapes.values().next(), state.centre(), state.extent()) else { continue };
+            let block = if shape.entity == "Insert" { shape.texts.first().map_or("", String::as_str) } else { "" };
+            all.entry((state.kind.as_str(), block)).or_default().push(Candidate { at, state, shape, centre, min, max });
+        }
+        all
+    }
+
+    fn same_form(&self, other: &Candidate) -> bool {
+        let (a, b) = (self.shape, other.shape);
+        let from_the_first = |s: &Shape, p: &[f64; 3]| [p[0] - s.points[0][0], p[1] - s.points[0][1]];
+        a.points.len() == b.points.len()
+            && (&a.texts, &a.counts, &a.bends, a.closed) == (&b.texts, &b.counts, &b.bends, b.closed)
+            && a.points.iter().zip(&b.points).all(|(p, q)| from_the_first(a, p).into_iter().zip(from_the_first(b, q)).all(|(u, v)| (u - v).abs() <= TOLERANCE_M))
+    }
+
+    fn stands_where(&self, other: &Candidate) -> bool {
+        let shares_a_point = || self.shape.points.iter().any(|p| other.shape.points.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= TOLERANCE_M));
+        let room = |min: [f64; 2], max: [f64; 2]| (0..2).map(|c| (max[c] - min[c] + BESIDE_IT_M).max(0.0)).product::<f64>();
+        let common = room([0, 1].map(|c| self.min[c].max(other.min[c])), [0, 1].map(|c| self.max[c].min(other.max[c])));
+        2.0 * common >= room(self.min, self.max).max(room(other.min, other.max)) || shares_a_point()
+    }
+
+    fn becomes(&self, other: &Candidate) -> Option<f64> {
+        let away = (self.centre[0] - other.centre[0]).hypot(self.centre[1] - other.centre[1]);
+        let same_layer = self.state.group.eq_ignore_ascii_case(&other.state.group);
+        let accepted = if self.same_form(other) { away <= if same_layer { MOVED_AT_MOST_M } else { TOLERANCE_M } } else { same_layer && self.stands_where(other) };
+        accepted.then_some(away)
+    }
+}
+
+fn seen_again(before: &[State], gone: &[usize], after: &[State], come: &[usize]) -> HashMap<usize, usize> {
+    let mut there = Candidate::all(after, come);
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (key, here) in Candidate::all(before, gone) {
+        let Some(there) = there.get_mut(&key) else { continue };
+        there.sort_by(|a, b| a.min[0].total_cmp(&b.min[0]));
+        let widest = there.iter().map(|c| c.max[0] - c.min[0]).fold(0.0, f64::max);
+        for a in &here {
+            let first = there.partition_point(|b| b.min[0] < a.min[0] - MOVED_AT_MOST_M - widest);
+            let near = there[first..].iter().take_while(|b| b.min[0] <= a.max[0] + MOVED_AT_MOST_M);
+            pairs.extend(near.filter_map(|b| Some((a.becomes(b)?, a.at, b.at))));
+        }
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    let (mut again, mut used) = (HashMap::new(), HashSet::new());
+    for (_, i, j) in pairs {
+        if !again.contains_key(&i) && used.insert(j) {
+            again.insert(i, j);
+        }
+    }
+    again
+}
+
+fn own_words(s: &State) -> Vec<Word> {
+    let texts = s.shapes.values().filter(|shape| shape.entity != "Insert").flat_map(|shape| &shape.texts).filter(|text| !text.is_empty()).map(|text| format!("'{text}'"));
+    let total = |f: fn(&Shape) -> f64| s.shapes.values().map(f).sum::<f64>();
+    let size = match (total(|shape| shape.area), total(|shape| shape.length)) {
+        (area, _) if area > 0.0 => Some(format!("{} {} m²", tr("oppervlak", "area"), num(area, 1))),
+        (_, length) if length > 0.0 => Some(format!("{} {} m", tr("lengte", "length"), num(length, 2))),
+        _ => None,
+    };
+    let place = s.centre().map(|[x, y]| format!("{} {} {}", tr("bij", "at"), num(x, 1), num(y, 1)));
+    texts.chain(size).chain(place).map(|text| Word { text, followed: false, field: String::new() }).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1167,9 +1288,10 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
     let mut out = Vec::new();
     let o: Vec<&Shape> = after.shapes.values().collect();
     let t: Vec<&Shape> = before.shapes.values().collect();
-    let texts = |v: &[&Shape]| v.iter().flat_map(|s| s.texts.iter().map(|t| t.to_lowercase())).collect::<Vec<_>>();
+    let texts = |v: &[&Shape]| v.iter().flat_map(|s| s.texts.iter().cloned()).collect::<Vec<_>>();
     let (to, tt) = (texts(&o), texts(&t));
-    let texts_differ = !to.is_empty() && !tt.is_empty() && to != tt;
+    let same_text = |a: &String, b: &String| a.to_lowercase() == b.to_lowercase();
+    let texts_differ = !to.is_empty() && !tt.is_empty() && !(to.len() == tt.len() && to.iter().zip(&tt).all(|(a, b)| same_text(a, b)));
     let same_layout = o.len() == t.len() && o.iter().zip(&t).all(|(a, b)| a.points.len() == b.points.len());
     let mut moved = None;
     if same_layout {
@@ -1212,7 +1334,8 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
         let total = |v: &[&Shape], f: fn(&Shape) -> f64| v.iter().map(|s| f(s)).sum::<f64>();
         let (lo, lt) = (total(&o, |s| s.length), total(&t, |s| s.length));
         if lo > 0.0 && lt > 0.0 && (lo - lt).abs() > TOLERANCE_M {
-            out.push((format!("{} {} → {} m", tr("lengte", "length"), num(lt, 2), num(lo, 2)), true));
+            let along = if total(&o, |s| s.area) > 0.0 { tr("omtrek", "perimeter") } else { tr("lengte", "length") };
+            out.push((format!("{along} {} → {} m", num(lt, 2), num(lo, 2)), true));
         }
         let (ao, at) = (total(&o, |s| s.area), total(&t, |s| s.area));
         if ao > 0.0 && at > 0.0 && (ao - at).abs() > 0.01 {
@@ -1223,7 +1346,7 @@ fn shape_words(after: &State, before: &State) -> (Vec<(String, bool)>, Option<Mo
         out.push((tr("venster of het beeld erin gewijzigd", "viewport or its view changed").into(), false));
     }
     if texts_differ {
-        let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| a != b).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
+        let changed: Vec<String> = tt.iter().zip(&to).filter(|(a, b)| !same_text(a, b)).take(3).map(|(a, b)| format!("'{a}' → '{b}'")).collect();
         let text = if to.len() == tt.len() && !changed.is_empty() { format!("{} {}", tr("tekst", "text"), changed.join(", ")) } else { tr("tekst gewijzigd", "text changed").into() };
         out.push((text, false));
     }
@@ -1456,9 +1579,30 @@ pub fn kind_label(kind: &str) -> String {
         return f.to_string();
     }
     if let Some(e) = kind.strip_prefix("cad/") {
-        return e.to_string();
+        return drawn_as(e).to_string();
     }
     kind.rsplit('/').next().unwrap_or(kind).replace('_', " ")
+}
+
+fn drawn_as(entity: &str) -> &str {
+    match entity {
+        "Line" => tr("lijn", "line"),
+        "LwPolyline" | "Polyline" | "Polyline2D" | "Polyline3D" => tr("polylijn", "polyline"),
+        "Circle" => tr("cirkel", "circle"),
+        "Arc" => tr("boog", "arc"),
+        "Ellipse" => tr("ellips", "ellipse"),
+        "Spline" => "spline",
+        "Point" => tr("punt", "point"),
+        "Text" | "MText" => tr("tekst", "text"),
+        "Insert" => tr("blok", "block"),
+        "Hatch" | "Solid" => tr("arcering", "hatch"),
+        "Dimension" => tr("maatlijn", "dimension"),
+        "Leader" | "MultiLeader" => tr("verwijslijn", "leader"),
+        "RasterImage" => tr("beeld", "picture"),
+        "Table" => tr("tabel", "table"),
+        "Entity" => tr("element", "entity"),
+        other => other,
+    }
 }
 
 fn kind_order(kind: &str) -> u8 {
