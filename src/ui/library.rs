@@ -60,7 +60,7 @@ impl Outcome {
                 Ok(what_to_do) => (what_to_do, Color32::from_rgb(152, 195, 121)),
                 Err(e) => (e, Color32::from_rgb(224, 108, 117)),
             };
-            ui.label(RichText::new(text).color(color));
+            ui.label(RichText::new(crate::typed::keeping_its_spaces(text)).color(color));
         }
     }
 }
@@ -238,7 +238,7 @@ impl LibraryPage {
                 });
                 self.outcome.show(ui);
                 ui.add_space(4.0);
-                ui.label(RichText::new(format!("{} GIS_VEHICLE {}{}", tr("Commando:", "Command:"), v.id, if self.view == View::Side { " SIDE" } else { "" })).small().monospace().weak());
+                ui.label(RichText::new(format!("{} >GIS_VEHICLE {}{}", tr("Commando:", "Command:"), v.id, if self.view == View::Side { " SIDE" } else { "" })).small().monospace().weak());
             });
         });
     }
