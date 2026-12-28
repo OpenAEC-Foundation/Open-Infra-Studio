@@ -283,6 +283,10 @@ pub(crate) fn stopping() -> bool {
     BUSY.load(Ordering::SeqCst) && CANCEL.load(Ordering::SeqCst) || stop_button().is_some_and(|stop| stop.load(Ordering::SeqCst))
 }
 
+pub(crate) fn unless_stopping() -> Result<(), String> {
+    if stopping() { Err(place::cancelled_text()) } else { Ok(()) }
+}
+
 pub(crate) fn stop_button() -> Option<Arc<AtomicBool>> {
     STOP_BUTTON.with_borrow(Clone::clone)
 }
