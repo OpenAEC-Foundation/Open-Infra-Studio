@@ -1,7 +1,7 @@
 use std::sync::{Mutex, OnceLock};
 
 use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
-use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, InteractiveCommand, PreviewWire};
+use ocs_plugin_api::host::{BuiltinPlugin, CommandStep, HostApi, InteractiveCommand, InteractiveInputKind, PreviewWire};
 use ocs_plugin_api::manifest::{ApiVersion, PluginManifest};
 use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
 
@@ -10,6 +10,7 @@ use open_infra::civiel::heights::HeightSelection;
 use open_infra::civiel::{self, as_profiel, corridor, landmeten, landxml, riool, terrein};
 use open_infra::klic_file::KlicFile;
 use open_infra::lang::tr;
+use open_infra::typed::FileKind;
 use open_infra::{bridge, ui};
 use open_infra::civiel::{grading, massa};
 
@@ -105,42 +106,60 @@ fn small(id: &'static str, label: &'static str, icon: IconKind) -> RibbonItem {
     RibbonItem::LabeledTool(ToolDef { id, label, icon, event: command(id) })
 }
 
-fn file_tool(id: &'static str, label: &'static str, icon: IconKind, title: &str, filter: &str, ext: &[&str], big: bool) -> RibbonItem {
+fn file_of(verb: &str) -> Option<FileKind<'static>> {
+    let (title, kind, extensions): (_, _, &[&str]) = match verb {
+        "CIV_POINTS_IMPORT" => (tr("Puntenbestand openen", "Open a point file"), tr("Puntenbestand (PNEZD, PENZD, CSV)", "Point file (PNEZD, PENZD, CSV)"), &["csv", "txt", "xyz", "pnt", "asc"]),
+        "CIV_LANDXML" => (tr("LandXML openen", "Open LandXML"), "LandXML", &["xml", "landxml"]),
+        "CIV_POINT_CLOUD_FILE" | "CIV_MESH" => (
+            tr("Puntenwolk openen", "Open a point cloud"),
+            tr("Puntenwolk (LAS, LAZ, E57, PLY, PTS, XYZ)", "Point cloud (LAS, LAZ, E57, PLY, PTS, XYZ)"),
+            &["las", "laz", "e57", "ply", "pts", "xyz", "txt"],
+        ),
+        "CIV_CITYGML" => (tr("CityGML of CityJSON openen", "Open CityGML or CityJSON"), "CityGML / CityJSON", &["gml", "xml", "citygml", "json", "jsonl"]),
+        "CIV_SEWER_IMPORT" => (tr("GWSW-OroX openen", "Open GWSW-OroX"), "GWSW-OroX (Turtle)", &["ttl"]),
+        "CIV_KLIC3D" => (tr("KLIC-levering openen", "Open a KLIC delivery"), tr("KLIC-levering (zip, xml)", "KLIC delivery (zip, xml)"), &["zip", "xml"]),
+        _ => return None,
+    };
+    Some(FileKind { title, kind, extensions })
+}
+
+fn line_for_a_chosen_file(verb: &str) -> String {
+    if verb == "CIV_LANDXML" { format!("{verb} VRAAG=JA") } else { verb.to_string() }
+}
+
+fn choose_file(host: &mut dyn HostApi, verb: &str) -> Result<(), String> {
+    let wanted = file_of(verb).ok_or_else(|| tr("geef een bestand", "give a file").to_string())?;
+    open_infra::typed::ask_for_a_file(host, &wanted, line_for_a_chosen_file(verb));
+    Ok(())
+}
+
+fn file_tool(id: &'static str, label: &'static str, icon: IconKind, big: bool) -> RibbonItem {
+    let verb = open_infra::commands::canonical(id);
+    let wanted = file_of(verb).expect("a file button has a kind of file");
     let t = ToolDef {
         id,
         label,
         icon,
         event: ModuleEvent::PluginFileDialog {
-            command: format!("{} {}", open_infra::commands::canonical(id), api::CHOSEN_FILE),
-            title: title.into(),
-            filter_name: filter.into(),
-            extensions: ext.iter().map(|e| e.to_string()).collect(),
+            command: format!("{} {}", line_for_a_chosen_file(verb), api::CHOSEN_FILE),
+            title: wanted.title.into(),
+            filter_name: wanted.kind.into(),
+            extensions: wanted.extensions.iter().map(|e| e.to_string()).collect(),
         },
     };
     if big { RibbonItem::LargeTool(t) } else { RibbonItem::LabeledTool(t) }
 }
 
-fn asking(mut item: RibbonItem) -> RibbonItem {
-    if let RibbonItem::LargeTool(t) | RibbonItem::LabeledTool(t) = &mut item {
-        if let ModuleEvent::PluginFileDialog { command, .. } = &mut t.event {
-            *command = command.replace(api::CHOSEN_FILE, &format!("VRAAG=JA {}", api::CHOSEN_FILE));
-        }
-    }
-    item
-}
-
 fn terrain_tools() -> Vec<RibbonItem> {
     use open_infra::lang::{dutch, tr};
-    let cloud = tr("Puntenwolk (LAS, LAZ, E57, PLY, PTS, XYZ)", "Point cloud (LAS, LAZ, E57, PLY, PTS, XYZ)");
-    let exts = &["las", "laz", "e57", "ply", "pts", "xyz", "txt"];
     let mut tools = vec![
         large("CIV_TIN", tr("TIN maken", "Create TIN"), I_TIN),
-        file_tool("CIV_PUNTENWOLK_BESTAND", tr("TIN uit puntenwolk", "TIN from point cloud"), I_CLOUD_TIN, tr("Puntenwolk openen", "Open a point cloud"), cloud, exts, false),
+        file_tool("CIV_PUNTENWOLK_BESTAND", tr("TIN uit puntenwolk", "TIN from point cloud"), I_CLOUD_TIN, false),
     ];
     if dutch() {
         tools.push(small("CIV_MESH", tr("3D-mesh", "3D mesh"), I_MESH));
     } else {
-        tools.push(file_tool("CIV_MESH", tr("3D-mesh", "3D mesh"), I_MESH, tr("Puntenwolk openen", "Open a point cloud"), cloud, exts, false));
+        tools.push(file_tool("CIV_MESH", tr("3D-mesh", "3D mesh"), I_MESH, false));
     }
     tools.push(RibbonItem::LabeledDropdown {
         id: "CIV_MENU_ANALYSE",
@@ -197,8 +216,8 @@ impl CadModule for CivielModule {
                 RibbonGroup {
                     title: tr("Punten", "Points"),
                     tools: vec![
-                        file_tool("CIV_PUNTEN_IMPORT", tr("Punten importeren", "Import points"), I_POINTS, tr("Puntenbestand openen", "Open a point file"), tr("Puntenbestand (PNEZD, PENZD, CSV)", "Point file (PNEZD, PENZD, CSV)"), &["csv", "txt", "xyz", "pnt", "asc"], true),
-                        asking(file_tool("CIV_LANDXML", "LandXML", I_LANDXML, tr("LandXML openen", "Open LandXML"), "LandXML", &["xml", "landxml"], false)),
+                        file_tool("CIV_PUNTEN_IMPORT", tr("Punten importeren", "Import points"), I_POINTS, true),
+                        file_tool("CIV_LANDXML", "LandXML", I_LANDXML, false),
                         menu("CIV_MENU_PUNTEN", tr("Punten", "Points"), I_PLACE, vec![
                             ("CIV_POINT", tr("Punt plaatsen", "Place point"), I_PLACE),
                             ("CIV_HEIGHT_REFERENCE", tr("Hoogtereferentie", "Height reference"), I_ANALYSIS),
@@ -270,7 +289,7 @@ impl CadModule for CivielModule {
                             ("CIV_LABELS_UPDATE", tr("Labels bijwerken", "Update labels"), I_LABELS_UPDATE),
                             ("CIV_PROFILES_UPDATE", tr("Profielen bijwerken", "Update profiles"), I_LABELS_UPDATE),
                         ], "CIV_SHEETS_PDF"),
-                        file_tool("CIV_CITYGML", "CityGML/JSON", I_CITYGML, tr("CityGML of CityJSON openen", "Open CityGML or CityJSON"), "CityGML / CityJSON", &["gml", "xml", "citygml", "json", "jsonl"], false),
+                        file_tool("CIV_CITYGML", "CityGML/JSON", I_CITYGML, false),
                         menu("CIV_MENU_WEERGAVE", tr("Weergave", "View"), I_PHOTO, vec![
                             ("CIV_AERIAL_TERRAIN", tr("Terrein + luchtfoto", "Terrain + aerial photo"), I_PHOTO),
                             ("CIV_SEE_THROUGH", tr("Maaiveld doorzichtig", "See-through ground"), I_SEE),
@@ -322,7 +341,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
     let site = bridge::site();
     let selected = host.selection();
     let f = move |progress: &dyn Fn(String)| bridge::with_selection_at_the_start(Some(selected), || f(progress));
-    host.push_info(&format!("[Open Infra] {label} …"));
+    bridge::tell(host, &format!("[Open Infra] {label} …"));
     let label = label.to_string();
     std::thread::spawn(move || bridge::with_command_context(target, site, None, || {
         let (r, data) = bridge::with_signs_of_life(&label, |progress| api::run(&label, || f(progress)));
@@ -347,7 +366,7 @@ fn job_after_pick(label: &'static str, f: impl FnOnce(&dyn Fn(String)) -> Result
 }
 
 fn refuse(host: &mut dyn HostApi, id: Option<api::Reply>, label: &str, e: String) {
-    host.push_error(&format!("[Open Infra] {label}: {e}"));
+    bridge::warn(host, &format!("[Open Infra] {label}: {e}"));
     if let Some(id) = id {
         api::write(&id, false, &format!("{label}: {e}"), Default::default());
     }
@@ -767,6 +786,96 @@ impl InteractiveCommand for SlopeSideCmd {
     }
 }
 
+struct WaterLevelCmd;
+
+impl InteractiveCommand for WaterLevelCmd {
+    fn prompt(&self) -> String {
+        tr("Waterpeil: typ het peil in m NAP, bijv. 2,5", "Water level: type the level in m NAP, e.g. 2.5").into()
+    }
+    fn input_kind(&self) -> InteractiveInputKind {
+        InteractiveInputKind::SingleToken
+    }
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+    fn on_text_input(&mut self, text: &str) -> CommandStep {
+        match text.trim().replace(',', ".").parse::<f64>() {
+            Ok(level) if level.is_finite() => CommandStep::Dispatch(format!("CIV_WATER_LEVEL PEIL={level}")),
+            _ => {
+                bridge::push_error(tr(&format!("'{text}' is geen getal"), &format!("'{text}' is not a number")));
+                CommandStep::NeedPoint
+            }
+        }
+    }
+    fn on_enter(&mut self) -> CommandStep {
+        CommandStep::Cancel
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Meeting {
+    Junction,
+    Roundabout,
+}
+
+struct PickRoads {
+    meeting: Meeting,
+    picked: Vec<String>,
+}
+
+impl PickRoads {
+    const FEWEST_ARMS: usize = 2;
+
+    fn line(&self) -> Option<String> {
+        match (self.meeting, self.picked.as_slice()) {
+            (Meeting::Junction, [main, side]) => Some(format!("CIV_JUNCTION HOOFD={main} ZIJ={side}")),
+            (Meeting::Roundabout, arms) if arms.len() >= Self::FEWEST_ARMS => Some(format!("CIV_ROUNDABOUT ASSEN={}", arms.join(";"))),
+            _ => None,
+        }
+    }
+}
+
+impl InteractiveCommand for PickRoads {
+    fn prompt(&self) -> String {
+        match (self.meeting, self.picked.len()) {
+            (Meeting::Junction, 0) => tr("Kruispunt: wijs de as van de hoofdweg aan", "Junction: pick the axis of the main road"),
+            (Meeting::Junction, _) => tr("Kruispunt: wijs de as van de zijweg aan", "Junction: pick the axis of the side road"),
+            (Meeting::Roundabout, 0) => tr("Rotonde: wijs de as van de eerste weg aan", "Roundabout: pick the axis of the first road"),
+            (Meeting::Roundabout, 1) => tr("Rotonde: wijs de as aan die de eerste kruist", "Roundabout: pick the axis that crosses the first one"),
+            (Meeting::Roundabout, _) => tr("Rotonde: wijs nog een as aan [Enter = klaar]", "Roundabout: pick another axis [Enter = done]"),
+        }
+        .into()
+    }
+    fn needs_object_pick(&self) -> bool {
+        true
+    }
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep {
+        CommandStep::NeedPoint
+    }
+    fn on_object_pick(&mut self, handle: ocs_plugin_api::host::codec::Handle, _: [f64; 3]) -> CommandStep {
+        let road = bridge::partial_document(&[handle], 1).and_then(|doc| as_profiel::axis(&doc, Some(handle)));
+        let picked = match road {
+            Ok((_, axis, _)) => api::handle_text(axis),
+            Err(why) => {
+                bridge::push_error(&why);
+                return CommandStep::NeedPoint;
+            }
+        };
+        if self.picked.contains(&picked) {
+            bridge::push_error(tr("die as is al gekozen", "that axis is already chosen"));
+            return CommandStep::NeedPoint;
+        }
+        self.picked.push(picked);
+        match (self.meeting, self.line()) {
+            (Meeting::Junction, Some(line)) => CommandStep::Dispatch(line),
+            _ => CommandStep::NeedPoint,
+        }
+    }
+    fn on_enter(&mut self) -> CommandStep {
+        self.line().map_or(CommandStep::Cancel, CommandStep::Dispatch)
+    }
+}
+
 struct HeightPointCmd {
     handle: ocs_plugin_api::host::codec::Handle,
 }
@@ -1024,7 +1133,7 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
             };
             job(host, tr("Grondbalans", "Mass haul"), id, move |p| massa::mass_haul_diagram(&o, req, p));
         }
-        "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GRADING") || w.eq_ignore_ascii_case("GRONDWERK")) => host.push_info(tr(
+        "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GRADING") || w.eq_ignore_ascii_case("GRONDWERK")) => bridge::tell(host, tr(
             "[Open Infra — Grondwerk] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|O|Z|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (of CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
             "[Open Infra — Grading] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|E|S|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (or CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
         )),
@@ -1117,7 +1226,7 @@ fn riool_tools() -> Vec<RibbonItem> {
         RibbonItem::LabeledDropdown { id: "CIV_MENU_RIOOL", label: tr("Riool", "Sewer"), icon: I_RIOOL_TOETS, items, default: "CIV_SEWER_CHECK" },
     ];
     if open_infra::lang::dutch() {
-        tools.push(file_tool("CIV_RIOOL_IMPORT", tr("GWSW-bestand", "GWSW file"), I_RIOOL_GWSW, tr("GWSW-OroX openen", "Open GWSW-OroX"), "GWSW-OroX (Turtle)", &["ttl"], false));
+        tools.push(file_tool("CIV_RIOOL_IMPORT", tr("GWSW-bestand", "GWSW file"), I_RIOOL_GWSW, false));
     }
     tools
 }
@@ -1212,7 +1321,7 @@ impl InteractiveCommand for TurnoutCmd {
 
 fn open_settings(host: &mut dyn HostApi) {
     if let Err(e) = ui::open(ui::Tab::Civiel) {
-        host.push_error(&format!("[Open Infra] {e}"));
+        bridge::warn(host, &format!("[Open Infra] {e}"));
     }
 }
 
@@ -1242,7 +1351,7 @@ impl BuiltinPlugin for OpenInfraCiviel {
 
     fn on_load(&mut self, host: &mut dyn HostApi) {
         if let Err(e) = open_infra::agent::Mode::from_env() {
-            host.push_error(&format!("[Open Infra] {e}"));
+            bridge::warn(host, &format!("[Open Infra] {e}"));
         }
     }
 
@@ -1414,6 +1523,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 HeightSelection::update(&edit.handles, edit.previous.as_deref(), &edit.datum, edit.unlock)
             });
         }
+        "CIV_POINTS_IMPORT" | "CIV_LANDXML" | "CIV_CITYGML" | "CIV_POINT_CLOUD_FILE" | "CIV_SEWER_IMPORT" if !scripted => choose_file(host, verb)?,
         "CIV_LANDXML" if args.words == ["APPLY"] && id.is_none() => {
             let (file, o, choice, design) = SUBMITTED_IMPORT.lock().unwrap().take().filter(|(tab, ..)| *tab == host.tab_id())
                 .map(|(_, file, o, choice, design)| (file, o, choice, design))
@@ -1422,7 +1532,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         }
         "CIV_POINTS_IMPORT" | "CIV_LANDXML" => {
             let Some(file) = path() else {
-                return Err(tr("geef een bestand: CIV_POINTS_IMPORT <pad> (of kies via de knop in het lint)", "give a file: CIV_POINTS_IMPORT <path> (or choose one with the ribbon button)").into());
+                return Err(tr(&format!("geef een bestand: {verb} <pad> (of kies via de knop in het lint)"), &format!("give a file: {verb} <path> (or choose one with the ribbon button)")).to_string());
             };
             if verb == "CIV_LANDXML" {
                 let o = opt(&["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
@@ -1630,6 +1740,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let at = place_arg(args)?;
             job(host, open_infra::lang::tr("Profieltype", "Assembly"), id, move |_| civiel::profieltype::show(&o, &name, copy.as_deref(), at));
         }
+        "CIV_JUNCTION" if !scripted && host.selection().len() < 2 => bridge::start_interactive(host, Box::new(PickRoads { meeting: Meeting::Junction, picked: Vec::new() })),
         "CIV_JUNCTION" => {
             let o = opt(&["HOOFD", "ZIJ", "R", "PROFIELTYPE", "PROFIELTYPE_HOOFD", "PROFIELTYPE_ZIJ", "NIVEAU", "NAAM", "KLEUR"])?;
             let (main, side) = match (args.handle("HOOFD")?, args.handle("ZIJ")?) {
@@ -1657,6 +1768,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             };
             job(host, open_infra::lang::tr("Kruispunt", "Junction"), id, move |p| civiel::kruispunt::junction(&o, req, p));
         }
+        "CIV_ROUNDABOUT" if !scripted && host.selection().len() < 2 => bridge::start_interactive(host, Box::new(PickRoads { meeting: Meeting::Roundabout, picked: Vec::new() })),
         "CIV_ROUNDABOUT" => {
             let o = opt(&["ASSEN", "MIDDEN", "TYPE", "D", "RIJBAAN", "OVERRIJDBAAR", "IN", "UIT", "INBREEDTE", "UITBREEDTE", "MIDDENGELEIDER", "LENGTE", "AANSLUITING", "HELLING", "PROFIELTYPE", "NIVEAU", "NAAM", "KLEUR"])?;
             let axes = match args.str("ASSEN") {
@@ -1733,9 +1845,12 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Maaiveld doorzichtig", "See through ground"), id, move |_| civiel::model3d::see_through(pct, all));
         }
         "CIV_KLIC3D" => {
-            let file = match path() {
-                Some(path) => KlicFile::from(std::path::PathBuf::from(path)),
-                None => KlicFile::of_the_drawing()?,
+            let file = match path().map(|path| KlicFile::from(std::path::PathBuf::from(path))).map_or_else(KlicFile::of_the_drawing, Ok) {
+                Err(why) if !scripted => {
+                    bridge::tell(host, &format!("[Open Infra] {why}"));
+                    return choose_file(host, verb);
+                }
+                found => found?,
             };
             let o = opt(&["VERGROOT"])?;
             let scale = args.f64("VERGROOT")?.unwrap_or(1.0).clamp(0.2, 20.0);
@@ -1755,6 +1870,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let foto = args.str("FOTO").map(str::to_string);
             job(host, tr("Terrein met luchtfoto", "Terrain with aerial photo"), id, move |p| civiel::model3d::photo_terrain(&o, cell, foto.as_deref(), p));
         }
+        "CIV_WATER_LEVEL" if !scripted => bridge::start_interactive(host, Box::new(WaterLevelCmd)),
         "CIV_WATER_LEVEL" => {
             let o = opt(&["PEIL"])?;
             let level = args.f64("PEIL")?.or(args.words.first().and_then(|w| w.replace(',', ".").parse().ok())).ok_or(tr("CIV_WATER_LEVEL PEIL=<m NAP>, bijv. PEIL=2,5", "CIV_WATER_LEVEL PEIL=<m NAP>, e.g. PEIL=2.5"))?;
@@ -2062,7 +2178,8 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 Ok(civiel::compare::message(&outcome))
             });
         }
-        "CIV_SEWER_HELP" => host.push_info(
+        "CIV_SEWER_HELP" => bridge::tell(
+            host,
             tr("[Open Infra — Riolering] CIV_SEWER [LIJN=<handle> | PUNTEN=x,y;x,y;… | selectie | klikken] [STELSEL=DWA|HWA|GWA|ITR] [DIAMETER=mm] [MATERIAAL=beton|PVC|PP|PE|gres] \
              [DEKKING=m] [VERHANG=1:250|4 (‰)] [BOB=m NAP|AUTO] [PUT=800|800x1000] [PUTNR=P101] [NAAM=] [OMKEREN=ja] [MAAIVELD=AUTO|ONTWERP|AHN]; \
              CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=] [INVOEGEN=x,y]; \
@@ -2152,9 +2269,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, tr("Modelinfo", "Model info"), id, |_| civiel::info());
         }
         "CIV_SETTINGS" => open_settings(host),
-        "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GEOTECHNIEK") || w.eq_ignore_ascii_case("GEOTECHNICS")) => host.push_info(geotechnics_help()),
+        "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GEOTECHNIEK") || w.eq_ignore_ascii_case("GEOTECHNICS")) => bridge::tell(host, geotechnics_help()),
         "CIV_HELP" => {
-            host.push_info(open_infra::lang::tr(
+            bridge::tell(host, open_infra::lang::tr(
                 "[Open Infra — Civiel] Puntenwolk: CIV_TIN BRON=PUNTENWOLK [BESTAND=las/laz/e57/ply/pts/xyz] [EPSG:code] [EDITIE=AHN5|AHN4] [GEBIED=x,y;x,y] [KLASSEN=2;9|AUTO] [CEL=0.5] [TOL=0.10] [MAX=200000] [GAT=2] [HELLING=0.3] [VENSTER=18]; \
                  CIV_LONG_PROFILE / CIV_CROSS_SECTIONS AS= BRON=PUNTENWOLK [STROOK=1] [BESTAND=] [KLASSEN=]; CIV_PROFILES_UPDATE [CONTROLE] (profielen van een gewijzigde as of maaiveld opnieuw); \
                  CIV_MESH [GEBIED=x,y;x,y] [BESTAND=] [ZMIN=] [ZMAX=] [KLASSEN=] [VOXEL=] [GAT=1] [MAX=400000] [SOORT=kunstwerk|brug|viaduct|tunnel|sluis|steiger|pijler|landhoofd|kademuur] [ZIJDE=BOVEN|MIDDEN|x,y,z] [NAAM=].",
@@ -2162,8 +2279,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                  CIV_LONG_PROFILE / CIV_CROSS_SECTIONS AS= BRON=PUNTENWOLK [STROOK=1] [BESTAND=] [KLASSEN=]; \
                  CIV_MESH [GEBIED=x,y;x,y] [BESTAND=] [ZMIN=] [ZMAX=] [KLASSEN=] [VOXEL=] [GAT=1] [MAX=400000] [SOORT=kunstwerk|brug|viaduct|tunnel|sluis|steiger|pijler|landhoofd|kademuur] [ZIJDE=BOVEN|MIDDEN|x,y,z] [NAAM=].",
             ));
-            host.push_info(
-            tr("[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
+            bridge::tell(host, tr("[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
              CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad> [EPSG:code] [VERVANGT=<terrein>[;…]|GEEN | BOVEN=<terrein> | ONDER=<terrein>] [ONTWERP=<oppervlak>[;…]]; \
              CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [ROLLEN=AUTO|GRD:punt;FL:breuklijn;TREE:weg] [CODETABEL=] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=] [VERVANGT=<terrein>[;…]|GEEN | BOVEN=<terrein> | ONDER=<terrein>]; CIV_TERRAIN_ORDER [TERREIN=<terrein> BOVEN=|ONDER=|VERVANGT=<terrein>] | HERSTEL=<terrein>; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
              CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
