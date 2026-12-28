@@ -1,8 +1,7 @@
 use std::time::Duration;
 
-use open_infra::civiel::as_profiel::{Alignment, Seg};
+use open_infra::civiel::as_profiel::Alignment;
 use open_infra::civiel::landxml;
-use open_infra::civiel::uitwisseling::{Axis, Model};
 
 const SPIRAL: &str = r#"<?xml version="1.0"?>
 <LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
@@ -77,4 +76,3 @@ fn a_long_spiral_far_from_the_origin_gives_an_answer_within_10_s() {
     let n = draw_within_10_s(text).expect("no answer within 10 s");
     assert!(n <= 20_000, "{n} vertices");
 }
-
