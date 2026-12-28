@@ -762,7 +762,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
     } else if lines.is_empty() {
         Tin::build(&points, max_edge)?
     } else {
-        roles::constrained(&points, &lines, max_edge)?
+        roles::constrained(&points, &lines, max_edge, ctx.f)?
     };
     let counted_from = own.as_ref().and_then(|cells| cells.origin);
     let filled = own.zip(site_edge).map(|(own, rect)| bridged(&points, &own, &tin, rect));

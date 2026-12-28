@@ -270,18 +270,26 @@ pub(super) fn survey(
     Ok(Input { points, lines, report })
 }
 
-pub(super) fn constrained(points: &[P3], lines: &[Breakline], max_edge: f64) -> Result<Tin, String> {
+pub(super) fn constrained(
+    points: &[P3],
+    lines: &[Breakline],
+    max_edge: f64,
+    units_per_metre: f64,
+) -> Result<Tin, String> {
+    let xy_tol = 0.001 * units_per_metre;
+    let z_tol = 1e-8 * units_per_metre;
     let mut mesh = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
     let mut vertices: Vec<P3> = Vec::new();
     let mut ids = HashMap::new();
     let key = |p: P3| ((p[0] * 1000.).round() as i64, (p[1] * 1000.).round() as i64);
-    for &p in points.iter().chain(lines.iter().flat_map(|line| &line.points)) {
+    let samples = points.iter().chain(lines.iter().flat_map(|line| &line.points));
+    for &p in samples.clone() {
         if !p.iter().all(|v| v.is_finite()) {
             return Err(tr("ongeldig meetpunt", "invalid survey point").into());
         }
         if let Some(&i) = ids.get(&key(p)) {
             let q: P3 = vertices[i];
-            if (q[2] - p[2]).abs() > 1e-8 {
+            if (q[2] - p[2]).abs() > z_tol {
                 return Err(format!(
                     "{}: {}, {}",
                     tr("strijdige hoogtes", "conflicting heights"),
@@ -297,6 +305,11 @@ pub(super) fn constrained(points: &[P3], lines: &[Breakline], max_edge: f64) -> 
         ids.insert(key(p), id.index());
         vertices.push(p);
     }
+    let by_axis = [0, 1].map(|i| {
+        let mut sorted: Vec<_> = samples.clone().collect();
+        sorted.sort_unstable_by(|a, b| a[i].total_cmp(&b[i]));
+        sorted
+    });
     let edge = |a: usize, b: usize| (a.min(b), a.max(b));
     let mut required = HashMap::new();
     for line in lines {
@@ -327,21 +340,10 @@ pub(super) fn constrained(points: &[P3], lines: &[Breakline], max_edge: f64) -> 
                 }
                 return Err(format!("{reason}: {}", line.name));
             }
-            if edges.len() > 1 {
-                let [start, end] = [vertices[a.index()], vertices[b.index()]];
-                let length = (end[0] - start[0]).hypot(end[1] - start[1]);
-                for &h in &edges {
-                    let p = vertices[mesh.directed_edge(h).to().index()];
-                    let fraction = (p[0] - start[0]).hypot(p[1] - start[1]) / length;
-                    if (p[2] - (start[2] + fraction * (end[2] - start[2]))).abs() > 1e-8 {
-                        return Err(format!(
-                            "{}: {}, {}",
-                            tr("afwijkende hoogte op breuklijn", "conflicting height on breakline"),
-                            p[0],
-                            p[1]
-                        ));
-                    }
-                }
+            check_heights(&by_axis, pair[0], pair[1], xy_tol, z_tol)?;
+            let mesh_segment = [vertices[a.index()], vertices[b.index()]];
+            if edges.len() > 1 && mesh_segment != pair {
+                check_heights(&by_axis, mesh_segment[0], mesh_segment[1], 0., z_tol)?;
             }
             for h in edges {
                 let e = mesh.directed_edge(h);
@@ -378,4 +380,34 @@ pub(super) fn constrained(points: &[P3], lines: &[Breakline], max_edge: f64) -> 
         .into());
     }
     Ok(Tin::assemble(vertices, triangles))
+}
+
+fn check_heights(by_axis: &[Vec<&P3>; 2], a: P3, b: P3, xy_tol: f64, z_tol: f64) -> Result<(), String> {
+    let scale = [a[0], a[1], b[0], b[1]].into_iter().map(f64::abs).fold(0., f64::max);
+    let radius = xy_tol + 2. * f64::EPSILON * scale;
+    let [x, y] = [0, 1].map(|i| {
+        let sorted = &by_axis[i];
+        let lo = a[i].min(b[i]) - radius;
+        let hi = a[i].max(b[i]) + radius;
+        &sorted[sorted.partition_point(|p| p[i] < lo)..sorted.partition_point(|p| p[i] <= hi)]
+    });
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length2 = dx * dx + dy * dy;
+    for p in if x.len() <= y.len() { x } else { y } {
+        let (px, py) = (p[0] - a[0], p[1] - a[1]);
+        let t = ((px * dx + py * dy) / length2).clamp(0., 1.);
+        if (px - t * dx).hypot(py - t * dy) > radius {
+            continue;
+        }
+        let z = (1. - t) * a[2] + t * b[2];
+        if (p[2] - z).abs() > z_tol {
+            return Err(format!(
+                "{}: {}, {}",
+                tr("afwijkende hoogte op breuklijn", "conflicting height on breakline"),
+                p[0],
+                p[1]
+            ));
+        }
+    }
+    Ok(())
 }
