@@ -364,7 +364,7 @@ fn without_stamp(form: &Value) -> Value {
         }
     }
     if let Some(check) = bare.get_mut("check").and_then(Value::as_object_mut) {
-        for stamp in ["by", "checked", "result", "digest", "kinds"] {
+        for stamp in ["by", "checked", "result", "digest"] {
             check.remove(stamp);
         }
     }

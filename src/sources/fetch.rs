@@ -2229,7 +2229,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     };
     Ok(Delivery {
         id: uuid::Uuid::new_v4().to_string(),
-        form: format!("{}@{}", form.id, form.revision),
+        form: form.key(),
         layer: layer.name.clone(),
         crs,
         stored,

@@ -346,7 +346,7 @@ fn home(panel: &Panel, out: &mut Out) {
         0 => tr("— geen bron past bij het zoeken —", "— no source fits the search —").to_owned(),
         _ => tr("— kies een bron —", "— choose a source —").to_owned(),
     }];
-    options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished { k.name.clone() } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
+    options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished() { k.name.clone() } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
     out.controls.push(choice("mine", tr("Bron", "Source"), options, panel.picked));
     if let Some(kept) = kept.as_ref() {
         let about: Vec<String> = [kept.subject.map(|s| subject_name(s).to_owned()), (!kept.provider.is_empty()).then(|| kept.provider.clone())].into_iter().flatten().collect();
@@ -360,8 +360,8 @@ fn home(panel: &Panel, out: &mut Out) {
             out.controls.push(said(TextStyle::Warning, terms.clone()));
         }
         let saved_key = kept.key.is_some().then(|| store::own_key(&kept.id)).filter(|k| !matches!(k, store::SavedKey::Released(_)));
-        if !kept.finished {
-            out.controls.push(said(TextStyle::Warning, tr("Deze bron is nog niet af en nog niet gecontroleerd; plaatsen kan pas daarna.", "This source is not finished and not checked yet; it can be placed only then.")));
+        if let Some(why) = &kept.unfinished {
+            out.controls.push(said(TextStyle::Warning, format!("{} {why}", tr("Deze bron is nog niet te plaatsen.", "This source cannot be placed yet."))));
         } else if let Some(saved_key) = &saved_key {
             if *saved_key == store::SavedKey::ForOtherAddresses {
                 out.controls.push(said(TextStyle::Warning, tr("Je bewaarde een sleutel voor een deel van de adressen van deze bron, niet voor alle. Typ hem opnieuw.", "You saved a key for some of the addresses of this source, not for all. Type it again.")));
@@ -412,7 +412,7 @@ fn home(panel: &Panel, out: &mut Out) {
         for (style, line) in &panel.outcome {
             out.controls.push(said(*style, line.clone()));
         }
-        if kept.finished && kept.key.is_some() && saved_key.is_none() {
+        if kept.finished() && kept.key.is_some() && saved_key.is_none() {
             out.controls.push(row(vec![
                 DialogControl::Password { id: format!("key:{}", kept.id), label: tr("Andere sleutel", "Another key").into(), default: String::new() },
                 button(&format!("key_save:{}", kept.id), tr("Sleutel vervangen", "Replace the key"), false),

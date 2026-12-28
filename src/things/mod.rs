@@ -18,6 +18,7 @@ pub mod present;
 pub mod reconcile;
 pub mod record;
 pub mod schema;
+pub mod settle;
 pub mod shape;
 pub mod store;
 pub mod update;
@@ -216,22 +217,19 @@ pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
 fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een bron (GIS_FORM_LIST noemt ze)", "FORM missing: a form file or the id of a source (GIS_FORM_LIST names them)").to_string())?;
     let file = Path::new(named);
-    let kinds = copies::kinds()?;
     let mut said = Vec::new();
     let form = if file.is_file() {
-        let form = crate::sources::store::from_file(file)?;
-        if !crate::sources::store::is_checked_file(&form, file) {
-            said.push(format!("{} · {}", form.id, tr("door jou aangewezen, niet nagekeken", "pointed at by you, not checked")));
-        }
+        let (form, unchecked) = crate::sources::store::pointed_at(file)?;
+        said.extend(unchecked);
         form
     } else {
-        match copies::form_here(named, &kinds)? {
-            Some(form) if named.contains('@') => form,
-            Some(form) => copies::newer_in_program(&form).unwrap_or(form),
-            None => match crate::sources::store::open(named)? {
-                (form, true) => form,
-                (_, false) => return Err(crate::sources::store::unfinished()),
-            },
+        let drawn = copies::Drawn::read()?;
+        match drawn.form(named).map(|form| (form.clone(), None)).or_else(|| drawn.now(named)) {
+            Some((form, why)) => {
+                said.extend(why);
+                form
+            }
+            None => crate::sources::store::open_finished(named)?,
         }
     };
     let layers: Vec<String> = match a.str("LAYER") {
@@ -241,7 +239,9 @@ fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
     if layers.is_empty() {
         return Err(format!("{} · {}", form.id, tr("geen laag met een betekenis", "no layer with a meaning")));
     }
-    Ok(place::Request { area: area(a, site)?, incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), other_revisions: copies::other_revisions(&form, &kinds)?, form, layers, said })
+    let mut request = place::Request { incomplete: yes(a, "INCOMPLETE"), again: yes(a, "AGAIN"), ..place::Request::of(&form, layers, area(a, site)?)? };
+    request.said.splice(0..0, said);
+    Ok(request)
 }
 
 fn stop(target: Target, site: Option<Site>, reply: Option<Reply>) {

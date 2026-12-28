@@ -40,6 +40,14 @@ pub struct Request {
     pub said: Vec<String>,
 }
 
+impl Request {
+    pub fn of(form: &Form, layers: Vec<String>, area: Area) -> Result<Request, String> {
+        let mut drawn = copies::Drawn::read()?;
+        let (form, said) = drawn.settle(form)?;
+        Ok(Request { other_revisions: drawn.others(&form), form, layers, area, incomplete: false, again: false, said })
+    }
+}
+
 pub struct Setting {
     pub site: Site,
     pub unit_factor: f64,
@@ -72,7 +80,6 @@ struct Delivered {
 pub struct Prepared {
     form: Form,
     other_revisions: Vec<Form>,
-    kinds: Vec<Kind>,
     layers: Vec<LayerSpec>,
     deliveries: Vec<Delivered>,
     plan_view: (Uuid, bool),
@@ -239,10 +246,6 @@ fn place_of(feature: &Json) -> u64 {
     hash_of(&without_heights(&feature["geometry"]).to_string())
 }
 
-fn revision_of(form: &Form) -> String {
-    format!("{}@{}", form.id, form.revision)
-}
-
 impl Ready {
     fn kind_and_layer(&self) -> KindAndLayer {
         (without_revision(&self.kind).to_string(), self.record.origin.as_ref().map(|o| o.layer.clone()).unwrap_or_default())
@@ -268,7 +271,7 @@ impl InRevision {
     fn of(other: &Form, now: &Form, layer: &str, delivered: &Json) -> InRevision {
         let stable = other.meaning(layer).is_some_and(|m| m.proven_stable());
         let number = meaning::identifier_of(other, layer, delivered).filter(|_| stable);
-        InRevision { form: revision_of(other), number, content: content_both_read(now, other, layer, delivered) }
+        InRevision { form: other.key(), number, content: content_both_read(now, other, layer, delivered) }
     }
 }
 
@@ -552,11 +555,9 @@ fn layers_of_new_kinds(used: &BTreeMap<String, Kind>, layers: &BTreeMap<String, 
 }
 
 pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Prepared, String> {
-    let (form, renamed) = request.form.among(&copies::kinds()?);
-    let request = Request { form, ..request };
     let mut timings = BTreeMap::new();
     let t0 = Instant::now();
-    let form_id = format!("{}@{}", request.form.id, request.form.revision);
+    let form_id = request.form.key();
     let mut layers = BTreeMap::new();
     let mut used: BTreeMap<String, Kind> = BTreeMap::new();
     let mut deliveries = Vec::new();
@@ -792,8 +793,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         deliveries.push(Delivered { delivery: id, header, things, report });
     }
     timings.insert("prepare_ms", t0.elapsed().as_millis() as u64);
-    let said = request.said.into_iter().chain(renamed.iter().map(|kind| kind.says())).chain(layers_of_new_kinds(&used, &layers)).collect();
-    Ok(Prepared { said, form: request.form, other_revisions: request.other_revisions, kinds: used.into_values().collect(), layers: layers.into_values().collect(), deliveries, plan_view: setting.plan_view, looks: setting.looks, again: request.again, timings })
+    let said = request.said.into_iter().chain(layers_of_new_kinds(&used, &layers)).collect();
+    Ok(Prepared { said, form: request.form, other_revisions: request.other_revisions, layers: layers.into_values().collect(), deliveries, plan_view: setting.plan_view, looks: setting.looks, again: request.again, timings })
 }
 
 impl Prepared {
@@ -869,7 +870,7 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
         for ((key, made_with, row), feature) in originals::features(&delivery, things.into_iter().map(|((key, row), made_with)| ((key, made_with, row), row)))? {
             let feature: Json = serde_json::from_str(&feature).unwrap_or_default();
             let (_, layer) = &key;
-            let other = other_revisions.iter().find(|other| revision_of(other) == made_with);
+            let other = other_revisions.iter().find(|other| other.key() == made_with);
             let one = Earlier {
                 saved: (delivery, row),
                 place: place_of(&feature),
@@ -885,7 +886,7 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
 }
 
 pub(crate) fn another_revision(used: &str, form: &Form) -> bool {
-    used.split_once('@').is_some_and(|(id, revision)| id == form.id && revision != form.revision.to_string())
+    used.split('@').next() == Some(form.id.as_str()) && used != form.key()
 }
 
 fn already_from(found: BTreeMap<Uuid, usize>, earlier: &HashMap<Uuid, originals::Header>) -> Json {
@@ -902,6 +903,10 @@ fn already_from(found: BTreeMap<Uuid, usize>, earlier: &HashMap<Uuid, originals:
 
 pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String> {
     let t0 = Instant::now();
+    let (as_it_is_now, _) = copies::Drawn::read()?.settle(&p.form)?;
+    if as_it_is_now != p.form {
+        return Err(tr("De tekening is veranderd terwijl de bron werd opgehaald; plaats de bron opnieuw. Er is niets geplaatst.", "The drawing changed while the source was being fetched; place the source again. Nothing was placed.").into());
+    }
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
     let here = here(&doc, &p.form, &p.other_revisions, &earlier)?;
@@ -941,7 +946,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             if let Some(o) = t.record.origin.as_mut() {
                 if o.row != row as u32 {
                     o.row = row as u32;
-                    let kind = p.kinds.iter().find(|k| k.id() == t.record.kind).ok_or_else(|| t.record.kind.clone())?;
+                    let kind = p.form.kinds.iter().find(|k| k.id() == t.record.kind).ok_or_else(|| t.record.kind.clone())?;
                     let node = t.record.node(t.id, kind)?;
                     for e in &mut t.shapes {
                         node.onto(e)?;
@@ -954,7 +959,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let placed: usize = p.deliveries.iter().map(|d| d.things.len()).sum();
     let already: usize = found.values().sum();
     let mut report = json!({
-        "form": format!("{}@{}", p.form.id, p.form.revision),
+        "form": p.form.key(),
         "placed": placed,
         "already": already,
         "already_from": already_from(found, &earlier),
@@ -1042,7 +1047,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         list.push(d.delivery.to_string());
     }
     puts.push((path(DELIVERY_PATH), "LIST".into(), list.into_iter().map(|d| XRecordEntry::string(1, d)).collect()));
-    for kind in &p.kinds {
+    for kind in p.form.kinds.iter() {
         let (name, entries) = copies::kind(kind)?;
         puts.push((path(copies::KIND_PATH), name, entries));
     }
@@ -1092,10 +1097,10 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         let checked = Instant::now();
         let Some(doc) = bridge::view_once_free() else { return Ok(None) };
         let index = reconcile::index(&doc);
-        let touches_chambers = p.kinds.iter().any(|k| k.kind == levels::CHAMBER || k.relations.values().any(|to| to == levels::CHAMBER));
+        let touches_chambers = p.form.kinds.iter().any(|k| k.kind == levels::CHAMBER || k.relations.values().any(|to| to == levels::CHAMBER));
         let unit_factor = bridge::target().map_or(1.0, |t| t.unit_factor);
         let marked = if touches_chambers { levels::brought_by(&doc, &copies::kinds()?, unit_factor, &ids.iter().copied().collect()) } else { Vec::new() };
-        let ground = if p.kinds.iter().any(levels::stands_on_ground) { Ground::read(&doc, unit_factor).ok().flatten() } else { None };
+        let ground = if p.form.kinds.iter().any(levels::stands_on_ground) { Ground::read(&doc, unit_factor).ok().flatten() } else { None };
         let part = match ground {
             Some(g) => {
                 let placed_ids: HashSet<Uuid> = ids.iter().copied().collect();

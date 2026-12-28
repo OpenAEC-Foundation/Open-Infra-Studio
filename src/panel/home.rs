@@ -17,7 +17,7 @@ use crate::sources::store::{self, Kept};
 use crate::sources::{heights, image};
 use crate::things::kinds::Kind;
 use crate::things::record::Reason;
-use crate::things::{self, copies, place, present};
+use crate::things::{self, place, present};
 
 const RESOLUTIONS: [f64; 10] = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 25.0, 50.0];
 
@@ -184,7 +184,7 @@ pub fn count_now(host: &mut dyn HostApi) {
         panel.counted = None;
         (chosen(&panel), panel.area)
     };
-    let Some(kept) = kept.filter(|k| k.finished) else { return redraw(Some(host)) };
+    let Some(kept) = kept.filter(store::Kept::finished) else { return redraw(Some(host)) };
     if kept.key.is_some() && store::own_key(&kept.id).released().is_none() {
         return redraw(Some(host));
     }
@@ -304,13 +304,10 @@ pub fn place_now(host: &mut dyn HostApi) {
     }
     let prepared = bridge::with_command_context(target.clone(), Some(site.clone()), None, || {
         let area = area(at, &target, &site)?;
-        let (form, finished) = store::open(&kept.id)?;
-        if !finished {
-            return Err(store::unfinished());
-        }
+        let form = store::open_finished(&kept.id)?;
         let layers = layers_of(&form);
         let words = words(&form);
-        let request = place::Request { other_revisions: copies::other_revisions(&form, &copies::kinds()?)?, form, layers, area, incomplete: true, again: false, said: Vec::new() };
+        let request = place::Request { incomplete: true, ..place::Request::of(&form, layers, area)? };
         Ok((request, things::setting(&target, &site)?, words))
     });
     let (request, setting, words) = match prepared {

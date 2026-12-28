@@ -4,10 +4,12 @@ use ocs_plugin_api::host::XRecordEntry;
 
 use super::journal::Named;
 use super::kinds::{Kind, Kinds};
+use super::settle::settle;
 use crate::bridge;
 use crate::lang::tr;
 use crate::sources::form::Form;
 use crate::sources::form_file::accepted_before;
+use crate::sources::store;
 
 pub const KIND_PATH: &[&str] = &["OPENINFRA", "KIND"];
 pub const FORM_PATH: &[&str] = &["OPENINFRA", "FORM"];
@@ -30,6 +32,9 @@ pub fn kind(kind: &Kind) -> Result<Named, String> {
 }
 
 pub fn definitions(ids: &BTreeSet<&str>, brought: Kinds) -> Result<Vec<Named>, String> {
+    let written: BTreeSet<String> = kinds_here()?.iter().map(Kind::id).collect();
+    let mut ids: BTreeSet<String> = ids.iter().map(|id| id.to_string()).collect();
+    ids.extend(brought.iter().map(Kind::id).filter(|id| !written.contains(id)));
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -42,7 +47,7 @@ pub fn form(form: &Form) -> Result<Named, String> {
     if let Some(check) = &mut drawn.check {
         check.kinds.clear();
     }
-    Ok(named(format!("{}@{}", form.id, form.revision), &serde_json::to_string(&drawn).map_err(|e| e.to_string())?))
+    Ok(named(form.key(), &serde_json::to_string(&drawn).map_err(|e| e.to_string())?))
 }
 
 pub fn kinds_here() -> Result<Vec<Kind>, String> {
@@ -65,25 +70,69 @@ pub fn kinds_or_shipped() -> Kinds {
     kinds().or_else(|_| Kinds::shipped()).unwrap_or_default()
 }
 
+fn reading_in(key: &str) -> u32 {
+    key.split_once('.').and_then(|(_, reading)| reading.parse::<u32>().ok()).map_or(0, |reading| reading.saturating_sub(1))
+}
+
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
-    records.into_iter().filter_map(|(_, e)| accepted_before(&text(&e), kinds)).collect()
+    records.into_iter().filter_map(|(key, e)| Some(Form { reading: reading_in(key.rsplit('@').next()?), ..accepted_before(&text(&e), kinds)? })).collect()
 }
 
-pub fn other_revisions(form: &Form, kinds: &Kinds) -> Result<Vec<Form>, String> {
-    let all = forms_of(bridge::xrecords_list(&path(FORM_PATH))?, kinds);
-    Ok(all.into_iter().filter(|other| other.id == form.id && other.revision != form.revision).collect())
+#[derive(Clone)]
+pub struct Drawn {
+    pub kinds: Kinds,
+    pub forms: Vec<Form>,
 }
 
-pub fn newer_in_program(form: &Form) -> Option<Form> {
-    crate::sources::store::open(&form.id).ok().filter(|(own, finished)| *finished && own.revision > form.revision).map(|(own, _)| own)
+impl Drawn {
+    pub fn read() -> Result<Drawn, String> {
+        let kinds = kinds()?;
+        let forms = forms_of(bridge::xrecords_list(&path(FORM_PATH))?, &kinds);
+        Ok(Drawn { kinds, forms })
+    }
+
+    pub fn form(&self, key: &str) -> Option<&Form> {
+        self.forms.iter().find(|form| form.key() == key)
+    }
+
+    pub fn latest(&self, id: &str) -> Option<&Form> {
+        self.forms.iter().filter(|form| form.id == id).max_by_key(|form| (form.revision, form.reading))
+    }
+
+    pub fn now(&self, id: &str) -> Option<(Form, Option<String>)> {
+        let drawn = self.latest(id)?;
+        let unlike_the_drawn = |own: &Form| self.clone().settle(own).map_or(true, |(settled, _)| self.form(&settled.key()).is_none());
+        let same_source = |own: &Form| own.url == drawn.url || own.same_owner(&drawn.url);
+        Some(match store::open(id) {
+            Ok((own, None)) if (own.revision > drawn.revision || own.revision == drawn.revision && same_source(&own)) && unlike_the_drawn(&own) => (own, None),
+            Ok((own, Some(why))) if unlike_the_drawn(&own) => (drawn.clone(), Some(format!("{id} · {} {why}", tr("gebruikt is het formulier uit deze tekening, niet dat van deze computer:", "the form in this drawing was used, not the one on this computer:")))),
+            _ => (drawn.clone(), None),
+        })
+    }
+
+    pub fn others(&self, form: &Form) -> Vec<Form> {
+        self.forms.iter().filter(|other| other.id == form.id && other.key() != form.key()).cloned().collect()
+    }
+
+    pub fn settle(&mut self, form: &Form) -> Result<(Form, Vec<String>), String> {
+        let (mut form, mut said) = settle(form, &self.kinds, &self.forms)?;
+        let reads_as = form.reads_as();
+        let drawn = || self.forms.iter().filter(|other| other.id == form.id && other.revision >= form.revision);
+        if let Some(same) = drawn().filter(|other| other.reads_as() == reads_as).min_by_key(|other| (other.revision, other.reading)) {
+            (form.revision, form.reading) = (same.revision, same.reading);
+        } else {
+            if let Some(last) = drawn().filter(|other| other.revision == form.revision).map(|other| other.reading).max() {
+                form.reading = last + 1;
+                said.push(format!("{}@{} · {}", form.id, form.revision, tr("dit formulier leest de bron nu anders dan toen het hier getekend werd, onder hetzelfde revision; wat je nu plaatst of overneemt wordt op de nieuwe manier gelezen, de rest blijft zoals het was", "this form now reads the source differently than when it was drawn here, under the same revision; what you place or take over now is read the new way, the rest stays as it was")));
+            }
+            self.forms.push(form.clone());
+        }
+        self.kinds = std::mem::take(&mut self.kinds).beneath(form.kinds.clone());
+        Ok((form, said))
+    }
 }
 
-pub fn form_here(id: &str, kinds: &Kinds) -> Result<Option<Form>, String> {
-    let mut found: Vec<Form> = bridge::xrecords_list(&path(FORM_PATH))?
-        .into_iter()
-        .filter(|(name, _)| name == id || name.split('@').next() == Some(id))
-        .filter_map(|(_, e)| accepted_before(&text(&e), kinds))
-        .collect();
-    found.sort_by_key(|f| f.revision);
-    Ok(found.pop())
+pub fn form_here(named: &str, kinds: &Kinds) -> Result<Option<Form>, String> {
+    let records = bridge::xrecords_list(&path(FORM_PATH))?.into_iter().filter(|(key, _)| key == named || key.split('@').next() == Some(named)).collect();
+    Ok(forms_of(records, kinds).into_iter().max_by_key(|form| (form.revision, form.reading)))
 }

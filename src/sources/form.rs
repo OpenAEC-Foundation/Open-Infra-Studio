@@ -1385,8 +1385,12 @@ pub struct Form {
     pub questions: Vec<Question>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kind_names: BTreeMap<String, String>,
     #[serde(skip)]
     pub kinds: Kinds,
+    #[serde(skip)]
+    pub reading: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1469,18 +1473,6 @@ pub enum Revisions {
     Newest,
 }
 
-pub struct RenamedKind {
-    pub from: String,
-    pub to: String,
-}
-
-impl RenamedKind {
-    pub fn says(&self) -> String {
-        format!("{} · {} {}. {}", self.from, tr("deze naam betekent hier al iets anders; de soort van deze bron staat er nu naast als", "this name already means something else here; the kind of this source now stands beside it as"), self.to,
-            tr("Er is niets overschreven en je hoeft niets te doen. Is het een verbetering van dezelfde soort, geef haar dan een hogere revision.", "Nothing was overwritten and there is nothing you need to do. If it is an improvement of the same kind, give it a higher revision."))
-    }
-}
-
 pub fn folder_and_file(url: &str) -> (&str, &str) {
     let path = &url[..url.find(['?', '#']).unwrap_or(url.len())];
     path.rsplit_once('/').unwrap_or(("", path))
@@ -1524,10 +1516,21 @@ impl Form {
 
     pub fn has_the_kinds_of_its_check(&self) -> bool {
         let stamped = self.check.as_ref().map(|check| &check.kinds).filter(|kinds| !kinds.is_empty());
-        self.kinds_named().all(|kind| self.kinds.get(kind).is_some()) && match stamped {
+        self.missing_kind().is_none() && match stamped {
             Some(stamped) => *stamped == self.digests_of_its_kinds(),
             None => Kinds::shipped().is_ok_and(|shipped| self.kinds.iter().all(|kind| shipped.get(&kind.id()) == Some(kind))),
         }
+    }
+
+    pub fn missing_kind(&self) -> Option<&String> {
+        self.kinds_named().find(|kind| self.kinds.get(kind).is_none())
+    }
+
+    pub fn kinds_unlike_its_check(&self) -> Option<(String, String)> {
+        let then = self.check.as_ref().map(|check| &check.kinds).filter(|kinds| !kinds.is_empty())?;
+        let now = self.digests_of_its_kinds();
+        let called = |(id, digest): (&String, &String)| if then.get(id).is_some_and(|before| before != digest) { format!("{id} ({})", tr("sindsdien veranderd", "changed since")) } else { id.clone() };
+        (*then != now).then(|| (then.keys().cloned().collect::<Vec<_>>().join(", "), now.iter().map(called).collect::<Vec<_>>().join(", ")))
     }
 
     pub fn digests_of_its_kinds(&self) -> BTreeMap<String, String> {
@@ -1544,20 +1547,30 @@ impl Form {
         form
     }
 
-    pub fn among(&self, here: &Kinds) -> (Form, Vec<RenamedKind>) {
-        let named: BTreeMap<String, Kind> = self.kinds.iter().map(|kind| (kind.id(), here.under_a_free_name(kind))).filter(|(id, named)| *id != named.id()).collect();
-        if named.is_empty() {
-            return (self.clone(), Vec::new());
-        }
+    pub fn with_kinds(&self, kinds: Kinds, ids: &BTreeMap<String, String>, names: BTreeMap<String, String>) -> Form {
         let mut form = self.naming_exact_kinds();
         for kind in form.kinds_named_mut() {
-            if let Some(free) = named.get(kind) {
-                *kind = free.id();
+            if let Some(id) = ids.get(kind) {
+                kind.clone_from(id);
             }
         }
-        let kinds = self.kinds.iter().map(|kind| named.get(&kind.id()).unwrap_or(kind).clone()).collect();
-        form.kinds = Kinds::default().with(kinds).unwrap_or_default();
-        (form, named.into_iter().map(|(from, to)| RenamedKind { from, to: to.id() }).collect())
+        Form { kinds, kind_names: names, ..form }
+    }
+
+    pub fn name_of_the_author<'a>(&'a self, kind: &'a str) -> &'a str {
+        self.kind_names.iter().find(|(_, here)| *here == kind).map_or(kind, |(author, _)| author)
+    }
+
+    pub fn key(&self) -> String {
+        match self.reading {
+            0 => format!("{}@{}", self.id, self.revision),
+            again => format!("{}@{}.{}", self.id, self.revision, again + 1),
+        }
+    }
+
+    pub fn reads_as(&self) -> String {
+        let bare = Form { revision: 0, check: None, filled_by: None, questions: Vec::new(), ..self.naming_exact_kinds() };
+        super::form_file::digest_of(&serde_json::to_value(&bare).unwrap_or_default())
     }
 
     pub fn own_kinds_over_the_program(&self) -> Vec<String> {

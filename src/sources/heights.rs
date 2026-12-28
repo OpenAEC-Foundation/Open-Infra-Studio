@@ -855,7 +855,7 @@ fn inside(outer: [f64; 4], inner: [f64; 4]) -> bool {
 }
 
 pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
-    let own: BTreeSet<String> = store::list().into_iter().filter(|k| k.own && k.finished).map(|k| k.id).collect();
+    let own: BTreeSet<String> = store::list().into_iter().filter(|k| k.own && k.finished()).map(|k| k.id).collect();
     let mut found: Vec<(Form, Offer)> = Vec::new();
     for form in forms() {
         let covers = match &form.coverage {
