@@ -155,8 +155,13 @@ fn colour_name(aci: u8) -> &'static str {
     }
 }
 
-pub fn colour_key(report: &Report) -> String {
-    let is_drawn = |change: Change| report.differing().any(|r| r.change == change);
+pub fn not_drawn(o: &Outcome) -> Option<String> {
+    let loose = o.report.differing().filter(|r| r.role == Role::Plain).count();
+    (loose > PLAIN_DRAWN).then(|| format!("{} {} {} {loose} {}", tr("De overlay is niet compleet: hij toont", "The overlay is not complete: it shows"), PLAIN_DRAWN, tr("van de", "of the"), tr("losse elementen die verschillen. De CSV heeft ze allemaal.", "loose elements that differ. The CSV has them all.")))
+}
+
+pub fn colour_key(o: &Outcome) -> String {
+    let is_drawn = |change: Change| if o.drawn.is_empty() { o.report.differing().any(|r| r.change == change) } else { o.drawn.keys().any(|row| o.report.rows[*row].change == change) };
     let own = [(Change::New, NEW), (Change::Removed, REMOVED), (Change::Changed, CHANGED), (Change::Followed, FOLLOWED)];
     let own = own.into_iter().filter(|(change, _)| is_drawn(*change)).map(|(change, colour)| format!("{}: {}", colour_name(colour), change.label()));
     let old = (is_drawn(Change::Changed) || is_drawn(Change::Followed)).then(|| format!("{}: {}", colour_name(BEFORE), tr("zoals het hier staat", "as it is here")));
@@ -299,7 +304,8 @@ pub fn message(o: &Outcome) -> String {
     }
     if o.overlay > 0 {
         lines.push(format!("{} {} {} {}", tr("Overlay:", "Overlay:"), o.overlay, tr("elementen op de lagen OI-VERGELIJKING-*.", "entities on the layers OI-COMPARE-*."), overlay_stays()));
-        lines.push(colour_key(r));
+        lines.extend(not_drawn(o));
+        lines.push(colour_key(o));
     }
     lines.join("\n")
 }

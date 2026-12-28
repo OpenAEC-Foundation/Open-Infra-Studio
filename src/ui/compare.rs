@@ -129,7 +129,10 @@ impl ComparePage {
             }
             if o.overlay > 0 {
                 ui.label(RichText::new(run::overlay_stays()).small());
-                ui.label(RichText::new(run::colour_key(r)).small());
+                if let Some(missing) = run::not_drawn(o) {
+                    ui.colored_label(WARN, missing);
+                }
+                ui.label(RichText::new(run::colour_key(o)).small());
             }
         });
         if r.unrelated {
