@@ -1152,7 +1152,7 @@ fn send_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
     match traced(trace_on().then(|| kind(&req)), || t.sender.request(req)) {
         Ok(PluginResponse::Error(e)) => Err(e),
         Ok(r) => Ok(r),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.0),
     }
 }
 
