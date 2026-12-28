@@ -25,13 +25,13 @@ const LABELS: [(&str, &str, &str); 32] = [
     ("woningen", "Woningen", "Homes"),
     ("bouwlagen", "Lagen (geschat)", "Floors (estimate)"),
     ("gebouwhoogte_m", "Hoogte (m)", "Height (m)"),
-    ("hoogte_m", "Hoogte 70% (m)", "Height 70% (m)"),
+    ("hoogte_m", "Dakhoogte (m)", "Roof height (m)"),
     ("maaiveld_m", "Maaiveld (m NAP)", "Ground (m NAP)"),
-    ("dak_min_m", "Dak min. (m NAP)", "Roof min. (m NAP)"),
-    ("dak_50p_m", "Dak 50% (m NAP)", "Roof 50% (m NAP)"),
-    ("dak_70p_m", "Dak 70% (m NAP)", "Roof 70% (m NAP)"),
+    ("dak_min_m", "Laagste dak (m NAP)", "Lowest roof (m NAP)"),
+    ("dak_50p_m", "Midden dak (m NAP)", "Middle roof (m NAP)"),
+    ("dak_70p_m", "Dakpeil (m NAP)", "Roof level (m NAP)"),
     ("nok_m", "Nok (m NAP)", "Ridge (m NAP)"),
-    ("dak_max_m", "Dak max. (m NAP)", "Roof max. (m NAP)"),
+    ("dak_max_m", "Hoogste dak (m NAP)", "Highest roof (m NAP)"),
     ("inhoud_m3", "Inhoud (m³)", "Volume (m³)"),
     ("grond_m2", "Grondvlak (m²)", "Ground area (m²)"),
     ("buitenmuur_m2", "Buitenmuur (m²)", "Outer wall (m²)"),
@@ -50,6 +50,27 @@ const OF_AN_UNDERPASS: [&str; 3] = ["vrije_hoogte_m", "vrije_hoogte_uit", "doorg
 
 pub(crate) fn is_of_an_underpass(key: &str) -> bool {
     OF_AN_UNDERPASS.contains(&key)
+}
+
+pub(crate) fn meaning(key: &str) -> &'static str {
+    match key {
+        "kwaliteit" => tr("Wat de bron zelf van het model vindt.", "What the source itself says of the model."),
+        "gemeten" => tr("De hoogtemeting (AHN) waar het model op rust, en het jaar ervan.", "The height survey (AHN) the model rests on, and its year."),
+        "veranderd" => tr("Of het gebouw is veranderd na de hoogtemeting van het model.", "Whether the building changed after the height survey of the model."),
+        "positie" => tr("Alleen bekend van gebouwen met een woning.", "Only known of buildings with a home."),
+        "woningen" => tr("Aantal adressen met een woonfunctie; 0 is geen woning.", "Number of units with a residential use; 0 is no home."),
+        "bouwlagen" => tr("Geschat door de bron, en alleen tot en met 5 lagen.", "Estimated by the source, and only up to 5 floors."),
+        "gebouwhoogte_m" => tr("Van het maaiveld tot het hoogste punt van het dak.", "From the ground to the highest point of the roof."),
+        "hoogte_m" => tr("Van het maaiveld tot het dakpeil: 70% van het dak ligt lager.", "From the ground to the roof level: 70% of the roof lies lower."),
+        "maaiveld_m" => tr("Bijna de laagste grond binnen 4 m rond het gebouw.", "Nearly the lowest ground within 4 m around the building."),
+        "dak_50p_m" => tr("De helft van het dak ligt lager.", "Half of the roof lies lower."),
+        "dak_70p_m" => tr("70% van het dak ligt lager.", "70% of the roof lies lower."),
+        "scheidingsmuur_m2" => tr("De muren die aan een buurgebouw vastzitten.", "The walls shared with a building next door."),
+        "dakrichting" => tr("Per windstreek de oppervlakte van het schuine dak en de helling.", "For each direction the area of the sloped roof and its slope."),
+        "kas" => tr("Een kas of hal volgens de topografische kaart, of groter dan 70.000 m².", "A greenhouse or hall by the topographic map, or larger than 70,000 m²."),
+        "vrije_hoogte_uit" => tr("Of de hoogte onder het gebouw door is gemeten of door de bron is aangenomen.", "Whether the height below the building was measured or assumed by the source."),
+        _ => "",
+    }
 }
 
 pub(crate) fn properties(of_an_underpass: bool) -> impl Iterator<Item = (&'static str, String, String, bool)> {

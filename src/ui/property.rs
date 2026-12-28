@@ -179,18 +179,21 @@ impl PropertyPage {
         }
     }
 
-    fn unit(&self) -> String {
-        let Some(((group, key), objects)) = self.chosen.as_ref().zip(self.objects()) else { return String::new() };
-        objects.offered().into_iter().filter(|offered| offered.group == *group).flat_map(|offered| offered.properties).find(|property| property.key == *key).map(|property| property.unit).unwrap_or_default()
+    fn property(&self) -> Option<OfferedProperty> {
+        let ((group, key), objects) = self.chosen.as_ref().zip(self.objects())?;
+        objects.offered().into_iter().filter(|offered| offered.group == *group).flat_map(|offered| offered.properties).find(|property| property.key == *key)
     }
 
     fn which_values(&mut self, ui: &mut egui::Ui, question: &Result<Option<Question>, String>) {
-        let unit = self.unit();
+        let (unit, meaning) = self.property().map(|property| (property.unit, property.meaning)).unwrap_or_default();
         group(ui, tr("3. Welke waarde", "3. Which value"), |ui| {
             let Some((_, found)) = &self.found else {
                 ui.label(RichText::new(tr("Kies eerst een eigenschap.", "Choose a property first.")).weak());
                 return;
             };
+            if !meaning.is_empty() {
+                ui.add(egui::Label::new(&meaning).wrap());
+            }
             if let Some([lowest, highest]) = &found.range {
                 ui.horizontal(|ui| {
                     for (name, told) in [(tr("Minstens", "At least"), &mut self.least), (tr("Hoogstens", "At most"), &mut self.most)] {
@@ -293,5 +296,6 @@ fn row(ui: &mut egui::Ui, property: &OfferedProperty, objects: usize, is_chosen:
         false => (RichText::new(name), RichText::new(known).small().weak()),
     };
     let button = egui::Button::new(name).right_text(known).selected(is_chosen).frame_when_inactive(is_chosen).min_size(Vec2::new(ui.available_width(), 22.0));
-    ui.add(button)
+    let answer = ui.add(button);
+    if property.meaning.is_empty() { answer } else { answer.on_hover_text(&property.meaning) }
 }

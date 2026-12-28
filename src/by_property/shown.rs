@@ -4,7 +4,7 @@ use ocs_plugin_api::host::codec::entities::Mesh;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
 use super::{Asked, Matched, Object, Property, Swatch, Value};
-use crate::beside::{self, Sheet, Shows};
+use crate::beside::{self, Sheet, Shows, Stood};
 use crate::bridge::{self, ImportRecord};
 use crate::coloured;
 use crate::hoeveelheden::{drawn_table, Column, Line, ROW_MM};
@@ -83,7 +83,7 @@ fn not_known() -> String {
 }
 
 fn scale() -> f64 {
-    crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit_factor()
+    beside::scale(unit_factor())
 }
 
 fn unit_factor() -> f64 {
@@ -167,7 +167,7 @@ fn is_the_same(a: &Shows, b: &Shows) -> bool {
     }
 }
 
-fn remove_sheet(label: &str, shows: &Shows) -> Result<Option<[f64; 2]>, String> {
+fn remove_sheet(label: &str, shows: &Shows) -> Result<Option<Stood>, String> {
     let (former, kept): (Vec<Sheet>, Vec<Sheet>) = beside::sheets().into_iter().partition(|sheet| is_the_same(&sheet.shows, shows));
     if former.is_empty() {
         return Ok(None);
@@ -175,7 +175,7 @@ fn remove_sheet(label: &str, shows: &Shows) -> Result<Option<[f64; 2]>, String> 
     let parts: Vec<EntityType> = former.iter().map(Sheet::parts).collect::<Result<Vec<_>, _>>()?.concat();
     bridge::remove_drawn(label, &parts.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect::<Vec<_>>())?;
     beside::remember(&kept)?;
-    Ok(corner(&parts))
+    Ok(corner(&parts).map(|corner| Stood { corner, handles: parts.iter().map(|e| e.common().handle).collect() }))
 }
 
 fn put_sheet(doc: &CadDocument, label: &str, shows: Shows, title: &str, columns: &[Column], lines: &[Line], at: Option<[f64; 2]>) -> Result<(), String> {
@@ -185,9 +185,10 @@ fn put_sheet(doc: &CadDocument, label: &str, shows: Shows, title: &str, columns:
     let stood = remove_sheet(label, &shows)?;
     let free = || {
         let size = [(columns.iter().map(|column| column.width).sum::<f64>() + SWATCHES_MM) * k, ((lines.len() as f64 + 1.0) * ROW_MM + ABOVE_MM) * k];
-        beside::free_spot(doc, size, unit_factor()).map(|[x, y]| [x, y - ABOVE_MM * k])
+        let stood = stood.map(|stood| Stood { corner: [stood.corner[0], stood.corner[1] + ABOVE_MM * k], ..stood });
+        beside::free_spot(doc, size, unit_factor(), stood).map(|[x, y]| [x, y - ABOVE_MM * k])
     };
-    let at = at.or(stood).or_else(free).ok_or(tr("geef AT=x,y: de tekening is leeg", "give AT=x,y: the drawing is empty"))?;
+    let at = at.or_else(free).ok_or(tr("geef AT=x,y: de tekening is leeg", "give AT=x,y: the drawing is empty"))?;
     let mut entities = Vec::new();
     for (spec, drawn) in drawn_table(title, columns, lines, at, k, "XX") {
         bridge::ensure_nlcs_layer(&spec);
@@ -285,6 +286,7 @@ pub(super) fn label(doc: &CadDocument, groups: &[Matched]) -> Result<String, Str
         Some(text)
     }).collect();
     let n = texts.len();
+    let scale = (scale() / unit_factor() * 1000.0).round();
     let group = format!("{LABELS}{}", property.name);
     let delivery = bridge::Delivery { asked: vec![bridge::EVERYTHING.into()], ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) };
     let (yours, written) = bridge::with_import_undo(tr("Labels per eigenschap", "Labels by property"), || {
@@ -292,5 +294,5 @@ pub(super) fn label(doc: &CadDocument, groups: &[Matched]) -> Result<String, Str
         bridge::ensure_layer(&layer, Color::Index(7));
         Ok((yours, bridge::refresh_own(&group, &group, texts, &delivery)?))
     })?;
-    Ok(tr_format!("{n} labels op laag {layer}.", "{n} labels on layer {layer}.") + &left_of_yours(yours + written.yours))
+    Ok(tr_format!("{n} labels op laag {layer}, leesbaar op schaal 1:{scale}.", "{n} labels on layer {layer}, readable at scale 1:{scale}.") + &left_of_yours(yours + written.yours))
 }

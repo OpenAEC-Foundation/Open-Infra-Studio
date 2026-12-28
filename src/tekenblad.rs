@@ -6,6 +6,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, L
 use ocs_plugin_api::host::XDataValue;
 
 use crate::basisdata::NlcsOptions;
+use crate::beside::SheetColumn;
 use crate::bridge;
 use crate::emit;
 use crate::gis::crs::XY;
@@ -101,6 +102,22 @@ impl Area {
 
 fn map_area(pw: f64, ph: f64) -> Area {
     Area { x0: 20.0, y0: 10.0, x1: pw - 10.0 - STRIP, y1: ph - 10.0 }
+}
+
+pub(crate) fn is_a_frame(e: &EntityType) -> bool {
+    let layer = &e.common().layer;
+    layer.contains("TEKENBLAD_KADER") || layer.contains("TEKENBLAD_DEELKADER")
+}
+
+pub(crate) fn column_of(sheet: &[EntityType]) -> Option<SheetColumn> {
+    let widest = |layer: &str| {
+        let boxes = sheet.iter().filter(|part| part.common().layer.contains(layer)).map(|part| part.as_entity().bounding_box());
+        boxes.map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]).max_by(|a, b| ((a[2] - a[0]) * (a[3] - a[1])).total_cmp(&((b[2] - b[0]) * (b[3] - b[1]))))
+    };
+    let (cut, map) = (widest("TEKENBLAD_KADER_AFSNIJMARKERING")?, widest("TEKENBLAD_DEELKADER")?);
+    let k = (cut[2] - map[2]) / (10.0 + STRIP);
+    let covers = [map[2] + 5.0 * k, cut[1] + (10.0 + TITLE_H + 5.0) * k, cut[2] - 15.0 * k, cut[3] - 15.0 * k];
+    (k > 0.0).then_some(SheetColumn { covers, map, k })
 }
 
 struct Sheet {
@@ -605,17 +622,21 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     title_block(&mut s, sx, pw - 10.0, info, opt, paper, &site.crs, &site.label);
     let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
     let drawn = legend_layers(&[window], source);
-    let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0, ph - 15.0);
+    let so_far: Vec<EntityType> = s.out.iter().flat_map(|(_, parts)| parts).cloned().collect();
+    let boarding = column_of(&so_far).map(|column| column.take_in(&so_far.into_iter().filter(|part| !is_a_frame(part)).collect::<Vec<_>>())).transpose()?;
+    let taken = boarding.as_ref().map_or(0.0, |boarding| boarding.height / k);
+    let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0 + taken, ph - 15.0);
 
     let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
     let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
-    let refreshed = bridge::with_import_undo(label, || {
+    let (refreshed, taken_in) = bridge::with_import_undo(label, || {
         let mut entities = Vec::new();
         for (spec, parts) in s.out {
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(parts);
         }
-        bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })
+        let refreshed = bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })?;
+        Ok((refreshed, boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default()))
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown < total {
@@ -623,7 +644,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     } else {
         crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
     };
-    msg = refreshed.tell(msg);
+    msg = refreshed.tell(msg) + &taken_in;
     for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
         msg.push(' ');
         msg.push_str(&note);

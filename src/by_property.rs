@@ -46,13 +46,18 @@ struct Property {
     name: String,
     unit: String,
     adds_up: bool,
+    meaning: String,
 }
 
 impl Property {
+    fn of_a_building((key, name, unit, adds_up): (&str, String, String, bool)) -> (String, Property) {
+        (key.to_owned(), Property { name, unit, adds_up, meaning: building_data::meaning(key).to_owned() })
+    }
+
     fn of_a_record(key: &str) -> Property {
         let told = key.replace('_', " ");
         let name = told.chars().take(1).flat_map(char::to_uppercase).chain(told.chars().skip(1)).collect();
-        Property { name, unit: String::new(), adds_up: key.starts_with("aantal_") }
+        Property { name, unit: String::new(), adds_up: key.starts_with("aantal_"), meaning: String::new() }
     }
 
     fn told(&self, n: f64) -> String {
@@ -86,6 +91,7 @@ pub(crate) struct OfferedProperty {
     pub(crate) name: String,
     pub(crate) unit: String,
     pub(crate) known: usize,
+    pub(crate) meaning: String,
 }
 
 fn is_text(e: &EntityType) -> bool {
@@ -140,6 +146,7 @@ impl Objects {
                 name: property.name.clone(),
                 unit: property.unit.clone(),
                 known: known.get(&(group.as_str(), key.as_str())).copied().unwrap_or(0),
+                meaning: property.meaning.clone(),
             }).collect();
             properties.sort_by_cached_key(|property| property.name.to_lowercase());
             Offered { group: group.clone(), objects: objects.get(group.as_str()).copied().unwrap_or(0), properties }
@@ -197,6 +204,7 @@ impl Objects {
                 name: property.called(key, language),
                 unit: property.unit_for_people().to_owned(),
                 adds_up: property.quantity == Some(Quantity::Area) || property.unit == Some(PlainUnit::Watt),
+                meaning: property.defined.get(language).or_else(|| property.defined.get("en")).cloned().unwrap_or_default(),
             })).collect());
             return self.all.push(Object { id, group, parts: handles(parts), values });
         }
@@ -214,7 +222,7 @@ impl Objects {
         let group = if is_building { tr("Gebouwen", "Buildings").to_owned() } else { group_of(parts[0]) };
         let known = self.properties.entry(group.clone()).or_default();
         if is_building && known.is_empty() {
-            known.extend(building_data::properties(false).map(|(key, name, unit, adds_up)| (key.to_owned(), Property { name, unit, adds_up })));
+            known.extend(building_data::properties(false).map(Property::of_a_building));
         }
         for key in values.keys().filter(|key| !known.contains_key(*key)).cloned().collect::<Vec<_>>() {
             let property = Property::of_a_record(&key);
@@ -223,7 +231,7 @@ impl Objects {
         self.all.push(Object { id, group, parts: handles(&parts), values });
         for ceiling in parts.iter().filter(|_| is_building).filter(|e| crate::object_data::fields(e).any(|(key, _)| building_data::is_of_an_underpass(key))) {
             let group = tr("Onderdoorgangen", "Underpasses").to_owned();
-            self.properties.entry(group.clone()).or_insert_with(|| building_data::properties(true).map(|(key, name, unit, adds_up)| (key.to_owned(), Property { name, unit, adds_up })).collect());
+            self.properties.entry(group.clone()).or_insert_with(|| building_data::properties(true).map(Property::of_a_building).collect());
             let values = crate::object_data::fields(ceiling).filter(|(key, _)| building_data::is_of_an_underpass(key)).filter_map(|(key, told)| Some((key.to_owned(), Value::read(told)?))).collect();
             self.all.push(Object { id: identity::from_source(&format!("{id}/{:X}", ceiling.common().handle.value())), group, parts: vec![ceiling.common().handle], values });
         }
@@ -349,10 +357,15 @@ impl Matched<'_> {
             false => tr_format!("{}, {} {}: {hits} van de {all}", "{}, {} {}: {hits} of {all}", self.group, self.property.name, asked.told(self.property)),
         };
         let numbers = self.numbers();
-        if let (true, [lowest, .., highest] | [lowest @ highest]) = (numbers.len() == hits && hits > 0, numbers.as_slice()) {
-            told.push_str(&match self.property.adds_up {
-                true => tr_format!(", samen {}", ", {} in total", self.property.told(numbers.iter().sum())),
-                false => tr_format!(", van {} tot {}, het midden is {}", ", from {} to {}, the middle one is {}", self.property.told(*lowest), self.property.told(*highest), self.property.told(numbers[hits / 2])),
+        if numbers.len() == hits {
+            told.push_str(&match numbers.as_slice() {
+                [] => String::new(),
+                numbers if self.property.adds_up => tr_format!(", samen {}", ", {} in total", self.property.told(numbers.iter().sum())),
+                [only] => format!(", {}", self.property.told(*only)),
+                [lowest, .., highest] => {
+                    let [lowest, highest, half] = [*lowest, *highest, numbers[hits / 2]].map(|n| self.property.told(n));
+                    tr_format!(", van {lowest} tot {highest}, de helft is {half} of meer", ", from {lowest} to {highest}, half are {half} or more")
+                }
             });
         }
         match self.unknown.len() {
@@ -466,7 +479,7 @@ fn listed(objects: &Objects) -> String {
     let groups: Vec<Json> = objects.offered().into_iter().map(|offered| json!({
         "group": offered.group,
         "objects": offered.objects,
-        "properties": offered.properties.into_iter().map(|p| json!({"property": p.key, "name": p.name, "unit": p.unit, "known": p.known})).collect::<Vec<_>>(),
+        "properties": offered.properties.into_iter().map(|p| json!({"property": p.key, "name": p.name, "unit": p.unit, "known": p.known, "meaning": p.meaning})).collect::<Vec<_>>(),
     })).collect();
     api::note("groups", groups);
     tr_format!("Eigenschappen in de tekening: {}.", "Properties in the drawing: {}.", objects.names())

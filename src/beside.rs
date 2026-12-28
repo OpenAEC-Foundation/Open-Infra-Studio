@@ -102,12 +102,105 @@ fn free_spot_under(area: Rect, size: XY, gap: f64, taken: &[Rect]) -> Rect {
     }
 }
 
+pub(crate) struct SheetColumn {
+    pub(crate) covers: Rect,
+    pub(crate) map: Rect,
+    pub(crate) k: f64,
+}
+
+impl SheetColumn {
+    const APART_MM: f64 = 4.0;
+    const AT_MOST: f64 = 0.6;
+
+    fn standing(unit_factor: f64) -> Option<SheetColumn> {
+        crate::tekenblad::column_of(&bridge::sheet_around(bridge::site()?.drawing_rect(unit_factor)))
+    }
+
+    fn free_spot(&self, size: XY, taken: &[Rect]) -> Option<Rect> {
+        let [x, mut bottom, right, top] = self.covers;
+        loop {
+            let spot = [x, bottom, x + size[0], bottom + size[1]];
+            if spot[2] > right || spot[3] > top {
+                return None;
+            }
+            match taken.iter().filter(|there| overlaps(spot, **there)).map(|there| there[3]).reduce(f64::max) {
+                Some(highest) => bottom = highest + Self::APART_MM * self.k,
+                None => return Some(spot),
+            }
+        }
+    }
+
+    pub(crate) fn take_in(&self, on_the_map: &[EntityType]) -> Result<Boarding, String> {
+        let mut coming: Vec<Sheet> = sheets().into_iter().filter(|sheet| matches!(sheet.shows, Shows::Legend | Shows::ByProperty(_))).collect();
+        coming.sort_by_key(|sheet| !matches!(sheet.shows, Shows::Legend));
+        let in_the_way: Vec<Rect> = on_the_map.iter().filter_map(covered).collect();
+        let room = SheetColumn { covers: [self.covers[0], self.covers[1], self.covers[2], self.covers[1] + (self.covers[3] - self.covers[1]) * Self::AT_MOST], ..*self };
+        let mut boarding = Boarding { moves: Vec::new(), height: 0.0, left: Vec::new() };
+        let mut taken: Vec<Rect> = Vec::new();
+        for sheet in coming {
+            let parts = sheet.parts()?;
+            let Some(from) = parts.iter().filter_map(covered).reduce(around) else { continue };
+            if around(self.map, from) == self.map && !in_the_way.iter().any(|there| overlaps(from, *there)) {
+                continue;
+            }
+            match room.free_spot([from[2] - from[0], from[3] - from[1]], &taken) {
+                Some(to) => {
+                    taken.push(to);
+                    boarding.height = to[3] - self.covers[1] + Self::APART_MM * self.k;
+                    boarding.moves.push(Move { name: sheet.name(), parts, by: [to[0] - from[0], to[1] - from[1]] });
+                }
+                None => boarding.left.push(sheet.name()),
+            }
+        }
+        Ok(boarding)
+    }
+}
+
+pub(crate) struct Boarding {
+    moves: Vec<Move>,
+    pub(crate) height: f64,
+    left: Vec<String>,
+}
+
+impl Boarding {
+    pub(crate) fn make(self, label: &str) -> Result<String, String> {
+        let taken_in = shift(self.moves, label)?;
+        let told = |names: &[String], nl: &str, en: &str| if names.is_empty() { String::new() } else { format!(" {} {}.", tr(nl, en), names.join(", ")) };
+        Ok(told(&taken_in, "In de rechterkolom van het blad gezet:", "Put in the right-hand column of the sheet:") + &told(&self.left, "Past niet op het blad en blijft ernaast staan:", "Does not fit on the sheet and stays beside it:"))
+    }
+}
+
+pub(crate) fn scale(unit_factor: f64) -> f64 {
+    SheetColumn::standing(unit_factor).map_or(crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit_factor, |column| column.k)
+}
+
 fn gap(unit_factor: f64) -> f64 {
     CLEAR_OF_THE_AREA_MM * crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit_factor
 }
 
-pub(crate) fn free_spot(drawing: &CadDocument, size: XY, unit_factor: f64) -> Option<XY> {
-    let taken: Vec<Rect> = drawing.model_space_entities().filter_map(covered).collect();
+pub(crate) struct Stood {
+    pub(crate) corner: XY,
+    pub(crate) handles: HashSet<Handle>,
+}
+
+pub(crate) fn free_spot(drawing: &CadDocument, size: XY, unit_factor: f64, stood: Option<Stood>) -> Option<XY> {
+    let gone = stood.as_ref().map(|stood| stood.handles.clone()).unwrap_or_default();
+    if let Some([x, y]) = stood.map(|stood| stood.corner) {
+        let again = [x, y - size[1], x + size[0], y];
+        let others = sheets().iter().filter_map(|sheet| sheet.parts().ok()?.iter().filter_map(covered).reduce(around)).collect::<Vec<_>>();
+        if !others.iter().any(|there| overlaps(again, *there)) {
+            return Some([x, y]);
+        }
+    }
+    let there: Vec<&EntityType> = drawing.model_space_entities().filter(|e| !gone.contains(&e.common().handle)).collect();
+    let in_the_column = SheetColumn::standing(unit_factor).and_then(|column| {
+        let taken: Vec<Rect> = there.iter().filter(|e| !crate::tekenblad::is_a_frame(e)).filter_map(|e| covered(e)).collect();
+        column.free_spot(size, &taken)
+    });
+    if let Some(spot) = in_the_column {
+        return Some([spot[0], spot[3]]);
+    }
+    let taken: Vec<Rect> = there.into_iter().filter_map(covered).collect();
     let area = bridge::site().map(|site| site.drawing_rect(unit_factor)).or_else(|| taken.iter().copied().reduce(around))?;
     let spot = free_spot_under(area, size, gap(unit_factor), &taken);
     Some([spot[0], spot[3]])
@@ -126,6 +219,16 @@ struct Move {
 }
 
 pub(crate) struct Way(Vec<Move>);
+
+fn shift(moves: Vec<Move>, label: &str) -> Result<Vec<String>, String> {
+    let names = moves.iter().map(|sheet| sheet.name.clone()).collect();
+    let parts = moves.into_iter().flat_map(|Move { parts, by, .. }| parts.into_iter().map(move |mut part| {
+        part.as_entity_mut().translate(Vector3::new(by[0], by[1], 0.0));
+        part
+    })).collect();
+    bridge::entity_batches(parts, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+    Ok(names)
+}
 
 fn moves(standing: Vec<Standing>, drawn: &[EntityType], before: Rect, now: Rect, gap: f64) -> Vec<Move> {
     let mut covered_by_the_map: Vec<(Standing, Rect)> = standing.into_iter()
@@ -159,12 +262,7 @@ impl Way {
     }
 
     pub(crate) fn make(self, label: &str) -> Result<String, String> {
-        let names: Vec<String> = self.0.iter().map(|sheet| sheet.name.clone()).collect();
-        let parts = self.0.into_iter().flat_map(|Move { parts, by, .. }| parts.into_iter().map(move |mut part| {
-            part.as_entity_mut().translate(Vector3::new(by[0], by[1], 0.0));
-            part
-        })).collect();
-        bridge::entity_batches(parts, |batch| bridge::update_drawn_in_place(label, batch).map(drop))?;
+        let names = shift(self.0, label)?;
         Ok(tr_format!("Verplaatst tot onder je projectgebied, zodat de kaart er niet overheen komt: {}.", "Moved to below your project area, so that the map does not cover it: {}.", names.join(", ")))
     }
 }
