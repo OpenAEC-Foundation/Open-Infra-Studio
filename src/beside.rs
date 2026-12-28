@@ -201,7 +201,9 @@ impl SheetColumn {
             }
         }
         coming.sort_by_key(|(sheet, ..)| !matches!(sheet.shows, Shows::Legend(_)));
-        let drawn_anew: HashSet<Handle> = bridge::sheet_around(self.map).iter().chain(coming.iter().flat_map(|(_, parts, _)| parts)).map(|e| e.common().handle).collect();
+        let as_drawn = bridge::Imported::of(bridge::SHEET_GROUP)?;
+        let of_this_sheet: Vec<EntityType> = bridge::sheet_around(self.map).into_iter().filter(|part| as_drawn.left_as_drawn(part.common().handle)).collect();
+        let drawn_anew: HashSet<Handle> = of_this_sheet.iter().chain(coming.iter().flat_map(|(_, parts, _)| parts)).map(|e| e.common().handle).collect();
         let stays = bridge::query(serde_json::json!({"layout": "Model", "bounds": self.covers}))?;
         let taken: Vec<Rect> = stays.iter().filter(|e| !drawn_anew.contains(&e.common().handle) && !crate::tekenblad::is_a_frame(e)).filter_map(covered).collect();
         let room = SheetColumn { covers: [self.covers[0], self.covers[1], self.covers[2], self.covers[1] + (self.covers[3] - self.covers[1]) * Self::AT_MOST], ..*self };

@@ -440,6 +440,10 @@ impl Imported {
         self.as_drawn.get(&handle)
     }
 
+    pub(crate) fn left_as_drawn(&self, handle: Handle) -> bool {
+        self.as_drawn(handle).is_some_and(|now| !now.reshaped && !now.relayered)
+    }
+
     pub(crate) fn made_by_hand(&self, handle: Handle) -> bool {
         let made_after_an_import = self.listed.iter().map(Handle::value).min().is_some_and(|first| handle.value() > first);
         made_after_an_import && !self.listed.contains(&handle)

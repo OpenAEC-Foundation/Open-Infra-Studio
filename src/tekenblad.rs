@@ -640,7 +640,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
         Ok((refreshed, boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default()))
     })?;
     let n = refreshed.in_drawing();
-    let mut msg = if shown < total {
+    let mut msg = if shown == 0 && total > 0 {
+        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, zonder legenda: in de rechterkolom is geen ruimte meer.", "Sheet {paper} landscape, scale 1:{} — {n} entities, without a legend: there is no room left in the right-hand column.", opt.scale)
+    } else if shown < total {
         crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} of {total} layers (the rest does not fit the column).", opt.scale)
     } else {
         crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
@@ -874,12 +876,11 @@ fn legend_slots(groups: &[&str], row: f64, x0: f64, x1: f64, y0: f64, top: f64) 
     let mut slots = Vec::new();
     for (i, g) in groups.iter().enumerate() {
         let need = if *g != group { 2.0 * row } else { row };
+        if col == 0 && y - need < y0 {
+            (col, y) = (1, top);
+        }
         if y - need < y0 {
-            if col == 1 {
-                break;
-            }
-            col = 1;
-            y = top;
+            break;
         }
         let x = x0 + col as f64 * col_w;
         if *g != group {
@@ -1045,7 +1046,6 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
     rows.dedup_by(|a, b| a.0.name.eq_ignore_ascii_case(&b.0.name));
     let (layers, keys): (Vec<&Layer>, Vec<(String, String, [String; 3])>) = rows.into_iter().unzip();
     let labels = legend_labels(&keys);
-    s.text("LEGENDA", x0, y1 - 3.0, crate::lang::tr("LEGENDA", "LEGEND"), 3.5, true);
     let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
     let top = y1 - 12.0;
     let total = layers.len();
@@ -1057,6 +1057,10 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
             (row, legend_slots(&groups, row, x0, x1, y0 + row, top))
         }
     };
+    if slots.is_empty() && (total > 0 || top < y0) {
+        return (0, total);
+    }
+    s.text("LEGENDA", x0, y1 - 3.0, crate::lang::tr("LEGENDA", "LEGEND"), 3.5, true);
     let col_w = (x1 - x0) / 2.0;
     let (label_chars, heading_chars) = (((col_w - 18.0) / 1.25).max(4.0) as usize, ((col_w - 2.0) / 1.75).max(4.0) as usize);
     let wide = if labels.iter().all(|(object, suffix)| object.chars().count() + suffix.chars().count() <= label_chars) { 1.0 } else { NARROW };

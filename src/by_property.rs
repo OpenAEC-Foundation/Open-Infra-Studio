@@ -3,6 +3,7 @@ pub(crate) use shown::{follow, labels_of_yours, Told};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use ocs_plugin_api::host::codec::types::Vector3;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
@@ -120,24 +121,24 @@ fn is_text(e: &EntityType) -> bool {
 }
 
 #[derive(PartialEq, Eq, Hash)]
-struct Spot([i64; 2]);
+struct Spot([i64; 3]);
 
 impl Spot {
-    fn at([x, y]: [f64; 2]) -> Spot {
+    fn at(place: Vector3) -> Spot {
         const PER_UNIT: f64 = 1e3;
-        Spot([x, y].map(|v| (v * PER_UNIT).round() as i64))
+        Spot([place.x, place.y, place.z].map(|v| (v * PER_UNIT).round() as i64))
     }
 
     fn of_a_point(e: &EntityType) -> Option<Spot> {
         match e {
-            EntityType::Point(point) if crate::object_data::value(e, "puntnummer").is_some() => Some(Spot::at([point.location.x, point.location.y])),
+            EntityType::Point(point) if crate::object_data::value(e, "puntnummer").is_some() => Some(Spot::at(point.location)),
             _ => None,
         }
     }
 
     fn of_a_cross(e: &EntityType) -> Option<Spot> {
         match e {
-            EntityType::Line(line) if is_cross(e) => Some(Spot::at([(line.start.x + line.end.x) / 2.0, (line.start.y + line.end.y) / 2.0])),
+            EntityType::Line(line) if is_cross(e) => Some(Spot::at((line.start + line.end) * 0.5)),
             _ => None,
         }
     }
