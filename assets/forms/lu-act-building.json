@@ -2,9 +2,9 @@
   "attribution": "Administration du cadastre et de la topographie, Luxembourg (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "reader-gap-A",
-    "checked": "2026-12-24T14:27:01.115139942+01:00",
-    "digest": "b62e9f6e01958b50",
+    "by": "checker-gap-91",
+    "checked": "2026-12-24T18:13:13.703197100+01:00",
+    "digest": "8047fbc571a0014c",
     "expect": {
       "values": [
         {
@@ -86,8 +86,12 @@
     "en": "Buildings, roof outlines 2023 (Luxembourg)",
     "fr": "Bâtiments 2D 2023, emprises des toitures (Luxembourg)"
   },
+  "note": {
+    "en": "As of the summer of 2023. What was built later can be missing and what was demolished later can still be there. The supplier corrected the file in March 2026, but does not say that new buildings were added. The line is the edge of the roof, not the wall: an overhang is included. Most buildings of up to 20 m² are missing.",
+    "nl": "Stand van de zomer van 2023. Wat later is gebouwd kan ontbreken en wat later is gesloopt kan er nog in staan. De leverancier heeft het bestand in maart 2026 verbeterd, maar zegt niet dat er nieuwe gebouwen bij zijn gekomen. De lijn is de rand van het dak, niet de gevel: een overstek telt mee. De meeste gebouwen tot 20 m² ontbreken."
+  },
   "provider": "Administration du cadastre et de la topographie, Luxembourg",
-  "revision": 2,
+  "revision": 3,
   "subject": "buildings",
   "technique": "file",
   "terms": {
