@@ -5757,6 +5757,55 @@ mod tests {
     }
 
     #[test]
+    fn new_work_leaves_an_existing_sewer_where_it_was_measured() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use std::sync::Arc;
+
+        let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 13651, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        bridge::with_command_context(target, None, None, || {
+            let opt = super::super::CivielOptions::default();
+            let ctx = Ctx::new(&opt).unwrap();
+            let mut net = run(3, 50.0, 315.0, Materiaal::Pvc, |_| 5.0);
+            for put in &mut net.putten {
+                put.maaiveld_vast = true;
+            }
+            for put in &mut net.putten[..2] {
+                put.bestaand = true;
+            }
+            net.leidingen[0].bestaand = true;
+            (net.leidingen[0].bob_van, net.leidingen[0].bob_naar) = (Some(3.6), Some(3.41));
+            net.bereken().unwrap();
+            let g = Gelezen::new(net, Referentie::Auto, vec![true; 2]);
+            let mut plan = Uit::default();
+            draw_plan(&ctx, &g.net, &g, true, &mut plan).unwrap();
+            for (spec, entities) in plan.out.layers {
+                let mut doc = drawing.doc.lock().unwrap();
+                doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(&spec.name)).unwrap();
+                for mut e in entities {
+                    if let EntityType::LwPolyline(line) = &mut e {
+                        if super::super::data_value(&EntityType::LwPolyline(line.clone()), "leiding").as_deref() == Some("P102-P103") {
+                            line.vertices[0].location.y += 3.0;
+                        }
+                    }
+                    doc.add_entity(e).unwrap();
+                }
+            }
+            let update = |w: Wijziging| {
+                bijwerken(&opt, Some("Riool 1".into()), w, None, &|_| {}).unwrap();
+                lees(&drawing.doc.lock().unwrap(), &ctx).remove(0).net
+            };
+            let joined = update(Wijziging::default());
+            let junction = joined.putten.iter().find(|p| p.naam == "P102").unwrap().xy;
+            assert!(junction.distance(Metric::from_metres([50.0, 0.0])) < 1e-6);
+            let split = update(Wijziging { invoegen: Some([25.0, 0.0]), ..Default::default() });
+            let mut existing: Vec<_> = split.leidingen.iter().filter(|l| l.bestaand).filter_map(Leiding::bobs).collect();
+            existing.sort_by(|a, b| b.0.total_cmp(&a.0));
+            assert_eq!(existing, [(3.6, 3.505), (3.505, 3.41)]);
+        });
+    }
+
+    #[test]
     fn a_rising_pressure_main_keeps_the_direction_and_inverts_of_its_source() {
         use crate::bridge::replacement_test_host::Drawing;
         use std::sync::Arc;
