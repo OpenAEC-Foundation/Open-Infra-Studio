@@ -2,9 +2,9 @@
   "attribution": "Contains information licensed under the Open Government Licence – Toronto.",
   "axis_order": "auto",
   "check": {
-    "by": "checker-w2-toronto-denver",
-    "checked": "2026-12-22T13:37:25.273334087+01:00",
-    "digest": "ec4b6c4bf2dcd185",
+    "by": "checker-gap-106",
+    "checked": "2026-12-26T16:36:18.964503401+01:00",
+    "digest": "8fea281515ba20cb",
     "expect": {
       "values": [
         {
@@ -306,8 +306,12 @@
   "name": {
     "en": "Round gravity sewers, Toronto"
   },
+  "note": {
+    "en": "The trunk sewers are missing: about 365 km of mostly large pipes, which the city gives in a separate file (Trunk Sewer). Of the other sewers only round gravity pipes are drawn. On 22 December 2026 that left out more than 4,400 pipes with another or an unknown shape, such as egg-shaped and rectangular (almost a quarter of the pipes from 1.5 m up), and more than 2,500 overflows, storage pipes, siphons and other special parts. The levels are approximate according to the city; it does not say with this file in which height system they are. Overflow sewers (CSO, SCSO, EO) and foundation drains (FD) have an unknown system; pipes of CMP, CI and RPM an unknown material. The city does not allow this file in a planning or design application; ask for the official maps for that.",
+    "nl": "De hoofdriolen (trunk sewers) ontbreken: ongeveer 365 km, vooral grote buizen, die de stad in een apart bestand geeft (Trunk Sewer). Van de andere riolen zijn alleen ronde vrijvervalbuizen getekend. Op 22 december 2026 liet dat ruim 4.400 buizen met een andere of onbekende vorm weg, zoals eivormig en rechthoekig (bijna een kwart van de buizen vanaf 1,5 m), en ruim 2.500 overstorten, bergbuizen, zinkers en andere bijzondere delen. De hoogten zijn volgens de stad bij benadering; in welk hoogtestelsel ze staan, zegt zij bij dit bestand niet. Overstortriolen (CSO, SCSO, EO) en funderingsdrains (FD) hebben een onbekend stelsel; buizen van CMP, CI en RPM een onbekend materiaal. De stad staat niet toe dat je dit bestand in een plan- of ontwerpaanvraag gebruikt; vraag daarvoor de officiële kaarten."
+  },
   "provider": "City of Toronto, Toronto Water",
-  "revision": 1,
+  "revision": 2,
   "subject": "utilities",
   "technique": "file",
   "terms": {

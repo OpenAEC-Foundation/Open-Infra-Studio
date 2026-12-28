@@ -2269,6 +2269,7 @@ fn each_drawn_set(mut change: impl FnMut(&mut HashSet<Handle>)) {
 
 fn start_step_tally() {
     STEP_DREW.take();
+    STEP_BACKDROP.take();
     STEP_REMOVED_WHAT_STOOD.set(false);
 }
 
@@ -2280,6 +2281,7 @@ fn took_back(handles: &[Handle]) {
     each_drawn_set(|drawn| handles.iter().for_each(|handle| {
         drawn.remove(handle);
     }));
+    STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().forget(handles));
     step_imports(|imports| imports.take_back(handles));
     crate::identity::taken_back(handles);
 }
@@ -2565,6 +2567,7 @@ fn finish_step() -> Result<(), String> {
         OtherCredits::change(|other| add_credits(&mut other.noted, due));
     }
     flush_layer_groups(false);
+    lay_the_backdrop();
     redraw_if_due();
     back_to_the_sheet_before_the_step_ends();
     let closed = request(PluginRequest::EndUndoGroup).and_then(|response| match response {
@@ -3031,6 +3034,9 @@ impl ImportLayers {
     pub(crate) fn drew(&mut self, entity: &EntityType, handle: Handle) {
         let layer = &entity.common().layer;
         self.mark_written(layer);
+        if Lies::of(entity) == Lies::Surface {
+            STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().surfaces.push(handle));
+        }
         if let Some(source) = &self.group {
             step_imports(|imports| imports.drew(source, &self.origin, &self.label, layer, handle, estimated_size(entity), true));
         }
@@ -3259,6 +3265,7 @@ pub(crate) struct ImportRecord {
 }
 
 const IMPORT_RECORD: &str = "IMPORT-";
+const LOOKED_UP_TOGETHER: usize = 1000;
 pub(crate) const KLIC_GROUP: &str = "KLIC";
 
 fn handles_of(listed: &str) -> Vec<Handle> {
@@ -3399,6 +3406,33 @@ impl ImportRecord {
 
     pub(crate) fn all() -> Vec<ImportRecord> {
         Self::each().unwrap_or_default().into_iter().flatten().collect()
+    }
+
+    pub(crate) fn standing_klic() -> Result<BTreeMap<String, Vec<Handle>>, String> {
+        let recorded = Self::all_readable()?.into_iter().filter(|import| import.source == KLIC_GROUP);
+        let mut standing: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
+        for import in Self::without_record()?.into_iter().chain(recorded) {
+            let Some(number) = import.klic_number() else { continue };
+            if import.stands()? {
+                standing.entry(number.to_owned()).or_default().extend(import.handles());
+            }
+        }
+        Ok(standing)
+    }
+
+    fn klic_number(&self) -> Option<&str> {
+        let of_the_delivery = self.label.strip_prefix("KLIC ")?;
+        let number = of_the_delivery.strip_suffix(" in 3D").unwrap_or(of_the_delivery);
+        Some(if self.unrecorded && number == KLIC_GROUP { "" } else { number })
+    }
+
+    fn stands(&self) -> Result<bool, String> {
+        for some in self.handles().chunks(LOOKED_UP_TOGETHER) {
+            if entities(some)?.iter().any(Option::is_some) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn all_readable() -> Result<Vec<ImportRecord>, String> {
@@ -3783,6 +3817,8 @@ fn linked_elements(elements: &[(Recorded, Links)]) -> Result<HashSet<Handle>, St
     Ok(linked)
 }
 
+const UNKNOWN_TO_STORED_PRINTS: [&str; 6] = ["subentity", "seqend_data", "seqend_line_weight", "stored_class", "empty_style_type", "empty_base_style_type"];
+
 pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
     fn mix(hash: &mut u64, bytes: &[u8]) {
         for byte in bytes {
@@ -3793,7 +3829,8 @@ pub(crate) fn geometry_print(entity: &EntityType) -> u64 {
         match value {
             serde_json::Value::Object(map) => {
                 for (key, value) in map {
-                    if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") {
+                    let vertex_pen = key == "line_weight" && map.contains_key("subentity");
+                    if key == "common" || key == "reactors" || key == "layer" || key.contains("handle") || key.starts_with("dwg_") || key.starts_with("raw_") || vertex_pen || UNKNOWN_TO_STORED_PRINTS.contains(&key.as_str()) {
                         continue;
                     }
                     mix(hash, key.as_bytes());
@@ -4496,95 +4533,155 @@ impl ImportLayers {
 }
 
 pub(crate) const COMMAND_ACTIVE: &str = "a command is already active; cancel it first";
-fn set_draw_order(RasterMove { handles, under }: RasterMove) -> Result<(), String> {
-    let placement = under.map_or(DrawOrderPlacement::Back, |reference| DrawOrderPlacement::Under(vec![reference]));
-    match request(PluginRequest::SetDrawOrder { handles, placement })? {
-        PluginResponse::SetDrawOrderResult(result) => result,
-        other => Err(format!("SetDrawOrder: {other:?}")),
+#[derive(Default)]
+struct Backdrop {
+    surfaces: Vec<Handle>,
+    pictures: Vec<Handle>,
+}
+
+impl Backdrop {
+    fn forget(&mut self, gone: &[Handle]) {
+        for lying in [&mut self.surfaces, &mut self.pictures] {
+            lying.retain(|handle| !gone.contains(handle));
+        }
     }
 }
 
-pub(crate) fn image_to_back(new: &[Handle]) -> Result<(), String> {
-    if new.is_empty() {
-        return Ok(());
+thread_local! {
+    static STEP_BACKDROP: std::cell::RefCell<Backdrop> = std::cell::RefCell::default();
+}
+
+pub(crate) fn image_to_back(new: &[Handle]) {
+    STEP_BACKDROP.with(|backdrop| backdrop.borrow_mut().pictures.extend_from_slice(new));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lies {
+    Surface,
+    Picture,
+    Above,
+}
+
+impl Lies {
+    fn of(entity: &EntityType) -> Self {
+        match entity {
+            EntityType::Mesh(_) if crate::object_data::fields(entity).next().is_some() || crate::identity::stored_id(entity).is_some() => Self::Surface,
+            EntityType::RasterImage(_) => Self::Picture,
+            _ => Self::Above,
+        }
     }
-    let rasters = query(serde_json::json!({"type": "RASTERIMAGE"}))?;
-    let owner = rasters.iter().map(EntityType::common).find(|c| new.contains(&c.handle)).map(|c| c.owner_handle)
-        .ok_or(crate::lang::tr("OCS gaf de geplaatste kaartbeelden niet terug", "OCS did not return the placed map images"))?;
-    let older = rasters.iter().map(EntityType::common).filter(|c| c.owner_handle == owner && !new.contains(&c.handle)).map(|c| c.handle);
-    if let Err(why) = raster_draw_order(older, new, effective_draw_order(owner).as_deref()).into_iter().try_for_each(set_draw_order) {
-        push_info(&crate::lang::tr_format!("Kaartbeelden geplaatst, maar niet achter de lijnen gelegd: {why}", "Map images were placed, but not put behind the lines: {why}"));
-    }
-    Ok(())
+}
+
+struct Stacked {
+    handle: Handle,
+    key: Option<u64>,
+    lies: Lies,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct RasterMove {
+struct Move {
     handles: Vec<Handle>,
-    under: Option<Handle>,
+    placement: DrawOrderPlacement,
 }
 
-fn raster_draw_order(
-    older: impl IntoIterator<Item = Handle>,
-    new: &[Handle],
-    current: Option<&[(Handle, u64)]>,
-) -> Vec<RasterMove> {
-    let mut remaining: HashSet<_> = older.into_iter().collect();
-    let mut order: Vec<_> = current.into_iter().flatten().map(|(handle, _)| *handle)
-        .filter(|handle| remaining.remove(handle))
-        .collect();
-    let mut unknown: Vec<_> = remaining.into_iter().collect();
-    unknown.sort_unstable_by_key(|handle| handle.value());
-    order.extend(unknown);
-    let old_count = order.len();
-    order.extend_from_slice(new);
-    let back = |handles| vec![RasterMove { handles, under: None }];
-    let Some(current) = current else { return back(order) };
-    let current_handles = || current.iter().map(|(handle, _)| *handle);
-    if current_handles().take(order.len()).eq(order.iter().copied()) {
+fn lay_the_backdrop() {
+    let Backdrop { surfaces, pictures } = STEP_BACKDROP.take();
+    if surfaces.is_empty() && pictures.is_empty() {
+        return;
+    }
+    let moves = match stack_around(&[surfaces.as_slice(), pictures.as_slice()].concat()) {
+        Some(stack) => Ok(backdrop_moves(stack, !pictures.is_empty())),
+        None => moves_without_the_stack(surfaces, pictures),
+    };
+    let laid = moves.and_then(|moves| moves.into_iter().try_for_each(|Move { handles, placement }| match request(PluginRequest::SetDrawOrder { handles, placement })? {
+        PluginResponse::SetDrawOrderResult(result) => result,
+        other => Err(format!("SetDrawOrder: {other:?}")),
+    }));
+    if let Err(why) = laid {
+        push_info(&crate::lang::tr_format!("Getekend, maar niet achter de lijnen gelegd: {why}", "Drawn, but not put behind the lines: {why}"));
+    }
+}
+
+fn moves_without_the_stack(drawn_surfaces: Vec<Handle>, new_pictures: Vec<Handle>) -> Result<Vec<Move>, String> {
+    let to_back = |handles| Move { handles, placement: DrawOrderPlacement::Back };
+    if new_pictures.is_empty() {
+        return Ok(vec![to_back(drawn_surfaces)]);
+    }
+    let pictures = query(serde_json::json!({"type": "RASTERIMAGE"}))?;
+    let space = pictures.iter().map(EntityType::common).find(|c| new_pictures.contains(&c.handle)).map(|c| c.owner_handle)
+        .ok_or(crate::lang::tr("OCS gaf de geplaatste kaartbeelden niet terug", "OCS did not return the placed map images"))?;
+    let mut surfaces = Vec::new();
+    visit_query_pages(serde_json::json!({"type": "MESH", "xdata_app": XDATA_APP}), 4, |mesh| {
+        if Lies::of(&mesh) == Lies::Surface && mesh.common().owner_handle == space {
+            surfaces.push(mesh.common().handle);
+        }
+        Ok(())
+    })?;
+    let older = pictures.iter().map(EntityType::common).filter(|c| c.owner_handle == space && !new_pictures.contains(&c.handle)).map(|c| c.handle);
+    let backdrop = surfaces.iter().copied().chain(older).chain(new_pictures.iter().copied()).collect();
+    Ok([backdrop, surfaces].into_iter().filter(|handles: &Vec<Handle>| !handles.is_empty()).map(to_back).collect())
+}
+
+fn backdrop_moves(mut stack: Vec<Stacked>, with_pictures: bool) -> Vec<Move> {
+    if !with_pictures {
+        stack.iter_mut().filter(|one| one.lies == Lies::Picture).for_each(|picture| picture.lies = Lies::Above);
+    }
+    let lying = |lies: Lies| stack.iter().filter(move |one| one.lies == lies);
+    let handles = |lies| lying(lies).map(|one| one.handle).collect::<Vec<_>>();
+    let (surfaces, pictures, above) = (handles(Lies::Surface), handles(Lies::Picture), handles(Lies::Above));
+    let keyed = stack.iter().all(|one| one.key.is_some());
+    if keyed && stack.iter().map(|one| one.handle).eq(surfaces.iter().chain(&pictures).chain(&above).copied()) {
         return Vec::new();
     }
-    let rasters: HashSet<_> = order.iter().copied().collect();
-    let Some((vector, sort_key)) = current.iter().find(|(handle, _)| !rasters.contains(handle)).copied() else {
-        return back(order);
+    let lowest = |lies| lying(lies).filter_map(|one| one.key).min().unwrap_or(u64::MAX);
+    let under = |group: &[Handle], lowest_above: u64, above: &[Handle]| {
+        let room_below = keyed && lowest_above > group.len() as u64;
+        let references = if keyed { &above[..1] } else { above };
+        Move { handles: group.to_vec(), placement: if room_below { DrawOrderPlacement::Back } else { DrawOrderPlacement::Under(references.to_vec()) } }
     };
-    if sort_key > order.len() as u64 {
-        return back(order);
+    let mut moves = Vec::new();
+    let mut lowest_above = lowest(Lies::Above);
+    if !pictures.is_empty() && !above.is_empty() {
+        moves.push(under(&pictures, lowest_above, &above));
+        lowest_above = lowest_above.min(lowest(Lies::Surface)).saturating_sub(pictures.len() as u64);
+    } else {
+        lowest_above = lowest_above.min(lowest(Lies::Picture));
     }
-
-    let under = |handles| RasterMove { handles, under: Some(vector) };
-    if current_handles().filter(|handle| rasters.contains(handle)).eq(order.iter().copied()) {
-        return vec![under(order)];
+    let above_surfaces = [pictures, above].concat();
+    if !surfaces.is_empty() && !above_surfaces.is_empty() {
+        moves.push(under(&surfaces, lowest_above, &above_surfaces));
     }
-    let new_handles: HashSet<_> = new.iter().copied().collect();
-    if current_handles().filter(|handle| !new_handles.contains(handle)).take(old_count).eq(order[..old_count].iter().copied()) {
-        return vec![under(new.to_vec())];
-    }
-    vec![under(order[..old_count].to_vec()), under(new.to_vec())]
+    moves
 }
 
-fn effective_draw_order(owner: Handle) -> Option<Vec<(Handle, u64)>> {
+fn stack_around(new: &[Handle]) -> Option<Vec<Stacked>> {
     use ocs_plugin_api::host::codec::objects::ObjectType;
-    if !view_entities(|_| false).is_some_and(|(_, _, bytes)| bytes < SNAPSHOT_SAFE) {
-        return None;
-    }
-    let Ok(drawing) = full_snapshot() else {
-        return None;
+    let whole = |size| size >= SNAPSHOT_SAFE;
+    let (seen, _, size) = view_entities(whole)?;
+    let snapshot = if whole(size) { None } else { Some(full_snapshot().ok()?) };
+    let entities: Vec<&EntityType> = match &snapshot {
+        Some(drawing) => drawing.entities().collect(),
+        None => seen.iter().collect(),
     };
-    let overrides: std::collections::HashMap<_, _> = drawing.objects.values().find_map(|object| match object {
-        ObjectType::SortEntitiesTable(table) if table.block_owner_handle == owner => {
-            Some(table.entries().map(|entry| (entry.entity_handle, entry.sort_handle.value())).collect())
-        }
-        _ => None,
-    }).unwrap_or_default();
-    let mut order: Vec<_> = drawing.entities().filter_map(|entity| {
-        let c = entity.common();
-        (c.owner_handle == owner || c.owner_handle.is_null()).then(|| {
-            (c.handle, overrides.get(&c.handle).copied().unwrap_or_else(|| c.handle.value()))
-        })
+    let new: HashSet<Handle> = new.iter().copied().collect();
+    let space = entities.iter().map(|entity| entity.common()).find(|c| new.contains(&c.handle))?.owner_handle;
+    let lifted: Option<HashMap<Handle, u64>> = snapshot.as_ref().map(|drawing| {
+        drawing.objects.values().find_map(|object| match object {
+            ObjectType::SortEntitiesTable(table) if table.block_owner_handle == space => {
+                Some(table.entries().map(|entry| (entry.entity_handle, entry.sort_handle.value())).collect())
+            }
+            _ => None,
+        }).unwrap_or_default()
+    });
+    let mut stack: Vec<Stacked> = entities.into_iter().filter(|entity| {
+        let owner = entity.common().owner_handle;
+        owner == space || owner.is_null()
+    }).map(|entity| {
+        let handle = entity.common().handle;
+        Stacked { handle, key: lifted.as_ref().map(|keys| keys.get(&handle).copied().unwrap_or(handle.value())), lies: Lies::of(entity) }
     }).collect();
-    order.sort_unstable_by_key(|(handle, key)| (*key, handle.value()));
-    Some(order)
+    stack.sort_unstable_by_key(|one| (one.key, one.handle.value()));
+    Some(stack)
 }
 
 fn run_on_target(line: &str) -> Result<(), String> {
@@ -4896,40 +4993,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raster_import_preserves_existing_stacking() {
-        let [older_bottom, older_top, vector, new_bottom, new_top] = [21, 15, 12, 30, 32].map(Handle::new);
-        let older = [older_top, older_bottom];
-        let new = [new_bottom, new_top];
-        let wanted = [older_bottom, older_top, new_bottom, new_top];
+    fn surfaces_lie_under_pictures_and_pictures_under_the_rest() {
+        use Lies::{Above, Picture, Surface};
+        const BACK: DrawOrderPlacement = DrawOrderPlacement::Back;
+        let handles = |values: &[u64]| values.iter().copied().map(Handle::new).collect::<Vec<_>>();
+        let under = |values: &[u64]| DrawOrderPlacement::Under(handles(values));
+        let moves = |stack: &[(u64, Option<u64>, Lies)], with_pictures| {
+            let stack = stack.iter().map(|&(handle, key, lies)| Stacked { handle: Handle::new(handle), key, lies }).collect();
+            backdrop_moves(stack, with_pictures).into_iter().map(|one| (one.handles, one.placement)).collect::<Vec<_>>()
+        };
 
-        let current = [(older_bottom, 5), (older_top, 6), (vector, 12), (new_bottom, 30), (new_top, 32)];
-        assert_eq!(raster_draw_order(older, &new, Some(&current)), [RasterMove { handles: wanted.to_vec(), under: None }]);
+        let photo_over_an_older_terrain = [(12, Some(12), Above), (20, Some(20), Surface), (30, Some(30), Picture)];
+        assert_eq!(moves(&photo_over_an_older_terrain, true), [(handles(&[30]), BACK), (handles(&[20]), BACK)]);
+        assert_eq!(moves(&photo_over_an_older_terrain, false), [(handles(&[20]), BACK)]);
 
-        let current = [(older_bottom, 1), (older_top, 2), (new_bottom, 3), (new_top, 4), (vector, 5)];
-        assert!(raster_draw_order(older, &new, Some(&current)).is_empty());
-        assert_eq!(
-            raster_draw_order(older, &new, None),
-            [RasterMove { handles: [older_top, older_bottom, new_bottom, new_top].to_vec(), under: None }],
-        );
-    }
+        let terrain_after_the_photo = [(30, Some(11), Picture), (12, Some(12), Above), (40, Some(40), Surface)];
+        assert_eq!(moves(&terrain_after_the_photo, false), [(handles(&[40]), BACK)]);
 
-    #[test]
-    fn raster_import_uses_relative_order_when_back_would_collide() {
-        let [older_bottom, older_top, vector, new] = [21, 15, 25, 30].map(Handle::new);
-        let older = [older_top, older_bottom];
-        let under_vector = |handles| RasterMove { handles, under: Some(vector) };
+        let no_room_below = [(40, Some(1), Surface), (30, Some(2), Picture), (12, Some(3), Above), (50, Some(50), Surface), (60, Some(60), Picture)];
+        assert_eq!(moves(&no_room_below, false), [(handles(&[40, 50]), under(&[30]))]);
+        assert_eq!(moves(&no_room_below, true), [(handles(&[30, 60]), BACK), (handles(&[40, 50]), under(&[30]))]);
 
-        let current = [(older_bottom, 1), (older_top, 2), (vector, 3), (new, 30)];
-        assert_eq!(raster_draw_order(older, &[new], Some(&current)), [under_vector(vec![older_bottom, older_top, new])]);
+        let order_unknown = [(12, None, Above), (13, None, Above), (20, None, Surface), (30, None, Picture)];
+        assert_eq!(moves(&order_unknown, true), [(handles(&[30]), under(&[12, 13])), (handles(&[20]), under(&[30, 12, 13]))]);
 
-        let current = [(older_bottom, 1), (new, 2), (older_top, 3), (vector, 3)];
-        assert_eq!(raster_draw_order(older, &[new], Some(&current)), [under_vector(vec![new])]);
-
-        let current = [(older_bottom, 1), (new, 2), (vector, 3), (older_top, 4)];
-        assert_eq!(
-            raster_draw_order(older, &[new], Some(&current)),
-            [under_vector(vec![older_bottom, older_top]), under_vector(vec![new])],
-        );
+        let in_order = [(40, Some(9), Surface), (30, Some(10), Picture), (12, Some(12), Above)];
+        assert!(moves(&in_order, true).is_empty() && moves(&in_order, false).is_empty());
     }
 
     pub(super) fn cloud(handle: u64, origin: ocs_plugin_api::host::codec::Vector3) -> EntityType {
@@ -5635,6 +5724,10 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                         self.log.lock().unwrap().push("end".into());
                     }
                     A::Ok
+                }
+                Q::SetDrawOrder { .. } => {
+                    self.log.lock().unwrap().push("draw order".into());
+                    A::SetDrawOrderResult(Ok(()))
                 }
                 Q::PushInfo(message) => {
                     self.info.lock().unwrap().push(message);
@@ -6535,6 +6628,38 @@ mod layer_group_tests {
             let reads = drawing.reads.lock().unwrap();
             assert!(reads.len() > 1 && reads.iter().all(|size| *size <= batch_bytes() as u64), "{reads:?}");
         });
+    }
+
+    #[test]
+    fn an_import_drawn_by_an_earlier_version_keeps_its_prints() {
+        use ocs_plugin_api::host::codec::{entities::{Insert, Mesh, Polyline2D, Polyline3D, RasterImage, Vertex2D}, Circle, Text, Vector3};
+        let photo = RasterImage::with_size("map.png", Vector3::new(155_000.0, 463_000.0, 0.0), 800.0, 600.0, 200.0, 150.0);
+        let kerb = Polyline3D::from_points(vec![Vector3::new(105_000.0, 425_000.0, 1.0), Vector3::new(105_010.0, 425_000.0, 1.25)]);
+        let mut old_line = Polyline2D::new();
+        old_line.vertices = [[0.0, 0.0], [12.5, 7.25]].map(|[x, y]| Vertex2D::new(Vector3::new(x, y, 0.0))).into();
+        let mut text = Text::default();
+        text.value = "Kerkstraat".into();
+        let mut circle = Circle::default();
+        circle.radius = 0.25;
+        let mut mesh = Mesh::default();
+        mesh.vertices = vec![Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 1.5), Vector3::new(0.0, 1.0, 2.0)];
+        let ring = vec![[0.0, 0.0], [12.5, 0.0], [12.5, 7.25], [0.0, 7.25]];
+        let drawn = [
+            EntityType::RasterImage(photo),
+            EntityType::Polyline3D(kerb),
+            EntityType::Polyline2D(old_line),
+            EntityType::Insert(Insert::new("boom", Vector3::new(1.0, 2.0, 0.0))),
+            EntityType::Text(text),
+            EntityType::Circle(circle),
+            EntityType::Mesh(mesh),
+            polyline("0", true),
+            EntityType::Hatch(Box::new(crate::plannen::hatch(std::slice::from_ref(&ring), false, 1.0))),
+        ];
+        let in_v2026_52_5 = [
+            314079189889090699, 5585681741216672627, 15618725505501301260, 12666737119750700713, 344080676443408045,
+            12440664123693410787, 15458813012852724973, 2037249312229668229, 9529754525977326251,
+        ];
+        assert_eq!(drawn.each_ref().map(geometry_print), in_v2026_52_5);
     }
 
     #[test]

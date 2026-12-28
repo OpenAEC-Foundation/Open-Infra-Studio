@@ -1,44 +1,9 @@
 {
   "attribution": "Stichting RIONED, Stedelijk Water (GWSW), via PDOK",
   "axis_order": "auto",
-  "check": {
-    "by": "checker-nli",
-    "checked": "2026-12-22T12:40:59.503790218+01:00",
-    "digest": "cf061137f9fa73de",
-    "expect": {
-      "values": [
-        {
-          "equals": 0.4,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_107795",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "diameter"
-        },
-        {
-          "datum": "EPSG:5709",
-          "equals": -1.6,
-          "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_107795",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "invert_start"
-        },
-        {
-          "equals": "pvc",
-          "id": "https://apps.gwsw.nl/item_config?dataset=Delft/Hemelwaterriool_107795",
-          "layer": "beheerstedelijkwater:BeheerLeiding",
-          "property": "material"
-        }
-      ]
-    },
-    "result": "41 objects, 20 pieces of evidence found",
-    "sample": {
-      "area": [
-        83892.0,
-        448119.0,
-        84092.0,
-        448319.0
-      ],
-      "crs": "EPSG:28992"
-    }
-  },
+  "countries": [
+    "NL"
+  ],
   "coverage": {
     "box": [
       3.2,
@@ -48,7 +13,7 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "filler",
+  "filled_by": "checker-gap-110",
   "form": 1,
   "id": "nl-gwsw-pipe",
   "label": {
@@ -162,6 +127,11 @@
           "field": "type",
           "op": "!=",
           "value": "http://data.gwsw.nl/1.7/totaal/Bezinkcompartiment"
+        },
+        {
+          "field": "breedteLeiding",
+          "op": "!=",
+          "value": 10
         }
       ],
       "name": "beheerstedelijkwater:BeheerLeiding"
@@ -185,6 +155,22 @@
       },
       "properties.diameter.unit": {
         "at": "page https://data.gwsw.nl/1.6/totaal/BreedteLeiding",
+        "says": "Waardetype [mm]"
+      },
+      "properties.flow": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/Persleiding",
+        "says": "Een gesloten leiding waarin het afvalwater door middel van overdruk wordt getransporteerd."
+      },
+      "properties.height": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/HoogteLeiding",
+        "says": "De bij het materiaal gebruikelijke aanduiding van de hoogte van een leiding (zie diameter leiding)"
+      },
+      "properties.height.defined": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/DiameterLeiding",
+        "says": "Voor kunststof is deze lengte de buitenmaat, voor de overige materialen de binnenmaat."
+      },
+      "properties.height.unit": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/HoogteLeiding",
         "says": "Waardetype [mm]"
       },
       "properties.invert_end": {
@@ -4023,9 +4009,29 @@
         "at": "page https://data.gwsw.nl/1.6/totaal/MateriaalLeidingColl",
         "says": "Glasvezel versterkte kunststof (AL, GVK) Gres (GRE, GRES) Grijs gietijzer (AN) HDPE (HDPE, HPE)"
       },
+      "properties.pipe_shape": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/VormLeidingColl",
+        "says": "Muil (MVR) Ovaal (F, OVA) Rechthoekig (B, RHK) Rond (A, RND)"
+      },
+      "properties.pipe_shape.defined": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/VormLeiding",
+        "says": "The shape of the cross-section of the pipeline as follows"
+      },
       "properties.system": {
         "at": "page https://data.gwsw.nl/1.6/totaal/GemengdRiool",
         "says": "Vrijverval rioolleiding ontworpen om zowel verontreinigd afvalwater als afgestroomd hemelwater binnen een stelsel te transporteren"
+      },
+      "properties.width": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BreedteLeiding",
+        "says": "De bij het materiaal gebruikelijke aanduiding van de breedte van een leiding (zie diameter leiding)"
+      },
+      "properties.width.defined": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/DiameterLeiding",
+        "says": "Voor kunststof is deze lengte de buitenmaat, voor de overige materialen de binnenmaat."
+      },
+      "properties.width.unit": {
+        "at": "page https://data.gwsw.nl/1.6/totaal/BreedteLeiding",
+        "says": "Waardetype [mm]"
       },
       "quality": {
         "at": "page https://data.gwsw.nl/1.6/totaal/WijzeVanInwinning",
@@ -4100,6 +4106,14 @@
       "dataset",
       "uri"
     ],
+    "keep": [
+      "type",
+      "naam",
+      "beginpunt",
+      "eindpunt",
+      "begindatum",
+      "wijzeInwinningBobEind"
+    ],
     "kind": "sewer_pipe",
     "properties": {
       "diameter": {
@@ -4152,7 +4166,230 @@
               "http://data.gwsw.nl/1.7/totaal/Trapezium",
               "http://data.gwsw.nl/1.7/totaal/ei_vormig",
               "http://data.gwsw.nl/1.7/totaal/rechthoek",
-              "http://data.gwsw.nl/1.7/totaal/vierkant"
+              "http://data.gwsw.nl/1.7/totaal/vierkant",
+              "http://data.gwsw.nl/1.4/totaal/onbekend",
+              "http://data.gwsw.nl/1.4/totaal/Onbekend",
+              "http://data.gwsw.nl/1.4/totaal/NietAchterhaald",
+              "http://data.gwsw.nl/1.4/totaal/Anders",
+              "http://data.gwsw.nl/1.4/totaal/AndersVorm",
+              "http://data.gwsw.nl/1.4/totaal/Overig",
+              "http://data.gwsw.nl/1.4/totaal/overig",
+              "http://data.gwsw.nl/1.4/totaal/EivormigOmgekeerd",
+              "http://data.gwsw.nl/1.4/totaal/LocalSectionCode",
+              "http://data.gwsw.nl/1.5/totaal/onbekend",
+              "http://data.gwsw.nl/1.5/totaal/Onbekend",
+              "http://data.gwsw.nl/1.5/totaal/NietAchterhaald",
+              "http://data.gwsw.nl/1.5/totaal/Anders",
+              "http://data.gwsw.nl/1.5/totaal/AndersVorm",
+              "http://data.gwsw.nl/1.5/totaal/Overig",
+              "http://data.gwsw.nl/1.5/totaal/overig",
+              "http://data.gwsw.nl/1.5/totaal/EivormigOmgekeerd",
+              "http://data.gwsw.nl/1.5/totaal/LocalSectionCode",
+              "http://data.gwsw.nl/1.6/totaal/onbekend",
+              "http://data.gwsw.nl/1.6/totaal/Onbekend",
+              "http://data.gwsw.nl/1.6/totaal/NietAchterhaald",
+              "http://data.gwsw.nl/1.6/totaal/overig",
+              "http://data.gwsw.nl/1.6/totaal/EivormigOmgekeerd",
+              "http://data.gwsw.nl/1.6/totaal/LocalSectionCode",
+              "http://data.gwsw.nl/1.7/totaal/onbekend",
+              "http://data.gwsw.nl/1.7/totaal/Onbekend",
+              "http://data.gwsw.nl/1.7/totaal/NietAchterhaald",
+              "http://data.gwsw.nl/1.7/totaal/Anders",
+              "http://data.gwsw.nl/1.7/totaal/AndersVorm",
+              "http://data.gwsw.nl/1.7/totaal/Overig",
+              "http://data.gwsw.nl/1.7/totaal/overig",
+              "http://data.gwsw.nl/1.7/totaal/EivormigOmgekeerd",
+              "http://data.gwsw.nl/1.7/totaal/LocalSectionCode",
+              "",
+              null
+            ]
+          }
+        ],
+        "range": [
+          0.02,
+          10
+        ],
+        "unit": "mm"
+      },
+      "flow": {
+        "from": "type",
+        "map": {
+          "http://data.gwsw.nl/1.4/totaal/Drukleiding": "pressure",
+          "http://data.gwsw.nl/1.4/totaal/Persleiding": "pressure",
+          "http://data.gwsw.nl/1.4/totaal/Vacuumleiding": "vacuum",
+          "http://data.gwsw.nl/1.5/totaal/Drukleiding": "pressure",
+          "http://data.gwsw.nl/1.5/totaal/Leidingsegment": "pressure",
+          "http://data.gwsw.nl/1.5/totaal/Persleiding": "pressure",
+          "http://data.gwsw.nl/1.5/totaal/Vacuumleiding": "vacuum",
+          "http://data.gwsw.nl/1.6/totaal/Drukleiding": "pressure",
+          "http://data.gwsw.nl/1.6/totaal/Leidingsegment": "pressure",
+          "http://data.gwsw.nl/1.6/totaal/Luchtpersleiding": "pressure",
+          "http://data.gwsw.nl/1.6/totaal/Persleiding": "pressure",
+          "http://data.gwsw.nl/1.6/totaal/Vacuumleiding": "vacuum",
+          "http://data.gwsw.nl/1.7/totaal/Drukleiding": "pressure",
+          "http://data.gwsw.nl/1.7/totaal/Leidingsegment": "pressure",
+          "http://data.gwsw.nl/1.7/totaal/Luchtpersleiding": "pressure",
+          "http://data.gwsw.nl/1.7/totaal/Persleiding": "pressure",
+          "http://data.gwsw.nl/1.7/totaal/Vacuumleiding": "vacuum"
+        }
+      },
+      "height": {
+        "from": "hoogteLeiding",
+        "missing": [
+          {
+            "field": "vormLeiding",
+            "values": [
+              "http://data.gwsw.nl/1.4/totaal/Rond",
+              "http://data.gwsw.nl/1.5/totaal/Rond",
+              "http://data.gwsw.nl/1.5/totaal/rond_met_materiaal",
+              "http://data.gwsw.nl/1.6/totaal/Rond",
+              "http://data.gwsw.nl/1.7/totaal/Rond",
+              "http://data.gwsw.nl/1.5/totaal/rond_met_binnendiam",
+              "http://data.gwsw.nl/1.5/totaal/rondebuis",
+              "http://data.gwsw.nl/1.6/totaal/rondebuis"
+            ]
+          },
+          {
+            "field": "materiaalLeiding",
+            "values": [
+              "http://data.gwsw.nl/1.4/totaal/GVK",
+              "http://data.gwsw.nl/1.4/totaal/HDPE",
+              "http://data.gwsw.nl/1.4/totaal/HPE",
+              "http://data.gwsw.nl/1.4/totaal/PE",
+              "http://data.gwsw.nl/1.4/totaal/PE100",
+              "http://data.gwsw.nl/1.4/totaal/PP",
+              "http://data.gwsw.nl/1.4/totaal/PVC",
+              "http://data.gwsw.nl/1.4/totaal/PVC-U",
+              "http://data.gwsw.nl/1.4/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.4/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.4/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.4/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.4/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.4/totaal/hpe",
+              "http://data.gwsw.nl/1.4/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.4/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.4/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.4/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.4/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.4/totaal/polypropeen",
+              "http://data.gwsw.nl/1.4/totaal/pp",
+              "http://data.gwsw.nl/1.4/totaal/pvc_it",
+              "http://data.gwsw.nl/1.4/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.5/totaal/GVK",
+              "http://data.gwsw.nl/1.5/totaal/HDPE",
+              "http://data.gwsw.nl/1.5/totaal/HPE",
+              "http://data.gwsw.nl/1.5/totaal/PE",
+              "http://data.gwsw.nl/1.5/totaal/PE100",
+              "http://data.gwsw.nl/1.5/totaal/PP",
+              "http://data.gwsw.nl/1.5/totaal/PVC",
+              "http://data.gwsw.nl/1.5/totaal/PVC-U",
+              "http://data.gwsw.nl/1.5/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.5/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.5/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.5/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.5/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.5/totaal/hpe",
+              "http://data.gwsw.nl/1.5/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.5/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.5/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.5/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.5/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.5/totaal/polypropeen",
+              "http://data.gwsw.nl/1.5/totaal/pp",
+              "http://data.gwsw.nl/1.5/totaal/pvc_it",
+              "http://data.gwsw.nl/1.5/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.6/totaal/GVK",
+              "http://data.gwsw.nl/1.6/totaal/HDPE",
+              "http://data.gwsw.nl/1.6/totaal/HPE",
+              "http://data.gwsw.nl/1.6/totaal/PE",
+              "http://data.gwsw.nl/1.6/totaal/PE100",
+              "http://data.gwsw.nl/1.6/totaal/PP",
+              "http://data.gwsw.nl/1.6/totaal/PVC",
+              "http://data.gwsw.nl/1.6/totaal/PVC-U",
+              "http://data.gwsw.nl/1.6/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.6/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.6/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.6/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.6/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.6/totaal/hpe",
+              "http://data.gwsw.nl/1.6/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.6/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.6/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.6/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.6/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.6/totaal/polypropeen",
+              "http://data.gwsw.nl/1.6/totaal/pp",
+              "http://data.gwsw.nl/1.6/totaal/pvc_it",
+              "http://data.gwsw.nl/1.6/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.7/totaal/GVK",
+              "http://data.gwsw.nl/1.7/totaal/HDPE",
+              "http://data.gwsw.nl/1.7/totaal/HPE",
+              "http://data.gwsw.nl/1.7/totaal/PE",
+              "http://data.gwsw.nl/1.7/totaal/PE100",
+              "http://data.gwsw.nl/1.7/totaal/PP",
+              "http://data.gwsw.nl/1.7/totaal/PVC",
+              "http://data.gwsw.nl/1.7/totaal/PVC-U",
+              "http://data.gwsw.nl/1.7/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.7/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.7/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.7/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.7/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.7/totaal/hpe",
+              "http://data.gwsw.nl/1.7/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.7/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.7/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.7/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.7/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.7/totaal/polypropeen",
+              "http://data.gwsw.nl/1.7/totaal/pp",
+              "http://data.gwsw.nl/1.7/totaal/pvc_it",
+              "http://data.gwsw.nl/1.7/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.4/totaal/Epoxy",
+              "http://data.gwsw.nl/1.5/totaal/Epoxy",
+              "http://data.gwsw.nl/1.6/totaal/Epoxy",
+              "http://data.gwsw.nl/1.7/totaal/Epoxy",
+              "http://data.gwsw.nl/1.4/totaal/Polyester",
+              "http://data.gwsw.nl/1.4/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.4/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.4/totaal/onbekend",
+              "http://data.gwsw.nl/1.4/totaal/Onbekend",
+              "http://data.gwsw.nl/1.4/totaal/Anders",
+              "http://data.gwsw.nl/1.4/totaal/Overig",
+              "http://data.gwsw.nl/1.4/totaal/overig",
+              "http://data.gwsw.nl/1.4/totaal/relined",
+              "http://data.gwsw.nl/1.4/totaal/renofort",
+              "http://data.gwsw.nl/1.5/totaal/Polyester",
+              "http://data.gwsw.nl/1.5/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.5/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.5/totaal/onbekend",
+              "http://data.gwsw.nl/1.5/totaal/Onbekend",
+              "http://data.gwsw.nl/1.5/totaal/Anders",
+              "http://data.gwsw.nl/1.5/totaal/Overig",
+              "http://data.gwsw.nl/1.5/totaal/overig",
+              "http://data.gwsw.nl/1.5/totaal/relined",
+              "http://data.gwsw.nl/1.5/totaal/renofort",
+              "http://data.gwsw.nl/1.6/totaal/Polyester",
+              "http://data.gwsw.nl/1.6/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.6/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.6/totaal/onbekend",
+              "http://data.gwsw.nl/1.6/totaal/Onbekend",
+              "http://data.gwsw.nl/1.6/totaal/Anders",
+              "http://data.gwsw.nl/1.6/totaal/Overig",
+              "http://data.gwsw.nl/1.6/totaal/overig",
+              "http://data.gwsw.nl/1.6/totaal/relined",
+              "http://data.gwsw.nl/1.6/totaal/renofort",
+              "http://data.gwsw.nl/1.7/totaal/Polyester",
+              "http://data.gwsw.nl/1.7/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.7/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.7/totaal/onbekend",
+              "http://data.gwsw.nl/1.7/totaal/Onbekend",
+              "http://data.gwsw.nl/1.7/totaal/Anders",
+              "http://data.gwsw.nl/1.7/totaal/Overig",
+              "http://data.gwsw.nl/1.7/totaal/overig",
+              "http://data.gwsw.nl/1.7/totaal/relined",
+              "http://data.gwsw.nl/1.7/totaal/renofort",
+              "",
+              null
             ]
           }
         ],
@@ -4643,30 +4880,251 @@
           "http://data.gwsw.nl/1.7/totaal/pvcdrainage": "pvc"
         }
       },
+      "pipe_shape": {
+        "from": "vormLeiding",
+        "map": {
+          "http://data.gwsw.nl/1.4/totaal/Eivormig": "egg",
+          "http://data.gwsw.nl/1.4/totaal/Heul": "arch",
+          "http://data.gwsw.nl/1.4/totaal/Ovaal": "ellipse",
+          "http://data.gwsw.nl/1.4/totaal/Rechthoekig": "box",
+          "http://data.gwsw.nl/1.4/totaal/Rond": "round",
+          "http://data.gwsw.nl/1.5/totaal/Ei": "egg",
+          "http://data.gwsw.nl/1.5/totaal/Eivormig": "egg",
+          "http://data.gwsw.nl/1.5/totaal/Heul": "arch",
+          "http://data.gwsw.nl/1.5/totaal/Koker": "box",
+          "http://data.gwsw.nl/1.5/totaal/Ovaal": "ellipse",
+          "http://data.gwsw.nl/1.5/totaal/Rechthoekig": "box",
+          "http://data.gwsw.nl/1.5/totaal/Rond": "round",
+          "http://data.gwsw.nl/1.5/totaal/ei-buis": "egg",
+          "http://data.gwsw.nl/1.5/totaal/eivorm": "egg",
+          "http://data.gwsw.nl/1.5/totaal/eivorm_en_materiaal": "egg",
+          "http://data.gwsw.nl/1.5/totaal/koker": "box",
+          "http://data.gwsw.nl/1.5/totaal/rechthoek": "box",
+          "http://data.gwsw.nl/1.5/totaal/rond_met_binnendiam": "round",
+          "http://data.gwsw.nl/1.5/totaal/rond_met_materiaal": "round",
+          "http://data.gwsw.nl/1.5/totaal/rondebuis": "round",
+          "http://data.gwsw.nl/1.5/totaal/vierkant": "box",
+          "http://data.gwsw.nl/1.6/totaal/Eivormig": "egg",
+          "http://data.gwsw.nl/1.6/totaal/Heul": "arch",
+          "http://data.gwsw.nl/1.6/totaal/Ovaal": "ellipse",
+          "http://data.gwsw.nl/1.6/totaal/Rechthoekig": "box",
+          "http://data.gwsw.nl/1.6/totaal/Rond": "round",
+          "http://data.gwsw.nl/1.6/totaal/ei": "egg",
+          "http://data.gwsw.nl/1.6/totaal/ei-buis": "egg",
+          "http://data.gwsw.nl/1.6/totaal/rechthoek": "box",
+          "http://data.gwsw.nl/1.6/totaal/rechthoekprofiel": "box",
+          "http://data.gwsw.nl/1.6/totaal/rondebuis": "round",
+          "http://data.gwsw.nl/1.6/totaal/vierkant": "box",
+          "http://data.gwsw.nl/1.7/totaal/Eivormig": "egg",
+          "http://data.gwsw.nl/1.7/totaal/Heul": "arch",
+          "http://data.gwsw.nl/1.7/totaal/Ovaal": "ellipse",
+          "http://data.gwsw.nl/1.7/totaal/Rechthoekig": "box",
+          "http://data.gwsw.nl/1.7/totaal/Rond": "round",
+          "http://data.gwsw.nl/1.7/totaal/ei_vormig": "egg",
+          "http://data.gwsw.nl/1.7/totaal/rechthoek": "box",
+          "http://data.gwsw.nl/1.7/totaal/vierkant": "box"
+        }
+      },
       "system": {
         "from": "type",
         "map": {
           "http://data.gwsw.nl/1.4/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.4/totaal/Drukleiding": "foul",
           "http://data.gwsw.nl/1.4/totaal/GemengdRiool": "combined",
           "http://data.gwsw.nl/1.4/totaal/Hemelwaterriool": "storm",
           "http://data.gwsw.nl/1.4/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.4/totaal/Vacuumleiding": "foul",
           "http://data.gwsw.nl/1.4/totaal/Vuilwaterriool": "foul",
           "http://data.gwsw.nl/1.5/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.5/totaal/Drukleiding": "foul",
           "http://data.gwsw.nl/1.5/totaal/GemengdRiool": "combined",
           "http://data.gwsw.nl/1.5/totaal/Hemelwaterriool": "storm",
           "http://data.gwsw.nl/1.5/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.5/totaal/Vacuumleiding": "foul",
           "http://data.gwsw.nl/1.5/totaal/Vuilwaterriool": "foul",
           "http://data.gwsw.nl/1.6/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.6/totaal/Drukleiding": "foul",
           "http://data.gwsw.nl/1.6/totaal/GemengdRiool": "combined",
           "http://data.gwsw.nl/1.6/totaal/Hemelwaterriool": "storm",
           "http://data.gwsw.nl/1.6/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.6/totaal/Luchtpersleiding": "foul",
+          "http://data.gwsw.nl/1.6/totaal/Vacuumleiding": "foul",
           "http://data.gwsw.nl/1.6/totaal/Vuilwaterriool": "foul",
           "http://data.gwsw.nl/1.7/totaal/DIT_riool": "storm",
+          "http://data.gwsw.nl/1.7/totaal/Drukleiding": "foul",
           "http://data.gwsw.nl/1.7/totaal/GemengdRiool": "combined",
           "http://data.gwsw.nl/1.7/totaal/Hemelwaterriool": "storm",
           "http://data.gwsw.nl/1.7/totaal/Infiltratieriool": "storm",
+          "http://data.gwsw.nl/1.7/totaal/Luchtpersleiding": "foul",
+          "http://data.gwsw.nl/1.7/totaal/Vacuumleiding": "foul",
           "http://data.gwsw.nl/1.7/totaal/Vuilwaterriool": "foul"
         }
+      },
+      "width": {
+        "from": "breedteLeiding",
+        "missing": [
+          {
+            "field": "vormLeiding",
+            "values": [
+              "http://data.gwsw.nl/1.4/totaal/Rond",
+              "http://data.gwsw.nl/1.5/totaal/Rond",
+              "http://data.gwsw.nl/1.5/totaal/rond_met_materiaal",
+              "http://data.gwsw.nl/1.6/totaal/Rond",
+              "http://data.gwsw.nl/1.7/totaal/Rond",
+              "http://data.gwsw.nl/1.5/totaal/rond_met_binnendiam",
+              "http://data.gwsw.nl/1.5/totaal/rondebuis",
+              "http://data.gwsw.nl/1.6/totaal/rondebuis"
+            ]
+          },
+          {
+            "field": "materiaalLeiding",
+            "values": [
+              "http://data.gwsw.nl/1.4/totaal/GVK",
+              "http://data.gwsw.nl/1.4/totaal/HDPE",
+              "http://data.gwsw.nl/1.4/totaal/HPE",
+              "http://data.gwsw.nl/1.4/totaal/PE",
+              "http://data.gwsw.nl/1.4/totaal/PE100",
+              "http://data.gwsw.nl/1.4/totaal/PP",
+              "http://data.gwsw.nl/1.4/totaal/PVC",
+              "http://data.gwsw.nl/1.4/totaal/PVC-U",
+              "http://data.gwsw.nl/1.4/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.4/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.4/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.4/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.4/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.4/totaal/hpe",
+              "http://data.gwsw.nl/1.4/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.4/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.4/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.4/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.4/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.4/totaal/polypropeen",
+              "http://data.gwsw.nl/1.4/totaal/pp",
+              "http://data.gwsw.nl/1.4/totaal/pvc_it",
+              "http://data.gwsw.nl/1.4/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.5/totaal/GVK",
+              "http://data.gwsw.nl/1.5/totaal/HDPE",
+              "http://data.gwsw.nl/1.5/totaal/HPE",
+              "http://data.gwsw.nl/1.5/totaal/PE",
+              "http://data.gwsw.nl/1.5/totaal/PE100",
+              "http://data.gwsw.nl/1.5/totaal/PP",
+              "http://data.gwsw.nl/1.5/totaal/PVC",
+              "http://data.gwsw.nl/1.5/totaal/PVC-U",
+              "http://data.gwsw.nl/1.5/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.5/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.5/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.5/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.5/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.5/totaal/hpe",
+              "http://data.gwsw.nl/1.5/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.5/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.5/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.5/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.5/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.5/totaal/polypropeen",
+              "http://data.gwsw.nl/1.5/totaal/pp",
+              "http://data.gwsw.nl/1.5/totaal/pvc_it",
+              "http://data.gwsw.nl/1.5/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.6/totaal/GVK",
+              "http://data.gwsw.nl/1.6/totaal/HDPE",
+              "http://data.gwsw.nl/1.6/totaal/HPE",
+              "http://data.gwsw.nl/1.6/totaal/PE",
+              "http://data.gwsw.nl/1.6/totaal/PE100",
+              "http://data.gwsw.nl/1.6/totaal/PP",
+              "http://data.gwsw.nl/1.6/totaal/PVC",
+              "http://data.gwsw.nl/1.6/totaal/PVC-U",
+              "http://data.gwsw.nl/1.6/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.6/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.6/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.6/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.6/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.6/totaal/hpe",
+              "http://data.gwsw.nl/1.6/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.6/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.6/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.6/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.6/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.6/totaal/polypropeen",
+              "http://data.gwsw.nl/1.6/totaal/pp",
+              "http://data.gwsw.nl/1.6/totaal/pvc_it",
+              "http://data.gwsw.nl/1.6/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.7/totaal/GVK",
+              "http://data.gwsw.nl/1.7/totaal/HDPE",
+              "http://data.gwsw.nl/1.7/totaal/HPE",
+              "http://data.gwsw.nl/1.7/totaal/PE",
+              "http://data.gwsw.nl/1.7/totaal/PE100",
+              "http://data.gwsw.nl/1.7/totaal/PP",
+              "http://data.gwsw.nl/1.7/totaal/PVC",
+              "http://data.gwsw.nl/1.7/totaal/PVC-U",
+              "http://data.gwsw.nl/1.7/totaal/Polyethyleen",
+              "http://data.gwsw.nl/1.7/totaal/Polypropyleen",
+              "http://data.gwsw.nl/1.7/totaal/dubbwandigPE",
+              "http://data.gwsw.nl/1.7/totaal/glasvezelversterktkunststof",
+              "http://data.gwsw.nl/1.7/totaal/hogedrukpolyethyleen",
+              "http://data.gwsw.nl/1.7/totaal/hpe",
+              "http://data.gwsw.nl/1.7/totaal/poly_propyleen",
+              "http://data.gwsw.nl/1.7/totaal/polyesterglasv",
+              "http://data.gwsw.nl/1.7/totaal/polyesterglasve",
+              "http://data.gwsw.nl/1.7/totaal/polyethyleen",
+              "http://data.gwsw.nl/1.7/totaal/polyetyleen",
+              "http://data.gwsw.nl/1.7/totaal/polypropeen",
+              "http://data.gwsw.nl/1.7/totaal/pp",
+              "http://data.gwsw.nl/1.7/totaal/pvc_it",
+              "http://data.gwsw.nl/1.7/totaal/pvcdrainage",
+              "http://data.gwsw.nl/1.4/totaal/Epoxy",
+              "http://data.gwsw.nl/1.5/totaal/Epoxy",
+              "http://data.gwsw.nl/1.6/totaal/Epoxy",
+              "http://data.gwsw.nl/1.7/totaal/Epoxy",
+              "http://data.gwsw.nl/1.4/totaal/Polyester",
+              "http://data.gwsw.nl/1.4/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.4/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.4/totaal/onbekend",
+              "http://data.gwsw.nl/1.4/totaal/Onbekend",
+              "http://data.gwsw.nl/1.4/totaal/Anders",
+              "http://data.gwsw.nl/1.4/totaal/Overig",
+              "http://data.gwsw.nl/1.4/totaal/overig",
+              "http://data.gwsw.nl/1.4/totaal/relined",
+              "http://data.gwsw.nl/1.4/totaal/renofort",
+              "http://data.gwsw.nl/1.5/totaal/Polyester",
+              "http://data.gwsw.nl/1.5/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.5/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.5/totaal/onbekend",
+              "http://data.gwsw.nl/1.5/totaal/Onbekend",
+              "http://data.gwsw.nl/1.5/totaal/Anders",
+              "http://data.gwsw.nl/1.5/totaal/Overig",
+              "http://data.gwsw.nl/1.5/totaal/overig",
+              "http://data.gwsw.nl/1.5/totaal/relined",
+              "http://data.gwsw.nl/1.5/totaal/renofort",
+              "http://data.gwsw.nl/1.6/totaal/Polyester",
+              "http://data.gwsw.nl/1.6/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.6/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.6/totaal/onbekend",
+              "http://data.gwsw.nl/1.6/totaal/Onbekend",
+              "http://data.gwsw.nl/1.6/totaal/Anders",
+              "http://data.gwsw.nl/1.6/totaal/Overig",
+              "http://data.gwsw.nl/1.6/totaal/overig",
+              "http://data.gwsw.nl/1.6/totaal/relined",
+              "http://data.gwsw.nl/1.6/totaal/renofort",
+              "http://data.gwsw.nl/1.7/totaal/Polyester",
+              "http://data.gwsw.nl/1.7/totaal/UnidentifiedTypeOfPlastics",
+              "http://data.gwsw.nl/1.7/totaal/UnidentifiedMaterial",
+              "http://data.gwsw.nl/1.7/totaal/onbekend",
+              "http://data.gwsw.nl/1.7/totaal/Onbekend",
+              "http://data.gwsw.nl/1.7/totaal/Anders",
+              "http://data.gwsw.nl/1.7/totaal/Overig",
+              "http://data.gwsw.nl/1.7/totaal/overig",
+              "http://data.gwsw.nl/1.7/totaal/relined",
+              "http://data.gwsw.nl/1.7/totaal/renofort",
+              "",
+              null
+            ]
+          }
+        ],
+        "range": [
+          0.02,
+          10
+        ],
+        "unit": "mm"
       }
     },
     "quality": {
@@ -4705,13 +5163,16 @@
       }
     }
   },
-  "countries": ["NL"],
   "name": {
     "en": "Sewer pipes (GWSW), without drains and culverts",
     "nl": "Rioolleidingen (GWSW), zonder drains en duikers"
   },
+  "note": {
+    "en": "An old sewer can be drawn as an ordinary one while a new one lies in the same place: the source gives no removal date. Ask the municipality before you connect to a sewer or add up lengths. Not every municipality delivers: nothing drawn does not mean that nothing is there. A pipe of unknown shape can be egg-shaped, so it gets no diameter and no place in a section. Its label shows a question mark for the size, or nothing at all if the material is unknown too. In some municipalities that is a large part of the pipes, pressure mains too. If you update an older drawing, such pipes lose the diameter that they had there. The material epoxy is shown as unknown. A pipe that is not round gets no size at all if it is made of plastic or its material is unknown: the source may then give the outside size. A pipe whose system is unknown can be anything, a pressure main too. A level of exactly 0.00 can mean that nobody filled it in; a section then shows the pipe too high or too low. Left out: drains, culverts listed as such, casings, vent pipes, line drainage, settling chambers, pipes of an unknown owner and lines 10 mm wide.",
+    "nl": "Een oud riool kan als gewoon riool getekend zijn terwijl er een nieuw op dezelfde plek ligt: de bron geeft geen verwijderdatum. Vraag het de gemeente voordat je op een riool aansluit of lengtes optelt. Niet elke gemeente levert: niets getekend betekent niet dat er niets ligt. Een leiding met een onbekende vorm kan eivormig zijn. Ze krijgt daarom geen diameter en geen plek in een doorsnede. Het label toont een vraagteken als maat, of helemaal niets als ook het materiaal onbekend is. In sommige gemeenten is dat een groot deel van de leidingen, ook persleidingen. Werk je een oudere tekening bij, dan verliezen zulke leidingen de diameter die ze daar hadden. Het materiaal epoxy wordt als onbekend getoond. Een leiding die niet rond is, krijgt helemaal geen maat als ze van kunststof is of het materiaal onbekend is: de bron geeft dan misschien de buitenmaat. Een leiding met een onbekend stelsel kan van alles zijn, ook een persleiding. Een hoogte van precies 0,00 kan betekenen dat niemand die heeft ingevuld; een doorsnede toont de leiding dan te hoog of te laag. Weggelaten: drains, als duiker geregistreerde leidingen, mantelbuizen, ontluchtingsleidingen, lijnafwatering, bezinkcompartimenten, leidingen van een onbekende eigenaar en lijnen van 10 mm breed."
+  },
   "request_crs": "EPSG:28992",
-  "revision": 5,
+  "revision": 6,
   "subject": "utilities",
   "technique": "wfs",
   "terms": {
@@ -4757,5 +5218,104 @@
       "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0?request=GetCapabilities&service=WFS"
     ]
   },
-  "url": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0"
+  "url": "https://service.pdok.nl/rioned/beheer-stedelijk-watersystemen-gwsw/wfs/v1_0",
+  "check": {
+    "by": "checker-gap-111",
+    "checked": "2026-12-26T20:14:55.568098639+01:00",
+    "digest": "5d2b2d4c281b09a7",
+    "expect": {
+      "values": [
+        {
+          "equals": "pressure",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "flow"
+        },
+        {
+          "equals": "foul",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "system"
+        },
+        {
+          "equals": 0.075,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "diameter"
+        },
+        {
+          "equals": "round",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "pipe_shape"
+        },
+        {
+          "equals": "pe",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/644a22c64b7747a29570b5a7e81748b2",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "material"
+        },
+        {
+          "equals": "combined",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "system"
+        },
+        {
+          "equals": 0.3,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "diameter"
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 0.33,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "invert_start"
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 0.06,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/df5df5ffa9314739884044f72f8afe91",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "invert_end"
+        },
+        {
+          "equals": 0.3,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "width"
+        },
+        {
+          "equals": 0.45,
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "height"
+        },
+        {
+          "equals": "storm",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/78177dd1e11c4c00b54abb395d0d4de0",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "system"
+        },
+        {
+          "equals": "pressure",
+          "id": "https://apps.gwsw.nl/item_config?dataset=Utrecht/4d18981d5a55469287bfd047bece0c80",
+          "layer": "beheerstedelijkwater:BeheerLeiding",
+          "property": "flow"
+        }
+      ]
+    },
+    "result": "145 objects, 29 pieces of evidence found",
+    "sample": {
+      "area": [
+        136000,
+        453200,
+        136400,
+        453600
+      ],
+      "crs": "EPSG:28992"
+    }
+  }
 }
