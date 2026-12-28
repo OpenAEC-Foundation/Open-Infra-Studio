@@ -703,7 +703,7 @@ mod tests {
 
         let spec = layer("OG", "HOOGTEPUNT", &NlcsOptions::default(), Element::S).unwrap();
         let mut out = Out::new();
-        let crosses = (0..2500).map(|i| {
+        let crosses = (0..7000).map(|i| {
             let mut l = EntityType::Line(Line::from_points(Vector3::new(i as f64, 0.0, 1.0), Vector3::new(i as f64, 1.0, 1.0)));
             l.common_mut().layer = spec.name.clone();
             l
