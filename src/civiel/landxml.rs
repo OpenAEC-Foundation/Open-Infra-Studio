@@ -248,6 +248,7 @@ fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<crs::Position
 }
 
 const JOINED: f64 = 0.001;
+const CURVE_FITS: f64 = 0.005;
 const NAMED: usize = 5;
 
 fn first_few<T: AsRef<str>>(items: &[T], between: &str) -> String {
@@ -567,6 +568,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         let geom = child(al, "CoordGeom").ok_or(crate::lang::tr("er staat geen lijn in (CoordGeom)", "it holds no line (CoordGeom)"))?;
         let mut segs = Vec::new();
         let mut spirals = 0;
+        let mut misfits: Vec<(f64, f64)> = Vec::new();
         for g in geom.children().filter(|c| c.is_element()) {
             if !matches!(local(&g), "Line" | "Curve" | "Spiral") { continue; }
             let start = en(child(g, "Start"), unit, &points)?;
@@ -603,13 +605,19 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                     let (k0, k1) = (k("radiusStart")?, k("radiusEnd")?);
                     let turn = if k0 * k1 >= 0.0 { (k0 + k1).abs() / 2.0 * len } else { (k0 * k0 + k1 * k1) / (2.0 * (k0.abs() + k1.abs())) * len };
                     if turn > 2.0 * PI { return Err(crate::lang::tr("overgangsboog draait meer dan een volle slag", "spiral turns more than a full circle").into()); }
-                    let dir = match en(child(g, "PI"), unit, &points)? {
-                        Some(pi) if (pi[0] - a[0]).hypot(pi[1] - a[1]) > 1e-9 => (pi[1] - a[1]).atan2(pi[0] - a[0]),
-                        _ => {
-                            let l = super::as_profiel::clothoid_local(k0, (k1 - k0) / len, len);
-                            (b[1] - a[1]).atan2(b[0] - a[0]) - l[1].atan2(l[0])
-                        }
-                    };
+                    let reach = super::as_profiel::clothoid_local(k0, (k1 - k0) / len, len);
+                    let chord = [b[0] - a[0], b[1] - a[1]];
+                    let dir = chord[1].atan2(chord[0]) - reach[1].atan2(reach[0]);
+                    let beside_tangent = en(child(g, "PI"), unit, &points)?.map_or(0.0, |pi| {
+                        let to_pi = [pi[0] - a[0], pi[1] - a[1]];
+                        let distance = to_pi[0].hypot(to_pi[1]);
+                        (to_pi[1].atan2(to_pi[0]) - dir).sin().abs() * distance.min(len)
+                    });
+                    let misfit = beside_tangent.max((chord[0].hypot(chord[1]) - reach[0].hypot(reach[1])).abs());
+                    if misfit > CURVE_FITS {
+                        let station = segs.iter().map(Seg::length).sum();
+                        misfits.push((station, misfit));
+                    }
                     if !dir.is_finite() || !k0.is_finite() || !k1.is_finite() { return Err(crate::lang::tr("niet-eindige spiraalgegevens", "spiral data is not finite").into()); }
                     segs.push(Seg::Spiral { a, dir, len, k0, k1 });
                     spirals += 1;
@@ -621,6 +629,15 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         let name = al.attribute("name").unwrap_or("As").to_string();
         let start = number_attr(al, "staStart", unit)?.unwrap_or(0.0);
         out.warnings.extend(left_out_of(al, geom, unit).into_iter().map(|what| trf!("as {}: {}", "alignment {}: {}", name, what)));
+        if !misfits.is_empty() {
+            let named: Vec<String> = misfits.iter().map(|(along, off)| trf!("{} m bij {}", "{} m at {}", format!("{off:.3}").with_decimal_mark(), super::station(start + along))).collect();
+            out.warnings.push(trf!(
+                "as {}: een overgangsboog past niet op zijn eigen punten, dus de getekende lijn kan ernaast liggen: {}; controleer de stralen en de draairichting (rot) in het bestand",
+                "alignment {}: a transition curve does not fit its own points, so the line drawn can lie beside the right one: {}; check the radii and the direction (rot) in the file",
+                name,
+                first_few(&named, ", ")
+            ));
+        }
         let gaps = gaps_in(&segs, start);
         if !gaps.is_empty() {
             out.warnings.push(trf!("as {}: de delen sluiten niet aan; een rechte vult het gat: {}", "alignment {}: the parts do not meet; a straight line fills the gap: {}", name, first_few(&gaps, ", ")));
@@ -985,7 +1002,7 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
         }
         Seg::Spiral { len, k0, k1, .. } => {
             let (start, end) = (seg.at(0.0), seg.at(*len));
-            let radius = |k: f64| if k.abs() < 1e-12 { "INF".to_string() } else { n4(1.0 / k.abs()) };
+            let radius = |k: f64| if k.abs() < 1e-12 { "INF".to_string() } else { n6(1.0 / k.abs()) };
             let k = if k1.abs() >= k0.abs() { *k1 } else { *k0 };
             let (d0, d1) = ([start.1.cos(), start.1.sin()], [end.1.cos(), end.1.sin()]);
             let det = d0[0] * d1[1] - d0[1] * d1[0];
@@ -996,7 +1013,7 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
             });
             out.push_str(&format!(
                 "        <Spiral length=\"{}\" radiusStart=\"{}\" radiusEnd=\"{}\" rot=\"{}\" spiType=\"clothoid\" staStart=\"{}\"><Start>{}</Start>{}<End>{}</End></Spiral>\n",
-                n4(*len),
+                n6(*len),
                 radius(*k0),
                 radius(*k1),
                 if k > 0.0 { "ccw" } else { "cw" },
@@ -1031,7 +1048,69 @@ fn coord_geom_segment(out: &mut String, seg: &Seg, station: f64) {
     }
 }
 
-pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
+fn curves_that_keep_their_direction(seg: &Seg) -> Vec<Seg> {
+    match *seg {
+        Seg::Spiral { a, dir, len, k0, k1 } if k0 * k1 < 0.0 => {
+            let to_straight = len * k0 / (k0 - k1);
+            let (middle, heading) = seg.at(to_straight);
+            vec![
+                Seg::Spiral { a, dir, len: to_straight, k0, k1: 0.0 },
+                Seg::Spiral { a: middle, dir: heading, len: len - to_straight, k0: 0.0, k1 },
+            ]
+        }
+        _ => vec![seg.clone()],
+    }
+}
+
+fn largest_shift(seg: &Seg, written: &[Seg]) -> f64 {
+    const STEPS: usize = 64;
+    let mut starts_at = 0.0;
+    let mut largest = 0.0_f64;
+    for part in written {
+        for i in 0..=STEPS {
+            let along = part.length() * i as f64 / STEPS as f64;
+            let (is, was) = (part.at(along).0, seg.at((starts_at + along).min(seg.length())).0);
+            largest = largest.max((is[0] - was[0]).hypot(is[1] - was[1]));
+        }
+        starts_at += part.length();
+    }
+    largest.max((starts_at - seg.length()).abs())
+}
+
+fn coord_geom(axis: &super::uitwisseling::Axis) -> Result<String, String> {
+    let mut geometry = String::new();
+    let mut station = axis.start;
+    for seg in &axis.segs {
+        let mut written = String::new();
+        let mut part_station = station;
+        for part in curves_that_keep_their_direction(seg) {
+            if n4(part.length()) != "0" {
+                coord_geom_segment(&mut written, &part, part_station);
+            }
+            part_station += part.length();
+        }
+        if matches!(seg, Seg::Spiral { .. }) && !written.is_empty() {
+            let refused = |why: String| trf!(
+                "as {}: de overgangsboog van {} m bij {} kan niet goed in LandXML worden geschreven ({}); er is niets geschreven. Exporteer de andere onderdelen door ze te selecteren",
+                "alignment {}: the transition curve of {} m at {} cannot be written right in LandXML ({}); nothing was written. Export the other parts by selecting them",
+                axis.name,
+                n4(seg.length()).with_decimal_mark(),
+                super::station(station),
+                why
+            );
+            let read = parse(&format!("<LandXML><Alignments><Alignment><CoordGeom>{written}</CoordGeom></Alignment></Alignments></LandXML>")).map_err(refused)?;
+            let shift = largest_shift(seg, &read.alignments[0].segs);
+            if shift > JOINED {
+                return Err(refused(trf!("de lijn zou {} m verschuiven", "the line would shift {} m", format!("{shift:.3}").with_decimal_mark())));
+            }
+        }
+        geometry.push_str(&written);
+        station += seg.length();
+    }
+    Ok(geometry)
+}
+
+pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> Result<String, String> {
     let mut x = String::new();
     x.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     x.push_str(&format!(
@@ -1127,13 +1206,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         x.push_str("  <Alignments name=\"Assen\">\n");
         for a in &m.axes {
             x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\">\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start)));
-            let mut station = a.start;
-            for seg in &a.segs {
-                if n4(seg.length()) != "0" {
-                    coord_geom_segment(&mut x, seg, station);
-                }
-                station += seg.length();
-            }
+            x.push_str(&coord_geom(a)?);
             x.push_str("      </CoordGeom>\n");
             if a.ground.is_some() || a.design.as_ref().is_some_and(|p| p.len() >= 2) {
                 x.push_str(&format!("      <Profile name=\"{}\" staStart=\"{}\">\n", esc(&a.name), n4(a.start)));
@@ -1180,7 +1253,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> String {
         x.push_str("  </PlanFeatures>\n");
     }
     x.push_str("</LandXML>\n");
-    x
+    Ok(x)
 }
 
 pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all: bool, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1192,7 +1265,7 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     }
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("landxml.xml"));
     progress(tr("LandXML schrijven…", "Writing LandXML…").into());
-    let text = write(&m, &Stamp::now());
+    let text = write(&m, &Stamp::now())?;
     let path = crate::output::write(&path, &text)?;
     use serde_json::json;
     use super::api::note as api;
@@ -1522,7 +1595,7 @@ mod tests {
     #[test]
     fn exports_and_reads_back() {
         let m = super::super::uitwisseling::sample_model();
-        let text = write(&m, &Stamp { date: "2026-10-29".into(), time: "12:00:00".into() });
+        let text = write(&m, &Stamp { date: "2026-10-29".into(), time: "12:00:00".into() }).unwrap();
         assert!(text.contains("epsgCode=\"28992\"") && text.contains("verticalDatum=\"NAP\""));
         assert!(text.contains("<Project name=\"Dordrecht &amp; co\"/>"));
         assert!(text.contains("<CgPoint name=\"101\" code=\"PUT\">425316.5 104886.25 1.2345</CgPoint>"), "{text}");

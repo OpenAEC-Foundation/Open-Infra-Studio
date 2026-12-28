@@ -1,7 +1,8 @@
 use std::time::Duration;
 
-use open_infra::civiel::as_profiel::Alignment;
+use open_infra::civiel::as_profiel::{Alignment, Seg};
 use open_infra::civiel::landxml;
+use open_infra::civiel::uitwisseling::{Axis, Model};
 
 const SPIRAL: &str = r#"<?xml version="1.0"?>
 <LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
@@ -75,4 +76,22 @@ fn a_long_spiral_far_from_the_origin_gives_an_answer_within_10_s() {
         .replace("<PI>60 150</PI>", "<PI>1e15 1.00000000000001e15</PI>");
     let n = draw_within_10_s(text).expect("no answer within 10 s");
     assert!(n <= 20_000, "{n} vertices");
+}
+
+#[test]
+fn a_transition_curve_lies_on_the_same_line_after_an_export_and_a_new_import() {
+    for (len, first, last) in [(60.0, 80.0, -40.0), (60.0, -80.0, 40.0), (60.0, 40.0, -80.0), (80.0, 100.0, -100.0), (50.0, 80.0, 40.0), (90.0, 20.0, 15.0)] {
+        let curve = Seg::Spiral { a: [155000.0, 463000.0], dir: 2.4, len, k0: 1.0 / first, k1: 1.0 / last };
+        let axis = Axis { name: "as".into(), start: 100.0, segs: vec![curve.clone()], ground: None, design: None };
+        let text = landxml::write(&Model { axes: vec![axis], ..Default::default() }, &landxml::Stamp::now()).unwrap();
+        let read = landxml::parse(&text).unwrap();
+        assert!(read.warnings.is_empty(), "{first} to {last}: {:?}", read.warnings);
+        let line = Alignment { name: "as".into(), start: read.alignments[0].start, segs: read.alignments[0].segs.clone() };
+        assert!((line.length() - len).abs() < 1e-4, "{first} to {last}: {} m", line.length());
+        for i in 0..=20 {
+            let along = len * f64::from(i) / 20.0;
+            let (was, is) = (curve.at(along).0, line.at(along).0);
+            assert!((was[0] - is[0]).hypot(was[1] - is[1]) < 1e-3, "{first} to {last} at {along}: {was:?} {is:?}");
+        }
+    }
 }

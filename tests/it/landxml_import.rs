@@ -92,7 +92,7 @@ fn a_landxml_says_what_it_leaves_out_and_its_curves_survive_the_export() {
     }
     let doc = dwg::reopen(doc);
     let model = uitwisseling::gather_from(&ctx, &doc, &uitwisseling::Scope::everything(), &[], &mut uitwisseling::Ground::new(Box::new(|_| None)), &|_| {}).unwrap();
-    let back = landxml::parse(&landxml::write(&model, &landxml::Stamp::now())).unwrap();
+    let back = landxml::parse(&landxml::write(&model, &landxml::Stamp::now()).unwrap()).unwrap();
     assert_eq!((back.surfaces.len(), back.surfaces[0].1.len(), back.alignments.len()), (1, 2, 2));
     for alignment in &given.alignments {
         let again = back.alignments.iter().find(|a| a.name == alignment.name).unwrap();
@@ -280,7 +280,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
     doc.add_entity(EntityType::Point(unrelated)).unwrap();
     let mut ground = uitwisseling::Ground::new(Box::new(|_| None));
     let model = uitwisseling::gather_from(&ctx, &doc, &uitwisseling::Scope::everything(), &[], &mut ground, &|_| {}).unwrap();
-    let file = landxml::write(&model, &landxml::Stamp::now());
+    let file = landxml::write(&model, &landxml::Stamp::now()).unwrap();
     let points = landxml::parse(&file).unwrap().points;
     assert_eq!(points.len(), 5);
     let point = |name: &str| points.iter().find(|p| p.name == name).unwrap();
@@ -399,7 +399,7 @@ fn a_local_height_reference_survives_dwg_and_never_turns_into_the_site_datum() {
     let export = |ctx: &Ctx, scope: &uitwisseling::Scope| {
         let mut ground = uitwisseling::Ground::new(Box::new(|_| None));
         let model = uitwisseling::gather_from(ctx, &doc, scope, &[], &mut ground, &|_| {}).unwrap();
-        landxml::write(&model, &landxml::Stamp::now())
+        landxml::write(&model, &landxml::Stamp::now()).unwrap()
     };
     let selected = export(&ctx, &first);
     let symbols = doc.model_space_entities()
