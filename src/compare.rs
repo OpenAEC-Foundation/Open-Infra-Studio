@@ -1476,6 +1476,7 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
         let same = match k.as_str() {
             "verhang" => same_slope(o, n, after.fields.get("lengte")),
             "bron" => same_value(info.unit, without_caveat(o), without_caveat(n)),
+            key if crate::building_data::once_left_out_a_no(key) && o.is_empty() && crate::building_data::is_a_no(n) => true,
             _ => same_value(info.unit, o, n),
         };
         if same {
