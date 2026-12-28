@@ -2019,14 +2019,14 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.naar = b;
         if let Some((e0, e1)) = ends {
             for (p, e) in [(a, e0), (b, e1)] {
-                if !moved[p] {
-                    if let Some(r) = recorded[p] {
-                        if r.distance(e) > 1e-3 && net.putten[p].xy.distance(r) < 1e-3 {
-                            changes.push(t!("put {} verplaatst met de leiding ({} m)", "manhole {} moved with its pipe ({} m)", net.putten[p].naam, dec(r.distance(e), 2)));
-                            net.putten[p].xy = e;
-                            moved[p] = true;
-                        }
-                    }
+                let Some(away) = recorded[p].filter(|_| !moved[p]).map(|r| r.distance(e)).filter(|away| *away > 1e-3) else { continue };
+                let naam = &net.putten[p].naam;
+                if net.putten[p].bestaand && !l.bestaand {
+                    changes.push(t!("bestaande put {} blijft staan: het eind van leiding {}-{} lag er {} m vandaan en ligt er weer op", "existing manhole {} stays: the end of pipe {}-{} lay {} m away and is back on it", naam, van, naar, dec(away, 2)));
+                } else {
+                    changes.push(t!("put {} verplaatst met de leiding ({} m)", "manhole {} moved with its pipe ({} m)", naam, dec(away, 2)));
+                    net.putten[p].xy = e;
+                    moved[p] = true;
                 }
             }
         }
@@ -2258,14 +2258,21 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
     t
 }
 
+fn drawn_status(ctx: &Ctx, bestaand: bool) -> nlcs::Status {
+    match (bestaand, ctx.opt.nlcs.status) {
+        (true, _) => nlcs::Status::B,
+        (false, nlcs::Status::B) => nlcs::Status::N,
+        (false, status) => status,
+    }
+}
+
 fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> Result<(), String> {
     let reference = net.references.for_calculation()?;
     let (f, k) = (ctx.f, ctx.k);
     let tag = record(&[("riool", net.naam.clone()), ("rol", "label".into())]);
     let tag = Some(&tag);
-    let status = |existing: bool| if existing { nlcs::Status::B } else { ctx.opt.nlcs.status };
     for (i, l) in net.leidingen.iter().enumerate() {
-        let layer = |name: &str, el: Element| ctx.layer_in(status(l.bestaand), "RI", name, el);
+        let layer = |name: &str, el: Element| ctx.layer_in(drawn_status(ctx, l.bestaand), "RI", name, el);
         let label_layer = |what: &str| layer(&label_object(l.stelsel, what), Element::T);
         let spec = layer(&l.nlcs_object(), Element::G)?;
         let (pa, pb) = (&net.putten[l.van], &net.putten[l.naar]);
@@ -2301,8 +2308,8 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         }
     }
     for (i, p) in net.putten.iter().enumerate() {
-        let label_layer = |s: Stelsel, what: &str| ctx.layer_in(status(p.bestaand), "RI", &label_object(s, what), Element::T);
-        let spec = ctx.layer_in(status(p.bestaand), "RI", &put_object(p.stelsel), Element::G)?;
+        let label_layer = |s: Stelsel, what: &str| ctx.layer_in(drawn_status(ctx, p.bestaand), "RI", &label_object(s, what), Element::T);
+        let spec = ctx.layer_in(drawn_status(ctx, p.bestaand), "RI", &put_object(p.stelsel), Element::G)?;
         let c = ctx.drawn_at(p.xy);
         let data = put_record(ctx, net, i, g.referentie, &reference);
         let dir = net
@@ -2913,16 +2920,26 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let new = net.putten.len() - 1;
         let len = a.distance(b);
         let between = l.bob_at(t * len, len);
-        let part = |van, naar, bob_van, bob_naar, length, supply| {
+        let whole = net.naam_leiding(i);
+        let part = |van, naar, bob_van, bob_naar, bob_geschat, length, supply| {
             let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, ..Drawn::new(bobs, length) });
-            Leiding { van, naar, bob_van, bob_naar, bestaand: false, end_was_measured: false, drawn, ..l.clone() }
+            Leiding { van, naar, bob_van, bob_naar, bob_geschat, end_was_measured: false, drawn, ..l.clone() }
         };
-        net.leidingen[i] = part(l.van, new, l.bob_van, between, t * len, net.supply(i));
-        net.leidingen.push(Leiding { end_was_measured: l.end_was_measured, ..part(new, l.naar, between, l.bob_naar, (1.0 - t) * len, between) });
+        let [start_estimated, end_estimated] = l.bob_geschat;
+        net.leidingen[i] = part(l.van, new, l.bob_van, between, [start_estimated, true], t * len, net.supply(i));
+        net.leidingen.push(Leiding { end_was_measured: l.end_was_measured, ..part(new, l.naar, between, l.bob_naar, [true, end_estimated], (1.0 - t) * len, between) });
         g.leiding_handles.push(None);
         let auto = g.verhang_auto.get(i).copied().unwrap_or(true);
         g.verhang_auto.push(auto);
-        done.push(t!("put {} ingevoegd", "manhole {} inserted", name));
+        done.push(if l.bestaand {
+            t!(
+                "nieuwe put {} ingevoegd in bestaande leiding {}: beide delen blijven bestaand, met BOB {} en {} aan de einden; de BOB bij {} ({}) is daartussen geschat",
+                "new manhole {} inserted in existing pipe {}: both parts stay existing, with inverts {} and {} at the ends; the invert at {} ({}) is estimated in between",
+                name, whole, known_level(l.bob_van), known_level(l.bob_naar), name, known_level(between)
+            )
+        } else {
+            t!("put {} ingevoegd", "manhole {} inserted", name)
+        });
     }
     let put = match &w.put {
         Some(n) if w.invoegen.is_none() => Some(net.putten.iter().position(|p| p.naam == *n).ok_or_else(|| t!("PUTNR: geen put {} in {}", "PUTNR: no manhole {} in {}", n, net.naam))?),
@@ -3351,7 +3368,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         out.put(&frame_t, [ctx.text([x - 1.0 * k, mid(3)], &dec(st[j], 2), 1.8, rot, &frame_t, tag)]);
         let low = [bob_in, bob_out].into_iter().flatten().reduce(f64::min).or(net.bob_laagst(p));
         if let (Some(low), Some(g)) = (low, put.maaiveld) {
-            let spec = ctx.layer("RI", &put_object(put.stelsel), Element::G)?;
+            let spec = ctx.layer_in(drawn_status(ctx, put.bestaand), "RI", &put_object(put.stelsel), Element::G)?;
             let r = put.straal() * f;
             out.put(&spec, [pl(vec![[x - r, gy(low) - 0.15 * v * f], [x + r, gy(low) - 0.15 * v * f], [x + r, gy(g)], [x - r, gy(g)]], true, &spec)]);
         }
@@ -3361,7 +3378,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         let pl_len = net.lengte(i);
         let (ra, rb) = (net.putten[l.van].straal(), net.putten[l.naar].straal());
         let (sa, sb) = (ra.min(pl_len / 2.0), (pl_len - rb).max(pl_len / 2.0));
-        let spec = ctx.layer("RI", &l.nlcs_object(), Element::G)?;
+        let spec = ctx.layer_in(drawn_status(ctx, l.bestaand), "RI", &l.nlcs_object(), Element::G)?;
         let d = l.d();
         if let (Some(za), Some(zb)) = (l.bob_at(sa, pl_len), l.bob_at(sb, pl_len)) {
             out.put(&spec, [pl(vec![[gx(st[j] + sa), gy(za)], [gx(st[j] + sb), gy(zb)]], false, &spec), pl(vec![[gx(st[j] + sa), gy(za + d)], [gx(st[j] + sb), gy(zb + d)]], false, &spec)]);
