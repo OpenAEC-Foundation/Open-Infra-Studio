@@ -136,6 +136,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
     let mut seen: HashSet<uuid::Uuid> = HashSet::new();
     let mut times = HashMap::new();
     let mut outgrown: Vec<(Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
+    let mut standing: Vec<Handle> = Vec::new();
     let (mut skipped, mut called_combined, mut without_status, mut kept_as_drawn) = (0usize, 0usize, 0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
         if !layers.iter().any(|layer| layer.name == s.name) {
@@ -171,6 +172,7 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             }
             if !drawn.is_empty() && !outgrows {
                 skipped += 1;
+                standing.extend(there.iter().map(|e| e.common().handle));
                 called_combined += usize::from(!now.name.contains("-RI-GWA") && drawn.iter().any(|e| e.common().layer.contains("-RI-GWA")));
                 continue;
             }
@@ -266,7 +268,11 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         let kept: Vec<&std::ops::Range<usize>> = outgrown.iter().filter(|(old, _)| !old.iter().all(|(h, _)| removed.contains(h))).map(|(_, new)| new).collect();
         let completed = outgrown.len() - kept.len();
         let entities: Vec<EntityType> = entities.into_iter().enumerate().filter(|(i, _)| !kept.iter().any(|r| r.contains(i))).map(|(_, e)| e).collect();
-        Ok((bridge::add_imported_entities(label, "GWSW", entities, crate::gis::crs::position("EPSG:28992", &site.crs))?, completed))
+        let written = bridge::add_imported_entities(label, "GWSW", entities, crate::gis::crs::position("EPSG:28992", &site.crs))?;
+        if !written.drawn.is_empty() {
+            bridge::note_as_shared(label, "GWSW", standing);
+        }
+        Ok((written, completed))
     })?;
     bridge::show_project_area();
     crate::civiel::api::note("aangevuld", completed);

@@ -151,6 +151,7 @@ impl PluginRequestSender for Drawing {
                 PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities, count, next_offset: None }))
             }
             PluginRequest::ReadXRecord { .. } => PluginResponse::XRecordEntries(Ok(Vec::new())),
+            PluginRequest::ListXRecords { .. } => PluginResponse::XRecordNames(Ok(Vec::new())),
             PluginRequest::UpdateXRecord { .. } => {
                 PluginResponse::XRecordUpdateResult(Ok(Handle::from(1002u64)))
             }
