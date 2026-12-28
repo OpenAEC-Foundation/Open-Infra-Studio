@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::entities::{BoundaryEdge, BoundaryPath, Hatch, H
 use ocs_plugin_api::host::codec::{EntityType, Vector2};
 use uuid::Uuid;
 
-use super::{status_word, Looks, Standard, View};
+use super::{spots, status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
 use crate::sources::form::pieces;
@@ -20,6 +20,8 @@ pub enum Placed {
     Lines(Vec<Vec<XY>>),
     Areas(Vec<Vec<Vec<XY>>>),
 }
+
+pub const LIFT_ABOVE_A_LINE: f64 = 0.8;
 
 pub struct Drawn {
     pub layer: LayerSpec,
@@ -116,7 +118,7 @@ fn label(kind: &Kind, words: &str, turn: Option<f64>, placed: &Placed, layer: &L
             let (mid, a) = crate::emit::label_spot(longest)?;
             let r = crate::emit::readable(a);
             let side = if kind.shape == Shape::Area { a } else { r };
-            let lift = height * 0.8;
+            let lift = height * LIFT_ABOVE_A_LINE;
             ([mid[0] - side.sin() * lift, mid[1] + side.cos() * lift], r, false)
         }
         Placed::Areas(polygons) => {
@@ -440,7 +442,7 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
         let Some((_, tag)) = crate::identity::view_of(v) else { continue };
         let (n, layer) = match tag.as_str() {
             "label" => {
-                let Some(made) = labels.first() else {
+                let Some(first) = labels.first() else {
                     let mut n = v.clone();
                     if let EntityType::Text(t) = &mut n {
                         t.value.clear();
@@ -450,8 +452,12 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
                     }
                     continue;
                 };
+                let marks = crate::identity::marks_of(v);
+                let stays_in_line = marks.as_ref().zip(spot(v)).is_some_and(|(m, p)| !m.hand && (near(a, m.of) || !near(p, m.at)));
+                let lines = if stays_in_line { spots::lines_below(v, &first.entity) } else { 0 };
+                let made = Drawn { layer: first.layer.clone(), entity: spots::lowered(&first.entity, lines) };
                 let rule = spot(&made.entity).unwrap_or(a);
-                let n = match (crate::identity::marks_of(v), spot(v)) {
+                let n = match (marks, spot(v)) {
                     (Some(m), Some(p)) => {
                         let (to, by_rule) = if near(p, m.at) {
                             if m.hand { (plus(a, m.at, m.of), false) } else { (rule, true) }

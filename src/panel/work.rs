@@ -86,7 +86,10 @@ pub fn set(host: &mut dyn HostApi, layer: Layer) {
     chosen::expect(&mut PANEL.lock().unwrap(), &row.property, shown.clone(), layer);
     spawn(Some(host), tr("Wijzigen…", "Changing…").into(), move |_| {
         let what = if row.property == change::STATUS { change::Set::Status(raw) } else { change::Set::Property(row.property.clone(), raw) };
-        let outcome = in_drawing(|| change::set(&ids, what, layer)).map(|_| format!("{}: {shown}, {as_what}.", row.name));
+        let outcome = in_drawing(|| change::set(&ids, what, layer)).map(|(done, _)| {
+            let left_out = change::left_out(done["left_out"].as_array().map_or(0, Vec::len)).map(|says| format!(" {says}."));
+            format!("{}: {shown}, {as_what}.{}", row.name, left_out.unwrap_or_default())
+        });
         Box::new(move |panel: &mut Panel| {
             if outcome.is_ok() {
                 panel.typed.clear();

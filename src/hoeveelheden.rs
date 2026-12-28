@@ -410,20 +410,18 @@ struct EdgeLine<'a> {
 }
 
 impl Course {
-    fn of(line: &EntityType, lines_in_3d: &HashMap<u64, EdgeLine>) -> Option<Course> {
+    fn of(line: &EntityType, drawn_in_order: &BTreeMap<u64, Option<EdgeLine>>) -> Option<Course> {
         let drawn = Alignment::from_entity(line)?;
         let slack = 1e-5 * drawn.length();
         let points: Vec<[f64; 2]> = drawn.seg_starts().into_iter().chain([drawn.length()]).map(|s| drawn.at(s).0).collect();
         let apart = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| distance(*p, *q) > slack);
-        let own = line.common().handle.value();
-        let before = (1..own).map_while(|n| lines_in_3d.get(&(own - n)));
-        let after = (1..u64::MAX - own).map_while(|n| lines_in_3d.get(&(own + n)));
-        let mut edges: Vec<&EdgeLine> = before.collect();
-        edges.reverse();
-        edges.extend(after);
-        edges.retain(|edge| apart(&edge.points, &points));
-        let left_and_right = edges.iter().enumerate().find_map(|(i, left)| edges[i + 1..].iter().find(|right| right.layer == left.layer && apart(&left.points, &right.points)).map(|right| (left, right)));
         let square_to = |a: [f64; 2], b: [f64; 2]| (b[1] - a[1]).atan2(b[0] - a[0]) + FRAC_PI_2;
+        let own = line.common().handle.value();
+        let mut edges: Vec<&EdgeLine> = drawn_in_order.range(..own).rev().map_while(|(_, edge)| edge.as_ref()).collect();
+        edges.reverse();
+        edges.extend(drawn_in_order.range(own + 1..).map_while(|(_, edge)| edge.as_ref()));
+        edges.retain(|edge| apart(&edge.points, &points) && mostly_lies_square_to(&points, &edge.points.iter().zip(&points).map(|(edge, point)| square_to(*point, *edge)).collect::<Vec<_>>()));
+        let left_and_right = edges.iter().enumerate().find_map(|(i, left)| edges[i + 1..].iter().find(|right| right.layer == left.layer && apart(&left.points, &right.points)).map(|right| (left, right)));
         let heading = |i: usize| match left_and_right {
             Some((left, right)) => Some(Heading::Along(square_to(left.points[i], right.points[i]))),
             None => edges.first().map(|edge| Heading::AlongOrBack(square_to(points[i], edge.points[i]))),
@@ -486,15 +484,30 @@ impl Course {
     }
 }
 
+fn mostly_lies_square_to(points: &[[f64; 2]], headings: &[f64]) -> bool {
+    const SPIRAL_LEANS_PER_TURN: f64 = 0.4;
+    const NEARLY: f64 = 2e-3;
+    let within_half_a_turn = |angle: f64| angle.sin().atan2(angle.cos()).abs();
+    let square = points.windows(2).zip(headings.windows(2)).filter(|(ends, headings)| {
+        let chord = (ends[1][1] - ends[0][1]).atan2(ends[1][0] - ends[0][0]);
+        let leans = within_half_a_turn(headings[0] + headings[1] - 2.0 * chord);
+        leans <= SPIRAL_LEANS_PER_TURN * within_half_a_turn(headings[1] - headings[0]) + NEARLY
+    });
+    2 * square.count() >= headings.len() - 1
+}
+
 fn along_a_counted_axis(doc: &CadDocument, axes: &[(Handle, Alignment)], drawn_again: &[(&EntityType, Option<Handle>)], unit: f64) -> HashSet<Handle> {
     let (of_a_counted_axis, others): (Vec<_>, Vec<_>) = drawn_again.iter().partition(|(_, made_for)| axes.iter().any(|(axis, _)| Some(*axis) == *made_for));
-    let lines_in_3d: HashMap<u64, EdgeLine> = if others.is_empty() || axes.is_empty() {
-        HashMap::new()
-    } else {
-        let beside = doc.model_space_entities().filter(|e| !on_the_axis_layer(e) && crate::object_data::data(e).is_empty());
-        beside.filter_map(|e| if let EntityType::Polyline3D(line) = e { Some((line.common.handle.value(), EdgeLine { layer: &line.common.layer, points: line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect() })) } else { None }).collect()
+    let edge_line = |e: &EntityType| match e {
+        EntityType::Polyline3D(line) if !on_the_axis_layer(e) && crate::object_data::data(e).is_empty() => Some(line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect()),
+        _ => None,
     };
-    let along = others.into_iter().filter(|(line, _)| Course::of(line, &lines_in_3d).is_some_and(|course| axes.iter().any(|(_, axis)| course.follows(axis, unit))));
+    let drawn_in_order: BTreeMap<u64, Option<EdgeLine>> = if others.is_empty() || axes.is_empty() {
+        BTreeMap::new()
+    } else {
+        doc.model_space_entities().map(|e| (e.common().handle.value(), edge_line(e).map(|points| EdgeLine { layer: &e.common().layer, points }))).collect()
+    };
+    let along = others.into_iter().filter(|(line, _)| Course::of(line, &drawn_in_order).is_some_and(|course| axes.iter().any(|(_, axis)| course.follows(axis, unit))));
     of_a_counted_axis.into_iter().chain(along).map(|(line, _)| line.common().handle).collect()
 }
 

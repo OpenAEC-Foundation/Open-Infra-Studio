@@ -741,7 +741,7 @@ impl Letters {
     }
 }
 
-fn letter_widths(text: &str) -> f64 {
+pub(crate) fn letter_widths(text: &str) -> f64 {
     text.chars().map(|c| match c {
         '…' | '—' | '@' | '%' | 'W' | '\u{1100}'..='\u{115f}' | '\u{2e80}'.. => 1.4,
         'm' | 'w' | '&' | '©' | '®' | 'M' => 1.25,
