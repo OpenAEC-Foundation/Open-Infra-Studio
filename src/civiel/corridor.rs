@@ -996,40 +996,109 @@ impl Tilt {
         (s >= self.from && s <= self.to).then(|| self.start + (self.end - self.start) * along)
     }
 
-    fn full_from(&self) -> f64 {
-        if self.start.abs() >= self.end.abs() { self.from } else { self.to }
+    fn slope(&self) -> f64 {
+        (self.end - self.start) / (self.to - self.from)
     }
 
-    fn full_until(&self) -> f64 {
-        if self.end.abs() >= self.start.abs() { self.to } else { self.from }
-    }
-
-    fn turns_against(&self, other: &Tilt) -> bool {
-        (self.start + self.end) * (other.start + other.end) < 0.0
-    }
-
-    fn level_before(&self, next: &Tilt, runoff: f64) -> f64 {
-        let earliest = if self.end == 0.0 { self.to.min(next.from - runoff * next.start.abs()) } else { self.to };
-        let latest = if next.start == 0.0 { next.from.max(self.to + runoff * self.end.abs()) } else { next.from };
-        ((self.full_until() + next.full_from()) / 2.0).clamp(earliest, latest)
+    fn meets(&self, other: &Tilt) -> Option<f64> {
+        let apart = other.start - self.start - other.slope() * other.from + self.slope() * self.from;
+        let s = apart / (self.slope() - other.slope());
+        (s.is_finite() && self.at(s).is_some() && other.at(s).is_some()).then_some(s)
     }
 }
 
-struct Superelevation(Vec<Tilt>);
+struct Bend(Vec<(f64, f64)>);
+
+impl Bend {
+    fn of(from: f64, pieces: &[(f64, &Seg)]) -> Self {
+        let is_arc = |piece: &&(f64, &Seg)| matches!(piece.1, Seg::Arc { .. });
+        let tightest = |run: &[(f64, &Seg)]| run.iter().flat_map(|(_, seg)| [seg.curvature(0.0), seg.curvature(seg.length())]).fold(0.0, |most: f64, k| most.max(k.abs()));
+        let mut points = Vec::new();
+        let mut to = from;
+        for run in pieces.chunk_by(|a, b| is_arc(&a) == is_arc(&b)) {
+            let full = tightest(run);
+            for (length, seg) in run {
+                let share = |s: f64| if is_arc(&&run[0]) { seg.curvature(0.0).signum() } else { seg.curvature(s) / full };
+                points.extend([(to, share(0.0)), (to + length, share(seg.length()))]);
+                to += length;
+            }
+        }
+        let most = |part: &[(f64, f64)]| part.iter().fold(0.0, |most: f64, p| most.max(p.1.abs()));
+        Self((0..points.len()).map(|i| (points[i].0, most(&points[..=i]).min(most(&points[i..])).copysign(points[i].1))).collect())
+    }
+
+    fn first(&self) -> (f64, f64) {
+        self.0[0]
+    }
+
+    fn last(&self) -> (f64, f64) {
+        self.0[self.0.len() - 1]
+    }
+
+    fn full(&self) -> (f64, f64) {
+        let full: Vec<f64> = self.0.iter().filter(|p| p.1.abs() == 1.0).map(|p| p.0).collect();
+        (full[0], full[full.len() - 1])
+    }
+
+    fn turns_against(&self, other: &Bend) -> bool {
+        self.0.iter().any(|p| other.0.iter().any(|q| p.1 * q.1 < 0.0))
+    }
+
+    fn level_before(&self, next: &Bend, runoff: f64) -> f64 {
+        let ((to, end), (from, start)) = (self.last(), next.first());
+        let earliest = if end == 0.0 { to.min(from - runoff * start.abs()) } else { to };
+        let latest = if start == 0.0 { from.max(to + runoff * end.abs()) } else { from };
+        ((self.full().1 + next.full().0) / 2.0).clamp(earliest, latest)
+    }
+
+    fn end_by(&mut self, s: f64) {
+        if s < self.last().0 {
+            let full = self.full().1;
+            self.0.retain(|p| p.0 <= full);
+            self.0.push((s, 0.0));
+        }
+    }
+
+    fn start_from(&mut self, s: f64) {
+        if s > self.first().0 {
+            let full = self.full().0;
+            self.0.retain(|p| p.0 >= full);
+            self.0.insert(0, (s, 0.0));
+        }
+    }
+
+    fn tilts(&self) -> impl Iterator<Item = Tilt> + '_ {
+        self.0.windows(2).map(|w| Tilt { from: w[0].0, to: w[1].0, start: w[0].1, end: w[1].1 }).filter(|t| t.to > t.from)
+    }
+}
+
+struct ShortRunoff {
+    s: f64,
+    length: f64,
+}
+
+struct Superelevation {
+    tilts: Vec<Tilt>,
+    short: Vec<ShortRunoff>,
+}
 
 impl Superelevation {
     fn along(al: &Alignment, f: f64, runoff: f64) -> Self {
-        let mut tilts = Self::in_bends(al, f);
+        let mut bends = Self::bends(al, f);
         let mut level = Vec::new();
-        for i in 1..tilts.len() {
-            let (bend, next) = (tilts[i - 1], tilts[i]);
-            if bend.turns_against(&next) {
-                let s = bend.level_before(&next, runoff);
-                tilts[i - 1].to = bend.to.min(s);
-                tilts[i].from = next.from.max(s);
+        let mut short = Vec::new();
+        for i in 1..bends.len() {
+            if bends[i - 1].turns_against(&bends[i]) {
+                let s = bends[i - 1].level_before(&bends[i], runoff);
+                bends[i - 1].end_by(s);
+                bends[i].start_from(s);
                 level.push(s);
+                let ((to, end), (from, start)) = (bends[i - 1].last(), bends[i].first());
+                let cut_off = [(s - to, end), (from - s, start)].into_iter().filter(|(room, share)| *room < runoff * share.abs() - 1e-6);
+                short.extend(cut_off.map(|(length, _)| length).reduce(f64::min).map(|length| ShortRunoff { s, length }));
             }
         }
+        let mut tilts: Vec<Tilt> = bends.iter().flat_map(Bend::tilts).collect();
         let runoffs: Vec<Tilt> = tilts
             .iter()
             .flat_map(|bend| {
@@ -1043,33 +1112,38 @@ impl Superelevation {
             .filter(|t| t.to > t.from)
             .collect();
         tilts.extend(runoffs);
-        Self(tilts)
+        Self { tilts, short }
     }
 
-    fn in_bends(al: &Alignment, f: f64) -> Vec<Tilt> {
-        let arc = |i: usize| match al.segs.get(i) {
-            Some(Seg::Arc { sweep, .. }) => sweep.signum(),
-            _ => 0.0,
+    fn bends(al: &Alignment, f: f64) -> Vec<Bend> {
+        const STRAIGHT: f64 = 1e-12;
+        let ends = |seg: &Seg| [seg.curvature(0.0), seg.curvature(seg.length())];
+        let bends_on = |a: &Seg, b: &Seg| {
+            let (end, start) = (ends(a)[1], ends(b)[0]);
+            end.abs() > STRAIGHT && start.abs() > STRAIGHT && end * start > 0.0
         };
-        let mut to = 0.0;
+        let pieces: Vec<(f64, &Seg)> = al.segs.iter().map(|seg| (seg.length() / f, seg)).collect();
+        let mut from = 0.0;
         let mut bends = Vec::new();
-        for (i, seg) in al.segs.iter().enumerate() {
-            let from = to;
-            to += seg.length() / f;
-            match seg {
-                Seg::Arc { .. } => bends.push(Tilt { from, to, start: arc(i), end: arc(i) }),
-                Seg::Spiral { k0, k1, .. } if *k0 != 0.0 || *k1 != 0.0 => {
-                    let share = |k: f64, beside: f64| if k * beside > 0.0 { beside } else { k / k0.abs().max(k1.abs()) };
-                    bends.push(Tilt { from, to, start: share(*k0, arc(i.wrapping_sub(1))), end: share(*k1, arc(i + 1)) });
-                }
-                _ => {}
+        for run in pieces.chunk_by(|a, b| bends_on(a.1, b.1)) {
+            if ends(run[0].1).iter().any(|k| k.abs() > STRAIGHT) {
+                bends.push(Bend::of(from, run));
             }
+            from += run.iter().map(|piece| piece.0).sum::<f64>();
         }
         bends
     }
 
     fn share(&self, s: f64) -> Option<f64> {
-        self.0.iter().filter_map(|t| t.at(s)).reduce(|best, share| if share.abs() > best.abs() { share } else { best })
+        self.tilts.iter().filter_map(|t| t.at(s)).reduce(|best, share| if share.abs() > best.abs() { share } else { best })
+    }
+
+    fn turning_points(&self) -> Vec<f64> {
+        const BESIDE: f64 = 1e-3;
+        let ends = self.tilts.iter().flat_map(|t| [t.from, t.to]);
+        let crossings = self.tilts.iter().enumerate().flat_map(|(i, t)| self.tilts[i + 1..].iter().filter_map(|other| t.meets(other)));
+        let share = |s: f64| self.share(s).map_or(0.0, f64::abs);
+        ends.chain(crossings).filter(|s| (share(s - BESIDE) + share(s + BESIDE) - 2.0 * share(*s)).abs() > 1e-9).collect()
     }
 }
 
@@ -1586,7 +1660,14 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let was = super::LaidOn::of(doc.model_space_entities().filter(|e| super::data_value(e, "corridor").as_deref() == Some(corridor.as_str()) && super::data_value(e, "as_handle").is_none_or(|h| h == axis_hex)));
     let terrains = super::levering::Terrains::of(&doc);
     let mut ground = Maaiveld::find_again(&ctx, &terrains, &was.or(super::graaf::laid_along(axis_h)?))?;
-    let mut stations: Vec<f64> = al.stations(req.every.max(0.5) * f, true).into_iter().map(|s| s / f).collect();
+    let superelevation = Superelevation::along(&al, f, asm.runoff);
+    let every = req.every.max(0.5);
+    let mut stations: Vec<f64> = al.stations(every * f, true).into_iter().map(|s| s / f).collect();
+    if asm.superelevation > 0.0 {
+        stations.extend(superelevation.turning_points().into_iter().filter(|s| *s > 0.0 && *s < len_m));
+        stations.sort_by(f64::total_cmp);
+        stations.dedup_by(|a, b| (*a - *b).abs() < every * 1e-3);
+    }
     let (lo, hi) = asked_stretch(&al, len_m, req.from, req.to);
     if hi - lo < 0.5 {
         return Err(trf!("VAN/TOT: geen bereik op de as ({} tot {})", "VAN/TOT: no range on the alignment ({} to {})", station(al.start), station(al.start + len_m)));
@@ -1616,7 +1697,6 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     };
     progress(trf!("Corridor: {} dwarsprofielen ({}) …", "Corridor: {} cross sections ({}) …", stations.len(), ground.label()));
     let reach = asm.half_width() + asm.reach + 10.0;
-    let superelevation = Superelevation::along(&al, f, asm.runoff);
     let mut sections = Vec::with_capacity(stations.len());
     let mut skipped = 0;
     for (i, s) in stations.iter().enumerate() {
@@ -2088,6 +2168,21 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     if !touching.is_empty() {
         super::api::note("overlappende_corridors", touching.iter().map(|r| [al.start + r.span().0, al.start + r.span().1]).collect::<Vec<_>>());
     }
+    let short: Vec<&ShortRunoff> = superelevation.short.iter().filter(|r| asm.superelevation > 0.0 && r.s > lo && r.s < hi).collect();
+    if !short.is_empty() {
+        const NAMED: usize = 5;
+        let mut named: Vec<String> = short.iter().take(NAMED).map(|r| format!("{} ({} m)", station(al.start + r.s), num(r.length, 1))).collect();
+        if short.len() > NAMED {
+            named.push(trf!("en nog {}", "and {} more", short.len() - NAMED));
+        }
+        overlap_t.push_str(&trf!(
+            " Let op: tussen twee bochten de andere kant op past de uitrol van {} m niet, dus de verkanting draait daar sneller om: {}.",
+            " Note: between two opposite bends there is no room for the runoff of {} m, so the crossfall turns over faster there: {}.",
+            num(asm.runoff, 0),
+            named.join(", ")
+        ));
+        super::api::note("korte_uitrol", short.iter().map(|r| serde_json::json!({"station": al.start + r.s, "lengte_m": r.length})).collect::<Vec<_>>());
+    }
     let unknown_t = match unknown {
         Some(n) => {
             super::api::note("niet_vervangen", corridor.clone());
@@ -2208,6 +2303,12 @@ mod tests {
         for (beside, share) in [(-10.0, 1.0), (-5.0, 0.5), (0.0, 0.0), (5.0, -0.5), (10.0, -1.0)] {
             assert!((along.share(middle + beside).unwrap() - share).abs() < 1e-9, "{beside}");
         }
+        assert!(along.turning_points().iter().any(|s| (s - middle).abs() < 1e-9));
+        let arc = |r: f64| Seg::Arc { c: [0.0, 0.0], r, a0: 0.0, sweep: 60.0 / r };
+        let spiral = |from: f64, to: f64| Seg::Spiral { a: [0.0, 0.0], dir: 0.0, len: 40.0, k0: 1.0 / from, k1: 1.0 / to };
+        let ever_tighter = Alignment { name: String::new(), start: 0.0, segs: vec![arc(600.0), spiral(600.0, 300.0), spiral(300.0, 200.0), arc(200.0)] };
+        let along = Superelevation::along(&ever_tighter, 1.0, 30.0);
+        assert!((0..=200).all(|s| along.share(f64::from(s)) == Some(1.0)));
     }
 
     #[test]
