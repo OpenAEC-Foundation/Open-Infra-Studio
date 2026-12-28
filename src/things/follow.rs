@@ -1117,7 +1117,9 @@ fn write_views(tab: u64, label: Option<&str>, layers: Vec<crate::nlcs::LayerSpec
     let added = match label {
         Some(label) => bridge::with_import_undo(label, || {
             bridge::entity_batches(update.clone(), |batch| bridge::update_drawn_in_place(label, batch).map(|_| ()))?;
-            bridge::replace_view_parts(label, remove, add.clone())
+            let added = bridge::replace_view_parts(label, remove, add.clone())?;
+            super::views::beneath::lay_written_fills_beneath(add.iter().zip(added.iter().copied()));
+            Ok(added)
         }),
         None => bridge::follow_views(update.clone(), add.clone(), remove),
     }.inspect_err(|_| stale(tab))?;

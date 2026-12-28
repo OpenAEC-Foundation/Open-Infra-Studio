@@ -1087,7 +1087,7 @@ pub(crate) fn request(req: PluginRequest) -> Result<PluginResponse, String> {
 
 fn request_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
     match &req {
-        PluginRequest::AddEntity(_) | PluginRequest::AddEntities(_) => {
+        PluginRequest::AddEntity(_) | PluginRequest::AddEntities(_) | PluginRequest::SetDrawOrder { .. } => {
             return with_writes_held(|| {
                 let left = into_model_space(t)?;
                 let sent = send_on(t, req);
@@ -2177,6 +2177,13 @@ fn remove_view_parts(remove: &[Handle]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn set_draw_order(handles: Vec<Handle>, placement: ocs_plugin_api::host::DrawOrderPlacement) -> Result<(), String> {
+    match request(PluginRequest::SetDrawOrder { handles, placement })? {
+        PluginResponse::SetDrawOrderResult(placed) => placed,
+        other => Err(format!("SetDrawOrder: {other:?}")),
+    }
 }
 
 pub(crate) fn replace_view_parts(label: &str, remove: &[Handle], add: Vec<EntityType>) -> Result<Vec<Handle>, String> {

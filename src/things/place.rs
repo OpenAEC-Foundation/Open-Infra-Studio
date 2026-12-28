@@ -998,6 +998,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             burst.entities.append(&mut t.views);
         }
     }
+    burst.entities.sort_by_key(|e| !super::views::beneath::is_a_fill(e));
     let count = burst.entities.len();
     let mut list: Vec<String> = bridge::xrecords_list(&path(DELIVERY_PATH))?
         .into_iter()
@@ -1089,7 +1090,6 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
             }
             None => BTreeMap::new(),
         };
-        drop(doc);
         let drawn: Vec<(Uuid, Vec<Handle>)> = ids.iter().filter_map(|id| index.get(id).map(|h| (*id, h.clone()))).collect();
         let landed: usize = drawn.iter().map(|(_, h)| h.len()).sum();
         let journaled = head.first().and_then(|(_, e)| e.first()).and_then(|e| e.value.as_i32()) == Some(change.seq as i32 + 1);
@@ -1098,7 +1098,10 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         if !whole {
             back.replaced = std::mem::take(&mut made_room);
             back.removes = drawn.iter().flat_map(|(_, h)| h.iter().copied()).collect();
+        } else {
+            super::views::beneath::lay_fills_beneath(&drawn.iter().flat_map(|(_, h)| h.iter().copied()).collect(), &doc);
         }
+        drop(doc);
         outcome = Some((drawn, marked, part, landed, journaled));
         Ok((!whole).then_some(back))
     })?;
