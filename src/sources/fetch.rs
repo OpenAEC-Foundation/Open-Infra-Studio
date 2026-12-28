@@ -1076,6 +1076,9 @@ impl<'a> Server<'a> {
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
             };
+            if let (Some(heard), Some(_)) = (&*self.heard.borrow(), error.status) {
+                heard.answers().any = true;
+            }
             attempt += 1;
             if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
                 return Err(error.into());
@@ -1114,20 +1117,7 @@ impl<'a> Server<'a> {
         self.each(jobs, |server, job| server.get(&url(job)), settle)
     }
 
-    pub fn each<Job: Send>(&self, jobs: Vec<Job>, get: impl Fn(&Server, &Job) -> Result<http::Fetched, Fault> + Sync, settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
-        let Some(heard) = self.heard.borrow().clone().filter(|heard| heard.silence().is_none()) else { return self.each_asked(jobs, get, settle) };
-        self.heard.replace(None);
-        let noted = |server: &Server, job: &Job| {
-            let answer = get(server, job);
-            heard.note(&answer);
-            answer
-        };
-        let settled = self.each_asked(jobs, noted, settle);
-        self.heard.replace(Some(heard.clone()));
-        settled
-    }
-
-    fn each_asked<Job: Send>(&self, jobs: Vec<Job>, get: impl Fn(&Server, &Job) -> Result<http::Fetched, Fault> + Sync, mut settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
+    pub fn each<Job: Send>(&self, jobs: Vec<Job>, get: impl Fn(&Server, &Job) -> Result<http::Fetched, Fault> + Sync, mut settle: impl FnMut(Job, Result<http::Fetched, Fault>) -> Result<(), Fault>) -> Result<(), Fault> {
         if !self.gap.is_zero() || jobs.len() < 2 {
             return jobs.into_iter().try_for_each(|job| {
                 let answer = get(self, &job);
