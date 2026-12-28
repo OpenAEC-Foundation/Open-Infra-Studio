@@ -5,7 +5,6 @@ use serde_json::Value as Json;
 use crate::gis::crs::{self, Accuracy};
 use crate::lang::tr;
 
-const ENOUGH: usize = 20_000;
 const BY_CHANCE_AT_MOST: f64 = 0.05;
 const WORTH_TELLING: f64 = 0.01;
 const LEVELS_NAMED: usize = 3;
@@ -38,30 +37,23 @@ fn each_point(coordinates: &Json, seen: &mut dyn FnMut([f64; 2])) {
     }
 }
 
-fn sampled(features: &[&Json]) -> Vec<[f64; 2]> {
-    let mut sample = Vec::new();
-    for feature in features {
-        if sample.len() >= ENOUGH {
-            break;
-        }
-        each_point(&feature["geometry"]["coordinates"], &mut |p| sample.push(p));
-    }
-    sample
+fn points<'a>(features: impl Iterator<Item = &'a Json>) -> Vec<[f64; 2]> {
+    let mut found = Vec::new();
+    features.for_each(|feature| each_point(&feature["geometry"]["coordinates"], &mut |p| found.push(p)));
+    found
 }
 
 pub fn metres(features: &[Json], system: &str) -> f64 {
-    crs::rounding(&sampled(&features.iter().collect::<Vec<_>>()), system)
+    crs::rounding(&points(features.iter()), system)
 }
 
 impl Written {
-    fn of(row: usize, feature: &Json, as_fine_as_most: usize) -> Option<Written> {
+    fn of(row: usize, feature: &Json) -> Option<Written> {
         let mut found: Option<Written> = None;
         each_point(&feature["geometry"]["coordinates"], &mut |at| {
             let written = found.get_or_insert(Written { decimals: 0, vertices: 0, row, at });
             written.vertices = written.vertices.saturating_add(1);
-            if written.decimals < as_fine_as_most {
-                written.decimals = written.decimals.max(crs::decimals(at));
-            }
+            written.decimals = crs::decimals_with(written.decimals, at);
         });
         found
     }
@@ -73,10 +65,8 @@ impl Written {
 
 impl Rounded {
     pub fn of(features: &[&Json], system: &str, called: &dyn Fn(usize) -> Option<String>) -> Rounded {
-        let sample = sampled(features);
-        let as_fine_as_most = sample.iter().map(|p| crs::decimals(*p)).max().unwrap_or(0);
-        let written: Vec<Written> = features.iter().enumerate().filter_map(|(row, feature)| Written::of(row, feature, as_fine_as_most)).collect();
-        let metres = crs::rounding(&sample, system);
+        let written: Vec<Written> = features.iter().enumerate().filter_map(|(row, feature)| Written::of(row, feature)).collect();
+        let metres = crs::rounding(&points(features.iter().copied()), system);
         let finest = written.iter().map(|w| w.decimals).max().unwrap_or(0);
         let mut by_decimals: BTreeMap<usize, Vec<&Written>> = BTreeMap::new();
         written.iter().filter(|w| w.decimals < finest).for_each(|w| by_decimals.entry(w.decimals).or_default().push(w));

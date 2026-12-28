@@ -93,22 +93,26 @@ fn offered(form: &Form, kinds: &Kinds, area: Area, key: Option<&str>, together: 
             }
             Err(e) => return red(at(e.message())),
         }
-        let rounded = Rounded::of(&delivery.features.iter().collect::<Vec<_>>(), &delivery.crs, &|i| Some(series::called(form, &layer, &delivery.features[i])));
-        match reaches(form, &layer, &delivery, rounded.metres, &area) {
-            Err(e) => return red(at(e)),
-            Ok(Accuracy::Exact) => {}
-            Ok(accuracy) => {
-                let route = match form.meaning(&layer).and_then(|m| m.position.as_ref()) {
-                    Some(p) => format!("{} → {} ({} {}) → {}", delivery.crs, p.kept_in, p.published_by, tr("teruggedraaid", "undone"), area.crs),
-                    None => format!("{} → {}", delivery.crs, area.crs),
-                };
-                lines.push((TextStyle::Muted, at(rounded.beside(format!("{} {route}: {}.", tr("Ligging omgerekend", "Position converted"), accuracy.describe()), accuracy))));
-            }
-        }
         let outcome = match meaning::objects(form, &layer, kinds, &delivery.features) {
             Ok(o) => o,
             Err(e) => return red(at(e)),
         };
+        let accepted: Vec<&Json> = outcome.things.iter().map(|t| &delivery.features[t.row]).collect();
+        let rounded = Rounded::of(&accepted, &delivery.crs, &|i| Some(series::called(form, &layer, accepted[i])));
+        let accuracy = match reaches(form, &layer, &delivery, rounded.metres, &area) {
+            Ok(accuracy) => accuracy,
+            Err(e) => return red(at(e)),
+        };
+        if rounded.worst(accuracy) > 0.0 {
+            let converted = tr("Ligging omgerekend", "Position converted");
+            let position = match form.meaning(&layer).and_then(|m| m.position.as_ref()) {
+                Some(p) => format!("{converted} {} → {} ({} {}) → {}", delivery.crs, p.kept_in, p.published_by, tr("teruggedraaid", "undone"), area.crs),
+                None if crs::normalize(&delivery.crs) == crs::normalize(&area.crs) => format!("{}, {}", tr("Ligging zoals geleverd", "Position as delivered"), area.crs),
+                None => format!("{converted} {} → {}", delivery.crs, area.crs),
+            };
+            let position = if accuracy == Accuracy::Exact { position } else { format!("{position}: {}.", accuracy.describe()) };
+            lines.push((TextStyle::Muted, at(rounded.beside(position, accuracy))));
+        }
         let limited = delivery.short.iter().any(|s| matches!(s, fetch::Short::Limit { .. }));
         for short in &delivery.short {
             let ours = matches!(short, fetch::Short::Limit { .. }) || limited && matches!(short, fetch::Short::Fewer { .. });

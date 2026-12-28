@@ -693,15 +693,13 @@ fn step_of(decimals: usize) -> f64 {
 const MOST_DECIMALS: usize = 17;
 const LOST_IN_CALCULATION: f64 = 4.0 * f64::EPSILON;
 
-fn decimals_meant(value: f64) -> usize {
-    (0..MOST_DECIMALS).find(|decimals| {
-        let scale = 10f64.powi(*decimals as i32);
-        ((value * scale).round() / scale - value).abs() <= value.abs() * LOST_IN_CALCULATION
-    }).unwrap_or(MOST_DECIMALS)
+fn written_with(decimals: usize, value: f64) -> bool {
+    let scale = 10f64.powi(decimals as i32);
+    ((value * scale).round() / scale - value).abs() <= value.abs() * LOST_IN_CALCULATION
 }
 
-pub fn decimals(p: XY) -> usize {
-    p.into_iter().filter(|v| v.is_finite()).map(decimals_meant).max().unwrap_or(0)
+pub fn decimals_with(so_far: usize, p: XY) -> usize {
+    p.into_iter().filter(|v| v.is_finite()).fold(so_far, |found, v| (found..MOST_DECIMALS).find(|decimals| written_with(*decimals, v)).unwrap_or(MOST_DECIMALS))
 }
 
 pub fn written_to(decimals: usize, at: XY, code: &str) -> f64 {
@@ -712,7 +710,7 @@ pub fn rounding(points: &[XY], code: &str) -> f64 {
     if points.is_empty() {
         return 0.0;
     }
-    let written = step_of(points.iter().map(|p| decimals(*p)).max().unwrap_or(0));
+    let written = step_of(points.iter().fold(0, |found, p| decimals_with(found, *p)));
     let stored = |axis: usize| {
         let values = || points.iter().map(move |p| p[axis]).filter(|v| v.is_finite());
         let single = values().all(|v| (v as f32).to_string().parse::<f64>() == Ok(v));
