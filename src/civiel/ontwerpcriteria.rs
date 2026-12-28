@@ -374,7 +374,9 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
         pairs.retain(|(k, _)| k != KEY);
         pairs.push((KEY.to_string(), choice.text()));
         let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-        crate::bridge::register_object_data(h, record(&refs));
+        let mut with_choice = e.clone();
+        with_choice.common_mut().extended_data.upsert_record(record(&refs));
+        crate::bridge::update_drawn_in_place(crate::lang::tr("Ontwerpcriteria", "Design criteria"), vec![with_choice])?;
         let axis_name = super::data_value(e, "as").unwrap_or_else(|| ht.clone());
         on_axis = crate::lang::tr_format!(" Vastgelegd op {axis_name}.", " Stored on {axis_name}.");
     }
