@@ -209,7 +209,7 @@ fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result
     let (settled, mut said) = settle(form, &here, before.as_slice())?;
     let revision = if finished { revision_after(before.as_ref(), &settled) } else { form.revision };
     if revision != form.revision {
-        said.push(format!("{} · {} {revision}: {}", form.id, tr("bewaard als revision", "saved as revision"), tr("de inhoud is anders dan die van de versie die hier al stond. GIS_UPDATE biedt de verandering aan in tekeningen met deze bron.", "its content differs from the version that was already here. GIS_UPDATE offers the change in drawings with this source.")));
+        said.push(format!("{} · {} {revision}: {} {} {}", form.id, tr("bewaard als revision", "saved as revision"), tr("onder revision", "under revision"), form.revision, tr("stond hier al een andere inhoud. GIS_UPDATE biedt de verandering aan in tekeningen met deze bron.", "other content was already here. GIS_UPDATE offers the change in drawings with this source.")));
     }
     let as_written = revision == form.revision && settled.kind_names == form.kind_names && settled.digests_of_its_kinds() == form.digests_of_its_kinds();
     let kinds = install(&settled.kinds, &here)?;

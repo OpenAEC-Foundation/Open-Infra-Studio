@@ -217,11 +217,11 @@ fn draw_overlay(ctx: &Ctx, report: &Report) -> Result<(usize, HashMap<usize, Vec
             }
             Change::Changed | Change::Followed => {
                 let layer = if r.change == Change::Changed { &changed } else { &followed };
-                if let Some(s) = after {
-                    out.put(i, layer, lines(s, layer));
-                }
                 if let Some(s) = before {
                     out.put(i, &old, lines(s, &old));
+                }
+                if let Some(s) = after {
+                    out.put(i, layer, lines(s, layer));
                 }
                 if let (Some(m), Some(s)) = (r.moved, before) {
                     if let Some(c) = s.centre() {
@@ -289,7 +289,7 @@ pub fn message(o: &Outcome) -> String {
             lines.push(format!("— {} —", row.group));
             group = Some(&row.group);
         }
-        lines.push(format!("  {} {}{}", row.change.label(), row.called(), words(row)));
+        lines.push(format!("  {} {}{}{}", row.change.label(), row.called(), place(o, row), words(row)));
     }
     if listed.len() > LISTED {
         lines.push(format!("  … {} {}", listed.len() - LISTED, tr("meer in de CSV en het venster", "more in the CSV and the window")));
@@ -308,6 +308,11 @@ pub fn message(o: &Outcome) -> String {
         lines.push(colour_key(o));
     }
     lines.join("\n")
+}
+
+fn place(o: &Outcome, row: &compare::Row) -> String {
+    let there = o.report.before_state(row).or(o.report.after_state(row)).filter(|_| row.role == Role::Plain).and_then(State::centre);
+    there.map(|[x, y]| format!(" {} {:.0},{:.0}", tr("bij", "at"), x * o.f, y * o.f)).unwrap_or_default()
 }
 
 pub fn overlay_stays() -> &'static str {

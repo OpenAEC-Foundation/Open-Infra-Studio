@@ -2,6 +2,7 @@
 use crate::gis::raster;
 use crate::gis::servers::{MapServer, ServerKind};
 use crate::gis::site::Site;
+use crate::gis::tilegrid::TileGrid;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::image::{Asked, Pictured, Pictures};
@@ -33,18 +34,13 @@ fn map_server(server: &Server) -> MapServer {
 }
 
 impl Pictures for Reader {
-    fn finest(&self, server: &Server, site: &Site) -> Result<Option<f64>, Fault> {
-        Ok(raster::stated_pitch(server.caller(), site, &map_server(server))?)
+    fn grids(&self, server: &Server, _: &Site) -> Result<Vec<TileGrid>, Fault> {
+        Ok(vec![raster::xyz_grid(server.caller(), &map_server(server))?])
     }
 
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
-        let map = map_server(server);
-        let resolution = match asked.resolution {
-            Some(r) => r,
-            None => raster::xyz_map_resolution(server.caller(), asked.site, &map)?,
-        };
-        let opt = raster::Options { resolution, format: String::new(), confirmed_large: false };
-        Ok(raster::import_xyz(server.caller(), asked.placement, asked.site, &map, &opt, asked.out_dir, asked.progress)?.into())
+        let opt = raster::Options { resolution: asked.resolution, format: String::new(), confirmed_large: false };
+        Ok(raster::import_xyz(server.caller(), asked.placement, asked.site, &map_server(server), &opt, u32::MAX, asked.out_dir, asked.progress)?.into())
     }
 }
 
