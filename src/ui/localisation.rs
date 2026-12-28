@@ -8,7 +8,7 @@ impl App {
         let site = bridge::site();
         let before = site.as_ref().map_or(localisation::current(), |s| s.region);
         let mut region = before;
-        ui.add_enabled_ui(site.is_some(), |ui| {
+        ui.add_enabled_ui(site.is_some() && self.storing_site.is_none(), |ui| {
             egui::ComboBox::from_id_salt(("project-region", id))
                 .selected_text(region.label())
                 .show_ui(ui, |ui| {
@@ -18,17 +18,10 @@ impl App {
                 });
         });
         let Some(site) = site.filter(|_| before != region) else { return };
-        match bridge::save_site(&Site { region, region_chosen: true, ..site }) {
-            Ok(_) => {
-                self.draft.region = region;
-                self.draft.region_chosen = true;
-                self.ok(tr(
-                    "Projectregio opgeslagen in de tekening.",
-                    "Project region stored in the drawing.",
-                ));
-            }
-            Err(e) => self.err(e),
-        }
+        self.store_site(Site { region, region_chosen: true, ..site }, tr(
+            "Projectregio opgeslagen in de tekening.",
+            "Project region stored in the drawing.",
+        ));
     }
 
     pub(super) fn localisation_page(&mut self, ui: &mut egui::Ui) {

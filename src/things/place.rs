@@ -24,6 +24,7 @@ use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::fetch::{self, Area, Fault};
 use crate::sources::form::{Form, OWN_ID};
+use crate::sources::rounded::Rounded;
 use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
 
@@ -654,7 +655,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
-        transform.rounded_to(fetch::rounding(&delivery.features, &delivery.crs));
+        let read_from: Vec<&Json> = outcome.things.iter().map(|t| &delivery.features[t.row]).collect();
+        let rounded = Rounded::of(&read_from, &delivery.crs, &|i| source_of(&outcome.things[i], read_from[i]));
+        transform.rounded_to(rounded.metres);
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
         let mut seen = std::collections::BTreeMap::<&str, usize>::new();
@@ -781,9 +784,10 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         } else {
             format!("{} {}", tr("omgerekend naar het stelsel van de tekening,", "converted to the drawing's coordinate system,"), transform.accuracy().describe())
         });
-        let position = request.form.with_position_doubt(layer, position);
+        let position = request.form.with_position_doubt(layer, rounded.beside(position, transform.accuracy()));
+        let worst = accuracy.metres().max(rounded.worst(transform.accuracy()));
         report["position"] = json!({
-            "system_within_metres": accuracy.metres().is_finite().then(|| accuracy.metres()),
+            "system_within_metres": worst.is_finite().then_some(worst),
             "says": position,
         });
         report["datum"] = json!({

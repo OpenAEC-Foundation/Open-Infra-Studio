@@ -487,12 +487,13 @@ impl Course {
     fn has_a_section_at_every_change(&self, axis: &Alignment, unit: f64) -> bool {
         const SECTIONS_MERGE_WITHIN_M: f64 = 0.06;
         const SECTIONS_MERGE_WITHIN_INTERVAL: f64 = 1e-3;
+        const POINT_OF_INFLECTION: &str = "BP";
         let interval = self.sections.windows(2).map(|pair| distance(pair[0].point, pair[1].point)).fold(0.0, f64::max);
         let near = SECTIONS_MERGE_WITHIN_M * unit + SECTIONS_MERGE_WITHIN_INTERVAL * interval;
         let stations: Vec<f64> = self.sections.iter().map(|section| axis.station_offset(section.point).0).collect();
         let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
         let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        axis.marks().iter().filter(|mark| first < mark.s && mark.s < last).all(|mark| {
+        axis.marks().iter().filter(|mark| mark.code != POINT_OF_INFLECTION && first < mark.s && mark.s < last).all(|mark| {
             let change = axis.at(mark.s).0;
             self.sections.iter().any(|section| distance(section.point, change) <= near)
         })

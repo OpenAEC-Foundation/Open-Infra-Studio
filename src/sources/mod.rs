@@ -16,6 +16,7 @@ pub mod own_file;
 pub mod portals;
 pub mod propose;
 pub mod recognise;
+pub mod rounded;
 pub mod series;
 pub mod sheets;
 pub mod store;

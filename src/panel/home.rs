@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 use ocs_plugin_api::dialog::TextStyle;
 use ocs_plugin_api::host::HostApi;
@@ -9,6 +9,7 @@ use serde_json::Value as Json;
 use super::{redraw, spawn, Apply, Panel, PANEL};
 use crate::sources::draft;
 use crate::bridge::{self, Target};
+use crate::first_look::{content_of, FirstLook, FirstLooks};
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area};
@@ -61,13 +62,13 @@ pub fn keep_picked(panel: &mut Panel, id: Option<String>) {
 }
 
 struct Waiting {
-    target: Target,
     site: Site,
     prepared: place::Prepared,
     words: Words,
 }
 
-static WAITING: LazyLock<Mutex<Option<Waiting>>> = LazyLock::new(|| Mutex::new(None));
+static WAITING: FirstLooks<Waiting> = FirstLooks::new();
+static TO_REMOVE: FirstLooks<present::Present> = FirstLooks::new();
 
 #[derive(Clone)]
 struct Words {
@@ -362,8 +363,11 @@ pub fn place_now(host: &mut dyn HostApi, large: bool) {
                 if incomplete.is_empty() {
                     write(target, site, prepared, words, cancel);
                 } else {
-                    *WAITING.lock().unwrap() = Some(Waiting { target, site, prepared, words });
-                    finish(&cancel, |panel| panel.asking = Some(Asking::Incomplete(incomplete)));
+                    let kept = place_of(&target, &site).map(|content| WAITING.keep(&target, content, Waiting { site, prepared, words }));
+                    finish(&cancel, |panel| match kept {
+                        Ok(()) => panel.asking = Some(Asking::Incomplete(incomplete)),
+                        Err(e) => panel.message = Some((TextStyle::Danger, e)),
+                    });
                 }
             }
         }
@@ -371,21 +375,51 @@ pub fn place_now(host: &mut dyn HostApi, large: bool) {
 }
 
 pub fn place_anyway(host: &mut dyn HostApi) {
-    let Some(waiting) = WAITING.lock().unwrap().take() else { return };
+    bridge::attach(host);
+    let (Some(target), Some(site)) = (bridge::target(), bridge::site()) else { return };
+    let waiting = WAITING.take(&target).filter(|waiting| place_of(&target, &site).is_ok_and(|content| waiting.still_shows(content)));
+    let Some(waiting) = waiting else {
+        PANEL.lock().unwrap().message = Some((TextStyle::Warning, tr("De tekening of de projectlocatie is veranderd sinds de bron werd opgehaald; plaats de bron opnieuw. Er is niets geplaatst.", "The drawing or the project location changed since the source was fetched; place the source again. Nothing was placed.").into()));
+        return redraw(Some(host));
+    };
     let Some(placing) = things::placing() else {
-        *WAITING.lock().unwrap() = Some(waiting);
+        WAITING.keep_again(waiting);
         PANEL.lock().unwrap().message = Some((TextStyle::Warning, tr("Er wordt al een bron geplaatst. Wacht tot die klaar is.", "A source is already being placed. Wait until it is done.").into()));
         return redraw(Some(host));
     };
-    let cancel = begin(host, format!("{}: {}", waiting.words.name, tr("in de tekening zetten…", "putting them in the drawing…")));
+    let cancel = begin(host, format!("{}: {}", waiting.shown.words.name, tr("in de tekening zetten…", "putting them in the drawing…")));
     std::thread::spawn(move || {
-        write(waiting.target, waiting.site, waiting.prepared, waiting.words, cancel);
+        let Waiting { site, prepared, words } = waiting.shown;
+        write(target, site, prepared, words, cancel);
         drop(placing);
     });
 }
 
+fn place_of(target: &Target, site: &Site) -> Result<u64, String> {
+    content_of(&(site, target.unit_factor))
+}
+
 pub fn forget() {
-    WAITING.lock().unwrap().take();
+    if let Some(target) = bridge::target() {
+        WAITING.take(&target);
+    }
+}
+
+pub fn ask_to_remove(panel: &mut Panel) {
+    let picked = panel.present_picked.checked_sub(1).and_then(|i| panel.present.get(i));
+    let (Some(present), Some(target)) = (picked, bridge::target()) else { return };
+    if let Ok(content) = present.content() {
+        TO_REMOVE.keep(&target, content, present.clone());
+        panel.asking = Some(Asking::Remove);
+    }
+}
+
+fn remove_as_asked(asked: &FirstLook<present::Present>) -> Result<present::Present, String> {
+    let (list, _) = things::overview::now()?;
+    let present = list.into_iter().find(|present| present.form == asked.shown.form && present.content().is_ok_and(|content| asked.still_shows(content)));
+    let present = present.ok_or_else(|| tr("De objecten van deze bron zijn veranderd sinds de vraag; kijk opnieuw en kies dan Weghalen. Er is niets weggehaald.", "The objects of this source changed since the question; look again and then choose Remove. Nothing was removed.").to_string())?;
+    present::remove(&present)?;
+    Ok(present)
 }
 
 fn write(target: Target, site: Site, prepared: place::Prepared, words: Words, cancel: Arc<AtomicBool>) {
@@ -596,25 +630,22 @@ pub fn zoom_now(host: &mut dyn HostApi) {
 
 pub fn remove_now(host: &mut dyn HostApi) {
     bridge::attach(host);
-    let picked = {
-        let panel = PANEL.lock().unwrap();
-        panel.present_picked.checked_sub(1).and_then(|i| panel.present.get(i)).cloned()
-    };
-    let (Some(present), Some(target)) = (picked, bridge::target()) else { return };
+    let Some(target) = bridge::target() else { return };
+    let Some(asked) = TO_REMOVE.take(&target) else { return redraw(Some(host)) };
     let site = bridge::site();
     let Some(placing) = things::placing() else {
         PANEL.lock().unwrap().message = Some((TextStyle::Warning, tr("Er wordt nog een bron geplaatst. Wacht tot die klaar is.", "A source is still being placed. Wait until it is done.").into()));
         return redraw(Some(host));
     };
-    let cancel = begin(host, format!("{}: {}", present.name, tr("weghalen…", "removing…")));
+    let cancel = begin(host, format!("{}: {}", asked.shown.name, tr("weghalen…", "removing…")));
     PANEL.lock().unwrap().writing = true;
     std::thread::spawn(move || {
-        let removed = bridge::with_command_context(target.clone(), site.clone(), None, || present::remove(&present));
+        let removed = bridge::with_command_context(target.clone(), site.clone(), None, || remove_as_asked(&asked));
         let listed = bridge::with_command_context(target, site, None, things::overview::now).map(|(list, _)| list);
         drop(placing);
         finish(&cancel, |panel| {
             match removed {
-                Ok(_) => panel.message = Some((TextStyle::Success, format!("{} {} «{}» {} {}", present.count, tr("objecten van", "objects from"), present.name,
+                Ok(present) => panel.message = Some((TextStyle::Success, format!("{} {} «{}» {} {}", present.count, tr("objecten van", "objects from"), present.name,
                     tr("zijn weggehaald.", "were removed."), tr("Ongedaan maken zet ze terug.", "Undo puts them back.")))),
                 Err(e) => panel.message = Some((TextStyle::Danger, e)),
             }
