@@ -580,6 +580,7 @@ fn classify(ln: Option<&LayerName>, layer: &str, data: &Data, geo: &Geo) -> Resu
             _ if o.starts_with("WATER") => class("IfcGeographicElement", Some("USERDEFINED"), ot),
             _ if o.starts_with("TERREIN") => class("IfcGeographicElement", Some("TERRAIN"), ot),
             "WEG" => class("IfcPavement", Some("NOTDEFINED"), ot),
+            "BEBOUWING_HOOFDGEBOUW" | "BEBOUWING_OVERBOUWING" if is_mesh && get(data, "identificatie").is_some() => Class { role: Role::Building, ..class("IfcBuilding", None, ot) },
             "BEBOUWING" => Class { role: Role::Building, ..class("IfcBuilding", None, ot) },
             _ if o.starts_with("BEBOUWING") => class("IfcBuildingElementProxy", Some("USERDEFINED"), ot),
             _ if is_mesh => class("IfcGeographicElement", Some("USERDEFINED"), ot),

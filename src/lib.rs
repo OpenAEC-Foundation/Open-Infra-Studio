@@ -26,6 +26,7 @@ mod survey;
 mod cores;
 pub mod plannen;
 pub mod bijwerken;
+pub mod building_data;
 pub mod lang;
 pub mod localisation;
 pub mod library;

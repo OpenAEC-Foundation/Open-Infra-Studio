@@ -1,6 +1,6 @@
 use super::*;
 use crate::gis::vector::{clip_area, clip_line};
-use crate::object_data::PART_APP;
+use crate::object_data::{BUILDING_APP, PART_APP};
 use std::mem::Discriminant;
 
 #[derive(Clone, Debug, Default)]
@@ -1030,7 +1030,7 @@ fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityT
         let present = now.common().extended_data.get_record(app);
         present.is_none_or(|present| present.values != values.values).then(|| values.clone())
     };
-    let new_values: Vec<_> = [XDATA_APP, PART_APP].into_iter().filter_map(differs).collect();
+    let new_values: Vec<_> = [XDATA_APP, PART_APP, BUILDING_APP].into_iter().filter_map(differs).collect();
     let new_look = !Look::of(now).matches(&Look::of(&arriving));
     if new_values.is_empty() && !new_look {
         return None;
@@ -1301,6 +1301,8 @@ impl ImportLayers {
                 crate::civiel::heights::keep_declared(now, entity);
             }
         }
+        let standing: Vec<Option<&EntityType>> = decision.new.iter().zip(&decision.stands).map(|(new, stands)| now.get(&(*stands).filter(|_| *new == New::Stands)?).copied()).collect();
+        crate::identity::join_standing(&mut entities, &standing, now.values().copied());
         self.asks(&delivery.asked);
         self.origin.service = relations.service;
         let new: Vec<EntityType> = entities.into_iter().zip(&decision.new).filter(|(_, new)| **new != New::Stands).map(|(entity, _)| entity).collect();
