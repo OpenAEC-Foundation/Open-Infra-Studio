@@ -2864,7 +2864,7 @@ impl App {
                 let combo = |ui: &mut egui::Ui, id: &str, value: &mut String| {
                     let current = disciplines.iter().find(|d| d.0 == value.as_str()).map(|d| format!("{} — {}", d.0, d.1)).unwrap_or(value.clone());
                     egui::ComboBox::from_id_salt(id).width(260.0).selected_text(current).show_ui(ui, |ui| {
-                        for (c, d) in &disciplines {
+                        for (c, d) in disciplines {
                             ui.selectable_value(value, c.to_string(), format!("{c} — {d}"));
                         }
                     });
