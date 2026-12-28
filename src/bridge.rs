@@ -3494,8 +3494,9 @@ impl ImportRecord {
         let mut standing: BTreeMap<String, Vec<Handle>> = BTreeMap::new();
         for import in Self::without_record()?.into_iter().chain(recorded) {
             let Some(number) = import.klic_number() else { continue };
-            if import.stands()? {
-                standing.entry(number.to_owned()).or_default().extend(import.handles());
+            let elements: Vec<Handle> = import.handles().into_iter().chain(import.shared_handles()).collect();
+            if any_stands(&elements)? {
+                standing.entry(number.to_owned()).or_default().extend(elements);
             }
         }
         Ok(standing)
@@ -3505,15 +3506,6 @@ impl ImportRecord {
         let of_the_delivery = self.label.strip_prefix("KLIC ")?;
         let number = of_the_delivery.strip_suffix(" in 3D").unwrap_or(of_the_delivery);
         Some(if self.unrecorded && number == KLIC_GROUP { "" } else { number })
-    }
-
-    fn stands(&self) -> Result<bool, String> {
-        for some in self.handles().chunks(LOOKED_UP_TOGETHER) {
-            if entities(some)?.iter().any(Option::is_some) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     fn all_readable() -> Result<Vec<ImportRecord>, String> {
@@ -3557,6 +3549,15 @@ impl ImportRecord {
             "Open Infra cannot read what this drawing recorded about import {id} ({why}). Try again, or open an earlier version of the drawing.",
         ))
     }
+}
+
+fn any_stands(elements: &[Handle]) -> Result<bool, String> {
+    for some in elements.chunks(LOOKED_UP_TOGETHER) {
+        if entities(some)?.iter().any(Option::is_some) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -3633,6 +3634,36 @@ fn values_of_its_own(standing: &EntityType, delivered: &EntityType) -> Vec<Strin
     differing.chain(now.keys().filter(|key| !own.contains_key(*key)).map(|key| format!("{key}="))).collect()
 }
 
+struct NewValues {
+    before: EntityType,
+    after: EntityType,
+}
+
+impl NewValues {
+    fn beside(&self, own_values: &[String]) -> Vec<String> {
+        let Some(delivered) = with_its_own_values(self.before.clone(), own_values) else { return own_values.to_vec() };
+        let mut values = values_of_its_own(&self.after, &delivered);
+        if own_values.iter().any(|value| value == CONTACT_DETAILS) {
+            values.retain(|value| value.split('=').next() != Some(CONTACT_DETAILS));
+            values.push(CONTACT_DETAILS.to_owned());
+        }
+        values
+    }
+}
+
+fn keep_their_own_values(imports: &mut [ImportRecord], renewed: &[NewValues]) {
+    let renewed: HashMap<Handle, &NewValues> = renewed.iter().map(|values| (values.before.common().handle, values)).collect();
+    for import in imports {
+        if import.shared_handles().any(|handle| renewed.contains_key(&handle)) {
+            let elements: Vec<_> = import.shared.iter().flat_map(SharedElements::elements).map(|(handle, asked, own_values)| {
+                let own_values = renewed.get(&handle).map(|values| values.beside(&own_values)).unwrap_or(own_values);
+                (handle, asked, own_values)
+            }).collect();
+            import.shared = SharedElements::grouped(elements);
+        }
+    }
+}
+
 fn with_its_own_values(mut entity: EntityType, own_values: &[String]) -> Option<EntityType> {
     let data = &mut entity.common_mut().extended_data;
     let mut record = data.get_record(XDATA_APP)?.clone();
@@ -3649,18 +3680,19 @@ fn with_its_own_values(mut entity: EntityType, own_values: &[String]) -> Option<
     Some(entity)
 }
 
-fn give_their_new_values(layers: &mut ImportLayers, label: &str, handed: &HandedOver) -> Result<(), String> {
+fn give_their_new_values(layers: &mut ImportLayers, label: &str, handed: &HandedOver, imports: &mut [ImportRecord]) -> Result<(), String> {
     let changing: Vec<(Handle, usize)> = handed.own_values.iter().filter(|(_, values)| !values.is_empty()).map(|(handle, _)| (*handle, UNKNOWN_SIZE)).collect();
     if changing.is_empty() {
         return Ok(());
     }
-    let renewed: Vec<EntityType> = entities_bounded(&changing)?.into_iter().flatten()
-        .filter_map(|entity| {
-            let own_values = &handed.own_values[&entity.common().handle];
-            with_its_own_values(entity, own_values)
+    let renewed: Vec<NewValues> = entities_bounded(&changing)?.into_iter().flatten()
+        .filter_map(|before| {
+            let after = with_its_own_values(before.clone(), &handed.own_values[&before.common().handle])?;
+            Some(NewValues { before, after })
         }).collect();
-    layers.unlock(renewed.iter().map(|entity| entity.common().layer.clone()))?;
-    entity_batches(renewed, |batch| update_in_place(label, batch).map(drop))
+    keep_their_own_values(imports, &renewed);
+    layers.unlock(renewed.iter().map(|values| values.after.common().layer.clone()))?;
+    entity_batches(renewed.into_iter().map(|values| values.after).collect(), |batch| update_in_place(label, batch).map(drop))
 }
 
 pub(crate) fn told_of_missing_contact_details(elements: usize) -> String {
@@ -3809,6 +3841,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let of_the_same_source = imports.iter().any(|other| other.source == import.source);
     let others = imports.len();
     imports.push(import.clone());
+    let before = imports.clone();
     let handed = hand_over(&mut imports, &import.handles().into_iter().collect(), |at| at < others);
     let elements = imports[others].elements();
     let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
@@ -3816,11 +3849,11 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         IMPORTED.set(true);
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| {
             let erased = erase_unchanged(Some(layers), &elements)?;
-            give_their_new_values(layers, &label, &handed)?;
+            give_their_new_values(layers, &label, &handed, &mut imports[..others])?;
             Ok(erased)
         })?;
-        for heir in handed.to.keys() {
-            imports[*heir].write()?;
+        for (other, _) in imports[..others].iter().zip(&before).filter(|(now, before)| now != before) {
+            other.store()?;
         }
         let mut removal = Removal {
             removed: erased.removed.len(),
@@ -7137,28 +7170,33 @@ mod layer_group_tests {
     fn removing_an_import_leaves_what_another_import_delivers_too() {
         in_drawing(143_025, |drawing| {
             ensure_layer("GIS-KABEL", Color::from_index(7));
-            let place = |number: &str, xs: &[f64]| {
-                let cable = |x: &f64| crate::emit::polyline(&[[*x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-KABEL", 1.0, Some(&data(&[("gmlId", &format!("cable{x}")), ("meldnummer", number)])));
-                let delivery = Delivery { service: Service::Named(number.into()), asked: vec![refresh::EVERYTHING.into()], ..Delivery::placed(Position::made_in_the_drawing()) };
-                refresh_import(number, KLIC_GROUP, xs.iter().map(cable).collect(), &delivery).unwrap()
+            let place = |number: &str, contact: &str, about: &str, xs: &[f64]| {
+                let cable = |x: &f64| crate::emit::polyline(&[[*x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-KABEL", 1.0, Some(&data(&[("gmlId", &format!("cable{x}")), ("meldnummer", number), ("contact", contact), ("omschrijving", about)])));
+                let label = format!("KLIC {number}");
+                let delivery = Delivery { service: Service::Named(label.clone()), asked: vec![refresh::EVERYTHING.into()], ..Delivery::placed(Position::made_in_the_drawing()) };
+                refresh_import(&label, KLIC_GROUP, xs.iter().map(cable).collect(), &delivery).unwrap()
             };
             let standing = || {
                 let doc = drawing.doc.lock().unwrap();
-                let mut cables: Vec<String> = doc.model_space_entities().map(|cable| ["gmlId", "meldnummer"].map(|key| crate::object_data::value(cable, key).unwrap_or_default().to_owned()).join(" ")).collect();
+                let mut cables: Vec<String> = doc.model_space_entities().map(|cable| ["gmlId", "meldnummer", "contact", "omschrijving"].map(|key| crate::object_data::value(cable, key).unwrap_or("-").to_owned()).join(" ")).collect();
                 cables.sort();
                 cables
             };
-            let remove = |label: &str| remove_import(ImportRecord::all().iter().find(|import| import.label == label).unwrap()).unwrap();
-            place("A", &[10.0, 20.0, 30.0]);
-            place("B", &[20.0, 30.0, 40.0]);
-            assert!(place("C", &[30.0]).drawn.is_empty());
+            let remove = |number: &str| {
+                let removal = remove_import(ImportRecord::all().iter().find(|import| import.label == format!("KLIC {number}")).unwrap()).unwrap();
+                (removal.removed, removal.without_contact_details)
+            };
+            place("A", "x", "old", &[10.0, 20.0, 30.0]);
+            place("B", "x", "old", &[20.0, 30.0, 40.0]);
+            assert!(place("C", "y", "other", &[30.0]).drawn.is_empty());
             assert_eq!(counted(&ImportRecord::all()).iter().map(|import| import.elements).sum::<usize>(), 7);
+            assert_eq!(place("A", "x", "new", &[10.0, 20.0, 30.0]).updated, 3);
 
-            assert_eq!(remove("A").removed, 1);
-            assert_eq!(standing(), ["cable20 B", "cable30 C", "cable40 B"]);
-            assert_eq!(remove("B").removed, 2);
-            assert_eq!(standing(), ["cable30 C"]);
-            assert_eq!(remove("C").removed, 1);
+            assert_eq!(remove("A"), (1, 1));
+            assert_eq!(standing(), ["cable20 B x old", "cable30 C - other", "cable40 B x old"]);
+            assert_eq!(remove("C"), (0, 1));
+            assert_eq!(standing(), ["cable20 B x old", "cable30 B - old", "cable40 B x old"]);
+            assert_eq!(remove("B"), (3, 0));
             assert!(standing().is_empty() && ImportRecord::all().is_empty());
         });
     }

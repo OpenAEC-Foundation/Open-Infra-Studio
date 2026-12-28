@@ -1372,15 +1372,18 @@ impl ImportLayers {
         let updates: Vec<EntityType> = updates.into_iter().filter_map(|(old, new)| brought_up_to_date(old, &entities[new])).collect();
         let originals: Vec<(Handle, String)> = judged.standing().filter(|(_, fate)| fate.leaves())
             .map(|(old, _)| (old.common().handle, old.common().layer.clone())).collect();
-        let Shares { own, of_another, given_up } = judged.shares(&entities, delivery);
-        let handed: HashSet<Handle> = judged.standing().filter(|(_, fate)| **fate == Old::HandedOver).map(|(old, _)| old.common().handle).collect();
-        let Judged { mut imports, unrecorded, earlier, relations, decision, .. } = judged;
-        let now: HashMap<Handle, &EntityType> = earlier.iter().map(|old| &old.now).chain(unrecorded.iter().map(|old| &old.now)).map(|now| (now.common().handle, now)).collect();
-        for (entity, stands) in entities.iter_mut().zip(&decision.stands) {
+        let now: HashMap<Handle, &EntityType> = judged.standing().map(|(now, _)| (now.common().handle, now)).collect();
+        for (entity, stands) in entities.iter_mut().zip(&judged.decision.stands) {
             if let Some(now) = stands.and_then(|handle| now.get(&handle)) {
                 crate::civiel::heights::keep_declared(now, entity);
             }
         }
+        let shared: HashSet<Handle> = judged.imports.iter().flat_map(ImportRecord::shared_handles).collect();
+        let renewed: Vec<NewValues> = updates.iter().filter(|after| shared.contains(&after.common().handle))
+            .map(|after| NewValues { before: now[&after.common().handle].clone(), after: after.clone() }).collect();
+        let Shares { own, of_another, given_up } = judged.shares(&entities, delivery);
+        let handed: HashSet<Handle> = judged.standing().filter(|(_, fate)| **fate == Old::HandedOver).map(|(old, _)| old.common().handle).collect();
+        let Judged { mut imports, relations, decision, .. } = judged;
         self.asks(&delivery.asked);
         self.origin.service.clone_from(&relations.service);
         let new: Vec<EntityType> = entities.into_iter().zip(&decision.new).filter(|(_, new)| **new != New::Stands).map(|(entity, _)| entity).collect();
@@ -1398,10 +1401,11 @@ impl ImportLayers {
         }
         let gone: HashSet<Handle> = originals.into_iter().map(|(handle, _)| handle).collect();
         let before = imports.clone();
+        keep_their_own_values(&mut imports, &renewed);
         let handed = hand_over(&mut imports, &handed, |at| is_of_another(relations.of_record[at]));
         refreshed.without_contact_details = handed.without_contact_details();
         let label = self.label.clone();
-        give_their_new_values(self, &label, &handed)?;
+        give_their_new_values(self, &label, &handed, &mut imports)?;
         for (import, given_up) in imports.iter_mut().zip(&given_up) {
             import.drawn_as(&looks, &gone);
             if !given_up.is_empty() {
