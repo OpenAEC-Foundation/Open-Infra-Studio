@@ -499,6 +499,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, also: i
                 })
                 .collect();
             super::follow::expect(added.iter().map(|e| (e.common().handle, e)), []);
+            super::views::beneath::lay_written_fills_beneath(added.iter().map(|e| (e, e.common().handle)));
             bridge::remove_entities(label, &removes)?;
             let view_added = views.as_ref().map(|v| {
                 let added = bridge::replace_view_parts(label, &v.remove, v.add.clone())?;

@@ -9,8 +9,10 @@ use crate::{bridge, identity};
 
 type Rect = [f64; 4];
 
+const EVERYWHERE: Rect = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
+
 pub fn is_a_fill(e: &EntityType) -> bool {
-    matches!(e, EntityType::Hatch(_)) && identity::view_of(e).is_some_and(|(_, tag)| tag == View::Hatch.code())
+    is_opaque(e) && identity::view_of(e).is_some_and(|(_, tag)| tag == View::Hatch.code())
 }
 
 pub fn is_opaque(e: &EntityType) -> bool {
@@ -30,8 +32,10 @@ fn is_ground(e: &EntityType) -> bool {
 }
 
 fn covered(e: &EntityType) -> Option<Rect> {
-    if matches!(e, EntityType::Viewport(_) | EntityType::Ray(_) | EntityType::XLine(_)) {
-        return None;
+    match e {
+        EntityType::Viewport(_) => return None,
+        EntityType::Ray(_) | EntityType::XLine(_) => return Some(EVERYWHERE),
+        _ => {}
     }
     let bounds = e.as_entity().bounding_box();
     let rect = [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y];
@@ -53,13 +57,13 @@ fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<(Vec<H
     let standing = drawn.entities().filter(|e| !new.contains(&e.common().handle) && e.common().owner_handle == space && covered(e).is_some_and(|there| touch(there, area)));
     let (ground, work): (Vec<_>, Vec<_>) = standing.partition(|e| is_ground(e));
     let handles = |all: Vec<&EntityType>| all.iter().map(|e| e.common().handle).collect::<Vec<_>>();
-    let placement = if ground.is_empty() { DrawOrderPlacement::Back } else { DrawOrderPlacement::Above(handles(ground)) };
-    (!work.is_empty()).then(|| (handles(fills), placement))
+    (!work.is_empty()).then(|| (handles(fills), if ground.is_empty() { DrawOrderPlacement::Back } else { DrawOrderPlacement::Under(handles(work)) }))
 }
 
 pub fn lay_fills_beneath(new: &HashSet<Handle>, drawn: &CadDocument) {
     let Some((fills, placement)) = beneath_the_work(new, drawn) else { return };
     if let Err(why) = bridge::set_draw_order(fills, placement) {
+        bridge::push_info(&crate::lang::tr_format!("Getekend, maar de vlakken liggen nog boven je eigen werk: {why}. Kies je eigen werk en typ DRAWORDER, Front.", "Drawn, but the fills still lie above your own work: {why}. Select your own work and type DRAWORDER, Front."));
         crate::civiel::api::note("tekenvolgorde_overgeslagen", why);
     }
 }
