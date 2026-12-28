@@ -434,7 +434,8 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
 
 fn labels_apart(d: &Drawing, writes: &mut [Write]) -> Result<(), String> {
     let looks = views::looks(crate::basisdata::NlcsOptions::default().scale)?;
-    let moved = views::spots::apart_in_writes(&looks, &d.doc, &d.frozen, writes.iter_mut().map(|w| (&mut w.entities, &mut w.adds, w.removes.as_slice())));
+    let read = |handles: &[Handle]| bridge::entities(handles).unwrap_or_default().into_iter().flatten().collect();
+    let moved = views::spots::apart_in_writes(&looks, &d.doc, &d.frozen, writes.iter_mut().map(|w| (&mut w.entities, &mut w.adds, w.removes.as_slice())), super::follow::standing()?, read);
     if let Some(first) = writes.first_mut() {
         first.entities.extend(moved);
     }
@@ -687,6 +688,10 @@ pub enum Set {
     Supplied(String),
 }
 
+pub fn left_out(designed: usize) -> Option<String> {
+    (designed > 0).then(|| format!("{} {}", count(designed), tr("niet gewijzigd, want de waarde is ontworpen en niet gemeten; een status van een meting hoort er niet bij", "not changed, because the value is designed, not measured; the status of a measurement does not belong to it")))
+}
+
 pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String), String> {
     if ids.is_empty() {
         return Err(tr("Kies een object: selecteer het in de tekening of geef THING=<id>.", "Choose an object: select it in the drawing or give THING=<id>.").into());
@@ -732,12 +737,7 @@ pub fn set(ids: &HashSet<Uuid>, what: Set, layer: Layer) -> Result<(Json, String
         }
     }
     designed.sort();
-    let left_out = (!designed.is_empty()).then(|| format!(
-        "{} {}: {}",
-        count(designed.len()),
-        tr("niet gewijzigd, want de waarde is ontworpen en niet gemeten; een status van een meting hoort er niet bij", "not changed, because the value is designed, not measured; the status of a measurement does not belong to it"),
-        designed.join(", ")
-    ));
+    let left_out = left_out(designed.len()).map(|says| format!("{says}: {}", designed.join(", ")));
     if writes.is_empty() {
         return Err(left_out.unwrap_or_default());
     }

@@ -950,9 +950,19 @@ fn absorb(tab: u64) -> Result<(), String> {
     Ok(())
 }
 
+pub fn standing() -> Result<Vec<(Handle, Standing)>, String> {
+    let tab = here()?;
+    absorb(tab)?;
+    Ok(standing_known(tab))
+}
+
+fn standing_known(tab: u64) -> Vec<(Handle, Standing)> {
+    TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).into_iter().flat_map(|index| &index.standing).map(|(h, s)| (*h, *s)).collect()
+}
+
 fn labels_apart(tab: u64, looks: &views::Looks, drawn: &mut HashMap<Handle, EntityType>, update: &mut Vec<EntityType>, add: &mut [EntityType], remove: &[Handle]) {
     let mut arrived = Arrived::default();
-    drawn.values().for_each(|e| arrived.see(e));
+    drawn.values().for_each(|e| arrived.see_point(e));
     let mut elsewhere = remove.to_vec();
     for e in update.iter_mut() {
         elsewhere.push(e.common().handle);
@@ -960,9 +970,8 @@ fn labels_apart(tab: u64, looks: &views::Looks, drawn: &mut HashMap<Handle, Enti
         arrived.add(e, before);
     }
     add.iter_mut().for_each(|e| arrived.add(e, None));
-    let standing: Vec<(Handle, Standing)> = TABS.lock().unwrap().get(&tab).and_then(|t| t.index.as_ref()).into_iter().flat_map(|index| &index.standing).map(|(h, s)| (*h, *s)).collect();
     let mut read = Vec::new();
-    let moved = spots::apart(looks, arrived, &elsewhere, standing, |handles| {
+    let moved = spots::apart(looks, arrived, &elsewhere, standing_known(tab), |handles| {
         read = bridge::entities(handles).unwrap_or_default().into_iter().flatten().collect();
         read.clone()
     });

@@ -146,7 +146,7 @@ fn put_anew(label: &EntityType, before: Option<&EntityType>) -> bool {
 #[derive(Default)]
 pub struct Arrived<'a> {
     labels: Vec<(&'a mut EntityType, f64)>,
-    points: Vec<XY>,
+    settled: Vec<Standing>,
 }
 
 impl<'a> Arrived<'a> {
@@ -154,24 +154,24 @@ impl<'a> Arrived<'a> {
         if put_anew(e, before) {
             self.labels.push((e, before.and_then(below).unwrap_or(f64::INFINITY)));
         } else {
-            self.see(e);
+            self.settled.extend(Standing::of(e));
         }
     }
 
-    pub fn see(&mut self, e: &EntityType) {
-        self.points.extend(Standing::of(e).filter(|s| s.label.is_none()).map(|s| s.of));
+    pub fn see_point(&mut self, e: &EntityType) {
+        self.settled.extend(Standing::of(e).filter(|s| s.label.is_none()));
     }
 }
 
 pub fn apart(looks: &Looks, mut arrived: Arrived, elsewhere: &[Handle], standing: impl IntoIterator<Item = (Handle, Standing)>, read: impl FnOnce(&[Handle]) -> Vec<EntityType>) -> Vec<EntityType> {
     let elsewhere: HashSet<Handle> = arrived.labels.iter().map(|(label, _)| label.common().handle).chain(elsewhere.iter().copied()).collect();
     let standing: Vec<(Handle, Standing)> = standing.into_iter().filter(|(h, _)| !elsewhere.contains(h)).collect();
-    if arrived.labels.is_empty() && (arrived.points.is_empty() || standing.iter().all(|(_, s)| s.lowered_by_rule().is_none())) {
+    if arrived.labels.is_empty() && (arrived.settled.is_empty() || standing.iter().all(|(_, s)| s.lowered_by_rule().is_none())) {
         return Vec::new();
     }
     let mut spots = Spots { reach: looks.paper(ONE_SPOT_ON_PAPER), cell: looks.paper(CELL_ON_PAPER), cells: HashMap::new(), seen: HashSet::new() };
     standing.iter().for_each(|(_, s)| spots.add(*s));
-    arrived.points.iter().for_each(|of| spots.add(Standing { of: *of, label: None }));
+    arrived.settled.iter().for_each(|s| spots.add(*s));
     arrived.labels.sort_by(|a, b| a.1.total_cmp(&b.1));
     let (mut first, mut later) = (Vec::new(), Vec::new());
     for (label, _) in arrived.labels {
@@ -182,7 +182,7 @@ pub fn apart(looks: &Looks, mut arrived: Arrived, elsewhere: &[Handle], standing
         spots.settle(label);
         new.extend(Standing::of(label));
     }
-    new.extend(arrived.points.iter().map(|of| Standing { of: *of, label: None }));
+    new.extend(arrived.settled);
     let newcomers = Spots::of(&spots, new);
     let in_the_way: Vec<(Handle, i64)> = standing.iter().filter_map(|(h, s)| {
         let (label, line) = s.lowered_by_rule()?;
@@ -203,7 +203,11 @@ pub fn apart(looks: &Looks, mut arrived: Arrived, elsewhere: &[Handle], standing
     }).collect()
 }
 
-pub fn apart_in_writes<'a>(looks: &Looks, doc: &CadDocument, frozen: &HashSet<Uuid>, writes: impl Iterator<Item = (&'a mut Vec<EntityType>, &'a mut Vec<EntityType>, &'a [Handle])>) -> Vec<EntityType> {
+pub fn standing_in(doc: &CadDocument) -> impl Iterator<Item = (Handle, Standing)> + '_ {
+    doc.entities().filter_map(|e| Some((e.common().handle, Standing::of(e)?)))
+}
+
+pub fn apart_in_writes<'a>(looks: &Looks, doc: &CadDocument, frozen: &HashSet<Uuid>, writes: impl Iterator<Item = (&'a mut Vec<EntityType>, &'a mut Vec<EntityType>, &'a [Handle])>, standing: impl IntoIterator<Item = (Handle, Standing)>, read: impl FnOnce(&[Handle]) -> Vec<EntityType>) -> Vec<EntityType> {
     let mut arrived = Arrived::default();
     let mut elsewhere = Vec::new();
     for (updates, adds, removes) in writes {
@@ -215,8 +219,7 @@ pub fn apart_in_writes<'a>(looks: &Looks, doc: &CadDocument, frozen: &HashSet<Uu
         }
         adds.iter_mut().for_each(|e| arrived.add(e, None));
     }
-    let standing = doc.entities().filter_map(|e| Some((e.common().handle, Standing::of(e)?)));
-    let mut moved = apart(looks, arrived, &elsewhere, standing, |handles| handles.iter().filter_map(|h| doc.get_entity(*h).cloned()).collect());
+    let mut moved = apart(looks, arrived, &elsewhere, standing, read);
     moved.retain(|label| !identity::view_record_of(label).is_some_and(|view| frozen.contains(&view)));
     moved
 }

@@ -889,7 +889,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let here = here(&doc, &p.form, &p.other_revisions, &earlier)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
-    let standing: Vec<(Handle, Standing)> = doc.entities().filter_map(|e| Some((e.common().handle, Standing::of(e)?))).collect();
+    let standing: Vec<(Handle, Standing)> = spots::standing_in(&doc).collect();
     drop(doc);
     let again = p.again;
     let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>());
@@ -975,7 +975,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let mut extent = None;
     let mut arrived = Arrived::default();
     for t in p.deliveries.iter_mut().flat_map(|d| &mut d.things) {
-        t.shapes.iter().for_each(|e| arrived.see(e));
+        t.shapes.iter().for_each(|e| arrived.see_point(e));
         t.views.iter_mut().for_each(|e| arrived.add(e, None));
     }
     let mut made_room = Vec::new();

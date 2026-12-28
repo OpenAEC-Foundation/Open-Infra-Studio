@@ -1502,7 +1502,8 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
 }
 
 fn labels_apart<'a>(here: &Here, looks: &Looks, writes: impl Iterator<Item = &'a mut Write>) -> Vec<EntityType> {
-    spots::apart_in_writes(looks, &here.doc, &here.frozen, writes.map(|w| (&mut w.updates, &mut w.adds, w.removes.as_slice())))
+    let read = |handles: &[Handle]| handles.iter().filter_map(|h| here.doc.get_entity(*h).cloned()).collect();
+    spots::apart_in_writes(looks, &here.doc, &here.frozen, writes.map(|w| (&mut w.updates, &mut w.adds, w.removes.as_slice())), spots::standing_in(&here.doc), read)
 }
 
 fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
