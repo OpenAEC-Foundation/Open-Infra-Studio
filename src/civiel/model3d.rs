@@ -473,7 +473,7 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, bag3d::Found { build
         for underpass in &b.underpasses {
             let mut ceiling = MeshBuilder::default();
             ceiling.new_group();
-            for t in bag3d::triangulate(&underpass.surface).iter().filter(|t| tri_area(&t[0], &t[1], &t[2]) >= 0.02) {
+            for t in bag3d::triangulate(&underpass.surface).iter().filter(|t| !crisp || tri_area(&t[0], &t[1], &t[2]) >= 0.02) {
                 if let (Some(a), Some(bb), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
                     ceiling.tri(a, bb, c);
                 }
@@ -487,7 +487,8 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, bag3d::Found { build
     }
     progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
     let credits = std::iter::once(bag3d::CREDIT).chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::placed(ctx.position("EPSG:28992")) };
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, each_object_is_one_body: true, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::placed(ctx.position("EPSG:28992")) };
+    let layers = out.counts().into_iter().map(|(layer, _)| layer).collect::<Vec<_>>().join(", ");
     let refreshed = out.refresh_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits, &delivery)?;
     let n = refreshed.in_drawing();
     super::api::note("panden", buildings.len());
@@ -496,13 +497,11 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, bag3d::Found { build
     super::api::note("ramen", panes);
     super::api::note("lod", lod.code());
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.{}{}", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.{}{}",
+        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {layers}.{}{}", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {layers}.{}{}",
         lod.code(),
         buildings.len(),
         if cut { crate::lang::tr_format!(" (maximum {max} bereikt; verhoog MAX=)", " (maximum {max} reached; raise MAX=)") } else { String::new() },
         if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
-        roofs.name,
-        walls.name,
         told_of_the_models(&buildings, edition.as_deref()),
         told_of_the_look(style, panes)
     )))

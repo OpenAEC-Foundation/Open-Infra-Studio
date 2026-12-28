@@ -23,6 +23,7 @@ pub(crate) struct Delivery {
     pub(crate) area: Option<Rect>,
     pub(crate) clipped: bool,
     pub(crate) one_object_around: Option<Rect>,
+    pub(crate) each_object_is_one_body: bool,
     pub(crate) drawn_as_a_whole: Option<Rect>,
     pub(crate) apart: fn(&EntityType) -> bool,
     pub(crate) unrecorded: Vec<Unrecorded>,
@@ -56,7 +57,7 @@ pub(crate) enum LeftOut {
 
 impl Delivery {
     pub(crate) fn placed(position: Position) -> Self {
-        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, drawn_as_a_whole: None, apart: |_| false, left_out: HashMap::new(), lies_at_no_height: |_| false, unrecorded: Vec::new(), on_its_earlier_layer: |_, _| false, position }
+        Self { service: Service::Only, once_named: None, asked: Vec::new(), only_labelled: None, complete: true, labels: true, area: None, clipped: false, one_object_around: None, each_object_is_one_body: false, drawn_as_a_whole: None, apart: |_| false, left_out: HashMap::new(), lies_at_no_height: |_| false, unrecorded: Vec::new(), on_its_earlier_layer: |_, _| false, position }
     }
 
     fn left_out_as_object(&self, entity: &EntityType) -> Option<LeftOut> {
@@ -951,7 +952,8 @@ impl<'a> Rule<'a> {
                     continue;
                 }
                 let piece = &self.earlier[at].piece;
-                let takes_over = news.iter().any(|&new| self.new[new] != New::Stands && self.arriving[new].form == piece.form && piece.same_object(&self.arriving[new]))
+                let takes_over = self.delivery.each_object_is_one_body
+                    || news.iter().any(|&new| self.new[new] != New::Stands && self.arriving[new].form == piece.form && piece.same_object(&self.arriving[new]))
                     || standing.get(id.as_str()).into_iter().flatten().any(|&other| self.earlier[other].piece.form == piece.form && piece.same_object(&self.earlier[other].piece));
                 if takes_over {
                     self.old[at] = Old::Replaced;
@@ -967,7 +969,7 @@ impl<'a> Rule<'a> {
     }
 
     fn changed_beside_yours(&mut self) -> Vec<String> {
-        if self.delivery.clipped {
+        if !self.delivery.each_object_is_one_body {
             return Vec::new();
         }
         let mut objects: BTreeMap<ObjectKey, Vec<usize>> = BTreeMap::new();
@@ -1160,13 +1162,13 @@ impl Refreshed {
                 more => tr_format!(" en nog {more}", " and {more} more"),
             };
             told.push(' ');
+            let which = match ids.len() {
+                1 => tr("een object", "an object").to_owned(),
+                n => tr_format!("{n} objecten", "{n} objects"),
+            };
             told.push_str(&tr_format!(
-                "{} die u hebt verplaatst of aangepast heeft nu andere onderdelen in de bron: {names}{more}. Die zijn niet getekend, want ze komen los van het uwe te staan. Wis wat er staat en haal het opnieuw op als u de nieuwe versie wilt.",
-                "{} that you moved or changed now has other parts at the source: {names}{more}. Those are not drawn, as they would lie apart from yours. Erase what is there and get it again if you want the new version.",
-                match ids.len() {
-                    1 => tr("Een object", "One object").to_owned(),
-                    n => tr_format!("Elk van {n} objecten", "Each of {n} objects"),
-                }
+                "U hebt {which} verplaatst of aangepast waarvan de bron nu andere onderdelen geeft: {names}{more}. Die onderdelen zijn niet getekend, want ze komen los van het uwe te staan. Wis wat er staat en haal het opnieuw op als u de nieuwe versie wilt.",
+                "You moved or changed {which} for which the source now gives other parts: {names}{more}. Those parts are not drawn, as they would lie apart from yours. Erase what is there and get it again if you want the new version."
             ));
         }
         if uncertain > 0 {
