@@ -2103,12 +2103,15 @@ mod tests {
         let block = |[x0, y0, x1, y1]: [f64; 4]| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         let hatch = |rings: &[[f64; 4]]| EntityType::Hatch(Box::new(crate::plannen::hatch(&rings.iter().map(|ring| block(*ring)).collect::<Vec<_>>(), true, 1.0)));
         let solid = EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(4.0, 0.0, 0.0), Vector3::new(0.0, 3.0, 0.0), Vector3::new(4.0, 3.0, 0.0)));
-        let (paving, kerb) = ("N-WE-VH-OPENVERHARDING_TEGEL", "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND");
+        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
+        let (paving, kerb, building) = ("N-WE-VH-OPENVERHARDING_TEGEL", "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND", "N-WE-OG-BEBOUWING");
         let cases = [
             ("two hatches that share an outline", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),
             ("a kerb filled around a hole", kerb, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 10.0, 10.0], [4.0, 4.0, 6.0, 6.0]]), "A")], (40.0, 8.0, 96.0), "m"),
             ("a run of kerb with a filled piece beside it", kerb, vec![(line((0.0, 20.0), (30.0, 20.0), "0"), "G"), (hatch(&[[0.0, 0.0, 2.0, 2.0]]), "A")], (30.0, 8.0, 4.0), "m"),
             ("a solid", paving, vec![(solid, "A")], (0.0, 14.0, 12.0), "m²"),
+            ("buildings in 3D with a line", building, vec![(body(), "G"), (body(), "G"), (body(), "G"), (line((0.0, 0.0), (5.0, 0.0), "0"), "G")], (5.0, 0.0, 0.0), "st"),
+            ("lines with one building in 3D", building, vec![(body(), "G"), (line((0.0, 0.0), (5.0, 0.0), "0"), "G"), (line((0.0, 1.0), (5.0, 1.0), "0"), "G")], (10.0, 0.0, 0.0), "m"),
         ];
         for (name, object, drawn, expected, unit) in cases {
             let mut doc = CadDocument::new();
