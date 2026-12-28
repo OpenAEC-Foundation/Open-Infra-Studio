@@ -102,11 +102,22 @@ impl Seg {
         }
         let local = clothoid_local(k0, (k1 - k0) / len, len);
         let (chord, want) = ((p1[0] - p0[0]).hypot(p1[1] - p0[1]), local[0].hypot(local[1]));
-        if (chord - want).abs() > 1e-6 * len.max(1.0) {
+        if (chord - want).abs() > SPIRAL_CHORD_SLACK * len.max(1.0) {
             return None;
         }
         let dir = (p1[1] - p0[1]).atan2(p1[0] - p0[0]) - local[1].atan2(local[0]);
         Some(Seg::Spiral { a: p0, dir, len, k0, k1 })
+    }
+
+    fn gives_way_at_an_end(&self) -> f64 {
+        match self {
+            Seg::Line { .. } => self.length() / 2.0,
+            Seg::Arc { .. } => {
+                let (a, b) = (self.at(0.0).0, self.at(self.length()).0);
+                1e-4 * (b[0] - a[0]).hypot(b[1] - a[1])
+            }
+            Seg::Spiral { len, .. } => SPIRAL_CHORD_SLACK / 2.0 * len.max(1.0),
+        }
     }
 
     pub fn from_bulge(a: XY, b: XY, bulge: f64) -> Seg {
@@ -237,6 +248,7 @@ impl Seg {
 
 }
 
+const SPIRAL_CHORD_SLACK: f64 = 1e-6;
 const SPIRAL_KEY: &str = "spiraal";
 
 fn spiral_records(e: &EntityType) -> Vec<(usize, usize, f64, f64, f64)> {
@@ -588,19 +600,23 @@ impl Alignment {
     pub fn to_polyline_data(&self, tol: f64) -> (LwPolyline, Vec<(String, String)>) {
         let mut v: Vec<(XY, f64)> = Vec::new();
         let mut data = Vec::new();
+        let mut starts_at = None;
         for (i, seg) in self.segs.iter().enumerate() {
             let first = v.len();
             v.extend(seg.vertices(0.0, tol));
-            let end = seg.at(seg.length()).0;
-            let joined = self.segs.get(i + 1).is_some_and(|n| {
-                let s = n.at(0.0).0;
-                (s[0] - end[0]).hypot(s[1] - end[1]) <= 1e-9 * (1.0 + end[0].abs().max(end[1].abs()))
-            });
+            if let Some(end_before) = starts_at.take() {
+                v[first].0 = end_before;
+            }
             if let Seg::Spiral { len, k0, k1, .. } = seg {
                 data.push((format!("{SPIRAL_KEY}{}", data.len() + 1), format!("{first};{};{len};{k0};{k1}", v.len())));
             }
-            if !joined && i + 1 < self.segs.len() {
+            let Some(next) = self.segs.get(i + 1) else { continue };
+            let (end, start) = (seg.at(seg.length()).0, next.at(0.0).0);
+            let (own, its) = (seg.gives_way_at_an_end(), next.gives_way_at_an_end());
+            if (start[0] - end[0]).hypot(start[1] - end[1]) > tol.min(own.max(its)) {
                 v.push((end, 0.0));
+            } else if its > own {
+                starts_at = Some(end);
             }
         }
         if let Some(last) = self.segs.last() {
