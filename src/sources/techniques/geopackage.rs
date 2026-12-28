@@ -99,7 +99,7 @@ fn page_size(name: &str, start: &[u8], size: u64) -> Result<u64, Stop> {
 
 impl<'a> Book<'a> {
     fn open(server: &'a Server<'a>, url: &str, standing: Standing) -> Result<Book<'a>, Stop> {
-        let kept = file::folder_for(url).join("parts");
+        let kept = file::folder_of(server, url).join("parts");
         let remote = Remote::open_as(server, url, &kept, standing)?;
         let start = 0..START.min(remote.pieces.size);
         remote.get(std::slice::from_ref(&start))?;

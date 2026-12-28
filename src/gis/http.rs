@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
 use super::reach::agent_that_reaches;
@@ -409,18 +410,84 @@ impl<R: std::io::Read> std::io::Read for Listening<R> {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Place {
+    path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    within: Option<PathBuf>,
+}
+
+impl Place {
+    pub fn picked(path: &Path) -> Place {
+        Place { path: path.to_owned(), within: None }
+    }
+
+    pub fn beside(folder: &Path, name: &str) -> std::io::Result<Place> {
+        Ok(Place { path: folder.join(name), within: Some(folder.canonicalize()?) })
+    }
+
+    fn companion(&self, ending: &std::ffi::OsStr) -> std::io::Result<Place> {
+        let within = self.within.clone().map_or_else(|| self.path.parent().unwrap_or(Path::new("")).canonicalize(), Ok)?;
+        Ok(Place { path: self.path.with_extension(ending), within: Some(within) })
+    }
+
+    pub fn name(&self) -> String {
+        self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    pub fn is_the_file_of(&self, other: &Place) -> bool {
+        self.path == other.path
+    }
+
+    pub fn open(&self) -> std::io::Result<std::fs::File> {
+        if !std::fs::metadata(&self.path)?.is_file() {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        let file = std::fs::File::open(&self.path)?;
+        let outside = |folder: &PathBuf| Ok::<_, std::io::Error>(really_at(&file, &self.path)?.parent() != Some(folder.as_path()));
+        if self.within.as_ref().map_or(Ok(false), outside)? {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} · {}", self.name(), tr("dit is een verwijzing naar een plek buiten de map van het formulier en wordt niet gelezen", "this is a link to a place outside the folder of the form and is not read"))));
+        }
+        Ok(file)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn really_at(file: &std::fs::File, _: &Path) -> std::io::Result<PathBuf> {
+    std::fs::read_link(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(file)))
+}
+
+#[cfg(windows)]
+fn really_at(file: &std::fs::File, _: &Path) -> std::io::Result<PathBuf> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    let mut name = vec![0u16; 1 << 15];
+    let length = unsafe { windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW(file.as_raw_handle(), name.as_mut_ptr(), name.len() as u32, 0) } as usize;
+    match name.get(..length) {
+        Some(name) if length > 0 => Ok(std::ffi::OsString::from_wide(name).into()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn really_at(file: &std::fs::File, path: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let real = path.canonicalize()?;
+    let (opened, there) = (file.metadata()?, std::fs::symlink_metadata(&real)?);
+    if (opened.dev(), opened.ino()) == (there.dev(), there.ino()) { Ok(real) } else { Err(std::io::ErrorKind::PermissionDenied.into()) }
+}
+
 #[derive(Clone, Debug)]
 pub struct OwnFile {
     pub name: String,
-    pub path: Result<PathBuf, String>,
+    pub place: Result<Place, String>,
 }
 
 impl OwnFile {
-    fn asked_for(&self, url: &str) -> Option<Result<PathBuf, Error>> {
+    fn asked_for(&self, url: &str) -> Option<Result<Place, Error>> {
         let beside_it = || Path::new(url).file_stem() == Path::new(&self.name).file_stem();
         let ending = Path::new(url).extension().filter(|_| !url.contains('/') && beside_it())?;
-        let path = self.path.clone().map_err(Error::from);
-        Some(if url == self.name { path } else { path.map(|path| path.with_extension(ending)) })
+        let place = self.place.clone().map_err(Error::from);
+        Some(if url == self.name { place } else { place.and_then(|place| place.companion(ending).map_err(|e| Error::from(format!("{url}: {e}")))) })
     }
 }
 
@@ -433,13 +500,14 @@ fn spans_of(range: &str, size: u64) -> Vec<std::ops::Range<u64>> {
     }).collect()
 }
 
-fn from_disk(path: &Path, headers: Option<&ureq::http::HeaderMap>, asking: Asking) -> std::io::Result<Response> {
+fn from_disk(place: &Place, headers: Option<&ureq::http::HeaderMap>, asking: Asking) -> std::io::Result<Response> {
     use std::io::{Read, Seek, SeekFrom};
     const BETWEEN: &str = "next";
-    let about = match std::fs::metadata(path) {
+    let mut file = match place.open() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(response(404, &[], ureq::Body::builder().data(""))),
-        about => about?,
+        file => file?,
     };
+    let about = file.metadata()?;
     let size = about.len();
     let written = chrono::DateTime::<chrono::Utc>::from(about.modified()?);
     let etag = format!("\"{size:x}-{:x}\"", written.timestamp_micros());
@@ -453,7 +521,6 @@ fn from_disk(path: &Path, headers: Option<&ureq::http::HeaderMap>, asking: Askin
     if asking == Asking::AboutFile {
         return Ok(answer(200, &[length(size)], ureq::Body::builder().data("")));
     }
-    let mut file = std::fs::File::open(path)?;
     let Some(range) = told("range").filter(|_| told("if-range").is_none_or(|version| version == etag)) else {
         return Ok(answer(200, &[length(size)], ureq::Body::builder().reader(file)));
     };
@@ -515,6 +582,13 @@ impl Caller {
 
     pub fn reads_from_disk(&self, url: &str) -> bool {
         self.own.as_ref().is_some_and(|own| own.asked_for(url).is_some())
+    }
+
+    pub fn filed_under(&self, url: &str) -> String {
+        match self.own.as_ref().and_then(|own| own.asked_for(url)) {
+            Some(Ok(place)) => format!("file:{}", place.path.display()),
+            _ => url.to_owned(),
+        }
     }
 
     pub fn has_key(&self) -> bool {
@@ -598,8 +672,8 @@ impl Caller {
 
     fn call(&self, url: &str, asking: Asking, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
         const NOWHERE: &str = "http://localhost/";
-        if let Some(path) = self.own.as_ref().and_then(|own| own.asked_for(url)) {
-            let mut response = from_disk(&path?, request(NOWHERE).headers_ref(), asking).map_err(|e| Error::from(format!("{url}: {e}")))?;
+        if let Some(place) = self.own.as_ref().and_then(|own| own.asked_for(url)) {
+            let mut response = from_disk(&place?, request(NOWHERE).headers_ref(), asking).map_err(|e| Error::from(format!("{url}: {e}")))?;
             response.extensions_mut().insert(Asked { url: url.to_owned(), asking });
             return self.opened(response);
         }

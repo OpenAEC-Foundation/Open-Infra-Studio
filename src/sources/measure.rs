@@ -391,7 +391,7 @@ fn number(feature: &Json, source: &PropertySource) -> Option<f64> {
     if source.missing.iter().any(|m| matches!(m, Missing::Value(v) if meaning::same(v, raw))) {
         return None;
     }
-    raw.as_f64().or_else(|| meaning::text(raw).and_then(|t| source.decimal.map_or(Some(t.clone()), |d| d.plain(&t))).and_then(|t| t.trim().parse().ok())).filter(|v: &f64| v.is_finite())
+    raw.as_f64().or_else(|| meaning::text(raw).and_then(|t| source.decimal.map_or(Some(t.clone()), |d| d.plain(&t))).and_then(|t| t.trim().parse().ok())).filter(|v: &f64| v.is_finite()).map(|count| source.unpacked(count))
 }
 
 pub fn own(meaning: &Meaning, kind: &Kind, sample: &[Json]) -> Vec<Own> {

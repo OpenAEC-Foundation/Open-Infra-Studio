@@ -217,7 +217,7 @@ fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
     let Some(v) = v else { return tr("leeg", "empty").into() };
     let told = kind.and_then(|k| k.property(property));
     match v {
-        Value::Number(n) => told.map_or_else(|| views::number(*n, language()), |p| with_unit(&views::number(p.for_people(*n), language()), p.unit_for_people())),
+        Value::Number(n) => told.map_or_else(|| views::number(*n, language()), |p| with_unit(&views::number_of(p, *n, language()), p.unit_for_people())),
         Value::Elevation(e) => e.to_string(),
         Value::Text(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
         Value::Text(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
@@ -444,10 +444,10 @@ fn labels_apart(d: &Drawing, writes: &mut [Write]) -> Result<(), String> {
 }
 
 fn commit(label: &str, cause: Cause, writes: Vec<Write>) -> Result<(u32, Followed), String> {
-    commit_with(label, cause, writes, Kinds::default(), || Ok(()))
+    commit_with(label, cause, writes, Kinds::default(), 1, || Ok(()))
 }
 
-pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, brought: Kinds, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Followed), String> {
+pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, brought: Kinds, reader_needed: i32, also: impl FnOnce() -> Result<(), String>) -> Result<(u32, Followed), String> {
     bridge::as_one_step(label, || {
         let in_place: Vec<EntityType> = writes.iter().flat_map(|w| w.entities.iter().cloned()).collect();
         let removes: Vec<Handle> = writes.iter().flat_map(|w| w.removes.iter().copied()).collect();
@@ -471,6 +471,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, brought
         let person = super::person()?;
         let new_here = writes.iter().filter_map(|w| Some((w.id, w.record.as_ref()?.kind.as_str()))).filter(|(id, kind)| j.checkpoint.kind_of(id) != Some(*kind)).map(|(_, kind)| kind).collect();
         let definitions = copies::definitions(&new_here, brought)?;
+        let reader_needed = reader_needed.max(j.reader_needed).max(copies::reader_needed(&definitions));
         let kinds: Option<std::collections::BTreeSet<String>> = writes.iter().map(|w| w.record.as_ref().map(|r| r.kind.clone())).collect();
         let due: std::collections::BTreeSet<Uuid> = writes.iter().map(|w| w.id).collect();
         bridge::open_step(label)?;
@@ -505,7 +506,7 @@ pub(crate) fn commit_with(label: &str, cause: Cause, writes: Vec<Write>, brought
         let mut records = journal::buckets(&j.checkpoint, &ids);
         records.push(journal::kinds(&j.checkpoint));
         records.push(journal::change_record(&change)?);
-        records.push(journal::head(change.seq + 1));
+        records.push(journal::head(change.seq + 1, reader_needed));
         let written = (|| {
             super::follow::expect(in_place.iter().map(|e| (e.common().handle, e)), removes.iter().copied());
             let added: Vec<EntityType> = bridge::add_entities_handles(label, adds.clone())?

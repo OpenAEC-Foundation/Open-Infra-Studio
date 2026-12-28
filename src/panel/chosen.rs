@@ -130,7 +130,7 @@ fn layer_word(l: Layer) -> &'static str {
 
 fn plain(v: &Value, property: Option<&Property>) -> String {
     match v {
-        Value::Number(n) => draft::number(property.map_or(*n, |p| p.for_people(*n))),
+        Value::Number(n) => draft::exact(property.map_or(*n, |p| p.for_people(*n))),
         Value::Elevation(e) => draft::number(e.datum().and_then(|d| e.in_datum(d)).or_else(|| e.without_reference()).unwrap_or_else(|| e.metres())),
         Value::Text(t) => t.clone(),
         _ => String::new(),

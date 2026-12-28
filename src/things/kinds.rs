@@ -230,6 +230,11 @@ impl Property {
         }
     }
 
+    pub fn is_more_than_rounding(&self, shown: f64) -> bool {
+        const ROUNDING: f64 = 1e-9;
+        shown.abs() >= ROUNDING || shown != 0.0 && matches!(self.quantity, Some(Quantity::Number | Quantity::Flow))
+    }
+
     pub fn from_people(&self, given: f64) -> f64 {
         match self.quantity {
             Some(Quantity::Angle) => given.to_radians().rem_euclid(std::f64::consts::TAU),
@@ -799,6 +804,15 @@ impl Kind {
         self.holds(name, &carried).then_some(carried)
     }
 
+    pub fn told_from(&self, before: Option<&Kind>, name: &str, value: &Value) -> Value {
+        self.carried(before, name, value).unwrap_or_else(|| value.clone())
+    }
+
+    pub fn counts_like(&self, before: &Kind, name: &str) -> bool {
+        let Some((now, was)) = self.property(name).zip(before.property(name)) else { return true };
+        [now, was].iter().all(|property| property.value_type() != ValueType::Number) || now.carries_over(was, &Value::Number(1.0)).is_some()
+    }
+
     pub fn describes(&self, record: &Record) -> bool {
         record.properties.iter().all(|(name, values)| values.iter().all(|(_, value)| self.holds(name, value)))
             && record.relations.iter().all(|(role, _)| self.relations.contains_key(role))
@@ -1238,7 +1252,7 @@ struct Known {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Kinds(Vec<Known>);
+pub struct Kinds(Vec<Known>, BTreeSet<String>);
 
 pub fn without_revision(kind: &str) -> &str {
     kind.split('@').next().unwrap_or(kind)
@@ -1286,9 +1300,27 @@ impl Kinds {
     }
 
     pub fn beneath(mut self, first: Kinds) -> Kinds {
-        self.0.retain(|known| first.get(&known.kind.id()).is_none());
+        self.0.retain(|known| first.get(&known.kind.id()).is_none() && !first.1.contains(&known.kind.id()));
         self.0.extend(first.0);
+        self.1.extend(first.1);
         self
+    }
+
+    pub fn with_unreadable(mut self, ids: impl IntoIterator<Item = String>) -> Kinds {
+        self.1.extend(ids);
+        self
+    }
+
+    pub fn cannot_read(&self, id: &str) -> bool {
+        self.1.contains(id)
+    }
+
+    pub fn unreadable_revisions<'a>(&'a self, name: &'a str) -> impl Iterator<Item = u32> + 'a {
+        self.1.iter().filter_map(|id| id.split_once('@')).filter(move |(kind, _)| *kind == name).map(|(_, revision)| revision.parse().unwrap_or_default())
+    }
+
+    pub fn newest_telling<'a>(&'a self, kind: &'a Kind, property: &str) -> &'a Kind {
+        self.iter().filter(|other| other.kind == kind.kind && other.property(property).is_some()).max_by_key(|other| other.revision).unwrap_or(kind)
     }
 
     fn at(mut self, place: Place) -> Kinds {
@@ -1304,8 +1336,12 @@ impl Kinds {
         self.at(Place::Drawing)
     }
 
+    pub fn in_the_drawing(&self) -> impl Iterator<Item = &Kind> {
+        self.0.iter().filter(|known| known.place == Place::Drawing).map(|known| known.kind.as_ref())
+    }
+
     pub fn stored_in_the_drawing<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Kind> {
-        self.0.iter().filter(move |known| known.place == Place::Drawing && known.kind.kind == kind).map(|known| known.kind.as_ref())
+        self.in_the_drawing().filter(move |known| known.kind == kind)
     }
 
     pub fn only<'a>(&self, references: impl IntoIterator<Item = &'a str>) -> Kinds {

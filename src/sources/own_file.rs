@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Map, Value as Json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
 
-use crate::gis::http::OwnFile;
+use crate::gis::http::{OwnFile, Place};
 use crate::lang::tr;
 use crate::sources::form::Form;
 use crate::sources::store;
@@ -13,8 +14,9 @@ pub const TECHNIQUES: [&str; 3] = ["parquet", "cog", "file"];
 pub enum ReadFrom {
     #[default]
     Elsewhere,
-    Folder(PathBuf),
-    Chosen(PathBuf),
+    FormFile(PathBuf),
+    Drawing(String),
+    Picked(PathBuf),
 }
 
 impl PartialEq for ReadFrom {
@@ -30,53 +32,64 @@ pub fn is_name(url: &str) -> bool {
 }
 
 pub fn of(form: &Form) -> Option<OwnFile> {
-    is_name(&form.url).then(|| OwnFile { name: form.url.clone(), path: located(form) })
+    is_name(&form.url).then(|| OwnFile { name: form.url.clone(), place: located(form) })
 }
 
 pub fn said(form: &Form) -> Option<String> {
-    let path = of(form)?.path.ok()?;
-    Some(format!("{} · {} {}", form.id, tr("gelezen uit jouw bestand", "read from your file"), shown(&path)))
+    let place = of(form)?.place.ok()?;
+    Some(format!("{} · {} {}", form.id, tr("gelezen uit jouw bestand", "read from your file"), place.name()))
 }
 
-fn shown(path: &Path) -> String {
-    let path = path.display().to_string();
-    path.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(path)
+enum Reader {
+    Installed(String),
+    Elsewhere(PathBuf),
+    Drawing(String),
 }
 
-fn located(form: &Form) -> Result<PathBuf, String> {
-    let (brought, from_outside) = match &form.read_from {
-        ReadFrom::Chosen(path) => return Ok(path.clone()),
-        ReadFrom::Folder(folder) => (inside(folder, &form.url), !store::is_own_folder(folder)),
-        ReadFrom::Elsewhere => (None, false),
-    };
-    let chosen = chosen(&form.id, &form.url).filter(|path| path.is_file());
-    match (chosen, brought) {
-        (Some(chosen), Some(brought)) if from_outside && !is_same_file(&chosen, &brought) => Err(format!(
-            "{} · {} {}, {} {}. {} GIS_FORM_FILE FORM={} FILE=\"{}\"",
-            form.id, tr("onder deze naam leest deze computer al", "under this name this computer already reads"), shown(&chosen), tr("en naast dit formulier ligt", "and beside this form lies"), shown(&brought),
-            tr("Geef dit formulier een eigen id, of kies zijn bestand voortaan voor beide:", "Give this form an id of its own, or choose its file for both from now on:"), form.id, shown(&brought),
-        )),
-        (Some(chosen), _) => Ok(chosen),
-        (None, Some(brought)) => {
-            choose(&form.id, &form.url, &brought)?;
-            Ok(brought)
+impl Reader {
+    fn of(form: &Form) -> Option<Reader> {
+        match &form.read_from {
+            ReadFrom::FormFile(path) if path.parent().is_some_and(store::is_own_folder) => Some(Reader::Installed(path.file_stem()?.to_str()?.to_owned())),
+            ReadFrom::FormFile(path) => Some(Reader::Elsewhere(path.canonicalize().ok()?)),
+            ReadFrom::Drawing(digest) => Some(Reader::Drawing(digest.clone())),
+            ReadFrom::Picked(_) | ReadFrom::Elsewhere => None,
         }
-        (None, None) => Err(format!(
-            "{} · {} {}. {} GIS_FORM_FILE FORM={} FILE=\"<{}>\"",
-            form.id, form.url, tr("is een eigen bestand en staat niet op deze computer", "is somebody's own file and is not on this computer"),
-            tr("Heb je het, wijs het dan aan:", "If you have it, point at it:"), form.id, tr("het hele pad", "the whole path"),
-        )),
+    }
+
+    fn key(&self) -> String {
+        match self {
+            Reader::Installed(id) => id.clone(),
+            Reader::Elsewhere(path) => format!("form:{}", path.display()),
+            Reader::Drawing(digest) => format!("drawing:{digest}"),
+        }
     }
 }
 
-fn is_same_file(one: &Path, other: &Path) -> bool {
-    one == other || one.canonicalize().ok().zip(other.canonicalize().ok()).is_some_and(|(one, other)| one == other)
+fn located(form: &Form) -> Result<Place, String> {
+    let known = Reader::of(form).and_then(|reader| chosen(&reader, &form.url));
+    let place = match (&form.read_from, known) {
+        (ReadFrom::Picked(path), _) => Some(Place::picked(path)),
+        (_, Some(known)) => Some(known),
+        (ReadFrom::FormFile(path), None) => path.parent().and_then(|folder| Place::beside(folder, &form.url).ok()),
+        (ReadFrom::Drawing(_) | ReadFrom::Elsewhere, None) => None,
+    };
+    match place.map(|place| place.open().map(|_| place)) {
+        Some(Ok(place)) => Ok(place),
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} · {e}. {}", form.id, how_to_pick(form))),
+        _ => Err(format!("{} · {} {}. {}", form.id, form.url, tr("is een eigen bestand en staat niet op deze computer, of is hier niet aangewezen voor dit formulier", "is somebody's own file and is not on this computer, or was not pointed at here for this form"), how_to_pick(form))),
+    }
 }
 
-fn inside(folder: &Path, name: &str) -> Option<PathBuf> {
-    let path = folder.join(name);
-    let (whole, folder) = (path.canonicalize().ok()?, folder.canonicalize().ok()?);
-    (whole.is_file() && whole.parent() == Some(folder.as_path())).then_some(path)
+fn how_to_pick(form: &Form) -> String {
+    let reference = match &form.read_from {
+        ReadFrom::FormFile(path) if !path.parent().is_some_and(store::is_own_folder) => format!("\"<{}>\"", tr("het formulierbestand", "the form file")),
+        _ => form.id.clone(),
+    };
+    format!("{} GIS_FORM_FILE FORM={reference} FILE=\"<{}>\"", tr("Heb je het, wijs het dan aan:", "If you have it, point at it:"), tr("het hele pad", "the whole path"))
+}
+
+pub fn read_the_same(one: &Form, other: &Form) -> bool {
+    located(one).ok().zip(located(other).ok()).is_some_and(|(one, other)| one.is_the_file_of(&other))
 }
 
 pub fn pointed_at(text: &str) -> Option<PathBuf> {
@@ -89,16 +102,24 @@ pub fn name_of(path: &Path) -> Result<String, String> {
     if is_name(name) {
         return Ok(name.to_owned());
     }
-    Err(format!("{} · {}", shown(path), tr("geef het bestand een naam met een uitgang en zonder / \\ : * ? \" < > | # { }", "give the file a name with an ending and without / \\ : * ? \" < > | # { }")))
+    Err(format!("{} · {}", path.file_name().unwrap_or_default().to_string_lossy(), tr("geef het bestand een naam met een uitgang en zonder / \\ : * ? \" < > | # { }", "give the file a name with an ending and without / \\ : * ? \" < > | # { }")))
+}
+
+#[derive(Deserialize, Serialize)]
+struct Choice {
+    name: String,
+    #[serde(flatten)]
+    place: Place,
 }
 
 fn choices() -> PathBuf {
     crate::settings::path().with_file_name("files.json")
 }
 
-fn chosen(id: &str, name: &str) -> Option<PathBuf> {
-    let all: Json = serde_json::from_str(&std::fs::read_to_string(choices()).ok()?).ok()?;
-    all[id][name].as_str().map(PathBuf::from)
+fn chosen(reader: &Reader, name: &str) -> Option<Place> {
+    let mut all: Json = serde_json::from_str(&std::fs::read_to_string(choices()).ok()?).ok()?;
+    let choice: Choice = serde_json::from_value(all[reader.key()].take()).ok()?;
+    (choice.name == name).then_some(choice.place)
 }
 
 fn change(edit: impl FnOnce(&mut Map<String, Json>)) -> Result<(), String> {
@@ -107,37 +128,56 @@ fn change(edit: impl FnOnce(&mut Map<String, Json>)) -> Result<(), String> {
     crate::settings::update(&path, edit)
 }
 
-pub fn choose(id: &str, name: &str, path: &Path) -> Result<(), String> {
-    let written = path.to_str().ok_or_else(|| format!("{} · {}", shown(path), tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
+fn choose(reader: &Reader, name: &str, place: Place) -> Result<(), String> {
+    let written = serde_json::to_value(Choice { name: name.to_owned(), place }).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
     change(|all| {
-        let of_the_form = all.entry(id).or_insert_with(|| json!({}));
-        if !of_the_form.is_object() {
-            *of_the_form = json!({});
-        }
-        of_the_form[name] = json!(written);
+        all.insert(reader.key(), written);
     })
 }
 
-pub fn forget(id: &str) -> Result<(), String> {
+fn forget_choice(reader: &Reader) -> Result<(), String> {
     if !choices().exists() {
         return Ok(());
     }
     change(|all| {
-        all.remove(id);
+        all.remove(&reader.key());
     })
 }
 
-pub fn point(id: &str, names: &[String], text: &str) -> Result<PathBuf, String> {
+fn hand_over(form: &Form, to: Reader) -> Result<(), String> {
+    match of(form) {
+        Some(OwnFile { name, place: Ok(place) }) => choose(&to, &name, place),
+        _ => forget_choice(&to),
+    }
+}
+
+pub fn installed_as(id: &str, form: &Form) -> Result<(), String> {
+    hand_over(form, Reader::Installed(id.to_owned()))
+}
+
+pub fn drawn_as(digest: String, form: &Form) -> Result<(), String> {
+    if is_name(&form.url) { hand_over(form, Reader::Drawing(digest)) } else { Ok(()) }
+}
+
+pub fn forget(id: &str) -> Result<(), String> {
+    forget_choice(&Reader::Installed(id.to_owned()))
+}
+
+pub fn point(forms: &[&Form], text: &str) -> Result<String, String> {
     let path = pointed_at(text).ok_or_else(|| format!("FILE={text} · {}", tr("geen bestand op deze computer; geef het hele pad", "no file on this computer; give the whole path")))?;
-    let ending = |name: &str| Path::new(name).extension().map(|ending| ending.to_ascii_lowercase());
-    let named: Vec<&String> = names.iter().filter(|name| is_name(name)).collect();
-    let same_name = named.iter().find(|name| path.file_name().is_some_and(|file| file == name.as_str()));
-    let Some(name) = same_name.or_else(|| named.iter().find(|name| ending(name) == ending(&path.to_string_lossy()))) else {
+    let ending = |path: &Path| path.extension().map(|ending| ending.to_ascii_lowercase());
+    let id = forms.first().map_or("", |form| form.id.as_str());
+    let named: Vec<&&Form> = forms.iter().filter(|form| is_name(&form.url)).collect();
+    let fitting: Vec<&&&Form> = named.iter().filter(|form| ending(Path::new(&form.url)) == ending(&path)).collect();
+    if fitting.is_empty() {
         return Err(match named.as_slice() {
             [] => format!("{id} · {}", tr("dit formulier leest geen eigen bestand", "this form reads no file of your own")),
-            [name, ..] => format!("{id} · {} {name}; {}", tr("dit formulier leest", "this form reads"), tr("wijs een bestand met dezelfde uitgang aan", "point at a file with the same ending")),
+            [form, ..] => format!("{id} · {} {}; {}", tr("dit formulier leest", "this form reads"), form.url, tr("wijs een bestand met dezelfde uitgang aan", "point at a file with the same ending")),
         });
-    };
-    choose(id, name, &path)?;
-    Ok(path)
+    }
+    for form in fitting {
+        let reader = Reader::of(form).ok_or_else(|| format!("{id} · {}", tr("dit formulier staat niet in een bestand en niet in de tekening", "this form is in no file and not in the drawing")))?;
+        choose(&reader, &form.url, Place::picked(&path))?;
+    }
+    Ok(Place::picked(&path).name())
 }

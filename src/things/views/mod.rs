@@ -21,10 +21,11 @@ use crate::nlcs::{self, Element, LayerSpec};
 use crate::things::copies;
 use crate::things::ground::Ground;
 use crate::things::journal::Named;
-use crate::things::kinds::{self, Kinds};
+use crate::things::kinds::{self, Kinds, Property};
 use crate::things::place::VIEW_PATH;
 use crate::things::record::{self, Read, Record, Status, Value};
 use crate::things::shape::{Geometry, Ring};
+use crate::things::units::significant;
 
 const TABLE: &str = include_str!("../../../assets/kinds/layers.tsv");
 
@@ -397,6 +398,15 @@ pub const DISUSED: &str = "DISUSED";
 
 pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
     name.eq_ignore_ascii_case(DISUSED).then(|| vec![2.0, -1.5])
+}
+
+pub fn number_of(property: &Property, stored: f64, language: &str) -> String {
+    let value = property.for_people(stored);
+    if value.abs() >= 0.005 || !property.is_more_than_rounding(value) {
+        return number(value, language);
+    }
+    let text = significant(value, 2);
+    if language == "en" { text } else { text.replace('.', ",") }
 }
 
 pub fn number(value: f64, language: &str) -> String {

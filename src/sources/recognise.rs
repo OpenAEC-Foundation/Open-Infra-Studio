@@ -196,7 +196,7 @@ fn on_this_computer(path: PathBuf) -> Found {
     };
     let mut head = Vec::new();
     if let Err(e) = std::fs::File::open(&path).and_then(|file| file.take(HEAD).read_to_end(&mut head)) {
-        return Found::Elsewhere(format!("{} · {e}", path.display()));
+        return Found::Elsewhere(format!("{name} · {e}"));
     }
     let text = String::from_utf8_lossy(&head);
     let start = Answer { json: &Json::Null, text: &text };

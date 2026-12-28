@@ -216,10 +216,12 @@ fn origin_note(kind: &Kind, r: &Record, name: &str) -> String {
     }
 }
 
-fn property(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Option<&String>) -> Property {
+fn property(kind: &Kind, newest: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Option<&String>) -> Property {
     let origin = origin_note(kind, r, name);
-    let quantity = kind.property(name).and_then(|p| p.quantity);
-    let (value, note) = match r.value(kind, name) {
+    let told_by = if newest.counts_like(kind, name) { newest } else { kind };
+    let told = told_by.property(name);
+    let quantity = told.and_then(|p| p.quantity);
+    let (value, note) = match told_by.told_from(Some(kind), name, &r.value(kind, name)) {
         Value::Unknown(reason) => (None, match said {
             Some(said) => format!("unknown: {}; the source says {said}", reason_word(reason)),
             None if r.number_replaced_in(kind, name).is_some() => format!("unknown: the number it belongs to is {origin}"),
@@ -231,6 +233,7 @@ fn property(kind: &Kind, r: &Record, name: &str, datum: Option<Datum>, said: Opt
             (None, _) => (Some(Measure::Label(format!("{} m", e.metres()))), format!("{origin}; datum unknown")),
         },
         Value::Number(n) if quantity == Some(Quantity::Flow) => (Some(Measure::Number(n)), format!("{origin}; m³/s")),
+        Value::Number(n) if quantity == Some(Quantity::Number) && told.is_some_and(|p| !p.unit_for_people().is_empty()) => (Some(Measure::Number(n)), format!("{origin}; {}", told.map_or("", |p| p.unit_for_people()))),
         Value::Number(n) => (Some(match quantity {
             Some(Quantity::Length) | Some(Quantity::Elevation) => Measure::Length(n),
             Some(Quantity::Area) => Measure::Area(n),
@@ -818,7 +821,7 @@ pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Resul
     let symbol = if body.as_ref().map_or(true, Vec::is_empty) { symbol_level(kind, levels, foot, &thing.shapes, cx) } else { None };
     let standing = kind.section.as_ref().filter(|_| body.is_err()).and_then(|s| standing(kind, r, s));
     let said = cx.said.get(&thing.id);
-    let values = kind.properties.keys().map(|name| property(kind, r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
+    let values = kind.properties.keys().map(|name| property(kind, cx.kinds.newest_telling(kind, name), r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
     Ok(Element {
         id: thing.id,
         kind: kind.id(),

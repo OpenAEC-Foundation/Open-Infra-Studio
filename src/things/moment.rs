@@ -1,10 +1,14 @@
-use chrono::format::{parse, Item, Parsed, StrftimeItems};
+use chrono::format::{parse, Item, Numeric, Parsed, StrftimeItems};
 use chrono::{Datelike, DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat};
 use serde::{Deserialize, Serialize};
 
 const FOUR_DIGITS: std::ops::RangeInclusive<i32> = 1000..=9999;
 const DAYS: [&str; 6] = ["%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%m-%d-%Y", "%d.%m.%Y", "%Y/%m/%d"];
 const CLOCKS: [&str; 6] = ["", " %H:%M", " %H:%M:%S", " %I:%M %p", " %I:%M:%S %p", " %H:%M:%S %z"];
+const AT_GREENWICH: [&str; 3] = ["UTC", "GMT", "Z"];
+const LAST_YEAR_COUNTED_TO: i32 = 2500;
+const COULD_BE_DAYS: f64 = 1e5;
+const COULD_BE_SECONDS: f64 = 1e10;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -21,8 +25,24 @@ impl DateFrom {
         let DateFrom::Pattern(pattern) = self else { return true };
         let sound = StrftimeItems::new(pattern).all(|item| item != Item::Error);
         let example = || DateTime::from_timestamp(1_234_567_890, 0).map(|at| at.format(pattern).to_string());
-        sound && example().and_then(|text| by_pattern(&text, pattern)).is_some_and(|read| read.starts_with("2009"))
+        sound && !names_a_zone(pattern) && example().and_then(|text| by_pattern(&text, pattern)).is_some_and(|read| read.starts_with("2009"))
     }
+}
+
+fn names_a_zone(pattern: &str) -> bool {
+    let after_the_clock = StrftimeItems::new(pattern).skip_while(|item| !matches!(item, Item::Numeric(Numeric::Hour | Numeric::Hour12, _) | Item::Fixed(_)));
+    let written = after_the_clock.map(|item| match item {
+        Item::Literal(text) => text.to_owned(),
+        Item::OwnedLiteral(text) => text.into_string(),
+        _ => " ".to_owned(),
+    }).collect::<String>();
+    let is_a_zone = |word: &str| AT_GREENWICH.contains(&word) || (3..=5).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_uppercase());
+    let named = letters(&written).any(|(_, word)| is_a_zone(word));
+    named
+}
+
+fn letters(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.split(|c: char| !c.is_alphabetic()).filter(|word| !word.is_empty()).map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
 }
 
 enum Moment {
@@ -47,7 +67,7 @@ fn day(text: &str) -> Option<Moment> {
 
 fn offset(text: &str) -> Option<FixedOffset> {
     let text = text.trim();
-    if ["Z", "UTC", "GMT"].iter().any(|zero| text.eq_ignore_ascii_case(zero)) {
+    if AT_GREENWICH.iter().any(|zero| text.eq_ignore_ascii_case(zero)) {
         return FixedOffset::east_opt(0);
     }
     let (west, digits) = text.strip_prefix('-').map(|rest| (true, rest)).or_else(|| text.strip_prefix('+').map(|rest| (false, rest)))?;
@@ -98,26 +118,43 @@ pub fn iso(text: &str) -> Option<String> {
     moment(text).map(written)
 }
 
-pub fn since_1970(count: f64, from: &DateFrom) -> Option<String> {
-    let milliseconds = if *from == DateFrom::EpochS { count * 1000.0 } else { count };
+pub fn since_1970(count: f64, from: &DateFrom, also_around_1970: bool) -> Option<String> {
+    let (milliseconds, could_be_something_else) = if *from == DateFrom::EpochS { (count * 1000.0, COULD_BE_DAYS) } else { (count, COULD_BE_SECONDS) };
+    if count.abs() < could_be_something_else && !also_around_1970 {
+        return None;
+    }
     let at = DateTime::from_timestamp_millis(milliseconds.round() as i64)?;
-    FOUR_DIGITS.contains(&at.year()).then(|| written(Moment::Placed(at.fixed_offset())))
+    (*FOUR_DIGITS.start()..=LAST_YEAR_COUNTED_TO).contains(&at.year()).then(|| written(Moment::Placed(at.fixed_offset())))
+}
+
+fn zone_as_an_offset(text: &str, pattern: &str) -> Option<(String, String)> {
+    if !pattern.contains("%Z") {
+        return Some((text.to_owned(), pattern.to_owned()));
+    }
+    let (at, zone) = letters(text).find(|(_, word)| AT_GREENWICH.contains(word))?;
+    Some((format!("{}+0000{}", &text[..at], &text[at + zone.len()..]), pattern.replace("%Z", "%z")))
 }
 
 pub fn by_pattern(text: &str, pattern: &str) -> Option<String> {
+    let (text, pattern) = zone_as_an_offset(text.trim(), pattern)?;
     let mut parsed = Parsed::new();
-    parse(&mut parsed, text.trim(), StrftimeItems::new(pattern)).ok()?;
-    parsed.year().or_else(|| parsed.to_naive_date().ok().map(|day| day.year())).filter(|year| FOUR_DIGITS.contains(year))?;
-    let moment = match (parsed.to_naive_date(), parsed.to_naive_time(), parsed.offset()) {
-        (Ok(_), Ok(_), Some(_)) => Moment::Placed(parsed.to_datetime().ok()?),
-        (Ok(day), Ok(clock), None) => Moment::Clock(day.and_time(clock)),
-        (Ok(day), ..) => Moment::Day(day),
-        (Err(_), ..) => {
+    parse(&mut parsed, &text, StrftimeItems::new(&pattern)).ok()?;
+    let says_a_clock = [parsed.hour_div_12(), parsed.hour_mod_12(), parsed.minute(), parsed.second(), parsed.nanosecond()].iter().any(Option::is_some);
+    let says_a_day = [parsed.day(), parsed.ordinal(), parsed.week_from_sun(), parsed.week_from_mon(), parsed.isoweek()].iter().any(Option::is_some) || parsed.weekday().is_some();
+    let day = says_a_day.then(|| parsed.to_naive_date()).transpose().ok()?;
+    let clock = says_a_clock.then(|| parsed.to_naive_time()).transpose().ok()?;
+    let moment = match (day, clock, parsed.offset()) {
+        (Some(_), Some(_), Some(_)) => Moment::Placed(parsed.to_datetime().ok()?),
+        (Some(day), Some(clock), None) => Moment::Clock(day.and_time(clock)),
+        (Some(day), None, None) => Moment::Day(day),
+        (None, None, None) if parsed.quarter().is_none() => {
             let year = parsed.year()?;
             Moment::Part(parsed.month().map_or_else(|| format!("{year:04}"), |month| format!("{year:04}-{month:02}")))
         }
+        _ => return None,
     };
-    Some(written(moment))
+    let year = day.map(|day| day.year()).or(parsed.year())?;
+    FOUR_DIGITS.contains(&year).then(|| written(moment))
 }
 
 fn only_pattern(seen: &[&str]) -> Option<DateFrom> {

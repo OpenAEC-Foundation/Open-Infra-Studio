@@ -134,8 +134,10 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
         }
         for (property, written) in &outcome.unreadable {
             let count: usize = written.values().sum();
-            lines.push((TextStyle::Warning, at(format!("{property}: {count} {} {}. {}", tr("waarden zijn niet te lezen en blijven onbekend:", "values cannot be read and stay unknown:"), most_seen(written),
-                tr("Zijn het getallen met een komma of een duizendteken, geef dan decimal op.", "If they are numbers with a comma or a thousands separator, give decimal.")))));
+            let counted_from_1970 = form.meaning(&layer).and_then(|meaning| meaning.properties.get(property)).is_some_and(|source| matches!(source.date, Some(DateFrom::EpochS | DateFrom::EpochMs)));
+            let numbers = tr("Zijn het getallen met een komma of een duizendteken, geef dan decimal op.", "If they are numbers with a comma or a thousands separator, give decimal.");
+            let dates = tr("Zo'n telling kan ook leeg betekenen, of een andere eenheid hebben. Zeg wat de leverancier zegt: missing: [0], de andere van epoch_s en epoch_ms, of around_1970: true als het echt datums rond 1970 zijn.", "Such a count could also mean empty, or have another unit. Say what the supplier says: missing: [0], the other one of epoch_s and epoch_ms, or around_1970: true if they really are dates around 1970.");
+            lines.push((TextStyle::Warning, at(format!("{property}: {count} {} {}. {}", tr("waarden zijn niet te lezen en blijven onbekend:", "values cannot be read and stay unknown:"), most_seen(written), if counted_from_1970 { dates } else { numbers }))));
         }
         delivered.insert(layer.clone(), delivery.crs);
         outcomes.insert(layer, outcome);
@@ -1071,7 +1073,7 @@ fn save(reference: &str) -> Result<Json, Failed> {
     if let Some(why) = why_not_finished(&form, &text, true) {
         return Err(failed(why));
     }
-    if let Some(http::OwnFile { path: Err(why), .. }) = own_file::of(&form) {
+    if let Some(http::OwnFile { place: Err(why), .. }) = own_file::of(&form) {
         return Err(failed(why));
     }
     let saved = store::save_checked(&form, &text).map_err(failed)?;
@@ -1216,8 +1218,9 @@ fn levels_and_numbers() -> Json {
         "datum": "of an elevation: EPSG:<vertical code>, or for a datum only the supplier has its name and whose it is, such as \"Cero Wharton (Montevideo)\", with the words in which the supplier names it. Levels stand together in a section only in one datum, or where a conversion between the two is published. An own datum never counts as an EPSG one: to claim the code, prove it by measuring, against terrain or a sibling layer",
         "decimal": "for a number written as text: \",\" or \".\", the sign before the decimals. 1.234,56 with \",\" is 1234.56; the other sign, a space or an apostrophe separates thousands, always three digits; 2.5 therefore stays 2.5, for a supplier who mixes the two. Left out, 1.234 is read as 1.234 and 1.234,56 is unreadable",
         "classes": "for a number the supplier gives as a class, such as «6 to 9 m»: \"from\": \"<field>\", \"classes\": {\"6 to 9 m\": 6, \"above 24 m\": 24} with unit. Use it twice, once for the property that holds the least and once for the one that holds the most, such as height_least and height_most of a tree; null where the class is open on that side. Never put the middle of a class in height",
+        "scale": "for a number delivered in tenths or packed: \"scale\": 0.1 and, where the supplier says so, \"offset\": 150. The value is delivered number × scale + offset, in unit; missing holds the number as delivered. Give the supplier's words at properties.<name>.scale",
         "third_coordinate": "for a number of a point or a line, such as the depth of an earthquake: \"geometry\": \"z\" instead of from, with unit, and sign: same when a positive third coordinate is a positive value of the property, opposite when it counts the other way. Give the supplier's words at properties.<name>.unit and properties.<name>.sign",
-        "date": "for a property of type date: \"date\": \"iso\" for 2026-12-28T13:33:26Z, 2026-12-28 13:33 or 2026-12-28, \"epoch_s\" or \"epoch_ms\" for seconds or milliseconds since 1970, or a pattern for another way of writing: \"%d/%m/%Y %H:%M:%S\" (%y for two digits of the year, %b for Jan, %I with %p for a clock of 12 hours, %z for an offset), with the supplier's words at properties.<name>.date. A time without an offset stays without one. An expected value is written as iso",
+        "date": "for a property of type date: \"date\": \"iso\" for 2026-12-28T13:33:26Z, 2026-12-28 13:33 or 2026-12-28, \"epoch_s\" or \"epoch_ms\" for seconds or milliseconds since 1970, or a pattern for another way of writing: \"%d/%m/%Y %H:%M:%S\" (%y for two digits of the year, %b for Jan, %I with %p for a clock of 12 hours, %z for an offset, %Z for UTC, GMT or Z written out), with the supplier's words at properties.<name>.date. A pattern must keep all that is written: an hour with its minutes, %I with %p. A date in more than one field is \"template\": \"{day_field} {time_field:04}\" instead of from, with a pattern for the two together (\"%Y-%m-%d %H%M\"); :04 fills 412 up to 0412. A count that could as well mean empty or another unit, such as 0 or seconds in epoch_ms, stays unknown; around_1970: true says that such a count is a date near 1 January 1970. A time without an offset stays without one. An expected value is written as iso",
         "level_in_the_geometry": "for an elevation of a point or a line: \"geometry\": \"z\" instead of from, with unit and datum: the height that stands in the coordinates themselves. A line gets it only when all its points have the same height, such as a contour; otherwise it stays unknown",
     })
 }
@@ -1261,7 +1264,7 @@ fn kinds_answer() -> Json {
         "updated": "{\"at\": \"https://… a JSON page of the supplier\", \"path\": \"dotted.path.0.to.the.date\"}: where the supplier gives the date of the data's last update, for sources whose service does not say it itself (ArcGIS and Socrata do). The credit line shows that date; without one it shows the day of fetching and calls it that",
         "reasons_for_unknown": Reason::ALL.iter().map(|r| (serde_json::to_value(r).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(), json!(unknown_because(*r)))).collect::<serde_json::Map<_, _>>(),
         "evidence": {
-            "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.sign, properties.<name>.date, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
+            "claims": "kind, identifier, identity, complete, status, status.<field>, start, geometry, properties.<name>.defined, properties.<name>, properties.<name>.unit, properties.<name>.datum, properties.<name>.sign, properties.<name>.date, properties.<name>.scale, properties.<name>.missing, properties.<name>.otherwise, series.<name>, series.<name>.use_only, series.<name>.limits, relations.<role>",
             "at": "layer | field <field name> | page <https://…> | owner (only with own_file: true)",
             "says": "the supplier's own words, verbatim, as they stand at that place",
             "measured": {
@@ -1283,7 +1286,7 @@ fn kinds_answer() -> Json {
             "GIS_FORM_SAVE FORM=<id or file>: only a checked form, unchanged since",
         ],
     });
-    answer["own_file"] = json!("a file on this computer: GIS_FORM_DRAFT ADDRESS=<its whole path>. The form then holds only the file's name as url; it lies beside the form, or GIS_FORM_FILE FORM=<id> FILE=<path> says where it is, and that stays on this computer. own_file: true says you may do with it as you like: terms and attribution are not needed and evidence may be at: owner. GIS_UPDATE sees when the file changed");
+    answer["own_file"] = json!("a file on this computer: GIS_FORM_DRAFT ADDRESS=<its whole path>. The form then holds only the file's name as url; it lies beside the form, or GIS_FORM_FILE FORM=<id or form file> FILE=<path> says where it is: for that one form, and that stays on this computer. A form with the same name from somebody else does not read it. own_file: true says you may do with it as you like: terms and attribution are not needed and evidence may be at: owner. GIS_UPDATE sees when the file changed");
     answer["units"] = json!("of a number: \"unit\" beside from, as the supplier writes it. The program knows many units and converts them to that of the property. A unit it does not know is read when the kind names the same one, and shown as it stands");
     answer["own_kinds"] = json!("a kind that is not in this list is a file of your own; GIS_FORM_KINDS KIND=new gives a filled-in example with every key explained, KIND=<kind> shows how a kind in this list is written. It stands at kinds/<kind>@1.json beside the form file, or KIND=<that file> with GIS_FORM_DRAFT. GIS_FORM_SAVE puts it with your own sources; to give somebody the form, give the kinds folder along. A revision never changes: an improvement is the next revision. A checked form stays with the revision it was checked with until it is checked again");
     answer["own_kinds_not_read"] = json!(own.not_read);
@@ -1662,18 +1665,16 @@ fn point_at_file(args: &Args) -> Result<Json, Failed> {
     let (Some(reference), Some(file)) = (args.str("FORM"), args.str("FILE")) else {
         return Err(failed(tr("FORM=<id of formulierbestand> FILE=<het hele pad van jouw bestand>", "FORM=<id or form file> FILE=<the whole path of your file>")));
     };
-    let forms: Vec<Form> = match load(reference) {
-        Ok(loaded) => vec![loaded.form],
-        Err(_) => Vec::new(),
+    let own = load(reference).map(|loaded| loaded.form);
+    let drawn = if Path::new(reference).is_file() { Vec::new() } else { crate::things::copies::Drawn::read().map(|drawn| drawn.forms).unwrap_or_default() };
+    let in_the_drawing: Vec<&Form> = drawn.iter().filter(|form| form.id == reference).collect();
+    let (forms, whose) = match own.as_ref() {
+        Err(why) if in_the_drawing.is_empty() => return Err(failed(why.message.clone())),
+        Ok(own) if in_the_drawing.iter().all(|drawn| own_file::read_the_same(own, drawn)) => (in_the_drawing.into_iter().chain([own]).collect::<Vec<_>>(), "form"),
+        _ => (in_the_drawing, "drawing"),
     };
-    let id = forms.first().map_or(reference, |form| form.id.as_str());
-    let drawn = crate::things::copies::Drawn::read().map(|drawn| drawn.forms).unwrap_or_default();
-    let mut names: Vec<String> = forms.iter().chain(drawn.iter().filter(|form| form.id == id)).map(|form| form.url.clone()).collect();
-    if names.is_empty() {
-        names.extend(own_file::pointed_at(file).and_then(|path| own_file::name_of(&path).ok()));
-    }
-    let path = own_file::point(id, &names, file).map_err(failed)?;
-    Ok(json!({"form": id, "reads_own_file": path.display().to_string()}))
+    let name = own_file::point(&forms, file).map_err(failed)?;
+    Ok(json!({"form": forms[0].id, "reads_own_file": name, "for": whose}))
 }
 
 fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
@@ -1795,9 +1796,6 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
-    if let Some(file) = &spot.own {
-        own_file::choose(&form.id, &form.url, file).map_err(failed)?;
-    }
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
         json!({"name": f.name, "alias": f.alias, "description": f.description, "number": f.number, "values": f.values.iter().take(30).collect::<Vec<_>>(), "sample": seen.iter().take(8).collect::<Vec<_>>()})
@@ -1857,7 +1855,7 @@ fn list() -> Json {
             "checked_by": form.check.as_ref().and_then(|c| c.by.as_ref()),
             "questions": form.questions.len(),
             "kinds": form.kinds.iter().map(Kind::id).collect::<Vec<_>>(),
-            "reads_own_file": own_file::of(&form).map(|own| own.path.map_or_else(|why| why, |path| path.display().to_string())),
+            "reads_own_file": own_file::of(&form).map(|own| own.place.map_or_else(|why| why, |place| place.name())),
             "file": k.own.then(|| store::path_of(&k.id).ok()).flatten().map(|p| p.display().to_string()),
         })
     }).collect::<Vec<_>>())

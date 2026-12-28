@@ -10,6 +10,7 @@ use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::{apart, own_file};
 use crate::things::moment::DateFrom;
+use crate::things::units::fifteen_digits;
 use crate::things::record::{Reason, Status};
 use crate::things::kinds::{self, Kind, Kinds, Property, Quantity, Shape, ValueType};
 use crate::things::units::Unit;
@@ -666,6 +667,12 @@ pub struct PropertySource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<DateFrom>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around_1970: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign: Option<Sign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
@@ -710,6 +717,14 @@ impl Decimal {
 }
 
 impl PropertySource {
+    pub fn is_packed(&self) -> bool {
+        self.scale.is_some() || self.offset.is_some()
+    }
+
+    pub fn unpacked(&self, count: f64) -> f64 {
+        if self.is_packed() { fifteen_digits(count * self.scale.unwrap_or(1.0) + self.offset.unwrap_or(0.0)) } else { count }
+    }
+
     pub fn fields(&self) -> BTreeSet<String> {
         let mut fields: BTreeSet<String> = self.from.iter().chain(&self.datum_field).cloned().collect();
         if let Some(template) = &self.template {
@@ -1098,6 +1113,9 @@ impl Meaning {
             if source.date.as_ref().is_some_and(|date| *date != DateFrom::Iso) {
                 claims.push(format!("properties.{name}.date"));
             }
+            if source.is_packed() {
+                claims.push(format!("properties.{name}.scale"));
+            }
             if source.datum.is_some() || source.datum_field.is_some() {
                 claims.push(format!("properties.{name}.datum"));
             }
@@ -1221,7 +1239,7 @@ impl Meaning {
 
     pub fn property_unproven(&self, unproven: &BTreeSet<String>, name: &str) -> bool {
         let behind = self.series_of_property(name).and_then(|name| Some(series_claims(name, self.series.get(name)?)));
-        ["", ".unit", ".datum", ".sign", ".date"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
+        ["", ".unit", ".datum", ".sign", ".date", ".scale"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
     }
 }
 
@@ -1740,8 +1758,7 @@ impl Form {
     }
 
     pub fn read_at(self, path: &std::path::Path) -> Form {
-        let folder = std::path::absolute(path).ok().and_then(|path| path.parent().map(std::path::Path::to_owned));
-        Form { read_from: folder.map_or_else(Default::default, own_file::ReadFrom::Folder), ..self }
+        Form { read_from: own_file::ReadFrom::FormFile(path.to_owned()), ..self }
     }
 
     pub fn terms_note(&self) -> Option<String> {
@@ -2433,6 +2450,10 @@ fn check_measurement(here: &str, m: &Measurement, p: &mut Problems) {
     }
 }
 
+pub fn filled_to(width: &str) -> Option<usize> {
+    width.strip_prefix('0').filter(|digits| digits.len() == 1).and_then(|digits| digits.parse().ok()).filter(|width| *width > 0)
+}
+
 pub fn pieces(template: &str) -> Option<Vec<(&str, bool)>> {
     let mut out = Vec::new();
     let mut rest = template;
@@ -2471,17 +2492,26 @@ fn check_source(at: &str, property: &Property, source: &PropertySource, shape: O
     if source.sign.is_some() && (!number || quantity == Some(Quantity::Angle) || source.from.is_none() && source.geometry.is_none()) {
         p.add(format!("{at}.sign"), tr("bij iets anders dan een getal van de leverancier", "with something else than a number of the supplier"), tr("weglaten: alleen voor een getal uit from of geometry, en niet voor een hoek", "leave it out: only for a number from from or geometry, and not for an angle"));
     }
-    if (value_type == ValueType::Date && source.from.is_some()) != source.date.is_some() {
-        let right = if source.date.is_some() { tr("weglaten: alleen voor een datum uit een veld", "leave it out: only for a date from a field") } else { tr("hoe de leverancier de datum schrijft: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s of epoch_ms (seconden of milliseconden sinds 1970), of een patroon zoals %d/%m/%Y %H:%M", "how the supplier writes the date: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s or epoch_ms (seconds or milliseconds since 1970), or a pattern such as %d/%m/%Y %H:%M") };
+    if (value_type == ValueType::Date && (source.from.is_some() || source.template.is_some())) != source.date.is_some() {
+        let right = if source.date.is_some() { tr("weglaten: alleen voor een datum uit een of meer velden", "leave it out: only for a date from one or more fields") } else { tr("hoe de leverancier de datum schrijft: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s of epoch_ms (seconden of milliseconden sinds 1970), of een patroon zoals %d/%m/%Y %H:%M", "how the supplier writes the date: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s or epoch_ms (seconds or milliseconds since 1970), or a pattern such as %d/%m/%Y %H:%M") };
         p.add(format!("{at}.date"), source.date.as_ref().map_or_else(|| tr("ontbreekt", "missing").to_owned(), |date| words(&[date])), right);
     }
     if let Some(DateFrom::Pattern(pattern)) = source.date.as_ref().filter(|date| !date.can_be_read()) {
-        p.add(format!("{at}.date"), format!("«{pattern}»"), tr("iso, epoch_s, epoch_ms, of een patroon met minstens het jaar, zoals %d/%m/%Y %H:%M", "iso, epoch_s, epoch_ms, or a pattern with at least the year, such as %d/%m/%Y %H:%M"));
+        p.add(format!("{at}.date"), format!("«{pattern}»"), tr("iso, epoch_s, epoch_ms, of een patroon dat alles bewaart wat er staat, zoals %d/%m/%Y %H:%M: minstens het jaar, een uur met zijn minuten, %I met %p, en een tijdzone als %z of als %Z (UTC, GMT, Z), niet als losse letters", "iso, epoch_s, epoch_ms, or a pattern that keeps all that is written, such as %d/%m/%Y %H:%M: at least the year, an hour with its minutes, %I with %p, and a time zone as %z or as %Z (UTC, GMT, Z), not as plain letters"));
+    }
+    let counted = matches!(source.date, Some(DateFrom::EpochS | DateFrom::EpochMs));
+    if counted && source.template.is_some() || source.around_1970.is_some() && !counted {
+        p.add(format!("{at}.date"), source.date.as_ref().map_or_else(|| tr("ontbreekt", "missing").to_owned(), |date| words(&[date])), tr("epoch_s en epoch_ms horen bij één veld (from); around_1970 hoort alleen bij epoch_s of epoch_ms", "epoch_s and epoch_ms belong with one field (from); around_1970 belongs only with epoch_s or epoch_ms"));
+    }
+    let sound = |factor: Option<f64>, may_be_zero: bool| factor.is_none_or(|n| n.is_finite() && (may_be_zero || n != 0.0));
+    if source.is_packed() && !(number && (source.from.is_some() || source.geometry.is_some()) && source.classes.is_empty() && sound(source.scale, false) && sound(source.offset, true)) {
+        p.add(format!("{at}.scale"), format!("{:?} {:?}", source.scale, source.offset), tr("alleen voor een getal uit een veld: scale is waarmee je het geleverde getal vermenigvuldigt (0.1 voor tienden) en offset wat je daarna optelt; samen geven ze het getal in unit", "only for a number from a field: scale is what the number delivered is multiplied by (0.1 for tenths) and offset what is added after that; together they give the number in unit"));
     }
     if let Some(template) = &source.template {
         let fields = kinds::placeholders(template);
-        if value_type != ValueType::Text || pieces(template).is_none_or(|p| p.iter().all(|(_, optional)| *optional)) || fields.as_ref().map_or(true, |f| f.iter().any(|(f, unit)| !named(f) || unit.is_some())) {
-            p.add(format!("{at}.template"), format!("«{template}»"), tr("tekst met {veld} erin, voor een teksteigenschap; een stuk tussen [ ] valt weg als zijn veld leeg is", "text with {field} in it, for a text property; a part between [ ] is left out where its field is empty"));
+        let filled = |width: &Option<String>| width.as_deref().is_none_or(|width| filled_to(width).is_some());
+        if !matches!(value_type, ValueType::Text | ValueType::Date) || pieces(template).is_none_or(|p| p.iter().all(|(_, optional)| *optional)) || fields.as_ref().map_or(true, |f| f.iter().any(|(f, width)| !named(f) || !filled(width))) {
+            p.add(format!("{at}.template"), format!("«{template}»"), tr("tekst met {veld} erin, voor een tekst of een datum; {veld:04} vult een geheel getal aan met nullen tot vier cijfers, en een stuk tussen [ ] valt weg als zijn veld leeg is", "text with {field} in it, for a text or a date; {field:04} fills a whole number with zeros up to four digits, and a part between [ ] is left out where its field is empty"));
         }
     }
     if let Some(value) = &source.value {

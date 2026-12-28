@@ -200,9 +200,11 @@ fn written(raw: &Json, property: &Property, stated: Option<&Unit>) -> Option<(f6
     if unit.is_empty() {
         return Some((found, None));
     }
-    let as_known = |text: &str| Unit::known(text).filter(|unit| property.reads(unit));
-    let as_stated = || stated.filter(|stated| stated.is_called(unit)).cloned();
-    Some((found, Some(as_known(unit).or_else(|| as_known(&unit.to_lowercase())).or_else(as_stated)?)))
+    let unit = match stated.filter(|stated| stated.is_called(unit)) {
+        Some(stated) => stated.clone(),
+        None => Unit::known(unit).filter(|unit| property.reads(unit))?,
+    };
+    Some((found, Some(unit)))
 }
 
 fn with_a_comma(figures: &str) -> Option<f64> {
@@ -306,17 +308,43 @@ impl Reader<'_> {
     }
 }
 
-fn filled(template: &str, reader: &mut Reader) -> Option<String> {
+fn filled(template: &str, reader: &mut Reader) -> Result<String, Reason> {
     let mut out = String::new();
     let mut rest = template;
     while let Some((before, after)) = rest.split_once('{') {
-        let (field, after) = after.split_once('}')?;
+        let (field, after) = after.split_once('}').ok_or(Reason::Unreadable)?;
+        let (field, width) = field.split_once(':').map_or((field, None), |(field, width)| (field, form::filled_to(width)));
+        let said = text(reader.get(field)).ok_or(Reason::Absent)?;
         out.push_str(before);
-        out.push_str(&text(reader.get(field))?);
+        match width {
+            Some(_) if said.bytes().any(|b| !b.is_ascii_digit()) => return Err(Reason::Unreadable),
+            Some(width) => out.push_str(&format!("{said:0>width$}")),
+            None => out.push_str(&said),
+        }
         rest = after;
     }
     out.push_str(rest);
-    Some(out)
+    Ok(out)
+}
+
+fn composed(template: &str, reader: &mut Reader) -> Result<String, Reason> {
+    let mut out = String::new();
+    for (piece, optional) in form::pieces(template).unwrap_or_default() {
+        match filled(piece, reader) {
+            Ok(part) => out.push_str(&part),
+            Err(Reason::Absent) if optional => {}
+            Err(why) => return Err(why),
+        }
+    }
+    Ok(out)
+}
+
+fn as_the_supplier_wrote(source: &PropertySource, reader: &mut Reader) -> String {
+    match (&source.from, &source.template) {
+        (Some(field), _) => text(reader.get(field)).unwrap_or_default(),
+        (None, Some(_)) => source.fields().iter().filter_map(|field| text(reader.get(field))).collect::<Vec<_>>().join(", "),
+        (None, None) => String::new(),
+    }
 }
 
 fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader, z: Result<Option<f64>, Reason>) -> Value {
@@ -338,16 +366,12 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         }
     }
     let marked = |value: &Json| source.missing.iter().any(|m| matches!(m, Missing::Value(v) if same(v, value)));
-    if let Some(template) = &source.template {
-        let mut out = String::new();
-        for (piece, optional) in form::pieces(template).unwrap_or_default() {
-            match filled(piece, reader) {
-                Some(part) => out.push_str(&part),
-                None if optional => {}
-                None => return Value::Unknown(Reason::Absent),
-            }
-        }
-        return if marked(&Json::from(out.as_str())) { Value::Unknown(Reason::Sentinel) } else { Value::Text(out) };
+    let composed = match source.template.as_deref().map(|template| composed(template, reader)).transpose() {
+        Ok(composed) => composed.map(Json::from),
+        Err(why) => return Value::Unknown(why),
+    };
+    if let Some(text) = composed.as_ref().filter(|_| property.value_type() == ValueType::Text) {
+        return if marked(text) { Value::Unknown(Reason::Sentinel) } else { Value::Text(text.as_str().unwrap_or_default().to_owned()) };
     }
     if let Some(value) = &source.value {
         let fixed = value.as_str().unwrap_or_default();
@@ -359,7 +383,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             Ok(z) => z.map(Json::from).unwrap_or(Json::Null),
             Err(reason) => return Value::Unknown(reason),
         },
-        _ => Json::Null,
+        _ => composed.unwrap_or(Json::Null),
     };
     if blank(&raw) {
         return Value::Unknown(Reason::Absent);
@@ -402,10 +426,10 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             term.map(Value::Text).unwrap_or(Value::Unknown(untranslated))
         }
         ValueType::Date if raw.as_str().is_some_and(says_unknown) => Value::Unknown(Reason::Sentinel),
-        ValueType::Date if text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
+        ValueType::Date if !matches!(source.date, Some(DateFrom::EpochS | DateFrom::EpochMs)) && text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
         ValueType::Date => {
             let read = match &source.date {
-                Some(from @ (DateFrom::EpochS | DateFrom::EpochMs)) => number(&raw).and_then(|count| moment::since_1970(count, from)),
+                Some(from @ (DateFrom::EpochS | DateFrom::EpochMs)) => number(&raw).and_then(|count| moment::since_1970(count, from, source.around_1970 == Some(true))),
                 Some(DateFrom::Pattern(pattern)) => text(&raw).and_then(|said| moment::by_pattern(&said, pattern)),
                 Some(DateFrom::Iso) | None => text(&raw).and_then(|said| moment::iso(&as_a_date(&said))),
             };
@@ -416,7 +440,8 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
         ValueType::Number => {
             let (found, unit) = match written(&raw, property, source.unit.as_ref()) {
                 Some((_, Some(unit))) if source.unit.as_ref().is_some_and(|stated| !stated.means(&unit)) => return Value::Unknown(Reason::Conflict),
-                Some((found, unit)) => (found, unit.or_else(|| source.unit.clone())),
+                Some((_, Some(_))) if source.is_packed() => return Value::Unknown(Reason::Conflict),
+                Some((found, unit)) => (source.unpacked(found), unit.or_else(|| source.unit.clone())),
                 None => return Value::Unknown(Reason::Unreadable),
             };
             let found = if source.sign == Some(Sign::Opposite) { -found } else { found };
@@ -572,7 +597,7 @@ fn shape(kind: &Kind, geometry: &Json) -> Result<Vec<Part>, String> {
     })
 }
 
-fn z_at(parts: &[Part], end: Option<LineEnd>) -> Result<Option<f64>, Reason> {
+fn z_at(parts: &[Part], end: Option<LineEnd>, equal_within: f64) -> Result<Option<f64>, Reason> {
     let vertices = |p: &Part| match &p.geometry {
         Geometry::Point(v) => vec![*v],
         Geometry::Line(v) | Geometry::Ring(v) => v.clone(),
@@ -581,9 +606,9 @@ fn z_at(parts: &[Part], end: Option<LineEnd>) -> Result<Option<f64>, Reason> {
         Some(LineEnd::Start) => Ok(parts.first().and_then(|p| vertices(p).first().and_then(|v| v.z))),
         Some(LineEnd::End) => Ok(parts.last().and_then(|p| vertices(p).last().and_then(|v| v.z))),
         None => {
-            let zs: Vec<Option<f64>> = parts.iter().flat_map(vertices).map(|v| v.z).collect();
-            let Some(&Some(first)) = zs.first() else { return Ok(None) };
-            if zs.iter().all(|z| z.is_some_and(|z| (z - first).abs() <= 0.001)) { Ok(Some(first)) } else { Err(Reason::Conflict) }
+            let Some(zs) = parts.iter().flat_map(vertices).map(|v| v.z).collect::<Option<Vec<f64>>>() else { return Ok(None) };
+            let Some(first) = zs.first() else { return Ok(None) };
+            if zs.iter().all(|z| (z - first).abs() <= equal_within) { Ok(Some(*first)) } else { Err(Reason::Conflict) }
         }
     }
 }
@@ -614,6 +639,7 @@ fn start_at_last_vertex(parts: &mut [Part]) {
     }
 }
 
+const SAME_LEVEL: f64 = 0.001;
 const JOINED_EXACTLY: f64 = 1e-9;
 const JOINED_NEARLY: f64 = 1e-3;
 
@@ -762,11 +788,15 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     let mut properties = BTreeMap::new();
     for (name, source) in &meaning.properties {
         let end = kind.end_of(name);
-        let first = convert(source, kind, name, &mut reader, z_at(&parts, end));
+        let level = |source: &PropertySource| {
+            let size = kind.property(name).zip(source.unit.as_ref()).and_then(|(property, unit)| property.factor_from(unit)).unwrap_or(1.0);
+            z_at(&parts, end, SAME_LEVEL / (size * source.scale.unwrap_or(1.0)).abs())
+        };
+        let first = convert(source, kind, name, &mut reader, level(source));
         let nothing = matches!(first, Value::Unknown(Reason::Absent | Reason::Sentinel | Reason::DeclaredEmpty));
         let second = source.otherwise.as_deref().filter(|_| nothing && !unproven.contains(&format!("properties.{name}.otherwise")));
         let (source, found) = match second {
-            Some(next) => (next, convert(next, kind, name, &mut reader, z_at(&parts, end))),
+            Some(next) => (next, convert(next, kind, name, &mut reader, level(next))),
             None => (source, first),
         };
         let value = match found {
@@ -781,7 +811,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
             *unmapped.entry(name.clone()).or_default().entry(word).or_default() += 1;
         }
         if value == Value::Unknown(Reason::Unreadable) {
-            let written = source.from.as_ref().and_then(|field| text(reader.get(field))).unwrap_or_default();
+            let written = as_the_supplier_wrote(source, &mut reader);
             *unreadable.entry(name.clone()).or_default().entry(written).or_default() += 1;
         }
         properties.insert(name.clone(), value);

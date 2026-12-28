@@ -209,6 +209,10 @@ pub(super) fn folder_for(url: &str) -> PathBuf {
     crate::gis::servers::config_dir().join("downloads").join(short(url))
 }
 
+pub(super) fn folder_of(server: &Server, url: &str) -> PathBuf {
+    folder_for(&server.caller().filed_under(url))
+}
+
 pub(super) fn is_said(name: &str) -> bool {
     suffix(name).is_some_and(|ending| SAID.contains(&ending.as_str()))
 }
@@ -304,10 +308,10 @@ pub(super) fn is_kmz(from: &str, url: &str) -> bool {
 
 pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let url = url.to_owned();
-    let folder = folder_for(&url);
+    let folder = folder_of(server, &url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
     let known = copied(&folder);
-    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| has_this_copy(&url, &standing));
+    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| has_this_copy(server, &url, &standing));
     if let Some(about) = known.clone().filter(|_| is_the_same()) {
         server.keep_file(&url);
         return Ok(Copy { folder, about, fresh: false });
@@ -765,9 +769,10 @@ fn sql_value(v: rusqlite::types::ValueRef) -> Option<Json> {
 
 pub(super) fn package_shape(blob: &[u8]) -> Result<Json, String> {
     let shapes = files::gpkg_shapes(blob)?;
-    let line = |l: &Vec<[f64; 3]>| Json::Array(l.iter().map(|p| position(p)).collect());
+    let place = |([x, y], z): &files::Measured| Json::Array([*x, *y].into_iter().chain(*z).map(number).collect());
+    let line = |l: &Vec<files::Measured>| Json::Array(l.iter().map(place).collect());
     Ok(shape_json(
-        shapes.points.iter().map(|p| position(p)).collect(),
+        shapes.points.iter().map(place).collect(),
         shapes.lines.iter().map(line).collect(),
         shapes.polygons.iter().map(|rings| Json::Array(rings.iter().map(line).collect())).collect(),
     ))
@@ -940,8 +945,8 @@ fn is_package(url: &str) -> bool {
     suffix(&path_of(url)).as_deref() == Some("gpkg")
 }
 
-fn has_this_copy(url: &str, standing: &Standing) -> bool {
-    let folder = folder_for(url);
+fn has_this_copy(server: &Server, url: &str, standing: &Standing) -> bool {
+    let folder = folder_of(server, url);
     let about: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     about.is_some_and(|about| folder.join(&about.file).exists() && standing.is_proven_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
 }
@@ -956,7 +961,7 @@ fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl F
     };
     let room = FETCHED_UNASKED.saturating_sub(others);
     let fits = standing.size.map_or(room > 0, |size| size <= room);
-    if fits && standing.size.is_none_or(|size| size <= SMALL) || has_this_copy(url, &standing) {
+    if fits && standing.size.is_none_or(|size| size <= SMALL) || has_this_copy(server, url, &standing) {
         return Ok(None);
     }
     let size = standing.size.unwrap_or(0);
@@ -1054,7 +1059,7 @@ impl Technique for Reader {
         let first = listed_here(server, None)?.map(first_of).transpose()?;
         let url = first.as_ref().unwrap_or(&server.form.url);
         let size = server.caller().content_length(url).ok();
-        let cached = std::fs::read(folder_for(url).join(ABOUT)).is_ok();
+        let cached = std::fs::read(folder_of(server, url).join(ABOUT)).is_ok();
         if size.is_some_and(|s| s > FETCHED_UNASKED) && !cached && !is_package(url) {
             if let Some(names) = zipped::names(server, url)? {
                 let title = |name: &String| if suffix(name).as_deref() == Some("gpkg") { format!("{name}/…") } else { name.clone() };

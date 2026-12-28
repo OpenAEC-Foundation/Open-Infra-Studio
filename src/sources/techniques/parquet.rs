@@ -280,8 +280,29 @@ fn told_day(days: i64) -> Json {
     chrono::DateTime::from_timestamp(days * 86_400, 0).map_or(Json::Null, |d| json!(d.format("%Y-%m-%d").to_string()))
 }
 
-fn told_moment(micros: i64) -> Json {
-    chrono::DateTime::from_timestamp_micros(micros).map_or(Json::Null, |d| json!(d.format("%Y-%m-%dT%H:%M:%SZ").to_string()))
+fn told_moment(at: Option<chrono::DateTime<chrono::Utc>>, in_utc: bool) -> Json {
+    at.map_or(Json::Null, |at| json!(at.format(if in_utc { "%Y-%m-%dT%H:%M:%S%.fZ" } else { "%Y-%m-%dT%H:%M:%S%.f" }).to_string()))
+}
+
+fn told_clock(nanoseconds: Option<i64>) -> Json {
+    let clock = nanoseconds.and_then(|n| chrono::NaiveTime::from_num_seconds_from_midnight_opt(u32::try_from(n.div_euclid(1_000_000_000)).ok()?, n.rem_euclid(1_000_000_000) as u32));
+    clock.map_or(Json::Null, |clock| json!(clock.format("%H:%M:%S%.f").to_string()))
+}
+
+fn since_1970(n: i64, unit: &TimeUnit) -> Option<chrono::DateTime<chrono::Utc>> {
+    match unit {
+        TimeUnit::MILLIS => chrono::DateTime::from_timestamp_millis(n),
+        TimeUnit::MICROS => chrono::DateTime::from_timestamp_micros(n),
+        TimeUnit::NANOS => Some(chrono::DateTime::from_timestamp_nanos(n)),
+    }
+}
+
+fn since_midnight(n: i64, unit: &TimeUnit) -> Option<i64> {
+    n.checked_mul(match unit {
+        TimeUnit::MILLIS => 1_000_000,
+        TimeUnit::MICROS => 1000,
+        TimeUnit::NANOS => 1,
+    })
 }
 
 fn scale_of(column: &ColumnDescriptor) -> Option<i32> {
@@ -314,13 +335,12 @@ fn told_whole(n: i64, column: &ColumnDescriptor) -> Json {
     }
     match (column.logical_type_ref(), column.converted_type()) {
         (Some(LogicalType::Date), _) | (None, ConvertedType::DATE) => told_day(n),
-        (Some(LogicalType::Timestamp(at)), _) => told_moment(match at.unit {
-            TimeUnit::MILLIS => n.saturating_mul(1000),
-            TimeUnit::MICROS => n,
-            TimeUnit::NANOS => n / 1000,
-        }),
-        (None, ConvertedType::TIMESTAMP_MILLIS) => told_moment(n.saturating_mul(1000)),
-        (None, ConvertedType::TIMESTAMP_MICROS) => told_moment(n),
+        (Some(LogicalType::Timestamp(at)), _) => told_moment(since_1970(n, &at.unit), at.is_adjusted_to_u_t_c),
+        (None, ConvertedType::TIMESTAMP_MILLIS) => told_moment(since_1970(n, &TimeUnit::MILLIS), true),
+        (None, ConvertedType::TIMESTAMP_MICROS) => told_moment(since_1970(n, &TimeUnit::MICROS), true),
+        (Some(LogicalType::Time(at)), _) => told_clock(since_midnight(n, &at.unit)),
+        (None, ConvertedType::TIME_MILLIS) => told_clock(since_midnight(n, &TimeUnit::MILLIS)),
+        (None, ConvertedType::TIME_MICROS) => told_clock(since_midnight(n, &TimeUnit::MICROS)),
         (Some(LogicalType::Integer(whole)), _) if !whole.is_signed => if whole.bit_width == 64 { json!(n as u64) } else { json!(n as u32) },
         (None, ConvertedType::UINT_64) => json!(n as u64),
         (None, ConvertedType::UINT_8 | ConvertedType::UINT_16 | ConvertedType::UINT_32) => json!(n as u32),
@@ -417,7 +437,7 @@ fn cells(chunks: &Arc<Chunks>, meta: &ParquetMetaData, group: usize, column: usi
         ColumnReader::BoolColumnReader(r) => read_with!(r, |v| json!(v)),
         ColumnReader::Int32ColumnReader(r) => read_with!(r, |v| told_whole(i64::from(*v), &descriptor)),
         ColumnReader::Int64ColumnReader(r) => read_with!(r, |v| told_whole(*v, &descriptor)),
-        ColumnReader::Int96ColumnReader(r) => read_with!(r, |v| told_moment(v.to_millis().saturating_mul(1000))),
+        ColumnReader::Int96ColumnReader(r) => read_with!(r, |v| told_moment(Some(chrono::DateTime::from_timestamp_nanos(v.to_nanos())), false)),
         ColumnReader::FloatColumnReader(r) => read_with!(r, |v| v.to_string().parse::<f64>().map_or(Json::Null, |v| json!(v))),
         ColumnReader::DoubleColumnReader(r) => read_with!(r, |v| json!(v)),
         ColumnReader::ByteArrayColumnReader(r) => read_with!(r, |v| bytes(v.data())),
@@ -674,7 +694,7 @@ struct Catalogue<'a> {
 impl<'a> Catalogue<'a> {
     fn open(server: &'a Server<'a>) -> Result<Catalogue<'a>, Fault> {
         let url = &server.form.url;
-        let kept = file::folder_for(url).join("parts");
+        let kept = file::folder_of(server, url).join("parts");
         let (start, release) = match server.form.catalogue.as_ref().and_then(|c| c.newest.as_ref()) {
             Some(mark) => {
                 let page = server.json(url)?;

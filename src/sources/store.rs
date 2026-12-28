@@ -240,12 +240,14 @@ pub(super) fn save_checked(form: &Form, text: &str) -> Result<Saved, String> {
         write(&saved.path, &document)?;
     }
     let _ = std::fs::remove_file(file(&form.id, false)?);
+    own_file::installed_as(&form.id, form)?;
     Ok(saved)
 }
 
 pub(super) fn keep(form: &Form) -> Result<Saved, String> {
     let (saved, _) = with_kinds_settled_here(form, file(&form.id, false)?, false)?;
     write(&saved.path, &saved.form)?;
+    own_file::installed_as(&form.id, form)?;
     Ok(saved)
 }
 
@@ -314,11 +316,9 @@ pub fn open(id: &str) -> Result<(Form, Option<String>), String> {
 
 pub fn copy(id: &str) -> Result<String, String> {
     let (mut form, unfinished) = open(id)?;
-    let its_file = own_file::of(&form).and_then(|own| own.path.ok());
+    let original = form.clone();
     form.id = free(&format!("{id}-copy"));
-    if let Some(path) = its_file {
-        own_file::choose(&form.id, &form.url, &path)?;
-    }
+    own_file::installed_as(&form.id, &original)?;
     for name in form.name.values_mut() {
         name.push_str(" (copy)");
     }

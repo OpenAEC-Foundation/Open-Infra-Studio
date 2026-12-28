@@ -27,6 +27,7 @@ use crate::sources::form::{Form, OWN_ID};
 use crate::sources::rounded::Rounded;
 use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
+use crate::sources::own_file;
 
 pub const VIEW_PATH: &[&str] = &["OPENINFRA", "VIEW"];
 pub const DELIVERY_PATH: &[&str] = &["OPENINFRA", "DELIVERY"];
@@ -873,9 +874,11 @@ fn earlier_deliveries() -> Result<HashMap<Uuid, originals::Header>, String> {
     Ok(out)
 }
 
-fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &HashMap<Uuid, originals::Header>) -> Result<Here, String> {
+fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &HashMap<Uuid, originals::Header>, drawn: &copies::Drawn) -> Result<Here, String> {
     let ours = supplier(&form.url);
-    let same = |o: &Origin| o.form.split('@').next() == Some(form.id.as_str()) || earlier.get(&o.delivery).is_some_and(|h| supplier(&h.address) == ours);
+    let same_file: HashSet<&str> = earlier.values().map(|h| h.form.as_str()).filter(|_| own_file::is_name(&form.url)).filter(|other| drawn.form(other).is_some_and(|other| own_file::read_the_same(form, other))).collect();
+    let same_supplier = |h: &originals::Header| supplier(&h.address) == ours && (!own_file::is_name(&form.url) || same_file.contains(h.form.as_str()));
+    let same = |o: &Origin| o.form.split('@').next() == Some(form.id.as_str()) || earlier.get(&o.delivery).is_some_and(same_supplier);
     let mut found = Here::default();
     let mut by_another_revision: BTreeMap<Uuid, BTreeMap<(KindAndLayer, u32), String>> = BTreeMap::new();
     for e in doc.entities() {
@@ -931,13 +934,14 @@ fn already_from(found: BTreeMap<Uuid, usize>, earlier: &HashMap<Uuid, originals:
 
 pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String> {
     let t0 = Instant::now();
-    let (as_it_is_now, _) = copies::Drawn::read()?.settle(&p.form)?;
+    let mut drawn = copies::Drawn::read()?;
+    let (as_it_is_now, _) = drawn.settle(&p.form)?;
     if as_it_is_now != p.form {
         return Err(tr("De tekening is veranderd terwijl de bron werd opgehaald; plaats de bron opnieuw. Er is niets geplaatst.", "The drawing changed while the source was being fetched; place the source again. Nothing was placed.").into());
     }
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
-    let here = here(&doc, &p.form, &p.other_revisions, &earlier)?;
+    let here = here(&doc, &p.form, &p.other_revisions, &earlier, &drawn)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     let standing: Vec<(Handle, Standing)> = spots::standing_in(&doc).collect();
@@ -1080,12 +1084,12 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         list.push(d.delivery.to_string());
     }
     puts.push((path(DELIVERY_PATH), "LIST".into(), list.into_iter().map(|d| XRecordEntry::string(1, d)).collect()));
-    for kind in p.form.kinds.iter() {
-        let (name, entries) = copies::kind(kind)?;
-        puts.push((path(copies::KIND_PATH), name, entries));
-    }
-    let (name, entries) = copies::form(&p.form)?;
-    puts.push((path(copies::FORM_PATH), name, entries));
+    let kinds = p.form.kinds.iter().map(copies::kind).collect::<Result<Vec<_>, _>>()?;
+    let form = copies::form(&p.form)?;
+    let reader_needed = copies::reader_needed(kinds.iter().chain([&form]));
+    puts.extend(kinds.into_iter().map(|(name, entries)| (path(copies::KIND_PATH), name, entries)));
+    puts.push((path(copies::FORM_PATH), form.0, form.1));
+    copies::remember_own_file(&p.form, None)?;
     if !p.plan_view.1 {
         let (name, entries) = view_record(p.plan_view.0, &p.looks);
         puts.push((path(VIEW_PATH), name, entries));
@@ -1103,7 +1107,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let mut records = journal::buckets(&j.checkpoint, &ids);
     records.push(journal::kinds(&j.checkpoint));
     records.push(journal::change_record(&change)?);
-    records.push(journal::head(change.seq + 1));
+    records.push(journal::head(change.seq + 1, j.reader_needed.max(reader_needed)));
     puts.extend(records.into_iter().map(|(name, entries)| (path(journal::PATH), name, entries)));
     puts.extend(super::schema::missing()?.map(|(name, entries)| (path(super::schema::PATH), name, entries)));
     let before = bridge::xrecords_present(&puts.iter().map(|(p, n, _)| (p.clone(), n.clone())).collect::<Vec<_>>())?;

@@ -58,7 +58,7 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         out.push_str(&match found {
             _ if opening.is_some() && unit.is_none() => size(&draft::number).map(|size| with_unit(&size, "m")).unwrap_or_default(),
             _ if opening.is_some() => size(&across).unwrap_or_default(),
-            Value::Number(n) if told.is_some_and(|told| unit.is_none() && names_the_unit(rest, told.unit_for_people())) => across(told.map_or(n, |told| told.for_people(n))),
+            Value::Number(n) if told.is_some_and(|told| unit.is_none() && names_the_unit(rest, told.unit_for_people())) => told.map_or_else(|| across(n), |told| super::number_of(told, n, language)),
             Value::Number(_) | Value::Elevation(_) if unit.is_none() => draft::says(&found, told),
             Value::Number(n) => across(n),
             Value::Elevation(e) => super::level(in_the_unit(e.metres()), language),

@@ -7,7 +7,7 @@ use serde_json::{json, Value as Json};
 use unicode_width::UnicodeWidthChar;
 use uuid::Uuid;
 
-use super::{fixed, level, number, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
+use super::{fixed, level, number, number_of, tag, Drawn, Levels, Looks, Sheet, Shown, Stored};
 use crate::areas;
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -172,6 +172,10 @@ fn label_unit(kind: &Kind, property: &str) -> Option<Unit> {
     })
 }
 
+fn told(kind: &Kind, group: &Kind, shown: &Shown, property: &str) -> Value {
+    group.told_from(Some(kind), property, &shown.record.value(kind, property))
+}
+
 fn key(kind: &Kind, group: &Kind, shown: &Shown, property: &str, marked: &HashSet<Uuid>) -> Key {
     let r = &shown.record;
     let conflicting = property == levels::DEPTH && marked.contains(&shown.id) && !matches!(r.layer_of(property), Some(Layer::Corrected | Layer::Designed));
@@ -180,7 +184,7 @@ fn key(kind: &Kind, group: &Kind, shown: &Shown, property: &str, marked: &HashSe
     } else if property == "status" {
         (Some(status_of(r) as u8 as f64), None)
     } else {
-        match r.value(kind, property) {
+        match told(kind, group, shown, property) {
             Value::Text(t) if !t.trim().is_empty() => {
                 let rank = group.property(property).and_then(|p| p.terms.iter().position(|x| *x == t)).map(|i| i as f64);
                 (rank, Some(undotted(&t).to_owned()))
@@ -205,11 +209,11 @@ fn label(kind: &Kind, group: &Kind, shown: &Shown, property: &str, looks: &Looks
             status => looks.status_word(status).to_string(),
         }
     } else {
-        match shown.record.value(kind, property) {
+        match told(kind, group, shown, property) {
             Value::Text(t) if !t.trim().is_empty() => group.property(property).map_or_else(|| t.clone(), |p| p.text_name(&t, looks.language)),
             Value::Number(n) => match (label_unit(group, property), group.property(property)) {
                 (unit, Some(p)) if matches!(p.quantity, Some(Quantity::Number | Quantity::Flow)) || unit.is_none() && matches!(p.quantity, Some(Quantity::Angle | Quantity::Area)) => {
-                    format!("{} {}", group.property_name(property, looks.language), with_unit(&number(p.for_people(n), looks.language), p.unit_for_people()))
+                    format!("{} {}", group.property_name(property, looks.language), with_unit(&number_of(p, n, looks.language), p.unit_for_people()))
                 }
                 (Some(u), _) => format!("{} {}", number(n / u.to_si(), looks.language), u),
                 (None, _) => format!("{} {}", number(looks.from_metres(n), looks.language), looks.length_unit()),
@@ -243,16 +247,20 @@ pub fn rows<'a>(shown: impl IntoIterator<Item = &'a Shown>, kinds: &Kinds, wante
 }
 
 fn counted_together(a: &Kind, b: &Kind) -> bool {
-    a.kind == b.kind && a.count == b.count
+    let by_the_same = |count: &Count| {
+        let (Count::Count { by } | Count::Length { by, .. } | Count::Area { by }) = count;
+        by.iter().all(|property| a.counts_like(b, property))
+    };
+    a.kind == b.kind && a.count == b.count && a.count.iter().all(by_the_same)
 }
 
 fn newest_of_each_group<'k>(found: impl Iterator<Item = &'k Kind>) -> Vec<&'k Kind> {
+    let mut newest_first: Vec<&Kind> = found.collect();
+    newest_first.sort_by_key(|kind| std::cmp::Reverse(kind.revision));
     let mut groups: Vec<&Kind> = Vec::new();
-    for kind in found {
-        match groups.iter_mut().find(|g| counted_together(g, kind)) {
-            Some(newest) if newest.revision < kind.revision => *newest = kind,
-            Some(_) => {}
-            None => groups.push(kind),
+    for kind in newest_first {
+        if !groups.iter().any(|newest| counted_together(newest, kind)) {
+            groups.push(kind);
         }
     }
     groups

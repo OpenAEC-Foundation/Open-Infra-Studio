@@ -4,7 +4,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
-use super::kinds::{Kind, Quantity, ValueType};
+use super::kinds::{Kind, Kinds, Quantity, ValueType};
 use super::place::status_of;
 use super::record::{Cell, Layer, Record, Target, Value};
 use super::shape::Geometry;
@@ -106,7 +106,7 @@ pub fn gather(doc: &CadDocument, chosen: &dyn Fn(&EntityType) -> bool, to_map: &
             kind: record.kind.split('@').next().unwrap_or(&record.kind).to_owned(),
             title: kind.map_or_else(|| record.kind.clone(), |k| k.name.get(language()).or_else(|| k.name.get("en")).unwrap_or(&k.kind).clone()),
             geometry: on_the_map(&shown.geometry, to_map),
-            fields: fields(id, record, kind, delivery, &layer),
+            fields: fields(id, record, &kinds, delivery, &layer),
             layer,
         });
     }
@@ -132,7 +132,8 @@ fn on_the_map(geometry: &Geometry, to_map: &dyn Fn([f64; 3]) -> [f64; 3]) -> Geo
     }
 }
 
-fn fields(id: Uuid, record: &Record, kind: Option<&Kind>, delivery: Option<&things_ifc::Delivery>, layer: &str) -> Vec<Field> {
+fn fields(id: Uuid, record: &Record, kinds: &Kinds, delivery: Option<&things_ifc::Delivery>, layer: &str) -> Vec<Field> {
+    let kind = kinds.get(&record.kind);
     let origin = record.origin.as_ref();
     let mut out = vec![
         Field::text("thing_id", tr("Id van het object", "Object id"), Some(id.to_string())),
@@ -148,7 +149,7 @@ fn fields(id: Uuid, record: &Record, kind: Option<&Kind>, delivery: Option<&thin
     let known = kind.into_iter().flat_map(|k| k.properties.keys());
     let unlisted = record.properties.keys().filter(|name| kind.is_none_or(|k| k.property(name).is_none()));
     for name in known.chain(unlisted) {
-        let field = property(record, kind, name);
+        let field = property(record, kind, kind.map(|own| kinds.newest_telling(own, name)), name);
         if field.value.is_some() {
             said.push(format!("{name}={}", said_by(record, kind, name)));
         }
@@ -174,9 +175,12 @@ fn add(fields: &mut Vec<Field>, mut field: Field) {
     fields.push(field);
 }
 
-fn property(record: &Record, kind: Option<&Kind>, name: &str) -> Field {
+fn property(record: &Record, own: Option<&Kind>, newest: Option<&Kind>, name: &str) -> Field {
+    let in_one_column = own.zip(newest).is_none_or(|(own, newest)| newest.counts_like(own, name));
+    let kind = if in_one_column { newest } else { own };
     let told = kind.and_then(|k| k.property(name));
-    let value = match value_of(record, kind, name) {
+    let read = value_of(record, own, name);
+    let value = match kind.map_or(read.clone(), |kind| kind.told_from(own, name, &read)) {
         Value::Number(n) => Some(Cell::Number(told.map_or(n, |p| p.for_people(n)))),
         Value::Elevation(e) => Some(Cell::Number(e.metres())),
         Value::Text(t) => Some(Cell::Text(t)),
@@ -184,7 +188,7 @@ fn property(record: &Record, kind: Option<&Kind>, name: &str) -> Field {
         Value::Unknown(_) => None,
     };
     Field {
-        key: name.to_owned(),
+        key: kind.filter(|_| !in_one_column).map_or_else(|| name.to_owned(), |own| format!("{name}_{}", own.revision)),
         title: kind.map_or_else(|| name.to_owned(), |k| k.property_name(name, language())),
         unit: match told {
             Some(p) if p.quantity == Some(Quantity::Elevation) => tr("m, hoogte ten opzichte van het peil", "m, height above the datum").to_owned(),
