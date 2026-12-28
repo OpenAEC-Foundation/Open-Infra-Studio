@@ -51,6 +51,7 @@ pub struct OwnCells {
     pub step_in_metres: [f64; 2],
     pub coarser: Option<Note>,
     pub stretch: f64,
+    pub origin: Option<XY>,
 }
 
 impl OwnCells {
@@ -160,6 +161,9 @@ impl Raw {
     }
 
     fn without_voids_at_zero(mut self, metres_per_unit: f64) -> Raw {
+        if self.names_empty {
+            return self;
+        }
         let wall = self.wall(metres_per_unit);
         let mut seen = vec![false; self.z.len()];
         for start in 0..self.z.len() {
@@ -682,7 +686,7 @@ impl Ground {
         ((self.coverage.most() as f64).sqrt().floor() as usize).max(1)
     }
 
-    pub fn own_cells(&mut self, bbox: [f64; 4], reading: Reading, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<OwnCells, String> {
+    pub fn own_cells(&mut self, bbox: [f64; 4], reading: Reading, counted_from: Option<XY>, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<OwnCells, String> {
         (self.heights_read, self.doubtful_zeros, self.beside) = (0, 0, None);
         let cell = self.cell_in_crs() * f64::from(reading.read);
         let whole = [(bbox[0] / cell).floor() * cell, (bbox[1] / cell).floor() * cell, (bbox[2] / cell).ceil() * cell, (bbox[3] / cell).ceil() * cell];
@@ -691,8 +695,7 @@ impl Ground {
         let parts = |from: f64, to: f64| ((to - from) / step - 1e-6).ceil().max(1.0) as usize;
         let (nx, ny) = (parts(whole[0], whole[2]), parts(whole[1], whole[3]));
         let name = self.name();
-        let mut out = OwnCells { step: [cell * f64::from(reading.every); 2], ..Default::default() };
-        let mut origin: Option<XY> = None;
+        let mut out = OwnCells { step: [cell * f64::from(reading.every); 2], origin: counted_from, ..Default::default() };
         let mut widest: f64 = 0.0;
         for part in 0..nx * ny {
             if cancelled() {
@@ -707,10 +710,10 @@ impl Ground {
                 widest = widest.max(at.dy);
                 let every = |pitch: f64| ((f64::from(reading.every) * cell / pitch).round() as i64).max(1);
                 let (across, down) = (every(at.dx), every(at.dy));
-                let origin = *origin.get_or_insert_with(|| {
+                if out.heights.is_empty() {
                     out.step = [across as f64 * at.dx, down as f64 * at.dy];
-                    [at.x0, at.y1]
-                });
+                }
+                let origin = *out.origin.get_or_insert([at.x0, at.y1]);
                 let column = ((at.x0 - origin[0]) / at.dx).round() as i64;
                 let row = ((origin[1] - at.y1) / at.dy).round() as i64;
                 for r in (0..at.h).filter(|r| (row + *r as i64).rem_euclid(down) == down / 2) {
@@ -1082,6 +1085,10 @@ impl Wish {
 }
 
 pub fn lay(site: &crate::gis::site::Site, wish: Wish, choice: &crate::civiel::levering::Choice) -> Result<String, String> {
+    lay_with(&crate::civiel::CivielOptions::default(), site, wish, choice, &|m| crate::bridge::post_info(&m))
+}
+
+pub(crate) fn lay_with(opt: &crate::civiel::CivielOptions, site: &crate::gis::site::Site, wish: Wish, choice: &crate::civiel::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::civiel::terrein;
     let bbox = wish.area.within(&site.crs)?;
     let [w, s, e, n] = bbox;
@@ -1091,7 +1098,7 @@ pub fn lay(site: &crate::gis::site::Site, wish: Wish, choice: &crate::civiel::le
     let columns = strips(w, e, (e - w) / side);
     let pieces = strips(s, n, (n - s) / side).into_iter().flat_map(|[bottom, top]| columns.iter().map(move |[left, right]| [*left, bottom, *right, top]));
     let pieces = pieces.map(|piece| terrein::Heights { area: Some(piece), of: Some(of.clone()), form: wish.form.clone(), layer: wish.layer.clone(), resolution: wish.resolution }).collect();
-    terrein::create_adjoining(&crate::civiel::CivielOptions::default(), pieces, detail, choice, &|m| crate::bridge::post_info(&m))
+    terrein::create_adjoining(opt, pieces, detail, choice, progress)
 }
 
 pub fn detail(form: &Form, layer: Option<&str>, site: &crate::gis::site::Site, area: &Area, asked: Option<f64>) -> Result<Detail, String> {
@@ -1313,3 +1320,19 @@ impl From<Verdict> for crate::sources::forms::Verdict {
 
 
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ground_at_0_m_stays_where_the_supplier_names_another_value_as_empty() {
+        let zero_between_hills = |names_empty| {
+            let mut z = vec![60.0; 25];
+            z[12] = 0.0;
+            Raw { at: Lattice { x0: 0.0, y1: 2.5, dx: 0.5, dy: 0.5, w: 5, h: 5 }, z, names_empty }.without_voids(1.0, 1.0)
+        };
+        assert_eq!(zero_between_hills(true).z[12], 0.0);
+        assert!(zero_between_hills(false).z[12].is_nan());
+    }
+}

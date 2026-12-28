@@ -1482,14 +1482,18 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_TIN" => {
             let mut own = vec!["BRON", "LAAG", "VERVANGT", "BOVEN", "ONDER"];
             own.extend(civiel::puntenwolk::TinVraag::ARGS);
-            let o = opt(&own)?;
+            own.extend(["LARGE", "GROOT", "RESOLUTION", "RESOLUTIE"]);
+            let mut o = opt(&own)?;
+            let resolution = if open_infra::sources::heights::any_form() { open_infra::sources::image::resolution(args)? } else { None };
+            o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
+            let large = open_infra::sources::image::large(args);
             let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
             let source = match args.str("BRON").map(|s| s.to_ascii_uppercase()) {
                 Some(b) if open_infra::sources::heights::any_form() && !["AHN", "SELECTIE", "PUNTEN", "AUTO", "PUNTENWOLK", "WOLK"].contains(&b.as_str()) => {
                     let named = args.str("BRON").unwrap_or_default();
                     let (form, layer) = named.split_once('#').map_or((named, None), |(f, l)| (f, Some(l.to_string())));
                     let form = open_infra::sources::heights::named(form)?.ok_or_else(|| format!("BRON={named}: AHN, SELECTIE, PUNTEN, PUNTENWOLK, AUTO, {}", tr("een hoogteformulier (id of bestand) of LAAG=<laagnaam>", "a height form (id or file) or LAAG=<layer name>")))?;
-                    terrein::TinSource::Form(Box::new(terrein::Heights { form, layer, area: None, of: None, resolution: args.f64("AFSTAND")? }))
+                    terrein::TinSource::Form(Box::new(terrein::Heights { form, layer, area: None, of: None, resolution }))
                 }
                 None | Some(_) if args.str("LAAG").is_some() => terrein::TinSource::Layer(args.str("LAAG").unwrap().to_string()),
                 None if args.str("BESTAND").is_some() => terrein::TinSource::Puntenwolk(civiel::puntenwolk::TinVraag::from_args(args)?),
@@ -1503,7 +1507,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     _ => return Err(tr("BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK of AUTO (of LAAG=<laagnaam>)", "BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK or AUTO (or LAAG=<layer name>)").into()),
                 },
             };
-            job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create(&o, source, &choice, p));
+            job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create(&o, source, large, &choice, p));
         }
         "CIV_CONTOURS" | "CIV_ELEVATION_ANALYSIS" => {
             let o = opt(&["OPPERVLAK"])?;
@@ -1869,7 +1873,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             } else if verb == "CIV_POINT_CLOUD_FILE" && args.str("BESTAND").is_none() {
                 return Err(open_infra::lang::tr("geef een puntenwolkbestand: CIV_POINT_CLOUD_FILE <pad> (of kies via de knop in het lint)", "give a point cloud file: CIV_POINT_CLOUD_FILE <path> (or pick one with the ribbon button)").into());
             }
-            job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), &civiel::levering::Choice::Default, p));
+            job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), false, &civiel::levering::Choice::Default, p));
         }
         "CIV_MESH" => {
             let o = opt(civiel::mesh::MeshVraag::ARGS)?;

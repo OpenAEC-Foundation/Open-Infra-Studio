@@ -154,7 +154,7 @@ pub(crate) fn warp(src: &RgbaImage, to_source: &Transformer, src_bbox: [f64; 4],
     Ok(out)
 }
 
-fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
+pub(super) fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
     image::load_from_memory(bytes).map(|i| i.to_rgba8()).map_err(|e| crate::lang::tr_format!("afbeelding onleesbaar: {e}", "unreadable image: {e}"))
 }
 

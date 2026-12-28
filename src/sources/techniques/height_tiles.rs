@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use crate::gis::http::Fetched;
+use crate::gis::http::{self, Fetched};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::form::{Encoding, Rgb24, Scheme};
@@ -69,7 +69,7 @@ impl Tiles {
                 let rgba = image.to_rgba8();
                 Ok(Some(decode(rgba.as_raw(), 4, &self.encoding)))
             }
-            Err(Fault::Answered { status, .. }) if (400..500).contains(&status) && !matches!(status, 407 | 429) => Ok(None),
+            Err(Fault::Answered { status, .. }) if (400..500).contains(&status) && !matches!(status, 407 | 429) && !http::asks_to_try_again(status) => Ok(None),
             Err(other) => Err(other),
         }
     }

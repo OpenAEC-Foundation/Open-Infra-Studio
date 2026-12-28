@@ -165,6 +165,21 @@ fn refuse_detail(host: &mut dyn HostApi, why: String) {
     redraw(Some(host));
 }
 
+#[derive(Clone)]
+pub struct Seen {
+    form: String,
+    resolution: Option<f64>,
+    area: Area,
+}
+
+impl Seen {
+    fn holds_for(&self, form: &str, resolution: Option<f64>, area: &Area) -> bool {
+        const ROUNDED: f64 = 1.01;
+        let surface = |a: &Area| (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]);
+        self.form == form && self.resolution == resolution && self.area.crs == area.crs && surface(area) <= surface(&self.area) * ROUNDED
+    }
+}
+
 fn see_detail(host: &mut dyn HostApi, kept: Kept, site: Site, area: Area) {
     let typed = typed_resolution(&PANEL.lock().unwrap());
     let asked = match typed {
@@ -182,6 +197,7 @@ fn see_detail(host: &mut dyn HostApi, kept: Kept, site: Site, area: Area) {
         });
         Box::new(move |panel: &mut Panel| match seen {
             Ok(detail) => {
+                panel.seen = Some(Seen { form: kept.id.clone(), resolution: asked, area });
                 panel.detail = Some(detail);
                 panel.counted = Some((if detail.needs_a_word() { TextStyle::Warning } else { TextStyle::Normal }, detail.says()));
             }
@@ -290,14 +306,20 @@ pub fn place_now(host: &mut dyn HostApi, large: bool) {
     let (Some(target), Some(site)) = (bridge::target(), bridge::site()) else { return fail(host, no_site()) };
     if kept.delivery != Delivery::Objects {
         let typed = typed_resolution(&PANEL.lock().unwrap());
-        let resolution = match typed {
-            Ok(metres) => metres.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default(),
+        let metres = match typed {
+            Ok(metres) => metres,
             Err(why) => return fail(host, why),
         };
+        let resolution = metres.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
         let confirmed = if large { " LARGE=yes" } else { "" };
         let legend = if PANEL.lock().unwrap().legend { " LEGEND=yes" } else { "" };
         let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || area(at, &target, &site));
+        let seen = PANEL.lock().unwrap().seen.clone();
         return match asked {
+            Ok(area) if large && !seen.is_some_and(|seen| seen.holds_for(&kept.id, metres, &area)) => {
+                count_now(host);
+                fail(host, tr("Het gebied is groter geworden sinds de maat werd bepaald. Kijk naar de nieuwe hoeveelheid en klik dan opnieuw.", "The area has grown since its size was worked out. Look at the new amount and click again.").into());
+            }
             Ok(Area { crs, bbox: [w, s, e, n] }) => {
                 things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{resolution}{confirmed}{legend}", kept.id));
                 PANEL.lock().unwrap().message = Some((TextStyle::Normal, tr("Wordt opgehaald; de opdrachtregel zegt hoe ver het is.", "Being fetched; the command line says how far it is.").into()));

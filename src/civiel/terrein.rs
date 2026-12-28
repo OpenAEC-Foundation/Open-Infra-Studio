@@ -557,22 +557,48 @@ fn bridged(points: &[P3], own: &crate::sources::heights::OwnCells, tin: &Tin, re
     found
 }
 
-pub fn create(opt: &super::CivielOptions, source: TinSource, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn create(opt: &super::CivielOptions, source: TinSource, large: bool, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     if let TinSource::Puntenwolk(v) = &source {
         return super::puntenwolk::create_tin(opt, v, choice, progress);
     }
     let ctx = Ctx::new(opt)?;
-    let made = made(&ctx, opt, source, progress)?.ok_or_else(nothing_inside)?;
+    if let Some((site, wish)) = to_fetch(&ctx, opt, &source, large)? {
+        return crate::sources::heights::lay_with(opt, &site, wish, choice, progress);
+    }
+    let made = made(&ctx, opt, source, None, progress)?.ok_or_else(nothing_inside)?;
     let detail = made.detail;
     draw_made(&ctx, opt, vec![made], detail, choice, progress)
+}
+
+fn to_fetch(ctx: &Ctx, opt: &super::CivielOptions, source: &TinSource, large: bool) -> Result<Option<(crate::gis::site::Site, crate::sources::heights::Wish)>, String> {
+    if !crate::settings::things() {
+        return Ok(None);
+    }
+    let bron = match source {
+        TinSource::Form(h) => super::Hoogtebron::of_form(ctx, &h.form, h.layer.as_deref())?,
+        TinSource::Ahn => super::hoogtebron_ahn(ctx)?,
+        TinSource::Auto if crate::bridge::selection()?.is_empty() => super::hoogtebron(ctx)?,
+        _ => return Ok(None),
+    };
+    let resolution = match source {
+        TinSource::Form(h) => h.resolution,
+        _ => Some(opt.ahn_spacing),
+    };
+    let site = ctx.site.clone().ok_or_else(|| tr("stel eerst de projectlocatie in (GIS → Locatie, of GIS_SITE)", "set the project location first (GIS → Location, or GIS_SITE)").to_owned())?;
+    let (form, layer) = bron.source().form_and_layer();
+    let area = crate::sources::fetch::Area { crs: site.crs.clone(), bbox: site.bbox() };
+    Ok(Some((site, crate::sources::heights::Wish { form, layer: Some(layer), area, resolution, large })))
 }
 
 pub(crate) fn create_adjoining(opt: &super::CivielOptions, pieces: Vec<Heights>, detail: crate::sources::detail::Detail, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let of = pieces.len();
     let mut all = Vec::with_capacity(of);
+    let mut counted_from = None;
     for piece in pieces {
-        all.extend(made(&ctx, opt, TinSource::Form(Box::new(piece)), progress)?);
+        let piece = made(&ctx, opt, TinSource::Form(Box::new(piece)), counted_from, progress)?;
+        counted_from = counted_from.or(piece.as_ref().and_then(|piece| piece.counted_from));
+        all.extend(piece);
     }
     let empty = of - all.len();
     let last = all.last_mut().ok_or_else(nothing_inside)?;
@@ -598,9 +624,10 @@ struct Made {
     notes: Vec<crate::sources::heights::Note>,
     claims: Vec<crate::sources::heights::Note>,
     gaps: String,
+    counted_from: Option<XY>,
 }
 
-fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn Fn(String)) -> Result<Option<Made>, String> {
+fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: Option<XY>, progress: &dyn Fn(String)) -> Result<Option<Made>, String> {
     let fetched = matches!(source, TinSource::Ahn | TinSource::Form(_));
     let doc = if fetched { ocs_plugin_api::host::codec::CadDocument::new() } else { super::document(&["punten"], &[])? };
     let mut sel: HashSet<Handle> = match &source {
@@ -657,9 +684,10 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
             spacing = seen.used;
             detail = Some(seen);
             if let TinSource::Form(h) = &source {
+                let (_, layer) = bron.source().form_and_layer();
                 placed = Some(crate::sources::detail::Placed {
                     form: bron.source().reference(),
-                    layer: h.layer.clone(),
+                    layer: Some(layer),
                     alternative: None,
                     area: h.of.clone().unwrap_or_else(|| crate::sources::fetch::Area { crs: site.crs.clone(), bbox: area }),
                     resolution: h.resolution,
@@ -668,7 +696,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
                     legend: false,
                 });
             }
-            let (points, cells) = bron.own_points(area, reading, progress)?;
+            let (points, cells) = bron.own_points(area, reading, counted_from, progress)?;
             if points.len() < 3 {
                 return Ok(None);
             }
@@ -713,6 +741,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
     } else {
         Tin::build(&points, max_edge)?
     };
+    let counted_from = own.as_ref().and_then(|cells| cells.origin);
     let filled = own.zip(site_edge).map(|(own, rect)| bridged(&points, &own, &tin, rect));
     let tin = match site_edge {
         Some(rect) => match tin.cut_to(rect) {
@@ -734,7 +763,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, progress: &dyn
     if tin.triangles.len() > MAX_TRIANGLES {
         return Err(tr_format!("{} driehoeken is te veel voor de tekening; kies een grotere puntafstand of een kleiner gebied", "{} triangles is too many for the drawing; choose a larger point spacing or a smaller area", tin.triangles.len()));
     }
-    Ok(Some(Made { tin, source, provider, vertical, max_edge: max_edge / ctx.f, form: stamp_form, placed, detail, notes, claims, gaps }))
+    Ok(Some(Made { tin, source, provider, vertical, max_edge: max_edge / ctx.f, form: stamp_form, placed, detail, notes, claims, gaps, counted_from }))
 }
 
 fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Option<crate::sources::detail::Detail>, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -778,6 +807,9 @@ fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Opti
     super::api::note("laag", drawings.first().map(|(faces, ..)| faces.name.clone()).unwrap_or_default());
     super::api::note("hoogte_min", ranges.iter().map(|r| r.0).fold(f64::INFINITY, f64::min) / ctx.f);
     super::api::note("hoogte_max", ranges.iter().map(|r| r.1).fold(f64::NEG_INFINITY, f64::max) / ctx.f);
+    if provided && crate::things::stopping() {
+        return Err(crate::things::place::cancelled_text());
+    }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let label = names.join(", ");
     let credits: std::collections::BTreeSet<String> = all.iter().filter_map(|made| made.provider.as_ref()).map(|(_, attribution, _)| attribution.clone()).collect();

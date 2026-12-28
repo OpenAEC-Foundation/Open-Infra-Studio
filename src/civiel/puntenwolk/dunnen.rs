@@ -399,7 +399,7 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
         for t in (0..tris.len()).filter(|&t| holes[t]) {
             worst[t].0 = f64::from(lost[t]) * lost_per_point;
         }
-        let mut add: Vec<(f64, usize)> = worst.into_iter().filter(|(e, i)| *i != usize::MAX && *e > tol).collect();
+        let mut add: Vec<(f64, usize)> = worst.into_iter().zip(&holes).filter(|((e, i), hole)| *i != usize::MAX && (**hole || *e > tol)).map(|(found, _)| found).collect();
         let room = max_points.saturating_sub(chosen.len());
         let capped = add.len() > room;
         let done = add.is_empty() || capped && room <= max_points / 200;
@@ -500,6 +500,15 @@ mod tests {
         let g = greedy_tin(&pts, 0.001, 400, 0.0).unwrap();
         assert!(g.capped);
         assert!(g.triangles.len() <= 450, "{}", g.triangles.len());
+    }
+
+    #[test]
+    fn measured_ground_beside_a_hole_stays() {
+        let pts = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 2.0], [1.0, 1.0, 0.0], [16.0, 0.0, 0.0], [16.0, 1.0, 0.0]];
+        let g = greedy_tin(&pts, 0.10, 200_000, 2.0).unwrap();
+        let area: f64 = g.triangles.iter().map(|t| area2(pts[t[0]], pts[t[1]], pts[t[2]]).abs() / 2.0).sum();
+        assert_eq!(area, 1.0);
+        assert!(g.triangles.iter().flatten().any(|&i| g.points[i][2] == 2.0));
     }
 
     #[test]

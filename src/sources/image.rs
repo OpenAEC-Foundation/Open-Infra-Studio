@@ -54,6 +54,10 @@ impl Pictured {
         self.notes.iter().find(|note| matches!(note, Note::PartMissing { .. }))
     }
 
+    fn shortfall(&self) -> Option<&Note> {
+        self.part_missing().or_else(|| self.notes.iter().find(|note| **note == Note::Blank))
+    }
+
     pub fn add(&mut self, laid: Laid) {
         self.images.extend(laid.images);
         let gaps = (laid.covered < 1.0).then(|| Note::Gaps { share: 1.0 - laid.covered });
@@ -134,13 +138,13 @@ pub fn fetch(server: &Server, asked: &Asked) -> Result<Pictured, String> {
     Ok(pictured)
 }
 
-pub(crate) fn resolution(a: &crate::civiel::api::Args) -> Result<Option<f64>, String> {
+pub fn resolution(a: &crate::civiel::api::Args) -> Result<Option<f64>, String> {
     let Some(text) = ["RESOLUTION", "RESOLUTIE", "SPACING", "AFSTAND"].into_iter().find_map(|name| a.str(name)) else { return Ok(None) };
     let metres = text.replace(',', ".").parse::<f64>().ok().filter(|r| r.is_finite() && *r > 0.0);
     metres.map(Some).ok_or_else(|| format!("RESOLUTION={text}: {}", tr("meter per pixel of hoogtepunt, boven 0", "metres per pixel or height point, above 0")))
 }
 
-pub(crate) fn large(a: &crate::civiel::api::Args) -> bool {
+pub fn large(a: &crate::civiel::api::Args) -> bool {
     crate::things::yes(a, "LARGE") || crate::things::yes(a, "GROOT")
 }
 
@@ -348,7 +352,8 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
     crate::civiel::api::note("detail", serde_json::json!(detail));
     let resolution = site.metres_to_crs(detail.used);
     let pictured = fetch_parts(&server, &placement, &parts(&within, resolution)?, resolution, &out_dir, progress)?;
-    if let Some(missing) = pictured.part_missing().filter(|_| wish.whole) {
+    let area = Area { crs: site.crs.clone(), bbox };
+    if let Some(missing) = pictured.shortfall().filter(|_| wish.whole || crate::sources::detail::image_stands(&form, wish.alternative.as_deref(), &area)) {
         return Err(tr_format!("{}: {} Het beeld in de tekening blijft zoals het is.", "{}: {} The image in the drawing stays as it is.", form.called(crate::sources::draft::language()), missing.says()));
     }
     let coarsest = pictured.images.iter().map(|i| (i.bbox[2] - i.bbox[0]) / f64::from(i.px[0])).fold(0.0, f64::max) * site.crs_unit_in_metres();
@@ -361,12 +366,15 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
         form: format!("{}@{}", form.id, form.revision),
         layer: None,
         alternative: wish.alternative,
-        area: Area { crs: site.crs.clone(), bbox },
+        area,
         resolution: wish.resolution,
         used: detail.used,
         fade: wish.fade,
         legend: wish.legend,
     };
+    if crate::things::stopping() {
+        return Err(crate::things::place::cancelled_text());
+    }
     let says = crate::import::form_map(site, &form, &pictured.images, &legends, pictured.part_missing().is_none(), &placed, &placement)?;
     crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
     let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));

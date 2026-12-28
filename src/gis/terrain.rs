@@ -281,11 +281,11 @@ impl Source {
         self.ground.lock().unwrap().crs.clone()
     }
 
-    pub fn own_cells(&self, site: &Site, area: [f64; 4], reading: Reading, progress: &dyn Fn(String)) -> Result<crate::sources::heights::OwnCells, String> {
+    pub fn own_cells(&self, site: &Site, area: [f64; 4], reading: Reading, counted_from: Option<XY>, progress: &dyn Fn(String)) -> Result<crate::sources::heights::OwnCells, String> {
         let mut ground = self.ground.lock().unwrap();
         let b = if crs::normalize(&site.crs) == crs::normalize(&ground.crs) { area } else { envelope(area, &Transformer::new(&site.crs, &ground.crs)?)? };
         let beyond = ground.cell_in_crs() * f64::from(reading.read * reading.every);
-        ground.own_cells([b[0] - beyond, b[1] - beyond, b[2] + beyond, b[3] + beyond], reading, &crate::things::stopping, progress)
+        ground.own_cells([b[0] - beyond, b[1] - beyond, b[2] + beyond, b[3] + beyond], reading, counted_from, &crate::things::stopping, progress)
     }
 
     pub fn surface_for(site: &Site, ground: &Source) -> Option<Source> {
@@ -300,6 +300,11 @@ impl Source {
             crs::ensure(&self.crs)?;
             envelope(site.bbox(), &Transformer::new(&site.crs, &self.crs)?)
         }
+    }
+
+    pub fn form_and_layer(&self) -> (crate::sources::form::Form, String) {
+        let ground = self.ground.lock().unwrap();
+        (ground.form().clone(), ground.layer().to_owned())
     }
 
     pub fn reference(&self) -> String {

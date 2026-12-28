@@ -350,6 +350,12 @@ impl Deliveries {
         self.all.iter().find(|d| d.first == first)
     }
 
+    fn fetched_with(&self, doc: &CadDocument, one: &Delivery) -> Vec<&Delivery> {
+        let placed = |d: &Delivery| doc.get_entity(d.first).and_then(crate::sources::detail::Placed::read);
+        let Some(of) = placed(one) else { return Vec::new() };
+        self.current('B').filter(|d| d.first != one.first && placed(d).as_ref() == Some(&of)).collect()
+    }
+
     pub(crate) fn find(&self, doc: &CadDocument, what: &str) -> Result<&Delivery, String> {
         let what = what.trim();
         let exact: Vec<&Delivery> = self.all.iter().filter(|d| d.name == what).collect();
@@ -624,6 +630,12 @@ fn layered(top_first: &[&Delivery], area: Option<[f64; 4]>) -> (Vec<[P3; 3]>, Ve
         from.resize(faces.len(), i);
     }
     (faces, from)
+}
+
+fn within(inner: [f64; 4], outer: [f64; 4]) -> bool {
+    const ROUNDED: f64 = 0.01;
+    let near = ROUNDED * (outer[2] - outer[0]).max(outer[3] - outer[1]);
+    inner[0] >= outer[0] - near && inner[1] >= outer[1] - near && inner[2] <= outer[2] + near && inner[3] <= outer[3] + near
 }
 
 fn boxes_meet(a: [f64; 4], b: [f64; 4]) -> bool {
@@ -1514,6 +1526,7 @@ pub(crate) struct Replacement {
 impl Replacement {
     fn plan(doc: &CadDocument, deliveries: &Deliveries, what: &str, new: &[&Tin]) -> Result<Replacement, String> {
         let mut old: Vec<(Handle, String)> = Vec::new();
+        let arriving = new.iter().map(|t| t.extent()).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
         for part in what.split(';').map(str::trim).filter(|p| !p.is_empty()) {
             let d = deliveries.find(doc, part)?;
             current_existing(d)?;
@@ -1524,8 +1537,10 @@ impl Replacement {
                     d.label()
                 ));
             }
-            if !old.iter().any(|(h, _)| *h == d.first) {
-                old.push((d.first, d.label()));
+            for d in std::iter::once(d).chain(deliveries.fetched_with(doc, d).into_iter().filter(|d| within(d.tin.extent(), arriving))) {
+                if !old.iter().any(|(h, _)| *h == d.first) {
+                    old.push((d.first, d.label()));
+                }
             }
         }
         if old.is_empty() {

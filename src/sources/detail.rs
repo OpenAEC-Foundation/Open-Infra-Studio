@@ -2,6 +2,7 @@ use ocs_plugin_api::host::codec::{EntityType, Handle};
 use serde::Serialize;
 
 use crate::bridge;
+use crate::civiel::heights::HeightReference;
 use crate::gis::site::Site;
 use crate::lang::{tr, tr_format};
 use crate::sources::fetch::Area;
@@ -217,32 +218,50 @@ fn placed_maps() -> Result<Vec<Placed>, String> {
     Ok(found)
 }
 
+pub(super) fn image_stands(form: &crate::sources::form::Form, alternative: Option<&str>, area: &Area) -> bool {
+    const ROUNDED: f64 = 0.01;
+    let [w, s, e, n] = area.bbox;
+    let near = ROUNDED * (e - w).max(n - s);
+    placed_maps().is_ok_and(|placed| {
+        placed.iter().any(|p| {
+            let [west, south, east, north] = p.area.bbox;
+            p.id() == form.id && p.alternative.as_deref() == alternative && p.area.crs == area.crs && west <= w + near && south <= s + near && east >= e - near && north >= n - near
+        })
+    })
+}
+
+struct Ground {
+    pieces: Vec<Handle>,
+    placed: Placed,
+    reference: HeightReference,
+}
+
 struct Standing {
-    ground: Vec<(Vec<Handle>, Placed)>,
+    ground: Vec<Ground>,
     images: Vec<Placed>,
 }
 
 impl Standing {
     fn read() -> Result<Standing, String> {
         let doc = crate::civiel::document_without_selection(&["tin"], &[])?;
-        let mut ground: Vec<(Vec<Handle>, Placed)> = Vec::new();
+        let mut ground: Vec<Ground> = Vec::new();
         for e in doc.model_space_entities().filter(|e| crate::civiel::terrein::terrain_status(e) == Some('B')) {
             let Some(placed) = Placed::read(e) else { continue };
             let id = crate::object_data::value(e, crate::civiel::terrein::TERRAIN_ID);
             let known = |h: &Handle| doc.get_entity(*h).is_some_and(|k| crate::object_data::value(k, crate::civiel::terrein::TERRAIN_ID) == id);
-            if ground.iter().flat_map(|(pieces, _)| pieces).any(known) {
+            if ground.iter().flat_map(|of| &of.pieces).any(known) {
                 continue;
             }
-            match ground.iter_mut().find(|(_, of)| *of == placed) {
-                Some((pieces, _)) => pieces.push(e.common().handle),
-                None => ground.push((vec![e.common().handle], placed)),
+            match ground.iter_mut().find(|of| of.placed == placed) {
+                Some(of) => of.pieces.push(e.common().handle),
+                None => ground.push(Ground { pieces: vec![e.common().handle], placed, reference: HeightReference::from_object(e) }),
             }
         }
         Ok(Standing { ground, images: placed_maps()? })
     }
 
     fn forms(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.ground.iter().map(|(_, p)| p).chain(&self.images).map(|p| p.id().to_owned()).collect();
+        let mut ids: Vec<String> = self.ground.iter().map(|of| &of.placed).chain(&self.images).map(|p| p.id().to_owned()).collect();
         ids.sort();
         ids.dedup();
         ids
@@ -303,7 +322,7 @@ impl Again {
 }
 
 enum Wish {
-    Ground { replaces: Vec<Handle>, wish: heights::Wish },
+    Ground { replaces: Vec<Handle>, reference: HeightReference, wish: heights::Wish },
     Image(image::Wish),
 }
 
@@ -317,8 +336,13 @@ impl Wish {
 
     fn lay(self, site: &Site) -> Result<String, String> {
         match self {
-            Wish::Ground { replaces, wish } => {
+            Wish::Ground { replaces, reference, wish } => {
                 crate::gis::terrain::forget_heights(&wish.form);
+                let arriving = crate::gis::terrain::Source::of_form(&wish.form, wish.layer.as_deref(), site)?;
+                if !reference.datum.is_empty() && arriving.datum.is_some() && reference.datum != arriving.datum() {
+                    return Err(tr_format!("{} geeft nu hoogtes ten opzichte van {}, en het terrein in de tekening staat ten opzichte van {}. Het blijft zoals het is. Toch vervangen: GIS_SOURCE FORM={} REPLACES={}.", "{} now gives heights relative to {}, and the terrain in the drawing is relative to {}. It stays as it is. To replace it anyway: GIS_SOURCE FORM={} REPLACES={}.",
+                        heights::form_name(&wish.form), arriving.datum(), reference.datum, wish.form.id, replaces.first().copied().map(crate::civiel::api::handle_text).unwrap_or_default()));
+                }
                 let pieces: Vec<String> = replaces.into_iter().map(crate::civiel::api::handle_text).collect();
                 heights::lay(site, wish, &crate::civiel::levering::Choice::Replaces(pieces.join(";")))
             }
@@ -331,9 +355,9 @@ fn again(site: &Site, name: &str, asked: &Again) -> Result<String, String> {
     let standing = Standing::read()?;
     let mut wishes = Vec::new();
     if let Some(form) = heights::named(name)? {
-        wishes.extend(standing.ground.into_iter().filter(|(_, p)| p.id() == form.id).map(|(replaces, placed)| {
+        wishes.extend(standing.ground.into_iter().filter(|of| of.placed.id() == form.id).map(|Ground { pieces: replaces, placed, reference }| {
             let agreed = asked.agreed(&placed);
-            (agreed, Wish::Ground { replaces, wish: heights::Wish { form: form.clone(), layer: placed.layer, area: placed.area, resolution: asked.resolution.or(placed.resolution), large: true } })
+            (agreed, Wish::Ground { replaces, reference, wish: heights::Wish { form: form.clone(), layer: placed.layer, area: placed.area, resolution: asked.resolution.or(placed.resolution), large: true } })
         }));
     } else if let Some(form) = image::named(name)? {
         wishes.extend(standing.images.into_iter().filter(|p| p.id() == form.id).map(|placed| {

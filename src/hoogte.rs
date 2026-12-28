@@ -205,7 +205,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
         let (reading, detail) = src.reading(site, site.bbox(), Some(step))?;
         progress(detail.says());
         let crs = src.ground_crs();
-        let cells = src.own_cells(site, site.bbox(), reading, progress)?;
+        let cells = src.own_cells(site, site.bbox(), reading, None, progress)?;
         let within = if crs == site.crs { site.bbox() } else { crate::gis::site::envelope(site.bbox(), &crate::gis::crs::Transformer::new(&site.crs, &crs)?)? };
         let gaps = cells.coarser.clone().into_iter().chain(cells.gaps_within(within)).map(|note| format!(" {}", note.says())).collect();
         (cells.heights, crs, Some(detail), gaps)

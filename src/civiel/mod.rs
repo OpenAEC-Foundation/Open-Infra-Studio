@@ -977,8 +977,8 @@ impl Hoogtebron {
         Ok((out, self.src.gaps_said(&grid)))
     }
 
-    pub(crate) fn own_points(&self, area: [f64; 4], reading: crate::sources::heights::Reading, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, crate::sources::heights::OwnCells), String> {
-        let mut cells = self.src.own_cells(&self.site, area, reading, progress)?;
+    pub(crate) fn own_points(&self, area: [f64; 4], reading: crate::sources::heights::Reading, counted_from: Option<XY>, progress: &dyn Fn(String)) -> Result<(Vec<terrein::P3>, crate::sources::heights::OwnCells), String> {
+        let mut cells = self.src.own_cells(&self.site, area, reading, counted_from, progress)?;
         let to = crate::gis::vector::data_to_site(&self.site, &self.src.ground_crs(), &[])?;
         let mut points = Vec::with_capacity(cells.heights.len());
         cells.heights.retain(|[x, y, z]| {

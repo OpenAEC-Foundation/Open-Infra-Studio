@@ -193,7 +193,7 @@ impl Error {
     }
 
     pub fn is_passing(&self) -> bool {
-        !self.firewall && (self.unanswered || self.status.is_some_and(|s| s >= 500))
+        !self.firewall && (self.unanswered || self.status.is_some_and(asks_to_try_again))
     }
 
     fn asks_for_a_moment(&self) -> Option<Duration> {
@@ -202,8 +202,12 @@ impl Error {
     }
 
     pub fn is_missing(&self) -> bool {
-        self.status.is_some_and(|s| (400..500).contains(&s)) && !self.is_refused()
+        self.status.is_some_and(|s| (400..500).contains(&s)) && !self.is_refused() && !self.is_passing()
     }
+}
+
+pub fn asks_to_try_again(status: u16) -> bool {
+    status >= 500 || matches!(status, 408 | 425)
 }
 
 impl std::fmt::Display for Error {
@@ -1074,7 +1078,7 @@ mod tests {
         for code in [401, 403, 407, 429] {
             assert!(answered(code).is_refused() && !answered(code).is_missing(), "{code}");
         }
-        assert!(!answered(500).is_missing() && !Error::unanswered("https://tiles.example", "timeout").is_missing());
+        assert!(!answered(500).is_missing() && !answered(408).is_missing() && !Error::unanswered("https://tiles.example", "timeout").is_missing());
     }
 
     #[test]

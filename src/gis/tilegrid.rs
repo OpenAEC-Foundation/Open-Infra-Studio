@@ -170,7 +170,7 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
         let mut done = 0;
         let tiles = (range.rows[0]..=range.rows[1]).flat_map(|row| (range.columns[0]..=range.columns[1]).map(move |col| (row, col))).collect();
         let fetched = side_by_side(CONNECTIONS, tiles, |&(row, col)| {
-            caller.get_image(&(grid.url)(level, row, col)).map(|bytes| image::load_from_memory(&bytes).ok().map(|t| t.to_rgba8()))
+            caller.get_image(&(grid.url)(level, row, col)).map(|bytes| (!bytes.is_empty()).then(|| super::raster::decode(&bytes)))
         }, |(row, col), tile| {
             if crate::things::stopping() {
                 return Err(Stop::Cancelled);
@@ -178,7 +178,8 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
             done += 1;
             progress(format!("{} {done}/{total} ({} {})…", tr("Tegels ophalen", "Fetching tiles"), tr("niveau", "level"), level.id));
             match tile {
-                Ok(Some(tile)) => {
+                Ok(Some(Err(why))) => broke = Some(why),
+                Ok(Some(Ok(tile))) => {
                     let (x, y) = (col - range.columns[0], row - range.rows[0]);
                     delivered[(y as u32 * nx + x as u32) as usize] = true;
                     image::imageops::overlay(&mut canvas, &tile, x * level.tile[0] as i64, y * level.tile[1] as i64);

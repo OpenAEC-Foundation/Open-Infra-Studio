@@ -55,6 +55,7 @@ pub struct Panel {
     site: Option<[f64; 4]>,
     counted: Option<(TextStyle, String)>,
     detail: Option<crate::sources::detail::Detail>,
+    seen: Option<home::Seen>,
     legend: bool,
     resolution: String,
     asking: Option<home::Asking>,

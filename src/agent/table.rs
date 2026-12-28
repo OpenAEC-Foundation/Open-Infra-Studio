@@ -666,7 +666,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_TIN",
         doc: "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE) from AHN in the project area, the survey points, the selection, a point cloud or a layer. status N makes a design surface.",
-        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface"), REPLACES, ABOVE, BELOW],
+        args: &[k("source", "BRON", Ty::Choice(&["AUTO", "AHN", "PUNTEN", "SELECTIE", "PUNTENWOLK"]), "Source of the heights"), k("layer", "LAAG", Ty::Text, "A layer as the source"), k("spacing", "AFSTAND", Ty::Num, "AHN point spacing (m)"), k("max_edge", "MAXRIBBE", Ty::Num, "Longest triangle edge (m)"), k("status", "STATUS", SURFACE, "B existing ground, N design surface"), LARGE, REPLACES, ABOVE, BELOW],
     },
     Cmd {
         name: "CIV_TERRAIN_ORDER",
