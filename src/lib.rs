@@ -26,6 +26,7 @@ mod survey;
 mod cores;
 pub mod plannen;
 pub mod bijwerken;
+pub mod building_data;
 pub mod lang;
 pub mod localisation;
 pub mod library;
@@ -1312,7 +1313,8 @@ fn import_remove_word(word: String) {
         }),
         id => bridge::spawn_command(move || {
             let named = |imports: Vec<bridge::ImportRecord>| imports.into_iter().find(|import| import.id.eq_ignore_ascii_case(&id));
-            let import = named(bridge::ImportRecord::all()).map_or_else(|| bridge::ImportRecord::without_record().map(named), |import| Ok(Some(import)));
+            let recorded = bridge::ImportRecord::each().map(|each| named(each.into_iter().flatten().collect()));
+            let import = recorded.and_then(|import| import.map_or_else(|| bridge::ImportRecord::without_record().map(named), |import| Ok(Some(import))));
             match import {
                 Ok(Some(import)) => import_remove_report(&import),
                 Err(why) => bridge::error(&lang::tr_format!("Er is niets verwijderd. {why}", "Nothing was removed. {why}")),
@@ -1353,10 +1355,11 @@ impl InteractiveCommand for ImportPickCmd {
     }
     fn on_object_pick(&mut self, handle: ocs_plugin_api::host::codec::Handle, _pt: [f64; 3]) -> CommandStep {
         bridge::spawn_command(move || {
-            let import = bridge::ImportRecord::all().into_iter().find(|import| import.handles().contains(&handle));
+            let import = bridge::ImportRecord::each().map(|each| each.into_iter().flatten().find(|import| import.handles().contains(&handle)));
             match import {
-                Some(import) => import_remove_report(&import),
-                None => bridge::error(lang::tr(
+                Ok(Some(import)) => import_remove_report(&import),
+                Err(why) => bridge::error(&lang::tr_format!("Er is niets verwijderd. {why}", "Nothing was removed. {why}")),
+                Ok(None) => bridge::error(lang::tr(
                     "Dit element hoort niet bij een import die Open Infra heeft vastgelegd; er is niets verwijderd.",
                     "This element is not part of an import Open Infra recorded; nothing was removed.",
                 )),
@@ -1367,24 +1370,38 @@ impl InteractiveCommand for ImportPickCmd {
 }
 
 fn import_list() -> String {
-    let all = bridge::ImportRecord::all();
-    let (unrecorded, unread) = match bridge::ImportRecord::without_record() {
-        Ok(unrecorded) => (unrecorded, None),
-        Err(why) => (Vec::new(), Some(why)),
-    };
-    if all.is_empty() && unrecorded.is_empty() && unread.is_none() {
+    let (mut all, mut unread) = (Vec::new(), Vec::new());
+    for import in bridge::ImportRecord::each().unwrap_or_else(|why| vec![Err(why)]) {
+        match import {
+            Ok(import) => all.push(import),
+            Err(why) => unread.push(why),
+        }
+    }
+    let unrecorded = bridge::ImportRecord::without_record().unwrap_or_else(|why| {
+        unread.retain(|told| *told != why);
+        unread.push(lang::tr_format!("Niet nagezocht: elementen zonder vastgelegde import. {why}", "Not looked for: elements without a recorded import. {why}"));
+        Vec::new()
+    });
+    if all.is_empty() && unrecorded.is_empty() && !unread.is_empty() {
+        return unread.into_iter().chain(bridge::folders_still_inside()).collect::<Vec<_>>().join("\n");
+    }
+    if all.is_empty() && unrecorded.is_empty() {
         return std::iter::once(lang::tr("Deze tekening heeft geen imports die Open Infra kan verwijderen.", "This drawing has no imports Open Infra can remove.").to_owned())
             .chain(bridge::folders_still_inside()).collect::<Vec<_>>().join("\n");
     }
     let mut lines = vec![lang::tr("Imports in deze tekening (verwijder er een met GIS_IMPORT_REMOVE <id>):", "Imports in this drawing (remove one with GIS_IMPORT_REMOVE <id>):").to_string()];
-    for import in &all {
+    for (import, counted) in all.iter().zip(bridge::counted(&all)) {
         let when = chrono::DateTime::from_timestamp(import.at, 0)
             .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
             .unwrap_or_default();
-        let count = import.handles().len();
+        let count = counted.elements;
+        let too = match counted.of_another_too {
+            0 => String::new(),
+            n => lang::tr_format!(", waarvan {n} ook van een andere import", ", {n} of them also of another import"),
+        };
         lines.push(lang::tr_format!(
-            "{}  {}, {count} elementen, laaggroep {}, {when}",
-            "{}  {}, {count} elements, layer group {}, {when}",
+            "{}  {}, {count} elementen{too}, laaggroep {}, {when}",
+            "{}  {}, {count} elements{too}, layer group {}, {when}",
             import.id, import.name(), import.group,
         ));
     }
@@ -1396,7 +1413,7 @@ fn import_list() -> String {
             import.id, import.name(),
         ));
     }
-    lines.extend(unread.map(|why| lang::tr_format!("Niet nagezocht: elementen zonder vastgelegde import. {why}", "Not looked for: elements without a recorded import. {why}")));
+    lines.extend(unread);
     lines.extend(bridge::folders_still_inside());
     lines.join("\n")
 }
@@ -1410,6 +1427,28 @@ fn import_remove_report(import: &bridge::ImportRecord) {
                 "Import {} ({}): {count} elements removed. Other work on the same layers stays.",
                 import.name(), import.id,
             );
+            if !removal.handed_over.is_empty() {
+                let n: usize = removal.handed_over.values().sum();
+                let to = removal.handed_over.keys().cloned().collect::<Vec<_>>().join(", ");
+                message.push_str(&lang::tr_format!(
+                    " {n} elementen blijven staan omdat een andere import ze ook levert. Ze horen nu bij {to}.",
+                    " {n} elements stay because another import has them too. They now belong to {to}.",
+                ));
+                message.push_str(&bridge::told_of_missing_contact_details(removal.without_contact_details));
+            }
+            if removal.may_have_been_shared {
+                message.push_str(lang::tr(
+                    " Deze import is vastgelegd door een oudere versie van Open Infra. Die onthield niet of een andere import dezelfde elementen ook leverde. Had u nog een import van deze plek, importeer die dan opnieuw.",
+                    " An older version of Open Infra recorded this import. It did not note whether another import had the same elements too. If you had another import of this place, import that one again.",
+                ));
+            }
+            if !removal.unreadable_imports.is_empty() {
+                let which = removal.unreadable_imports.join(", ");
+                message.push_str(&lang::tr_format!(
+                    " LET OP: wat is vastgelegd over import {which}, is niet te lezen. Elementen die daar ook bij hoorden, kunnen nu gewist zijn. Eén keer ongedaan maken (UNDO) zet alles terug.",
+                    " NOTE: what was recorded about import {which} cannot be read. Elements that also belonged to it may be erased now. One undo (UNDO) brings everything back.",
+                ));
+            }
             if !removal.layers.is_empty() {
                 message.push_str(&lang::tr_format!(" Lege lagen verwijderd: {}.", " Empty layers removed: {}.", removal.layers.join(", ")));
             }

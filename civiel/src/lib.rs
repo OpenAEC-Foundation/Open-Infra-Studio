@@ -20,7 +20,7 @@ static MANIFEST: PluginManifest = PluginManifest {
     description: "Civiele ontwerptools: meetpunten, terrein (TIN), assen met stationering, lengte-, ontwerp- en dwarsprofielen, grondverzet. Op NLCS-lagen.",
     api_version: ApiVersion::CURRENT,
     ribbon_order: 61,
-    xdata_apps: &[bridge::XDATA_APP],
+    xdata_apps: &[bridge::XDATA_APP, open_infra::building_data::BUILDING_APP],
     command_prefixes: &["CIV_"],
 };
 
@@ -1226,6 +1226,10 @@ impl BuiltinPlugin for OpenInfraCiviel {
     fn ribbon(&self) -> Box<dyn CadModule> {
         ui::set_product(ui::Product::Civiel);
         Box::new(CivielModule)
+    }
+
+    fn declarations(&self) -> Option<&'static str> {
+        Some(open_infra::building_data::declaration())
     }
 
     fn on_notification(&mut self, _command_id: Option<u64>, notification: ocs_plugin_api::host::HostNotification) {
