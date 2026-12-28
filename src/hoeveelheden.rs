@@ -7,6 +7,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
+use crate::civiel::riool::Materiaal;
 use crate::lang::{tr, tr_format};
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
@@ -25,6 +26,7 @@ pub struct Row {
     pub object: String,
     pub element: String,
     pub material: String,
+    pub product: String,
     pub unstated: String,
     pub count: usize,
     pub length: f64,
@@ -61,7 +63,9 @@ impl Row {
         !self.annotation() && !self.words()
     }
     pub fn object_label(&self) -> String {
-        let object = if self.is_thing() {
+        let object = if !self.product.is_empty() {
+            self.product.clone()
+        } else if self.is_thing() {
             self.object.clone()
         } else if self.nlcs() {
             nlcs::humanize(&self.object)
@@ -1405,6 +1409,25 @@ fn labels_an_object(e: &EntityType, element: &str) -> bool {
     matches!(e, EntityType::Text(_) | EntityType::MText(_)) && !matches!(element, "S" | "T" | "M" | "L")
 }
 
+fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
+    let told = |key: &str| fields.get(key).map(String::as_str).filter(|value| !value.is_empty());
+    if told("riool").is_none() || told("bestaand") == Some("ja") {
+        return String::new();
+    }
+    let layer_ends_in = |across: &str| nlcs::parse_layer(layer).is_ok_and(|named| named.object.ends_with(&format!("_{across}")));
+    let is_told_by_the_layer = told("hoogte_leiding").is_none() && told("diameter").is_some_and(layer_ends_in);
+    match told("rol") {
+        Some("leiding") if is_told_by_the_layer => String::new(),
+        Some("leiding") => {
+            let material = told("materiaal").and_then(Materiaal::parse).map(Materiaal::label);
+            let size = told("diameter").map(|across| told("hoogte_leiding").map_or_else(|| format!("Ø{across} mm"), |high| format!("{across}×{high} mm")));
+            material.map(str::to_owned).into_iter().chain(size).collect::<Vec<_>>().join(" ")
+        }
+        Some("put") => told("afmeting").filter(|size| size.starts_with(|first: char| first.is_ascii_digit())).map(|size| if size.contains('x') { format!("{} mm", size.replace('x', "×")) } else { format!("Ø{size} mm") }).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
 fn explains_a_sewer(e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
     !matches!(e, EntityType::Text(_) | EntityType::MText(_)) && fields.contains_key("riool") && fields.get("rol").is_some_and(|role| role == "label")
 }
@@ -1549,13 +1572,14 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
         let material = match &part {
             Some(Road::Layer(m) | Road::Kerb(m)) => m.clone(),
             Some(Road::Junction { name, .. }) => name.clone(),
-            _ => String::new(),
+            _ => sewer_as_ordered(&layer, &fields),
         };
+        let product = primary.as_ref().map(host::Primary::as_ordered).unwrap_or_default();
         let unstated = crate::gis::gwsw::Unstated::by_source(&layer, |k| fields.get(k).cloned()).words().join(", ");
-        let row_key = (layer.clone(), klic_detail, library_key, material.clone(), unstated.clone());
+        let row_key = (layer.clone(), klic_detail, library_key, product.clone(), material.clone(), unstated.clone());
         let row = rows.entry(row_key.clone()).or_insert_with(|| {
             let role = primary.as_ref().map(|p| p.role.clone()).or_else(|| nlcs::parse_layer(&layer).ok());
-            let mut r = Row { layer, material, unstated, klic_detail, ..Default::default() };
+            let mut r = Row { layer, product, material, unstated, klic_detail, ..Default::default() };
             if let Some(p) = role {
                 r.status = p.status.code().into();
                 r.discipline = p.discipline;
@@ -1648,7 +1672,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     q.also_in_3d = bodies.also_flat.len();
     q.on_another = on_another;
     q.rows = rows.into_values().chain(things.rows).collect();
-    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.material, &a.unstated).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.material, &b.unstated)));
+    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.product, &a.material, &a.unstated).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.product, &b.material, &b.unstated)));
     q
 }
 
@@ -1663,7 +1687,7 @@ pub fn left_out_per_object(q: &Quantities) -> Option<String> {
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
     for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity()) {
-        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
+        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.product.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
             layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
             rules: r.rules.clone(),
@@ -1671,6 +1695,7 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
             discipline: r.discipline.clone(),
             group: r.group.clone(),
             object: r.object.clone(),
+            product: r.product.clone(),
             material: r.material.clone(),
             unstated: r.unstated.clone(),
             element: String::new(),

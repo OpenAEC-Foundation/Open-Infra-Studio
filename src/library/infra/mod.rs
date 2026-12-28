@@ -75,6 +75,35 @@ impl Item {
             })
             .unwrap_or(0.0)
     }
+    fn is_ordered_by(&self, key: &str) -> bool {
+        !matches!((self.kind.as_str(), key), (_, "slope") | ("area", "length" | "width") | ("line" | "profile", "length"))
+    }
+    fn needs_no_size(&self, key: &str) -> bool {
+        let is_told_by_size = matches!(self.category.as_str(), "verharding" | "banden" | "inrichting") || key == "diameter";
+        self.name().contains(|letter: char| letter.is_ascii_digit()) || !matches!(self.kind.as_str(), "area" | "line") || !is_told_by_size
+    }
+    pub fn as_ordered(&self, p: &Placement) -> String {
+        use crate::lang::tr;
+        let is_told = |parameter: &&Parameter| {
+            let is_usual = (self.value(p, &parameter.key) - parameter.default).abs() < 1e-9;
+            self.is_ordered_by(&parameter.key) && !(is_usual && self.needs_no_size(&parameter.key))
+        };
+        let number = |value: f64| {
+            let value = ((value * 1000.0).round() / 1000.0).to_string();
+            if tr("nl", "en") == "nl" { value.replace('.', ",") } else { value }
+        };
+        let told: Vec<&Parameter> = self.parameters.iter().filter(is_told).collect();
+        let across = |key: &str| self.kind == "line" && matches!(key, "width" | "height");
+        let has_both = told.iter().filter(|parameter| across(&parameter.key)).count() == 2;
+        let cross_section = has_both.then(|| format!("{}×{} mm", number(self.value(p, "width") * 1000.0), number(self.value(p, "height") * 1000.0)));
+        let sizes = told.into_iter().filter(|parameter| !(has_both && across(&parameter.key))).map(|parameter| {
+            let value = self.value(p, &parameter.key);
+            let label = if self.kind == "area" && parameter.key == "height" { tr("dikte", "thickness").to_owned() } else { words::in_words(&parameter.label).to_lowercase() };
+            let (value, unit) = if parameter.unit == "m" && value < 1.0 { (value * 1000.0, "mm") } else { (value, parameter.unit.as_str()) };
+            format!("{label} {} {unit}", number(value))
+        });
+        std::iter::once(self.name().to_owned()).chain(cross_section).chain(sizes).collect::<Vec<_>>().join(", ")
+    }
     pub fn validate(&self, p: &Placement) -> Result<(), String> {
         if !p.instance.is_empty()
             && (p.instance.len() > 128
