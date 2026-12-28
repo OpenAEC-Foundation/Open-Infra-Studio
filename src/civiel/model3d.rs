@@ -5,7 +5,8 @@ use ocs_plugin_api::host::codec::{Color, EntityType, Handle, Vector3};
 
 use super::{record, v3, Ctx, Out};
 use crate::bridge::{Delivery, LeftOut, ObjectKey, Service, EVERYTHING};
-use crate::gis::bag3d::{self, Kind, Lod};
+use crate::building_data;
+use crate::gis::bag3d::{self, Building, Clearance, Kind, Lod, Model};
 use crate::gis::crs::XY;
 use crate::gis::downloads::{ahead, Ahead};
 use crate::gis::vector::Feature;
@@ -280,7 +281,6 @@ pub struct Buildings {
     pub with_windows: bool,
 }
 
-type FoundBuildings = (Vec<bag3d::Building>, bool);
 type RoofPhoto = Option<(image::RgbaImage, f64)>;
 
 fn roof_photo(bbox: [f64; 4], style: BagStyle) -> Result<RoofPhoto, String> {
@@ -295,7 +295,57 @@ pub fn bag3d(opt: &super::CivielOptions, wanted: Buildings, progress: &dyn Fn(St
     draw_bag3d(&ctx, bbox, wanted, found, photo, progress)
 }
 
-fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): FoundBuildings, photo: Ahead<RoofPhoto>, progress: &dyn Fn(String)) -> Result<String, String> {
+const NAMED: usize = 5;
+
+fn told_of_the_models(buildings: &[Building], edition: Option<&str>) -> String {
+    let all = |is: &dyn Fn(&Building) -> bool| buildings.iter().filter(|b| is(b)).count();
+    let without: Vec<&str> = buildings.iter().filter(|b| b.model == Model::FootprintOnly).map(|b| b.id.trim_start_matches("NL.IMBAG.Pand.")).collect();
+    let blocks = all(&|b| b.model == Model::Block);
+    let doubtful = all(&Building::may_be_wrong);
+    let changed = all(&Building::changed_since_measured);
+    let over = all(&|b| !b.underpasses.is_empty());
+    let assumed = all(&|b| b.underpasses.iter().any(|u| u.clearance == Clearance::Assumed));
+    super::api::note("zonder_model", without.iter().map(|id| id.to_string()).collect::<Vec<_>>());
+    super::api::note("blokken", blocks);
+    super::api::note("mogelijk_onjuist", doubtful);
+    super::api::note("veranderd_sinds_meting", changed);
+    super::api::note("met_onderdoorgang", over);
+    super::api::note("vrije_hoogte_aangenomen", assumed);
+    super::api::note("uitgave", edition.unwrap_or(""));
+    let named = without.iter().take(NAMED).copied().collect::<Vec<_>>().join(", ");
+    let more = without.len().saturating_sub(NAMED);
+    let more = if more > 0 { crate::lang::tr_format!(" en nog {more}", " and {more} more") } else { String::new() };
+    [
+        (without.len(), crate::lang::tr_format!("{} zonder 3D-model, getekend als omtrek op het maaiveld: {named}{more}", "{} without a 3D model, drawn as an outline on the ground: {named}{more}", without.len())),
+        (blocks, crate::lang::tr_format!("{blocks} als blok zonder dakvorm", "{blocks} as a block without roof shape")),
+        (over, crate::lang::tr_format!("{over} met een onderdoorgang", "{over} with an underpass")),
+        (assumed, crate::lang::tr_format!("Bij {assumed} daarvan is de vrije hoogte aangenomen en niet gemeten", "For {assumed} of them the clearance is assumed and not measured")),
+        (doubtful, crate::lang::tr_format!("{doubtful} mogelijk onjuist volgens de bron", "{doubtful} possibly wrong by the source")),
+        (changed, crate::lang::tr_format!("{changed} veranderd sinds de hoogte is gemeten", "{changed} changed since the height was measured")),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(_, told)| format!(" {told}."))
+    .chain(edition.map(|day| crate::lang::tr_format!(" Uitgave {day}.", " Edition {day}.")))
+    .collect()
+}
+
+fn told_of_the_look(style: BagStyle, windows: usize) -> &'static str {
+    match (style, windows) {
+        (BagStyle::Mooi, 0) => crate::lang::tr(" De muurkleuren zijn door Open Infra bedacht, niet gemeten; zonder: STIJL=nlcs.", " The wall colours are made up by Open Infra, not measured; without them: STIJL=nlcs."),
+        (BagStyle::Mooi, _) => crate::lang::tr(" De ramen en muurkleuren zijn door Open Infra bedacht, niet gemeten; zonder ramen: RAMEN=nee, zonder beide: STIJL=nlcs.", " The windows and wall colours are made up by Open Infra, not measured; without windows: RAMEN=nee, without both: STIJL=nlcs."),
+        _ => "",
+    }
+}
+
+fn with_data(entities: Vec<EntityType>, data: &ocs_plugin_api::host::ExtendedDataRecord) -> Vec<EntityType> {
+    entities.into_iter().map(|mut e| {
+        e.common_mut().extended_data.add_record(data.clone());
+        e
+    }).collect()
+}
+
+fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, bag3d::Found { buildings, cut, edition }: bag3d::Found, photo: Ahead<RoofPhoto>, progress: &dyn Fn(String)) -> Result<String, String> {
     let Buildings { lod, max, style, with_windows } = wanted;
     if buildings.is_empty() {
         return Err(crate::lang::tr("3D BAG: geen panden in het projectgebied (alleen Nederland)", "3D BAG: no buildings in the project area (the Netherlands only)").into());
@@ -306,6 +356,7 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
     let f = ctx.f;
     let roofs = spec(ctx, "OG", "BEBOUWING")?;
     let walls = spec(ctx, "OG", "BEBOUWING_HOOFDGEBOUW")?;
+    let ceilings = spec(ctx, "OG", "BEBOUWING_OVERBOUWING")?;
     let mut out = Out::default();
     let (mut faces, mut panes) = (0, 0);
     let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| [q[0], q[1], p[2] * f]);
@@ -314,15 +365,20 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
         let d = record(&[
             ("bron", format!("3D BAG LoD {}", lod.code())),
             ("identificatie", b.id.clone()),
-            ("bouwjaar", b.year.map(|y| y.to_string()).unwrap_or_default()),
-            ("status", b.status.clone()),
-            ("maaiveld_m", b.ground.map(|z| format!("{z:.2}")).unwrap_or_default()),
-            ("dak_70p_m", b.roof.map(|z| format!("{z:.2}")).unwrap_or_default()),
-            ("hoogte_m", match (b.ground, b.roof) {
-                (Some(g), Some(r)) => format!("{:.2}", r - g),
-                _ => String::new(),
-            }),
         ]);
+        let told = building_data::of(b, lod, edition.as_deref());
+        let data = building_data::record(told.iter().cloned());
+        if b.model == Model::FootprintOnly {
+            for ring in b.footprint.iter().flatten() {
+                let Some(points) = ring.iter().map(&p3).collect::<Option<Vec<P3>>>() else { continue };
+                let mut outline = crate::emit::polyline(&points.iter().map(|p| [p[0], p[1]]).collect::<Vec<XY>>(), true, false, &roofs.name, 1.0, Some(&d));
+                if let EntityType::LwPolyline(line) = &mut outline {
+                    line.elevation = points[0][2];
+                }
+                out.put(&roofs, with_data(vec![outline], &data));
+            }
+            continue;
+        }
         let (mut rm, mut wm, mut win) = (MeshBuilder::default(), MeshBuilder::default(), MeshBuilder::default());
         let ground = b.ground.unwrap_or_else(|| b.surfaces.iter().flat_map(|(_, s)| s.iter().flatten()).map(|p| p[2]).fold(f64::MAX, f64::min));
         let roof_rings: Vec<&Vec<[f64; 3]>> = b.surfaces.iter().filter(|(k, _)| *k == Kind::Roof).filter_map(|(_, s)| s.first()).collect();
@@ -401,18 +457,38 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
             }
         };
         if !rm.is_empty() {
-            out.put(&roofs, rm.finish(&roofs.name, roof_c, Some(&d)));
+            out.put(&roofs, with_data(rm.finish(&roofs.name, roof_c, Some(&d)), &data));
         }
         if !wm.is_empty() {
-            out.put(&walls, wm.finish(&walls.name, wall_c, Some(&d)));
+            out.put(&walls, with_data(wm.finish(&walls.name, wall_c, Some(&d)), &data));
         }
         if !win.is_empty() {
-            out.put(&walls, win.finish(&walls.name, rgb((44, 54, 68)), Some(&d)));
+            out.put(&walls, with_data(win.finish(&walls.name, rgb((44, 54, 68)), Some(&d)), &data));
+        }
+        let ceiling_c = match style {
+            BagStyle::Nlcs => None,
+            BagStyle::Maquette => rgb((196, 196, 192)),
+            BagStyle::Realistisch | BagStyle::Mooi => rgb((128, 122, 114)),
+        };
+        for underpass in &b.underpasses {
+            let mut ceiling = MeshBuilder::default();
+            ceiling.new_group();
+            for t in bag3d::triangulate(&underpass.surface).iter().filter(|t| !crisp || tri_area(&t[0], &t[1], &t[2]) >= 0.02) {
+                if let (Some(a), Some(bb), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
+                    ceiling.tri(a, bb, c);
+                }
+            }
+            faces += ceiling.faces();
+            if !ceiling.is_empty() {
+                let own = building_data::record(told.iter().cloned().chain(building_data::of_underpass(underpass)));
+                out.put(&ceilings, with_data(ceiling.finish(&ceilings.name, ceiling_c, Some(&d)), &own));
+            }
         }
     }
     progress(crate::lang::tr("3D BAG tekenen…", "Drawing the 3D BAG…").into());
-    let credits = std::iter::once("3D BAG (TU Delft 3D geoinformation, CC BY 4.0)").chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
-    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::placed(ctx.position("EPSG:28992")) };
+    let credits = std::iter::once(bag3d::CREDIT).chain(photo.is_some().then_some("Luchtfoto (Beeldmateriaal.nl / PDOK, CC BY 4.0)")).map(str::to_owned);
+    let delivery = Delivery { asked: vec![EVERYTHING.into()], complete: !cut, each_object_is_one_body: true, area: ctx.site.as_ref().map(|site| site.drawing_rect(f)), ..Delivery::placed(ctx.position("EPSG:28992")) };
+    let layers = out.counts().into_iter().map(|(layer, _)| layer).collect::<Vec<_>>().join(", ");
     let refreshed = out.refresh_credited(&format!("3D BAG LoD {}", lod.code()), "3D BAG", credits, &delivery)?;
     let n = refreshed.in_drawing();
     super::api::note("panden", buildings.len());
@@ -421,13 +497,13 @@ fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, (buildings, cut): Fo
     super::api::note("ramen", panes);
     super::api::note("lod", lod.code());
     Ok(refreshed.tell(crate::lang::tr_format!(
-        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {} en {}.", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {} and {}.",
+        "3D BAG LoD {}: {} panden{} met {faces} driehoeken{} — {n} elementen op {layers}.{}{}", "3D BAG LoD {}: {} buildings{} with {faces} triangles{} — {n} entities on {layers}.{}{}",
         lod.code(),
         buildings.len(),
         if cut { crate::lang::tr_format!(" (maximum {max} bereikt; verhoog MAX=)", " (maximum {max} reached; raise MAX=)") } else { String::new() },
         if panes > 0 { crate::lang::tr_format!(" en {panes} ramen", " and {panes} windows") } else { String::new() },
-        roofs.name,
-        walls.name
+        told_of_the_models(&buildings, edition.as_deref()),
+        told_of_the_look(style, panes)
     )))
 }
 

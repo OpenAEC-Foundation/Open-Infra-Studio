@@ -2432,7 +2432,11 @@ pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Tab
 }
 
 pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
-    let mut r = ExtendedDataRecord::new(XDATA_APP);
+    object_data_of(XDATA_APP, pairs)
+}
+
+pub(crate) fn object_data_of<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
+    let mut r = ExtendedDataRecord::new(app);
     for (k, v) in pairs {
         let v = v.replace(['\n', '\r'], " ");
         if v.trim().is_empty() {
