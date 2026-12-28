@@ -348,7 +348,7 @@ fn with_data(entities: Vec<EntityType>, data: &ocs_plugin_api::host::ExtendedDat
 fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, bag3d::Found { buildings, cut, edition }: bag3d::Found, photo: Ahead<RoofPhoto>, progress: &dyn Fn(String)) -> Result<String, String> {
     let Buildings { lod, max, style, with_windows } = wanted;
     if buildings.is_empty() {
-        return Err(crate::lang::tr("3D BAG: geen panden in het projectgebied (alleen Nederland)", "3D BAG: no buildings in the project area (the Netherlands only)").into());
+        return Err(crate::lang::tr("geen panden in het projectgebied (alleen Nederland)", "no buildings in the project area (the Netherlands only)").into());
     }
     let photo = photo.wait()?;
     progress(crate::lang::tr_format!("3D BAG: {} panden omzetten…", "3D BAG: converting {} buildings…", buildings.len()));
@@ -1044,7 +1044,8 @@ pub fn everything(opt: &super::CivielOptions, cell: Option<f64>, bgt: Bgt3d, bui
     let (objects, heights) = (objects.wait()?, heights.wait()?);
     let photo = ahead(move || roof_photo(bbox, buildings.style));
     parts.push(draw_bgt3d(&ctx, &bgt, objects, heights, progress)?);
-    parts.push(draw_bag3d(&ctx, bbox, buildings, found.wait()?, photo, progress)?);
+    let drawn = found.wait().and_then(|found| draw_bag3d(&ctx, bbox, buildings, found, photo, progress));
+    parts.push(drawn.map_err(|why| format!("3D BAG: {why}"))?);
     Ok(parts.join(" | "))
 }
 

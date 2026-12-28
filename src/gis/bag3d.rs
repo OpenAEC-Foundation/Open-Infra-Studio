@@ -165,7 +165,7 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<Page, String> {
     let scale: Vec<f64> = t["scale"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![1.0; 3]);
     let shift: Vec<f64> = t["translate"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![0.0; 3]);
     if scale.len() != 3 || shift.len() != 3 {
-        return Err(crate::lang::tr("3D BAG: onbekende transformatie", "3D BAG: unknown transformation").into());
+        return Err(crate::lang::tr("onbekende transformatie", "unknown transformation").into());
     }
     let mut buildings = Vec::new();
     for f in doc["features"].as_array().into_iter().flatten() {
@@ -244,7 +244,7 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<Page, String> {
 pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) -> Result<Found, String> {
     let page = |index: usize| -> Result<_, String> {
         let url = format!("{API}?bbox={:.2},{:.2},{:.2},{:.2}&offset={}&limit={OBJECTS_PER_PAGE}", bbox[0], bbox[1], bbox[2], bbox[3], index * OBJECTS_PER_PAGE + 1);
-        let doc = super::http::get_json(&url).map_err(|e| format!("3D BAG: {e}"))?;
+        let doc = super::http::get_json(&url)?;
         parse_page(&doc, lod)
     };
     let mut pages = BTreeMap::new();

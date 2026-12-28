@@ -151,9 +151,14 @@ impl Error {
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
+        let host = host_of(url);
+        let answer = match status {
+            502..=504 => crate::lang::tr_format!("{host} is nu te druk of even niet bereikbaar (HTTP {status}); probeer het later opnieuw", "{host} is too busy or cannot be reached right now (HTTP {status}); try again later"),
+            _ => crate::lang::tr_format!("HTTP {status} van {host}", "HTTP {status} from {host}"),
+        };
         let says = |detail: String| match detail.trim() {
-            "" => crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)),
-            detail => crate::lang::tr_format!("HTTP {status} van {} — {detail}", "HTTP {status} from {} — {detail}", host_of(url)),
+            "" => answer.clone(),
+            detail => format!("{answer} — {detail}"),
         };
         let start = |text: &str| text.chars().take(160).collect::<String>();
         let explained = service_error(body);
