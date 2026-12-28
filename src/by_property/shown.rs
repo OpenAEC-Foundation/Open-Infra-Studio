@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use ocs_plugin_api::host::codec::entities::Mesh;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
@@ -110,6 +110,11 @@ fn is_covered(e: &EntityType) -> bool {
     e.common().extended_data.get_record(coloured::APP).is_some()
 }
 
+fn refuse_locked(label: &str, changing: &[EntityType]) -> Result<(), String> {
+    let layers: BTreeSet<String> = changing.iter().map(|e| e.common().layer.clone()).collect();
+    bridge::refuse_locked(label, &layers.into_iter().collect::<Vec<_>>())
+}
+
 pub(super) fn uncoloured(doc: &CadDocument) -> Result<String, String> {
     let label = tr("Eigen kleuren terug", "Own colours back");
     let back: Vec<EntityType> = doc.model_space_entities().filter(|e| is_covered(e)).cloned().map(|mut e| {
@@ -118,6 +123,7 @@ pub(super) fn uncoloured(doc: &CadDocument) -> Result<String, String> {
     }).collect();
     let n = back.len();
     bridge::with_import_undo(label, || {
+        refuse_locked(label, &back)?;
         bridge::update_on_imported_layers(label, back)?;
         remove_sheet(label, &Shows::Legend)
     })?;
@@ -153,6 +159,7 @@ pub(super) fn colour(doc: &CadDocument, groups: &[Matched], asked: &Asked) -> Re
     let lines: Vec<Line> = legend.iter().map(|class| Line { cells: vec![class.name.clone(), class.objects.to_string()], colour: Some(rgb(class.colour)) }).collect();
     let label = tr("Kleur per eigenschap", "Colour by property");
     bridge::with_import_undo(label, || {
+        refuse_locked(label, &changed)?;
         bridge::update_on_imported_layers(label, changed)?;
         put_sheet(doc, label, Shows::Legend, &heading(groups, asked), &columns, &lines, None)
     })?;

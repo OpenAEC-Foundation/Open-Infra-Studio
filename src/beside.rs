@@ -110,10 +110,15 @@ pub(crate) struct SheetColumn {
 
 impl SheetColumn {
     const APART_MM: f64 = 4.0;
-    const AT_MOST: f64 = 0.6;
+    const AT_MOST: f64 = 0.7;
 
     fn standing(unit_factor: f64) -> Option<SheetColumn> {
         crate::tekenblad::column_of(&bridge::sheet_around(bridge::site()?.drawing_rect(unit_factor)))
+    }
+
+    fn leaves_clear(&self, spot: Rect) -> bool {
+        let with_title_block = [self.covers[0], self.map[1], self.covers[2], self.covers[3]];
+        !overlaps(spot, with_title_block) || around(self.covers, spot) == self.covers
     }
 
     fn free_spot(&self, size: XY, taken: &[Rect]) -> Option<Rect> {
@@ -184,16 +189,17 @@ pub(crate) struct Stood {
 }
 
 pub(crate) fn free_spot(drawing: &CadDocument, size: XY, unit_factor: f64, stood: Option<Stood>) -> Option<XY> {
+    let column = SheetColumn::standing(unit_factor);
     let gone = stood.as_ref().map(|stood| stood.handles.clone()).unwrap_or_default();
     if let Some([x, y]) = stood.map(|stood| stood.corner) {
         let again = [x, y - size[1], x + size[0], y];
         let others = sheets().iter().filter_map(|sheet| sheet.parts().ok()?.iter().filter_map(covered).reduce(around)).collect::<Vec<_>>();
-        if !others.iter().any(|there| overlaps(again, *there)) {
+        if column.as_ref().is_none_or(|column| column.leaves_clear(again)) && !others.iter().any(|there| overlaps(again, *there)) {
             return Some([x, y]);
         }
     }
     let there: Vec<&EntityType> = drawing.model_space_entities().filter(|e| !gone.contains(&e.common().handle)).collect();
-    let in_the_column = SheetColumn::standing(unit_factor).and_then(|column| {
+    let in_the_column = column.and_then(|column| {
         let taken: Vec<Rect> = there.iter().filter(|e| !crate::tekenblad::is_a_frame(e)).filter_map(|e| covered(e)).collect();
         column.free_spot(size, &taken)
     });

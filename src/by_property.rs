@@ -55,7 +55,11 @@ impl Property {
     }
 
     fn of_a_record(key: &str) -> Property {
-        let told = key.replace('_', " ");
+        let told = match key {
+            "bron" => tr("bron", "source").to_owned(),
+            "identificatie" => tr("identificatie", "identifier").to_owned(),
+            key => key.replace('_', " "),
+        };
         let name = told.chars().take(1).flat_map(char::to_uppercase).chain(told.chars().skip(1)).collect();
         Property { name, unit: String::new(), adds_up: key.starts_with("aantal_"), meaning: String::new() }
     }
@@ -106,7 +110,7 @@ impl Objects {
     fn of(doc: &CadDocument, kinds: &Kinds, only: Option<&HashSet<Handle>>) -> Objects {
         let ids = Identities::read(doc, Uuid::nil());
         let mut together: BTreeMap<Uuid, Vec<&EntityType>> = BTreeMap::new();
-        for e in doc.model_space_entities().filter(|e| identity::view_of(e).is_none() && !crate::compare::is_overlay(e)) {
+        for e in doc.model_space_entities().filter(|e| identity::view_of(e).is_none() && !crate::compare::is_overlay(e) && !crate::tekenblad::is_legend_sample(e)) {
             let by_source = || bridge::object_key(e.common().extended_data.get_record(bridge::XDATA_APP)?).map(|key| identity::from_source(&format!("{key:?}")));
             let id = if identity::stored_id(e).is_some() { None } else { by_source() };
             together.entry(id.unwrap_or_else(|| ids.get(e.common().handle).object)).or_default().push(e);
