@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::atomic::{self, AtomicBool};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -416,6 +416,9 @@ pub trait Technique: Sync {
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)>;
     fn offer(&self, server: &Server, here: Option<&Area>) -> Result<Vec<Offered>, Fault>;
     fn describe(&self, server: &Server) -> Result<Offered, Fault>;
+    fn fields(&self, server: &Server) -> Result<Vec<Field>, Fault> {
+        self.describe(server).map(|offered| offered.fields)
+    }
     fn count(&self, _server: &Server) -> Option<Result<Counted, Fault>> {
         None
     }
@@ -655,6 +658,41 @@ impl From<Fault> for End {
     }
 }
 
+const MISSES_THAT_ARE_SILENCE: usize = 2;
+
+#[derive(Clone, Default)]
+pub(crate) struct Heard(Arc<Mutex<Answers>>);
+
+#[derive(Default)]
+struct Answers {
+    any: bool,
+    misses: usize,
+    first_miss: Option<Fault>,
+}
+
+impl Heard {
+    fn answers(&self) -> MutexGuard<'_, Answers> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn silence(&self) -> Option<Fault> {
+        let answers = self.answers();
+        answers.first_miss.clone().filter(|_| !answers.any && answers.misses >= MISSES_THAT_ARE_SILENCE)
+    }
+
+    fn note<T>(&self, answer: &Result<T, Fault>) {
+        let mut answers = self.answers();
+        match answer {
+            Err(Fault::Cancelled | Fault::Failed(_)) => {}
+            Err(miss @ Fault::Unreachable(_)) => {
+                answers.misses += 1;
+                answers.first_miss.get_or_insert_with(|| miss.clone());
+            }
+            Ok(_) | Err(_) => answers.any = true,
+        }
+    }
+}
+
 pub struct Server<'a> {
     pub form: &'a Form,
     pub layer: &'a Layer,
@@ -669,6 +707,7 @@ pub struct Server<'a> {
     last: Cell<Option<Instant>>,
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
+    heard: RefCell<Option<Heard>>,
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
@@ -703,7 +742,22 @@ impl<'a> Server<'a> {
             last: Cell::new(None),
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
+            heard: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn ending_at_silence(self, heard: Option<Heard>) -> Self {
+        Server { heard: RefCell::new(heard), ..self }
+    }
+
+    pub(crate) fn unless_silent<T>(&self, ask: impl FnOnce() -> Result<T, Fault>) -> Result<T, Fault> {
+        let Some(heard) = self.heard.borrow().clone() else { return ask() };
+        if let Some(silence) = heard.silence() {
+            return Err(silence);
+        }
+        let answer = ask();
+        heard.note(&answer);
+        answer
     }
 
     pub fn shape(&self) -> Option<Shape> {
@@ -961,6 +1015,11 @@ impl<'a> Server<'a> {
         self.technique()?.describe(self).map(|o| o.told(self)).map_err(|f| self.told(f))
     }
 
+    pub fn fields(&self) -> Result<BTreeSet<String>, Fault> {
+        let fields = self.technique()?.fields(self).map_err(|f| self.told(f))?;
+        Ok(fields.into_iter().map(|field| field.name).collect())
+    }
+
     pub fn coverage(&self) -> Result<Box<dyn heights::Coverage>, Fault> {
         let grids = self.technique()?.grids().ok_or_else(|| format!("{} · {}", self.form.technique, tr("levert geen hoogtes", "delivers no heights")))?;
         grids.coverage(self).map_err(|f| self.told(f))
@@ -1008,6 +1067,10 @@ impl<'a> Server<'a> {
     }
 
     fn asked<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
+        self.unless_silent(|| self.tried(url, attempts, worth_repeating, ask))
+    }
+
+    fn tried<T>(&self, url: &str, attempts: u32, worth_repeating: fn(&http::Error) -> bool, ask: impl Fn() -> Result<T, http::Error>) -> Result<T, Fault> {
         self.urls.borrow_mut().push(self.clean(url));
         let mut attempt = 0;
         loop {
@@ -1021,6 +1084,9 @@ impl<'a> Server<'a> {
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
             };
+            if let (Some(heard), Some(_)) = (&*self.heard.borrow(), error.status) {
+                heard.answers().any = true;
+            }
             attempt += 1;
             if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
                 return Err(error.into());
@@ -1066,10 +1132,10 @@ impl<'a> Server<'a> {
                 settle(job, answer)
             });
         }
-        let (form, layer, caller, stopped) = (self.form, self.layer, &self.caller, AtomicBool::new(false));
+        let (form, layer, caller, heard, stopped) = (self.form, self.layer, &self.caller, self.heard.borrow().clone(), AtomicBool::new(false));
         let ask = |job: &Job| {
             let stopping = || stopped.load(atomic::Ordering::Relaxed);
-            let server = Server { caller: caller.clone(), ..Server::new(form, layer, None, &stopping) };
+            let server = Server { caller: caller.clone(), heard: RefCell::new(heard.clone()), ..Server::new(form, layer, None, &stopping) };
             let answer = get(&server, job);
             (answer, server.requests.get(), server.urls.take())
         };
