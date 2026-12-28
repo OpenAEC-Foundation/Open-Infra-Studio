@@ -1,3 +1,23 @@
+**New in 2026.53.0 — Open CAD Studio v2026.53**
+
+- **Requires Open CAD Studio v2026.53** (plugin API 108), the release it is built and tested against; neither the GIS nor the Civiel plugin loads in older versions. For other versions, see the compatibility table in the [README](https://github.com/OpenAEC-Foundation/Open-Infra-Studio#readme). For Open CAD Studio v2026.52, download [Open Infra Studio v2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5).
+- Read a GeoPackage on a server in pieces, the newest file of a list, and one file per state together (#374).
+- The objects panel shows the question again after undo of an answer (#408).
+- Terrain from points and the IFC of a corridor: do the same work once (#402).
+- Read the terrain once per command (#399).
+- Sources: a new form revision with another number field draws nothing twice and swaps no data (#398).
+- The view stays when the only map is fetched again, and a plan around the project area comes into view (#403).
+- A level in a label shows two decimals, names its datum, and is not called measured when you typed it (#407).
+- Every import says in which coordinate system the data came in (#404).
+- Sources: say what a source leaves out before a designer relies on it (#401).
+- A road keeps the cross section it was drawn with (#417).
+- Leave the marks of a design profile out of the IFC (#418).
+- KLIC in 3D reads the delivery of this drawing, and draws no cable where no ground is known (#420).
+- Count a road body along another axis only where the two paths are the same (#415).
+- Sewers from GWSW: pipes that are not round, settled pipes, and `BOB=` on an existing pipe (#406).
+- Updating objects no longer stops because a supplier leaves out a field that is empty (#419).
+- Terrain and road surfaces lie under the map images, and both under the drawing (#422).
+
 **New in 2026.52.5 — Open CAD Studio v2026.52**
 
 - **Cross sections and long sections draw the sewers they meet** (#393). Up to v2026.52.4 both left out every sewer, from GWSW and your own, and did not say so. Each sewer now stands at its own invert level, with its system, size, material and level beside it. A sewer whose level is not known is not drawn at a guessed depth: the message and a line under the drawing say how many are missing and why. Manholes are not drawn. A long section that is drawn again keeps every level at its height on the paper, so a design line in it still reads right. **Draw the sections again that you use to judge what lies in the ground**, as described below.
@@ -437,11 +457,11 @@ If you come from an older version, read the notes below as well. In the Plugin M
 - **MCP over HTTP** (#101): binding outside loopback requires a token. Requests check Host, Origin and JSON content type; loopback detection no longer resolves hostnames twice. External deployments must set `OI_MCP_TOKEN` and any required `OI_MCP_HOSTS` or `OI_MCP_ORIGINS` entries.
 - **Known limitations** (#115 and the fixes above): review follow-ups are recorded in `knownbugs.md`.
 
-Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.52** (plugin API 81), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
+Open Infra Studio — open-source GIS and civil design for **Open CAD Studio v2026.53** (plugin API 108), for infrastructure and civil engineering anywhere in the world. It is a free alternative to commercial civil-CAD and desktop-GIS suites: project location and coordinate systems worldwide, web map services and OpenStreetMap, and civil design from survey points and TIN to alignments, corridors and earthworks, all scriptable and agent-ready. Plus deep integration with Dutch base data (BGT, BRK, KLIC, AHN, 3D BAG) and the NLCS drawing standard. Two plugins: the **GIS** ribbon tab and the **Civiel** (civil) ribbon tab.
 
 **Installing**
 
-1. Update Open CAD Studio to [v2026.52](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.52) or a newer version with the same plugin compatibility.
+1. Update Open CAD Studio to [v2026.53](https://github.com/HakanSeven12/OpenCADStudio/releases/tag/v2026.53) or a newer version with the same plugin compatibility.
 2. **GIS plugin:** in Open CAD Studio, run `PLUGINS` (Plugin Manager), pick **Open Infra Studio** from the list (or choose *Add a repository* and enter `OpenAEC-Foundation/Open-Infra-Studio`), pick this release and click *Install*. By hand: put `openaec.open-infra-<platform>` and `plugin.toml` from this release in `<config>/OpenCADStudio/plugins/openaec.open-infra/`.
 3. **Civiel plugin:** unzip `open-infra-civiel-<platform>.zip` into `<config>/OpenCADStudio/plugins/`. That gives the folder `openaec.open-infra-civiel` with its library and `plugin.toml`.
 4. Restart Open CAD Studio. The ribbon shows the tabs **GIS** and **Civiel**.
