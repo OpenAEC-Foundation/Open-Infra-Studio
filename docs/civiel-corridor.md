@@ -152,7 +152,7 @@ Put a file `<name>.json` in `<config>/OpenCADStudio/open-infra/assemblies/`. On 
   - `talud` and `ingraving`: daylight slopes 1:n;
   - `reikwijdte`: how far a slope looks for the ground (m);
   - `verkanting`: superelevation in curves (%);
-  - `uitrol`: its runoff (m).
+  - `uitrol`: its runoff (m); shorter where the road bends the other way sooner than that.
 - **Part keys:**
   - `type`, `naam`, `breedte`, `helling`, `lagen`, `materiaal`, `nlcs`;
   - for kerbs: `opstand`, `hoogte`, `schuinte`;

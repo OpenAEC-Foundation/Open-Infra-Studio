@@ -982,40 +982,95 @@ fn lane_slopes(asm: &Assembly, curve: Option<f64>, crown: [f64; 2]) -> [f64; 2] 
     }
 }
 
-fn curve_share(al: &Alignment, s_m: f64, f: f64, runoff: f64) -> Option<f64> {
-    let mut run = 0.0;
-    let mut best: Option<f64> = None;
-    for seg in &al.segs {
-        let l = seg.length() / f;
-        if let Seg::Spiral { k0, k1, .. } = seg {
-            let full = k0.abs().max(k1.abs());
-            if s_m >= run && s_m <= run + l && full > 0.0 {
-                let kappa = seg.curvature((s_m - run) * f);
-                let share = kappa / full;
-                if best.is_none_or(|v| share.abs() > v.abs()) {
-                    best = Some(share);
-                }
-            }
-        }
-        if let Seg::Arc { sweep, .. } = seg {
-            let sign = sweep.signum();
-            let (a, b) = (run, run + l);
-            let share = if s_m >= a && s_m <= b {
-                1.0
-            } else if s_m < a && a - s_m < runoff {
-                1.0 - (a - s_m) / runoff
-            } else if s_m > b && s_m - b < runoff {
-                1.0 - (s_m - b) / runoff
-            } else {
-                0.0
-            };
-            if share > 0.0 && best.is_none_or(|v| share > v.abs()) {
-                best = Some(sign * share);
-            }
-        }
-        run += l;
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tilt {
+    from: f64,
+    to: f64,
+    start: f64,
+    end: f64,
+}
+
+impl Tilt {
+    fn at(&self, s: f64) -> Option<f64> {
+        let along = if self.to > self.from { (s - self.from) / (self.to - self.from) } else { 0.0 };
+        (s >= self.from && s <= self.to).then(|| self.start + (self.end - self.start) * along)
     }
-    best
+
+    fn full_from(&self) -> f64 {
+        if self.start.abs() >= self.end.abs() { self.from } else { self.to }
+    }
+
+    fn full_until(&self) -> f64 {
+        if self.end.abs() >= self.start.abs() { self.to } else { self.from }
+    }
+
+    fn turns_against(&self, other: &Tilt) -> bool {
+        (self.start + self.end) * (other.start + other.end) < 0.0
+    }
+
+    fn level_before(&self, next: &Tilt, runoff: f64) -> f64 {
+        let earliest = if self.end == 0.0 { self.to.min(next.from - runoff * next.start.abs()) } else { self.to };
+        let latest = if next.start == 0.0 { next.from.max(self.to + runoff * self.end.abs()) } else { next.from };
+        ((self.full_until() + next.full_from()) / 2.0).clamp(earliest, latest)
+    }
+}
+
+struct Superelevation(Vec<Tilt>);
+
+impl Superelevation {
+    fn along(al: &Alignment, f: f64, runoff: f64) -> Self {
+        let mut tilts = Self::in_bends(al, f);
+        let mut level = Vec::new();
+        for i in 1..tilts.len() {
+            let (bend, next) = (tilts[i - 1], tilts[i]);
+            if bend.turns_against(&next) {
+                let s = bend.level_before(&next, runoff);
+                tilts[i - 1].to = bend.to.min(s);
+                tilts[i].from = next.from.max(s);
+                level.push(s);
+            }
+        }
+        let runoffs: Vec<Tilt> = tilts
+            .iter()
+            .flat_map(|bend| {
+                let before = level.iter().rev().find(|s| **s <= bend.from).map_or(f64::INFINITY, |s| bend.from - s);
+                let after = level.iter().find(|s| **s >= bend.to).map_or(f64::INFINITY, |s| s - bend.to);
+                [
+                    Tilt { from: bend.from - before.min(runoff * bend.start.abs()), to: bend.from, start: 0.0, end: bend.start },
+                    Tilt { from: bend.to, to: bend.to + after.min(runoff * bend.end.abs()), start: bend.end, end: 0.0 },
+                ]
+            })
+            .filter(|t| t.to > t.from)
+            .collect();
+        tilts.extend(runoffs);
+        Self(tilts)
+    }
+
+    fn in_bends(al: &Alignment, f: f64) -> Vec<Tilt> {
+        let arc = |i: usize| match al.segs.get(i) {
+            Some(Seg::Arc { sweep, .. }) => sweep.signum(),
+            _ => 0.0,
+        };
+        let mut to = 0.0;
+        let mut bends = Vec::new();
+        for (i, seg) in al.segs.iter().enumerate() {
+            let from = to;
+            to += seg.length() / f;
+            match seg {
+                Seg::Arc { .. } => bends.push(Tilt { from, to, start: arc(i), end: arc(i) }),
+                Seg::Spiral { k0, k1, .. } if *k0 != 0.0 || *k1 != 0.0 => {
+                    let share = |k: f64, beside: f64| if k * beside > 0.0 { beside } else { k / k0.abs().max(k1.abs()) };
+                    bends.push(Tilt { from, to, start: share(*k0, arc(i.wrapping_sub(1))), end: share(*k1, arc(i + 1)) });
+                }
+                _ => {}
+            }
+        }
+        bends
+    }
+
+    fn share(&self, s: f64) -> Option<f64> {
+        self.0.iter().filter_map(|t| t.at(s)).reduce(|best, share| if share.abs() > best.abs() { share } else { best })
+    }
 }
 
 fn interp(pts: &[(f64, f64)], o: f64) -> Option<f64> {
@@ -1561,6 +1616,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     };
     progress(trf!("Corridor: {} dwarsprofielen ({}) …", "Corridor: {} cross sections ({}) …", stations.len(), ground.label()));
     let reach = asm.half_width() + asm.reach + 10.0;
+    let superelevation = Superelevation::along(&al, f, asm.runoff);
     let mut sections = Vec::with_capacity(stations.len());
     let mut skipped = 0;
     for (i, s) in stations.iter().enumerate() {
@@ -1582,8 +1638,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             }
         }
         let mut g = |o: f64| ground.height([p[0] + rn[0] * o * f, p[1] + rn[1] * o * f], f);
-        let curve = curve_share(&al, *s, f, asm.runoff);
-        sections.push(section_with(&asm, *s, z0, curve, &mut g, &targets));
+        sections.push(section_with(&asm, *s, z0, superelevation.share(*s), &mut g, &targets));
     }
     ground.confirm()?;
     if sections.len() < 2 {
@@ -2143,9 +2198,16 @@ mod tests {
         assert!((sl[1] - (-0.025 + (-0.04 + 0.025) * 0.5)).abs() < 1e-12);
         assert!((sl[0] - (-0.025 + (0.04 + 0.025) * 0.5)).abs() < 1e-12);
         let al = Alignment::from_pis(&[[0.0, 0.0], [200.0, 0.0], [200.0, 200.0]], &[100.0]).unwrap();
-        assert_eq!(curve_share(&al, 150.0, 1.0, 30.0), Some(1.0));
-        assert!((curve_share(&al, 85.0, 1.0, 30.0).unwrap() - 0.5).abs() < 1e-9);
-        assert_eq!(curve_share(&al, 10.0, 1.0, 30.0), None);
+        let along = Superelevation::along(&al, 1.0, 30.0);
+        assert_eq!(along.share(150.0), Some(1.0));
+        assert!((along.share(85.0).unwrap() - 0.5).abs() < 1e-9);
+        assert_eq!(along.share(10.0), None);
+        let reverse = Alignment::from_pis(&[[0.0, 0.0], [200.0, 0.0], [200.0, 200.0], [400.0, 200.0]], &[90.0, 90.0]).unwrap();
+        let along = Superelevation::along(&reverse, 1.0, 30.0);
+        let middle = reverse.length() / 2.0;
+        for (beside, share) in [(-10.0, 1.0), (-5.0, 0.5), (0.0, 0.0), (5.0, -0.5), (10.0, -1.0)] {
+            assert!((along.share(middle + beside).unwrap() - share).abs() < 1e-9, "{beside}");
+        }
     }
 
     #[test]
