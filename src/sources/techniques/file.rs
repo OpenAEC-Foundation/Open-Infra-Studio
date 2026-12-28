@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
+use super::file_grid::FileGrid;
 use super::geopackage::{Package, RemoteLayer, Stop, Table};
 use crate::gis::{citygml, cityjson};
 use crate::gis::crs::{self, Transformer};

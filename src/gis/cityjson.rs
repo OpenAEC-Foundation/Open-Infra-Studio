@@ -172,6 +172,8 @@ fn whole(id: &str, objects: &HashMap<&str, Value>, verts: &[[f64; 3]]) -> Result
             out.footprint.extend(surfaces_of(id, g, verts)?.into_iter().map(|(_, rings)| rings));
         } else if lod == top {
             out.surfaces.extend(surfaces_of(id, g, verts)?);
+            let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
+            out.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
         }
     }
     Ok(out)

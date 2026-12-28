@@ -395,7 +395,7 @@ mod tests {
     fn a_body_goes_with_its_outline_and_leaves_an_outline_of_another_shape() {
         let kinds = crate::things::kinds::Kinds::shipped().unwrap();
         let kind = kinds.get("building@3").unwrap();
-        let looks = Looks::new(crate::localisation::Region::Nl, 500.0, 1.0);
+        let looks = Looks::new(crate::localisation::Region::Netherlands, 500.0, 1.0);
         let told = serde_json::json!({"roof": [[[[0.0, 0.0, 8.0], [10.0, 0.0, 8.0], [10.0, 5.0, 8.0], [0.0, 5.0, 8.0], [0.0, 0.0, 8.0]]]], "wall": [[[[0.0, 0.0, 1.0], [10.0, 0.0, 1.0], [10.0, 0.0, 8.0], [0.0, 0.0, 8.0]]]]});
         let body = Body::read(&told, 1.0, None).unwrap();
         let outline = |f: &dyn Fn(XY) -> XY| Placed::Areas(vec![vec![[[0.0, 0.0], [10.0, 0.0], [10.0, 5.0], [0.0, 5.0]].into_iter().map(f).collect()]]);
@@ -406,9 +406,17 @@ mod tests {
         let quarter = |[x, y]: XY| [100.0 - y, 50.0 + x];
         let Follow::Moves(moved) = follow(roof, &outline(&quarter)) else { panic!("stays") };
         let corners = |e: &EntityType| triangles(e).into_iter().flatten().map(|[x, y, z]| [x, y, z].map(|v| (v * 1000.0).round() as i64)).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(corners(&moved), [[100_000, 50_000, 8000], [100_000, 60_000, 8000], [95_000, 60_000, 8000], [95_000, 50_000, 8000]].into_iter().collect());
-        assert!(matches!(follow(&moved, &outline(&quarter)), Follow::Stays) && went_with(&moved, &outline(&quarter)));
-        let cut = Model::of(drawn.iter().map(|d| &d.entity)).unwrap().cut([2.0, -5.0], [2.0, 5.0]);
+        assert_eq!(corners(&moved), std::collections::BTreeSet::from([[100_000, 50_000, 8000], [100_000, 60_000, 8000], [95_000, 60_000, 8000], [95_000, 50_000, 8000]]));
+        assert!(matches!(follow(&moved, &outline(&quarter)), Follow::Stays));
+        let mut moved_by_hand = roof.clone();
+        if let EntityType::Mesh(mesh) = &mut moved_by_hand {
+            for v in &mut mesh.vertices {
+                [v.x, v.y] = quarter([v.x, v.y]);
+            }
+        }
+        assert!(went_with(&moved_by_hand, &outline(&quarter)) && !went_with(roof, &outline(&quarter)));
+        let mut cut = Model::of(drawn.iter().map(|d| &d.entity)).unwrap().cut([2.0, -5.0], [2.0, 5.0]);
+        cut[0].sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
         assert_eq!(cut, [[[5.0, 1.0], [5.0, 8.0], [10.0, 8.0]]]);
         assert!(matches!(follow(roof, &outline(&|[x, y]| [x * 1.5, y])), Follow::NoLongerFits));
         assert!(matches!(follow(roof, &outline(&|[x, y]| [-x, y])), Follow::NoLongerFits));

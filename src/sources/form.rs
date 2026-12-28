@@ -1164,7 +1164,8 @@ impl Meaning {
 
     pub fn definition_unproven(&self, kind: &Kind, unproven: &BTreeSet<String>, name: &str) -> bool {
         let claim = format!("properties.{name}.defined");
-        kind.property(name).is_some_and(|p| !p.defined.is_empty()) && (!self.evidence.contains_key(&claim) || unproven.contains(&claim))
+        let is_measured_here = self.properties.get(name).and_then(|source| source.from.as_deref()).is_some_and(|from| crate::sources::city::MEASURED.contains(&from));
+        !is_measured_here && kind.property(name).is_some_and(|p| !p.defined.is_empty()) && (!self.evidence.contains_key(&claim) || unproven.contains(&claim))
     }
 
     pub fn proven_stable(&self) -> bool {

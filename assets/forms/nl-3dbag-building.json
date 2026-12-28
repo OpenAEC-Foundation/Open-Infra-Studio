@@ -39,6 +39,10 @@
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
         "says": "3D building models based on the 'pand' layer of the BAG dataset."
       },
+      "properties.attachment": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Position of the BAG building relative to neighboring residential buildings, based on their 2D footprints."
+      },
       "properties.construction_year": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "Building construction year."
@@ -70,14 +74,6 @@
       "properties.flat_roof_area.unit": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "Total area of the flat parts of the roof. Unit: square metre."
-      },
-      "properties.floors_above": {
-        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
-        "says": "An estimation of the number of floors in the building."
-      },
-      "properties.floors_above.unit": {
-        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
-        "says": "An estimation of the number of floors in the building."
       },
       "properties.ground_level": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
@@ -167,6 +163,10 @@
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "Total area of the sloped parts of the roof. Unit: square metre."
       },
+      "properties.sloped_roof_area.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the sloped parts of the roof. Unit: square metre."
+      },
       "properties.sloped_roof_area.unit": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "Total area of the sloped parts of the roof. Unit: square metre."
@@ -178,6 +178,10 @@
       "properties.survey_year.defined": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "Acquisition year of the point cloud."
+      },
+      "properties.underpass_basis": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Source of the underpass ceiling height."
       },
       "properties.underpass_level": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
@@ -214,6 +218,15 @@
     "identity": "unknown",
     "kind": "building",
     "properties": {
+      "attachment": {
+        "from": "b3_gebouwpositie",
+        "map": {
+          "hoek": "end_of_row",
+          "tussen": "mid_row",
+          "twee-onder-een-kap": "semi_detached",
+          "vrijstaand": "detached"
+        }
+      },
       "construction_year": {
         "from": "oorspronkelijkbouwjaar"
       },
@@ -224,10 +237,6 @@
       "flat_roof_area": {
         "from": "b3_opp_dak_plat",
         "unit": "m2"
-      },
-      "floors_above": {
-        "from": "b3_bouwlagen",
-        "unit": "1"
       },
       "ground_level": {
         "datum": "EPSG:5709",
@@ -284,6 +293,14 @@
       "survey_year": {
         "from": "b3_pw_datum"
       },
+      "underpass_basis": {
+        "from": "ceiling.b3_overbouw_hoogtebron",
+        "map": {
+          "aanname": "assumed",
+          "aanname, straatlidar": "partly_assumed",
+          "straatlidar": "measured"
+        }
+      },
       "underpass_level": {
         "datum": "EPSG:5709",
         "from": "body.ceiling",
@@ -307,6 +324,10 @@
         {
           "at": "page https://docs.3dbag.nl/en/schema/layers/",
           "says": "greenhouses and large warehouses we do not cut off any parts of the BAG model"
+        },
+        {
+          "at": "page https://docs.3dbag.nl/en/overview/release_notes/",
+          "says": "Elsewhere in the Netherlands, we use a conservative estimate of 2.4 metres."
         }
       ]
     },
@@ -330,7 +351,7 @@
   "provider": "3DGI",
   "revision": 3,
   "subject": "buildings",
-  "technique": "ogcapi-features",
+  "technique": "ogcapi_features",
   "terms": {
     "applies": [
       {

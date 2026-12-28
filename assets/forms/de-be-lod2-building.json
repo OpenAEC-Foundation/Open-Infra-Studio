@@ -1,0 +1,164 @@
+{
+  "attribution": "Geoportal Berlin, dl-de/zero-2-0",
+  "axis_order": "auto",
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      13.07,
+      52.32,
+      13.78,
+      52.69
+    ]
+  },
+  "crs": "EPSG:25833",
+  "delivery": "objects",
+  "filled_by": "3dbag-builder",
+  "form": 1,
+  "id": "de-be-lod2-building",
+  "label": {
+    "en": "Buildings in 3D (Berlin)",
+    "nl": "Gebouwen in 3D (Berlijn)"
+  },
+  "layers": [
+    {
+      "name": "*.xml"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "identifier": {
+        "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+        "says": "Objektidentifikator"
+      },
+      "kind": {
+        "at": "page https://gdi.berlin.de/data/a_lod2/atom/0.atom",
+        "says": "Der Datensatz enthält flächendeckend die dreidimensionalen Gebäudemodelle des Landes Berlin im Level of Detail 2 (LoD2)."
+      },
+      "properties.highest_level": {
+        "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+        "says": "Die Geometrie des Körpers wird durch \"Solids\" und deren Flächenaggregate (Multisurface) beschrieben."
+      },
+      "properties.highest_level.datum": {
+        "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+        "says": "Zonen 32 und 33 kombiniert mit den Höhenangaben im DHHN2016_NH in Metern mit drei Nachkommastellen angegeben"
+      },
+      "properties.highest_level.unit": {
+        "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+        "says": "Zonen 32 und 33 kombiniert mit den Höhenangaben im DHHN2016_NH in Metern mit drei Nachkommastellen angegeben"
+      },
+      "properties.lowest_level": {
+        "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+        "says": "Die Geometrie des Körpers wird durch \"Solids\" und deren Flächenaggregate (Multisurface) beschrieben."
+      },
+      "properties.lowest_level.datum": {
+        "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+        "says": "Zonen 32 und 33 kombiniert mit den Höhenangaben im DHHN2016_NH in Metern mit drei Nachkommastellen angegeben"
+      },
+      "properties.lowest_level.unit": {
+        "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+        "says": "Zonen 32 und 33 kombiniert mit den Höhenangaben im DHHN2016_NH in Metern mit drei Nachkommastellen angegeben"
+      },
+      "properties.roof_type": {
+        "at": "page https://repository.gdi-de.org/schemas/adv/citygml/Codelisten/RoofTypeTypeAdV.xml",
+        "says": "Flachdach"
+      }
+    },
+    "identifier": [
+      "@id"
+    ],
+    "identity": "unknown",
+    "kind": "building",
+    "properties": {
+      "highest_level": {
+        "datum": "EPSG:7837",
+        "from": "body.highest",
+        "unit": "m"
+      },
+      "lowest_level": {
+        "datum": "EPSG:7837",
+        "from": "body.lowest",
+        "unit": "m"
+      },
+      "roof_type": {
+        "from": "roofType",
+        "map": {
+          "1000": "flat",
+          "2100": "mono_pitch",
+          "2200": "mono_pitch",
+          "3100": "gable",
+          "3200": "hipped",
+          "3300": "half_hipped",
+          "3400": "mansard",
+          "3500": "pyramid",
+          "3600": "cone",
+          "3700": "dome",
+          "3800": "sawtooth",
+          "3900": "arched",
+          "4000": "spire",
+          "5000": "mixed",
+          "9999": "other"
+        }
+      }
+    },
+    "quality": {
+      "says": [
+        {
+          "at": "page https://ldbv.bayern.de/mam/ldbv/dateien/datenformatbeschreibung_lod-de_v_3.1.pdf",
+          "says": "Die Höhengenauigkeit beträgt größtenteils 1 m. Größere Abweichungen sind in Einzelfällen bei komplexen Dachformen möglich."
+        },
+        {
+          "at": "page https://gdi.berlin.de/data/a_lod2/atom/0.atom",
+          "says": "Die Dachform eines Gebäudemodells entspricht einer generalisierten Standarddachform."
+        }
+      ]
+    }
+  },
+  "name": {
+    "de": "3D-Gebäudemodelle (Berlin, LoD2)",
+    "en": "Buildings in 3D (Berlin, LoD2)",
+    "nl": "Gebouwen in 3D (Berlijn, LoD2)"
+  },
+  "provider": "Senatsverwaltung für Stadtentwicklung, Bauen und Wohnen Berlin",
+  "revision": 1,
+  "subject": "buildings",
+  "technique": "file",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://gdi.berlin.de/data/a_lod2/atom/0.atom",
+        "says": "Für die Nutzung der Daten ist die Datenlizenz Deutschland - Zero - Version 2.0 anzuwenden."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.govdata.de/dl-de/zero-2-0",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://gdi.berlin.de/data/a_lod2/atom/0.atom",
+      "https://www.govdata.de/dl-de/zero-2-0"
+    ]
+  },
+  "tiles": {
+    "index": "https://gdi.berlin.de/data/a_lod2/atom/0.atom",
+    "span": 1000.0
+  },
+  "url": "https://gdi.berlin.de/data/a_lod2/atom/LoD2_{west:/1000}_{south:/1000}.zip"
+}

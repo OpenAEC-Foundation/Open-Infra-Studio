@@ -272,6 +272,48 @@ pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) ->
     Ok(Found { buildings, cut, edition })
 }
 
+fn left_out_between(ends: [usize; 2], holes: &[usize], pts: &[[f64; 3]]) -> Vec<usize> {
+    const OFF_THE_LINE: f64 = 2e-3;
+    let [i, j] = ends;
+    let start = holes.iter().copied().filter(|h| *h <= i).max().unwrap_or(0);
+    let end = holes.iter().copied().find(|h| *h > i).unwrap_or(pts.len());
+    if !(start..end).contains(&j) {
+        return Vec::new();
+    }
+    let (a, b, n) = (pts[i], pts[j], end - start);
+    let way = [0, 1, 2].map(|k| b[k] - a[k]);
+    let length2 = way.iter().map(|c| c * c).sum::<f64>();
+    let is_between = |p: &usize| {
+        let from = [0, 1, 2].map(|k| pts[*p][k] - a[k]);
+        let along = (0..3).map(|k| from[k] * way[k]).sum::<f64>() / length2;
+        let off = (0..3).map(|k| (from[k] - way[k] * along).powi(2)).sum::<f64>().sqrt();
+        (0.0..=1.0).contains(&along) && off <= OFF_THE_LINE
+    };
+    let walked = |step: usize| (1..n).map(|k| start + (i - start + k * step) % n).take_while(|k| *k != j).collect::<Vec<_>>();
+    let mut ways = [walked(1), walked(n - 1)];
+    ways.sort_by_key(Vec::len);
+    ways.into_iter().find(|path| path.iter().all(is_between)).unwrap_or_default()
+}
+
+fn with_every_corner(idx: &[usize], holes: &[usize], pts: &[[f64; 3]]) -> Vec<[usize; 3]> {
+    let mut left: Vec<[usize; 3]> = idx.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+    let edges: std::collections::HashSet<[usize; 2]> = left.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).collect();
+    let mut out = Vec::with_capacity(left.len());
+    while let Some(t) = left.pop() {
+        let split = (0..3).find_map(|k| {
+            let (a, b, across) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            let is_outside = !edges.contains(&[b, a]);
+            let between = if is_outside { left_out_between([a, b], holes, pts) } else { Vec::new() };
+            between.first().map(|p| [[a, *p, across], [*p, b, across]])
+        });
+        match split {
+            Some(halves) => left.extend(halves),
+            None => out.push(t),
+        }
+    }
+    out
+}
+
 pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
     let outer = &surface[0];
     let n = across(outer);
@@ -309,10 +351,16 @@ pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
         *c -= if i % 2 == 0 { ou } else { ov };
     }
     match earcutr::earcut(&flat, &holes, 2) {
-        Ok(idx) => idx.chunks_exact(3).map(|t| [pts[t[0]], pts[t[1]], pts[t[2]]]).map(|t| {
-            let faces = across(&t);
-            if (0..3).map(|i| faces[i] * n[i]).sum::<f64>() < 0.0 { [t[0], t[2], t[1]] } else { t }
-        }).collect(),
+        Ok(idx) => {
+            let turned = |corners: &mut dyn Iterator<Item = usize>| {
+                let c: Vec<usize> = corners.collect();
+                (0..c.len()).map(|k| (c[k], c[(k + 1) % c.len()])).map(|(p, q)| flat[2 * p] * flat[2 * q + 1] - flat[2 * q] * flat[2 * p + 1]).sum::<f64>()
+            };
+            let outside = turned(&mut (0..holes.first().copied().unwrap_or(pts.len())));
+            let inside: f64 = idx.chunks_exact(3).map(|t| turned(&mut t.iter().copied())).sum();
+            let is_turned = (outside < 0.0) != (inside < 0.0);
+            with_every_corner(&idx, &holes, &pts).into_iter().map(|[a, b, c]| if is_turned { [a, c, b] } else { [a, b, c] }.map(|i| pts[i])).collect()
+        }
         Err(_) => Vec::new(),
     }
 }

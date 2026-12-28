@@ -59,6 +59,7 @@ pub struct Whole {
     pub attributes: serde_json::Map<String, serde_json::Value>,
     pub footprint: Vec<Rings>,
     pub surfaces: Vec<(Part, Rings)>,
+    pub told_of_surfaces: Vec<(Part, serde_json::Map<String, serde_json::Value>)>,
 }
 
 #[derive(Debug, Default)]
@@ -272,7 +273,7 @@ fn whole(o: Node, fallback_dim: usize) -> Result<Option<Whole>, String> {
     let mut attributes = told_alike(o.children().filter(|c| local(c) == "consistsOfBuildingPart").filter_map(|c| c.first_element_child()).map(told).collect());
     attributes.extend(told(o));
     let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value().to_string()).unwrap_or_default();
-    Ok(Some(Whole { id, theme: Some(theme_of(local(&o))), attributes, footprint, surfaces }))
+    Ok(Some(Whole { id, theme: Some(theme_of(local(&o))), attributes, footprint, surfaces, told_of_surfaces: Vec::new() }))
 }
 
 fn object(o: Node, fallback_dim: usize) -> Result<Option<CityObject>, String> {

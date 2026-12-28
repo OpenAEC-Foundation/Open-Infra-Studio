@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value as Json};
 
@@ -13,6 +13,8 @@ pub const LOWEST: &str = "body.lowest";
 pub const HIGHEST: &str = "body.highest";
 pub const CEILING: &str = "body.ceiling";
 pub const VOLUME: &str = "body.volume";
+
+pub const MEASURED: [&str; 4] = [LOWEST, HIGHEST, CEILING, VOLUME];
 
 const ROLES: [(Part, &str); 5] = [(Part::Roof, "roof"), (Part::Wall, "wall"), (Part::Ground, "ground"), (Part::Ceiling, "ceiling"), (Part::Any, "other")];
 const HARDLY_A_SQUARE_METRE: f64 = 1e-4;
@@ -46,7 +48,8 @@ fn outline(whole: &Whole) -> Json {
     let stated: Vec<&Rings> = whole.footprint.iter().filter(lies_flat).collect();
     let ground = || of_role(whole, Part::Ground).filter(lies_flat).collect::<Vec<_>>();
     let roof = || of_role(whole, Part::Roof).filter(lies_flat).collect::<Vec<_>>();
-    let found = [Some(stated), Some(ground()), Some(roof())].into_iter().flatten().find(|rings| !rings.is_empty());
+    let facing_down = || whole.surfaces.iter().map(|(_, rings)| rings).filter(lies_flat).filter(|rings| plan_area(&rings[0]) < 0.0).collect::<Vec<_>>();
+    let found = [Some(stated), Some(ground()), Some(roof()), Some(facing_down())].into_iter().flatten().find(|rings| !rings.is_empty());
     found.map_or(Json::Null, |polygons| json!({"type": "MultiPolygon", "coordinates": polygons.iter().map(|rings| rings.iter().map(|r| closed(r)).collect::<Json>()).collect::<Json>()}))
 }
 
@@ -82,9 +85,21 @@ fn heights<'a>(rings: impl Iterator<Item = &'a Rings>) -> Option<[f64; 2]> {
     })
 }
 
+fn told_of_surfaces(whole: &Whole) -> BTreeMap<String, BTreeSet<String>> {
+    let mut told: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (part, attributes) in &whole.told_of_surfaces {
+        let Some((_, role)) = ROLES.iter().find(|(of, _)| of == part) else { continue };
+        for (name, value) in attributes.iter().filter(|(name, value)| *name != "type" && (value.is_string() || value.is_boolean())) {
+            told.entry(format!("{role}.{name}")).or_default().insert(value.as_str().map_or_else(|| value.to_string(), str::to_owned));
+        }
+    }
+    told
+}
+
 fn feature(whole: Whole) -> Json {
     let geometry = outline(&whole);
     let mut properties: Map<String, Json> = whole.attributes.clone();
+    properties.extend(told_of_surfaces(&whole).into_iter().map(|(name, values)| (name, json!(values.into_iter().collect::<Vec<_>>().join(", ")))));
     let mut say = |name: &str, value: Option<f64>| {
         if let Some(value) = value {
             properties.insert(name.to_owned(), json!((value * 1e4).round() / 1e4));
