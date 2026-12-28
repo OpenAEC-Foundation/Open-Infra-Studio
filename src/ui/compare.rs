@@ -89,8 +89,8 @@ impl ComparePage {
             "compare",
             tr("Vergelijken met een andere versie", "Compare with another version"),
             tr(
-                "Wat er in een andere versie (een tekening of een teruggekomen GWSW-bestand) anders is dan in deze tekening, per object. De tekening zelf verandert niet.",
-                "What is different in another version (a drawing or a GWSW file that came back) from this drawing, per object. The drawing itself does not change.",
+                "Wat er in een andere versie (een tekening of een teruggekomen GWSW-bestand) anders is dan in deze tekening, per object. Je objecten blijven zoals ze zijn.",
+                "What is different in another version (a drawing or a GWSW file that came back) from this drawing, per object. Your objects stay as they are.",
             ),
         );
         group(ui, tr("Andere versie", "Other version"), |ui| {

@@ -181,6 +181,18 @@ pub struct Object {
     pub styles: [Style; 4],
 }
 
+const NETWORKS: [&str; 5] = ["AM", "BV", "KL", "OV", "RI"];
+const LINES: [&str; 3] = ["LEIDING", "LEIDINGEN", "TEEN"];
+const WALLS: [&str; 2] = ["MUUR", "PERKOENPALENRIJ"];
+const LINE_ENDINGS: [&str; 18] = ["AFZETTING", "BALUSTRADE", "BELIJNING", "HAAG", "HEK", "INSTEEK", "KABEL", "KANT", "KANTOPSLUITING", "KRUIN", "LANGS", "LIJN", "RASTER", "RIJ", "ROUTE", "SCHEIDING", "SNEDE", "STREEP"];
+
+pub fn is_a_line(group: &str, object: &str) -> bool {
+    let object = object.to_ascii_uppercase();
+    let words = || object.split(|c: char| !c.is_ascii_uppercase());
+    let means_a_line = |word: &str| LINES.contains(&word) || LINE_ENDINGS.iter().any(|ending| word.ends_with(ending));
+    NETWORKS.contains(&group.to_ascii_uppercase().as_str()) || words().any(means_a_line) && !words().any(|word| WALLS.contains(&word))
+}
+
 struct Tables {
     by_id: HashMap<u32, Object>,
     by_name: HashMap<(String, String), u32>,
