@@ -583,8 +583,8 @@ A command that recomputes an object removes its entities and draws new ones: `CI
 For a sewer this means:
 
 - A moved manhole, an enlarged pipe and every pipe and manhole around them keep their GlobalIds.
-- A manhole inserted with `INVOEGEN=` is new. Both halves of the pipe it splits are new as well: no pipe runs between the old two manholes any more, so the old pipe is gone.
-- A manhole erased in the drawing is gone. The pipe that joins its two pipes is new.
+- A manhole inserted with `INVOEGEN=` is new. Both halves of the pipe it splits are new objects as well, also when they stay existing work: no pipe runs between the old two manholes any more, so the old pipe is gone.
+- A manhole erased in the drawing is gone. One that comes back beside other pipes takes its identity from its number label. The pipe that joins its two pipes is new.
 - A manhole renumbered in its object data before the update keeps its identity, because its entity already carries the new number when the update reads it. A pipe keeps its identity when its `van` and `naar` are renumbered with it.
 - Undo brings back the old entities with their identity. Redo brings back the new ones with the same identity.
 
