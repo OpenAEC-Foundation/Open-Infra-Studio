@@ -68,7 +68,7 @@ fn point(t: &str) -> Result<Vec<f64>, String> {
 }
 
 const SETTINGS: &[&str] = &[
-    "SCHAAL", "STATUS", "FORMAAT", "LABELS", "MAXRIBBE", "AFSTAND", "INTERVAL", "HOOFD",
+    "CRS", "SCHAAL", "STATUS", "FORMAAT", "LABELS", "MAXRIBBE", "AFSTAND", "INTERVAL", "HOOFD",
     "STREEP", "STATIONERING", "STAP", "OVERHOGING", "BOOG", "OM", "LINKS", "RECHTS",
     "DOVERHOGING", "PERRIJ", "VERSCHUIVING", "BANDEN", "CEL", "PEIL", "SJABLOON", "FREQUENTIE",
 ];
@@ -198,6 +198,13 @@ impl Args {
             let f = || num(v).map_err(|e| format!("{k}: {e}"));
             match k {
                 "ID" => {}
+                "CRS" => {
+                    let code = crs::explicit_code(v).ok_or(crate::lang::tr("CRS: geef EPSG:code of ESRI:code op", "CRS: give EPSG:code or ESRI:code"))?;
+                    if o.source_crs.as_ref().is_some_and(|other| other != &code) {
+                        return Err(crate::lang::tr("Geef één bronstelsel op.", "Give one source system.").into());
+                    }
+                    o.source_crs = Some(code);
+                }
                 k if own.contains(&k) => {}
                 "SCHAAL" => o.nlcs.scale = f()?.max(1.0),
                 "STATUS" => o.nlcs.status = crate::nlcs::Status::from_code(&v.to_ascii_uppercase()).ok_or(crate::lang::tr("STATUS: B, N, T of V", "STATUS: B, N, T or V"))?,

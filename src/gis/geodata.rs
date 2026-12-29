@@ -33,7 +33,7 @@ pub fn epsg_from_definition(def: &str) -> Option<String> {
             }
         }
     }
-    if up.contains("PROJCS[") || up.contains("GEOGCS[") || up.contains("PROJCRS[") {
+    if ["PROJCS[", "GEOGCS[", "PROJCRS[", "GEOGCRS[", "GEODCRS[", "COMPOUNDCRS["].iter().any(|tag| up.contains(tag)) {
         return epsg_from_wkt(def);
     }
     let id = up.split("COORDINATESYSTEM ID=\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or(up.trim());
@@ -46,7 +46,7 @@ pub fn epsg_from_definition(def: &str) -> Option<String> {
         let south = rest.ends_with('S');
         Some(format!("EPSG:{}", if south { base + 100 } else { base } + zone))
     };
-    utm("UTM84-", 32600).or_else(|| utm("ETRS89.UTM-", 25800))
+    utm("UTM84-", 32600).or_else(|| utm("ETRS89.UTM-", 25800)).or_else(|| crs::code_for_name(id))
 }
 
 fn epsg_number(code: &str) -> Option<u32> {
@@ -188,7 +188,11 @@ impl GeoLocation {
 }
 
 pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
-    let code = epsg_from_definition(&g.definition).ok_or("GEODATA: coordinate system not recognised")?;
+    let code = epsg_from_definition(&g.definition).ok_or_else(|| {
+        let name = g.definition.split_once("CoordinateSystem id=\"").and_then(|(_, id)| id.split('"').next()).unwrap_or(&g.definition);
+        let said = super::files::named_system(name).err().unwrap_or_else(|| super::files::Unresolved::named(Some(name.to_string()), None));
+        said.reason("GEODATA")
+    })?;
     crs::ensure(&code)?;
     let tilt = g.north[0].atan2(g.north[1]).abs();
     if g.north != [0.0, 0.0] && tilt > 1e-6 {

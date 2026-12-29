@@ -563,9 +563,9 @@ fn e57_system(path: &Path) -> Result<Option<String>, Unresolved> {
         let digits: String = said.to_ascii_uppercase().split("EPSG").nth(1)?.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
         Some(format!("EPSG:{digits}")).filter(|_| !said.contains('['))
     };
-    match super::files::crs_from_wkt(said).or_else(|| super::crs::code_for_name(said)).or_else(numbered).and_then(known) {
-        Some(code) => Ok(Some(code)),
-        None => super::files::system_said(said).map_or(Ok(None), Err),
+    match super::files::named_system(said) {
+        Ok(code) => Ok(code.and_then(known)),
+        Err(unknown) => numbered().and_then(known).map(Some).ok_or(unknown),
     }
 }
 

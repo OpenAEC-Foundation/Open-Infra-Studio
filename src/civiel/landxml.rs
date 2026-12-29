@@ -149,11 +149,7 @@ fn stated_systems(system: roxmltree::Node) -> Vec<String> {
         .into_iter()
         .filter_map(|key| Some((key, system.attribute(key)?.trim())))
         .filter(|(_, said)| !said.is_empty())
-        .filter(|(key, said)| match *key {
-            "desc" => files::named_system(said).ok().flatten().and_then(|code| plane_code(&code)).is_some(),
-            "datum" => !said.eq_ignore_ascii_case("OfPlan"),
-            _ => true,
-        })
+        .filter(|(key, said)| *key != "datum" || !said.eq_ignore_ascii_case("OfPlan"))
         .map(|(key, said)| if key == "epsgCode" && said.bytes().all(|b| b.is_ascii_digit()) { format!("EPSG:{said}") } else { said.to_owned() })
         .collect()
 }
@@ -163,10 +159,57 @@ fn plane_code(code: &str) -> Option<String> {
 }
 
 fn plane_system(said: &str, site: &Site) -> Option<String> {
-    if [&site.crs, &site.crs_name].iter().any(|own| said.eq_ignore_ascii_case(own)) {
+    if said.eq_ignore_ascii_case(&site.crs) {
         return Some(crs::without_height(&site.crs));
     }
     plane_code(&files::named_system(said).ok()??)
+}
+
+impl LandXml {
+    fn locations(&self) -> impl Iterator<Item = XY> + '_ {
+        let points = self.points.iter().map(|p| [p.e, p.n]);
+        let surfaces = self.surfaces.iter().flat_map(|(_, triangles)| triangles.iter().flatten().map(|p| [p[0], p[1]]));
+        let axes = self.alignments.iter().flat_map(|a| a.segs.iter().flat_map(|s| [s.at(0.0).0, s.at(s.length()).0]));
+        points.chain(surfaces).chain(axes)
+    }
+
+    fn source_plane(&self, site: &Site) -> files::Statement {
+        let Some(name) = self.stated_systems.first() else { return Ok(None) };
+        let mut known = None;
+        for said in &self.stated_systems {
+            let Some(code) = plane_system(said, site) else { continue };
+            if let Some(first) = &known {
+                if first != &code {
+                    return Err(files::Unresolved::named(Some(format!("{first}, {code}")), Some(self.unit)));
+                }
+            }
+            known = Some(code);
+        }
+        if let Some(code) = known {
+            let mismatched_foot = crate::gis::units::foot_name(self.unit).zip(crate::gis::units::foot_name(crs::plane_unit_in_metres(&code)));
+            if let Some((file, system)) = mismatched_foot.filter(|(a, b)| a != b) {
+                return Err(files::Unresolved::named(Some(format!("{name} ({system}), LandXML: {file}")), Some(self.unit)));
+            }
+            return Ok(Some(code));
+        }
+        let mut candidates = if name.eq_ignore_ascii_case("RDNAPTRANS2018") {
+            vec!["EPSG:28992"]
+        } else if let Some(code) = crs::code_for_name(name) {
+            crs::planes_on(&code)
+        } else {
+            crs::codes_for_name(name).into_iter().filter(|c| plane_code(c).is_some()).collect()
+        };
+        candidates.retain(|c| crs::covers_metres(c, self.locations()));
+        match candidates.as_slice() {
+            [one] if self.locations().next().is_some() && crs::supported(one) => Ok(Some(one.to_string())),
+            [] => {
+                let mut said = files::Unresolved::named(Some(name.to_string()), Some(self.unit));
+                said.outside_project_system = !crs::covers_metres(&site.crs, self.locations());
+                Err(said)
+            }
+            _ => Err(files::Unresolved::ambiguous(name, candidates)),
+        }
+    }
 }
 
 fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
@@ -194,15 +237,22 @@ const COMMAND: &str = "CIV_LANDXML ";
 
 fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: Option<&str>, x: &mut LandXml) -> Result<crs::Position, String> {
     let given = given.map(|code| plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))).transpose()?;
-    let Some(system) = given.clone().or_else(|| x.stated_systems.iter().find_map(|said| plane_system(said, site))) else {
-        if let Some(name) = x.stated_systems.first() {
-            let mut said = match files::named_system(name) {
-                Err(said) => said,
-                Ok(code) => files::Unresolved::named(Some(name.to_owned()), code.as_deref().and_then(crs::metres_per_unit)),
-            };
-            said.metres_per_unit.get_or_insert(x.unit);
-            return Err(said.question(&crate::bridge::file_name(path), typed, &site.crs));
+    let system = match &given {
+        Some(code) => Some(code.clone()),
+        None => x.source_plane(site).map_err(|said| said.question(&crate::bridge::file_name(path), typed, &site.crs))?,
+    };
+    if let Some(code) = system.as_deref().filter(|_| given.is_none()) {
+        let label = x.vertical.name();
+        if crate::datum::Datum::resembles_code(label) && files::height_code(label).is_none() {
+            let retry = typed.map(|line| format!("{line} {code}")).unwrap_or_else(|| format!("{} {code}", crate::import::with_file(COMMAND)));
+            let unit = crate::gis::units::foot_name(x.unit).map(|name| format!(" ({name})")).unwrap_or_default();
+            return Err(trf!(
+                "LandXML: horizontaal {code}{unit}. Hoogtestelsel «{label}» is niet herkend. Controleer het peil. Hoogten ongewijzigd overnemen: {retry}",
+                "LandXML: horizontal system {code}{unit}. Height system «{label}» is not recognised. Check the datum. To keep the supplied heights: {retry}"
+            ));
         }
+    }
+    let Some(system) = system else {
         let said = trf!("Het bestand noemt geen coördinatenstelsel; gelezen als het projectstelsel {}.", "The file states no coordinate system; read as the project's own, {}.", site.crs);
         return Ok(crs::Position::said(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", crate::import::with_file(COMMAND)))));
     };
@@ -747,6 +797,19 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 crs.attribute("verticalDatum").unwrap_or_default(),
                 crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
             )?;
+            let height = out.stated_systems.iter().filter_map(|name| files::named_system(name).ok().flatten()).find_map(|code| crs::vertical_part(&code));
+            if let Some(height) = height {
+                if out.vertical.known() && files::height_code(out.vertical.name()).as_deref() != Some(height) {
+                    return Err(trf!("Twee hoogtestelsels: {} en {}.", "Two height systems: {} and {}.", out.vertical.name(), height));
+                }
+                if !out.vertical.known() {
+                    out.vertical = if height == "EPSG:5709" {
+                        super::heights::HeightReference::nap()
+                    } else {
+                        super::heights::HeightReference::new(&crs::known_frame(height).unwrap_or_default(), height)?
+                    };
+                }
+            }
         }
     }
     Ok(out)
@@ -978,6 +1041,13 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let hint = if x.alignments.is_empty() { "" } else { crate::lang::tr(" Selecteer een as en klik op As voor de stationering.", " Select an axis and click Axis for the stationing.") };
     let hint = if stale.is_empty() { hint.to_string() } else { format!("{hint} {} {}.", trf!("Op de herziene as getekend, nu verouderd:", "Drawn on the revised alignment, now out of date:"), stale.join(", ")) };
     let mut after = placement.report(replaced, &new_ground);
+    if let Some(unit) = crate::gis::units::foot_name(x.unit) {
+        after.push_str(&trf!(" Lengte-eenheid: {unit}.", "Length unit: {unit}."));
+    }
+    if x.vertical.known() {
+        after.push(' ');
+        after.push_str(&files::height_note(x.vertical.name()));
+    }
     if !own.is_empty() {
         super::api::note("eigen_overlap", own.iter().map(|(a, b, _)| vec![a.to_string(), b.to_string()]).collect::<Vec<_>>());
         after.push_str(&trf!(

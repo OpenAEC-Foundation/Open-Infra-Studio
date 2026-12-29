@@ -1459,10 +1459,15 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         progress,
     )?;
     let crs = given.clone().or_else(|| model.crs.clone()).unwrap_or_else(|| site.crs.clone());
-    let way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
+    let mut way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
+    if let Some(height) = &model.height_system {
+        way_out = crate::import::followed_by(crate::gis::files::height_note(height), &way_out);
+    }
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
-    let height_unit = site.height_unit(None, &crs);
+    let stated = model.height_system.as_deref().and_then(crate::gis::files::height_code)
+        .and_then(|code| crate::gis::crs::stated_height_unit(&code)).map(Stated::Metres);
+    let height_unit = site.height_unit(stated, &crs);
     let unit_used = std::cell::Cell::new(false);
     let outside = model.seen - model.objects.len();
     let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| {

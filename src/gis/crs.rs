@@ -64,6 +64,7 @@ struct Crs {
     areas: &'static str,
     proj: &'static str,
     horizontal: &'static str,
+    vertical: Option<&'static str>,
     axes: &'static str,
     degrees_per_unit: f64,
     metres_per_height_unit: Option<f64>,
@@ -238,11 +239,11 @@ impl Table {
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
                     let three = *letter == "g3";
                     let metres_per_height_unit = if kind == Kind::Vertical { optional(unit) } else { three.then_some(1.0) };
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", vertical: None, axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
                 ["K", key, name, horizontal, vertical, areas, flag] => {
                     let metres_per_height_unit = table.crs.get(vertical).and_then(|v| v.metres_per_height_unit);
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, vertical: Some(vertical), axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -447,6 +448,14 @@ fn find(code: &str) -> Option<(&'static str, &'static Crs)> {
         .or_else(|| is_web_mercator(&code).then(|| t.crs("EPSG:3857")).flatten())
 }
 
+pub(crate) fn explicit_code(value: &str) -> Option<String> {
+    let number = match value.split_once(':') {
+        Some((_, number)) if is_code(value) => number,
+        _ => value,
+    };
+    (number.len() >= 4 && number.bytes().all(|b| b.is_ascii_digit())).then(|| normalize(value))
+}
+
 pub fn is_code(word: &str) -> bool {
     word.split_once(':').is_some_and(|(authority, _)| ["EPSG", "ESRI"].iter().any(|known| known.eq_ignore_ascii_case(authority)))
 }
@@ -620,31 +629,78 @@ fn name_key(name: &str) -> String {
     name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_").to_uppercase()
 }
 
-pub fn code_for_name(name: &str) -> Option<String> {
-    static INDEX: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+fn state_plane_name(name: &str) -> Option<String> {
+    let (zone, suffix) = name.strip_prefix("NAD_1983_StatePlane_")?.split_once("_FIPS_")?;
+    let (_, unit) = suffix.split_once('_')?;
+    let unit = match unit {
+        "Feet" | "Ft_US" => "US Survey Foot",
+        "Feet_Intl" | "Ft_Intl" => "International Foot",
+        _ => return None,
+    };
+    Some(format!("NAD83 {} State Plane {unit}", zone.replace('_', " ")))
+}
+
+pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
+    let name = name.trim();
+    let upper = name.to_ascii_uppercase();
+    match upper.as_str() {
+        "RD" | "RIJKSDRIEHOEK" | "RIJKSDRIEHOEKSSTELSEL" | "NETHERLANDS-RDNEW" => return vec![RD_NEW],
+        _ if matches!(upper.split_whitespace().collect::<String>().as_str(), "RD/NAP" | "RD+NAP" | "RDNEW+NAP" | "RDNEW/NAP") => return vec!["EPSG:7415"],
+        _ => {}
+    }
+    type Entry = (&'static str, &'static str);
+    static INDEX: OnceLock<HashMap<String, Vec<Entry>>> = OnceLock::new();
+    let t = table();
     let index = INDEX.get_or_init(|| {
-        let t = table();
-        let rank = |code: &'static str, alias: bool| {
-            let crs = &t.crs[code];
-            let kind = match crs.kind {
-                Kind::Projected | Kind::Geographic if !crs.three => 0,
-                Kind::Projected | Kind::Geographic | Kind::Compound => 1,
-                Kind::Geocentric | Kind::Vertical => 2,
-            };
-            let number: u64 = code.rsplit(':').next().and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
-            (crs.deprecated, !code.starts_with("EPSG:"), kind, alias, number)
-        };
-        let names = t.crs.iter().map(|(code, crs)| (crs.name, *code, false));
-        let aliases = t.aliases.iter().filter(|(_, code)| t.crs.contains_key(code)).map(|(alias, code)| (*alias, *code, true));
-        let mut index: HashMap<String, (&'static str, (bool, bool, u8, bool, u64))> = HashMap::new();
-        for (name, code, alias) in names.chain(aliases) {
-            let candidate = (code, rank(code, alias));
-            index.entry(name_key(name)).and_modify(|best| if candidate.1 < best.1 { *best = candidate }).or_insert(candidate);
+        let mut index: HashMap<String, Vec<Entry>> = HashMap::new();
+        let names = t.crs.iter().map(|(code, crs)| (crs.name, *code));
+        for (name, code) in names.chain(t.aliases.iter().copied()) {
+            if !t.crs.contains_key(code) { continue; }
+            index.entry(name_key(name)).or_default().push((name, code));
+            if let Some(plane) = state_plane_name(name) {
+                index.entry(name_key(&plane)).or_default().push((name, code));
+            }
         }
-        index.into_iter().map(|(key, (code, _))| (key, code)).collect()
+        index
     });
     let key = name_key(name);
-    index.get(&key).or_else(|| index.get(key.strip_prefix("GCS_")?)).map(|c| c.to_string())
+    let lookup = |key: &str| index.get(key).or_else(|| index.get(key.strip_prefix("GCS_")?));
+    let entries = lookup(&key).or_else(|| {
+        (key.starts_with("NAD83_") && key.contains("_STATE_PLANE_")).then(|| lookup(&key.replace("_ZONE_", "_"))).flatten()
+    });
+    let Some(entries) = entries else { return Vec::new() };
+    let rank = |&(spelling, code): &Entry| {
+        let c = &t.crs[code];
+        (!spelling.eq_ignore_ascii_case(name), c.deprecated, c.three || c.kind == Kind::Geocentric, !c.name.eq_ignore_ascii_case(name))
+    };
+    let best = entries.iter().map(rank).min().unwrap();
+    let mut codes: Vec<_> = entries.iter().filter(|e| rank(e) == best).map(|e| e.1).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    codes
+}
+
+pub fn code_for_name(name: &str) -> Option<String> {
+    match codes_for_name(name).as_slice() {
+        [one] => Some(one.to_string()),
+        _ => None,
+    }
+}
+
+pub(crate) fn covers_metres(code: &str, mut points: impl Iterator<Item = XY>) -> bool {
+    let Ok(projection) = Projection::of(code) else { return true };
+    let unit = plane_unit_in_metres(code);
+    points.all(|p| projection.inverse(p.map(|x| x / unit)).is_ok_and(|[x, y]| reaches(code, x, y)))
+}
+
+pub(crate) fn planes_on(datum: &str) -> Vec<&'static str> {
+    let Some((_, base)) = find(datum) else { return Vec::new() };
+    if base.kind != Kind::Geographic { return Vec::new(); }
+    let mut codes: Vec<_> = table().crs.iter().filter_map(|(&code, c)| {
+        (c.kind == Kind::Projected && !c.deprecated && c.datum == base.datum).then_some(code)
+    }).collect();
+    codes.sort_unstable();
+    codes
 }
 
 pub fn is_web_mercator(code: &str) -> bool {
@@ -737,6 +793,10 @@ pub fn plane_unit_in_metres(code: &str) -> f64 {
             unit
         }
     })
+}
+
+pub(crate) fn vertical_part(code: &str) -> Option<&'static str> {
+    find(code)?.1.vertical
 }
 
 pub fn stated_height_unit(system: &str) -> Option<f64> {
