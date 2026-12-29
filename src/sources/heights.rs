@@ -794,6 +794,7 @@ impl Ground {
             fetches_much: false,
             most_here: None,
             lacks_colours: false,
+            square_metres: None,
         };
         (reading, detail)
     }

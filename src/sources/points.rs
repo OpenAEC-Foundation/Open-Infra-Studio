@@ -259,6 +259,7 @@ fn planned(clouds: &Clouds, asked: Option<f64>) -> Detail {
         fetches_much: clouds.fetched_whole() > FETCHED_UNASKED,
         most_here: most,
         lacks_colours: clouds.lacks_colours(),
+        square_metres: clouds.square_metres(),
     }
 }
 
@@ -510,7 +511,8 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
     let detail = planned(&clouds, wish.spacing).confirmed(wish.large, wish.leaves_kinds_out())?;
     progress(format!("{name}: {}", detail.says()));
     let gathered = gather(&server, &clouds, wish, site, unit_factor, &detail, progress)?;
-    crate::civiel::api::note("detail", json!(Detail { used: gathered.spacing, count: gathered.xyz.len() as u64, ..detail }));
+    let came = Detail { used: gathered.spacing, count: gathered.xyz.len() as u64, ..detail };
+    crate::civiel::api::note("detail", json!(came));
     let out_dir = bridge::image_dir();
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     progress(tr_format!("{name}: puntenwolk schrijven ({} MB)…", "{name}: writing the point cloud ({} MB)…", gathered.xyz.len() * 20 / 1_000_000));
@@ -537,6 +539,7 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
     let cloud = bridge::ImportedCloud { path: &file.to_string_lossy(), layer: &bridge::gis_layer("GIS", form.lasting_name()), group: &format!("FORM-{}", form.id), credit: Some(credit.clone()), position, data: placed.pairs(), replaces: replaces.map(|standing| standing.cloud) };
     let attached = bridge::attach_cloud(cloud)?;
     let mut says = vec![tr_format!("{name}: {} punten uit {} bestand(en), {}.", "{name}: {} points from {} file(s), {}.", crate::sources::detail::thousands(gathered.xyz.len() as u64), clouds.sheets.len(), crate::sources::detail::spacing(gathered.spacing))];
+    says.extend(came.denser_than_told());
     says.extend((gathered.spacing > detail.used).then(|| tr_format!("Dat is grover dan {}, om onder {} miljoen punten te blijven.", "That is coarser than {}, to stay under {} million points.", crate::sources::detail::size(detail.used), POINT_LIMIT / 1_000_000)));
     says.extend((wish.colouring == Some(Colouring::Rgb) && !gathered.any_rgb).then(|| tr_format!("{} Ze staan nu op hoogte gekleurd.", "{} They are coloured by height now.", no_colours())));
     says.extend(match editions.as_slice() {
