@@ -767,6 +767,12 @@ impl Heard {
     }
 }
 
+#[derive(Default)]
+struct PageSilence {
+    misses: usize,
+    blocked: Option<Fault>,
+}
+
 pub struct Server<'a> {
     pub form: &'a Form,
     pub layer: &'a Layer,
@@ -783,6 +789,7 @@ pub struct Server<'a> {
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
     heard: RefCell<Option<Heard>>,
+    silent_pages: RefCell<HashMap<String, PageSilence>>,
     pub(super) sheet_order: Cell<super::find::SheetOrder>,
 }
 
@@ -829,6 +836,7 @@ impl<'a> Server<'a> {
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
             heard: RefCell::new(None),
+            silent_pages: RefCell::default(),
             sheet_order: Cell::default(),
         }
     }
@@ -1186,7 +1194,16 @@ impl<'a> Server<'a> {
             }
             self.requests.set(self.requests.get() + 1);
             let error = match ask() {
-                Ok(answer) => return Ok(answer),
+                Ok(answer) => {
+                    let mut pages = self.silent_pages.borrow_mut();
+                    if !pages.is_empty() {
+                        let previous = http::origin(url).and_then(|host| pages.get_mut(&host));
+                        if let Some(page) = previous.filter(|p| p.misses < MISSES_THAT_ARE_SILENCE) {
+                            page.blocked = None;
+                        }
+                    }
+                    return Ok(answer);
+                }
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
             };
@@ -1195,7 +1212,15 @@ impl<'a> Server<'a> {
             }
             attempt += 1;
             if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
-                return Err(error.into());
+                let silent = error.unanswered && error.silence > LONGEST_SILENCE_WORTH_REPEATING;
+                let fault = Fault::from(error);
+                if let Some(host) = http::origin(url).filter(|_| silent) {
+                    let mut pages = self.silent_pages.borrow_mut();
+                    let page = pages.entry(host).or_default();
+                    page.misses += 1;
+                    page.blocked = Some(fault.clone());
+                }
+                return Err(fault);
             }
             self.wait(Duration::from_millis(250 << attempt))?;
         }
@@ -1304,7 +1329,11 @@ impl<'a> Server<'a> {
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))
+        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
+        if let Some(fault) = http::origin(&to).and_then(|host| self.silent_pages.borrow().get(&host)?.blocked.clone()) {
+            return Err(fault);
+        }
+        Ok(to)
     }
 }
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport};
 use ureq::{Agent, Proxy};
 
 const SILENT_AFTER: Duration = Duration::from_secs(1);
@@ -102,8 +102,63 @@ pub(super) fn too_near(error: &ureq::Error) -> Option<Nearness> {
     }
 }
 
+#[derive(Debug, Default)]
+struct Cancellable(DefaultConnector);
+
+impl Connector for Cancellable {
+    type Out = Connection;
+
+    fn connect(&self, details: &ConnectionDetails, chained: Option<()>) -> Result<Option<Connection>, ureq::Error> {
+        self.0.connect(details, chained).map(|connected| connected.map(Connection))
+    }
+}
+
+#[derive(Debug)]
+struct Connection(Box<dyn Transport>);
+
+impl Transport for Connection {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.0.buffers()
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        self.0.transmit_output(amount, timeout)
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        if !crate::things::busy() && crate::things::stop_button().is_none() {
+            return self.0.await_input(timeout);
+        }
+        let check = Duration::from_millis(100);
+        let started = Instant::now();
+        let budget = timeout.for_read();
+        loop {
+            if crate::things::stopping() {
+                return Err(std::io::Error::other(crate::lang::tr("Afgebroken.", "Cancelled.")).into());
+            }
+            let left = budget.after.saturating_sub(started.elapsed());
+            if left <= check {
+                return self.0.await_input(NextTimeout { after: left.into(), ..budget });
+            }
+            let part = NextTimeout { after: left.into(), per_read: Some(check.into()), ..timeout };
+            match self.0.await_input(part) {
+                Err(ureq::Error::Timeout(ureq::Timeout::PerRead)) => {}
+                answer => return answer,
+            }
+        }
+    }
+
+    fn is_open(&mut self) -> bool {
+        self.0.is_open()
+    }
+
+    fn is_tls(&self) -> bool {
+        self.0.is_tls()
+    }
+}
+
 pub(super) fn agent_that_reaches(up_to: Nearness, config: Config) -> Agent {
-    Agent::with_parts(config, DefaultConnector::default(), NoNearerThan { up_to, names: DefaultResolver::default() })
+    Agent::with_parts(config, Cancellable::default(), NoNearerThan { up_to, names: DefaultResolver::default() })
 }
 
 pub(super) fn checked_before_a_proxy(url: &str, up_to: Nearness) -> Result<(), ureq::Error> {

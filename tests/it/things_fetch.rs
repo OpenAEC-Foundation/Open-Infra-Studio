@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,7 +36,7 @@ struct Quirks {
     overlap: bool,
     conflict: bool,
     restless: bool,
-    foreign: bool,
+    next_at: Option<SocketAddr>,
     geographic: bool,
     swapped: bool,
     key: bool,
@@ -167,7 +167,7 @@ struct Simulator {
     records: Vec<Record>,
     layer: Json,
     quirks: Quirks,
-    host: String,
+    host: SocketAddr,
     requests: Mutex<Vec<String>>,
     pages: AtomicUsize,
 }
@@ -257,7 +257,7 @@ impl Simulator {
         }
         let more = start + page.len() < total;
         if more && self.quirks.paging && !self.quirks.silent {
-            let host = if self.quirks.foreign { "198.51.100.7:9" } else { self.host.as_str() };
+            let host = self.quirks.next_at.unwrap_or(self.host);
             let kept: Vec<String> = query.iter().filter(|(k, _)| k != "startIndex").map(|(k, v)| format!("{k}={}", open_infra::gis::http::encode(v))).collect();
             let next = format!("http://{host}{path}?{}&startIndex={}", kept.join("&"), start + page.len());
             body["links"] = json!([{"rel": "next", "type": "application/geo+json", "href": next}]);
@@ -346,9 +346,9 @@ fn redirecting(to: String) -> String {
 
 fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let host = listener.local_addr().unwrap().to_string();
+    let host = listener.local_addr().unwrap();
     let (kind, records, layer) = records(source);
-    let simulator = Arc::new(Simulator { kind, records, layer, quirks, host: host.clone(), requests: Mutex::new(Vec::new()), pages: AtomicUsize::new(0) });
+    let simulator = Arc::new(Simulator { kind, records, layer, quirks, host, requests: Mutex::new(Vec::new()), pages: AtomicUsize::new(0) });
     let shared = simulator.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -373,7 +373,7 @@ fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
             let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{crs}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
     });
-    (simulator, host)
+    (simulator, host.to_string())
 }
 
 fn form(source: &str, host: &str) -> Form {
@@ -508,6 +508,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         f.request_crs = None;
         f.answer = Some(serde_json::from_value(json!({"total": "numberMatched"})).unwrap());
     };
+    let (other, asked) = refusing(410, "page gone");
     let cases = [
         Case { name: "ogc pages", source: "lyon-trees", quirks: paged, change: none, most: None, complete: true, short: &[], notes: &[] },
         Case { name: "area and page in the address", source: "lyon-trees", quirks: paged, change: in_the_address, most: None, complete: true, short: &[], notes: &[] },
@@ -523,7 +524,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
         Case { name: "pages overlap", source: "invented-buildings", quirks: Quirks { overlap: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["duplicates"] },
         Case { name: "a field the form does not read differs in every answer", source: "invented-buildings", quirks: Quirks { silent: true, restless: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["split", "duplicates"] },
         Case { name: "same id differs", source: "invented-buildings", quirks: Quirks { conflict: true, ..paged }, change: none, most: None, complete: false, short: &["conflict"], notes: &[] },
-        Case { name: "next page on another host", source: "lyon-trees", quirks: Quirks { foreign: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
+        Case { name: "next page gone at another origin", source: "lyon-trees", quirks: Quirks { next_at: Some(other), ..paged }, change: none, most: None, complete: true, short: &[], notes: &["page-failed", "split"] },
         Case { name: "bbox ignored", source: "invented-buildings", quirks: Quirks { ignore_bbox: true, ..paged }, change: none, most: None, complete: true, short: &[], notes: &["outside"] },
         Case { name: "filter ignored", source: "invented-buildings", quirks: Quirks { ignore_filter: true, ..paged }, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &["filtered-here"] },
         Case { name: "filter honoured", source: "invented-buildings", quirks: paged, change: |f| f.filter = vec![Filter { field: "top_above_ground_ft".into(), op: Op::Greater, value: Some(json!(100)) }], most: None, complete: true, short: &[], notes: &[] },
@@ -575,6 +576,7 @@ fn every_object_arrives_once_in_place_and_a_short_answer_never_looks_complete() 
             assert!(!serde_json::to_string(&delivery).unwrap().contains(KEY), "{says}: the key is in the delivery");
         }
     }
+    assert!(asked.load(Ordering::SeqCst) > 0, "the next page at the other origin was never requested");
 }
 
 #[test]
@@ -775,9 +777,9 @@ fn the_last_highest_and_lowest_level_count_only_what_was_measured_and_found_good
     assert!(gathered.missing.len() == 1 && gathered.missing[0].contains("lost"), "{:?}", gathered.missing);
 }
 
-fn refusing(status: u16, page: &'static str) -> (String, Arc<AtomicUsize>) {
+fn refusing(status: u16, page: &'static str) -> (SocketAddr, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let host = listener.local_addr().unwrap().to_string();
+    let host = listener.local_addr().unwrap();
     let asked = Arc::new(AtomicUsize::new(0));
     let counted = asked.clone();
     std::thread::spawn(move || {
@@ -797,7 +799,7 @@ fn a_server_that_refuses_is_asked_once() {
     for (status, page) in [(401, "no"), (403, "no"), (407, "no"), (429, "no"), (200, FIREWALL)] {
         let (host, asked) = refusing(status, page);
         for source in ["lyon-trees", "nyc-buildings"] {
-            let form = form(source, &host);
+            let form = form(source, &host.to_string());
             let area = Area { crs: "EPSG:4326".into(), bbox: [4.825, 45.725, 4.835, 45.735] };
             let answer = fetch::fetch(Request { form: &form, layer: &form.layers[0].name, together: &fetch::Together::default(), area, key: None, most: None, large: true, cancelled: &|| false, progress: &|_| {} });
             assert!(!answer.is_ok_and(|delivery| delivery.complete), "{status}");

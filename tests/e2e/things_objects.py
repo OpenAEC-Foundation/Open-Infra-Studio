@@ -238,25 +238,25 @@ def source_cancelled(root):
     replay = Replay(cap=5)
     try:
         form, _ = replay.recorded("lyon-trees", root / "forms")
-        replay.delay = 0.5
+        replay.silent_page = 2
         with drawing(root) as (send, command):
             command("GIS_SITE 4.833777 45.751498 400 400 EPSG:2154", "site", part=None)
             before = all_handles(send)
             result = root / "OpenCADStudio" / "open-infra" / "api" / "slow.json"
             send("run", cmd=f"GIS_SOURCE FORM={form} ID=slow")
-            while replay.pages < 2:
+            while replay.pages < replay.silent_page:
                 time.sleep(0.05)
             assert command("GIS_SOURCE STOP", "stop", part="things")["stopping"] is True
-            stop = time.monotonic() + 60
+            stop = time.monotonic() + 5
             while not result.exists():
-                assert time.monotonic() < stop, "the cancelled source never answered"
+                assert time.monotonic() < stop, "STOP waited for the supplier to answer"
                 send("run", cmd="GIS_INFRA_CATALOG QUERY=persleiding", allow_error=True)
             reply = json.loads(result.read_text())
             assert reply["ok"] is False and localized("cancelled", "afgebroken") in reply["message"].lower(), reply
             state = inspect_things(command, "after")
             assert (state["count"], state["deliveries"], state["journal"], state["kinds"]) == (0, [], [], []), state
             assert all_handles(send) == before, "a cancelled source leaves nothing behind"
-            replay.delay = 0.0
+            replay.silent_page = None
             assert place(command, form, "after_cancel")["placed"] > 0, "after a cancel the next source runs"
     finally:
         replay.close()
