@@ -9,6 +9,7 @@ pub(crate) struct Link {
     pub href: String,
     pub text: String,
     pub after: String,
+    pub beside: String,
 }
 
 #[derive(Default)]
@@ -17,7 +18,9 @@ struct Page {
     base: Option<String>,
     href: Option<String>,
     text: String,
+    before: String,
     after: String,
+    in_row: bool,
     inside: bool,
     hidden: bool,
 }
@@ -26,8 +29,11 @@ impl Page {
     fn finish(&mut self) {
         let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         if let Some(href) = self.href.take() {
-            self.links.push(Link { href, text: plain(&self.text), after: plain(&self.after) });
+            let following = self.after.split('\n').next().unwrap_or_default().trim();
+            let beside = if following.is_empty() { self.before.clone() } else { plain(following) };
+            self.links.push(Link { href, text: plain(&self.text), after: plain(&self.after), beside });
         }
+        self.before = plain(self.after.rsplit('\n').next().unwrap_or_default());
         self.text.clear();
         self.after.clear();
     }
@@ -59,10 +65,17 @@ impl TokenSink for Anchors {
                     page.inside = true;
                 }
                 "a" => page.inside = false,
-                "br" | "p" | "td" | "tr" | "div" | "li" => if page.inside { page.text.push(' ') } else { page.after.push(' ') },
+                "br" | "p" | "td" | "tr" | "div" | "li" | "pre" => {
+                    if &*tag.name == "tr" { page.in_row = tag.kind == StartTag; }
+                    if page.inside { page.text.push(' ') } else { page.after.push(if &*tag.name == "td" { ' ' } else { '\n' }); }
+                }
                 _ => {}
             }
-            CharacterTokens(text) if !page.hidden && page.href.is_some() => if page.inside { page.text.push_str(&text) } else { page.after.push_str(&text) },
+            CharacterTokens(text) if !page.hidden => {
+                if page.inside { page.text.push_str(&text) }
+                else if page.in_row { page.after.extend(text.chars().map(|c| if c == '\n' { ' ' } else { c })); }
+                else { page.after.push_str(&text) }
+            }
             _ => {}
         }
         TokenSinkResult::Continue

@@ -46,7 +46,8 @@ impl Shape {
                 }
                 Ok(links.into_iter().map(|link| {
                     let name = decoded(link.href.split('?').next().unwrap_or_default().rsplit('/').next().unwrap_or_default());
-                    json!({"href": link.href, "name": name, "text": link.text, "after": link.after})
+                    let date = crate::things::moment::date_in_list(&link.beside);
+                    json!({"href": link.href, "name": name, "text": link.text, "after": link.after, "date": date})
                 }).collect())
             }
             Shape::Csv => csv(text),

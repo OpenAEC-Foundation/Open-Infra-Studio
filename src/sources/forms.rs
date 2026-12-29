@@ -1218,7 +1218,7 @@ fn files_help() -> Json {
         },
         "index_example_use": "This example reads an Atom feed from a test server on your own computer. Start with a form made here. For your supplier, replace url with the feed address and use their attribution, fields and evidence. Each entry needs an enclosure link to a file such as trees.geojson.",
         "find_step": {
-            "as": "Leave out for JSON. xml reads the root element. Attributes and children use their local names. Repeated children form a list. A plain leaf is its text, otherwise use text for the content. GeoRSS boxes and polygons also give bbox. html reads one row per link, with href, name (file name), text and after (text up to the next link). JavaScript cannot run. csv uses the header for field names and recognises commas, semicolons, tabs, pipes and double quotes. lines gives line and words, starting with words.0. For html, csv and lines omit rows.",
+            "as": "Leave out for JSON. xml reads the root element. Attributes and children use their local names. Repeated children form a list. A plain leaf is its text, otherwise use text for the content. GeoRSS boxes and polygons also give bbox. html reads one row per link, with href, name (file name), text, after (text up to the next link) and date (on the same line, before or after the link). JavaScript cannot run. csv uses the header for field names and recognises commas, semicolons, tabs, pipes and double quotes. lines gives line and words, starting with words.0. For html, csv and lines omit rows.",
             "ask": "the address to ask; without it: url for the first step, the link of the step before for a later one. It may hold the area ({west} {south} {east} {north}, or {x} {y} {radius}, or {polygon}, in degrees unless crs says otherwise) and, from the second step on, {field} of the row before",
             "technique": "only for an index that is a layer of objects, one per file, each lying where its file lies: how that layer is read (file, wfs, arcgis_layer, ogcapi_features …). Without it the answer is read as JSON unless as says otherwise",
             "layers": ["with technique: the layers of the index, such as one per year; not needed for a file with one layer"],
@@ -1227,7 +1227,7 @@ fn files_help() -> Json {
             "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff, and assets[type=image/tiff][gsd=0.5].href the one for which both hold, and assets[].href the first there is",
             "extent": "where the file lies: a field with west, south, east, north or with an outline (also WKT), or four fields with commas between them in that order. Only files that touch the area are read",
             "crs": "the system of the area in ask and of extent when that is not degrees; with technique only where the index does not say it",
-            "newest": "a field with a date or year. The newest file goes on top. Dates can be ISO, 04-Jan-2024 or numeric. If the list leaves day and month ambiguous the search stops.",
+            "newest": "a field with a date or year. The newest file goes on top. Use date on an HTML page. Dates can be ISO, 04-Jan-2024, numeric, Unix seconds or milliseconds. For intervals the end counts. Undated sheets go last. Only overlapping sheets in the area need a clear order.",
             "next": "where the answer names the address of its next page, or an address with {field} from the answer, such as ?marker={NextMarker}. An empty or missing field ends the search",
             "wait": "true where the supplier first has to prepare the file: as long as the answer holds no link, it is asked again, 2 minutes at most",
             "link_crs": "only for .asc and .xyz grids in more than one system: {\"field\": \"<field of the row>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}"
@@ -2008,7 +2008,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), ..Expect::default() }, ..Check::default() });
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
-    form.follows = near::followed(&form);
+    draft::finish_search(&mut form);
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);

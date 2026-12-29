@@ -192,8 +192,8 @@ fn extent_of(row: &Json) -> Option<String> {
 }
 
 fn newest_of(row: &Json) -> Option<String> {
-    let starts_with_a_year = |path: &String| text(row, path).is_some_and(|said| said.get(..4).is_some_and(|year| year.parse::<u16>().is_ok_and(|year| (1900..2200).contains(&year))));
-    let named = |of: &Json, path: &str| DATES.iter().find_map(|date| of.as_object()?.keys().find(|key| key.eq_ignore_ascii_case(date)).map(|key| beneath(path, key)).filter(starts_with_a_year));
+    let is_a_date = |path: &String| text(row, path).is_some_and(|said| crate::things::moment::list_date(&said).iter().any(Option::is_some));
+    let named = |of: &Json, path: &str| DATES.iter().find_map(|date| of.as_object()?.keys().find(|key| key.eq_ignore_ascii_case(date)).map(|key| beneath(path, key)).filter(is_a_date));
     named(&row["properties"], "properties").or_else(|| named(row, ""))
 }
 
@@ -230,16 +230,21 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
     let lies = extent.as_ref().and_then(|path| extent_in(holding, path)).filter(|b| b.iter().all(|side| side.abs() <= 360.0));
     let next = area_in_address::next_in(json).or_else(|| is_stac(json).then(|| "links[rel=next].href".to_owned()));
     let may_hold_more = (next.is_none() && (area_in_address::holds_more(json, rows.len()) || may_be_cut_off(rows.len() as u64, u64::MAX))).then_some(rows.len());
-    let is_chosen_by_name = extent.is_none() && ask.is_none() && rows.len() > 1;
-    let only = if is_chosen_by_name {
+    let newest = sampled.iter().filter(|row| link.leads_somewhere(row)).find_map(|row| newest_of(row));
+    let dated_grids = holding["after"].is_string() && link.technique == "cog" && newest.is_some() && sampled.len() < SAMPLED;
+    let is_chosen_by_name = extent.is_none() && ask.is_none() && rows.len() > 1 && !dated_grids;
+    let only = if dated_grids {
+        let (_, ending) = holding["name"].as_str()?.rsplit_once('.')?;
+        vec![Filter { field: "name".into(), op: Op::EndsWith, value: Some(format!(".{ending}").into()) }]
+    } else if is_chosen_by_name {
         match named_alone(rows, holding) {
             Some(filter) => vec![filter],
             None if holding["line"].is_string() || holding["Key"].is_string() => Vec::new(),
             None => return None,
         }
     } else { Vec::new() };
-    let other_rows = only.iter().flat_map(|filter| rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).filter_map(|row| text(row, &filter.field))).take(20).collect();
-    let step = Step { ask, rows: path, only, newest: newest_of(holding).filter(|_| !is_chosen_by_name), link: link.path, extent, next, ..Step::default() };
+    let other_rows = only.iter().filter(|_| is_chosen_by_name).flat_map(|filter| rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).filter_map(|row| text(row, &filter.field))).take(20).collect();
+    let step = Step { ask, rows: path, only, newest: newest.filter(|_| !is_chosen_by_name), link: link.path, extent, next, ..Step::default() };
     Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name), ..Catalogue::default() })
 }
 

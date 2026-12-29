@@ -344,6 +344,8 @@ pub struct Step {
     pub extent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<String>,
+    #[serde(skip)]
+    pub unclear_in_draft: Option<std::sync::Arc<std::sync::OnceLock<()>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
