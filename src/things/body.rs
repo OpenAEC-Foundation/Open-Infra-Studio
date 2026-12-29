@@ -155,13 +155,15 @@ pub fn triangles(e: &EntityType) -> Vec<[[f64; 3]; 3]> {
 pub struct Model {
     pub datum: Option<Datum>,
     pub triangles: Vec<[[f64; 3]; 3]>,
+    pub floor: Vec<[[f64; 3]; 3]>,
 }
 
 impl Model {
     fn of<'a>(bodies: impl Iterator<Item = &'a EntityType>) -> Option<Model> {
-        let mut bodies = bodies.peekable();
-        let datum = datum_of(bodies.peek()?);
-        Some(Model { datum, triangles: bodies.flat_map(triangles).collect() })
+        let bodies: Vec<&EntityType> = bodies.collect();
+        let datum = datum_of(bodies.first()?);
+        let floor = bodies.iter().filter(|e| role_of(e) == Role::Ground).flat_map(|e| triangles(e)).collect();
+        Some(Model { datum, triangles: bodies.into_iter().flat_map(triangles).collect(), floor })
     }
 
     pub fn corners(&self, metres: f64) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {

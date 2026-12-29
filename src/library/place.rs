@@ -415,7 +415,7 @@ pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<St
     let u = t.unit_factor;
     let metres: Vec<[f64; 2]> = path.iter().map(|p| [p[0] / u, p[1] / u]).collect();
     let s = simulate(v, &metres, o)?;
-    let buildings = super::headroom::buildings_near(v, &s, u).map(|near| super::headroom::met_by(v, &s, &near, u));
+    let buildings = super::headroom::met_on_the_way(v, &s, u);
     let data = swept_data(v, &s);
     let out = swept_entities(v, &s, u, &data)?;
     let handles = bridge::add_entities_handles(&format!("{} {}", tr("Veegpad", "Swept path"), v.name_en), out)?;
