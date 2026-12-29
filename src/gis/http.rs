@@ -142,7 +142,7 @@ pub struct Error {
     pub retry_after: Option<u64>,
     pub silence: Duration,
     said: String,
-    without_markup: Option<String>,
+    markup: bool,
 }
 
 impl Error {
@@ -151,7 +151,7 @@ impl Error {
     }
 
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, nothing_there: false, markup: false, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
@@ -159,9 +159,9 @@ impl Error {
             "" => crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)),
             detail => crate::lang::tr_format!("HTTP {status} van {} — {detail}", "HTTP {status} from {} — {detail}", host_of(url)),
         };
-        let start = |text: &str| text.chars().take(160).collect::<String>();
         let explained = service_error(body);
-        let markup = explained.is_none() && body.trim_start().starts_with('<');
+        let markup = explained.is_none() && body.contains('<');
+        let detail = explained.unwrap_or_else(|| if markup { page_sentence(body) } else { body.chars().take(160).collect() });
         Error {
             status: Some(status),
             withheld: false,
@@ -171,17 +171,17 @@ impl Error {
             nothing_there: false,
             retry_after: None,
             silence: Duration::ZERO,
-            without_markup: markup.then(|| says(start(&without_tags(body)))),
-            said: says(explained.unwrap_or_else(|| start(body))),
+            markup,
+            said: says(detail),
         }
     }
 
     pub fn told(self, change: impl Fn(&str) -> String) -> Error {
-        Error { said: change(&self.said), without_markup: self.without_markup.as_deref().map(&change), ..self }
+        Error { said: change(&self.said), ..self }
     }
 
     pub fn in_plain_words(self) -> String {
-        self.without_markup.unwrap_or(self.said)
+        self.said
     }
 
     pub fn is_locked(&self) -> bool {
@@ -189,7 +189,7 @@ impl Error {
     }
 
     pub fn is_closed_page(&self) -> bool {
-        self.firewall || self.status == Some(403) && self.without_markup.is_some()
+        self.firewall || self.status == Some(403) && self.markup
     }
 
     pub fn is_refused(&self) -> bool {
@@ -224,7 +224,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, nothing_there: false, markup: false, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -1148,15 +1148,22 @@ fn without_tags(html: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn page_sentence(text: &str) -> String {
+    let plain = without_tags(text.trim_start_matches('\u{feff}'));
+    let end = plain.match_indices(['.', '!', '?']).find(|(i, _)| plain[i + 1..].starts_with(char::is_whitespace));
+    end.map_or(plain.as_str(), |(i, _)| &plain[..=i]).chars().take(160).collect()
+}
+
 pub fn service_error(text: &str) -> Option<String> {
     for tag in ["<ServiceException>", "<ServiceException ", ":ServiceException>", ":ServiceException ", ":ExceptionText>", "<ExceptionText>", ":rejectionReason>"] {
         let Some(open) = text.find(tag) else { continue };
         let Some(start) = text[open..].find('>').map(|i| open + i + 1) else { continue };
         let Some(end) = text[start..].find("</").map(|i| start + i) else { continue };
-        let msg = text[start..end].replace("<![CDATA[", "").replace("]]>", "");
+        let content = &text[start..];
+        let msg = content.strip_prefix("<![CDATA[").and_then(|s| s.split_once("]]>")).map_or(&text[start..end], |(text, _)| text);
         let msg = msg.trim();
         if !msg.is_empty() {
-            return Some(msg.to_string());
+            return Some(if msg.contains('<') { page_sentence(msg) } else { msg.to_string() });
         }
     }
     None
@@ -1271,3 +1278,6 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/support/weekly.rs"]
+mod weekly;

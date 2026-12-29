@@ -1,57 +1,31 @@
-# Gezondheid van de kaartcatalogus
+# Weekly check of supplied sources
 
-De openbare catalogus komt uit twee bronnen:
+The **kaartcatalogus** workflow runs on main at 04:23 UTC on Wednesdays or by manual dispatch. The repository variable `OIS_WEEKLY_SOURCES` must be `1`. The job never runs on a pull request.
 
-- `assets/servers/world.json`: 600 wereldwijde vermeldingen, met `id`, `kind`, `name`, `url`, `default_layer`, land, aanbieder, licentie, coördinatenstelsels en WGS84-dekking (`bbox`). De import komt uit GIS2BIM via `tools/import_gis2bim_servers.py`.
-- `src/gis/servers.rs`: 29 ingebouwde presets, inclusief de vier Topotijdreis-caches. `src/gis/catalog.rs` voegt deze samen met de wereldcatalogus en de eigen servers van de gebruiker.
+The program reads the forms built into the plugin and the service presets, including the world catalogue. It leaves local sources, drawings, credentials and form stamps alone. A form supplies its saved sample area. A service uses a small area around its coverage centre, with a fixed sample for built-in presets.
 
-De wekelijkse controle leest de eerste twee bronnen rechtstreeks. Eigen servers van gebruikers worden niet gelezen. De wereldcatalogus gebruikt `wms`, `wfs` en `xyz`; WMTS-tegeltemplates vallen daarin onder `xyz`. Het controlescript begrijpt daarnaast expliciete `wmts`-capabilities. Het wijzigt geen catalogusgegevens, verificatiedata of appbestanden.
+## What one request can establish
 
-De [eerste volledige meting van 2 november 2026](reports/kaartcatalogus-2026-11-02.md) bevat de aantallen en alle 39 mislukte proeven.
+The check asks for one feature, a small image, a tile or a bounded file header. When the protocol needs a separate discovery request, the report identifies the narrower check. For example, a WFS without a default layer gets a layer check, WMTS gets a layer check, WCS gets a coverage description and an ArcGIS tile cache gets a grid check. Socrata gets one record because the geometry column is learned from a separate request. A successful response does not establish that the full import works.
 
-## Een meting uitvoeren
+Up to eight hosts run in parallel. Requests to one host run one at a time, at least one second between starts, including redirects. The client follows same-host redirects, disallows HTTPS downgrades and skips redirects outside the supplier. It does not retry. A refusal stops further requests to that host.
 
-Vereist: Python 3.12 en curl 8.4 of nieuwer, voor een maximale antwoordgrootte die ook bij een onbekende Content-Length wordt afgedwongen. De workflow gebruikt Ubuntu 24.04. Er is geen Rust-build of Python-pakketinstallatie nodig.
+## Reading the list
+
+The workflow summary and the artifact `kaartcatalogus-rapport` give one result per entry. The artifact includes `rapport.md` and `history.json` and is retained for 90 days.
+
+- A missing source, server error, timeout, unreadable result or changed fields or coordinate system warrants investigation. A field missing in one sample may be optional.
+- An empty area, a refusal from the runner or an excluded service does not count towards a failure streak. Check refusals separately from a permitted machine.
+- The check compares with the latest successful run from the preceding UTC calendar week. A rerun in the same week cannot count as a second week. A missing week breaks the streak.
+- One issue lists repeated failures with the first date, source and symptom. The workflow updates that issue, closes it when there are no repeated failures and reopens it when needed. No entries are removed automatically.
+
+## Running a small check
+
+Use a comma-separated selection of supplied IDs, prefixed with `form/` or `map/`. A selection runs serially and stops on the first refusal. Use `SOURCES=plan` to print the proposed requests offline.
 
 ```bash
+SOURCES=form/nl-bag-pand,map/pdok-luchtfoto OIS_THINGS=1 cargo test --locked -p open-infra --lib -- --ignored --exact gis::http::weekly::weekly_sources
 python3 tools/check_map_services.py
 ```
 
-Dit schrijft `target/catalogue-health/rapport.json` en `rapport.md`. De JSON bevat alle oorspronkelijke vermeldingen met de uitkomst, reden, duur, HTTP-status, proefaanvraag en het aantal HTTP-verzoeken. Beide rapporten leggen de SHA-256 van de catalogusbronnen en het controlescript vast. De Markdown groepeert alle diensten op uitkomst, met de volledige lijst mislukte controles vooraan.
-
-Instellingen, bijvoorbeeld voor een kleinere catalogus:
-
-```bash
-python3 tools/check_map_services.py --catalogue /tmp/diensten.json --no-builtins \
-  --timeout 8 --slow 3 --workers 6 --output /tmp/kaartcatalogus
-```
-
-## Wat wordt gemeten
-
-- **WMS, WFS en WMTS:** één GetCapabilities, zonder een versie af te dwingen. Bestaande endpointparameters zoals `map=` blijven behouden. Het antwoord moet geldige capabilities van het juiste protocol bevatten, met benoemde lagen of objecttypen binnen de verplichte container: `Capability` voor WMS, `FeatureTypeList` voor WFS en `Contents` voor WMTS. Een ingestelde standaardlaag moet aanwezig zijn. HTTP 200 met een HTML-foutpagina of OGC-exception telt als mislukt.
-- **XYZ en WMTS-tegeltemplates:** één tegel op zoom 14, of een lager aangegeven maximum, op het midden van de WGS84-dekking. De volgorde van `{x}` en `{y}` blijft zoals de template die beschrijft.
-- **ArcGIS-tegelcaches:** cachemetadata, gevolgd door één tegel bij het midden van de native dekking. Dit ondersteunt ook de Topotijdreis-caches in RD zonder externe coördinatentransformatie.
-
-Identieke proefaanvragen worden gedeeld; de standaardlaag wordt daarna voor iedere vermelding apart gecontroleerd. Er zijn maximaal zes verzoeken tegelijk, één per oorspronkelijke host. Ieder verzoek heeft een totale time-out van acht seconden, maximaal twee redirects en een antwoordlimiet van 16 MiB. Er zijn geen automatische herhalingen. Een ArcGIS-controle doet maximaal twee proefaanvragen. Redirects tellen mee in het gerapporteerde totaal.
-
-De uitkomsten zijn:
-
-- **werkt:** de proef slaagt binnen drie seconden;
-- **traag:** de proef slaagt vanaf drie seconden; voor ArcGIS telt de som van metadata en tegel;
-- **kapot:** de proef mislukt, met de concrete reden.
-
-Dit is een momentopname vanaf de meetomgeving. Een time-out, TLS-probleem, toegangsblokkade of ontbrekende tegel is geen bewijs van een wereldwijde of blijvende storing. Een tegel kan buiten het werkelijke gegevensgebied liggen, ook binnen de grove catalogusdekking. PNG/JPEG/WebP wordt op bestandskenmerken gecontroleerd, niet volledig gedecodeerd. Geldige capabilities bewijzen geen geslaagde GetMap, GetFeature of import in Open CAD Studio. Gebruik deze uitkomsten dus om nader onderzoek te kiezen; verwijder geen diensten op basis van één meting.
-
-Een onleesbare catalogus, onbekende ingebouwde declaratie, ontbrekende afhankelijkheid, programmeerfout of mislukte rapportuitvoer geeft een exitcode anders dan nul. Mislukte openbare diensten geven exitcode 0 en blijven zichtbaar in het rapport.
-
-## Automatisch en offline
-
-De afzonderlijke workflow **kaartcatalogus** draait elke woensdag om 04:23 UTC en is handmatig te starten vanuit Actions. Hij bewaart JSON en Markdown 90 dagen als `kaartcatalogus-rapport` en toont het Markdown-rapport bij de uitvoering. Deze workflow reageert niet op pushes of pull requests. De wekelijkse planning gaat pas werken nadat de workflow op de standaardbranch is samengevoegd.
-
-De bestaande workflow **test** vindt de vaste catalogustests via de Python-testontdekking in de job **offline**. Daarvoor is geen afzonderlijke workflow nodig. De catalogustests benaderen geen openbare diensten en zijn ook gericht uit te voeren:
-
-```bash
-python3 -m unittest discover -s tests -p 'test_catalogue_health.py' -v
-```
-
-De fixtures in `tests/fixtures/catalogue-health/` zijn synthetisch. Ze behandelen geldige en ongeldige capabilities, verdwenen standaardlagen, tegeltemplates, ArcGIS-coördinaten, HTTP-fouten, time-outs, gedeelde endpoints en de exitcodes van de rapportage.
+The local report reads `target/catalogue-health/rows.json` without fetching prior results or publishing an issue. The [first catalogue survey](reports/kaartcatalogus-2026-11-02.md) used the earlier capabilities-based method.
