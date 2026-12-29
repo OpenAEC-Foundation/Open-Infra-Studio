@@ -45,7 +45,7 @@ fn how_to_pick(form: &Form) -> String {
         ReadFrom::FormFile(path) if !path.parent().is_some_and(store::is_own_folder) => format!("\"<{}>\"", tr("het formulierbestand", "the form file")),
         _ => form.id.clone(),
     };
-    format!("{} GIS_FORM_FILE FORM={reference} FILE=\"<{}>\"", tr("Heb je het, wijs het dan aan:", "If you have it, point at it:"), tr("het hele pad", "the whole path"))
+    format!("{} >GIS_FORM_FILE FORM={reference} FILE=\"<{}>\"", tr("Heb je het, wijs het dan aan:", "If you have it, point at it:"), tr("het hele pad", "the whole path"))
 }
 
 pub fn read_the_same(one: &Form, other: &Form) -> bool {

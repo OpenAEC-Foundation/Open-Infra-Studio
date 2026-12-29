@@ -420,7 +420,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
     }
     if files.crs.is_empty() {
-        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel. Zoek het bij de leverancier en vul crs in, of geef bij GIS_FORM_DRAFT CRS=EPSG:<code>", "the file names no system. Look it up at the supplier and fill in crs, or give CRS=EPSG:<code> with GIS_FORM_DRAFT"))));
+        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel. Zoek het bij de leverancier en vul crs in, of geef bij >GIS_FORM_DRAFT CRS=EPSG:<code>", "the file names no system. Look it up at the supplier and fill in crs, or give CRS=EPSG:<code> with GIS_FORM_DRAFT"))));
     }
     let per_unit = crs::metres_per_unit(&files.crs).unwrap_or(1.0);
     files.cell = heights::stated_cell(form, &files.crs).or(metres_per_cell.map(|cell: f64| cell / per_unit)).or(files.cell);

@@ -11,7 +11,7 @@ pub struct Reader;
 
 pub const TILES: &str = "tiles";
 
-fn is_template(address: &str) -> bool {
+pub(super) fn is_template(address: &str) -> bool {
     address.contains("{z}") && address.contains("{x}") && (address.contains("{y}") || address.contains("{-y}"))
 }
 

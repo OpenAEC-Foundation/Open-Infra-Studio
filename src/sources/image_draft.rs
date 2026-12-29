@@ -30,28 +30,47 @@ fn photo(offered: &Offered) -> bool {
     raster::is_photo(&name) || ["aerial", "ortofot", "ortoimag", "luftbild", "orthofot"].iter().any(|w| name.contains(w))
 }
 
+fn retry(args: &Args, option: &str) -> String {
+    let mut given = args.only(&["ADDRESS", "BY", "DATASET", "FORM", "LAYER", "AREA", "CRS", "STYLE", "MATRIX_SET", "KIND", "MAX_ZOOM"]);
+    for key in ["ADDRESS", "DATASET"] {
+        if let Some(address) = given.get_mut(key) {
+            *address = http::without_the_signature(address);
+        }
+    }
+    given.remove(option.split('=').next().unwrap_or_default());
+    format!(">GIS_FORM_DRAFT {} {option}", crate::civiel::api::spelled(&given))
+}
+
+pub(super) fn picture_choices(args: &Args) -> String {
+    format!("{}\n{}", retry(args, "KIND=map"), retry(args, "KIND=aerial"))
+}
+
 pub(super) fn classify(args: &Args, form: &mut Form, offered: &Offered, pixels: Option<&Pixels>) -> Result<(), Fault> {
     let wanted = subject(args);
     let aerial = photo(offered);
     let words = format!("{} {} {}", offered.name, offered.title, offered.said).to_lowercase();
-    let elevation = ["elevation", "height", "hoogte", "terrain model", "höhenmodell"].iter().any(|w| words.contains(w))
-        || words.split(|c: char| !c.is_alphabetic()).any(|s| matches!(s, "dtm" | "dsm" | "dem" | "dgm"));
+    let has = |terms: &[&str]| words.split(|c: char| !c.is_alphabetic()).any(|word| terms.contains(&word));
+    let relief = has(&["hillshade", "hillshademap", "hillshading", "hsd"]) || words.contains("shaded relief") || words.contains("shaded_relief");
+    let elevation = has(&["elevation", "height", "heights", "hoogte", "höhenmodell", "dtm", "dsm", "dem", "dgm"]) || words.contains("terrain model");
+    let ask = || format!("{}\n{}\n{}", tr("Is dit een kaart, een luchtfoto of zijn het hoogtes?", "Is this a map, an aerial photo or measured heights?"), picture_choices(args), retry(args, "KIND=heights"));
     let height = match pixels {
         Some(p) if p.colour() => {
             if wanted == Some(Subject::Height) {
-                return Err(tr("Deze laag gaf kleuren terug, geen hoogtegetallen. Kies KIND=aerial of KIND=map.", "This layer returned colours instead of height numbers. Choose KIND=aerial or KIND=map.").into());
+                return Err(format!("{}\n{}", tr("Deze laag geeft kleuren, geen hoogtes.", "This layer supplies colours, not measured heights."), picture_choices(args)).into());
             }
             false
         }
         Some(p) if p.bands == 1 => match wanted {
             Some(Subject::Height) => true,
             Some(_) => false,
-            None if p.vertical || elevation => true,
-            None if aerial => false,
-            None => return Err(tr("Is dit een kaart (KIND=map), een luchtfoto (KIND=aerial) of zijn het hoogtes (KIND=heights)?", "Is this a map (KIND=map), an aerial photo (KIND=aerial) or heights (KIND=heights)?").into()),
+            None if p.bits == 8 && relief => false,
+            None if p.vertical => true,
+            None if p.bits <= 8 && aerial => false,
+            None if p.bits > 8 && elevation && !relief => true,
+            None => return Err(ask().into()),
         },
-        Some(_) if wanted.is_none() => return Err(tr("Wil je een beeld (KIND=map) of hoogtes (KIND=heights)?", "Do you want a picture (KIND=map) or heights (KIND=heights)?").into()),
-        None if wanted == Some(Subject::Height) => return Err(tr("Deze dienst geeft alleen beelden. Kies KIND=map of KIND=aerial.", "This service supplies pictures only. Choose KIND=map or KIND=aerial.").into()),
+        Some(_) if wanted.is_none() => return Err(ask().into()),
+        None if wanted == Some(Subject::Height) => return Err(format!("{}\n{}", tr("Deze dienst geeft alleen beelden.", "This service supplies pictures only."), picture_choices(args)).into()),
         _ => wanted == Some(Subject::Height),
     };
     form.delivery = if height { Delivery::Heights } else { Delivery::Image };
@@ -237,7 +256,14 @@ impl Probe<'_> {
         let max_zoom = args.str("MAX_ZOOM").map(|s| s.parse::<u8>().ok().filter(|z| *z <= 30).ok_or("MAX_ZOOM=0…30")).transpose()?;
         let grid = xyz::grid(server, Some(max_zoom.unwrap_or(0)))?;
         form.tiles = Some(Tiles { scheme: Some(scheme), max_zoom, ..Tiles::default() });
-        let sample = tile(server, form, grid, &self.area(&offered)?)?;
+        let sample = match tile(server, form, grid, &self.area(&offered)?) {
+            Err(Fault::Answered { status: 404, .. }) if max_zoom.is_none() => {
+                let level = tr("hoogste zoomniveau", "highest zoom level");
+                let line = retry(args, &format!("MAX_ZOOM=<{level}>"));
+                return Err(format!("{}\n{line}", tr("De leverancier heeft geen tegel op niveau 0. Vul zijn hoogste zoomniveau in.", "The supplier has no tile at level 0. Enter its highest zoom level.")).into());
+            }
+            result => result?,
+        };
         if max_zoom.is_none() {
             form.questions.push(question("tiles.max_zoom", tr("Wat is het hoogste zoomniveau van de leverancier? Vul tiles.max_zoom in.", "What is the supplier's highest zoom level? Fill in tiles.max_zoom."), Vec::new()));
         }
@@ -256,7 +282,8 @@ impl Probe<'_> {
         };
         let pixels = image.then(|| Pixels {
             bands: json["bandCount"].as_u64().unwrap_or(0) as u16,
-            bits: if json["pixelType"] == "U8" { 8 } else { 0 },
+            bits: json["pixelType"].as_str().and_then(|t| t.get(1..)?.parse().ok()).unwrap_or_default(),
+            palette: json["hasColormap"] == true,
             vertical: json["heightUnit"].is_string() || json["serviceDataType"].as_str().is_some_and(|s| s.contains("Elevation")),
         });
         classify(args, form, &offered, pixels.as_ref())?;
@@ -289,5 +316,5 @@ pub(super) fn questions(form: &mut Form) {
     if !tiled && form.finest.is_none() && form.subject == Some(Subject::Aerial) {
         form.questions.push(question("finest", tr("Hoeveel meter is één pixel van de oorspronkelijke foto? Vul finest in als de leverancier dit noemt.", "How many metres does one pixel of the original photo cover? Fill in finest if the supplier gives it."), Vec::new()));
     }
-    form.questions.push(question("check.expect.values", tr("Geef voor een herkenbaar vak het adres van hetzelfde beeld bij de leverancier. Zie GIS_FORM_KINDS KIND=image voor een voorbeeld.", "Give the supplier's direct image link for a recognisable box. See GIS_FORM_KINDS KIND=image for a complete example."), Vec::new()));
+    form.questions.push(question("check.expect.values", tr("Geef voor een herkenbaar vak het adres van hetzelfde beeld bij de leverancier. Zie >GIS_FORM_KINDS KIND=image voor een voorbeeld.", "Give the supplier's direct image link for a recognisable box. See >GIS_FORM_KINDS KIND=image for a complete example."), Vec::new()));
 }

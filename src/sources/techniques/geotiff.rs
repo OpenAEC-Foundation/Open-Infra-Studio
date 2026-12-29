@@ -12,6 +12,8 @@ use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::heights::{Lattice, Raw};
 
+pub(crate) mod colour;
+
 pub(crate) const GEO_KEYS: u16 = 34735;
 pub(crate) const GEO_TEXTS: u16 = 34737;
 const TRANSFORMATION: u16 = 34264;
@@ -42,6 +44,7 @@ const LERC_PARAMETERS: u16 = 50674;
 pub struct Pixels {
     pub bands: u16,
     pub bits: u16,
+    pub palette: bool,
     pub vertical: bool,
 }
 
@@ -58,7 +61,8 @@ impl Pixels {
         let bits = decoder.get_tag_u16_vec(Tag::BitsPerSample).unwrap_or_default().into_iter().max().unwrap_or(1);
         let unit = metadata_item(metadata, "UNITTYPE").unwrap_or_default().to_ascii_lowercase();
         let length = matches!(unit.as_str(), "m" | "metre" | "meter" | "meters" | "metres" | "cm" | "mm" | "ft" | "foot" | "feet" | "us survey foot");
-        Self { bands, bits, vertical: keys.contains_key(&VERTICAL) || keys.contains_key(&4099) || length }
+        let palette = decoder.image_ifd().find_entry(Tag::ColorMap).is_some();
+        Self { bands, bits, palette, vertical: keys.contains_key(&VERTICAL) || keys.contains_key(&4099) || length }
     }
 
     pub fn require_picture(&self) -> Result<(), String> {
@@ -70,7 +74,7 @@ impl Pixels {
     }
 
     pub fn colour(&self) -> bool {
-        matches!(self.bands, 3 | 4) && self.bits == 8
+        (matches!(self.bands, 3 | 4) || (self.bands == 1 && self.palette)) && self.bits == 8
     }
 }
 
@@ -422,6 +426,13 @@ impl Seek for Bytes {
     }
 }
 
+impl colour::Buffered for Bytes {
+    fn cached_byte(&mut self, at: u64) -> Option<&mut u8> {
+        self.blocks.get_mut(&(at / BLOCK))?.get_mut((at % BLOCK) as usize)
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Level {
     image: usize,
     lattice: Lattice,
@@ -435,6 +446,25 @@ pub struct Cog {
     pub georef: Georef,
     levels: Vec<Level>,
     current: usize,
+}
+
+fn places<R: Read + Seek>(decoder: &mut Decoder<R>) -> Result<Vec<(u64, u64)>, String> {
+    let (offsets, lengths) = match decoder.get_chunk_type() {
+        ChunkType::Tile => (Tag::TileOffsets, Tag::TileByteCounts),
+        ChunkType::Strip => (Tag::StripOffsets, Tag::StripByteCounts),
+    };
+    let mut all = |tag| decoder.get_tag_u64_vec(tag).map_err(|e| format!("GeoTIFF: {e}"));
+    Ok(all(offsets)?.into_iter().zip(all(lengths)?).collect())
+}
+
+fn packed<R: Read + Seek>(decoder: &mut Decoder<R>, (offset, length): (u64, u64)) -> Result<Vec<u8>, String> {
+    let mut packed = vec![0; length as usize];
+    if length > 0 {
+        let inner = decoder.inner();
+        inner.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+        inner.read_exact(&mut packed).map_err(|e| e.to_string())?;
+    }
+    Ok(packed)
 }
 
 impl Cog {
@@ -486,25 +516,6 @@ impl Cog {
         Ok(Cog { decoder, georef, levels, current: 0 })
     }
 
-    fn places(&mut self) -> Result<Vec<(u64, u64)>, String> {
-        let (offsets, lengths) = match self.decoder.get_chunk_type() {
-            ChunkType::Tile => (Tag::TileOffsets, Tag::TileByteCounts),
-            ChunkType::Strip => (Tag::StripOffsets, Tag::StripByteCounts),
-        };
-        let mut all = |tag| self.decoder.get_tag_u64_vec(tag).map_err(|e| format!("GeoTIFF: {e}"));
-        Ok(all(offsets)?.into_iter().zip(all(lengths)?).collect())
-    }
-
-    fn packed(&mut self, (offset, length): (u64, u64)) -> Result<Vec<u8>, String> {
-        let mut packed = vec![0; length as usize];
-        if length > 0 {
-            let inner = self.decoder.inner();
-            inner.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-            inner.read_exact(&mut packed).map_err(|e| e.to_string())?;
-        }
-        Ok(packed)
-    }
-
     fn unsigned(&mut self, tag: Tag) -> Option<u32> {
         self.decoder.find_tag_unsigned::<u32>(tag).ok().flatten()
     }
@@ -525,7 +536,7 @@ impl Cog {
 
     fn lerc(&mut self, place: (u64, u64), samples: usize, size: usize) -> Result<Vec<f64>, String> {
         let parameters = self.decoder.get_tag_u32_vec(Tag::Unknown(LERC_PARAMETERS)).unwrap_or_default();
-        let packed = self.packed(place)?;
+        let packed = packed(&mut self.decoder, place)?;
         let blob = match parameters.get(1).copied().unwrap_or(0) {
             0 => packed,
             1 => {
@@ -566,7 +577,7 @@ impl Cog {
         if !float32 || ![1, 3].contains(&predictor) {
             return None;
         }
-        let packed = self.packed(place).ok()?;
+        let packed = packed(&mut self.decoder, place).ok()?;
         let width = self.decoder.chunk_dimensions().0 as usize * samples * 4;
         let little = matches!(self.decoder.byte_order(), tiff::tags::ByteOrder::LittleEndian);
         let size = size * 4;
@@ -588,36 +599,50 @@ impl Cog {
         Some(bytes.chunks_exact(4).map(|b| f64::from(if little { f32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { f32::from_be_bytes([b[0], b[1], b[2], b[3]]) })).collect())
     }
 
+    fn level(&mut self, cell: f64) -> Result<Level, String> {
+        let level = *self.levels.iter().filter(|l| l.lattice.dx <= cell * 1.0001).max_by(|a, b| a.lattice.dx.total_cmp(&b.lattice.dx)).unwrap_or(&self.levels[0]);
+        if self.current != level.image {
+            self.decoder.seek_to_image(level.image).map_err(|e| format!("GeoTIFF: {e}"))?;
+            self.current = level.image;
+        }
+        Ok(level)
+    }
+
     pub fn read(&mut self, bbox: [f64; 4], cell: f64, band: u32, nodata: &[f64]) -> Result<Raw, String> {
-        let (at, z) = self.window(bbox, cell, band, f32::NAN, |geo, samples, band| geo.band_of(samples, band, nodata))?;
+        let level = self.level(cell)?;
+        let mut geo = self.georef.clone();
+        let (first, band) = if usize::from(geo.pixels.bands) > level.samples {
+            let plane = geo.band(band)? - 1;
+            geo.pixels.bands = 1;
+            (plane * level.across as usize * level.lattice.h.div_ceil(level.tile.1 as usize), 1)
+        } else {
+            (0, band)
+        };
+        let (at, z) = self.window(bbox, level, first, f32::NAN, |cog, index, at| {
+            let samples = match cog.unsigned(Tag::Compression) {
+                Some(LERC) => cog.own(index, at, level.samples).unwrap_or_else(|| Err("LERC".into()))?,
+                _ => match cog.decoder.read_chunk(index) {
+                    Ok(chunk) => values(chunk)?,
+                    Err(e) => cog.own(index, at, level.samples).ok_or_else(|| format!("GeoTIFF: {e}"))??,
+                },
+            };
+            geo.band_of(samples, band, nodata)
+        })?;
         Ok(Raw { at, z, names_empty: self.georef.nodata.is_some() })
     }
 
     pub fn picture(&mut self, bbox: [f64; 4], cell: f64) -> Result<(Lattice, image::RgbaImage), String> {
-        let channels = usize::from(self.georef.pixels.bands);
         self.georef.pixels.require_picture()?;
-        let (at, colours) = self.window(bbox, cell, 1, [0; 4], |geo, samples, _| {
-            if usize::from(geo.pixels.bands) != channels {
-                return Err(tr("De kleurbanden staan apart.", "The colour bands are stored separately.").into());
-            }
-            Ok(samples.chunks_exact(channels).map(|p| {
-                if p.iter().all(|v| Some(*v) == geo.nodata) {
-                    [0; 4]
-                } else if channels == 1 {
-                    [p[0] as u8, p[0] as u8, p[0] as u8, 255]
-                } else {
-                    [p[0] as u8, p[1] as u8, p[2] as u8, p.get(3).copied().unwrap_or(255.0) as u8]
-                }
-            }).collect())
+        let level = self.level(cell)?;
+        let colours = colour::Colours::of(&mut self.decoder, level.image, self.georef.nodata)?;
+        let (at, pixels) = self.window(bbox, level, 0, [0; 4], |cog, index, at| {
+            colours.tile(&mut cog.decoder, index, at)
         })?;
-        let image = image::RgbaImage::from_raw(at.w as u32, at.h as u32, colours.into_flattened()).ok_or("GeoTIFF")?;
-        Ok((at, image))
+        let image = image::RgbaImage::from_raw(at.w as u32, at.h as u32, pixels.into_flattened()).ok_or("GeoTIFF")?;
+        Ok((at, colours.checked(image)?))
     }
 
-    fn window<T: Copy>(&mut self, bbox: [f64; 4], cell: f64, band: u32, empty: T, unpack: impl Fn(&Georef, Vec<f64>, u32) -> Result<Vec<T>, String>) -> Result<(Lattice, Vec<T>), String> {
-        let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
-        let chosen = self.levels.iter().enumerate().filter(|(_, l)| l.lattice.dx <= cell * 1.0001).max_by(|a, b| a.1.lattice.dx.total_cmp(&b.1.lattice.dx)).map_or(0, |(i, _)| i);
-        let level = &self.levels[chosen];
+    fn window<T: Copy>(&mut self, bbox: [f64; 4], level: Level, first: usize, empty: T, unpack: impl Fn(&mut Self, u32, (u64, u64)) -> Result<Vec<T>, String>) -> Result<(Lattice, Vec<T>), String> {
         let l = level.lattice;
         let col = |x: f64| ((x - l.x0) / l.dx).floor();
         let row = |y: f64| ((l.y1 - y) / l.dy).floor();
@@ -632,21 +657,9 @@ impl Cog {
         let count = w.checked_mul(h).filter(|n| *n <= crate::gis::raster::MAX_TOTAL_PX as usize)
             .ok_or_else(|| tr("Te veel pixels in het bronbestand. Kies een kleiner gebied.", "Too many source pixels. Choose a smaller area."))?;
         let mut values_out = vec![empty; count];
-        if self.current != level.image {
-            self.decoder.seek_to_image(level.image).map_err(fault)?;
-            self.current = level.image;
-        }
         let (tw, th) = (level.tile.0 as usize, level.tile.1 as usize);
-        let (across, samples_in_chunk) = (level.across as usize, level.samples);
-        let mut georef = self.georef.clone();
-        let mut band = band;
-        let mut first = 0;
-        if usize::from(georef.pixels.bands) > samples_in_chunk {
-            georef.band(band)?;
-            first = (band.max(1) as usize - 1) * across * l.h.div_ceil(th);
-            (georef.pixels.bands, band) = (1, 1);
-        }
-        let places = self.places()?;
+        let across = level.across as usize;
+        let places = places(&mut self.decoder)?;
         let place = |index: usize| places.get(index).copied().ok_or_else(|| format!("GeoTIFF · {} {index}", tr("geen plaats voor tegel of strook", "no place for tile or strip")));
         let needed = (r0 / th..=r1 / th).flat_map(|ty| (c0 / tw..=c1 / tw).map(move |tx| first + ty * across + tx)).map(place).collect::<Result<Vec<_>, _>>()?;
         self.decoder.inner().load_all(needed).map_err(|e| e.to_string())?;
@@ -657,15 +670,8 @@ impl Cog {
                     continue;
                 }
                 let index = (first + ty * across + tx) as u32;
-                let samples = match self.unsigned(Tag::Compression) {
-                    Some(LERC) => self.own(index, at, samples_in_chunk).unwrap_or_else(|| Err("LERC".into()))?,
-                    _ => match self.decoder.read_chunk(index) {
-                        Ok(chunk) => values(chunk)?,
-                        Err(e) => self.own(index, at, samples_in_chunk).ok_or_else(|| fault(e))??,
-                    },
-                };
                 let (cw, ch) = self.decoder.chunk_data_dimensions(index);
-                let pixels = unpack(&georef, samples, band)?;
+                let pixels = unpack(self, index, at)?;
                 let stride = if pixels.len() == tw * th { tw } else { pixels.len() / (ch as usize).max(1) };
                 if stride < cw as usize {
                     return Err(tr("GeoTIFF: onvolledige tegel", "GeoTIFF: incomplete tile").into());
