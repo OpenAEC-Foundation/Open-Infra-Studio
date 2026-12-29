@@ -178,14 +178,13 @@ fn one_of(found: Vec<Unit>) -> Option<Unit> {
 }
 
 pub fn unit(field: &Field, property: &Property) -> Option<(Unit, String)> {
-    let named_so = |word: &str| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect());
-    let written_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| named_so(word));
+    let named_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect()));
     let parts = tokens(&field.name);
     let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| Some((last, named_so(last)?)))
         .map(|(word, unit)| (unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
     let written = [&field.alias, &field.description].into_iter().flatten().filter_map(|text| {
-        let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 1).find_map(|word| named_so(word));
-        let unit = bracketed(text).find_map(written_so).or_else(spelled)?;
+        let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 2).find_map(|word| named_so(word));
+        let unit = bracketed(text).find_map(named_so).or_else(spelled)?;
         Some((unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
     });
     let mut said = named.into_iter().chain(written);
@@ -197,7 +196,11 @@ fn marker(text: &str) -> Json {
     text.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or_else(|| Json::String(text.to_owned()), Json::Number)
 }
 
-pub fn empties(features: &[Json], field: &str) -> Vec<(String, usize)> {
+pub fn empties(features: &[Json], field: &str, elevation: bool) -> Vec<(String, usize)> {
+    if elevation {
+        let heights = features.iter().filter_map(|row| meaning::figures(&row["properties"][field]).map(|(z, _)| z as f32)).collect::<Vec<_>>();
+        return crate::gis::terrain::likely_empty(&heights).into_iter().map(|(v, n)| (v.to_string(), n)).collect();
+    }
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for feature in features {
         let raw = &feature["properties"][field];

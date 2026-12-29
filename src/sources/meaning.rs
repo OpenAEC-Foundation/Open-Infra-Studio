@@ -231,7 +231,7 @@ pub(crate) fn number(raw: &Json) -> Option<f64> {
     }.filter(|v: &f64| v.is_finite())
 }
 
-fn figures(raw: &Json) -> Option<(f64, &str)> {
+pub(super) fn figures(raw: &Json) -> Option<(f64, &str)> {
     if let Some(found) = number(raw) {
         return Some((found, ""));
     }

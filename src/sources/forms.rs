@@ -1712,7 +1712,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
                 let seen = sentences(&d.described.said, DATUM_WORDS).into_iter().map(|s| Evidence::words(s, "layer")).collect();
                 questions.push(question(format!("properties.{name}.datum"), format!("{} «{}»? {}", tr("Ten opzichte van welk peil is", "Relative to which datum is"), field.name, tr("Geef een verticale EPSG-code met de woorden van de leverancier; een eigen peil met naam en van wie, zoals Cero Wharton (Montevideo); of laat de hoogte zonder peil.", "Give a vertical EPSG code with the supplier's words; its own datum by name and whose it is, such as Cero Wharton (Montevideo); or leave the elevation without a datum.")), seen));
             }
-            let empties = propose::empties(&d.sample, &field.name);
+            let empties = propose::empties(&d.sample, &field.name, property.quantity == Some(crate::things::kinds::Quantity::Elevation));
             if !empties.is_empty() {
                 let listed: Vec<String> = empties.iter().map(|(v, n)| format!("«{v}» ×{n}")).collect();
                 questions.push(question(format!("properties.{name}.missing"), format!("{} {} {}", tr("Betekent", "Does"), listed.join(", "), tr("in het voorbeeld «leeg»? Zet ze dan in missing, met de woorden van de leverancier of een meting als evidence voor properties.{name}.missing.", "in the sample mean «empty»? Then put them in missing, with the supplier's words or a measurement as evidence for properties.{name}.missing.").replace("{name}", &name)), Vec::new()));
