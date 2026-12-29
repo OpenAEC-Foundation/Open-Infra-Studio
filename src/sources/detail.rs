@@ -459,7 +459,7 @@ fn again(site: &Site, name: &str, asked: &Again) -> Result<String, String> {
         }));
     } else if let Some(form) = points::named(name)? {
         for standing in standing.clouds.into_iter().filter(|of| of.placed.id() == form.id) {
-            let wish = points::Wish::again(form.clone(), &standing.placed, asked.resolution)?;
+            let wish = points::Wish::again(form.clone(), &standing.placed, asked.resolution, asked.large)?;
             wishes.push((asked.agreed(&standing.placed), Wish::Cloud(standing, wish)));
         }
     }

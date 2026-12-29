@@ -8,7 +8,7 @@ use super::file;
 use super::located::{patterned, Locator};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http::Standing;
-use crate::gis::pointcloud::{self, RangeReader, Sample, TileLevels};
+use crate::gis::pointcloud::{self, RangeReader, Sample};
 use crate::gis::site::envelope;
 use crate::gis::units::Stated;
 use crate::gis::{copc, downloads};
@@ -39,7 +39,7 @@ pub struct Sheet {
 }
 
 enum Held {
-    InLevels { index: Box<copc::Index>, levels: TileLevels },
+    InLevels { index: Box<copc::Index>, per_level: Vec<u64> },
     Whole { extent: [f64; 4], points: Option<u64> },
 }
 
@@ -102,14 +102,14 @@ impl Sheet {
             Some(_) if has_levels => {
                 read.rewind().map_err(|e| faulty(e.to_string()))?;
                 let index = copc::Index::read(&mut read).map_err(faulty)?;
-                let levels = TileLevels { copc_spacing: index.spacing, per_level: index.points_per_level(&bounds(within)) };
-                Held::InLevels { index: Box::new(index), levels }
+                let per_level = index.points_per_level(&bounds(within));
+                Held::InLevels { index: Box::new(index), per_level }
             }
             Some(header) => Held::Whole { extent: extent(&header), points: Some(header.number_of_points()) },
             None => Held::Whole { extent: place.extent.and_then(|extent| in_its_own(server, extent, &its)).unwrap_or(within), points: None },
         };
         let empty = match &held {
-            Held::InLevels { levels, .. } => levels.per_level.iter().all(|points| *points == 0),
+            Held::InLevels { per_level, .. } => per_level.iter().all(|points| *points == 0),
             Held::Whole { extent, .. } => file::overlap(*extent, within).is_none(),
         };
         let here = file::copy_here(server, &url, standing);
@@ -136,8 +136,8 @@ impl Sheet {
 
     fn stored_step(&self, spacing: f64) -> f64 {
         match &self.held {
-            Held::InLevels { index, levels } if spacing > 0.0 => {
-                let taken = self.levels(index, spacing).min(levels.per_level.len()).max(1);
+            Held::InLevels { index, per_level } if spacing > 0.0 => {
+                let taken = self.levels(index, spacing).min(per_level.len()).max(1);
                 index.spacing * self.metres_per_unit / 2f64.powi(taken as i32 - 1)
             }
             _ => spacing,
@@ -146,7 +146,7 @@ impl Sheet {
 
     fn count(&self, spacing: f64) -> u64 {
         match &self.held {
-            Held::InLevels { levels, .. } => pointcloud::count_at(std::slice::from_ref(levels), spacing / self.metres_per_unit),
+            Held::InLevels { index, per_level } => per_level.iter().take(self.levels(index, spacing)).sum(),
             Held::Whole { extent, points } => {
                 let ground = surface(self.ground());
                 let there = points.map(|points| points as f64 * (ground / surface(*extent).max(f64::MIN_POSITIVE)).min(1.0));

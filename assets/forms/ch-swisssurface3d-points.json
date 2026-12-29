@@ -116,8 +116,8 @@
     "nl": "swissSURFACE3D-puntenwolk (Zwitserland)"
   },
   "note": {
-    "en": "In the east and around Geneva, Lausanne and Zürich the newest measurement is read in parts. Elsewhere each km² is one file of about 47 to 265 MB; above 200 MB the program asks first.",
-    "nl": "In het oosten en rond Genève, Lausanne en Zürich wordt de nieuwste meting in delen gelezen. Elders is elke km² één bestand van ongeveer 47 tot 265 MB; boven 200 MB vraagt het programma eerst of dat mag."
+    "en": "Where the newest measurement is from 2024 or later it is read in parts. Elsewhere each km² is one file, often 50 to 360 MB; above 200 MB together the program asks first.",
+    "nl": "Waar de nieuwste meting van 2024 of later is, wordt die in delen gelezen. Elders is elke km² één bestand, vaak 50 tot 360 MB; boven 200 MB samen vraagt het programma eerst of dat mag."
   },
   "provider": "Federal Office of Topography swisstopo",
   "revision": 1,

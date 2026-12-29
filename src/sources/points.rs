@@ -134,6 +134,7 @@ pub struct Wish {
     pub classes: Option<BTreeSet<String>>,
     pub colouring: Option<Colouring>,
     pub large: bool,
+    pub thins_past_the_limit: bool,
 }
 
 pub const COLOURINGS: [(&str, Colouring); 3] = [("class", Colouring::Classification), ("height", Colouring::Height), ("rgb", Colouring::Rgb)];
@@ -163,11 +164,12 @@ impl Wish {
             area: crate::things::area(a, site)?,
             spacing: spacing(a)?,
             large: crate::sources::image::large(a),
+            thins_past_the_limit: !crate::sources::image::large(a),
             form,
         })
     }
 
-    pub fn again(form: Form, placed: &Placed, spacing: Option<f64>) -> Result<Wish, String> {
+    pub fn again(form: Form, placed: &Placed, spacing: Option<f64>, large: bool) -> Result<Wish, String> {
         let of = placed.points.clone().unwrap_or_default();
         Ok(Wish {
             classes: of.classes.as_deref().map(|text| classes_named(&form, text)).transpose()?,
@@ -175,6 +177,7 @@ impl Wish {
             area: placed.area.clone(),
             spacing: spacing.or(placed.resolution).or(Some(placed.used)),
             large: true,
+            thins_past_the_limit: !large && placed.resolution.is_none_or(|asked| placed.used > spacing.map_or(asked, |now| now.min(asked))),
             form,
         })
     }
@@ -396,7 +399,7 @@ fn gather(server: &Server, clouds: &Clouds, wish: &Wish, site: &Site, unit_facto
             }.unwrap_or(CLASSES[CLASSES.len() - 1].colour));
             all.xyz.push(at);
             all.intensity.push(sample.intensity);
-            if thinned && !wish.large && all.xyz.len() as u64 > POINT_LIMIT {
+            if thinned && wish.thins_past_the_limit && all.xyz.len() as u64 > POINT_LIMIT {
                 all.spacing *= 2.0;
                 cells = Cells::of(all.spacing);
                 all.keep_one_per_cell(&mut cells, per_metre);
@@ -415,6 +418,12 @@ fn gather(server: &Server, clouds: &Clouds, wish: &Wish, site: &Site, unit_facto
         if !went_on || server.cancelled() {
             return Err(Fault::Cancelled.message());
         }
+    }
+    if all.xyz.is_empty() {
+        return Err(format!("{name}: {}", match wish.classes {
+            Some(_) => tr("geen punten van de gekozen klassen in dit gebied", "no points of the chosen classes in this area"),
+            None => tr("geen punten in dit gebied", "no points in this area"),
+        }));
     }
     if colouring == Colouring::Height || colouring == Colouring::Rgb && !all.any_rgb {
         all.colour = pointcloud::by_height(&all.xyz);
@@ -501,9 +510,6 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
     let detail = planned(&clouds, wish.spacing).confirmed(wish.large, wish.leaves_kinds_out())?;
     progress(format!("{name}: {}", detail.says()));
     let gathered = gather(&server, &clouds, wish, site, unit_factor, &detail, progress)?;
-    if gathered.xyz.is_empty() {
-        return Err(format!("{name}: {}", tr("geen punten van de gekozen klassen in dit gebied", "no points of the chosen classes in this area")));
-    }
     crate::civiel::api::note("detail", json!(Detail { used: gathered.spacing, count: gathered.xyz.len() as u64, ..detail }));
     let out_dir = bridge::image_dir();
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
