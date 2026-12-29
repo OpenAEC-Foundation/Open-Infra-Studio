@@ -13,6 +13,7 @@ use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Reques
 use crate::sources::form::{self, Revisions, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
 use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
+use crate::sources::rounded::{self, Rounded};
 use crate::sources::strict::Judged;
 use crate::sources::{apart, beyond, draft, form_file, meaning, measure, propose, series, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
@@ -85,21 +86,26 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
             }
             Err(e) => return red(at(e.message())),
         }
-        match reaches(form, &layer, &delivery, &area) {
-            Err(e) => return red(at(e)),
-            Ok(Accuracy::Exact) => {}
-            Ok(accuracy) => {
-                let route = match form.meaning(&layer).and_then(|m| m.position.as_ref()) {
-                    Some(p) => format!("{} → {} ({} {}) → {}", delivery.crs, p.kept_in, p.published_by, tr("teruggedraaid", "undone"), area.crs),
-                    None => format!("{} → {}", delivery.crs, area.crs),
-                };
-                lines.push((TextStyle::Muted, at(format!("{} {route}: {}.", tr("Ligging omgerekend", "Position converted"), accuracy.describe()))));
-            }
-        }
         let outcome = match meaning::objects(form, &layer, &form.kinds, &delivery.features) {
             Ok(o) => o,
             Err(e) => return red(at(e)),
         };
+        let accepted: Vec<&Json> = outcome.things.iter().map(|t| &delivery.features[t.row]).collect();
+        let rounded = Rounded::of(&accepted, &delivery.crs, &|i| Some(series::called(form, &layer, accepted[i])));
+        let accuracy = match reaches(form, &layer, &delivery, rounded.metres, &area) {
+            Ok(accuracy) => accuracy,
+            Err(e) => return red(at(e)),
+        };
+        if rounded.worst(accuracy) > 0.0 {
+            let converted = tr("Ligging omgerekend", "Position converted");
+            let position = match form.meaning(&layer).and_then(|m| m.position.as_ref()) {
+                Some(p) => format!("{converted} {} → {} ({} {}) → {}", delivery.crs, p.kept_in, p.published_by, tr("teruggedraaid", "undone"), area.crs),
+                None if crs::normalize(&delivery.crs) == crs::normalize(&area.crs) => format!("{}, {}", tr("Ligging zoals geleverd", "Position as delivered"), area.crs),
+                None => format!("{converted} {} → {}", delivery.crs, area.crs),
+            };
+            let position = if accuracy == Accuracy::Exact { position } else { format!("{position}: {}.", accuracy.describe()) };
+            lines.push((TextStyle::Muted, at(rounded.beside(position, accuracy))));
+        }
         let limited = delivery.short.iter().any(|s| matches!(s, fetch::Short::Limit { .. }));
         for short in &delivery.short {
             let ours = matches!(short, fetch::Short::Limit { .. }) || limited && matches!(short, fetch::Short::Fewer { .. });
@@ -222,13 +228,13 @@ impl Ruler {
     }
 }
 
-fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, project: &Area) -> Result<Accuracy, String> {
+fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, rounded: f64, project: &Area) -> Result<Accuracy, String> {
     let delivered = delivery.crs.as_str();
     let [w, s, e, n] = project.bbox;
     let centre = Transformer::new(&project.crs, delivered).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0])).ok();
     let certainty = form.placing(layer, &Placement::default(), delivery.served(), &project.crs).map(|t| match centre.map(|c| t.apply(c)) {
         Some(Ok(_)) => {
-            t.rounded_to(fetch::rounding(&delivery.features, delivered));
+            t.rounded_to(rounded);
             t.accuracy()
         }
         _ => t.certainty(),
@@ -1686,7 +1692,7 @@ fn draft_form(args: &Args, here: Option<Area>, cancelled: &dyn Fn() -> bool) -> 
     if let Some(short) = delivery.short.iter().find(|s| matches!(s, fetch::Short::Failed { error: fetch::Fault::Axes(_) })) {
         form.questions.push(question("axis_order", short.says(), Vec::new()));
     }
-    if let Err(e) = reaches(&form, &layer_name, &delivery, &area) {
+    if let Err(e) = reaches(&form, &layer_name, &delivery, rounded::metres(&delivery.features, &delivery.crs), &area) {
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
     let owner = technique.owner_says(&form, &fetch::caller(&form, key.as_deref()));

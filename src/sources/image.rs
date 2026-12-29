@@ -371,9 +371,6 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
         fade: wish.fade,
         legend: wish.legend,
     };
-    if crate::things::stopping() {
-        return Err(crate::things::place::cancelled_text());
-    }
     let says = crate::import::form_map(site, &form, &pictured.images, &legends, pictured.part_missing().is_none(), &placed, &placement)?;
     crate::civiel::api::note("notes", serde_json::json!(pictured.notes));
     let doubt = form.layers.iter().find_map(|l| form.position_doubt(&l.name)).map(|d| format!("{d}."));

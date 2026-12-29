@@ -211,7 +211,7 @@ fn label(kind: &Kind, group: &Kind, shown: &Shown, property: &str, looks: &Looks
         match shown.record.value(kind, property) {
             Value::Text(t) if !t.trim().is_empty() => group.property(property).map_or_else(|| t.clone(), |p| p.text_name(&t, looks.language)),
             Value::Number(n) => match (label_unit(group, property), group.property(property)) {
-                (_, Some(p)) if matches!(p.quantity, Some(Quantity::Number | Quantity::Flow)) => {
+                (unit, Some(p)) if matches!(p.quantity, Some(Quantity::Number | Quantity::Flow)) || unit.is_none() && matches!(p.quantity, Some(Quantity::Angle | Quantity::Area)) => {
                     format!("{} {}", group.property_name(property, looks.language), with_unit(&number(p.for_people(n), looks.language), p.unit_for_people()))
                 }
                 (Some(u), _) => format!("{} {}", number(n / u.to_si(), looks.language), unit_text(u)),

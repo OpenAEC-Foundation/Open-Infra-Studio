@@ -110,6 +110,7 @@ struct Move {
     by: XY,
 }
 
+#[derive(Default)]
 pub(crate) struct Way(Vec<Move>);
 
 fn moves(standing: Vec<Standing>, drawn: &[EntityType], before: Rect, now: Rect, gap: f64) -> Vec<Move> {

@@ -485,10 +485,10 @@ pub static COMMANDS: &[Cmd] = &[
         name: "GIS_UPDATE",
         doc: "Look what changed at the supplier since the objects were placed; with take, bring those changes into the drawing. Look first: take works on the last look.",
         args: &[
-            k("form", "FORM", Ty::Text, "Only this source"),
+            k("form", "FORM", Ty::Text, "Only this source; with take: only what the last look showed of it"),
             k("area", "AREA", Ty::Text, "Area minx,miny,maxx,maxy[,EPSG:code]; default the area each source was placed in"),
             k("to_the_site", "TO_THE_SITE", Ty::Bool, "true: also look in the project area as it is now; an object that was cut at the old edge grows along"),
-            k("take", "TAKE", Ty::Text, "all, new, changed, gone, measured (objects of which only the measured values are new), shape, kind:<kind> or property:<name>, several with ;"),
+            k("take", "TAKE", Ty::Text, "all, new, changed, gone, measured (objects of which only the measured values are new), shape, kind:<kind>, property:<name> or the key of one object as the look gives it, several with ;"),
             k("choose", "CHOOSE", Ty::Text, "Where the source now says something else than your own value, yours stays: source takes the source's everywhere, <key>:<property> only there; several with ;"),
             k("let_go", "LET_GO", Ty::Bool, "true: drop corrections that the source now says itself"),
             k("reference", "REFERENCE", Ty::Choice(&["new"]), "new: also when the source now gives its heights relative to another reference than the objects in the drawing; then take all"),
@@ -660,7 +660,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },
     Cmd {
         name: "CIV_LANDXML",
-        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it.",
+        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it. It also names what was not read (an alignment's design profile and station equations, a surface with a doubtful point) and voids that triangles still cover.",
         args: &[req(w("path", Ty::Path, "LandXML file")), FILE_CRS, REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
     },
     Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },

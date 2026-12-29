@@ -676,13 +676,13 @@ pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
     }
     let usage = || format!("GIS_SWEPT_PATH <{}> [{}] [ACHTERUIT|REVERSE] [KNIK=<{}>] [PAD=x,y;x,y]", tr("voertuig", "vehicle"), tr("interval in m", "interval in m"), tr("graden", "degrees"));
     if let Some(e) = bad {
-        host.push_error(&format!("[Open Infra] {e} — {}", usage()));
+        bridge::warn(host, &format!("[Open Infra] {e} — {}", usage()));
         bridge::reply(false, &e);
         return;
     }
     let Some(v) = id.map_or_else(|| Some(chosen()), super::find) else {
         let missing = t!("er is geen voertuig '{}'", "there is no vehicle '{}'", id.unwrap_or_default());
-        host.push_info(&format!("[Open Infra] {}: {missing}; {}", tr("Veegpad", "Swept path"), tr("kies er een in de bibliotheek en klik daar op Veegpad", "choose one in the library and click Swept path there")));
+        bridge::tell(host, &format!("[Open Infra] {}: {missing}; {}", tr("Veegpad", "Swept path"), tr("kies er een in de bibliotheek en klik daar op Veegpad", "choose one in the library and click Swept path there")));
         bridge::reply(false, &format!("{missing}; {}", usage()));
         let _ = crate::ui::open(crate::ui::Tab::Library);
         return;
@@ -696,11 +696,11 @@ pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
                 swept_now(&sc);
             }
             Ok(_) => {
-                host.push_error(&format!("[Open Infra] {}", tr("PAD= heeft minstens twee punten nodig", "PATH= needs at least two points")));
+                bridge::warn(host, &format!("[Open Infra] {}", tr("PAD= heeft minstens twee punten nodig", "PATH= needs at least two points")));
                 bridge::reply(false, "PAD");
             }
             Err(e) => {
-                host.push_error(&format!("[Open Infra] {e}"));
+                bridge::warn(host, &format!("[Open Infra] {e}"));
                 bridge::reply(false, &e);
             }
         }
@@ -709,7 +709,7 @@ pub fn swept_command(host: &mut dyn ocs_plugin_api::host::HostApi, cmd: &str) {
     let sel = host.selection();
     if sel.len() == 1 && (id.is_some() || can_be_driven(sel[0])) {
         let other = if id.is_none() { tr(" Een ander voertuig kies je in de bibliotheek.", " Choose another vehicle in the library.") } else { "" };
-        host.push_info(&format!("[Open Infra] {}{other}", t!("Veegpad van {} langs de geselecteerde lijn.", "Swept path of {} along the selected line.", v.name())));
+        bridge::tell(host, &format!("[Open Infra] {}{other}", t!("Veegpad van {} langs de geselecteerde lijn.", "Swept path of {} along the selected line.", v.name())));
         bridge::spawn_command(move || match selected_path(&sel).and_then(|p| swept_path(sc.vehicle, &p, &sc.options())) {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{}: {e}", tr("Veegpad", "Swept path"))),

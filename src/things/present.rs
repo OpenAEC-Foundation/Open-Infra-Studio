@@ -8,6 +8,7 @@ use super::kinds::Kinds;
 use super::record::Record;
 use super::{copies, journal, originals, place};
 use crate::bridge;
+use crate::first_look::content_of;
 use crate::lang::tr;
 
 #[derive(Clone, Debug, Default)]
@@ -141,6 +142,14 @@ pub fn zoom(present: &Present) -> Result<(), String> {
 pub fn zoom_to([x0, y0, x1, y1]: [f64; 4]) -> Result<(), String> {
     let margin = ((x1 - x0).max(y1 - y0) * 0.05).max(1.0);
     bridge::zoom_window([x0 - margin, y0 - margin], [x1 + margin, y1 + margin])
+}
+
+impl Present {
+    pub fn content(&self) -> Result<u64, String> {
+        let mut things = self.things.clone();
+        things.sort();
+        content_of(&(&self.form, things, &self.deliveries, &self.changed))
+    }
 }
 
 pub fn remove(present: &Present) -> Result<usize, String> {

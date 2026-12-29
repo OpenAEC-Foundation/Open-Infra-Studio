@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use ureq::Agent;
 
+use super::reach::agent_that_reaches;
 use super::secret::Secret;
 use crate::lang::tr;
 
@@ -21,13 +22,14 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(12);
 const FIRST_LOOK_LIMIT: Duration = Duration::from_secs(40);
 
 fn agent(timeout_s: u64) -> Agent {
-    Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(timeout_s)))
-        .max_idle_connections_per_host(super::downloads::CONNECTIONS)
-        .user_agent(USER_AGENT)
-        .http_status_as_error(false)
-        .build()
-        .into()
+    agent_that_reaches(
+        Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(timeout_s)))
+            .max_idle_connections_per_host(super::downloads::CONNECTIONS)
+            .user_agent(USER_AGENT)
+            .http_status_as_error(false)
+            .build(),
+    )
 }
 
 fn default_agent() -> &'static Agent {
@@ -255,14 +257,15 @@ pub struct Downloaded {
 fn download_agent() -> &'static Agent {
     static AGENT: OnceLock<Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
-        Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_recv_response(Some(Duration::from_secs(120)))
-            .timeout_recv_body(Some(Duration::from_secs(3600)))
-            .user_agent(USER_AGENT)
-            .http_status_as_error(false)
-            .build()
-            .into()
+        agent_that_reaches(
+            Agent::config_builder()
+                .timeout_connect(Some(Duration::from_secs(30)))
+                .timeout_recv_response(Some(Duration::from_secs(120)))
+                .timeout_recv_body(Some(Duration::from_secs(3600)))
+                .user_agent(USER_AGENT)
+                .http_status_as_error(false)
+                .build(),
+        )
     })
 }
 
@@ -851,14 +854,15 @@ pub fn joined(base: &str, link: &str) -> Option<String> {
 pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<Vec<u8>, String> {
     static AGENT: OnceLock<Agent> = OnceLock::new();
     let agent = AGENT.get_or_init(|| {
-        Agent::config_builder()
-            .timeout_connect(Some(DOWNLOAD_IDLE_LIMIT))
-            .timeout_recv_response(Some(DOWNLOAD_IDLE_LIMIT))
-            .timeout_per_read(Some(DOWNLOAD_IDLE_LIMIT))
-            .user_agent(USER_AGENT)
-            .http_status_as_error(false)
-            .build()
-            .into()
+        agent_that_reaches(
+            Agent::config_builder()
+                .timeout_connect(Some(CONNECT_LIMIT))
+                .timeout_recv_response(Some(DOWNLOAD_IDLE_LIMIT))
+                .timeout_per_read(Some(DOWNLOAD_IDLE_LIMIT))
+                .user_agent(USER_AGENT)
+                .http_status_as_error(false)
+                .build(),
+        )
     });
     let mut resp = agent.get(url).call().map_err(|e| format!("{}: {e}", host_of(url)))?;
     let status = resp.status().as_u16();
