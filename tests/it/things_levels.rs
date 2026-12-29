@@ -147,11 +147,13 @@ fn an_outline_shared_by_several_objects_adds_its_area_once() {
 
     let looks = Looks::new(Region::International, 500.0, 1.0);
     let rows = quantity::rows(&views::things(&doc), &Kinds::shipped().unwrap(), &[], &looks, &HashSet::new());
-    let amounts: Vec<(&str, quantity::Rule, f64)> = rows.iter().map(|r| (r.kind.as_str(), r.rule, r.amount)).collect();
+    let mut amounts: Vec<(&str, quantity::Rule, f64)> = rows.iter().map(|r| (r.kind.as_str(), r.rule, r.amount)).collect();
+    amounts.sort_by_key(|(kind, ..)| *kind);
     assert_eq!(amounts, [("footway@2", quantity::Rule::Area, 100.0), ("footway@2", quantity::Rule::Area, 100.0), ("parcel@1", quantity::Rule::Count, 6.0), ("parcel@1", quantity::Rule::Area, 317.0)]);
     let table = quantity::table(Uuid::nil(), &rows, &looks, [0.0, 0.0], &[]);
     let said: Vec<&str> = table.entities.iter().filter_map(|(_, e)| if let EntityType::Text(t) = e { Some(t.value.as_str()) } else { None }).collect();
-    assert_eq!(said.iter().filter(|s| **s == rows[0].amount_text(&looks)).count(), 3, "{said:?}");
+    let footway = rows.iter().find(|r| r.kind == "footway@2").unwrap();
+    assert_eq!(said.iter().filter(|s| **s == footway.amount_text(&looks)).count(), 3, "{said:?}");
     assert!(said.contains(&note.as_str()) && table.report["notes"] == note, "{said:?}");
 }
 
@@ -174,6 +176,7 @@ fn revisions_of_a_kind_share_a_total_unless_they_split_by_other_properties() {
 
     let looks = Looks::new(Region::International, 500.0, 1.0);
     let rows = quantity::rows(&views::things(&doc), &Kinds::shipped().unwrap(), &[], &looks, &HashSet::new());
-    let amounts: Vec<(&str, f64)> = rows.iter().map(|r| (r.kind.as_str(), r.amount)).collect();
+    let mut amounts: Vec<(&str, f64)> = rows.iter().map(|r| (r.kind.as_str(), r.amount)).collect();
+    amounts.sort_by_key(|(kind, _)| *kind);
     assert_eq!(amounts, [("fence@1", 50.0), ("kerb@2", 30.0), ("kerb@2", 5.0), ("sewer_pipe@2", 30.0), ("sewer_pipe@3", 40.0)], "{rows:#?}");
 }
