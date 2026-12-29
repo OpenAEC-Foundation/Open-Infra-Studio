@@ -67,6 +67,7 @@ struct EmptyCells {
     replace: bool,
     values: Vec<f64>,
     counts: BTreeMap<u64, usize>,
+    range: Option<(f64, f64, usize)>,
 }
 
 impl EmptyCells {
@@ -90,7 +91,16 @@ impl EmptyCells {
         }
     }
 
+    const LISTED: usize = 5;
+
     fn count(&mut self, value: f64, cells: usize) {
+        let (low, high, total) = self.range.get_or_insert((value, value, 0));
+        *low = low.min(value);
+        *high = high.max(value);
+        *total += cells;
+        if self.counts.len() > Self::LISTED {
+            return;
+        }
         let key = if value == 0.0 { 0 } else if value.is_nan() { f64::NAN.to_bits() } else { value.to_bits() };
         *self.counts.entry(key).or_default() += cells;
     }
@@ -110,14 +120,19 @@ impl EmptyCells {
             }
         }
         let mut notes = Vec::new();
-        for (&bits, count) in &self.counts {
-            let marker = f64::from_bits(bits);
-            let value = match marker.abs() >= 1e30 {
-                true if f64::from(marker as f32) == marker => format!("{:e}", marker as f32),
-                true => format!("{marker:e}"),
-                false => marker.to_string(),
-            };
-            notes.push(crate::lang::tr_format!("{count} cellen met waarde {value} als leeg gelezen.", "Treated {count} cells with value {value} as empty."));
+        let printed = |marker: f64| match marker.abs() >= 1e30 {
+            true if f64::from(marker as f32) == marker => format!("{:e}", marker as f32),
+            true => format!("{marker:e}"),
+            false => marker.to_string(),
+        };
+        if let Some((low, high, total)) = self.range.filter(|_| self.counts.len() > Self::LISTED) {
+            let (lo, hi) = (printed(low), printed(high));
+            notes.push(crate::lang::tr_format!("{total} cellen met waarden van {lo} tot {hi} als leeg gelezen.", "Treated {total} cells with values from {lo} to {hi} as empty."));
+        } else {
+            for (&bits, count) in &self.counts {
+                let value = printed(f64::from_bits(bits));
+                notes.push(crate::lang::tr_format!("{count} cellen met waarde {value} als leeg gelezen.", "Treated {count} cells with value {value} as empty."));
+            }
         }
         let mut line = format!(">GIS_FILE \"{}\"", path.display());
         if let Some(code) = chosen {

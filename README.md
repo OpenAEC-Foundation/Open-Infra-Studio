@@ -444,7 +444,8 @@ Open CAD Studio itself opens and saves the drawing (DWG and DXF, R13 to 2018) an
 | **KLIC delivery** | IMKL 2.0: the delivery as `.zip`, or its GI `.xml` | `GIS_KLIC_IMPORT <file>`, or drop it on the workbench window |
 
 For an ASC or GeoTIFF height grid, check the import message before building a terrain.
-It lists each excluded value and the number of cells left out. Open Infra reads the file's
+It lists up to five excluded values and their cell counts. For more values it gives
+the range and total number of excluded cells. Open Infra reads the file's
 empty value and looks for isolated values such as `-9999`. Unmarked zeros stay in the grid.
 
 If zero also means no measurement, run `>GIS_FILE "survey area.asc" NODATA=0` with your own file name.
