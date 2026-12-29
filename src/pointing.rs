@@ -16,13 +16,14 @@ pub(crate) enum PathOrder {
     Reverse,
 }
 
-pub(crate) fn path_order<const N: usize>(a: &[[f64; N]], b: &[[f64; N]], closed: bool, tol: f64) -> Option<PathOrder> {
-    let count = |pts: &[[f64; N]]| {
+pub(crate) fn path_order<const N: usize>((a, a_closed): (&[[f64; N]], bool), (b, b_closed): (&[[f64; N]], bool), tol: f64) -> Option<PathOrder> {
+    let shape = |pts: &[[f64; N]], closed| {
         let n = pts.len();
-        if closed && n > 3 && (pts[0][0] - pts[n - 1][0]).hypot(pts[0][1] - pts[n - 1][1]) <= tol { n - 1 } else { n }
+        let repeated = n > 3 && (pts[0][0] - pts[n - 1][0]).hypot(pts[0][1] - pts[n - 1][1]) <= tol;
+        (n - usize::from(repeated), closed || repeated)
     };
-    let n = count(a);
-    if n < 2 || n != count(b) {
+    let (n, closed) = shape(a, a_closed);
+    if n < 2 || (n, closed) != shape(b, b_closed) {
         return None;
     }
     let near = |i: usize, j: usize| (a[i][0] - b[j][0]).hypot(a[i][1] - b[j][1]) <= tol;

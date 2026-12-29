@@ -1570,7 +1570,12 @@ pub struct LineInput {
     reply: String,
 }
 
-fn indexed_lines(ctx: &Ctx, key: &str) -> Result<Vec<EntityType>, String> {
+struct LineIndex {
+    lines: Vec<EntityType>,
+    original: Option<Handle>,
+}
+
+fn indexed_lines(ctx: &Ctx, key: &str, source: Option<&EntityType>) -> Result<LineIndex, String> {
     let mut heads = std::collections::BTreeMap::new();
     if key == "grading" {
         for (run, hs) in super::rerun::runs(key) {
@@ -1598,7 +1603,15 @@ fn indexed_lines(ctx: &Ctx, key: &str) -> Result<Vec<EntityType>, String> {
             }
         }
     }
-    Ok(lines)
+    let original = source.and_then(|e| {
+        let handle = e.common().handle;
+        if is_edge(e) && heads.contains_key(&handle) {
+            source_line(e)
+        } else {
+            Some(handle)
+        }
+    });
+    Ok(LineIndex { lines, original })
 }
 
 fn is_edge(e: &EntityType) -> bool {
@@ -1606,11 +1619,11 @@ fn is_edge(e: &EntityType) -> bool {
 }
 
 fn outline_order(line: &Line3, e: &EntityType, tol: f64) -> Option<PathOrder> {
-    let old = line_of(e)?;
-    if !is_edge(e) || line.closed != old.closed {
+    if !is_edge(e) {
         return None;
     }
-    path_order(&line.pts, &old.pts, line.closed, tol)
+    let old = line_of(e)?;
+    path_order((&line.pts, line.closed), (&old.pts, old.closed), tol)
 }
 
 fn source_line(e: &EntityType) -> Option<Handle> {
@@ -1662,7 +1675,7 @@ fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, 
     }
     let mode = super::data_value(e, "hoogte").filter(|_| super::data_value(e, "bewerkt").is_none());
     if args.str("HELLING").is_none() && args.str("START").is_none() && mode.as_deref() != Some("EIGEN")
-        && path_order(&line.pts, &old.pts, line.closed, SAME_POINT_M * f).is_some()
+        && path_order((&line.pts, line.closed), (&old.pts, old.closed), SAME_POINT_M * f).is_some()
     {
         line.pts.clone_from(&old.pts);
     }
@@ -1686,22 +1699,19 @@ fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, 
 }
 
 fn previous_line<'a>(
-    heads: &'a [EntityType], key: &str, kind: Option<&str>, given: &api::Args,
+    index: &'a LineIndex, key: &str, kind: Option<&str>, given: &api::Args,
     source: Option<&EntityType>, line: &Line3, tol: f64,
 ) -> Result<(Option<&'a EntityType>, Option<Handle>, String), String> {
     let requested = given.str("NAAM").filter(|n| !n.trim().is_empty());
     let side = given.str("ZIJDE").map(slope_side).transpose()?;
     let handle = source.map(|e| e.common().handle);
-    let original = match source {
-        Some(e) if is_edge(e) && crate::object_data::value(e, key).is_some() => source_line(e),
-        _ => handle,
-    };
+    let original = index.original;
     let turn = given.str("WISSEL").is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1"));
     let mut other_side = None;
     let mut matches = Vec::new();
     let mut named = None;
     let mut unlinked = Vec::new();
-    for e in heads {
+    for e in &index.lines {
         let Some(name) = crate::object_data::value(e, key) else { continue };
         let same_kind = crate::object_data::value(e, "soort") == kind;
         let old = super::data_value(e, "stap").is_none();
@@ -1751,6 +1761,10 @@ fn previous_line<'a>(
         }
         [] => named,
         [(name, e)] if requested.is_none_or(|n| n == *name) => Some(*e),
+        [(name, _)] if handle.is_none() => return Err(tf!(
+            "Op deze punten ligt al '{name}'. Herzie met NAAM={}. Voor twee objecten op hetzelfde pad: gebruik twee aparte polylijnen. Koppel eerst '{name}' met LIJN= en NAAM= en gebruik de andere polylijn voor de nieuwe naam.",
+            "These points already carry '{name}'. Revise it with NAAM={}. To keep both on this path, use two separate polylines. Link '{name}' to the first with LIJN= and NAAM=, then use the other polyline for the new name.", api::quoted(name)
+        )),
         [(name, _)] => return Err(tf!(
             "Op deze lijn ligt al '{name}'. Herzie die met NAAM={} of kies een andere lijn.",
             "This line already carries '{name}'. Revise it with NAAM={} or choose a different line.", api::quoted(name)
@@ -1768,7 +1782,10 @@ fn previous_line<'a>(
     if other_side.is_some() {
         reply.push_str(tr(" Het talud is naar de andere kant verplaatst.", " The slope moved to the other side."));
     }
-    Ok((previous, original.or_else(|| previous.and_then(source_line)), reply))
+    let remembered = previous.and_then(source_line);
+    let same_edge = source.is_some_and(is_edge) && previous.is_some_and(|e| outline_order(line, e, tol).is_some());
+    let link = if same_edge { remembered.or(original) } else { original.or(remembered) };
+    Ok((previous, link, reply))
 }
 
 fn moved(line: &Line3, e: &EntityType, tol: f64) -> bool {
@@ -1856,8 +1873,8 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
         LineUse::Slope => ("grading", "Talud", Some("talud")),
         LineUse::Feature => ("kantlijn", "Kantlijn", None),
     };
-    let heads = indexed_lines(&ctx, key)?;
-    let (previous, original, mut reply) = previous_line(&heads, key, kind, &given, entity.as_ref(), &line, SAME_POINT_M * ctx.f)?;
+    let index = indexed_lines(&ctx, key, entity.as_ref())?;
+    let (previous, original, mut reply) = previous_line(&index, key, kind, &given, entity.as_ref(), &line, SAME_POINT_M * ctx.f)?;
     let mut args = given;
     let mut projected = false;
     let name = if let Some(e) = previous {

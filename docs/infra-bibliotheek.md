@@ -55,7 +55,7 @@ GIS_INFRA_UPDATE INSTANCE=hoofd LENGTH=12
 GIS_INFRA_INSPECT INSTANCE=tak
 ```
 
-For a second pipe of the same type on the same path, use `PARALLEL=ja`. Without it, repeating the placement gives the command to update the existing pipe. The item, status and path vertices must match, in either direction, within 0.000001 m in plan.
+For a second pipe of the same type on the same path, use `PARALLEL=ja`. Without it, repeating the placement offers an update when the existing object can be updated. An update keeps the existing elevation. If manual edits or a copy prevent the update, the reply explains why. The item, status and path vertices must match, in either direction, within 0.000001 m in plan. A path that ends at its first point can start at any corner.
 
 ```text
 GIS_INFRA_PLACE ITEM=mantelbuis-water INSTANCE=duct1 PATH=0,0;60,0
