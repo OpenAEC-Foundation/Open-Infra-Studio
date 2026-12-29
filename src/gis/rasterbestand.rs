@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -42,24 +42,6 @@ fn turned_or_mirrored() -> String {
     tr("het raster is gedraaid of gespiegeld en kan zo niet geplaatst worden; zet het in een GIS-programma eerst recht (noord boven)", "the raster is rotated or mirrored and cannot be placed like that; straighten it in a GIS program first (north up)").into()
 }
 
-fn unsupported_layout(kind: impl std::fmt::Display) -> String {
-    crate::lang::tr_format!("deze TIFF heeft een indeling die nog niet gelezen wordt ({kind}); sla een foto of kaart op als RGB- of grijs-TIFF met 8 bits per kleur, en hoogten als Float32-TIFF met één band", "this TIFF has a layout that cannot be read yet ({kind}); save a photo or map as an RGB or grey TIFF with 8 bits per colour, and heights as a Float32 TIFF with one band")
-}
-
-fn photometric_entry(bytes: &[u8], directory: usize, little: bool) -> Option<usize> {
-    const PHOTOMETRIC: u64 = 262;
-    const BIG_TIFF: u64 = 43;
-    let number = |at: usize, size: usize| {
-        let join = |whole: u64, byte: &u8| whole << 8 | u64::from(*byte);
-        let part = bytes.get(at..at.checked_add(size)?)?;
-        Some(if little { part.iter().rev().fold(0, join) } else { part.iter().fold(0, join) })
-    };
-    let (counted_in, entry, value) = if number(2, 2)? == BIG_TIFF { (8, 20, 12) } else { (2, 12, 8) };
-    let first = directory + counted_in;
-    let entries = usize::try_from(number(directory, counted_in)?).ok()?;
-    (first..bytes.len()).step_by(entry).take(entries).find(|at| number(*at, 2) == Some(PHOTOMETRIC)).map(|at| at + value)
-}
-
 fn turn_bits_stored_lowest_first(bytes: &mut [u8]) -> tiff::TiffResult<()> {
     use tiff::decoder::Decoder;
     use tiff::tags::{CompressionMethod, Tag};
@@ -80,61 +62,100 @@ fn turn_bits_stored_lowest_first(bytes: &mut [u8]) -> tiff::TiffResult<()> {
     Ok(())
 }
 
-fn numbers_instead_of_colours(bytes: &mut [u8]) -> tiff::TiffResult<Option<Vec<[u8; 3]>>> {
-    use tiff::decoder::Decoder;
-    use tiff::tags::{ByteOrder, PhotometricInterpretation, Tag};
-    let mut dec = Decoder::new(Cursor::new(&*bytes))?;
-    let [grey, coloured] = [PhotometricInterpretation::BlackIsZero, PhotometricInterpretation::RGBPalette].map(|kind| kind.to_u16());
-    let numbered = dec.find_tag_unsigned::<u16>(Tag::PhotometricInterpretation)?.is_some_and(|kind| [grey, coloured].contains(&kind)) && dec.find_tag_unsigned_vec::<u16>(Tag::BitsPerSample)?.is_none_or(|bits| bits.iter().all(|part| *part <= 8));
-    let Some(parts) = dec.find_tag_unsigned_vec::<u16>(Tag::ColorMap)?.filter(|_| numbered) else { return Ok(None) };
-    let little = dec.byte_order() == ByteOrder::LittleEndian;
-    let Some(at) = dec.ifd_pointer().and_then(|directory| photometric_entry(bytes, usize::try_from(directory.0).ok()?, little)) else { return Ok(None) };
-    bytes[at..at + 2].copy_from_slice(&if little { grey.to_le_bytes() } else { grey.to_be_bytes() });
-    let written_in_8_bits = parts.iter().all(|part| *part <= 255);
-    let shade = |part: u16| (if written_in_8_bits { part } else { part / 257 }) as u8;
-    let count = parts.len() / 3;
-    Ok(Some((0..count).map(|i| [parts[i], parts[count + i], parts[2 * count + i]].map(shade)).collect()))
+#[derive(Default)]
+struct EmptyCells {
+    replace: bool,
+    values: Vec<f64>,
+    counts: BTreeMap<u64, usize>,
+    range: Option<(f64, f64, usize)>,
 }
 
-fn rgb_of([y, cb, cr]: [u8; 3]) -> [u8; 3] {
-    let [y, cb, cr] = [f32::from(y), f32::from(cb) - 128.0, f32::from(cr) - 128.0];
-    [y + 1.402 * cr, y - 0.344_136 * cb - 0.714_136 * cr, y + 1.772 * cb].map(|part| part.round() as u8)
-}
-
-fn bands_side_by_side(dec: &mut tiff::decoder::Decoder<Cursor<Vec<u8>>>, bands: u16) -> tiff::TiffResult<tiff::decoder::DecodingResult> {
-    use tiff::decoder::DecodingResult;
-    const MOST_VALUES: u64 = 256 * 1024 * 1024;
-    let ((w, h), (wide, high)) = (dec.dimensions()?, dec.chunk_dimensions());
-    if u64::from(w) * u64::from(h) * u64::from(bands) > MOST_VALUES {
-        return Err(tiff::TiffError::LimitsExceeded);
-    }
-    let (across, down) = (w.div_ceil(wide), h.div_ceil(high));
-    let (w, bands) = (w as usize, usize::from(bands));
-    let mut together = vec![0; w * h as usize * bands];
-    for band in 0..bands {
-        for piece in 0..across * down {
-            let number = band as u32 * across * down + piece;
-            let columns = dec.chunk_data_dimensions(number).0 as usize;
-            let (left, top) = ((piece % across * wide) as usize, (piece / across * high) as usize);
-            let DecodingResult::U8(values) = dec.read_chunk(number)? else {
-                return Err(tiff::TiffError::FormatError(tiff::TiffFormatError::InconsistentSizesEncountered));
+impl EmptyCells {
+    fn from_command(option: Option<&str>) -> Result<Self, String> {
+        let Some(option) = option else { return Ok(Self::default()) };
+        let mut parts = option.split(';').map(str::trim).peekable();
+        let replace = parts.next_if(|p| p.eq_ignore_ascii_case("none")).is_some();
+        let mut values = Vec::new();
+        for part in parts {
+            let Some(value) = part.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()) else {
+                return Err(tr("Geef de lege waarde als getal, bijvoorbeeld NODATA=-9999, of gebruik NODATA=none om alle hoogten te behouden.", "Give the empty value as a number, for example NODATA=-9999, or use NODATA=none to keep all heights.").into());
             };
-            for (y, row) in values.chunks_exact(columns).take(h as usize - top).enumerate() {
-                let start = ((top + y) * w + left) * bands + band;
-                together[start..].iter_mut().step_by(bands).zip(row).for_each(|(to, from)| *to = *from);
-            }
+            values.push(value);
+        }
+        Ok(Self { replace, values, ..Self::default() })
+    }
+
+    fn use_file_marker(&mut self, value: Option<f64>) {
+        if !self.replace {
+            self.values.extend(value);
         }
     }
-    Ok(DecodingResult::U8(together))
+
+    const LISTED: usize = 5;
+
+    fn count(&mut self, value: f64, cells: usize) {
+        let (low, high, total) = self.range.get_or_insert((value, value, 0));
+        *low = low.min(value);
+        *high = high.max(value);
+        *total += cells;
+        if self.counts.len() > Self::LISTED {
+            return;
+        }
+        let key = if value == 0.0 { 0 } else if value.is_nan() { f64::NAN.to_bits() } else { value.to_bits() };
+        *self.counts.entry(key).or_default() += cells;
+    }
+
+    fn mask_and_report(&mut self, z: &mut [f32], path: &Path, chosen: Option<&str>, option: Option<&str>) -> String {
+        let mut zeros = 0;
+        if !self.replace {
+            for (marker, count) in terrain::likely_empty(z) {
+                if marker == 0.0 {
+                    zeros = count;
+                } else {
+                    for value in z.iter_mut().filter(|v| **v == marker) {
+                        *value = f32::NAN;
+                    }
+                    self.count(f64::from(marker), count);
+                }
+            }
+        }
+        let mut notes = Vec::new();
+        let printed = |marker: f64| match marker.abs() >= 1e30 {
+            true if f64::from(marker as f32) == marker => format!("{:e}", marker as f32),
+            true => format!("{marker:e}"),
+            false => marker.to_string(),
+        };
+        if let Some((low, high, total)) = self.range.filter(|_| self.counts.len() > Self::LISTED) {
+            let (lo, hi) = (printed(low), printed(high));
+            notes.push(crate::lang::tr_format!("{total} cellen met waarden van {lo} tot {hi} als leeg gelezen.", "Treated {total} cells with values from {lo} to {hi} as empty."));
+        } else {
+            for (&bits, count) in &self.counts {
+                let value = printed(f64::from_bits(bits));
+                notes.push(crate::lang::tr_format!("{count} cellen met waarde {value} als leeg gelezen.", "Treated {count} cells with value {value} as empty."));
+            }
+        }
+        let mut line = format!(">GIS_FILE \"{}\"", path.display());
+        if let Some(code) = chosen {
+            line.push_str(&format!(" {code}"));
+        }
+        if self.counts.keys().any(|&bits| f64::from_bits(bits).is_finite()) {
+            notes.push(crate::lang::tr_format!("Zijn dit echte hoogten? Lees alle waarden in met {line} NODATA=none", "Are these real heights? Keep all values with {line} NODATA=none"));
+        }
+        if zeros > 0 {
+            let other = option.map(|v| format!(";{v}")).unwrap_or_default();
+            notes.push(crate::lang::tr_format!("{zeros} cellen zijn precies 0 en tellen mee als hoogte. Zijn ze leeg? Gebruik {line} NODATA=0{other}", "Kept {zeros} cells at exactly 0 as heights. If they are empty, use {line} NODATA=0{other}"));
+        }
+        notes.join("\n")
+    }
 }
 
-fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>, settled: impl FnOnce(Statement) -> Result<Option<String>, String>) -> Result<Raster, String> {
+fn read_geotiff(mut bytes: Vec<u8>, empty: &mut EmptyCells, placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>, settled: impl FnOnce(Statement) -> Result<Option<String>, String>) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
-    use tiff::tags::{PlanarConfiguration, Tag};
+    use tiff::tags::{SampleFormat, Tag};
+    use geotiff::colour::{Colours, read_fault, too_large};
     use tiff::ColorType;
     let err = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     turn_bits_stored_lowest_first(&mut bytes).map_err(err)?;
-    let palette = numbers_instead_of_colours(&mut bytes).map_err(err)?;
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(err)?;
     let (w, h) = dec.dimensions().map_err(err)?;
     let keys = dec.get_tag_u64_vec(Tag::Unknown(geotiff::GEO_KEYS)).ok();
@@ -145,77 +166,47 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
         Some(own) => north_up(own.steps, own.corner, w, h).ok_or_else(turned_or_mirrored)?,
         None => placed_beside(w, h)?.ok_or(tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps"))?,
     };
-    let color = dec.colortype().map_err(unsupported_layout)?;
-    if !matches!(color, ColorType::Gray(1 | 2 | 4 | 8 | 16 | 32 | 64) | ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8)) {
-        return Err(unsupported_layout(format!("{color:?}")));
-    }
     const MOST_PIXELS: u64 = 256 * 1024 * 1024;
-    let too_large = || crate::lang::tr_format!("deze TIFF is te groot om in één keer te lezen ({w} bij {h} pixels); knip hem in een GIS-programma in delen of maak de pixels groter", "this TIFF is too large to read at once ({w} by {h} pixels); cut it into parts in a GIS program or make the pixels larger");
     if u64::from(w) * u64::from(h) > MOST_PIXELS {
-        return Err(too_large());
+        return Err(too_large(w, h));
     }
-    let bands_apart = color.num_samples() > 1 && dec.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(err)? == Some(PlanarConfiguration::Planar.to_u16());
-    let data = if bands_apart && color.bit_depth() == 8 { bands_side_by_side(&mut dec, color.num_samples()) } else { dec.read_image() }.map_err(|e| match e {
-        tiff::TiffError::LimitsExceeded => too_large(),
-        tiff::TiffError::UnsupportedError(kind) => unsupported_layout(kind),
-        other => err(other),
-    })?;
-    let kept_as_half = matches!(data, DecodingResult::F16(_));
-    let is_nodata = |v: f64| nodata.is_some_and(|n| v == n || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
-    let heights = |v: Vec<f64>| -> Result<Raster, String> {
-        let [x0, y0, x1, y1] = bbox;
-        let (cell, tall) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
-        if (cell - tall).abs() * h as f64 > cell / 2.0 {
-            return Err(crate::lang::tr_format!("dit hoogtemodel heeft cellen die niet vierkant zijn ({cell} bij {tall}); maak er in een GIS-programma eerst vierkante cellen van", "this elevation model has cells that are not square ({cell} by {tall}); resample it to square cells in a GIS program first"));
-        }
-        let z = v.into_iter().map(|v| if !v.is_finite() || is_nodata(v) || v.abs() > 1.0e5 { f32::NAN } else { v as f32 }).collect();
-        Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z, beside: None }, crs: crs.clone(), height_unit })
+    let heights = match dec.colortype() {
+        Ok(ColorType::Gray(16 | 32 | 64)) => true,
+        Ok(ColorType::Gray(8)) => dec.image_buffer_layout().map_err(err)?.sample_format == SampleFormat::Int,
+        _ => false,
     };
-    match (color, data) {
-        (ColorType::Gray(bits @ (1 | 2 | 4 | 8)), DecodingResult::U8(v)) => {
-            let (bits, most) = (usize::from(bits), 255u8 >> (8 - bits));
-            let row = (w as usize * bits).div_ceil(8);
-            let img = RgbaImage::from_fn(w, h, |x, y| {
-                let at = x as usize * bits;
-                let number = v[y as usize * row + at / 8] >> (8 - bits - at % 8) & most;
-                match &palette {
-                    Some(colours) => {
-                        let [r, g, b] = colours.get(usize::from(number)).copied().unwrap_or_default();
-                        Rgba([r, g, b, if is_nodata(f64::from(number)) { 0 } else { 255 }])
-                    }
-                    None => {
-                        let shade = number * (255 / most);
-                        Rgba([shade, shade, shade, 255])
-                    }
-                }
-            });
-            Ok(Raster::Image { img, bbox, crs })
-        }
-        (ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8), DecodingResult::U8(v)) => {
-            let (bands, pixels) = (usize::from(color.num_samples()), w as usize * h as usize);
-            if v.len() < bands * pixels {
-                return Err(unsupported_layout(format!("{color:?}")));
-            }
-            let img = RgbaImage::from_fn(w, h, |x, y| {
-                let pixel = y as usize * w as usize + x as usize;
-                let part = |band: usize| v[pixel * bands + band];
-                match color {
-                    ColorType::RGBA(_) => Rgba([0, 1, 2, 3].map(part)),
-                    ColorType::YCbCr(_) => {
-                        let [r, g, b] = rgb_of([0, 1, 2].map(part));
-                        Rgba([r, g, b, 255])
-                    }
-                    _ => Rgba([part(0), part(1), part(2), 255]),
-                }
-            });
-            Ok(Raster::Image { img, bbox, crs })
-        }
-        (ColorType::Gray(8 | 16 | 32 | 64), numbers) => heights(geotiff::values(numbers)?),
-        (c, _) => Err(unsupported_layout(format!("{c:?}"))),
+    if !heights {
+        let colours = Colours::of(&mut dec, 0, nodata)?;
+        let img = colours.whole(&mut dec)?;
+        return Ok(Raster::Image { img, bbox, crs });
     }
+    let data = dec.read_image().map_err(|e| read_fault(e, w, h))?;
+    let kept_as_half = matches!(data, DecodingResult::F16(_));
+    let kept_as_single = matches!(data, DecodingResult::F32(_));
+    empty.use_file_marker(nodata);
+    let v = geotiff::values(data)?;
+    let [x0, y0, x1, y1] = bbox;
+    let (cell, tall) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
+    if (cell - tall).abs() * h as f64 > cell / 2.0 {
+        return Err(crate::lang::tr_format!("dit hoogtemodel heeft cellen die niet vierkant zijn ({cell} bij {tall}); maak er in een GIS-programma eerst vierkante cellen van", "this elevation model has cells that are not square ({cell} by {tall}); resample it to square cells in a GIS program first"));
+    }
+    let z = v.into_iter().map(|v| {
+        let marked = empty.values.iter().any(|&n| v == n || (kept_as_single && v == f64::from(n as f32)) || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
+        if !v.is_finite() || marked || (!empty.replace && v.abs() > 1.0e5) {
+            empty.count(v, 1);
+            f32::NAN
+        } else {
+            v as f32
+        }
+    }).collect();
+    Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z, beside: None }, crs, height_unit })
 }
 
 pub fn read_asc(text: &str) -> Result<Grid, String> {
+    asc_grid(text, &mut EmptyCells::default())
+}
+
+fn asc_grid(text: &str, empty: &mut EmptyCells) -> Result<Grid, String> {
     let mut head = std::collections::HashMap::new();
     let mut lines = text.lines().peekable();
     while let Some(l) = lines.peek() {
@@ -247,14 +238,15 @@ pub fn read_asc(text: &str) -> Result<Grid, String> {
     if ![x0, y0, x0 + w as f64 * cell, y1].iter().all(|v| v.is_finite()) {
         return Err(crate::lang::tr("ASC: niet-eindige rasterbegrenzing", "ASC: the grid bounds are not finite").into());
     }
-    let nodata = head.get("nodata_value").copied();
+    empty.use_file_marker(head.get("nodata_value").copied());
     let mut z = Vec::new();
     for (i, token) in lines.flat_map(|l| l.split_whitespace()).enumerate() {
         if i >= count {
             return Err(crate::lang::tr_format!("ASC: meer dan {count} rasterwaarden", "ASC: more than {count} grid values"));
         }
         let value = token.parse::<f64>().map_err(|_| crate::lang::tr_format!("ASC: ongeldige rasterwaarde {}: '{token}'", "ASC: invalid grid value {}: '{token}'", i + 1))?;
-        if nodata.is_some_and(|n| n == value || (n.is_nan() && value.is_nan())) {
+        if empty.values.contains(&value) || (value.abs() >= 1e30 && empty.values.iter().any(|&v| v as f32 == value as f32 && (v as f32).is_finite())) || (value.is_nan() && head.get("nodata_value").is_some_and(|n| n.is_nan())) {
+            empty.count(value, 1);
             z.push(f32::NAN);
         } else if !value.is_finite() || !(value as f32).is_finite() {
             return Err(crate::lang::tr_format!("ASC: rasterwaarde {} is niet eindig of te groot", "ASC: grid value {} is not finite or too large", i + 1));
@@ -308,7 +300,7 @@ fn stated_in_or_beside(path: &Path, inside: Statement, asked: &Asked) -> Result<
     }
 }
 
-fn read(path: &Path, chosen: Option<&str>, asked: &Asked) -> Result<Raster, String> {
+fn read(path: &Path, chosen: Option<&str>, empty: &mut EmptyCells, asked: &Asked) -> Result<Raster, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let crs_of = |inside: Statement| match chosen {
         Some(code) => Ok(Some(super::crs::normalize(code))),
@@ -317,14 +309,14 @@ fn read(path: &Path, chosen: Option<&str>, asked: &Asked) -> Result<Raster, Stri
     match ext.as_str() {
         "tif" | "tiff" => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            match read_geotiff(bytes, |w, h| world_file(path, w, h), crs_of)? {
+            match read_geotiff(bytes, empty, |w, h| world_file(path, w, h), crs_of)? {
                 image @ Raster::Image { .. } => Ok(image),
                 Raster::Heights { grid, crs, height_unit } => Ok(Raster::Heights { grid, crs, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
             }
         }
         "asc" => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(Ok(None))?, height_unit: super::files::prj_height_unit(path) })
+            Ok(Raster::Heights { grid: asc_grid(&text, empty)?, crs: crs_of(Ok(None))?, height_unit: super::files::prj_height_unit(path) })
         }
         "jpg" | "jpeg" | "png" => {
             let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
@@ -358,19 +350,31 @@ fn typed(path: &Path) -> String {
     format!("GIS_RASTER_IMPORT \"{}\"", path.display())
 }
 
-pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, nodata: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let grids_only = tr("NODATA geldt alleen voor een hoogteraster in ASC of GeoTIFF. Laat NODATA weg voor dit bestand.", "NODATA applies only to ASC or GeoTIFF height grids. Remove NODATA for this file.");
     if super::pointcloud::is_point_file(path) {
+        if nodata.is_some() {
+            return Err(grids_only.into());
+        }
         return point_cloud(site, path, chosen, progress);
     }
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("raster").to_string();
     progress(crate::lang::tr_format!("{} lezen…", "Reading {}…", path.display()));
-    let raster = read(path, chosen, &Asked { typed: Some(&typed(path)), project: &site.crs })?;
+    let mut empty = EmptyCells::from_command(nodata)?;
+    let mut command = typed(path);
+    if let Some(value) = nodata {
+        command.push_str(&format!(" NODATA={value}"));
+    }
+    let raster = read(path, chosen, &mut empty, &Asked { typed: Some(&command), project: &site.crs })?;
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     match raster {
         Raster::Image { img, bbox, crs } => {
+            if nodata.is_some() {
+                return Err(grids_only.into());
+            }
             let known = crs.is_some();
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let placement = super::crs::Placement::start();
@@ -392,8 +396,25 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
             let known = crs.is_some();
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let unit = site.height_unit(height_unit, &crs);
-            grid.z.iter_mut().for_each(|z| *z = (f64::from(*z) * unit.metres) as f32);
-            Ok(with_assumption(heights(site, &grid, (known, &crs), &name, &bridge::file_source(path), &dir, f, progress)?, &unit))
+            let note = empty.mask_and_report(&mut grid.z, path, chosen, nodata);
+            for z in &mut grid.z {
+                *z = (f64::from(*z) * unit.metres) as f32;
+            }
+            let placed = heights(site, &grid, (known, &crs), &name, &bridge::file_source(path), &dir, f, progress);
+            let mut result = match placed {
+                Ok(summary) => with_assumption(summary, &unit),
+                Err(why) if !note.is_empty() => return Err(format!("{why}\n{note}")),
+                Err(why) => return Err(why),
+            };
+            if !note.is_empty() {
+                result.push_str(&format!("\n{note}"));
+            }
+            let has_terrain = || bridge::view_reader().and_then(|view| bridge::view_printed(&view))
+                .is_some_and(|entities| entities.iter().any(|(e, _)| crate::things::follow::terrain_input(e)));
+            if (nodata.is_some() || !empty.counts.is_empty()) && has_terrain() {
+                result.push_str(tr("\nEen bestaand terrein in deze tekening verandert niet vanzelf. Maak het opnieuw met de nieuwe hoogten.", "\nAn existing terrain in this drawing does not update automatically. Rebuild it with the new heights."));
+            }
+            Ok(result)
         }
     }
 }
@@ -737,9 +758,9 @@ mod tests {
         for name in ["photo.tfw", "ground.tfw"] {
             std::fs::write(dir.join(name), "0.5\n0\n0\n-0.5\n100000.25\n400099.75\n").unwrap();
         }
-        let Ok(Raster::Image { img, bbox, .. }) = read(&photo, None, &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the photo is not placed") };
+        let Ok(Raster::Image { img, bbox, .. }) = read(&photo, None, &mut EmptyCells::default(), &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the photo is not placed") };
         assert_eq!((img.get_pixel(0, 0).0, bbox), ([200, 100, 50, 255], [100000.0, 400099.5, 100001.0, 400100.0]));
-        let Ok(Raster::Heights { grid, .. }) = read(&ground, None, &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the heights are not placed") };
+        let Ok(Raster::Heights { grid, .. }) = read(&ground, None, &mut EmptyCells::default(), &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the heights are not placed") };
         assert_eq!((grid.x0, grid.y1, grid.cell, grid.at(1, 0)), (100000.0, 400100.0, 0.5, Some(4.5)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -761,7 +782,7 @@ mod tests {
                 picture.write_tag(Tag::ColorMap, &COLOURS[..]).unwrap();
             }
             picture.finish().unwrap();
-            let Ok(Raster::Image { img, .. }) = read_geotiff(file.into_inner(), |w, h| Ok(Some([0.0, 0.0, f64::from(w), f64::from(h)])), |_| Ok(None)) else { panic!("not read as a picture") };
+            let Ok(Raster::Image { img, .. }) = read_geotiff(file.into_inner(), &mut EmptyCells::default(), |w, h| Ok(Some([0.0, 0.0, f64::from(w), f64::from(h)])), |_| Ok(None)) else { panic!("not read as a picture") };
             img.pixels().map(|pixel| pixel.0).collect::<Vec<_>>()
         };
         let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);

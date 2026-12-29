@@ -25,11 +25,7 @@ struct Doc<'a> {
     vertices: Vec<[f64; 3]>,
 }
 
-pub(crate) fn crs_of(text: &str) -> super::files::Statement {
-    Ok(system_of(text)?.map(|c| super::crs::without_height(&c)))
-}
-
-pub(crate) fn system_of(text: &str) -> super::files::Statement {
+pub(crate) fn crs_of(text: &str) -> Result<super::files::Reference, super::files::Unresolved> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Header {
@@ -41,14 +37,14 @@ pub(crate) fn system_of(text: &str) -> super::files::Statement {
     let mut reader = serde_json::Deserializer::from_str(text);
     let header = Header::deserialize(&mut reader).map_err(|_| super::files::Unresolved::named(None, None))?;
     if let Some(reference) = header.metadata.get("referenceSystem") {
-        super::files::named_system(reference.as_str().unwrap_or_default())
+        super::files::city_reference(reference.as_str().unwrap_or_default())
     } else if let Some(reference) = header.reference {
-        super::files::named_system(&reference)
+        super::files::city_reference(&reference)
     } else if let Some(epsg) = header.metadata.get("epsg").or_else(|| (!header.epsg.is_null()).then_some(&header.epsg)) {
         let number = epsg.as_str().map(str::to_owned).unwrap_or_else(|| epsg.to_string());
-        super::files::named_system(&format!("EPSG:{number}"))
+        super::files::city_reference(&format!("EPSG:{number}"))
     } else {
-        Ok(None)
+        Ok(Default::default())
     }
 }
 
@@ -266,8 +262,8 @@ pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn
     parse_in(text, crs, keep, progress)
 }
 
-pub(super) fn parse_in(text: &str, crs: Option<String>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    let mut model = CityModel { crs, ..Default::default() };
+pub(super) fn parse_in(text: &str, reference: super::files::Reference, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+    let mut model = CityModel { crs: reference.code, height_system: reference.height, ..Default::default() };
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
     let (header_line, first) = lines.next().ok_or(crate::lang::tr("CityJSON: leeg bestand", "CityJSON: empty file"))?;
     let seq = serde_json::from_str::<Value>(first).is_ok_and(|v| v["type"] == "CityJSON") && lines.clone().next().is_some();

@@ -194,9 +194,8 @@ impl Technique for Reader {
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
         let lower = address.to_ascii_lowercase();
-        let tiles = address.contains("{z}") && address.contains("{x}") && (address.contains("{y}") || address.contains("{-y}"));
-        let heights = ["dem", "terrain", "elevation", "terrarium", "height", "hoogte"].iter().any(|w| lower.contains(w));
-        (tiles && heights).then(|| (address.to_owned(), Some("tiles".to_owned())))
+        let heights = lower.split(|c: char| !c.is_alphabetic()).any(|word| matches!(word, "dem" | "terrain" | "elevation" | "terrarium" | "height" | "hoogte"));
+        (super::xyz::is_template(address) && heights).then(|| (address.to_owned(), Some(super::xyz::TILES.to_owned())))
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {

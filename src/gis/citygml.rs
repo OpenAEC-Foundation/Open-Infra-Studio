@@ -327,13 +327,12 @@ fn first_attribute(xml: &str, name: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn crs_of(xml: &str) -> Result<(Option<String>, bool), super::files::Unresolved> {
-    let (code, north) = super::files::xml_system(xml)?;
-    Ok((code.map(|c| super::crs::without_height(&c)), north))
+pub(crate) fn crs_of(xml: &str) -> Result<super::files::Reference, super::files::Unresolved> {
+    super::files::xml_system(xml, true).map(super::files::Reference::for_city)
 }
 
-pub(crate) fn latitude_first(crs: Option<&str>, north: bool) -> Option<bool> {
-    crs.is_some_and(super::crs::is_geographic).then_some(north)
+pub(crate) fn latitude_first(reference: &super::files::Reference) -> Option<bool> {
+    reference.code.as_deref().is_some_and(super::crs::is_geographic).then_some(reference.north)
 }
 
 fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
@@ -438,13 +437,13 @@ fn walk(xml: &str, progress: &dyn Fn(String), each: &mut dyn FnMut(Node, usize) 
 }
 
 pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    let (crs, north) = crs_of(xml).map_err(|said| super::files::unread_warning("CityGML", &said))?;
-    parse_in(xml, crs, north, keep, progress)
+    let reference = crs_of(xml).map_err(|said| super::files::unread_warning("CityGML", &said))?;
+    parse_in(xml, reference, keep, progress)
 }
 
-fn parse_in(xml: &str, crs: Option<String>, north: bool, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    let latitude_first = latitude_first(crs.as_deref(), north);
-    let mut model = CityModel { crs, ..Default::default() };
+fn parse_in(xml: &str, reference: super::files::Reference, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+    let latitude_first = latitude_first(&reference);
+    let mut model = CityModel { crs: reference.code, height_system: reference.height, ..Default::default() };
     model.warnings = walk(xml, progress, &mut |o, fallback_dim| {
         let Some(found) = object(o, fallback_dim, latitude_first)? else { return Ok(false) };
         model.seen += 1;
@@ -475,13 +474,14 @@ pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Result<Option<&str>, &sup
     progress(crate::lang::tr_format!("{} lezen ({:.0} MB)…", "Reading {} ({:.0} MB)…", path.display(), size as f64 / 1e6));
     let text = super::http::decode_text(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     let json = text.trim_start().starts_with('{');
-    let system = if json { super::cityjson::system_of(&text).map(|c| (c, false)) } else { super::files::xml_system(&text) };
-    let height_system = system.as_ref().ok().and_then(|(code, _)| super::crs::vertical_part(code.as_deref()?)).map(str::to_owned);
-    let system = system.map(|(code, north)| (code.map(|c| super::crs::without_height(&c)), north));
-    let filter = keep(system.as_ref().map(|(c, _)| c.as_deref()))?;
-    let (crs, north) = system.unwrap_or_default();
-    let model = if json { super::cityjson::parse_in(&text, crs, &*filter, progress) } else { parse_in(&text, crs, north, &*filter, progress) }?;
-    Ok(CityModel { height_system, ..model })
+    let system = if json { super::cityjson::crs_of(&text) } else { crs_of(&text) };
+    let filter = keep(system.as_ref().map(|reference| reference.code.as_deref()))?;
+    let reference = system.unwrap_or_default();
+    if json {
+        super::cityjson::parse_in(&text, reference, &*filter, progress)
+    } else {
+        parse_in(&text, reference, &*filter, progress)
+    }
 }
 
 #[cfg(test)]
@@ -501,7 +501,7 @@ mod tests {
         text.replace_range(range, &format!("{bad}{good}"));
         assert_eq!(text.matches("srsName=").count(), 1);
 
-        let (scanned_crs, _) = crs_of(&text).unwrap();
+        let scanned_crs = crs_of(&text).unwrap().code;
         let parsed = parse(&text).unwrap();
         let path = std::env::temp_dir().join(format!("oi-citygml-crs-{label}-{}.gml", std::process::id()));
         std::fs::write(&path, &text).unwrap();
@@ -808,7 +808,7 @@ mod tests {
     #[test]
     fn citygml_accepts_single_quotes_and_whitespace_around_crs_attributes() {
         let text = BUILDING.replace("srsName=\"urn:ogc:def:crs:EPSG::2056\"", "srsName = 'urn:ogc:def:crs:EPSG::2056'");
-        assert_eq!(crs_of(&text).unwrap().0.as_deref(), Some("EPSG:2056"));
+        assert_eq!(crs_of(&text).unwrap().code.as_deref(), Some("EPSG:2056"));
         assert_eq!(parse(&text).unwrap().crs.as_deref(), Some("EPSG:2056"));
     }
 

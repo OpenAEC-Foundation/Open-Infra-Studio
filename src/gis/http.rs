@@ -55,7 +55,7 @@ impl Fetched {
     pub fn web_page(&self) -> Option<String> {
         const LONGEST: usize = 160;
         let text = String::from_utf8_lossy(&self.body[..self.body.len().min(1 << 16)]);
-        is_web_page(&text).then(|| without_tags(&text).chars().take(LONGEST).collect())
+        super::web::is_page(&text).then(|| without_tags(&text).chars().take(LONGEST).collect())
     }
 }
 
@@ -462,7 +462,14 @@ impl Place {
     }
 
     pub fn is_the_file_of(&self, other: &Place) -> bool {
-        self.path == other.path
+        self.path == other.path || self.id().is_some_and(|id| Some(id) == other.id())
+    }
+
+    pub fn id(&self) -> Option<FileId> {
+        let file = self.open().ok()?;
+        let (volume, index) = file_id(&file)?;
+        let created = file.metadata().ok()?.created().ok();
+        Some(FileId { volume, index, created })
     }
 
     pub fn open(&self) -> std::io::Result<std::fs::File> {
@@ -476,6 +483,32 @@ impl Place {
         }
         Ok(file)
     }
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+pub struct FileId {
+    volume: u64,
+    index: u64,
+    created: Option<std::time::SystemTime>,
+}
+
+#[cfg(unix)]
+fn file_id(file: &std::fs::File) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let data = file.metadata().ok()?;
+    (data.ino() != 0).then_some((data.dev(), data.ino()))
+}
+
+#[cfg(windows)]
+fn file_id(file: &std::fs::File) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    let mut data = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut data) } == 0 {
+        return None;
+    }
+    let index = (u64::from(data.nFileIndexHigh) << 32) | u64::from(data.nFileIndexLow);
+    (index != 0).then_some((u64::from(data.dwVolumeSerialNumber), index))
 }
 
 #[cfg(target_os = "linux")]
@@ -1258,16 +1291,11 @@ pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<
 
 const LARGEST_FIREWALL_PAGE: usize = 1 << 16;
 
-fn is_web_page(text: &str) -> bool {
-    let start: String = text.trim_start_matches('\u{feff}').trim_start().chars().take(14).collect::<String>().to_ascii_lowercase();
-    start.starts_with("<html") || start == "<!doctype html"
-}
-
 fn is_firewall_page(text: &str) -> bool {
     const SAID: [&str; 6] = ["url was rejected", "request blocked", "too many requests", "web page blocked", "you have been blocked", "incapsula incident"];
     const LONGEST: usize = 1500;
     const OPENING: usize = 240;
-    is_web_page(text) && {
+    super::web::is_page(text) && {
         let shown = without_tags(text).to_ascii_lowercase();
         let opening: String = shown.chars().take(OPENING).collect();
         shown.chars().count() <= LONGEST && SAID.iter().any(|said| opening.contains(said))

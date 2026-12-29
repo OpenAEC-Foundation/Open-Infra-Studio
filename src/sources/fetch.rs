@@ -208,6 +208,7 @@ pub enum Note {
     FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
+    SheetOrder { says: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -378,6 +379,13 @@ impl Delivery {
         Some(if absent.is_empty() { looked } else { format!("{looked} {} {named}{more}.", tr("Hier ernaast heeft de leverancier geen bestand:", "Beside the area the supplier has no file:")) })
     }
 
+    pub fn sheet_order(&self) -> Option<&str> {
+        self.notes.iter().find_map(|note| match note {
+            Note::SheetOrder { says } => Some(says.as_str()),
+            _ => None,
+        })
+    }
+
     pub fn earlier_companion(&self) -> Option<String> {
         self.notes.iter().find_map(|note| match note {
             Note::EarlierCompanion { says } => Some(says.clone()),
@@ -449,6 +457,8 @@ pub struct Offered {
     pub objects_in: Option<[f64; 4]>,
     #[serde(skip)]
     pub sheet: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub pixels: Option<crate::sources::techniques::geotiff::Pixels>,
     #[serde(skip)]
     pub cell: Option<f64>,
     pub fields: Vec<Field>,
@@ -813,6 +823,12 @@ impl Heard {
     }
 }
 
+#[derive(Default)]
+struct PageSilence {
+    misses: usize,
+    blocked: Option<Fault>,
+}
+
 pub struct Server<'a> {
     pub form: &'a Form,
     pub layer: &'a Layer,
@@ -829,6 +845,8 @@ pub struct Server<'a> {
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
     heard: RefCell<Option<Heard>>,
+    silent_pages: RefCell<HashMap<String, PageSilence>>,
+    pub(super) sheet_order: Cell<super::find::SheetOrder>,
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
@@ -874,6 +892,8 @@ impl<'a> Server<'a> {
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
             heard: RefCell::new(None),
+            silent_pages: RefCell::default(),
+            sheet_order: Cell::default(),
         }
     }
 
@@ -1240,7 +1260,16 @@ impl<'a> Server<'a> {
             }
             self.requests.set(self.requests.get() + 1);
             let error = match ask() {
-                Ok(answer) => return Ok(answer),
+                Ok(answer) => {
+                    let mut pages = self.silent_pages.borrow_mut();
+                    if !pages.is_empty() {
+                        let previous = http::origin(url).and_then(|host| pages.get_mut(&host));
+                        if let Some(page) = previous.filter(|p| p.misses < MISSES_THAT_ARE_SILENCE) {
+                            page.blocked = None;
+                        }
+                    }
+                    return Ok(answer);
+                }
                 Err(_) if (self.cancelled)() => return Err(Fault::Cancelled),
                 Err(error) => error,
             };
@@ -1249,7 +1278,15 @@ impl<'a> Server<'a> {
             }
             attempt += 1;
             if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
-                return Err(error.into());
+                let silent = error.unanswered && error.silence > LONGEST_SILENCE_WORTH_REPEATING;
+                let fault = Fault::from(error);
+                if let Some(host) = http::origin(url).filter(|_| silent) {
+                    let mut pages = self.silent_pages.borrow_mut();
+                    let page = pages.entry(host).or_default();
+                    page.misses += 1;
+                    page.blocked = Some(fault.clone());
+                }
+                return Err(fault);
             }
             self.wait(Duration::from_millis(250 << attempt))?;
         }
@@ -1358,7 +1395,11 @@ impl<'a> Server<'a> {
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))
+        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
+        if let Some(fault) = http::origin(&to).and_then(|host| self.silent_pages.borrow().get(&host)?.blocked.clone()) {
+            return Err(fault);
+        }
+        Ok(to)
     }
 }
 
@@ -1389,7 +1430,7 @@ fn beginning(text: &str) -> String {
 }
 
 pub fn askable<'a>(filters: &[&'a Filter]) -> Vec<&'a Filter> {
-    filters.iter().copied().filter(|f| f.op != Op::NotStartsWith).collect()
+    filters.iter().copied().filter(|f| !matches!(f.op, Op::NotStartsWith | Op::EndsWith)).collect()
 }
 
 fn sql(filter: &Filter) -> Option<String> {
@@ -1407,7 +1448,7 @@ fn sql(filter: &Filter) -> Option<String> {
         Op::Null => format!("{field} IS NULL"),
         Op::NotNull => format!("{field} IS NOT NULL"),
         Op::StartsWith => format!("({})", filter.beginnings().into_iter().map(|b| format!("{field} LIKE {}", beginning(b))).collect::<Vec<_>>().join(" OR ")),
-        Op::NotStartsWith => return None,
+        Op::NotStartsWith | Op::EndsWith => return None,
     })
 }
 
@@ -1452,6 +1493,7 @@ pub(crate) fn passes(filter: &Filter, raw: &Json) -> bool {
         Op::Greater => compare(value, raw) == Some(Ordering::Greater),
         Op::StartsWith => starts(),
         Op::NotStartsWith => !starts(),
+        Op::EndsWith => meaning::text(raw).is_some_and(|text| filter.beginnings().iter().any(|end| text.ends_with(end.trim_end()))),
     }
 }
 
@@ -1518,8 +1560,12 @@ fn number_by_own_id(features: &mut [Json]) -> Result<(), Note> {
     Ok(())
 }
 
+pub(super) fn own_id(feature: &Json) -> Option<String> {
+    meaning::text(&feature["id"]).filter(|id| !made_up_for_this_answer(id))
+}
+
 pub fn numbered(features: &[Json]) -> bool {
-    let ids: Vec<String> = features.iter().filter_map(|f| meaning::text(&f["id"])).filter(|id| !made_up_for_this_answer(id)).collect();
+    let ids: Vec<String> = features.iter().filter_map(own_id).collect();
     !ids.is_empty() && ids.len() == features.len() && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
 }
 
@@ -2295,6 +2341,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         }
     }
     notes.extend(session.notes());
+    notes.extend(server.sheet_order.get().note().map(|says| Note::SheetOrder { says }));
     let updated = match &form.updated {
         Some(by_form) => updated_by_form(&server, by_form).map_err(|error| notes.push(Note::UpdatedUnread { error: server.told(error) })).ok(),
         None => session.updated(),

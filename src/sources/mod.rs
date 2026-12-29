@@ -1,3 +1,4 @@
+pub mod answers;
 pub mod apart;
 pub mod beyond;
 mod catalogue;
@@ -13,6 +14,7 @@ pub mod gml;
 mod ground_draft;
 pub mod heights;
 pub mod image;
+mod image_draft;
 pub mod kind_help;
 pub mod measure;
 pub mod meaning;

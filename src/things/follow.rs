@@ -471,7 +471,7 @@ fn thing_of(e: &EntityType) -> Option<(Uuid, bool)> {
     crate::identity::part_of(e).filter(|_| record::carried_by(e)).map(|(thing, _)| (thing, false))
 }
 
-fn terrain_input(e: &EntityType) -> bool {
+pub(crate) fn terrain_input(e: &EntityType) -> bool {
     use crate::civiel::terrein::{terrain_status, TERRAIN_ID};
     matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_)) && terrain_status(e) == Some('B')
         || crate::object_data::fields(e).any(|(key, _)| matches!(key, "driehoeken" | TERRAIN_ID))

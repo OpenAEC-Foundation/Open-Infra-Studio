@@ -29,7 +29,7 @@ use crate::sources::detail::StandsThere;
 use crate::sources::fetch::{self, Area, Fault};
 use crate::sources::form::{Form, Identity, Part};
 use crate::sources::rounded::Rounded;
-use crate::sources::{meaning, series};
+use crate::sources::{meaning, own_file, series};
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -99,6 +99,7 @@ impl Item {
 
 struct Group {
     form: Form,
+    file: Option<crate::gis::http::Place>,
     layer: String,
     crs: String,
     position: String,
@@ -406,7 +407,7 @@ fn open(form: &Form) -> Form {
 
 fn unreachable(form: &Form, fault: &Fault) -> String {
     let what = match fault {
-        _ if crate::sources::own_file::is_name(&form.url) => tr("Dit bestand is niet te lezen.", "This file cannot be read."),
+        _ if own_file::is_name(&form.url) => tr("Dit bestand is niet te lezen.", "This file cannot be read."),
         Fault::Keyless(_) | Fault::Locked(_) => tr("De bron vraagt nu om een sleutel of om in te loggen. Vul de sleutel in op het paneel Bronnen of vraag de leverancier om toegang.", "The source now asks for a key or a login. Fill in the key on the Sources panel or ask the supplier for access."),
         Fault::Axes(_) => tr("De bron levert coördinaten in een ander stelsel of een andere asvolgorde dan het formulier zegt. Pas crs of axis_order in het formulier aan.", "The source delivers coordinates in another coordinate system or axis order than the form says. Correct crs or axis_order in the form."),
         Fault::Unreachable(_) | Fault::Answered { status: 404 | 410, .. } => tr("De bron is niet meer te bereiken op het adres in het formulier. Staat ze ergens anders, pas dan het adres in het formulier aan.", "The source can no longer be reached at the address in the form. If it moved, change the address in the form."),
@@ -807,6 +808,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
     let mut drawn = copies::Drawn { kinds: std::mem::take(&mut here.kinds), forms: std::mem::take(&mut here.forms), unreadable_forms: here.unreadable_forms.clone() };
     let by_name = if wanted.is_none() { crate::sources::detail::updated_by_name() } else { None };
     let mut notes: Vec<String> = unchecked.flatten().into_iter().chain(by_name).collect();
+    let mut source_notes = Vec::new();
     let mut named = |id: &str, layer: &str| -> Option<Result<Form, String>> {
         if let Some(f) = &file {
             return (f.id == id).then(|| Ok(f.clone()));
@@ -815,7 +817,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             Some(w) if w.split('@').next() != Some(id) => None,
             Some(w) if w.contains('@') => Some(drawn.form(w).cloned().ok_or_else(|| format!("{w} · {}", tr("dit formulier staat niet in de tekening", "this form is not in the drawing")))),
             _ => Some(drawn.now(id).map(|(form, why)| {
-                notes.extend(why.filter(|why| !notes.contains(why)));
+                source_notes.extend(why.filter(|why| !source_notes.contains(why)));
                 if form.meaning(layer).is_some() { form } else { drawn.latest(id).cloned().unwrap_or(form) }
             }).ok_or_else(|| drawn.unreadable_form(id).map_or_else(|| format!("{id} · {}", tr("het formulier staat niet in de tekening", "the form is not in the drawing")), cannot_read))),
         }
@@ -876,7 +878,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 }
             }
             let opened = open(&form);
-            notes.extend(crate::sources::own_file::said(&form).filter(|said| !notes.contains(said)));
+            let file = own_file::selected(&form);
+            notes.extend(own_file::said(&form).filter(|said| !notes.contains(said)));
             let mut features: Vec<Json> = Vec::new();
             let mut seen_text: HashSet<String> = HashSet::new();
             let (mut complete, mut crs_new, mut stored, mut at, mut updated) = (true, String::new(), None, String::new(), None);
@@ -1028,6 +1031,9 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             c.added.retain(|&j| news[j].identifier.as_ref().is_none_or(|id| !traced_ids.contains(id)));
             c.unmatched_new.retain(|&j| news[j].identifier.as_ref().is_none_or(|id| !traced_ids.contains(id)));
             if outcome.things.is_empty() && left.is_empty() {
+                if !without_position.is_empty() || nameless_without_position {
+                    return Err(format!("{form_id} · {}", tr("de bron levert rijen zonder leesbare positie en geen objecten met een leesbare positie in dit gebied. Controleer de geometrie of de coördinaten in de bron.", "the source contains rows without a readable position and no objects with a readable position in this area. Check the geometry or coordinates in the source.")));
+                }
                 return Err(format!("{form_id} · {} {} {}", tr("de bron leverde niets in dit gebied, terwijl de tekening er", "the source delivered nothing in this area, while the drawing holds"), objects(list.len()), tr("van heeft. Dat wijst op een ander adres, stelsel of gebied, niet op verdwenen objecten; controleer het formulier.", "of it. That points to another address, coordinate system or area, not to things that are gone; check the form.")));
             }
             notes.extend(outcome.without_start().into_iter().map(|(why, count)| format!("{form_id}: {}", why.says(count))));
@@ -1284,7 +1290,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 items.retain(|it| !(it.what == What::New && it.new.is_some_and(|j| beyond.contains(&j))));
             }
             let features = kept_features.into_iter().map(|feature| form.only_what_is_read(layer, feature)).collect();
-            Ok(Some(Group { form, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some() }))
+            Ok(Some(Group { form, file, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some() }))
         })();
         if cancelled() {
             return Err(place::cancelled_text());
@@ -1295,8 +1301,10 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
         }
     }
     if groups.is_empty() && !failed.is_empty() {
-        return Err(format!("{} {}", failed.join("\n"), tr("Er is niets bijgewerkt.", "Nothing was updated.")));
+        source_notes.extend(failed);
+        return Err(format!("{} {}", source_notes.join("\n"), tr("Er is niets bijgewerkt.", "Nothing was updated.")));
     }
+    notes.extend(source_notes);
     notes.extend(failed.into_iter().map(|e| format!("{}: {e}", tr("niet bekeken, dus gelaten zoals het is", "not looked at, so left as it is"))));
     if groups.is_empty() {
         return Err(format!("{} · {}", wanted.unwrap_or_default(), tr("geen objecten uit dit formulier in de tekening", "no objects from this form in the drawing")));
@@ -2161,6 +2169,9 @@ fn take_over(first: &FirstLook<Look>, a: &Args) -> Result<(Json, String), String
     let Said { choice, source_wins, let_go, gone_too } = Said::of(look, a)?;
     let mut here = Here::read()?;
     let unchanged = first.still_shows(here.content()?);
+    if look.groups.iter().any(|g| g.file != own_file::selected(&g.form)) {
+        return Err(tr("Het aangewezen bestand is veranderd sinds je keek. Kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The file selection changed since you looked. Look again with GIS_UPDATE. Nothing was updated.").into());
+    }
     let brought_by = |groups: &mut dyn Iterator<Item = &Group>| groups.fold(Kinds::default(), |brought, group| brought.beneath(group.form.kinds.clone()));
     here.kinds = std::mem::take(&mut here.kinds).beneath(brought_by(&mut look.groups.iter()));
     let read_ms = started.elapsed().as_millis() as u64;
@@ -2293,7 +2304,9 @@ fn take_over(first: &FirstLook<Look>, a: &Args) -> Result<(Json, String), String
     let reader_needed = copies::reader_needed(&form_records);
     puts.extend(form_records.into_iter().map(|named| (path(copies::FORM_PATH), named)));
     for form in taken_from.iter().map(|at| &look.groups[*at].form) {
-        copies::remember_own_file(form, here.form(&form.key()))?;
+        if let Some((at, name, entries)) = copies::remember_own_file(form, here.form(&form.key()))? {
+            puts.push((at, (name, entries)));
+        }
     }
     let brought = brought_by(&mut taken_from.iter().map(|at| &look.groups[*at]));
     let mut referenced: HashSet<Uuid> = HashSet::new();
@@ -2441,7 +2454,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         }
         let feature = form.only_what_is_read(&layer, feature);
-        let g = Group { form: form.clone(), layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false };
+        let g = Group { form: form.clone(), file: None, layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
         let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &Borders::new(&site, here.unit_factor), view)?;

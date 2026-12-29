@@ -18,7 +18,7 @@ use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, ToldTwice, flat};
-use crate::sources::form::{AxisOrder, Filter};
+use crate::sources::form::{AxisOrder, Filter, OWN_ID};
 use crate::sources::find::{is_not_there_yet, Finder, Found, Patience};
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
@@ -595,7 +595,7 @@ fn feature_json(f: Feature) -> Json {
     json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
 }
 
-pub(super) fn shape_in_words(text: &str) -> Option<Json> {
+pub(in crate::sources) fn shape_in_words(text: &str) -> Option<Json> {
     let mut feature = Feature::default();
     files::wkt(text, &mut feature).then(|| feature_json(feature)["geometry"].take())
 }
@@ -707,8 +707,8 @@ fn whole(path: &Path, size: u64) -> Result<String, String> {
     Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
 }
 
-fn height_system(code: &str) -> Option<String> {
-    crs::vertical_part(code).or_else(|| crs::is_above_the_ellipsoid(code).then_some(code)).map(str::to_owned)
+fn heights_of(stated: &files::Reference) -> Option<String> {
+    stated.height.clone().or_else(|| stated.code.clone().filter(|code| crs::is_above_the_ellipsoid(code)))
 }
 
 fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
@@ -741,14 +741,14 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 Some(member) => files::geojson_system(&member),
                 None if form_crs.is_some() => Ok(None),
                 None => {
-                    let mut extent = None;
+                    let mut range = files::GeoJsonRange::default();
+                    let mut number = 0;
                     stream(&layer.path, &mut |feature| {
-                        if let Some(b) = bounds(&feature["geometry"]) {
-                            extent = Some(extent.map_or(b, |a| around_both(a, b)));
-                        }
+                        number += 1;
+                        each_point(&feature["geometry"], &mut |point| range.point(number, point));
                         true
                     })?;
-                    files::geojson_default(extent, server.area.as_ref().map(|a| (a.crs.as_str(), a.bbox)))
+                    range.system(server.area.as_ref().map(|a| (a.crs.as_str(), a.bbox)))
                 }
             };
             plain(Source::Stream { path: layer.path.clone() }, system(stated)?)
@@ -756,25 +756,24 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         (CITYGML | CITYJSON, _) => {
             let text = whole(&layer.path, size)?;
             let (read, stated) = if ext == CITYGML {
-                let stated = files::xml_system(&text);
+                let stated = citygml::crs_of(&text);
                 let as_the_file_says = stated.as_ref().ok().filter(|_| server.form.axis_order == AxisOrder::Auto);
-                let latitude_first = as_the_file_says.and_then(|(code, north)| citygml::latitude_first(code.as_deref(), *north));
-                (citygml::wholes(&text, latitude_first)?, stated.map(|(code, _)| code))
+                (citygml::wholes(&text, as_the_file_says.and_then(citygml::latitude_first))?, stated)
             } else {
-                (cityjson::wholes(&text)?, cityjson::system_of(&text))
+                (cityjson::wholes(&text)?, cityjson::crs_of(&text))
             };
             let unread = read.unread as u64;
             let north_first = server.north_first(false);
-            let heights = stated.as_ref().ok().and_then(|code| height_system(code.as_deref()?));
-            let crs = system(stated.map(|code| code.map(|code| crs::without_height(&code))))?;
+            let heights = stated.as_ref().ok().and_then(heights_of);
+            let crs = system(stated.map(|reference| reference.code))?;
             let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
             Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
-            let stated = files::xml_system(&text);
-            let north_first = stated.as_ref().is_ok_and(|(_, north)| *north);
-            let code = system(stated.map(|(code, _)| code))?;
+            let stated = files::xml_system(&text, false);
+            let north_first = stated.as_ref().is_ok_and(|reference| reference.north);
+            let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read(&text, &metres, server.shape())?;
             Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None })
@@ -1002,7 +1001,10 @@ pub(super) struct Nowhere {
 
 impl Nowhere {
     pub fn see(&mut self, server: &Server, feature: &Json) {
-        let row = server.flat(feature["properties"].as_object().cloned().unwrap_or_default());
+        let mut row = server.flat(feature["properties"].as_object().cloned().unwrap_or_default());
+        if let Some(id) = fetch::own_id(feature) {
+            row.insert(OWN_ID.into(), Json::String(id));
+        }
         let filled = || row.iter().find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value)?)));
         let identifier = meaning::identifier_of(server.form, &server.layer.name, &json!({"properties": row}));
         self.rows += 1;

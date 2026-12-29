@@ -772,16 +772,8 @@ impl InteractiveCommand for SlopeSideCmd {
         let (side, h) = (best.1, self.handle);
         job_after_pick(tr("Talud", "Slope"), move |p| {
             let o = grading::design_options(&civiel::settings(), false);
-            let req = grading::SlopeRequest {
-                source: grading::Source::Handle(h),
-                side,
-                to: grading::SlopeTo::Ground { cut: DEFAULT_CUT, fill: DEFAULT_FILL, reach: 50.0 },
-                level: None,
-                step: 1.0,
-                name: None,
-                join: true,
-            };
-            grading::slope(&o, req, p)
+            let args = Args::of(&[("ZIJDE", if side > 0.0 { "RECHTS" } else { "LINKS" }.into())]);
+            draw_slope(o, grading::Source::Handle(h), args, p)
         });
         CommandStep::Done
     }
@@ -953,34 +945,91 @@ fn yes(v: Option<&str>) -> Option<bool> {
     v.map(|v| matches!(v.to_ascii_lowercase().as_str(), "ja" | "yes" | "1" | "true" | "aan" | "on"))
 }
 
+fn draw_feature(mut o: civiel::CivielOptions, source: grading::Source, given: Args, scripted: bool, progress: &dyn Fn(String)) -> Result<String, String> {
+    let input = grading::prepare(&mut o, source, given, grading::LineUse::Feature)?;
+    let args = &input.args;
+    let surface = match args.str("OPPERVLAK").or(args.str("HOOGTE")).map(|s| s.to_ascii_uppercase()) {
+        Some(s) if s == "N" || s == "ONTWERP" => 'N',
+        _ => 'B',
+    };
+    let heights = if let Some(start) = args.f64("START")? {
+        grading::Heights::Grades { start, grades: args.list("HELLING")?.unwrap_or_default() }
+    } else if let Some(p) = args.str("PEILEN") {
+        grading::Heights::Levels(p.to_string())
+    } else if matches!(args.str("HOOGTE").map(|s| s.to_ascii_uppercase()).as_deref(), Some("EIGEN" | "LIJN" | "OWN")) {
+        grading::Heights::Own
+    } else {
+        grading::Heights::Surface(surface)
+    };
+    let step = match args.str("TUSSENPUNTEN") {
+        Some(v) if grading::number(v).is_ok() => grading::number(v)?,
+        v => if yes(v).unwrap_or(!scripted) { o.step } else { 0.0 },
+    };
+    let req = grading::FeatureRequest { heights, step, closed: yes(args.str("GESLOTEN")) };
+    grading::feature_line(&o, input, req, progress)
+}
+
+fn draw_plateau(mut o: civiel::CivielOptions, source: grading::Source, given: Args, default_level: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let input = grading::prepare(&mut o, source, given, grading::LineUse::Plateau)?;
+    let args = &input.args;
+    let ratio = |k: &str| args.str(k).map(grading::parse_ratio).transpose();
+    let fall = grading::plateau_fall(args)?;
+    let both = ratio("TALUD")?;
+    let req = grading::PlateauRequest {
+        level: args.f64("PEIL")?,
+        default_level,
+        fall,
+        reference: args.points("PEILPUNT")?.and_then(|p| p.first().copied()),
+        cut: ratio("TALUD_AF")?.or(both).unwrap_or(DEFAULT_CUT),
+        fill: ratio("TALUD_OP")?.or(both).unwrap_or(DEFAULT_FILL),
+        reach: args.f64("REIKWIJDTE")?.unwrap_or(50.0).max(1.0),
+        step: args.f64("STAP")?.unwrap_or(1.0).max(0.05),
+        join: yes(args.str("SAMENVOEGEN")).unwrap_or(true),
+    };
+    grading::plateau(&o, input, req, progress)
+}
+
+fn draw_slope(mut o: civiel::CivielOptions, source: grading::Source, given: Args, progress: &dyn Fn(String)) -> Result<String, String> {
+    let input = grading::prepare(&mut o, source, given, grading::LineUse::Slope)?;
+    let args = &input.args;
+    let ratio = |k: &str| args.str(k).map(grading::parse_ratio).transpose();
+    let side = args.str("ZIJDE").map(grading::slope_side).transpose()?.unwrap_or(1.0);
+    let n = ratio("TALUD")?;
+    let width = args.f64("BREEDTE")?.or(args.f64("AFSTAND")?);
+    let to = match args.str("NAAR").map(|s| s.to_ascii_uppercase()) {
+        Some(s) if s == "AFSTAND" || s == "BREEDTE" || (s.is_empty() && width.is_some()) => grading::SlopeTo::Width {
+            width: width.ok_or("NAAR=AFSTAND: BREEDTE=<m>")?,
+            n: n.unwrap_or(DEFAULT_FILL),
+            up: matches!(args.str("RICHTING").map(|s| s.to_ascii_uppercase()).as_deref(), Some("OP" | "UP")),
+        },
+        Some(s) if s == "PEIL" => grading::SlopeTo::Level { z: args.f64("PEIL")?.ok_or("NAAR=PEIL: PEIL=<m>")?, n: n.unwrap_or(DEFAULT_FILL) },
+        None if width.is_some() => grading::SlopeTo::Width { width: width.unwrap(), n: n.unwrap_or(DEFAULT_FILL), up: matches!(args.str("RICHTING").map(|s| s.to_ascii_uppercase()).as_deref(), Some("OP" | "UP")) },
+        None | Some(_) => grading::SlopeTo::Ground {
+            cut: ratio("TALUD_AF")?.or(n).unwrap_or(DEFAULT_CUT),
+            fill: ratio("TALUD_OP")?.or(n).unwrap_or(DEFAULT_FILL),
+            reach: args.f64("REIKWIJDTE")?.unwrap_or(50.0).max(1.0),
+        },
+    };
+    let req = grading::SlopeRequest {
+        side,
+        to,
+        level: args.f64("RANDPEIL")?,
+        step: args.f64("STAP")?.unwrap_or(1.0).max(0.05),
+        join: yes(args.str("SAMENVOEGEN")).unwrap_or(true),
+    };
+    grading::slope(&o, input, req, progress)
+}
+
 fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<bool, String> {
     let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let keep_status = args.str("STATUS").is_some();
-    let ratio = |k: &str| args.str(k).map(grading::parse_ratio).transpose();
     match verb {
         "CIV_FEATURE_LINE" => {
             let o = grading::design_options(&args.apply(&base, &["LIJN", "PUNTEN", "HOOGTE", "OPPERVLAK", "START", "HELLING", "PEILEN", "TUSSENPUNTEN", "NAAM", "GESLOTEN"])?, keep_status);
             let source = grading_source(args, "LIJN")?;
-            let surface = match args.str("OPPERVLAK").or(args.str("HOOGTE")).map(|s| s.to_ascii_uppercase()) {
-                Some(s) if s == "N" || s == "ONTWERP" => 'N',
-                _ => 'B',
-            };
-            let heights = if let Some(start) = args.f64("START")? {
-                grading::Heights::Grades { start, grades: args.list("HELLING")?.unwrap_or_default() }
-            } else if let Some(p) = args.str("PEILEN") {
-                grading::Heights::Levels(p.to_string())
-            } else if matches!(args.str("HOOGTE").map(|s| s.to_ascii_uppercase()).as_deref(), Some("EIGEN" | "LIJN" | "OWN")) {
-                grading::Heights::Own
-            } else {
-                grading::Heights::Surface(surface)
-            };
-            let step = match args.str("TUSSENPUNTEN") {
-                Some(v) if grading::number(v).is_ok() => grading::number(v)?,
-                v => if yes(v).unwrap_or(!scripted) { o.step } else { 0.0 },
-            };
-            let req = grading::FeatureRequest { source, heights, step, name: args.str("NAAM").map(str::to_string), closed: yes(args.str("GESLOTEN")) };
-            job(host, tr("Kantlijn", "Feature line"), id, move |p| grading::feature_line(&o, req, p));
+            let args = args.clone();
+            job(host, tr("Kantlijn", "Feature line"), id, move |p| draw_feature(o, source, args, scripted, p));
         }
         "CIV_FEATURE_LINE_LEVEL" | "CIV_FEATURE_LINE_RAISE" | "CIV_FEATURE_LINE_POINT" | "CIV_FEATURE_LINE_GRADE" => {
             let o = args.apply(&base, &["KANTLIJN", "LIJN", "PUNT", "BIJ", "Z", "DZ", "VAN", "TOT", "HELLING"])?;
@@ -1012,32 +1061,8 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
         "CIV_PLATEAU" => {
             let o = grading::design_options(&args.apply(&base, &["LIJN", "PUNTEN", "AFSCHOT", "RICHTING", "PEILPUNT", "TALUD", "TALUD_AF", "TALUD_OP", "REIKWIJDTE", "NAAM", "SAMENVOEGEN"])?, keep_status);
             let source = grading_source(args, "LIJN")?;
-            let fall = match args.str("AFSCHOT") {
-                None => None,
-                Some(v) => {
-                    let (pct, dir) = match v.split_once(';') {
-                        Some((a, b)) => (a, Some(b)),
-                        None => (v, args.str("RICHTING")),
-                    };
-                    let dir = dir.ok_or(tr("AFSCHOT: geef RICHTING=N|NO|O|ZO|Z|ZW|W|NW|<graden>", "AFSCHOT: give RICHTING=N|NE|E|SE|S|SW|W|NW|<degrees>"))?;
-                    Some((grading::number(pct)?, grading::parse_bearing(dir)?))
-                }
-            };
-            let both = ratio("TALUD")?;
-            let req = grading::PlateauRequest {
-                source,
-                level: args.f64("PEIL")?,
-                default_level: (!scripted).then_some(base.level),
-                fall,
-                reference: args.points("PEILPUNT")?.and_then(|p| p.first().copied()),
-                cut: ratio("TALUD_AF")?.or(both).unwrap_or(DEFAULT_CUT),
-                fill: ratio("TALUD_OP")?.or(both).unwrap_or(DEFAULT_FILL),
-                reach: args.f64("REIKWIJDTE")?.unwrap_or(50.0).max(1.0),
-                step: if args.str("STAP").is_some() { o.step } else { 1.0 },
-                name: args.str("NAAM").map(str::to_string),
-                join: yes(args.str("SAMENVOEGEN")).unwrap_or(true),
-            };
-            job(host, tr("Plateau", "Plateau"), id, move |p| grading::plateau(&o, req, p));
+            let args = args.clone();
+            job(host, tr("Plateau", "Plateau"), id, move |p| draw_plateau(o, source, args, (!scripted).then_some(base.level), p));
         }
         "CIV_SLOPE" => {
             let o = grading::design_options(&args.apply(&base, &["LIJN", "PUNTEN", "ZIJDE", "NAAR", "TALUD", "TALUD_AF", "TALUD_OP", "BREEDTE", "RICHTING", "RANDPEIL", "REIKWIJDTE", "NAAM", "SAMENVOEGEN"])?, keep_status);
@@ -1051,38 +1076,8 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
                 bridge::start_interactive(host, Box::new(SlopeSideCmd { line: line.pts, handle: sel[0] }));
                 return Ok(true);
             }
-            let side = match args.str("ZIJDE").map(|s| s.to_ascii_uppercase()) {
-                None => 1.0,
-                Some(s) if s.starts_with('R') => 1.0,
-                Some(s) if s.starts_with('L') => -1.0,
-                Some(_) => return Err(tr("ZIJDE: LINKS of RECHTS", "ZIJDE: LINKS or RECHTS").into()),
-            };
-            let n = ratio("TALUD")?;
-            let width = args.f64("BREEDTE")?.or(args.f64("AFSTAND")?);
-            let to = match args.str("NAAR").map(|s| s.to_ascii_uppercase()) {
-                Some(s) if s == "AFSTAND" || s == "BREEDTE" || (s.is_empty() && width.is_some()) => grading::SlopeTo::Width {
-                    width: width.ok_or("NAAR=AFSTAND: BREEDTE=<m>")?,
-                    n: n.unwrap_or(DEFAULT_FILL),
-                    up: matches!(args.str("RICHTING").map(|s| s.to_ascii_uppercase()).as_deref(), Some("OP" | "UP")),
-                },
-                Some(s) if s == "PEIL" => grading::SlopeTo::Level { z: args.f64("PEIL")?.ok_or("NAAR=PEIL: PEIL=<m>")?, n: n.unwrap_or(DEFAULT_FILL) },
-                None if width.is_some() => grading::SlopeTo::Width { width: width.unwrap(), n: n.unwrap_or(DEFAULT_FILL), up: matches!(args.str("RICHTING").map(|s| s.to_ascii_uppercase()).as_deref(), Some("OP" | "UP")) },
-                None | Some(_) => grading::SlopeTo::Ground {
-                    cut: ratio("TALUD_AF")?.or(n).unwrap_or(DEFAULT_CUT),
-                    fill: ratio("TALUD_OP")?.or(n).unwrap_or(DEFAULT_FILL),
-                    reach: args.f64("REIKWIJDTE")?.unwrap_or(50.0).max(1.0),
-                },
-            };
-            let req = grading::SlopeRequest {
-                source,
-                side,
-                to,
-                level: args.f64("RANDPEIL")?,
-                step: if args.str("STAP").is_some() { o.step } else { 1.0 },
-                name: args.str("NAAM").map(str::to_string),
-                join: yes(args.str("SAMENVOEGEN")).unwrap_or(true),
-            };
-            job(host, tr("Talud", "Slope"), id, move |p| grading::slope(&o, req, p));
+            let args = args.clone();
+            job(host, tr("Talud", "Slope"), id, move |p| draw_slope(o, source, args, p));
         }
         "CIV_VOLUME_TIN" | "CIV_VOLUME" if verb == "CIV_VOLUME_TIN" || args.str("BASIS").is_some_and(|b| b.eq_ignore_ascii_case("TIN")) => {
             let o = args.apply(&base, &["BASIS", "ONTWERP", "GROND", "LOSFACTOR", "VERDICHTING", "VERGELIJK", "KAART"])?;
@@ -1129,8 +1124,8 @@ fn run_grading(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::
             job(host, tr("Grondbalans", "Mass haul"), id, move |p| massa::mass_haul_diagram(&o, req, p));
         }
         "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GRADING") || w.eq_ignore_ascii_case("GRONDWERK")) => bridge::tell(host, tr(
-            "[Open Infra — Grondwerk] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|O|Z|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (of CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
-            "[Open Infra — Grading] CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|E|S|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (or CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
+            "[Open Infra — Grondwerk] Op dezelfde lijn herzie je de kantlijn, het plateau of het talud aan dezelfde kant. Naam en weggelaten instellingen blijven behouden. CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|O|Z|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (of CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
+            "[Open Infra — Grading] Reusing a line revises its feature line, plateau or slope on that side. The name and omitted settings stay the same. CIV_FEATURE_LINE [LIJN=|PUNTEN=x,y[,z];…] [HOOGTE=MAAIVELD|ONTWERP|EIGEN] [START= HELLING=%;%] [PEILEN=z;;z | n:z;…] [TUSSENPUNTEN=ja|<m>] [NAAM=];              CIV_FEATURE_LINE_LEVEL KANTLIJN= PUNT=|BIJ=x,y Z=; CIV_FEATURE_LINE_RAISE KANTLIJN= DZ=; CIV_FEATURE_LINE_POINT KANTLIJN= BIJ=x,y [Z=]; CIV_FEATURE_LINE_GRADE KANTLIJN= VAN= TOT= [HELLING=%];              CIV_PLATEAU [LIJN=|PUNTEN=] PEIL= [AFSCHOT=% RICHTING=N|E|S|W|…] [PEILPUNT=x,y] [TALUD_AF=1:n] [TALUD_OP=1:n] [REIKWIJDTE=] [SAMENVOEGEN=nee];              CIV_SLOPE [LIJN=|PUNTEN=] [ZIJDE=LINKS|RECHTS] [NAAR=MAAIVELD|AFSTAND|PEIL] [TALUD=1:n] [BREEDTE=] [PEIL=] [RICHTING=OP|AF] [RANDPEIL=];              CIV_VOLUME BASIS=TIN (or CIV_VOLUME_TIN) [ONTWERP=BOUWRIJP|PEIL] [GROND=<handle>] [LOSFACTOR=] [VERDICHTING=] [BANDEN=] [KAART=nee] [VERGELIJK=ja];              CIV_MASS_HAUL [AS=] [BRON=AUTO|CORRIDOR|TIN] [CSV=] [FACTOR=] [HERGEBRUIK=%] [VRIJ=m] [FREQUENTIE=] [PLAATS=x,y].",
         )),
         _ => return Ok(false),
     }
@@ -1462,12 +1457,21 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
     let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let opt = |own: &[&str]| args.apply(&base, own);
+    let unexpected = |words: &[String]| format!("{} «{}».", tr("Onverwacht argument:", "Unexpected argument:"), words.join(" "));
+    let cloud_options = |own: &[&str], source: Option<&civiel::puntenwolk::Invoer>| match source {
+        Some(civiel::puntenwolk::Invoer::Bestand(file)) => args.file_options(&base, &file.to_string_lossy(), own),
+        _ if !args.words.is_empty() => Err(unexpected(&args.words)),
+        _ => opt(own),
+    };
     let keeping_profile_scale = |own: &[&str]| -> Result<_, String> {
         let o = opt(own)?;
         let exaggeration = args.str("OVERHOGING").map(|_| o.exaggeration);
         Ok((o, exaggeration))
     };
     let path = || args.words.iter().find(|w| !open_infra::gis::crs::is_code(w) && (!w.contains(',') || std::path::Path::new(w).exists())).cloned();
+    if matches!(verb, "CIV_POINTS_IMPORT" | "CIV_SEWER_IMPORT" | "CIV_KLIC3D") && args.words.len() > 1 {
+        return Err(unexpected(&args.words[1..]));
+    }
     if run_grading(host, verb, args, id.clone())? {
         return Ok(());
     }
@@ -1527,7 +1531,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 return Err(tr(&format!("geef een bestand: {verb} <pad> (of kies via de knop in het lint)"), &format!("give a file: {verb} <path> (or choose one with the ribbon button)")).to_string());
             };
             if verb == "CIV_LANDXML" {
-                let o = opt(&["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
+                let o = args.file_options(&base, &file, &["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
                 let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
                 let design: Vec<String> = args.str("ONTWERP").map(|v| v.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
                 let ribbon = args.str("VRAAG").is_some_and(|v| v.eq_ignore_ascii_case("JA")) && id.is_none();
@@ -1585,9 +1589,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let mut own = vec!["BRON", "LAAG", "ROLLEN", "CODETABEL", "VERVANGT", "BOVEN", "ONDER"];
             own.extend(civiel::puntenwolk::TinVraag::ARGS);
             own.extend(["LARGE", "GROOT", "RESOLUTION", "RESOLUTIE"]);
-            let mut o = opt(&own)?;
             let resolution = if open_infra::sources::heights::any_form() { open_infra::sources::image::resolution(args)? } else { None };
-            o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let large = open_infra::sources::image::large(args);
             let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
             let source = match args.str("BRON").map(|s| s.to_ascii_uppercase()) {
@@ -1609,6 +1611,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     _ => return Err(tr("BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK of AUTO (of LAAG=<laagnaam>)", "BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK or AUTO (or LAAG=<layer name>)").into()),
                 },
             };
+            let mut o = cloud_options(&own, match &source {
+                terrein::TinSource::Puntenwolk(cloud) => Some(&cloud.invoer),
+                _ => None,
+            })?;
+            o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let source = source.with_roles(args.str("ROLLEN"), args.str("CODETABEL"))?;
             job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create(&o, source, large, &choice, p));
         }
@@ -1677,8 +1684,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_LONG_PROFILE" | "CIV_CROSS_SECTIONS" if scripted => {
             let mut own = vec!["AS", "PLAATS"];
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
-            let mut o = opt(&own)?;
-            o.puntenwolk = civiel::puntenwolk::Grondbron::from_args(args)?;
+            let cloud = civiel::puntenwolk::Grondbron::from_args(args)?;
+            let mut o = cloud_options(&own, cloud.as_ref().map(|g| &g.invoer))?;
+            o.puntenwolk = cloud;
             o.grond = civiel::GivenGround::from_args(args);
             let (h, at) = (args.handle("AS")?, place_arg(args)?);
             if verb == "CIV_LONG_PROFILE" {
@@ -1852,7 +1860,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let Some(file) = path() else {
                 return Err(tr("geef een bestand: CIV_CITYGML <pad> [EPSG:code] [STIJL=mooi|maquette|nlcs] (of kies via de knop in het lint)", "give a file: CIV_CITYGML <path> [EPSG:code] [STIJL=mooi|maquette|nlcs] (or choose one with the ribbon button)").into());
             };
-            let o = opt(&["STIJL", "KLEUR"])?;
+            let o = args.file_options(&base, &file, &["STIJL", "KLEUR"])?;
             let style = bag_style(args)?;
             job(host, "CityGML", id, move |p| civiel::model3d::citygml(&o, std::path::Path::new(&file), style, p));
         }
@@ -1975,21 +1983,21 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, label, id, move |p| civiel::hydrologie::catchment(&o, req, p));
         }
         "CIV_POINT_CLOUD_TIN" | "CIV_POINT_CLOUD_FILE" => {
-            let o = opt(civiel::puntenwolk::TinVraag::ARGS)?;
             let mut v = civiel::puntenwolk::TinVraag::from_args(args)?;
             if let (None, Some(loose)) = (args.str("BESTAND"), args.loose_path()) {
                 v.invoer = civiel::puntenwolk::Invoer::file(&loose)?;
             } else if verb == "CIV_POINT_CLOUD_FILE" && args.str("BESTAND").is_none() {
                 return Err(open_infra::lang::tr("geef een puntenwolkbestand: CIV_POINT_CLOUD_FILE <pad> (of kies via de knop in het lint)", "give a point cloud file: CIV_POINT_CLOUD_FILE <path> (or pick one with the ribbon button)").into());
             }
+            let o = cloud_options(civiel::puntenwolk::TinVraag::ARGS, Some(&v.invoer))?;
             job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), false, &civiel::levering::Choice::Default, p));
         }
         "CIV_MESH" => {
-            let o = opt(civiel::mesh::MeshVraag::ARGS)?;
             let mut v = civiel::mesh::MeshVraag::from_args(args)?;
             if let (None, Some(loose)) = (args.str("BESTAND"), args.loose_path()) {
                 v.invoer = civiel::puntenwolk::Invoer::file(&loose)?;
             }
+            let o = cloud_options(civiel::mesh::MeshVraag::ARGS, Some(&v.invoer))?;
             job(host, open_infra::lang::tr("3D-mesh", "3D mesh"), id, move |p| civiel::mesh::create(&o, &v, p));
         }
         "CIV_LANDXML_EXPORT" => {
@@ -2174,11 +2182,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             host,
             tr("[Open Infra — Riolering] CIV_SEWER [LIJN=<handle> | PUNTEN=x,y;x,y;… | selectie | klikken] [STELSEL=DWA|HWA|GWA|ITR] [DIAMETER=mm] [MATERIAAL=beton|PVC|PP|PE|gres] \
              [DEKKING=m] [VERHANG=1:250|4 (‰)] [BOB=m NAP|AUTO] [PUT=800|800x1000] [PUTNR=P101] [NAAM=] [OMKEREN=ja] [MAAIVELD=AUTO|ONTWERP|AHN]; \
-             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=] [INVOEGEN=x,y]; \
+             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 | TRAJECT=DWA:P101;P102;P103] [DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=] [INVOEGEN=x,y]; \
              CIV_SEWER_PROFILE [RIOOL=] [VAN=] [NAAR=] [PLAATS=x,y]; CIV_SEWER_CHECK [RIOOL=] [Q=l/s | OPPERVLAK=m² of ha [REGEN=l/s/ha] | INWONERS=] [PUTAFSTAND=] [VRIJ=] [RUWHEID=mm]; \
              CIV_SEWER_EXPORT [RIOOL=] [FORMAAT=GWSW|CSV|HYDX] [PAD=]; CIV_SEWER_IMPORT <pad.orox.ttl>; CIV_SEWER_GWSW [NAAM=].", "[Open Infra — Sewers] CIV_SEWER [LIJN=<handle> | PUNTEN=x,y;x,y;… | selection | clicks] [STELSEL=DWA|HWA|GWA|ITR] [DIAMETER=mm] [MATERIAAL=beton|PVC|PP|PE|gres] \
              [DEKKING=m] [VERHANG=1:250|4 (‰)] [BOB=m NAP|AUTO] [PUT=800|800x1000] [PUTNR=P101] [NAAM=] [OMKEREN=ja] [MAAIVELD=AUTO|ONTWERP|AHN]; \
-             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=] [INVOEGEN=x,y]; \
+             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 | TRAJECT=DWA:P101;P102;P103] [DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=] [INVOEGEN=x,y]; \
              CIV_SEWER_PROFILE [RIOOL=] [VAN=] [NAAR=] [PLAATS=x,y]; CIV_SEWER_CHECK [RIOOL=] [Q=l/s | OPPERVLAK=m² or ha [REGEN=l/s/ha] | INWONERS=] [PUTAFSTAND=] [VRIJ=] [RUWHEID=mm]; \
              CIV_SEWER_EXPORT [RIOOL=] [FORMAAT=GWSW|CSV|HYDX] [PAD=]; CIV_SEWER_IMPORT <path.orox.ttl>; CIV_SEWER_GWSW [NAAM=]."),
         ),
