@@ -3,11 +3,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use ocs_plugin_api::host::codec::entities::Mesh;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
-use super::{decimals_that_matter, matched, Matched, Object, Objects, Property, Question, Swatch, Value};
+use super::{decimals_that_matter, matched, nothing_matches, Matched, Object, Objects, Property, Question, Swatch, Value};
 use crate::beside::{self, FoundItsPlace, Sheet, Shows, Stood};
 use crate::bridge::{self, ImportRecord};
 use crate::coloured;
-use crate::hoeveelheden::{drawn_table, Column, Line, ROW_MM};
+use crate::hoeveelheden::{column_widths, drawn_table, Column, Line, ROW_MM};
 use crate::lang::{tr, tr_format};
 use crate::nlcs::LayerSpec;
 use crate::quantity_table::{corner, look, pen};
@@ -183,7 +183,7 @@ impl Drawn<'_> {
         let k = scale();
         let put_by_hand = stood.as_ref().filter(|(_, by_hand)| *by_hand).map(|(stood, _)| stood.corner);
         let free = || {
-            let size = [(self.columns.iter().map(|column| column.width).sum::<f64>() + SWATCHES_MM) * k, ((self.lines.len() as f64 + 1.0) * ROW_MM + ABOVE_MM) * k];
+            let size = [(column_widths(&self.columns, &self.lines).iter().sum::<f64>() + SWATCHES_MM) * k, ((self.lines.len() as f64 + 1.0) * ROW_MM + ABOVE_MM) * k];
             let stood = stood.map(|(stood, _)| Stood { corner: [stood.corner[0], stood.corner[1] + ABOVE_MM * k], ..stood });
             beside::free_spot(doc, size, unit_factor(), stood).map(|[x, y]| [x, y - ABOVE_MM * k])
         };
@@ -336,8 +336,8 @@ pub(super) fn colour(doc: &CadDocument, groups: &[Matched], asking: &Asking) -> 
         None => coloured::uncover(e),
     });
     let columns = vec![
-        Column { width: 70.0, name: groups[0].property.name.clone(), right: false },
-        Column { width: 24.0, name: tr("aantal", "count").into(), right: true },
+        Column { narrowest: 70.0, name: groups[0].property.name.clone(), right: false },
+        Column { narrowest: 24.0, name: tr("aantal", "count").into(), right: true },
     ];
     let legend = Drawn { columns, lines: painted.lines(), at: None, title: heading(groups, asking), asking, shows: Shows::Legend };
     let note = replace(doc, tr("Kleur per eigenschap", "Colour by property"), repaint, |shows| matches!(shows, Shows::Legend(_)), Some(legend))?;
@@ -363,11 +363,11 @@ fn table_of(groups: &[Matched]) -> (Vec<Column>, Vec<Line>) {
         lines.push(row(&not_known(), unknown, "?".into()));
     }
     let mut columns = vec![
-        Column { width: 70.0, name: property.name.clone(), right: false },
-        Column { width: 24.0, name: tr("aantal", "count").into(), right: true },
+        Column { narrowest: 70.0, name: property.name.clone(), right: false },
+        Column { narrowest: 24.0, name: tr("aantal", "count").into(), right: true },
     ];
     if property.adds_up {
-        columns.push(Column { width: 36.0, name: tr("samen", "total").into(), right: true });
+        columns.push(Column { narrowest: 36.0, name: tr("samen", "total").into(), right: true });
     }
     (columns, lines)
 }
@@ -376,6 +376,9 @@ pub(super) fn table(doc: &CadDocument, groups: &[Matched], asking: &Asking, at: 
     let (columns, lines) = table_of(groups);
     let title = heading(groups, asking);
     let is_former = |shows: &Shows| matches!(shows, Shows::ByProperty(told) if told.question == *asking.question && told.selected == asking.selected);
+    if nothing_matches(groups) && !beside::sheets().iter().any(|sheet| is_former(&sheet.shows) && sheet.parts().is_ok_and(|parts| !parts.is_empty())) {
+        return Ok(tr("Niets voldoet, dus er is geen tabel getekend.", "Nothing matches, so no table was drawn.").into());
+    }
     let new = Drawn { columns, lines, at, title, asking, shows: Shows::ByProperty };
     let note = replace(doc, tr("Tabel per eigenschap", "Table by property"), Repaint::default(), is_former, Some(new))?;
     Ok(tr("De tabel staat in de tekening. Hij telt niet vanzelf opnieuw; vraag hem nog eens en hij wordt vervangen.", "The table is in the drawing. It is not counted again by itself; ask again and it is replaced.").to_owned() + &note)
@@ -384,7 +387,7 @@ pub(super) fn table(doc: &CadDocument, groups: &[Matched], asking: &Asking, at: 
 fn lags_behind(sheet: &Sheet, told: &Told, doc: &CadDocument, all: &Objects) -> bool {
     let chosen = told.selected.as_ref().map(|selected| all.only(selected));
     let groups = matched(chosen.as_ref().unwrap_or(all), &told.question);
-    if groups.iter().all(|group| group.hits.is_empty()) {
+    if groups.is_empty() || matches!(sheet.shows, Shows::Legend(_)) && nothing_matches(&groups) {
         return true;
     }
     match sheet.shows {

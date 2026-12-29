@@ -14,7 +14,7 @@ use crate::civiel::api::{self, Args};
 use crate::civiel::landmeten::is_cross;
 use crate::identity::{self, Identities};
 use crate::lang::{tr, tr_format, DecimalMark};
-use crate::things::kinds::{with_unit, Kinds, PlainUnit, Quantity};
+use crate::things::kinds::{with_unit, Kinds};
 use crate::things::record::{self, Read};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,7 +272,7 @@ impl Objects {
             self.properties.entry(group.clone()).or_insert_with(|| kind.properties.iter().map(|(key, property)| (key.clone(), Property {
                 name: property.called(key, language),
                 unit: property.unit_for_people().to_owned(),
-                adds_up: property.quantity == Some(Quantity::Area) || property.unit == Some(PlainUnit::Watt),
+                adds_up: property.adds_up(),
                 meaning: property.defined.get(language).or_else(|| property.defined.get("en")).cloned().unwrap_or_default(),
             })).collect());
             return self.all.push(Object { id, group, parts: handles(parts), values });
@@ -419,6 +419,10 @@ fn matched<'a>(objects: &'a Objects, Question { group, key, asked }: &Question) 
     groups.into_values().collect()
 }
 
+fn nothing_matches(groups: &[Matched]) -> bool {
+    groups.iter().all(|group| group.hits.is_empty())
+}
+
 impl Matched<'_> {
     fn numbers(&self) -> Vec<f64> {
         let mut numbers: Vec<f64> = self.hits.iter().filter_map(|(_, value)| value.number()).collect();
@@ -537,7 +541,7 @@ pub(crate) fn act(question: &Question, only_selected: bool, doing: Doing, at: Op
     let question = &Question { group: of_one_group, ..question.clone() };
     let asking = shown::Asking { question, selected: only_selected.then(|| objects.known_by()) };
     let mut answer = Answer { found: groups.iter().map(|group| group.told(&question.asked)).collect::<Vec<_>>().join(" "), ..Answer::default() };
-    if groups.iter().all(|group| group.hits.is_empty()) {
+    if groups.is_empty() || doing != Doing::Table && nothing_matches(&groups) {
         return Ok(answer);
     }
     answer.done = match doing {

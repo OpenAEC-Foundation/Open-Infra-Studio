@@ -232,7 +232,8 @@ impl PropertyPage {
 
     fn actions(&mut self, ui: &mut egui::Ui, question: &Result<Option<Question>, String>) {
         let free = self.doing.is_none() && self.known.is_some();
-        let ready = question.as_ref().ok().cloned().flatten().filter(|_| free && self.found.as_ref().is_some_and(|(_, found)| found.hits > 0));
+        let asking = question.as_ref().ok().cloned().flatten().filter(|_| free);
+        let hits = self.found.as_ref().is_some_and(|(_, found)| found.hits > 0);
         let mut asked = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 8.0;
@@ -241,17 +242,17 @@ impl PropertyPage {
                 (Doing::Label, tr("Labels zetten", "Label"), tr("Schrijft de waarde bij elk object", "Writes the value at each object")),
                 (Doing::Table, tr("Tabel tekenen", "Draw a table"), tr("Zet aantallen en totalen in de tekening", "Puts counts and totals in the drawing")),
             ];
-            let select = ui.add_enabled(ready.is_some(), primary_button(tr("Selecteren", "Select"))).on_hover_text(tr("Selecteert deze objecten in de tekening", "Selects these objects in the drawing"));
+            let select = ui.add_enabled(asking.is_some() && hits, primary_button(tr("Selecteren", "Select"))).on_hover_text(tr("Selecteert deze objecten in de tekening", "Selects these objects in the drawing"));
             if select.clicked() {
                 asked = Some(Doing::Select);
             }
             for (doing, name, tip) in does {
-                if ui.add_enabled(ready.is_some(), egui::Button::new(name).min_size(Vec2::new(0.0, 28.0))).on_hover_text(tip).clicked() {
+                if ui.add_enabled(asking.is_some() && (hits || doing == Doing::Table), egui::Button::new(name).min_size(Vec2::new(0.0, 28.0))).on_hover_text(tip).clicked() {
                     asked = Some(doing);
                 }
             }
         });
-        if let Some((question, doing)) = ready.zip(asked) {
+        if let Some((question, doing)) = asking.zip(asked) {
             self.start(question, doing);
         }
         let (coloured, labelled) = self.known.as_ref().map_or((false, false), |known| (known.coloured, known.labelled));
