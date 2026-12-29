@@ -419,12 +419,12 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         al.name = earlier.as_ref().and_then(|(_, e)| track_name(e)).unwrap_or_else(|| format!("{} {next}", crate::lang::tr("Spoor", "Track")));
     }
     al.start = as_profiel::start_station(req.start, &al, earlier.as_ref().map(|((_, before), _)| before));
+    let name_before = earlier.as_ref().and_then(|(_, e)| track_name(e));
     let speed_before = earlier.as_ref().and_then(|(_, e)| super::data_value(e, "snelheid_kmh")?.parse::<f64>().ok());
     let speed = req.v.or(speed_before).unwrap_or(100.0);
     let cant_before = earlier.as_ref().map(|(_, e)| CantBefore::of(e)).unwrap_or_default();
     let curves = al.segs.iter().filter(|seg| matches!(seg, Seg::Arc { .. })).count();
-    let calculate_again = req.cant.as_ref().is_some_and(Vec::is_empty);
-    let vmin = req.vmin.or(cant_before.vmin.filter(|_| !calculate_again));
+    let vmin = req.vmin.or(cant_before.vmin);
     let cant_given = req.cant.clone().unwrap_or_else(|| cant_before.given_for(curves));
     let plan = cant_plan(&al, f, speed, vmin, &cant_given, &table);
     let beside: Vec<EntityType> = match &earlier {
@@ -542,8 +542,8 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         plan.breaches.iter().take(6).map(|b| format!("{} {}", station(al.start + b.s0), breach_text(b))).collect::<Vec<_>>().join("; ")
     };
     let n = laid.handles.len() + band_handles.len();
-    let revised = laid.axis.filter(|_| laid.changed).map(|h| as_profiel::revised_note(h, &al.name, None, true, None, laid.unmatched)).unwrap_or_default();
-    let after = format!("{revised}{about_cant}{}", from.how_to_make_a_second(name_given));
+    let revised = laid.axis.filter(|_| laid.changed).map(|h| as_profiel::revised_note(h, &al.name, name_before.as_deref(), true, None, laid.unmatched)).unwrap_or_default();
+    let after = format!("{revised}{about_cant}");
     Ok(tx(
         format!("{}: {} m, V = {} km/h, {} bogen ({problems}), {} spo(o)r(en) — {n} elementen.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),
         format!("{}: {} m, V = {} km/h, {} curves ({problems}), {} track(s) — {n} entities.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),

@@ -1196,8 +1196,11 @@ impl AxisInput {
         } else {
             made.as_ref().filter(|made| made.line_unchanged).and_then(|made| Alignment::from_entity(&made.axis)).unwrap_or(before)
         };
-        if let (true, Some(name)) = (al.name.is_empty(), name_before) {
+        if let Some(name) = name_before {
             al.name = name;
+        }
+        if let Some(own) = made.as_ref().and_then(|made| Alignment::from_entity(&made.axis)) {
+            al.start = own.start;
         }
         let from = match made {
             _ if existing => Origin { line: None, axis: Some(given), reshaped: new_shape },
@@ -1218,7 +1221,11 @@ fn made_before(line: &EntityType, kind: Kind, name: Option<&str>, status: Option
     }
     if made.len() > 1 {
         let list = made.iter().map(|one| by_name(&one.axis)).collect::<Vec<_>>().join(", ");
-        return Err(tr_format!("van deze lijn zijn meer assen gemaakt: {list}. Zeg met NAAM= of STATUS= welke, of geef een nieuwe naam.", "several alignments were made from this line: {list}. Say with NAAM= or STATUS= which one, or give a new name."));
+        let new_name = match kind {
+            Kind::Alignment => tr(", of geef een nieuwe naam", ", or give a new name"),
+            Kind::Track => "",
+        };
+        return Err(tr_format!("van deze lijn zijn meer assen gemaakt: {list}. Zeg met NAAM= of STATUS= welke{new_name}.", "several alignments were made from this line: {list}. Say with NAAM= or STATUS= which one{new_name}."));
     }
     Ok(made.pop())
 }
