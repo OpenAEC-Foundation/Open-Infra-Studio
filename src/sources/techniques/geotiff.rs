@@ -1,23 +1,32 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::ops::Range;
 
 use tiff::decoder::{ifd::Value as TiffValue, ChunkType, Decoder, DecodingResult, Limits};
 use tiff::tags::Tag;
 
+use crate::gis::units::{self, Stated};
+use crate::gis::files::{self, Unresolved};
 use crate::gis::crs;
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::heights::{Lattice, Raw};
 
-const GEO_KEYS: u16 = 34735;
-const GEO_TEXTS: u16 = 34737;
+pub(crate) const GEO_KEYS: u16 = 34735;
+pub(crate) const GEO_TEXTS: u16 = 34737;
 const TRANSFORMATION: u16 = 34264;
 const GDAL_METADATA: u16 = 42112;
+const MODEL: u64 = 1024;
+const IN_A_PROJECTION: u64 = 1;
+const ON_THE_GLOBE: u64 = 2;
 const RASTER_TYPE: u64 = 1025;
 const PIXEL_IS_POINT: u64 = 2;
 const GEOGRAPHIC: u64 = 2048;
 const PROJECTED: u64 = 3072;
 const PROJECTED_NAME: u64 = 3073;
+const PROJECTED_UNIT: u64 = 3076;
+const UNITS: [u64; 4] = [2052, 2054, 2060, PROJECTED_UNIT];
+const GEOGRAPHIC_NAME: u64 = 2049;
 const NAMES: u64 = 1026;
 const UNNUMBERED: u64 = 32767;
 const VERTICAL: u64 = 4096;
@@ -48,15 +57,61 @@ pub(crate) fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
     }).collect()
 }
 
-fn system_named(keys: &[u64], texts: &str) -> Option<String> {
+pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>, Unresolved> {
+    let given = keys_of(keys);
+    let [model, geographic, projected, unit] = [MODEL, GEOGRAPHIC, PROJECTED, PROJECTED_UNIT].map(|key| given.get(&key).copied().filter(|value| *value > 0));
+    let describes = |system: Range<u64>| keys.get(4..).unwrap_or_default().chunks_exact(4).any(|k| system.contains(&k[0]) && !UNITS.contains(&k[0]) && (k[1] != 0 || k[3] > 0));
+    let (of_the_globe, of_a_projection) = (describes(GEOGRAPHIC..PROJECTED), describes(PROJECTED..VERTICAL));
+    let in_a_projection = projected.is_some() || (of_a_projection && model != Some(ON_THE_GLOBE)) || (of_the_globe && [Some(IN_A_PROJECTION), Some(UNNUMBERED)].contains(&model));
+    if !in_a_projection && !of_the_globe {
+        return Ok(None);
+    }
+    let code = if in_a_projection { projected } else { geographic }.unwrap_or(UNNUMBERED);
+    if code < UNNUMBERED {
+        return Ok(Some(format!("EPSG:{code}")));
+    }
+    let names = names_of(keys, texts, if in_a_projection { PROJECTED_NAME } else { GEOGRAPHIC_NAME });
+    let metres_per_unit = if in_a_projection {
+        unit.and_then(|unit| units::stated(&format!("EPSG:{unit}"))).map(|unit| match unit {
+            Stated::Metres(metres) => metres,
+            Stated::Unknown(_) => f64::NAN,
+        })
+    } else {
+        Some(crs::METRES_PER_DEGREE)
+    };
+    let counts_as_stated = |code: &String| !in_a_projection || metres_per_unit.is_none_or(|metres| crs::counts_in(code, metres));
+    let unresolved = |name| Unresolved::named(name, metres_per_unit);
+    let found = names.iter().find_map(|name| if is_wkt(name) { files::crs_from_wkt(name) } else { crs::code_for_name(name) });
+    match found.filter(|code| crs::is_geographic(code) != in_a_projection) {
+        Some(code) if counts_as_stated(&code) => Ok(Some(code)),
+        Some(code) => Err(unresolved(Some(files::in_another_unit(&crs::known(&code).map_or(code, |known| known.name))))),
+        None => Err(unresolved(names.first().map(|name| readable(name)))),
+    }
+}
+
+fn is_wkt(name: &str) -> bool {
+    name.contains("CS[\"")
+}
+
+fn readable(name: &str) -> String {
+    const LONGEST: usize = 60;
+    let whole = if is_wkt(name) { files::system_said(name) } else { None }.map_or_else(|| name.to_owned(), |said| said.name);
+    whole.lines().next().unwrap_or_default().chars().take(LONGEST).collect()
+}
+
+fn names_of(keys: &[u64], texts: &str, own: u64) -> Vec<String> {
     let text = |key: u64| {
         let k = keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == u64::from(GEO_TEXTS))?;
-        texts.get(k[3] as usize..(k[3] + k[2]) as usize)
+        let first = texts.get(usize::try_from(k[3]).ok()?..usize::try_from(k[3].checked_add(k[2])?).ok()?)?.split('|').next()?;
+        let name = ["PCS Name = ", "GCS Name = ", "ESRI PE String = "].iter().find_map(|label| first.strip_prefix(label)).unwrap_or(first);
+        let name = name.lines().find_map(|line| line.strip_prefix("Projection Name = ")).unwrap_or(name).trim_matches(|c: char| c == '\0' || c.is_whitespace());
+        (!name.is_empty()).then(|| name.to_owned())
     };
-    [PROJECTED_NAME, NAMES].into_iter().filter_map(text).find_map(|text| {
-        let first = text.split('|').next()?;
-        crs::code_for_name(first.strip_prefix("PCS Name = ").unwrap_or(first)).filter(|code| !crs::is_geographic(code))
-    })
+    [own, NAMES].into_iter().filter_map(text).collect()
+}
+
+pub(crate) fn texts_of<R: Read + Seek>(dec: &mut Decoder<R>) -> String {
+    dec.find_tag(Tag::Unknown(GEO_TEXTS)).ok().flatten().and_then(ascii).unwrap_or_default()
 }
 
 fn metadata_item(xml: &str, name: &str) -> Option<f64> {
@@ -109,10 +164,7 @@ fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Resul
         (None, Some(Placed { steps: [dx, 0.0, 0.0, down], corner: [x0, y1] })) => (x0, y1, dx, -down),
         _ => return Err(tr("GeoTIFF zonder georeferentie: geen tiepoint en geen rechte transformatie", "GeoTIFF without georeference: no tiepoint and no straight transformation").into()),
     };
-    let crs = keys.get(&PROJECTED).or(keys.get(&GEOGRAPHIC)).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| format!("EPSG:{c}")).or_else(|| {
-        let texts = dec.find_tag(Tag::Unknown(GEO_TEXTS)).ok().flatten().and_then(ascii)?;
-        system_named(&written, &texts).filter(|_| keys.get(&PROJECTED) == Some(&UNNUMBERED))
-    });
+    let crs = stated_system(&written, &texts_of(dec)).ok().flatten();
     let vertical = keys.get(&VERTICAL).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| *c as u32);
     let nodata = dec.find_tag(Tag::GdalNodata).ok().flatten().and_then(ascii).and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let metadata = dec.find_tag(Tag::Unknown(GDAL_METADATA)).ok().flatten().and_then(ascii).unwrap_or_default();

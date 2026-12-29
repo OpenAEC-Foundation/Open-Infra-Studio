@@ -13,6 +13,7 @@ use crate::gis::crs::{self, XY};
 pub struct Args {
     pub words: Vec<String>,
     kv: HashMap<String, String>,
+    typed: Option<String>,
 }
 
 pub const CHOSEN_FILE: &str = "CHOSEN_FILE:";
@@ -86,11 +87,21 @@ impl Args {
             }
         }
         words.extend(chosen.filter(|file| !file.is_empty()).map(str::to_string));
-        Args { words, kv }
+        Args { words, kv, typed: None }
+    }
+
+    pub fn of_a_line(line: &str) -> Args {
+        let (before, chosen) = line.split_once(CHOSEN_FILE).unwrap_or((line, ""));
+        let (mut typed, _) = crate::bridge::split_id(before);
+        if !chosen.trim().is_empty() {
+            typed = format!("{typed} {}", quoted(chosen.trim()));
+        }
+        let rest = line.trim_start().split_once(char::is_whitespace).map_or("", |(_, rest)| rest.trim());
+        Args { typed: Some(typed), ..Args::parse(rest) }
     }
 
     pub fn of(pairs: &[(&str, String)]) -> Args {
-        Args { words: Vec::new(), kv: pairs.iter().map(|(k, v)| (k.to_ascii_uppercase(), v.clone())).collect() }
+        Args { words: Vec::new(), kv: pairs.iter().map(|(k, v)| (k.to_ascii_uppercase(), v.clone())).collect(), typed: None }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -98,7 +109,7 @@ impl Args {
     }
 
     pub fn without(&self, keys: &[&str]) -> Args {
-        Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect() }
+        Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(), typed: self.typed.clone() }
     }
 
     pub fn or(mut self, earlier: &BTreeMap<String, String>) -> Args {
@@ -180,7 +191,7 @@ impl Args {
     }
 
     pub fn apply(&self, base: &CivielOptions, own: &[&str]) -> Result<CivielOptions, String> {
-        let mut o = CivielOptions { source_crs: self.source_crs(), ..base.clone() };
+        let mut o = CivielOptions { source_crs: self.source_crs(), typed: self.typed.clone(), ..base.clone() };
         for (k, v) in &self.kv {
             let k = k.as_str();
             let f = || num(v).map_err(|e| format!("{k}: {e}"));

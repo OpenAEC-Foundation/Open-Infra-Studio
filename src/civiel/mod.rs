@@ -78,6 +78,7 @@ pub struct CivielOptions {
     pub puntenwolk: Option<puntenwolk::Grondbron>,
     pub grond: Option<GivenGround>,
     pub source_crs: Option<String>,
+    pub typed: Option<String>,
 }
 
 impl Default for CivielOptions {
@@ -110,6 +111,7 @@ impl Default for CivielOptions {
             puntenwolk: None,
             grond: None,
             source_crs: None,
+            typed: None,
         }
     }
 }

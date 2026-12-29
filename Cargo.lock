@@ -2298,18 +2298,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "las-crs"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0da1450a8f1fc97ceb3ac4d07d64dd192b8a630c443b92a60ae8a838677e84f"
-dependencies = [
- "byteorder",
- "las",
- "log",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "laz"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3053,7 +3041,6 @@ dependencies = [
  "hex",
  "image",
  "las",
- "las-crs",
  "laz",
  "lerc-rs",
  "nlcspp",

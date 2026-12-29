@@ -59,7 +59,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Point cloud files (LAS/LAZ/COPC) and their CRS
 las = { version = "0.9.5", features = ["laz"] }
 laz = "0.12"
-las-crs = "0.1"
 # Civil: TIN (Delaunay) for terrain from survey points
 delaunator = "1"
 spade = "2.15.1"
