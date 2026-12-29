@@ -190,7 +190,6 @@ impl Sheet {
                 t.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
             }
         }
-        text_pen(&mut e, mm);
         self.put(spec, vec![e]);
     }
 }
