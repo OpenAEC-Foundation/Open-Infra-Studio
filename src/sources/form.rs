@@ -1391,7 +1391,26 @@ pub struct Check {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct AnswerChoice {
+    pub value: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) source: Option<Box<PropertySource>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<StatusMapping>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) exclude: Option<Filter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) then: Vec<Question>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Question {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<AnswerChoice>,
     pub claim: String,
     pub ask: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

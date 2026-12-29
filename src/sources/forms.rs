@@ -1588,7 +1588,7 @@ fn listed(listing: &Listing, search: Option<&str>) -> Json {
 }
 
 pub(super) fn question(claim: impl Into<String>, ask: impl Into<String>, seen: Vec<Evidence>) -> Question {
-    Question { claim: claim.into(), ask: ask.into(), seen }
+    Question { claim: claim.into(), ask: ask.into(), seen, choices: Vec::new() }
 }
 
 const LISTED: usize = 40;
