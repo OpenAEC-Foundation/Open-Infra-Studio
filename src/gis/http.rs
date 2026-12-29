@@ -1003,7 +1003,7 @@ impl Caller {
         let once = || self.read(self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", &range))?, None).map(|f| f.body);
         let mut answer = once();
         for attempt in 1..3 {
-            if answer.as_ref().map_or_else(|error| error.is_refused() || error.is_missing() || error.retry_after.is_some(), |_| true) {
+            if answer.as_ref().map_or_else(|error| error.is_refused() || error.retry_after.is_some(), |_| true) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500 * attempt));

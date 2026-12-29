@@ -472,7 +472,7 @@ pub fn parse(xml: &str) -> Result<CityModel, String> {
 pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Result<Option<&str>, &super::files::Unresolved>) -> Result<Box<dyn Fn(&CityObject) -> bool>, String>, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     progress(crate::lang::tr_format!("{} lezen ({:.0} MB)…", "Reading {} ({:.0} MB)…", path.display(), size as f64 / 1e6));
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = super::http::decode_text(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     let json = text.trim_start().starts_with('{');
     let system = if json { super::cityjson::crs_of(&text).map(|c| (c, false)) } else { crs_of(&text) };
     let filter = keep(system.as_ref().map(|(c, _)| c.as_deref()))?;

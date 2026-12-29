@@ -1434,6 +1434,7 @@ struct Told {
     solid: usize,
     removed: usize,
     hatched: usize,
+    without_body: usize,
 }
 
 impl Told {
@@ -1449,12 +1450,16 @@ impl Told {
                 _ => told.hatched += 1,
             }
         }
+        let mut without_body = BTreeSet::new();
         for e in remove.iter().filter_map(|h| drawn.get(h)) {
             match e {
                 EntityType::Text(_) => told.removed += 1,
+                e if super::body::is_body(e) => without_body.extend(thing_of(e).map(|(thing, _)| thing)),
                 _ => told.hatched += 1,
             }
         }
+        without_body.retain(|thing| drawn.values().any(|e| thing_of(e) == Some((*thing, false))));
+        told.without_body = without_body.len();
         told
     }
 
@@ -1466,6 +1471,7 @@ impl Told {
             (self.removed, tr("label(s) weggehaald, het object is weg", "label(s) removed, the object is gone")),
             (self.kept, tr("label(s) gelaten waar u ze zette", "label(s) left where you put them")),
             (self.hatched, tr("arcering(en) of omtrek(ken) aangepast", "hatch(es) or outline(s) adjusted")),
+            (self.without_body, tr("object(en) staan nu zonder 3D-model, omdat hun omtrek een andere vorm kreeg", "object(s) now stand without their 3D model, because their outline got another shape")),
             solid,
             sheets,
         ].into_iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}")).collect();
@@ -1910,9 +1916,8 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         return Ok(None);
     }
     finished(&remove);
-    if catching_up {
-        told.says(redraw.views, drawing_changed).iter().for_each(|told| bridge::post_info(told));
-    }
+    let says = if catching_up { told.says(redraw.views, drawing_changed) } else { Told { without_body: told.without_body, ..Told::default() }.says(0, false) };
+    says.iter().for_each(|told| bridge::post_info(told));
     Ok(Some(json!({
         "things": things,
         "followed": followed,

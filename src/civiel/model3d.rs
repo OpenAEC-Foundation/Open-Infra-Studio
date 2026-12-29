@@ -1470,6 +1470,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         unit_used.set(unit_used.get() || p[2].is_finite());
         [q[0], q[1], p[2] * height_unit.metres * f]
     });
+    let placed = |rings: &bag3d::Surface| rings.iter().map(|ring| ring.iter().map(p3).collect()).collect::<Option<bag3d::Surface>>();
     let measured = |o: &citygml::CityObject| {
         let height = o.height?;
         Some(height * match &o.height_unit {
@@ -1540,7 +1541,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             Theme::Building => {
                 let (mut rm, mut wm) = (MeshBuilder::default(), MeshBuilder::default());
                 let mut pitched = false;
-                for (part, rings) in &o.surfaces {
+                for (part, rings) in o.surfaces.iter().filter_map(|(part, rings)| Some((part, placed(rings)?))) {
                     let n = normal(&rings[0]);
                     let part = match part {
                         Part::Any if n[2] > 0.5 => Part::Roof,
@@ -1556,11 +1557,8 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                     }
                     let target = if part == Part::Roof { &mut rm } else { &mut wm };
                     target.new_group();
-                    for t in bag3d::triangulate(rings) {
-                        if tri_area(&t[0], &t[1], &t[2]) < 0.02 {
-                            continue;
-                        }
-                        if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
+                    for [a, b, c] in bag3d::triangulate(&rings) {
+                        if tri_area(&a, &b, &c) >= 0.02 * f * f {
                             target.tri(a, b, c);
                         }
                     }
@@ -1580,12 +1578,8 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             }
             Theme::Relief => {
                 let before = relief_faces.len();
-                for (_, rings) in &o.surfaces {
-                    for t in bag3d::triangulate(rings) {
-                        if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
-                            relief_faces.push([a, b, c]);
-                        }
-                    }
+                for rings in o.surfaces.iter().filter_map(|(_, rings)| placed(rings)) {
+                    relief_faces.extend(bag3d::triangulate(&rings));
                 }
                 if relief_faces.len() == before {
                     skipped += 1;
@@ -1602,12 +1596,10 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                     (layer, rgb(natural_colour(collection, &props)))
                 };
                 let mut m = MeshBuilder::default();
-                for (_, rings) in &o.surfaces {
+                for rings in o.surfaces.iter().filter_map(|(_, rings)| placed(rings)) {
                     m.new_group();
-                    for t in bag3d::triangulate(rings) {
-                        if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
-                            m.tri(a, b, c);
-                        }
+                    for [a, b, c] in bag3d::triangulate(&rings) {
+                        m.tri(a, b, c);
                     }
                 }
                 if m.is_empty() {
