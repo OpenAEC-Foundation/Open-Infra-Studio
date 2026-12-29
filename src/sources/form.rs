@@ -2138,8 +2138,8 @@ impl Form {
                         if height.unit.is_none() {
                             p.add(format!("{at}.properties.height.unit"), tr("ontbreekt", "missing"), tr("de eenheid van de hoogte", "the unit of the heights"));
                         }
-                        if height.datum.is_none() {
-                            p.add(format!("{at}.properties.height.datum"), tr("ontbreekt", "missing"), tr("de EPSG-code van het hoogtepeil", "the EPSG code of the height datum"));
+                        if !height.datum.as_deref().is_some_and(crate::gis::crs::is_vertical) {
+                            p.add(format!("{at}.properties.height.datum"), height.datum.as_deref().unwrap_or(tr("ontbreekt", "missing")), tr("de EPSG-code van het verticale stelsel", "the EPSG code of the vertical coordinate system"));
                         }
                     }
                     if self.delivery == Delivery::Heights && meaning.model.is_none() {

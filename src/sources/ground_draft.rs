@@ -345,6 +345,6 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         "attribution": form.attribution,
         "coverage": form.coverage,
         "kind": tr("niet nodig voor beelden, hoogtes en puntenwolken", "not needed for images, heights or point clouds"),
-        "next": super::personal::next(&form),
+        "next": super::personal::next(&form, &path),
     }))
 }

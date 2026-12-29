@@ -228,7 +228,8 @@ fn revision_after(before: Option<&Form>, form: &Form) -> u32 {
 fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result<(Saved, bool), String> {
     let here = kinds();
     let before = std::fs::read_to_string(&path).ok().and_then(|text| form_file::stored(&text, &here).ok());
-    if form.personal && (is_shipped(&form.id) || path.exists() && before.as_ref().is_none_or(|old| !old.personal)) {
+    if form.personal && (is_shipped(&form.id) || path.exists() && before.as_ref().is_none_or(|old| !old.personal)
+        || !finished && file(&form.id, true)?.exists() && open(&form.id).ok().is_none_or(|(old, _)| !old.personal)) {
         return Err(format!("{} · {}", form.id, tr("kies een andere naam voor je persoonlijke bron", "choose another name for your personal source")));
     }
     let (settled, mut said) = settle(form, &here, before.as_slice())?;
@@ -257,7 +258,10 @@ pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
         document["check"]["digest"] = form_file::digest_of(&document).into();
         write(&saved.path, &document)?;
     }
-    let _ = std::fs::remove_file(file(&form.id, false)?);
+    let draft = file(&form.id, false)?;
+    if !form.personal || std::fs::read_to_string(&draft).is_ok_and(|draft| draft == text) {
+        let _ = std::fs::remove_file(draft);
+    }
     reader::installed_as(&form.id, form)?;
     Ok(saved)
 }
@@ -276,6 +280,14 @@ pub(super) fn is_own_folder(folder: &Path) -> bool {
 
 pub(super) fn is_installed(path: &Path) -> bool {
     path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| folder(true).canonicalize().is_ok_and(|installed| installed == parent))
+}
+
+pub(super) fn personal_draft(id: &str) -> Option<PathBuf> {
+    let path = file(id, false).ok()?;
+    if !path.is_file() || !file(id, true).ok()?.is_file() {
+        return None;
+    }
+    open(id).ok()?.0.personal.then_some(path)
 }
 
 pub fn path_of(id: &str) -> Result<PathBuf, String> {

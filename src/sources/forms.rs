@@ -1104,7 +1104,8 @@ fn other_kinds(form: &Form) -> String {
 }
 
 fn save(reference: &str) -> Result<Json, Failed> {
-    let Loaded { form, text, .. } = load(reference)?;
+    let draft = store::personal_draft(reference);
+    let Loaded { form, text, .. } = load(draft.as_deref().and_then(Path::to_str).unwrap_or(reference))?;
     if let Some(why) = why_not_finished(&form, &text, true) {
         return Err(failed(why));
     }
@@ -1192,7 +1193,7 @@ fn unknown_because(reason: Reason) -> &'static str {
 
 fn files_help() -> Json {
     json!({
-        "start_here": ">GIS_FORM_DRAFT ADDRESS=<a file, one sheet of many, or a catalogue> BY=<you> writes the form, with url, find, tiles and crs filled in from what it reads there, and asks what it cannot read. Photos, heights and point clouds need no KIND. See >GIS_FORM_KINDS KIND=image for a photo. For a catalogue it proposes find; from the address of one sheet with its corner in the name it proposes the address of every sheet",
+        "start_here": ">GIS_FORM_DRAFT ADDRESS=<a file, one sheet of many, or a catalogue> writes a personal form (add BY=<author> for independent checking), with url, find, tiles and crs filled in from what it reads there, and asks what it cannot read. Photos, heights and point clouds need no KIND. See >GIS_FORM_KINDS KIND=image for a photo. For a catalogue it proposes find; from the address of one sheet with its corner in the name it proposes the address of every sheet",
         "heights": {
             "what": "a grid of heights. Three things differ from a form for objects: delivery is heights, meaning holds only properties.height with a band (and model: ground or surface), and there is no kind, identifier or status",
             "example": {
@@ -1761,7 +1762,11 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             if let Some(field) = fields.iter().find(|f| f.name == found.field) {
                 meaning.evidence.insert("status".into(), field_evidence(field));
             }
-            meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
+            if !personal || !map.is_empty() {
+                meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
+            } else {
+                meaning.evidence.remove("status");
+            }
         }
         None => questions.push(question("status", tr("Bestaan de objecten? Schrijf dan \"status\": {\"all\": \"existing\"} in meaning, met de woorden van de leverancier in evidence.status. Of zegt een veld het? Dan \"status\": {\"field\": \"<veld>\", \"map\": {\"<woord van de leverancier>\": \"existing\"}}. Zegt niemand het, laat status dan weg: de objecten komen dan binnen als niet vermeld. Geen veld heet status of toestand.", "Do the objects exist? Then write \"status\": {\"all\": \"existing\"} in meaning, with the supplier's words in evidence.status. Or does a field say so? Then \"status\": {\"field\": \"<field>\", \"map\": {\"<the supplier's word>\": \"existing\"}}. If nobody says it, leave status out: the objects then come in as not stated. No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
     }
@@ -2087,7 +2092,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         "terms_first": terms_seen(&described, &owner, dataset.as_ref()),
         "fields": fields,
         "sample": {"area": area, "count_at_supplier": count, "fetched": n, "rows": sample.iter().take(5).map(|f| f["properties"].clone()).collect::<Vec<_>>()},
-        "next": super::personal::next(&form),
+        "next": super::personal::next(&form, &path),
     }))
 }
 

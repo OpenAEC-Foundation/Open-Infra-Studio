@@ -6,19 +6,19 @@ use super::form::{Delivery, Form, Question};
 use super::forms::question;
 use crate::lang::tr;
 
-pub(super) fn next(form: &Form) -> String {
+pub(super) fn next(form: &Form, path: &std::path::Path) -> String {
     if !form.personal {
         return "edit the file; then >GIS_FORM_CHECK FORM=<id> BY=<somebody else>".into();
     }
     let edit = if form.questions.is_empty() { "" } else {
         tr("Vul je antwoorden in het bestand in en verwijder de beantwoorde vragen uit questions. ", "Put your answers in the file and remove the answered questions from questions. ")
     };
-    format!("{edit}>GIS_FORM_SAVE FORM={}", form.id)
+    format!("{edit}>GIS_FORM_SAVE FORM=\"{}\"", path.display())
 }
 
 fn datum(form: &Form, name: &str, q: &Question) -> String {
     let stated = q.seen.iter().flat_map(|e| e.says.split_whitespace()).filter_map(crate::datum::Datum::coded)
-        .find(|d| d.name() != d.to_string());
+        .find(|d| crate::gis::crs::is_vertical(&d.to_string()));
     let example = match form.crs.as_deref() {
         Some("EPSG:28992") => 5709,
         Some("EPSG:3067") => 3900,
@@ -27,9 +27,9 @@ fn datum(form: &Form, name: &str, q: &Question) -> String {
         _ => 5703,
     };
     let level = stated.unwrap_or_else(|| crate::datum::Datum::known(example));
-    format!("{} {name}? {} {}? {} meaning.properties.{name}  \"datum\": \"{level}\". {}",
-        tr("Welk peil is nul voor", "Which level is zero for"), tr("Is dat", "Is it"), level.name(),
-        tr("Zo ja, zet in", "If so, put in"), tr("Anders vul je de EPSG-code van het hoogtepeil van de leverancier in.", "Otherwise use the EPSG code of the supplier's height datum."))
+    format!("{} {name}? {} {}{} meaning.properties.{name}  \"datum\": \"{level}\". {}",
+        tr("Welk peil is nul voor", "Which level is zero for"), tr("Alleen als de leverancier", "Only if the supplier specifies"), level.name(),
+        tr(" noemt, zet je in", ", put in"), tr("Anders vul je de EPSG-code van het hoogtepeil van de leverancier in.", "Otherwise use the EPSG code of the supplier's height datum."))
 }
 
 pub(super) fn prepare(form: &mut Form, sample: &[Json]) -> Option<String> {
@@ -44,12 +44,16 @@ pub(super) fn prepare(form: &mut Form, sample: &[Json]) -> Option<String> {
         if let Some(kind) = kind {
             for (name, source) in &mut meaning.properties {
                 let Some(property) = kind.property(name).filter(|p| p.quantity.is_some()) else { continue };
+                if property.quantity == Some(crate::things::kinds::Quantity::Number) && property.unit.is_none() && source.unit.is_none() {
+                    source.unit = Some(property.own_unit().clone());
+                    continue;
+                }
                 let unit = source.unit.take().unwrap_or_else(|| property.own_unit().clone());
                 let claim = format!("properties.{name}.unit");
                 meaning.evidence.remove(&claim);
                 let field = source.from.as_deref().unwrap_or(name);
-                ask.push(question(claim, format!("{} «{field}» {unit}? {} meaning.properties.{name}  \"unit\": \"{unit}\". {} {}.",
-                    tr("Is de eenheid van", "Is the unit of"), tr("Zo ja, zet in", "If so, put in"), tr("Mogelijkheden", "Choices include"), property.units_it_reads()), Vec::new()));
+                ask.push(question(claim, format!("{} «{field}»? {} {unit} {} meaning.properties.{name}  \"unit\": \"{unit}\". {} {}.",
+                    tr("Welke eenheid gebruikt", "Which unit does the supplier use for"), tr("Voor", "For"), tr("zet je in", "put in"), tr("Mogelijkheden", "Choices include"), property.units_it_reads()), Vec::new()));
             }
         }
         used = meaning.fields_read();
@@ -70,6 +74,8 @@ pub(super) fn prepare(form: &mut Form, sample: &[Json]) -> Option<String> {
                 format!("{} {first} {second}", tr("Wat is er gemeten?", "What was measured?"))
             }
             _ if name.is_some() => datum(form, name.unwrap(), &q),
+            "axis_order" => tr(r#"Welke coördinaat staat voorop? Zet in het formulier  "axis_order": "east-north" voor oost eerst of "axis_order": "north-east" voor noord eerst. Controleer de ligging met een bekend punt."#,
+                               r#"Which coordinate comes first? Put  "axis_order": "east-north" for east first or "axis_order": "north-east" for north first in the form. Check the position against a known point."#).into(),
             "start" if form.meaning.as_ref().is_some_and(|m| m.kind.as_deref().and_then(|id| form.kinds.get(id)).is_some_and(|k|
                 m.properties.keys().any(|n| k.end_of(n).is_some()) || m.relations.keys().any(|n| k.role_end(n).is_some()))) =>
                 tr(r#"Welk punt is het begin van de lijn? Zet in meaning  "start": "first_vertex" voor het eerste of "start": "last_vertex" voor het laatste punt."#,
