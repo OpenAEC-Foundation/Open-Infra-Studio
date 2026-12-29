@@ -1,9 +1,6 @@
 {
   "attribution": "AHN (Het Waterschapshuis)",
   "check": {
-    "by": "second-points",
-    "checked": "2026-12-29T05:18:57.993556005+01:00",
-    "digest": "b92a917af30e3bf7",
     "expect": {
       "values": [
         {
@@ -26,7 +23,6 @@
         }
       ]
     },
-    "result": "942940 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         121100,

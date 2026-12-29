@@ -1,9 +1,6 @@
 {
   "attribution": "©swisstopo",
   "check": {
-    "by": "second-points",
-    "checked": "2026-12-29T05:20:06.064927737+01:00",
-    "digest": "8e167c3346456176",
     "expect": {
       "values": [
         {
@@ -26,7 +23,6 @@
         }
       ]
     },
-    "result": "1113303 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         2745100,
