@@ -155,6 +155,7 @@ struct Compared {
 
 struct Look {
     asked: Asked,
+    file_bindings: Vec<(String, bool)>,
     frame: Frame,
     groups: Vec<Group>,
 }
@@ -256,6 +257,10 @@ impl Here {
             .filter_map(|(n, _)| Uuid::parse_str(&n).ok())
             .collect();
         Ok(Here { doc, journal, kinds, things, headers, forms, unreadable_forms, rows_of, frozen, unit_factor })
+    }
+
+    fn file_bindings(&self) -> Vec<(String, bool)> {
+        self.forms.iter().filter_map(own_file::drawing_binding).collect()
     }
 
     fn content(&self) -> Result<u64, String> {
@@ -772,6 +777,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
     let site = bridge::site().ok_or_else(|| tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE).").to_string())?;
     let mut here = Here::read()?;
     let content = here.content()?;
+    let file_bindings = here.file_bindings();
     let mut timings: BTreeMap<&str, u64> = BTreeMap::from([("read_ms", started.elapsed().as_millis() as u64)]);
     let wanted = a.str("FORM");
     let project = project_area(&site);
@@ -1314,7 +1320,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
     let (mut json, text) = report(&here, &groups, &warnings, &notes, started.elapsed().as_millis() as u64);
     json["timings"] = json!(timings);
     json["says"] = json!(text);
-    LOOKED.keep(&target, content, Look { asked, frame: Frame::of(&site, here.unit_factor), groups });
+    LOOKED.keep(&target, content, Look { asked, file_bindings, frame: Frame::of(&site, here.unit_factor), groups });
     Ok((json, text))
 }
 
@@ -2126,7 +2132,7 @@ fn take_over(first: &FirstLook<Look>, a: &Args) -> Result<(Json, String), String
     let Said { choice, source_wins, let_go, gone_too } = Said::of(look, a)?;
     let mut here = Here::read()?;
     let unchanged = first.still_shows(here.content()?);
-    if look.groups.iter().any(|g| g.file != own_file::selected(&g.form)) {
+    if look.file_bindings != here.file_bindings() || look.groups.iter().any(|g| g.file != own_file::selected(&g.form)) {
         return Err(tr("Het aangewezen bestand is veranderd sinds je keek. Kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The file selection changed since you looked. Look again with GIS_UPDATE. Nothing was updated.").into());
     }
     let brought_by = |groups: &mut dyn Iterator<Item = &Group>| groups.fold(Kinds::default(), |brought, group| brought.beneath(group.form.kinds.clone()));
