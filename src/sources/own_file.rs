@@ -104,10 +104,6 @@ impl Relative {
     fn to(drawing: &Path, file: &Path) -> Option<Relative> {
         let source = file.parent()?.canonicalize().ok()?;
         let (up, common) = drawing.ancestors().enumerate().find(|(_, parent)| source.starts_with(parent))?;
-        if ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).filter_map(|path| PathBuf::from(path).canonicalize().ok())
-            .any(|home| source.starts_with(&home) && !common.starts_with(home)) {
-            return None;
-        }
         Some(Relative { up, down: source.strip_prefix(common).ok()?.to_owned() })
     }
 }
@@ -171,8 +167,14 @@ impl Choice {
         serde_json::to_value(self).map_err(|_| format!("{} · {}", self.name, tr("deze naam is niet te bewaren", "this name cannot be kept")))
     }
 
-    fn location(&self, mark: Uuid) -> Option<String> {
+    fn location(&self, drawing: &Path, mark: Uuid) -> Option<String> {
         let relative = self.relative.as_ref()?;
+        let common = drawing.ancestors().nth(relative.up)?;
+        let source = common.join(&relative.down);
+        if ["HOME", "USERPROFILE"].iter().filter_map(std::env::var_os).filter_map(|path| PathBuf::from(path).canonicalize().ok())
+            .any(|home| source.starts_with(&home) && !common.starts_with(home)) {
+            return None;
+        }
         let mut digest = Context::new(&SHA256);
         digest.update(mark.as_bytes());
         digest.update(&(relative.up as u64).to_le_bytes());
@@ -258,15 +260,16 @@ fn choose(reader: &Reader, name: &str, place: Place, pointed: bool) -> Result<Op
     choice.file_id = choice.place.id();
     let fresh = choice.written()?;
     let outside = pointed && folder.is_some() && choice.relative.as_ref().is_none_or(|path| path.up > 0);
-    choice.joined_in = folder;
+    choice.joined_in = folder.clone();
     let joined = choice.written()?;
+    let location = |mark| choice.location(folder.as_deref()?, mark);
     let key = |mark| format!("{}:file:{mark}", reader.key());
     let current = mark_of(digest);
     let mut record = None;
     CHOICES.change(|all| {
         let unknown = current.filter(|mark| !all.contains_key(&key(mark.id)));
         if let Some(mark) = &unknown {
-            let same_location = mark.location.is_some() && mark.location == choice.location(mark.id);
+            let same_location = mark.location.is_some() && mark.location == location(mark.id);
             let confirmed = |id| all.get(&key(id)).and_then(|old| serde_json::from_value::<Choice>(old.clone()).ok())
                 .is_some_and(|old| old.place.path() == choice.place.path());
             if same_location || (outside && mark.previous.iter().copied().any(confirmed)) {
@@ -276,7 +279,7 @@ fn choose(reader: &Reader, name: &str, place: Place, pointed: bool) -> Result<Op
         }
         let mark = Uuid::new_v4();
         let mut entries = vec![XRecordEntry::string(1, mark.to_string())];
-        entries.extend(choice.location(mark).map(|location| XRecordEntry::string(1, location)));
+        entries.extend(location(mark).map(|location| XRecordEntry::string(1, location)));
         if let Some(old) = unknown.filter(|_| outside) {
             let previous = std::iter::once(old.id).chain(old.previous).take(MAX_PREVIOUS_MARKS);
             entries.extend(previous.map(|id| XRecordEntry::string(2, id.to_string())));
