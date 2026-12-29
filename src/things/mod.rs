@@ -11,6 +11,7 @@ pub mod issue;
 pub mod journal;
 pub mod kinds;
 pub mod levels;
+pub mod moment;
 pub mod originals;
 pub mod overview;
 pub mod place;
@@ -21,6 +22,7 @@ pub mod schema;
 pub mod settle;
 pub mod shape;
 pub mod store;
+pub mod units;
 pub mod update;
 pub mod views;
 
@@ -296,7 +298,7 @@ pub(crate) fn this_thread_heeds(stop: Option<Arc<AtomicBool>>) {
 }
 
 pub(crate) fn setting(target: &Target, site: &Site) -> Result<place::Setting, String> {
-    let looks = views::Looks::new(site.region, crate::basisdata::NlcsOptions::default().scale, target.unit_factor);
+    let looks = views::Looks::of_the_drawing(site.region, target.unit_factor);
     Ok(place::Setting { site: site.clone(), unit_factor: target.unit_factor, looks, datum: place::project_datum(site), plan_view: place::plan_view()? })
 }
 
@@ -403,23 +405,9 @@ pub(crate) fn now() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string()
 }
 
-pub(crate) fn who() -> Result<(u16, Option<bridge::Put>), String> {
-    let me = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_else(|_| "?".into());
-    let records = bridge::xrecords_read(&path(&["OPENINFRA"]), &["PEOPLE"])?;
-    let mut people: Vec<String> = records.first().map(|(_, e)| e.iter().filter_map(|e| e.value.as_string().map(str::to_string)).collect()).unwrap_or_default();
-    if let Some(i) = people.iter().position(|p| *p == me) {
-        return Ok((i as u16 + 1, None));
-    }
-    people.push(me);
-    Ok((people.len() as u16, Some((path(&["OPENINFRA"]), "PEOPLE".into(), people.iter().map(|p| XRecordEntry::string(1, p.clone())).collect()))))
-}
-
-pub(crate) fn person() -> Result<u16, String> {
-    let (n, put) = who()?;
-    if let Some((at, name, entries)) = put {
-        bridge::xrecords_write(&at, vec![(name, entries)])?;
-    }
-    Ok(n)
+pub(crate) fn names_taken_out() -> Result<Option<bridge::Put>, String> {
+    let named = bridge::xrecords_read(&path(&["OPENINFRA"]), &["PEOPLE"])?.first().is_some_and(|(_, names)| !names.is_empty());
+    Ok(named.then(|| (path(&["OPENINFRA"]), "PEOPLE".into(), Vec::new())))
 }
 
 fn read_journal() -> Result<journal::Journal, String> {
@@ -635,10 +623,14 @@ impl ocs_plugin_api::host::InteractiveCommand for Cut {
 
 fn quantities(a: &Args) -> Result<Json, String> {
     let at = drawn(a, "AT")?.and_then(|p| p.first().copied());
-    views::create_quantities(listed(a, "KINDS"), at, a.f64("SCALE")?.unwrap_or(crate::basisdata::NlcsOptions::default().scale), a.str("CSV").map(std::path::PathBuf::from))
+    views::create_quantities(listed(a, "KINDS"), at, a.f64("SCALE")?.unwrap_or_else(crate::civiel::plot_scale), a.str("CSV").map(std::path::PathBuf::from))
 }
 
 fn view(a: &Args) -> Result<Json, String> {
+    if let Some(scale) = a.f64("SCALE")? {
+        let late = crate::civiel::set_plot_scale(scale)?;
+        return Ok(json!({"scale": scale, "waiting": late}));
+    }
     let which = a.str("VIEW");
     match (which, a.str("FROZEN")) {
         (Some(id), Some(_)) => {

@@ -3,7 +3,7 @@ use serde_json::{json, Map, Value};
 
 use crate::lang::tr;
 use crate::sources::form::{self, Problem, Problems, Revisions};
-use crate::things::kinds::Kinds;
+use crate::things::kinds::{self, Kinds};
 
 #[derive(Clone, Copy)]
 enum Node {
@@ -32,6 +32,17 @@ enum Node {
     Expect,
     Expected,
     Question,
+    Kind,
+    Property,
+    Role,
+    Bind,
+    Radius,
+    Plan,
+    SizeSteps,
+    Section,
+    Count,
+    Ifc,
+    AtLeast,
 }
 
 enum Holds {
@@ -74,6 +85,17 @@ impl Node {
             Node::Expect => shape::<form::Expect>(value),
             Node::Expected => shape::<form::Expected>(value),
             Node::Question => shape::<form::Question>(value),
+            Node::Kind => shape::<kinds::Kind>(value),
+            Node::Property => shape::<kinds::Property>(value),
+            Node::Role => shape::<kinds::Role>(value),
+            Node::Bind => shape::<kinds::Bind>(value),
+            Node::Radius => shape::<kinds::Binding>(value),
+            Node::Plan => shape::<kinds::Plan>(value),
+            Node::SizeSteps => shape::<kinds::SizeSteps>(value),
+            Node::Section => shape::<kinds::Section>(value),
+            Node::Count => shape::<kinds::Count>(value),
+            Node::Ifc => shape::<kinds::Ifc>(value),
+            Node::AtLeast => shape::<kinds::AtLeast>(value),
         }
     }
 
@@ -83,11 +105,14 @@ impl Node {
             Node::Status if object.contains_key("all") => return Some(vec!["all".into()]),
             Node::Missing => return Some(vec!["field".into(), "values".into()]),
             Node::Encoding => return Some(vec!["rgb24".into(), "band".into()]),
+            Node::Plan | Node::Section | Node::Count => {
+                let tag = if matches!(self, Node::Count) { "rule" } else { "recipe" };
+                let refused = self.read(&json!({tag: object.get(tag)?, "\u{1}": null})).err().filter(|e| !e.starts_with("unknown variant"))?;
+                return Some(std::iter::once(tag.to_owned()).chain(listed(&refused)).collect());
+            }
             other => other,
         };
-        let refused = fixed.read(&json!({"\u{1}": null})).err()?;
-        let listed = refused.split_once("expected")?.1;
-        let names: Vec<String> = listed.split('`').skip(1).step_by(2).map(str::to_owned).collect();
+        let names = listed(&fixed.read(&json!({"\u{1}": null})).err()?);
         (!names.is_empty()).then_some(names)
     }
 
@@ -117,6 +142,16 @@ impl Node {
             (Node::Check, "sample") => Holds::One(Node::Sample),
             (Node::Check, "expect") => Holds::One(Node::Expect),
             (Node::Expect, "values") => Holds::List(Node::Expected),
+            (Node::Kind, "properties") | (Node::Property, "columns") => Holds::Map(Node::Property),
+            (Node::Kind, "roles") => Holds::Map(Node::Role),
+            (Node::Kind, "bind") => Holds::One(Node::Bind),
+            (Node::Bind, "radius") => Holds::One(Node::Radius),
+            (Node::Kind, "plan") => Holds::List(Node::Plan),
+            (Node::Plan, "size_mm") if value.is_object() => Holds::One(Node::SizeSteps),
+            (Node::Kind, "section") => Holds::One(Node::Section),
+            (Node::Kind, "count") => Holds::List(Node::Count),
+            (Node::Kind, "ifc") => Holds::One(Node::Ifc),
+            (Node::Property, "at_least") => Holds::One(Node::AtLeast),
             _ => return None,
         })
     }
@@ -138,7 +173,37 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 fn plain(error: &str) -> String {
-    error.split(" at line ").next().unwrap_or(error).to_owned()
+    let error = error.split(" at line ").next().unwrap_or(error);
+    let written = error.strip_prefix("unknown variant `").and_then(|rest| rest.split('`').next());
+    match written.and_then(|written| near(written, &listed(error)).cloned()) {
+        Some(near) => format!("{} «{near}»? {error}", tr("bedoel je", "did you mean")),
+        None => error.to_owned(),
+    }
+}
+
+fn listed(refused: &str) -> Vec<String> {
+    refused.split_once("expected").map(|(_, listed)| listed.split('`').skip(1).step_by(2).map(str::to_owned).collect()).unwrap_or_default()
+}
+
+fn near<'a>(written: &str, known: &'a [String]) -> Option<&'a String> {
+    known.iter().min_by_key(|k| distance(k, written)).filter(|k| distance(k, written) <= 2.max(written.len() / 3))
+}
+
+pub fn allowed<T: DeserializeOwned>(wrong: &Value) -> Vec<String> {
+    shape::<T>(wrong).err().map(|refused| listed(&refused)).unwrap_or_default()
+}
+
+pub fn keys_of_a_kind() -> (Vec<String>, Vec<String>) {
+    let keys = |node: Node| node.keys(&json!({})).unwrap_or_default();
+    (keys(Node::Kind), keys(Node::Property))
+}
+
+pub fn wrong_in_a_kind(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let mut problems = Problems::default();
+    walk(Node::Kind, &value, "", &mut problems);
+    let problems = problems.list();
+    (!problems.is_empty()).then(|| form::said(&problems))
 }
 
 fn join(at: &str, key: &str) -> String {
@@ -185,8 +250,7 @@ fn walk(node: Node, value: &Value, at: &str, p: &mut Problems) -> (bool, Value) 
     if let (Some(known), Some(object)) = (node.keys(value), own.as_object_mut()) {
         let unknown: Vec<String> = object.keys().filter(|k| !known.contains(k)).cloned().collect();
         for key in unknown {
-            let near = known.iter().min_by_key(|k| distance(k, &key)).filter(|k| distance(k, &key) <= 2.max(key.len() / 3));
-            let right = match near {
+            let right = match near(&key, &known) {
                 Some(near) => format!("{} «{near}»? {} {}", tr("bedoel je", "did you mean"), tr("bekend hier:", "known here:"), known.join(", ")),
                 None => format!("{} {}", tr("bekend hier:", "known here:"), known.join(", ")),
             };

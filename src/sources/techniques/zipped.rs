@@ -400,7 +400,7 @@ fn wrong(name: &str, reach: &Reach, error: ZipError) -> Fault {
 }
 
 pub fn taken(server: &Server, url: &str, wanted: &str, readable: &dyn Fn(&str) -> bool) -> Result<Source, Fault> {
-    let home = file::folder_for(url);
+    let home = file::folder_of(server, url);
     let folder = home.join("taken").join(file::short(&wanted.to_lowercase()));
     let once = format!("{url}\n{wanted}");
     if let Some(kept) = Kept::read(&folder).filter(|_| server.has_file(&once)) {

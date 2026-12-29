@@ -366,7 +366,7 @@ pub fn band(form: &Form, layer: &Layer) -> u32 {
 }
 
 pub fn metres_per_height(form: &Form, layer: &Layer) -> Option<f64> {
-    Some(form.meaning(&layer.name)?.properties.get("height")?.unit?.to_si())
+    Some(form.meaning(&layer.name)?.properties.get("height")?.unit.as_ref()?.to_si())
 }
 
 pub fn nodata(form: &Form) -> Vec<f64> {

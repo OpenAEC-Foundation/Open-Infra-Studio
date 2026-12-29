@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use ocs_plugin_api::host::XRecordEntry;
+use serde_json::Value as Json;
 
 use super::journal::Named;
 use super::kinds::{Kind, Kinds};
@@ -9,6 +10,7 @@ use crate::bridge;
 use crate::lang::tr;
 use crate::sources::form::Form;
 use crate::sources::form_file::accepted_before;
+use crate::sources::own_file::{self, ReadFrom};
 use crate::sources::store;
 
 pub const KIND_PATH: &[&str] = &["OPENINFRA", "KIND"];
@@ -42,6 +44,28 @@ pub fn definitions(ids: &BTreeSet<&str>, brought: Kinds) -> Result<Vec<Named>, S
     ids.iter().map(|id| known.get(id).ok_or_else(|| format!("{id}: {}", tr("de uitleg van deze soort ontbreekt; er is niets veranderd", "the definition of this kind is missing; nothing was changed"))).and_then(kind)).collect()
 }
 
+const KEYS_OF_A_SOURCE_FOR_THE_SECOND_READER: [&str; 6] = ["date", "day_in", "around_1970", "scale", "offset", "sign"];
+const UNITS_OF_THE_FIRST_READER: [&str; 19] = ["m", "cm", "mm", "km", "in", "ft", "us-ft", "m2", "ha", "ft2", "acre", "deg", "gon", "rad", "m3/s", "m3/h", "l/s", "1", "%"];
+
+fn is_new_to_the_first_reader(definition: &Json) -> bool {
+    let within = |definition: &Json| match definition {
+        Json::Object(entries) => entries.values().any(is_new_to_the_first_reader),
+        Json::Array(entries) => entries.iter().any(is_new_to_the_first_reader),
+        _ => false,
+    };
+    let new_unit = |unit: &str| if definition.get("quantity").is_some() { unit != "W" } else { !UNITS_OF_THE_FIRST_READER.contains(&unit) };
+    let says = |key: &str| definition.get(key).and_then(Json::as_str);
+    says("unit").is_some_and(new_unit) || says("type") == Some("date") || says("recipe") == Some("symbol") || says("template").is_some_and(|template| template.contains(":0"))
+        || definition.get("own_file") == Some(&Json::Bool(true))
+        || ["from", "geometry", "template"].iter().any(|origin| definition.get(origin).is_some()) && KEYS_OF_A_SOURCE_FOR_THE_SECOND_READER.iter().any(|key| definition.get(key).is_some())
+        || within(definition)
+}
+
+pub fn reader_needed<'a>(definitions: impl IntoIterator<Item = &'a Named>) -> i32 {
+    let new = |(_, entries): &Named| serde_json::from_str(&text(entries)).is_ok_and(|definition| is_new_to_the_first_reader(&definition));
+    if definitions.into_iter().any(new) { 2 } else { 1 }
+}
+
 pub fn form(form: &Form) -> Result<Named, String> {
     let mut drawn = form.naming_exact_kinds();
     if let Some(check) = &mut drawn.check {
@@ -50,16 +74,31 @@ pub fn form(form: &Form) -> Result<Named, String> {
     Ok(named(form.key(), &serde_json::to_string(&drawn).map_err(|e| e.to_string())?))
 }
 
-pub fn kinds_here() -> Result<Vec<Kind>, String> {
-    Ok(parsed(bridge::xrecords_list(&path(KIND_PATH))?))
+fn digest(form: &str) -> String {
+    hex::encode(ring::digest::digest(&ring::digest::SHA256, form.as_bytes()))
 }
 
-fn parsed(records: Vec<Named>) -> Vec<Kind> {
-    records.into_iter().filter_map(|(_, e)| Kind::parse(&text(&e)).ok()).collect()
+pub fn remember_own_file(taken: &Form, drawn: Option<&Form>) -> Result<(), String> {
+    let digest = match drawn.map(|drawn| &drawn.read_from) {
+        Some(ReadFrom::Drawing(digest)) => digest.clone(),
+        _ => digest(&text(&form(taken)?.1)),
+    };
+    own_file::drawn_as(digest, taken)
+}
+
+pub fn kinds_here() -> Result<Vec<Kind>, String> {
+    Ok(kinds()?.in_the_drawing().cloned().collect())
 }
 
 pub fn kinds_of(records: Vec<Named>) -> Result<Kinds, String> {
-    Ok(Kinds::shipped()?.beneath(Kinds::default().with(parsed(records))?.of_the_drawing()))
+    let (mut readable, mut unreadable) = (Vec::new(), Vec::new());
+    for (id, e) in records {
+        match Kind::parse(&text(&e)) {
+            Ok(kind) => readable.push(kind),
+            Err(_) => unreadable.push(id),
+        }
+    }
+    Ok(Kinds::shipped()?.beneath(Kinds::default().with(readable)?.of_the_drawing().with_unreadable(unreadable)))
 }
 
 pub fn kinds() -> Result<Kinds, String> {
@@ -75,7 +114,15 @@ fn reading_in(key: &str) -> u32 {
 }
 
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
-    records.into_iter().filter_map(|(key, e)| Some(Form { reading: reading_in(key.rsplit('@').next()?), ..accepted_before(&text(&e), kinds)? })).collect()
+    records.into_iter().filter_map(|(key, e)| {
+        let written = text(&e);
+        Some(Form { reading: reading_in(key.rsplit('@').next()?), read_from: ReadFrom::Drawing(digest(&written)), ..accepted_before(&written, kinds)? })
+    }).collect()
+}
+
+fn revision_and_reading(key: &str) -> Option<(&str, u32, u32)> {
+    let (id, told) = key.rsplit_once('@')?;
+    Some((id, told.split('.').next()?.parse().ok()?, reading_in(told)))
 }
 
 fn another_dataset(own: &Form, drawn: &Form) -> String {
@@ -88,17 +135,25 @@ fn another_dataset(own: &Form, drawn: &Form) -> String {
 pub struct Drawn {
     pub kinds: Kinds,
     pub forms: Vec<Form>,
+    pub unreadable_forms: Vec<String>,
 }
 
 impl Drawn {
     pub fn read() -> Result<Drawn, String> {
         let kinds = kinds()?;
-        let forms = forms_of(bridge::xrecords_list(&path(FORM_PATH))?, &kinds);
-        Ok(Drawn { kinds, forms })
+        let records = bridge::xrecords_list(&path(FORM_PATH))?;
+        let keys: Vec<String> = records.iter().map(|(key, _)| key.clone()).collect();
+        let forms = forms_of(records, &kinds);
+        let unreadable_forms = keys.into_iter().filter(|key| forms.iter().all(|form| form.key() != *key)).collect();
+        Ok(Drawn { kinds, forms, unreadable_forms })
     }
 
     pub fn form(&self, key: &str) -> Option<&Form> {
         self.forms.iter().find(|form| form.key() == key)
+    }
+
+    pub fn unreadable_form(&self, id: &str) -> Option<&str> {
+        self.unreadable_forms.iter().find(|key| key.split('@').next() == Some(id)).map(String::as_str)
     }
 
     pub fn latest(&self, id: &str) -> Option<&Form> {
@@ -108,9 +163,11 @@ impl Drawn {
     pub fn now(&self, id: &str) -> Option<(Form, Option<String>)> {
         let drawn = self.latest(id)?;
         let unlike_the_drawn = |own: &Form| self.clone().settle(own).map_or(true, |(settled, _)| self.form(&settled.key()).is_none());
+        let another_file = |own: &Form| own_file::is_name(&drawn.url) && !own_file::read_the_same(own, drawn);
         let of_the_program = |own: &Form| store::in_this_program(id).is_some_and(|shipped| shipped == own);
         Some(match store::open(id) {
             Ok((own, _)) if !of_the_program(&own) && !own.same_dataset(drawn) => (drawn.clone(), Some(another_dataset(&own, drawn))),
+            Ok((own, _)) if another_file(&own) => (drawn.clone(), None),
             Ok((own, None)) if own.revision >= drawn.revision && unlike_the_drawn(&own) => (own, None),
             Ok((own, Some(why))) if unlike_the_drawn(&own) => (drawn.clone(), Some(format!("{id} · {} {why}", tr("gebruikt is het formulier uit deze tekening, niet dat van deze computer:", "the form in this drawing was used, not the one on this computer:")))),
             _ => (drawn.clone(), None),
@@ -128,7 +185,8 @@ impl Drawn {
         if let Some(same) = drawn().filter(|other| other.reads_as() == reads_as).min_by_key(|other| (other.revision, other.reading)) {
             (form.revision, form.reading) = (same.revision, same.reading);
         } else {
-            if let Some(last) = drawn().filter(|other| other.revision == form.revision).map(|other| other.reading).max() {
+            let unreadable = self.unreadable_forms.iter().filter_map(|key| revision_and_reading(key)).filter(|(id, revision, _)| (*id, *revision) == (form.id.as_str(), form.revision)).map(|(_, _, reading)| reading);
+            if let Some(last) = drawn().filter(|other| other.revision == form.revision).map(|other| other.reading).chain(unreadable).max() {
                 form.reading = last + 1;
                 said.push(format!("{}@{} · {}", form.id, form.revision, tr("dit formulier leest de bron nu anders dan toen het hier getekend werd, onder hetzelfde revision; wat je nu plaatst of overneemt wordt op de nieuwe manier gelezen, de rest blijft zoals het was", "this form now reads the source differently than when it was drawn here, under the same revision; what you place or take over now is read the new way, the rest stays as it was")));
             }

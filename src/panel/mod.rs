@@ -106,6 +106,20 @@ pub fn load(host: &mut dyn HostApi) {
     redraw(Some(host));
 }
 
+pub fn own_sources_changed() {
+    if !crate::settings::things() {
+        return;
+    }
+    let mine = store::list();
+    {
+        let mut panel = PANEL.lock().unwrap();
+        let picked = home::chosen(&panel).map(|k| k.id);
+        panel.mine = mine;
+        home::keep_picked(&mut panel, picked);
+    }
+    redraw(None);
+}
+
 fn look_around(panel: &mut Panel) {
     let drawing = crate::bridge::target().map(|t| t.opened());
     if drawing != panel.drawing {
@@ -497,7 +511,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("rows", "select" | "activate") => {
             panel.row = index.map_or(0, |i| i + 1);
             if let Some(row) = chosen::row(panel).cloned() {
-                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, row.unit) };
+                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, &row.unit) };
                 panel.term = row.terms.iter().position(|(code, _)| *code == row.raw).unwrap_or(0);
             }
             Next::Redraw

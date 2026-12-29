@@ -751,6 +751,11 @@ fn read_in_front(t: Target) -> Option<Option<Site>> {
     Some(site)
 }
 
+pub(crate) fn style_record() -> Result<Option<String>, String> {
+    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+    Ok(xrecords_read(&path, &[crate::civiel::STYLE_RECORD])?.into_iter().next().map(|(_, entries)| record_text(entries)))
+}
+
 static LISTENER: OnceLock<fn(&HostNotification)> = OnceLock::new();
 static HELD: Mutex<VecDeque<HostNotification>> = Mutex::new(VecDeque::new());
 

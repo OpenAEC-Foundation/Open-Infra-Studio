@@ -83,7 +83,7 @@ pub fn each_of(t: &super::reconcile::Thing, doc: &ocs_plugin_api::host::codec::C
         handles.push(h);
     }
     handles.extend(t.views.iter().filter_map(handle));
-    Some(Each { id: t.id, form, name: thing_name(kinds, r), changed: t.rev > 1 || !t.fp_ok, bbox, handles })
+    Some(Each { id: t.id, form, name: thing_name(kinds, r), changed: super::update::the_users_work(t, r), bbox, handles })
 }
 
 pub fn grouped<'a>(all: impl Iterator<Item = &'a Each>) -> BTreeMap<String, Present> {
