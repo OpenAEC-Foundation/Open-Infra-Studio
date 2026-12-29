@@ -447,6 +447,10 @@ impl Place {
         Ok(Place { path: self.path.with_extension(ending), within: Some(within) })
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn name(&self) -> String {
         self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }

@@ -404,7 +404,7 @@ impl RemoteLayer<'_> {
             for feature in self.book.rows(&self.table, next)? {
                 let around = bounds(&feature["geometry"]);
                 if around.is_none() {
-                    nowhere.see(&feature);
+                    nowhere.see(self.server, &feature);
                 }
                 if meets(around, area) {
                     features.push(feature);
@@ -412,7 +412,7 @@ impl RemoteLayer<'_> {
             }
             read += next.len();
         }
-        nowhere.rows += self.not_indexed;
+        nowhere.unread(self.not_indexed);
         self.nowhere = nowhere;
         let all = read == ids.len();
         Ok(Part { matched: Some(if all { features.len() } else { ids.len() } as u64), end: if all { End::All } else { End::Capped }, features })
@@ -453,7 +453,7 @@ impl Session for RemoteLayer<'_> {
     }
 
     fn notes(&self) -> Vec<Note> {
-        [Note::ReadParts { release: Some(file::file_name(&self.url)), bytes: self.read_bytes() }].into_iter().chain(self.nowhere.note(self.server)).collect()
+        [Note::ReadParts { release: Some(file::file_name(&self.url)), bytes: self.read_bytes() }].into_iter().chain(self.nowhere.note()).collect()
     }
 
     fn updated(&self) -> Option<String> {
