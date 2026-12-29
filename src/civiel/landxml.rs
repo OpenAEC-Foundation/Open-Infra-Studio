@@ -11,6 +11,7 @@ use crate::gis::site::{Metric, Site};
 use super::{record, Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
 use crate::gis::crs::{self, XY};
+use crate::gis::files;
 use crate::gis::vector::segment_distance;
 use crate::lang::DecimalMark;
 use crate::nlcs::Element;
@@ -144,10 +145,15 @@ fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super:
 }
 
 fn stated_systems(system: roxmltree::Node) -> Vec<String> {
-    ["epsgCode", "ogcWktCode", "horizontalCoordinateSystemName", "projectedCoordinateSystemName", "name", "desc", "horizontalDatum"]
+    ["epsgCode", "ogcWktCode", "horizontalCoordinateSystemName", "projectedCoordinateSystemName", "name", "horizontalDatum", "datum", "desc"]
         .into_iter()
         .filter_map(|key| Some((key, system.attribute(key)?.trim())))
         .filter(|(_, said)| !said.is_empty())
+        .filter(|(key, said)| match *key {
+            "desc" => files::named_system(said).ok().flatten().and_then(|code| plane_code(&code)).is_some(),
+            "datum" => !said.eq_ignore_ascii_case("OfPlan"),
+            _ => true,
+        })
         .map(|(key, said)| if key == "epsgCode" && said.bytes().all(|b| b.is_ascii_digit()) { format!("EPSG:{said}") } else { said.to_owned() })
         .collect()
 }
@@ -160,8 +166,7 @@ fn plane_system(said: &str, site: &Site) -> Option<String> {
     if [&site.crs, &site.crs_name].iter().any(|own| said.eq_ignore_ascii_case(own)) {
         return Some(crs::without_height(&site.crs));
     }
-    let code = if said.contains('[') { crate::gis::files::crs_from_wkt(said) } else { crate::gis::files::epsg_from_name(said).or_else(|| crs::code_for_name(said)) }?;
-    plane_code(&code)
+    plane_code(&files::named_system(said).ok()??)
 }
 
 fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
@@ -187,21 +192,18 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
 
 const COMMAND: &str = "CIV_LANDXML ";
 
-fn convert_to(site: &Site, given: Option<&str>, x: &mut LandXml) -> Result<crs::Position, String> {
+fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: Option<&str>, x: &mut LandXml) -> Result<crs::Position, String> {
     let given = given.map(|code| plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))).transpose()?;
     let Some(system) = given.clone().or_else(|| x.stated_systems.iter().find_map(|said| plane_system(said, site))) else {
-        let said = match x.stated_systems.first() {
-            Some(said) => trf!(
-                "Het bestand noemt '{}' en dat is geen bekend vlak coördinatenstelsel; gelezen als het projectstelsel {}.",
-                "The file names '{}', which is not a known plane coordinate system; read as the project's own, {}.",
-                said.chars().take(80).collect::<String>(), site.crs
-            ),
-            None => trf!(
-                "Het bestand noemt geen coördinatenstelsel; gelezen als het projectstelsel {}.",
-                "The file states no coordinate system; read as the project's own, {}.",
-                site.crs
-            ),
-        };
+        if let Some(name) = x.stated_systems.first() {
+            let mut said = match files::named_system(name) {
+                Err(said) => said,
+                Ok(code) => files::Unresolved::named(Some(name.to_owned()), code.as_deref().and_then(crs::metres_per_unit)),
+            };
+            said.metres_per_unit.get_or_insert(x.unit);
+            return Err(said.question(&crate::bridge::file_name(path), typed, &site.crs));
+        }
+        let said = trf!("Het bestand noemt geen coördinatenstelsel; gelezen als het projectstelsel {}.", "The file states no coordinate system; read as the project's own, {}.", site.crs);
         return Ok(crs::Position::said(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", crate::import::with_file(COMMAND)))));
     };
     if system == crs::without_height(&site.crs) {
@@ -787,7 +789,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         ));
     }
     let given = ctx.given_system()?;
-    let position = ctx.site.as_ref().map(|site| convert_to(site, given, &mut x)).transpose()?.unwrap_or_else(|| position_without_a_project(&x));
+    let position = ctx.site.as_ref().map(|site| convert_to(site, given, path, opt.typed.as_deref(), &mut x)).transpose()?.unwrap_or_else(|| position_without_a_project(&x));
     let existing_status = ctx.opt.nlcs.status;
     let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
@@ -1004,7 +1006,7 @@ pub fn revision_candidates(path: &std::path::Path, opt: &super::CivielOptions) -
     }
     let Some(mut x) = std::fs::read_to_string(path).ok().and_then(|t| parse(&t).ok()) else { return Vec::new() };
     let Ok(given) = ctx.given_system() else { return Vec::new() };
-    if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, given, &mut x)).is_err()) {
+    if ctx.site.as_ref().is_some_and(|site| crs::Placement::for_interactive_step(|| convert_to(site, given, path, opt.typed.as_deref(), &mut x)).is_err()) {
         return Vec::new();
     }
     let new: Vec<(String, Tin, super::levering::Dates)> = surfaces_of(&ctx, &x, &[]).into_iter().filter(|s| !s.2).map(|(n, t, _, d)| (n, t, d)).collect();

@@ -193,7 +193,7 @@ impl Sheet {
                         let [x, y, _] = sample.xyz;
                         !(w..=e).contains(&x) || !(s..=n).contains(&y) || each(sample)
                     };
-                    if pointcloud::stream_file(path, None, 0.0, self.metres_per_height, progress, within)?.stopped {
+                    if pointcloud::stream_file(path, None, 0.0, &self.crs, self.metres_per_height, progress, within)?.stopped {
                         return Ok(false);
                     }
                 }

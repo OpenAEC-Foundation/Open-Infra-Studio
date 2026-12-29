@@ -6,7 +6,7 @@ use image::{Rgba, RgbaImage};
 
 use super::terrain::{self, Grid};
 use super::crs::{HeightUnit, XY};
-use super::files::{prj_beside, Unresolved};
+use super::files::{prj_beside, Statement};
 use super::raster::PlacedImage;
 use super::site::Site;
 use super::units::{self, Stated};
@@ -127,8 +127,6 @@ fn bands_side_by_side(dec: &mut tiff::decoder::Decoder<Cursor<Vec<u8>>>, bands: 
     }
     Ok(DecodingResult::U8(together))
 }
-
-type Statement = Result<Option<String>, Unresolved>;
 
 fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>, settled: impl FnOnce(Statement) -> Result<Option<String>, String>) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
@@ -293,25 +291,20 @@ fn called(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
-fn code_goes_behind_the_file() -> &'static str {
-    tr("of zet de code achter het bestand: EPSG:code", "or put its code behind the file: EPSG:code")
-}
-
 pub struct Asked<'a> {
     pub typed: Option<&'a str>,
     pub project: &'a str,
 }
 
 fn stated_in_or_beside(path: &Path, inside: Statement, asked: &Asked) -> Result<Option<(String, &'static str)>, String> {
-    let to_paste = |said: &Unresolved| said.if_it_is_the_project(asked.typed, asked.project);
     if let Ok(Some(code)) = inside {
         return Ok(Some((code, "bestand")));
     }
-    let beside = prj_beside(path).map_err(|said| format!("{} {}.{}", super::files::unread_warning(&called(path), &said), code_goes_behind_the_file(), to_paste(&said)))?;
+    let beside = prj_beside(path).map_err(|said| said.question(&format!("{} (.prj)", called(path)), asked.typed, asked.project))?;
     match (beside, inside) {
         (Some(code), _) => Ok(Some((code, ".prj"))),
         (None, Ok(_)) => Ok(None),
-        (None, Err(said)) => Err(crate::lang::tr_format!("{}: het coördinatenstelsel in dit bestand, «{}», is niet herkend; kies het bronstelsel {}.{}", "{}: the coordinate system in this file, «{}», is not recognised; choose the source system {}.{}", called(path), said.name, code_goes_behind_the_file(), to_paste(&said))),
+        (None, Err(said)) => Err(said.question(&called(path), asked.typed, asked.project)),
     }
 }
 
@@ -488,7 +481,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let (crs, crs_from) = point_file_crs(site, path, chosen, Some(&typed(path)))?;
-    let height_unit = site.height_unit(super::pointcloud::stated_height_unit(path), &crs);
+    let height_unit = super::pointcloud::height_unit(path, site, &crs);
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
     let place = site.placing(f);
@@ -497,7 +490,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let (mut xyz, mut rgb, mut class, mut inten) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut any_rgb, mut any_class) = (false, false);
     progress(format!("{} …", path.display()));
-    let pass = super::pointcloud::stream_file(path, None, 0.0, height_unit.metres, progress, &mut |s| {
+    let pass = super::pointcloud::stream_file(path, None, 0.0, &crs, height_unit.metres, progress, &mut |s| {
         seen += 1;
         if !seen.is_multiple_of(stride) {
             return true;
@@ -716,7 +709,7 @@ mod tests {
         assert_eq!(prj_beside(&img), Ok(Some("EPSG:28992".into())));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(geotiff::stated_system(&[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 28992], ""), Ok(Some("EPSG:28992".into())));
-        assert_eq!(geotiff::stated_system(&[1, 1, 0, 4, 1024, 0, 1, 1, 2048, 0, 1, 4289, 3072, 0, 1, 32767, 3073, 34737, 17, 0], "Bouwplaats Noord|"), Err(Unresolved::named(Some("Bouwplaats Noord".into()), None)));
+        assert_eq!(geotiff::stated_system(&[1, 1, 0, 4, 1024, 0, 1, 1, 2048, 0, 1, 4289, 3072, 0, 1, 32767, 3073, 34737, 17, 0], "Bouwplaats Noord|"), Err(super::super::files::Unresolved::named(Some("Bouwplaats Noord".into()), None)));
         const IN_FEET: &str = r#"PROJCS["NAD_1983_UTM_Zone_17N",GEOGCS["GCS_North_American_1983",DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",1640416.666666667],PARAMETER["False_Northing",0],PARAMETER["Central_Meridian",-81],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0],UNIT["Foot_US",0.3048006096012192]]"#;
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("foto.prj"), IN_FEET).unwrap();

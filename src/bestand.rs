@@ -37,7 +37,6 @@ impl FileOptions {
         FileOptions {
             crs: given.map(crate::gis::crs::normalize).or_else(|| data.source_crs.clone()).or_else(|| data.crs.clone()).unwrap_or_else(|| match data.unread_crs {
                 Some(_) => String::new(),
-                None if data.format == "GeoJSON" => "EPSG:4326".into(),
                 None => site.crs.clone(),
             }),
             crs_given: given.is_some(),
@@ -58,6 +57,11 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
 }
 
 pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let typed = format!("GIS_FILE_IMPORT \"{}\"", path.display());
+    import_line(site, path, crs, survey, &typed, progress)
+}
+
+pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, typed: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
     if survey.is_some() || crs.is_none() {
         if let Some(export) = geoimport::read(path, &site.crs)? {
@@ -68,9 +72,9 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
             return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &bridge::file_name(path), progress);
         }
     }
-    let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
-    if let (None, None, Some(said)) = (crs, survey, &data.unread_crs) {
-        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code.{}", files::unread_warning(data.format, said), tr("en geef het mee", "and give it"), path.display(), said.if_it_is_the_project(Some(&format!("GIS_FILE_IMPORT \"{}\"", path.display())), &site.crs)));
+    let data = files::read_for_project(path, None, crs, site)?;
+    if let Some(said) = data.needs_system(crs) {
+        return Err(said.question(data.format, Some(typed), &site.crs));
     }
     let opt = FileOptions::for_file(path, &data, site, crs);
     if let Some(description) = survey {
@@ -713,6 +717,27 @@ mod tests {
 
     fn group(name: &str, layers: &[&str]) -> (String, Vec<String>) {
         (name.into(), layers.iter().map(|l| l.to_string()).collect())
+    }
+
+    #[test]
+    fn geojson_without_a_system_keeps_project_coordinates_only_inside_the_project() {
+        let path = std::env::temp_dir().join(format!("bgt-{}.geojson", std::process::id()));
+        std::fs::write(&path, r#"{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[121091.705,486995.879]}}"#).unwrap();
+        let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 143_250, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let site = Site { crs: "EPSG:28992".into(), origin_e: 121100.0, origin_n: 487000.0, width: 1000.0, height: 1000.0, absolute: true, ..Site::default() };
+        crate::settings::with_test_file(|| bridge::with_command_context(target, Some(site.clone()), None, || {
+            let away = Site { origin_e: 155000.0, ..site.clone() };
+            assert!(import_path(&away, &path, None, &|_| {}).is_err());
+            import_path(&site, &path, None, &|_| {}).unwrap();
+        }));
+        std::fs::remove_file(path).unwrap();
+        let doc = drawing.doc.lock().unwrap();
+        let centres: Vec<_> = doc.model_space_entities().filter_map(|e| match e {
+            EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+            _ => None,
+        }).collect();
+        assert_eq!(centres, [[121091.705, 486995.879]]);
     }
 
     #[test]
