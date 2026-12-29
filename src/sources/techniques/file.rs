@@ -936,30 +936,40 @@ fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Resul
 
 #[derive(Default)]
 pub(super) struct Nowhere {
-    pub rows: u64,
-    first: Vec<Map<String, Json>>,
+    rows: u64,
+    nameless: u64,
+    identifiers: BTreeSet<String>,
+    first: Vec<String>,
 }
 
 impl Nowhere {
-    pub fn see(&mut self, feature: &Json) {
+    pub fn see(&mut self, server: &Server, feature: &Json) {
+        let row = server.flat(feature["properties"].as_object().cloned().unwrap_or_default());
+        let filled = || row.iter().find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value)?)));
+        let identifier = meaning::identifier_of(server.form, &server.layer.name, &json!({"properties": row}));
         self.rows += 1;
         if self.first.len() < meaning::NAMED_AT_MOST {
-            self.first.extend(feature["properties"].as_object().cloned());
+            self.first.extend(identifier.clone().or_else(filled));
+        }
+        match identifier {
+            Some(identifier) => {
+                self.identifiers.insert(identifier);
+            }
+            None => self.nameless += 1,
         }
     }
 
-    pub fn note(&self, server: &Server) -> Option<Note> {
-        let filled = |row: &Map<String, Json>| row.iter().find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value)?)));
-        let called = |row: &Map<String, Json>| {
-            let row = server.flat(row.clone());
-            meaning::identifier_of(server.form, &server.layer.name, &json!({"properties": row})).or_else(|| filled(&row))
-        };
-        (self.rows > 0).then(|| Note::WithoutPosition { rows: self.rows, called: self.first.iter().filter_map(called).collect() })
+    pub fn unread(&mut self, rows: u64) {
+        self.rows += rows;
+        self.nameless += rows;
+    }
+
+    pub fn note(&self) -> Option<Note> {
+        (self.rows > 0).then(|| Note::WithoutPosition { rows: self.rows, called: self.first.clone(), identifiers: self.identifiers.clone(), nameless: self.nameless })
     }
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, each: &mut dyn FnMut(Json) -> bool) -> Result<Nowhere, Fault> {
-    let mut nowhere = Nowhere::default();
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unplaced: &mut dyn FnMut(&Json), each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
     let stopped = Cell::new(false);
     let going = || {
         stopped.set(stopped.get() || cancelled());
@@ -971,7 +981,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
         }
         let bounds = bounds(&feature["geometry"]);
         if bounds.is_none() {
-            nowhere.see(&feature);
+            unplaced(&feature);
         }
         if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
     };
@@ -991,8 +1001,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
     if stopped.get() {
         return Err(Fault::Cancelled);
     }
-    nowhere.rows += read?;
-    Ok(nowhere)
+    Ok(read?)
 }
 
 fn fields(sample: &[Json]) -> Vec<Field> {
@@ -1625,7 +1634,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let code = opening.crs()?;
     let mut whole = Extent::of(&code, opening.opened.north_first);
     let (mut sample, mut count) = (Vec::new(), 0u64);
-    read(&opening.opened.source, None, &|| server.cancelled(), &mut |feature| {
+    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_| {}, &mut |feature| {
         count += 1;
         whole.take(&feature["geometry"]);
         if sample.len() < SAMPLED {
@@ -1653,7 +1662,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 
 impl Download<'_> {
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
-        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |mut feature| {
+        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_| {}, &mut |mut feature| {
             let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
@@ -1678,8 +1687,8 @@ impl Session for Download<'_> {
 
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
-        let (mut features, mut matched) = (Vec::new(), 0u64);
-        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |mut feature| {
+        let (mut features, mut matched, mut nowhere) = (Vec::new(), 0u64, Nowhere::default());
+        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |feature| nowhere.see(self.server, feature), &mut |mut feature| {
             if !filters.is_empty() {
                 let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
                 if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
@@ -1695,7 +1704,8 @@ impl Session for Download<'_> {
         });
         match read {
             Err(fault) => Part { features, matched: None, end: fault.into() },
-            Ok(nowhere) => {
+            Ok(unread) => {
+                nowhere.unread(unread);
                 self.nowhere = nowhere;
                 Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } }
             }
@@ -1715,7 +1725,7 @@ impl Session for Download<'_> {
             Source::Shapes { text, .. } => text.assumed.as_ref().map(|says| copy.failed("cpg").into_iter().chain([says.as_str()]).collect::<Vec<_>>().join(" · ")),
             _ => None,
         };
-        let nowhere = self.nowhere.note(self.server);
+        let nowhere = self.nowhere.note();
         std::iter::once(copy.note()).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }
