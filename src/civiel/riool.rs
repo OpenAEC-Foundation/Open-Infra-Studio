@@ -2879,14 +2879,16 @@ fn route_update(ctx: &Ctx, net: &Net, system: Stelsel, manholes: &[usize]) -> St
     format!("CIV_SEWER_UPDATE RIOOL={sewer} TRAJECT={route} {changes}").trim_end().to_owned()
 }
 
+fn same_connection(ctx: &Ctx, pipe: &Leiding, system: Stelsel, a: usize, b: usize) -> bool {
+    ctx.same_status(if pipe.bestaand { nlcs::Status::B } else { nlcs::Status::N })
+        && pipe.stelsel == system && ((a, b) == (pipe.van, pipe.naar) || (a, b) == (pipe.naar, pipe.van))
+}
+
 fn route_pipes(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], system: Stelsel, manholes: &[usize]) -> Result<Vec<Option<usize>>, String> {
     let mut pipes = Vec::new();
     let mut doubles = Vec::new();
     for pair in manholes.windows(2) {
-        let found: Vec<_> = net.leidingen.iter().enumerate().filter(|(_, l)| {
-            ctx.same_status(if l.bestaand { nlcs::Status::B } else { nlcs::Status::N })
-                && l.stelsel == system && (pair == [l.van, l.naar] || pair == [l.naar, l.van])
-        }).map(|(i, _)| i).collect();
+        let found: Vec<_> = net.leidingen.iter().enumerate().filter(|(_, l)| same_connection(ctx, l, system, pair[0], pair[1])).map(|(i, _)| i).collect();
         pipes.push(found.first().copied());
         if found.len() > 1 {
             let ids = found.iter().filter_map(|&j| handles[j].map(api::handle_text)).collect::<Vec<_>>().join(", ");
@@ -2995,7 +2997,16 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     let mut nets = lees(&doc, &ctx);
     let join_end = put_near(&nets, *pts.last().unwrap());
     let join_start = put_near(&nets, pts[0]);
-    let joined = join_end.or(join_start).map(|j| j.0);
+    let existing = |p: Metric, g: &Gelezen| g.net.putten.iter().position(|q| q.xy.distance(p) <= q.straal().max(0.5));
+    let joined = join_end.or(join_start).map(|j| j.0).or_else(|| {
+        if !from_line {
+            return None;
+        }
+        nets.iter().position(|g| pts[1..pts.len() - 1].windows(2).any(|pair| {
+            let (Some(a), Some(b)) = (existing(pair[0], g), existing(pair[1], g)) else { return false };
+            g.net.leidingen.iter().any(|l| same_connection(&ctx, l, o.stelsel, a, b))
+        }))
+    });
     let (mut g, old) = match joined {
         Some(n) => {
             let g = nets.remove(n);
@@ -3018,7 +3029,6 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     let first_new = g.net.putten.len();
     let first_new_pipe = g.net.leidingen.len();
     let start = o.putnr.clone().unwrap_or_else(|| next_putnr(&g.net, &nets, netnr));
-    let existing = |p: Metric, g: &Gelezen| g.net.putten.iter().position(|q| q.xy.distance(p) <= q.straal().max(0.5));
     let n_new = pts.iter().filter(|p| joined.is_none() || existing(**p, &g).is_none()).count();
     let taken: HashSet<String> = g.net.putten.iter().map(|p| p.naam.clone()).collect();
     let mut names = putnummers(&start, n_new + taken.len()).into_iter().filter(|n| !taken.contains(n)).collect::<Vec<_>>().into_iter();
@@ -3036,6 +3046,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         }
     }
     if from_line && joined.is_some() {
+        idx.dedup();
         existing_run(&ctx, &doc, &g, &idx, o.stelsel)?;
     }
     if joined.is_some() && o.naam.as_ref().is_some_and(|n| *n != g.net.naam) {

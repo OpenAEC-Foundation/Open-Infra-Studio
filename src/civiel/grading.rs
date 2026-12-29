@@ -1056,8 +1056,16 @@ pub fn feature_line(opt: &super::CivielOptions, mut input: LineInput, req: Featu
         Heights::Levels(_) => "PEILEN".into(),
         Heights::Own => "EIGEN".into(),
     };
-    fixed.push(("hoogte", mode));
-    data.values.extend(input.data(&ctx, req.step, &fixed).values);
+    data.values.extend(input.data(&ctx, req.step, &[("hoogte", mode)]).values);
+    let levels = bridge::object_data(fixed);
+    if bridge::object_data_bytes(&data) + bridge::object_data_bytes(&levels) <= bridge::OBJECT_DATA_MAX_BYTES {
+        data.values.extend(levels.values);
+    } else {
+        input.reply.push_str(tr(
+            " De vaste peilen passen niet in de objectgegevens. De lijn behoudt haar hoogten. Geef bij een volgende wijziging opnieuw PEILEN=.",
+            " The fixed levels exceed the object data limit. The line keeps its heights. Supply PEILEN= again when revising it."
+        ));
+    }
     let mut out = Out::default();
     out.put(&spec, [poly3(&pts, line.closed, &spec, ctx.k, Some(&data))]);
     let labels = feature_labels(&ctx, &pts, line.closed, &spec_t);
@@ -1284,8 +1292,13 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
     for key in kept.keys().filter(|n| n.contains(';') && !names.contains(n)).cloned().collect::<Vec<_>>() {
         let count = key.split(';').count();
         if let Some(at) = names.windows(count).position(|parts| parts.join(";") == key) {
-            let separate = key.split(';').filter(|part| kept.contains_key(*part)).map(str::to_owned);
-            names.splice(at..at + count, separate.chain([key.clone()]));
+            let mut recovered: Vec<_> = key.split(';').filter(|part| kept.contains_key(*part)).map(str::to_owned).collect();
+            recovered.push(key);
+            if recovered.len() > 1 {
+                let index = bridge::index_read();
+                recovered.sort_by_key(|name| index.iter().position(|(k, n, _)| k == "grading" && n == name).unwrap_or(usize::MAX));
+            }
+            names.splice(at..at + count, recovered);
         }
     }
     let again = names.iter().any(|n| n == name);
@@ -1637,8 +1650,8 @@ fn earlier_args(e: &EntityType, f: f64) -> std::collections::BTreeMap<String, St
     args
 }
 
-fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, args: &api::Args, line: &mut Line3, e: &EntityType, f: f64) {
-    let Some(old) = line_of(e) else { return };
+fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, args: &api::Args, line: &mut Line3, e: &EntityType, f: f64) -> Result<(), String> {
+    let Some(old) = line_of(e) else { return Ok(()) };
     if args.str("GESLOTEN").is_none() {
         line.closed |= old.closed;
     }
@@ -1646,14 +1659,17 @@ fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, 
         kept.insert("TUSSENPUNTEN".into(), step);
     }
     if ["HOOGTE", "OPPERVLAK", "PEILEN"].iter().any(|k| args.str(k).is_some()) {
-        return;
+        return Ok(());
     }
     let mode = super::data_value(e, "hoogte").filter(|_| super::data_value(e, "bewerkt").is_none());
     if args.str("HELLING").is_some() || args.str("START").is_some() || mode.as_deref() == Some("HELLING") {
         kept.insert("START".into(), (old.pts[0][2] / f).to_string());
         kept.insert("HELLING".into(), grades(&old.pts, false).iter().map(f64::to_string).collect::<Vec<_>>().join(";"));
-    } else if mode.as_deref() == Some("PEILEN") && crate::object_data::value(e, "vast_peil").is_some() {
+    } else if mode.as_deref() == Some("PEILEN") {
         let levels = crate::object_data::fields(e).filter_map(|(k, v)| (k == "vast_peil").then_some(v)).collect::<Vec<_>>();
+        if levels.is_empty() {
+            return Err(tr("De vaste peilen zijn niet opgeslagen. Geef opnieuw PEILEN=.", "The fixed levels were not saved. Supply PEILEN= again.").into());
+        }
         kept.insert("PEILEN".into(), levels.join(";"));
     } else if mode.as_deref() == Some("EIGEN") {
         kept.insert("HOOGTE".into(), "EIGEN".into());
@@ -1662,6 +1678,7 @@ fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, 
     } else {
         kept.insert("PEILEN".into(), old.pts.iter().map(|p| (p[2] / f).to_string()).collect::<Vec<_>>().join(";"));
     }
+    Ok(())
 }
 
 fn previous_line<'a>(
@@ -1831,7 +1848,7 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
             original = source_line(e);
         }
         if use_of_line == LineUse::Feature {
-            keep_feature_settings(&mut kept, &args, &mut line, e, ctx.f);
+            keep_feature_settings(&mut kept, &args, &mut line, e, ctx.f)?;
         }
         args = args.or(&kept);
         reply = tf!(" '{name}' is herzien.", " Revised '{name}'.") + &reply;
