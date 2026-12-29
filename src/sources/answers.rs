@@ -1,11 +1,9 @@
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 
-use html5ever::tokenizer::{states::RawKind, BufferQueue, CharacterTokens, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
-use crate::gis::{files, http};
+use crate::gis::{files, web};
 use crate::lang::tr;
 use crate::sources::recognise::decoded;
 
@@ -25,9 +23,7 @@ impl Shape {
             return None;
         }
         if start.starts_with('<') {
-            let head = start.chars().take(2048).collect::<String>().to_ascii_lowercase();
-            let html = ["<!doctype html", "<html", "<head>", "<body", "<a ", "<script", "<table", "<div", "<pre", "<ul"].iter().any(|tag| head.starts_with(tag));
-            return Some(if html || head.starts_with("<!--") && head.contains("<html") { Shape::Html } else { Shape::Xml });
+            return Some(if web::is_page(start) { Shape::Html } else { Shape::Xml });
         }
         Some(if separator(start, true).is_some() { Shape::Csv } else { Shape::Lines })
     }
@@ -42,7 +38,17 @@ impl Shape {
                 let tree = crate::xmldoc::shallow(text)?;
                 Ok(element(tree.root_element()))
             }
-            Shape::Html => links(text, address),
+            Shape::Html => {
+                let links = web::anchors(text, address);
+                if links.is_empty() {
+                    let said = super::forms::readable(text).chars().take(160).collect::<String>();
+                    return Err(format!("{} «{said}»", no_links()));
+                }
+                Ok(links.into_iter().map(|link| {
+                    let name = decoded(link.href.split('?').next().unwrap_or_default().rsplit('/').next().unwrap_or_default());
+                    json!({"href": link.href, "name": name, "text": link.text, "after": link.after})
+                }).collect())
+            }
             Shape::Csv => csv(text),
             Shape::Lines => Ok(text.lines().map(|line| json!({"line": line, "words": line.split_whitespace().collect::<Vec<_>>()})).collect()),
         }
@@ -53,7 +59,10 @@ fn element(node: roxmltree::Node) -> Json {
     let mut fields = Map::new();
     for child in node.children().filter(|child| child.is_element()) {
         let name = child.tag_name().name();
-        let value = element(child);
+        let value = match super::techniques::atom::georss_bounds(child) {
+            Some(extent) => json!(extent),
+            None => element(child),
+        };
         match fields.get_mut(name) {
             None => { fields.insert(name.to_owned(), value); }
             Some(Json::Array(list)) => list.push(value),
@@ -109,77 +118,7 @@ fn csv(text: &str) -> Result<Json, String> {
     }).collect()
 }
 
-pub fn no_links() -> &'static str {
+fn no_links() -> &'static str {
     tr("Geen passende links in de HTML. Een lijst die JavaScript opbouwt kan hier niet worden gelezen. Gebruik het adres van de lijst zelf.",
        "No matching links in the HTML. A list built by JavaScript cannot be read here. Use the address of the list itself.")
-}
-
-#[derive(Default)]
-struct Page {
-    links: Vec<Json>,
-    href: Option<String>,
-    text: String,
-    after: String,
-    inside: bool,
-    hidden: bool,
-}
-
-impl Page {
-    fn finish(&mut self, base: &str) {
-        let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if let Some(href) = self.href.take().and_then(|href| http::joined(base, &href)).filter(|href| http::origin(href).is_some()) {
-            let name = decoded(href.split('?').next().unwrap_or_default().rsplit('/').next().unwrap_or_default());
-            self.links.push(json!({"href": href, "name": name, "text": plain(&self.text), "after": plain(&self.after)}));
-        }
-        self.text.clear();
-        self.after.clear();
-    }
-}
-
-struct Anchors<'a> {
-    base: &'a str,
-    page: RefCell<Page>,
-}
-
-impl TokenSink for Anchors<'_> {
-    type Handle = ();
-
-    fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
-        let mut page = self.page.borrow_mut();
-        match token {
-            TagToken(tag) => match &*tag.name {
-                "script" | "style" | "textarea" | "title" | "iframe" => {
-                    page.hidden = tag.kind == StartTag;
-                    if page.hidden {
-                        return TokenSinkResult::RawData(if &*tag.name == "script" { RawKind::ScriptData } else { RawKind::Rawtext });
-                    }
-                }
-                "a" if tag.kind == StartTag => {
-                    page.finish(self.base);
-                    page.href = tag.attrs.iter().find(|attr| &*attr.name.local == "href").map(|attr| attr.value.trim().to_owned()).filter(|s| !s.is_empty() && !s.starts_with('#'));
-                    page.inside = true;
-                }
-                "a" => page.inside = false,
-                "br" | "p" | "td" | "tr" | "div" | "li" => if page.inside { page.text.push(' ') } else { page.after.push(' ') },
-                _ => {}
-            }
-            CharacterTokens(text) if !page.hidden && page.href.is_some() => if page.inside { page.text.push_str(&text) } else { page.after.push_str(&text) },
-            _ => {}
-        }
-        TokenSinkResult::Continue
-    }
-}
-
-fn links(text: &str, address: &str) -> Result<Json, String> {
-    let input = BufferQueue::default();
-    input.push_back(text.into());
-    let tokenizer = Tokenizer::new(Anchors { base: address, page: RefCell::default() }, Default::default());
-    let _ = tokenizer.feed(&input);
-    tokenizer.end();
-    let mut page = tokenizer.sink.page.into_inner();
-    page.finish(address);
-    if page.links.is_empty() {
-        return Err(no_links().into());
-    }
-    Ok(Json::Array(page.links))
 }

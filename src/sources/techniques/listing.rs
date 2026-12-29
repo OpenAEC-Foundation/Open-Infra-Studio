@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::file;
-use crate::gis::http;
+use crate::gis::{http, web};
 use crate::lang::tr;
 use crate::sources::fetch::{meets, Fault, Server};
 use crate::sources::form::{folder_and_file, NEWEST};
@@ -158,7 +158,13 @@ fn keep_only(pattern: &str, sheets: &[Sheet]) {
 
 pub fn here(server: &Server, area: Option<[f64; 4]>) -> Result<Here, Fault> {
     let (form, index) = (server.form, index(server));
-    let listed = http::decode_text(server.get(&index)?.body);
+    let fetched = server.get(&index)?;
+    let listed = http::decode_text(fetched.body);
+    let listed = if web::is_page(&listed) {
+        web::anchors(&listed, &fetched.url).into_iter().map(|link| link.href).collect::<Vec<_>>().join("\n")
+    } else {
+        listed
+    };
     let sheets = newest(&form.url, &index, &listed).map_err(|beside| {
         let wanted = file::file_name(&form.url);
         let more = beside.len().saturating_sub(SHOWN);
