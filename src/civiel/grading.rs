@@ -1284,7 +1284,8 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
     for key in kept.keys().filter(|n| n.contains(';') && !names.contains(n)).cloned().collect::<Vec<_>>() {
         let count = key.split(';').count();
         if let Some(at) = names.windows(count).position(|parts| parts.join(";") == key) {
-            names.splice(at..at + count, [key]);
+            let separate = key.split(';').filter(|part| kept.contains_key(*part)).map(str::to_owned);
+            names.splice(at..at + count, separate.chain([key.clone()]));
         }
     }
     let again = names.iter().any(|n| n == name);
