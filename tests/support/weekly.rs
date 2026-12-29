@@ -221,7 +221,7 @@ impl Probe {
             page.features
         } else {
             let Ok(mut json) = serde_json::from_str::<Value>(text) else { return unreadable };
-            if (self.kind.starts_with("arcgis_") || mode == "tile grid") && arcgis_layer::fault(&json).is_some_and(|fault| fault.ends_the_asking()) {
+            if (self.kind.starts_with("arcgis_") || mode == "tile grid") && matches!(json["error"]["code"].as_u64(), Some(401 | 403 | 429 | 498 | 499)) {
                 return ("refused", format!("Access refused (ArcGIS {})", json["error"]["code"]));
             }
             if mode == "image" { return unreadable }

@@ -176,7 +176,7 @@ impl Error {
         let body = body.trim_start_matches('\u{feff}').trim_start();
         let explained = service_error(body);
         let markup = explained.is_none() && body.starts_with('<');
-        let detail = explained.unwrap_or_else(|| if markup { page_sentence(body) } else { body.chars().take(160).collect() });
+        let detail = explained.unwrap_or_else(|| if markup { page_text(body) } else { body.chars().take(160).collect() });
         Error {
             status: Some(status),
             withheld: false,
@@ -1281,18 +1281,8 @@ fn without_tags(html: &str) -> String {
     decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn page_sentence(text: &str) -> String {
-    let plain = without_tags(text);
-    let mut rest = plain.as_str();
-    while let Some((i, _)) = rest.match_indices(['.', '!', '?']).find(|(i, _)| rest[i + 1..].starts_with(char::is_whitespace)) {
-        let heading = rest[..i].trim().to_ascii_lowercase();
-        if heading.ends_with("not found") { break }
-        if !matches!(heading.as_str(), "sorry" | "oops" | "error" | "forbidden" | "access denied") {
-            return rest[..=i].chars().take(160).collect();
-        }
-        rest = rest[i + 1..].trim_start();
-    }
-    rest.chars().take(160).collect()
+fn page_text(text: &str) -> String {
+    without_tags(text).chars().take(160).collect()
 }
 
 pub fn service_error(text: &str) -> Option<String> {
@@ -1301,11 +1291,10 @@ pub fn service_error(text: &str) -> Option<String> {
         let Some(open) = text.find(tag) else { continue };
         let Some(start) = text[open..].find('>').map(|i| open + i + 1) else { continue };
         let Some(end) = text[start..].find("</").map(|i| start + i) else { continue };
-        let content = text[start..].trim_start();
-        let msg = content.strip_prefix("<![CDATA[").and_then(|s| s.split_once("]]>")).map_or(&text[start..end], |(text, _)| text);
+        let msg = text[start..end].replace("<![CDATA[", "").replace("]]>", "");
         let msg = msg.trim();
         if !msg.is_empty() {
-            return Some(if is_web_page(msg) { page_sentence(msg) } else { msg.to_string() });
+            return Some(if is_web_page(msg) { page_text(msg) } else { msg.to_string() });
         }
     }
     None
