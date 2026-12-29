@@ -174,11 +174,9 @@ impl Drawn {
         let drawn = self.latest(id)?;
         let unlike_the_drawn = |own: &Form| self.clone().settle(own).map_or(true, |(settled, _)| self.form(&settled.key()).is_none());
         let another_file = |own: &Form| own_file::is_name(&drawn.url) && !own_file::read_the_same(own, drawn);
-        let moved = |own: &Form| matches!(own.read_from, ReadFrom::Program) && (
-            (own.revision > drawn.revision && matches!(drawn.read_from, ReadFrom::Drawing { shipped: true, .. }))
-            || crate::gis::routes::follows(&drawn.follows, &own.url)
-            || crate::gis::routes::follows(&own.follows, &drawn.url)
-        );
+        let moved = |own: &Form| matches!(own.read_from, ReadFrom::Program)
+            && matches!(drawn.read_from, ReadFrom::Drawing { shipped: true, .. })
+            && (own.revision > drawn.revision || crate::gis::routes::follows(&drawn.follows, &own.url));
         Some(match store::open(id) {
             Ok((own, _)) if !own.same_dataset(drawn) && !moved(&own) => (drawn.clone(), Some(another_dataset(&own, drawn))),
             Ok((own, _)) if another_file(&own) => (drawn.clone(), None),

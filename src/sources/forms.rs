@@ -1877,8 +1877,9 @@ fn point_at_file(args: &Args) -> Result<Json, Failed> {
         Ok(own) if in_the_drawing.iter().all(|drawn| own_file::read_the_same(own, drawn)) => (in_the_drawing.into_iter().chain([own]).collect::<Vec<_>>(), "form"),
         _ => (in_the_drawing, "drawing"),
     };
-    let name = own_file::point(&forms, file).map_err(failed)?;
-    Ok(json!({"form": forms[0].id, "reads_own_file": name, "for": whose}))
+    let (path, changed) = own_file::point(&forms, file).map_err(failed)?;
+    crate::things::update::file_selected();
+    Ok(json!({"form": forms[0].id, "reads_own_file": path, "for": whose, "drawing_changed": changed}))
 }
 
 fn kind_asked(args: &Args, spot: &recognise::Spot) -> Result<(Kind, String), Failed> {
@@ -2197,7 +2198,14 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
             + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved"))
             + &if count("reads_from") == 0 { String::new() } else { format!(". {} {}", tr("Het leest van:", "It reads from:"), data["reads_from"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")) },
-        "GIS_FORM_FILE" => format!("{} {} {}. {}", text("form"), tr("leest op deze computer", "reads on this computer"), text("reads_own_file"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
+        "GIS_FORM_FILE" => {
+            let effect = if data["drawing_changed"] == true {
+                tr("De tekening bevat nu een koppeling die je ongedaan kunt maken. Het pad blijft op deze computer.", "The drawing now has a file link you can undo. The path stays on this computer.")
+            } else {
+                tr("Het pad blijft op deze computer. De tekening is niet veranderd.", "The path stays on this computer. The drawing is unchanged.")
+            };
+            format!("{} {} {}. {effect}", text("form"), tr("leest op deze computer", "reads on this computer"), text("reads_own_file"))
+        }
         "GIS_FORM_ALLOW" => format!("{} {} {}. {}", text("form"), tr("mag op deze computer lezen van", "may read, on this computer, from"), text("may_read"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
         "GIS_FORM_PAGE" => format!("{} {} {}", data["characters"], tr("tekens van", "characters from"), text("url")),
