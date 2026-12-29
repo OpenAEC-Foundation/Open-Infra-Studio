@@ -220,33 +220,43 @@ fn asking_per_area(address: &str) -> String {
     format!("{path}?{kept}limit={ASKED_AT_ONCE}&bbox={{west}},{{south}},{{east}},{{north}}")
 }
 
-fn edition_of(name: &str) -> Option<(&str, &str)> {
+fn edition_of(name: &str, common: usize) -> Option<(&str, &str, String)> {
     let (stem, _) = name.rsplit_once('.')?;
     let separator = |c: char| matches!(c, '_' | '-' | '.' | ' ');
-    let edition = |word: &str| {
-        let version = ["v", "V", "edition", "version"].iter().any(|prefix| word.strip_prefix(prefix).is_some_and(|n| n.parse::<u32>().is_ok()));
-        version || word.get(..4).and_then(|year| year.parse::<u16>().ok()).is_some_and(|year| (1900..=2100).contains(&year))
-            && crate::things::moment::iso(word).is_some()
-    };
     for (start, _) in stem.char_indices().filter(|(at, _)| *at == 0 || stem[..*at].ends_with(separator)) {
-        for len in (2..=10).rev() {
-            let Some(word) = stem.get(start..start + len) else { continue };
-            let rest = &stem[start + len..];
-            if (rest.is_empty() || rest.starts_with(separator)) && edition(word) {
-                return Some((&name[..start], &name[start + len..]));
+        for end in ((start + 2).max(common)..=(start + 10).min(stem.len())).rev() {
+            let Some(word) = stem.get(start..end) else { continue };
+            if end < stem.len() && !stem[end..].starts_with(separator) { continue }
+            for prefix in ["v", "V", "edition", "version"] {
+                if let Some(version) = word.strip_prefix(prefix).and_then(|n| n.parse::<u32>().ok()) {
+                    return Some((&name[..start + prefix.len()], &name[end..], format!("{version:010}")));
+                }
+            }
+            if word.get(..4).and_then(|year| year.parse::<u16>().ok()).is_some_and(|year| (1900..=2100).contains(&year)) {
+                if let Some(date) = crate::things::moment::iso(word) {
+                    return Some((&name[..start], &name[end..], date));
+                }
             }
         }
     }
     None
 }
 
-fn editions(rows: &[&Json], link: &Link) -> Option<Filter> {
-    if link.technique != "cog" || rows.len() == SAMPLED { return None }
-    let names = rows.iter().filter(|row| link.leads_somewhere(row)).map(|row| row["name"].as_str()).collect::<Option<Vec<_>>>()?;
-    let product = edition_of(names.first()?)?;
-    (names.len() > 1 && names.iter().all(|name| edition_of(name) == Some(product))).then(|| Filter {
-        field: "name".into(), op: Op::In, value: Some(serde_json::json!(names)),
-    })
+fn latest_edition<'a>(rows: &[&'a Json], link: &Link) -> Option<&'a Json> {
+    if rows.len() == SAMPLED { return None }
+    let mut files = rows.iter().copied().filter(|row| link.leads_somewhere(row));
+    let first = files.next()?;
+    let name = first["name"].as_str()?;
+    let shared = |other: &str| name.bytes().zip(other.bytes()).take_while(|(a, b)| a == b).count();
+    let common = files.clone().filter_map(|row| row["name"].as_str()).map(shared).min()?;
+    let (before, after, edition) = edition_of(name, common)?;
+    let mut latest = (edition, first);
+    for row in files {
+        let (prefix, suffix, edition) = edition_of(row["name"].as_str()?, common)?;
+        if (prefix, suffix) != (before, after) { return None }
+        if edition > latest.0 { latest = (edition, row) }
+    }
+    Some(latest.1)
 }
 
 fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<String>, json: &Json) -> Option<Catalogue> {
@@ -259,20 +269,22 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
     let lies = extent.as_ref().and_then(|path| extent_in(holding, path)).filter(|b| b.iter().all(|side| side.abs() <= 360.0));
     let next = area_in_address::next_in(json).or_else(|| is_stac(json).then(|| "links[rel=next].href".to_owned()));
     let may_hold_more = (next.is_none() && (area_in_address::holds_more(json, rows.len()) || may_be_cut_off(rows.len() as u64, u64::MAX))).then_some(rows.len());
-    let newest = sampled.iter().filter(|row| link.leads_somewhere(row)).find_map(|row| newest_of(row));
-    let editions = newest.as_ref().filter(|_| holding["after"].is_string()).and_then(|_| editions(&sampled, &link));
-    let is_chosen_by_name = extent.is_none() && ask.is_none() && rows.len() > 1 && editions.is_none();
-    let only = if let Some(editions) = editions {
-        vec![editions]
-    } else if is_chosen_by_name {
+    let folder = link.technique == "cog" && holding["after"].is_string();
+    let is_chosen_by_name = extent.is_none() && ask.is_none() && (rows.len() > 1 || folder);
+    let holding = if folder && is_chosen_by_name { latest_edition(&sampled, &link).unwrap_or(holding) } else { holding };
+    let only = if is_chosen_by_name {
         match named_alone(rows, holding) {
             Some(filter) => vec![filter],
             None if holding["line"].is_string() || holding["Key"].is_string() => Vec::new(),
             None => return None,
         }
     } else { Vec::new() };
-    let other_rows = only.iter().filter(|_| is_chosen_by_name).flat_map(|filter| rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).filter_map(|row| text(row, &filter.field))).take(20).collect();
-    let step = Step { ask, rows: path, only, newest: newest.filter(|_| !is_chosen_by_name), link: link.path, extent, next, ..Step::default() };
+    let other_rows = if only.is_empty() { Vec::new() } else {
+        rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).take(20)
+            .filter_map(|row| serde_json::to_string(&named_alone(rows, row)?).ok()).collect()
+    };
+    let newest = if is_chosen_by_name { None } else { sampled.iter().filter(|row| link.leads_somewhere(row)).find_map(|row| newest_of(row)) };
+    let step = Step { ask, rows: path, only, newest, link: link.path, extent, next, ..Step::default() };
     Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name), ..Catalogue::default() })
 }
 
@@ -288,8 +300,9 @@ pub fn of_a_layer(address: &str, technique: &str, layer: &str, rows: &[&Json]) -
 
 fn named_alone(rows: &[Json], one: &Json) -> Option<Filter> {
     let rank = |key: &str| ["name", "title", "id"].iter().position(|name| key.eq_ignore_ascii_case(name)).unwrap_or(3);
-    if one["after"].is_string() && one["name"].is_string() && rows.iter().filter(|row| row["name"] == one["name"]).count() == 1 {
-        return Some(Filter { field: "name".into(), op: Op::Equal, value: Some(one["name"].clone()) });
+    if one["after"].is_string() && one["name"].is_string() {
+        let field = ["name", "href"].into_iter().find(|&key| one[key].is_string() && rows.iter().filter(|row| row[key] == one[key]).count() == 1)?;
+        return Some(Filter { field: field.into(), op: Op::Equal, value: Some(one[field].clone()) });
     }
     let mut words = words_of(one);
     words.sort_by_key(|(key, _)| rank(key));
