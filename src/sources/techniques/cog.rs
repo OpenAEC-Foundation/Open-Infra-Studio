@@ -11,7 +11,7 @@ use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
-use crate::sources::find::{Finder, Found};
+use crate::sources::find::{Finder, Found, Patience};
 
 pub struct Reader;
 
@@ -273,10 +273,20 @@ impl Files {
         }
         if !self.open.contains_key(url) {
             let grids = if is_file(url) {
-                let cog = server.unless_silent(|| match Cog::open(server.caller(), url) {
-                    Err(e) if e.is_missing() => Ok(None),
-                    cog => Ok(Some(cog?)),
-                });
+                let mut patience = Patience::for_the_file(server.form);
+                let cog = loop {
+                    let opened = server.unless_silent(|| match Cog::open(server.caller(), url) {
+                        Err(e) if e.is_missing() => Ok(None),
+                        cog => Ok(Some(cog?)),
+                    });
+                    let goes_on = match (&opened, &mut patience) {
+                        (Ok(None), Some(patience)) => patience.waits(server, None)?,
+                        _ => false,
+                    };
+                    if !goes_on {
+                        break opened;
+                    }
+                };
                 cog.map_err(Some).and_then(|cog| cog.ok_or(None)).map(|cog| vec![Grid::Cog(Box::new(cog))])
             } else {
                 let kept = file::grids(server, url).and_then(|files| {
@@ -327,6 +337,29 @@ impl Coverage for Files {
     }
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
+        match self.read_what_is_found(server, b, cell) {
+            Err(fault) if !matches!(fault, Fault::Cancelled) && self.links_may_have_expired() => self.read_what_is_found(server, b, cell),
+            read => read,
+        }
+    }
+}
+
+impl Files {
+    fn links_may_have_expired(&mut self) -> bool {
+        let forgotten = match &mut self.locator {
+            Locator::Found(finder) => finder.forget_what_may_have_expired(),
+            _ => false,
+        };
+        if forgotten {
+            self.open.clear();
+            self.order.clear();
+            self.absent.clear();
+            self.found.clear();
+        }
+        forgotten
+    }
+
+    fn read_what_is_found(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let mut pieces = Vec::new();
         let mut elsewhere: Option<Turned> = None;
         let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));

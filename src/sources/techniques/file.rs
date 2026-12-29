@@ -17,7 +17,7 @@ use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, flat};
 use crate::sources::form::Filter;
-use crate::sources::find::Finder;
+use crate::sources::find::{is_not_there_yet, Finder, Patience};
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
 use crate::sources::{gml, meaning, recognise};
@@ -319,7 +319,17 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     }
     let headers = known.as_ref().map(|about| since(&about.etag, &about.modified)).unwrap_or_default();
     let partial = folder.join("download.part");
-    let got = server.download(&url, &headers, &partial, is_package(&url).then_some(FETCHED_UNASKED))?;
+    let mut patience = Patience::for_the_file(server.form);
+    let got = loop {
+        match (server.download(&url, &headers, &partial, is_package(&url).then_some(FETCHED_UNASKED)), &mut patience) {
+            (Err(fault), Some(patience)) if is_not_there_yet(&fault) => {
+                if !patience.waits(server, fault.come_back())? {
+                    return Err(fault);
+                }
+            }
+            (got, _) => break got?,
+        }
+    };
     let beside_it = |kind: &str, known: Option<&About>| match kind {
         "shp" => fetch_companions(server, [&url, &got.from], &folder, &known.map(|a| a.companions.clone()).unwrap_or_default(), got.unchanged),
         _ => Ok(BTreeMap::new()),

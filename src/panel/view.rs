@@ -342,7 +342,7 @@ fn home(panel: &Panel, out: &mut Out) {
         out.controls.push(button(&format!("key_save:{supplier}"), tr("Sleutel bewaren", "Keep the key"), true));
     }
     for asked in routes::waiting_for_a_yes() {
-        out.controls.push(said(TextStyle::Warning, format!("{} {} {}. {}", asked.form, tr("wil lezen van", "wants to read from"), asked.host, tr("Dat is een adres op je eigen netwerk. Je ja geldt alleen voor deze bron en deze host, en blijft op deze computer.", "That is an address on your own network. Your yes holds only for this source and this host, and stays on this computer."))));
+        out.controls.push(said(TextStyle::Warning, asked.says()));
         out.controls.push(button(&asked.button(), &format!("{} {}", tr("Lezen toestaan van", "Allow reading from"), asked.host), true));
     }
     if mine.len() > 1 {

@@ -44,8 +44,16 @@ pub fn meet(a: [f64; 4], b: [f64; 4]) -> bool {
     !shared(a, b).is_empty()
 }
 
-pub fn turned_to([w, _, e, _]: [f64; 4], [x, y]: [f64; 2]) -> [f64; 2] {
-    [x + ROUND * (((w + e) / 2.0 - x) / ROUND).round(), y]
+pub fn every_turn(b: [f64; 4]) -> Vec<[f64; 4]> {
+    halves(b).into_iter().flat_map(|[w, s, e, n]| [0.0, ROUND, -ROUND].map(|turn| [w + turn, s, e + turn, n])).collect()
+}
+
+pub fn beside([at, _]: [f64; 2], [x, y]: [f64; 2]) -> [f64; 2] {
+    [x + ROUND * ((at - x) / ROUND).round(), y]
+}
+
+pub fn turned_to([w, s, e, n]: [f64; 4], there: [f64; 2]) -> [f64; 2] {
+    if halves([w, s, e, n]).len() > 1 { beside([(w + e) / 2.0, s], there) } else { there }
 }
 
 pub fn holds(outer: [f64; 4], inner: [f64; 4]) -> bool {

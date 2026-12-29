@@ -9,12 +9,28 @@ use crate::lang::{tr, tr_format};
 #[derive(Clone, Debug, Default)]
 pub struct Routes {
     pub form: String,
-    pub reader: Option<String>,
+    pub reader: Option<Asker>,
     pub named: Vec<String>,
     pub follows: Vec<String>,
     pub near: BTreeMap<String, Nearness>,
-    pub led_to: Option<LedTo>,
+    pub elsewhere: Elsewhere,
     pub any_page: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asker {
+    pub key: String,
+    pub whence: String,
+    pub asks: BTreeSet<String>,
+    pub made_here: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub enum Elsewhere {
+    #[default]
+    Refused,
+    Followed(LedTo),
+    FollowedSecurely(LedTo),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -33,15 +49,21 @@ impl LedTo {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Waiting {
     pub form: String,
-    pub reader: String,
+    pub asker: Asker,
     pub host: String,
+    pub found: Nearness,
 }
 
 pub const ALLOWS: &str = "host_allow:";
 
 impl Waiting {
     pub fn button(&self) -> String {
-        format!("{ALLOWS}{} {}", self.host, self.reader)
+        format!("{ALLOWS}{} {}", self.host, self.asker.key)
+    }
+
+    pub fn says(&self) -> String {
+        format!("{} ({}) {} {}. {} {}. {}", self.form, self.asker.whence, tr("wil lezen van", "wants to read from"), self.host, tr("Dat is een adres", "That is an address"), place(self.found),
+            tr("Je ja geldt alleen voor deze bron, zoals hij nu is, en voor deze host. Het blijft op deze computer.", "Your yes holds only for this source as it is now, and for this host. It stays on this computer."))
     }
 }
 
@@ -52,7 +74,7 @@ pub fn waiting_for_a_yes() -> Vec<Waiting> {
 }
 
 pub fn no_longer_waiting(reader: &str, host: &str) {
-    WAITING.lock().unwrap_or_else(PoisonError::into_inner).retain(|waiting| waiting.reader != reader || waiting.host != host);
+    WAITING.lock().unwrap_or_else(PoisonError::into_inner).retain(|waiting| waiting.asker.key != reader || waiting.host != host);
 }
 
 pub fn parsed(address: &str) -> Option<Url> {
@@ -124,10 +146,11 @@ impl Routes {
     }
 
     pub fn may_be_asked(&self, host: &str) -> bool {
+        let led_there = || matches!(self.elsewhere, Elsewhere::FollowedSecurely(_)) && waiting_for_a_yes().iter().any(|waiting| Some(&waiting.asker) == self.reader.as_ref() && waiting.host == host);
         self.named.iter().chain(&self.follows).filter_map(|a| parsed(a)).any(|named| {
             let mut there = named.clone();
             there.set_host(Some(host)).is_ok() && (named.host() == there.host() || is_of_the_same_supplier(&there, &named))
-        })
+        }) || led_there()
     }
 
     pub fn hosts(&self) -> BTreeSet<String> {
@@ -142,20 +165,30 @@ impl Routes {
             return Ok((at.to_owned(), up_to));
         }
         let mut secured = url.clone();
-        if url.scheme() == "http" && secured.set_scheme("https").is_ok() && self.leads_to(&secured) {
+        let can_be_secured = url.scheme() == "http" && secured.set_scheme("https").is_ok();
+        if can_be_secured && self.leads_to(&secured) {
             return Ok((secured.into(), up_to));
         }
-        match &self.led_to {
-            Some(led_to) => {
-                led_to.note(&url);
-                Ok((at.to_owned(), up_to))
-            }
-            None => Err(self.unnamed(&url)),
+        match &self.elsewhere {
+            Elsewhere::Followed(_) => Ok((at.to_owned(), up_to)),
+            Elsewhere::FollowedSecurely(_) => Ok((secured.into(), up_to)),
+            Elsewhere::Refused => Err(self.unnamed(&url)),
+        }
+    }
+
+    pub(super) fn answered_from(&self, at: &str) {
+        let (Elsewhere::Followed(led_to) | Elsewhere::FollowedSecurely(led_to)) = &self.elsewhere else { return };
+        if let Some(url) = Url::parse(at).ok().filter(|url| !self.any_page && !self.leads_to(url)) {
+            led_to.note(&url);
         }
     }
 
     fn unnamed(&self, address: &Url) -> String {
-        let start = beginning(address).unwrap_or_default();
+        let mut to_name = address.clone();
+        if self.named.iter().all(|named| named.starts_with("https://")) {
+            let _ = to_name.set_scheme("https");
+        }
+        let start = beginning(&to_name).unwrap_or_default();
         let form = &self.form;
         tr_format!(
             "{form} · de bron stuurt door naar {start}, en dat adres noemt het formulier niet; niet opgevraagd. Klopt het dat de gegevens daar staan? Zet dan in het formulier: \"follows\": [\"{start}\"]",
@@ -166,15 +199,15 @@ impl Routes {
     pub(super) fn too_near(&self, at: &str, found: Nearness) -> String {
         let host = Url::parse(at).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_default();
         let form = &self.form;
-        let whose = tr_format!("{form} · {host} is een adres {}", "{form} · {host} is an address {}", place(found));
+        let from = self.reader.as_ref().map(|asker| format!(" ({})", asker.whence)).unwrap_or_default();
+        let whose = tr_format!("{form}{from} · {host} is een adres {}", "{form}{from} · {host} is an address {}", place(found));
         match (found, &self.reader) {
-            (Nearness::OwnNetwork, Some(reader)) => {
-                let waiting = Waiting { form: form.clone(), reader: reader.clone(), host: host.clone() };
+            (Nearness::OwnNetwork | Nearness::ThisComputer, Some(asker)) if found == Nearness::OwnNetwork || asker.made_here => {
+                let waiting = Waiting { form: form.clone(), asker: asker.clone(), host: host.clone(), found };
                 let mut all = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
-                if !all.contains(&waiting) {
-                    all.push(waiting);
-                }
-                let reference = if reader.starts_with("form:") { format!("\"<{}>\"", tr("het formulierbestand", "the form file")) } else { form.clone() };
+                all.retain(|earlier| earlier.asker.key != asker.key || earlier.host != host);
+                all.push(waiting);
+                let reference = if asker.key.starts_with("form:") { format!("\"<{}>\"", tr("het formulierbestand", "the form file")) } else { form.clone() };
                 format!("{whose}. {} GIS_FORM_ALLOW FORM={reference} HOST={host}", tr("Er is niets opgevraagd. Mag dit formulier daar lezen? Dat zeg je zelf, met:", "Nothing was requested. May this form read there? You say so yourself, by:"))
             }
             (Nearness::ThisComputer, Some(_)) => format!("{whose}. {}", tr("Er is niets opgevraagd. Dat mag alleen een formulier dat je zelf op deze computer maakte (GIS_FORM_DRAFT ADDRESS=…).", "Nothing was requested. Only a form you made yourself on this computer (GIS_FORM_DRAFT ADDRESS=…) may do that.")),

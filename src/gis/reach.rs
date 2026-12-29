@@ -29,7 +29,11 @@ impl Nearness {
             IpAddr::V4(address) => kind_of_v4(address),
             IpAddr::V6(address) => kind_of_v6(address),
         };
-        if kind == Nearness::Internet && is_an_address_of_this_computer(address) { Nearness::ThisComputer } else { kind }
+        match own_address_towards(address).filter(|_| kind == Nearness::Internet) {
+            Some(own) if own == address => Nearness::ThisComputer,
+            Some(own) if share_a_network(own, address) => Nearness::OwnNetwork,
+            _ => kind,
+        }
     }
 
     pub fn of_the_host_in(url: &str) -> Option<Nearness> {
@@ -65,7 +69,11 @@ fn kind_of_v6(address: Ipv6Addr) -> Nearness {
     }
 }
 
-fn is_an_address_of_this_computer(address: IpAddr) -> bool {
+fn share_a_network(one: IpAddr, other: IpAddr) -> bool {
+    matches!((one, other), (IpAddr::V6(one), IpAddr::V6(other)) if one.segments()[..4] == other.segments()[..4])
+}
+
+fn own_address_towards(address: IpAddr) -> Option<IpAddr> {
     const ANY_PORT: u16 = 9;
     let from: IpAddr = if address.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
     let way_there = || -> std::io::Result<IpAddr> {
@@ -73,7 +81,7 @@ fn is_an_address_of_this_computer(address: IpAddr) -> bool {
         socket.connect((address, ANY_PORT))?;
         Ok(socket.local_addr()?.ip())
     };
-    way_there().is_ok_and(|own| own == address)
+    way_there().ok()
 }
 
 #[derive(Debug)]
@@ -101,15 +109,16 @@ pub(super) fn agent_that_reaches(up_to: Nearness, config: Config) -> Agent {
 pub(super) fn checked_before_a_proxy(url: &str, up_to: Nearness) -> Result<(), ureq::Error> {
     static PROXY: OnceLock<Option<Proxy>> = OnceLock::new();
     let looks_names_up_itself = |proxy: &&Proxy| !proxy.resolve_target() && url.parse().is_ok_and(|uri| !proxy.is_no_proxy(&uri));
-    let unseen = PROXY.get_or_init(Proxy::try_from_env).as_ref().filter(looks_names_up_itself).and_then(|_| Nearness::of_the_host_in(url));
+    let is_asked_for_itself = |proxy: &&Proxy| url.parse().is_ok_and(|uri| is_named_by(proxy, &uri));
+    let unseen = PROXY.get_or_init(Proxy::try_from_env).as_ref().filter(|proxy| looks_names_up_itself(proxy) || is_asked_for_itself(proxy)).and_then(|_| Nearness::of_the_host_in(url));
     match unseen.filter(|found| *found > up_to) {
         Some(found) => Err(ureq::Error::Other(Box::new(TooNear(found)))),
         None => Ok(()),
     }
 }
 
-fn is_the_proxy(uri: &Uri, config: &Config) -> bool {
-    config.proxy().is_some_and(|proxy| uri.host() == Some(proxy.host()) && uri.port_u16().is_none_or(|port| port == proxy.port()) && !proxy.is_no_proxy(uri))
+fn is_named_by(proxy: &Proxy, uri: &Uri) -> bool {
+    uri.host().is_some_and(|host| host.eq_ignore_ascii_case(proxy.host())) && uri.port_u16().is_none_or(|port| port == proxy.port())
 }
 
 #[derive(Debug)]
@@ -122,7 +131,7 @@ impl Resolver for NoNearerThan {
     fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let found = self.names.resolve(uri, config, timeout)?;
         let mut addresses = self.empty();
-        let up_to = if is_the_proxy(uri, config) { Nearness::ThisComputer } else { self.up_to };
+        let up_to = if config.proxy().is_some_and(|proxy| is_named_by(proxy, uri)) { Nearness::ThisComputer } else { self.up_to };
         found.iter().filter(|address| Nearness::of(address.ip()) <= up_to).for_each(|address| addresses.push(*address));
         if addresses.is_empty() {
             return Err(ureq::Error::Other(Box::new(TooNear(found.iter().map(|address| Nearness::of(address.ip())).min().unwrap_or_default()))));

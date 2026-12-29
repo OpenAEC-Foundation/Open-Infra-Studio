@@ -15,12 +15,14 @@ use crate::sources::techniques::area_in_address::{at, complaint, filled, holds, 
 use crate::sources::techniques::file::{bounds, short};
 
 const MOST: usize = 400;
+const MOST_IN_A_CATALOGUE: usize = 20_000;
 const ROWS: u64 = 5000;
 const MOST_PAGES: usize = 100;
 const EVERYWHERE: [f64; 4] = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
 const READY_WITHIN: Duration = Duration::from_secs(120);
 const FIRST_PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+const FRESH: Duration = Duration::from_secs(10);
 
 pub type Asset = BTreeMap<String, Json>;
 
@@ -31,6 +33,8 @@ pub struct Found {
     pub crs: Option<String>,
     newest: String,
     row: Json,
+    #[serde(skip)]
+    filed: Option<String>,
 }
 
 impl Found {
@@ -56,6 +60,7 @@ struct Seen {
 }
 
 struct Look {
+    named: String,
     step: Step,
     item: Option<Asset>,
     row_is_asked_from: bool,
@@ -66,6 +71,46 @@ pub struct Finder {
     looks: Vec<Look>,
     seen: HashMap<(usize, String), Seen>,
     edition: Option<String>,
+    signed_at: Option<Instant>,
+}
+
+pub(super) struct Patience {
+    since: Instant,
+    pause: Duration,
+}
+
+impl Patience {
+    pub fn new() -> Patience {
+        Patience { since: Instant::now(), pause: FIRST_PAUSE }
+    }
+
+    pub fn for_the_file(form: &Form) -> Option<Patience> {
+        form.find.last().is_some_and(|step| step.wait).then(Patience::new)
+    }
+
+    pub fn waits(&mut self, server: &Server, come_back: Option<Duration>) -> Result<bool, Fault> {
+        let next = come_back.unwrap_or(self.pause).max(Duration::from_secs(1));
+        if next > READY_WITHIN.saturating_sub(self.since.elapsed()) {
+            return Ok(false);
+        }
+        server.tell(format!("{} · {}…", server.form.called(crate::sources::draft::language()), tr("de leverancier zet het bestand klaar", "the supplier is preparing the file")));
+        server.wait(next)?;
+        self.pause = (self.pause * 2).min(LONGEST_PAUSE);
+        Ok(true)
+    }
+}
+
+pub(super) fn is_not_there_yet(fault: &Fault) -> bool {
+    matches!(fault, Fault::Answered { status: 404 | 425, .. } | Fault::Answered { status: 429 | 503, wait: Some(_), .. })
+}
+
+fn without_signed_links(row: &Json) -> Json {
+    match row {
+        Json::String(text) if http::is_signed(text) => Json::Null,
+        Json::Array(items) => items.iter().map(without_signed_links).collect(),
+        Json::Object(fields) => fields.iter().map(|(name, value)| (name.clone(), without_signed_links(value))).collect(),
+        plain => plain.clone(),
+    }
 }
 
 fn contains(outer: [f64; 4], b: [f64; 4]) -> bool {
@@ -206,6 +251,17 @@ impl Look {
         Fault::Failed(format!("find[].{key} · {what}"))
     }
 
+    fn file_under(&self, server: &Server, asked: &str, found: &mut [Found]) {
+        let asked = server.caller().filed_under(asked);
+        let mut taken = HashSet::new();
+        for row in found {
+            row.filed = row.filed.take().map(|which| {
+                let name = format!("{}#{asked}#{which}", self.named);
+                if taken.insert(name.clone()) { name } else { format!("{name}#{}", short(&row.url)) }
+            });
+        }
+    }
+
     fn address(&self, before: &Found, b: [f64; 4], own: &str, form: &Form) -> Result<String, Fault> {
         let Some(ask) = &self.step.ask else { return Ok(before.url.clone()) };
         let system = self.step.system();
@@ -241,14 +297,17 @@ impl Look {
         http::joined(base, written.trim())
     }
 
-    fn found(&self, row: &Json, base: &str, extent: Option<[f64; 4]>) -> Result<Option<Found>, Fault> {
+    fn found(&self, row: &Json, base: &str, extent: Option<[f64; 4]>, is_one_of_many: bool) -> Result<Option<Found>, Fault> {
         let Some(url) = self.link(row, base) else { return Ok(None) };
         let newest = match &self.item {
             Some(_) => when(row),
             None => self.step.newest.as_ref().and_then(|field| text(row, field)).unwrap_or_default(),
         };
         let crs = self.step.link_crs.as_ref().map(|by| crs_named(by, row)).transpose()?;
-        Ok(Some(Found { url, extent, crs, newest, row: if self.row_is_asked_from { row.clone() } else { Json::Null } }))
+        let filed = http::is_signed(&url).then(|| {
+            if is_one_of_many { format!("{}#{}", http::without_the_signature(&url), short(&format!("{extent:?}{}", without_signed_links(row)))) } else { String::new() }
+        });
+        Ok(Some(Found { url, extent, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null } }))
     }
 
     fn in_answer(&self, json: &Json, base: &str, own: &str) -> Result<Vec<Found>, Fault> {
@@ -261,6 +320,7 @@ impl Look {
                 return Err(self.says("rows", format!("«{path}» · {} {}{said}", tr("staat niet in het antwoord; het bevat", "is not in the answer; it holds"), fields_of(json))));
             }
         };
+        let is_a_list = objects.is_array();
         let objects = match objects {
             Json::Array(objects) => objects.as_slice(),
             Json::Null => &[],
@@ -286,7 +346,7 @@ impl Look {
                 },
                 None => None,
             };
-            found.extend(self.found(row, base, extent)?);
+            found.extend(self.found(row, base, extent, is_a_list)?);
         }
         match passing.first() {
             Some(row) if found.is_empty() && self.item.is_none() && !self.step.wait && self.step.extent.is_none() => Err(self.no_link(&fields_of(row))),
@@ -303,25 +363,30 @@ impl Look {
         let mut url = address.to_owned();
         let mut asked = HashSet::new();
         let mut edition = None;
-        let (since, mut pause) = (Instant::now(), FIRST_PAUSE);
+        let mut patience = Patience::new();
         loop {
-            let fetched = server.get(&url)?;
-            let come_back = fetched.retry_after.map(Duration::from_secs);
-            let json = server.readable(&url, fetched)?;
+            let (json, come_back) = match server.get(&url) {
+                Ok(fetched) => {
+                    let come_back = fetched.retry_after;
+                    let says_nothing_yet = self.step.wait && (fetched.status == 202 || fetched.body.trim_ascii().is_empty());
+                    match server.readable(&url, fetched) {
+                        Err(_) if says_nothing_yet => (Json::Null, come_back),
+                        json => (json?, come_back),
+                    }
+                }
+                Err(fault) if self.step.wait && found.is_empty() && is_not_there_yet(&fault) && patience.waits(server, fault.come_back())? => continue,
+                Err(fault) => return Err(fault),
+            };
+            let come_back = come_back.map(Duration::from_secs);
             if json["stac_version"].is_string() && asked.is_empty() {
                 edition = Some(format!("{url}|{}|{}", json["updated"].as_str().unwrap_or_default(), json["links"].as_array().map_or(0, Vec::len)));
             }
             let here = self.in_answer(&json, &url, own)?;
             if self.step.wait && here.is_empty() && found.is_empty() {
-                let left = READY_WITHIN.saturating_sub(since.elapsed());
-                let next = come_back.unwrap_or(pause).max(Duration::from_secs(1));
-                if next > left {
+                if !patience.waits(server, come_back)? {
                     return Err(self.not_ready(&json, come_back));
                 }
-                server.tell(format!("{} · {}…", server.form.called(crate::sources::draft::language()), tr("de leverancier zet het bestand klaar", "the supplier is preparing the file")));
                 server.forget(&url);
-                server.wait(next)?;
-                pause = (pause * 2).min(LONGEST_PAUSE);
                 continue;
             }
             found.extend(here);
@@ -340,7 +405,8 @@ impl Look {
     fn not_ready(&self, json: &Json, come_back: Option<Duration>) -> Fault {
         let later = come_back.map(|span| format!(" {} {} s.", tr("De leverancier vraagt om terug te komen na", "The supplier asks to come back after"), span.as_secs())).unwrap_or_default();
         let said = complaint(json).map(|said| format!(" {} {said}.", tr("De dienst zegt:", "The service says:"))).unwrap_or_default();
-        self.says("wait", format!("«{}» · {}{later}{said} {} {}", self.step.link, tr("de leverancier heeft het bestand nog niet klaar; probeer het later opnieuw.", "the supplier does not have the file ready yet; try again later."), tr("Het antwoord bevat", "The answer holds"), fields_of(json)))
+        let holds = if json.is_null() { String::new() } else { format!(" {} {}", tr("Het antwoord bevat", "The answer holds"), fields_of(json)) };
+        self.says("wait", format!("«{}» · {}{later}{said}{holds}", self.step.link, tr("de leverancier heeft het bestand nog niet klaar; probeer het later opnieuw.", "the supplier does not have the file ready yet; try again later.")))
     }
 
     fn sheets(&self, server: &Server, address: &str, own: &str, wide: [f64; 4]) -> Result<Vec<Found>, Fault> {
@@ -362,7 +428,7 @@ impl Look {
                 for row in part.features.iter().filter(|row| kept(&form, &layer.name, row)) {
                     let outline = bounds(&row["geometry"]).map(|e| if session.north_first() { [e[1], e[0], e[3], e[2]] } else { e });
                     let Some(extent) = outline.and_then(|e| envelope(e, &through).ok()) else { continue };
-                    match self.found(&row["properties"], address, Some(extent))? {
+                    match self.found(&row["properties"], address, Some(extent), true)? {
                         Some(sheet) => found.push(sheet),
                         None => fields = Some(fields_of(&row["properties"])),
                     }
@@ -378,27 +444,27 @@ impl Look {
 }
 
 impl Finder {
-    fn of(crs: &str, steps: impl IntoIterator<Item = (Step, Option<Asset>)>) -> Finder {
-        let mut looks: Vec<Look> = steps.into_iter().map(|(step, item)| Look { step, item, row_is_asked_from: false }).collect();
+    fn of(crs: &str, form: &str, steps: impl IntoIterator<Item = (Step, Option<Asset>)>) -> Finder {
+        let mut looks: Vec<Look> = steps.into_iter().enumerate().map(|(n, (step, item))| Look { named: format!("{form}#{n}"), step, item, row_is_asked_from: false }).collect();
         for before in 1..looks.len() {
             looks[before - 1].row_is_asked_from = looks[before].step.ask.is_some();
         }
-        Finder { crs: crs::normalize(crs), looks, seen: HashMap::new(), edition: None }
+        Finder { crs: crs::normalize(crs), looks, seen: HashMap::new(), edition: None, signed_at: None }
     }
 
     pub fn stated(form: &Form, crs: &str) -> Finder {
-        Finder::of(crs, form.find.iter().map(|step| (step.clone(), None)))
+        Finder::of(crs, &form.id, form.find.iter().map(|step| (step.clone(), None)))
     }
 
     pub fn of_items(items: &str, asset: &Asset, crs: &str) -> Finder {
         let ask = format!("{}&bbox={{west}}%2C{{south}}%2C{{east}}%2C{{north}}", http::with_params(items, &[("limit", "100".into())]));
-        Finder::of(crs, [(Step { ask: Some(ask), rows: Some("features".into()), next: Some("links[rel=next].href".into()), ..Step::default() }, Some(asset.clone()))])
+        Finder::of(crs, "", [(Step { ask: Some(ask), rows: Some("features".into()), next: Some("links[rel=next].href".into()), ..Step::default() }, Some(asset.clone()))])
     }
 
     pub fn of_a_catalogue(asset: &Asset, crs: &str) -> Finder {
         let only = vec![Filter { field: "rel".into(), op: Op::Equal, value: Some("item".into()) }];
         let items = Step { rows: Some("links".into()), only, link: "href".into(), ..Step::default() };
-        Finder::of(crs, [(items, None), (Step { extent: Some("bbox".into()), ..Step::default() }, Some(asset.clone()))])
+        Finder::of(crs, "", [(items, None), (Step { extent: Some("bbox".into()), ..Step::default() }, Some(asset.clone()))])
     }
 
     pub fn depends_on_the_area(&self) -> bool {
@@ -426,16 +492,18 @@ impl Finder {
         if unseen.is_empty() {
             return Ok(());
         }
-        if self.edition.is_none() && unseen.len() > MOST {
+        if unseen.len() > if self.edition.is_some() { MOST_IN_A_CATALOGUE } else { MOST } {
             return Err(too_many(unseen.len()));
         }
         let look = &self.looks[at];
+        self.signed_at.get_or_insert_with(Instant::now);
         if look.step.technique.is_some() {
             for address in unseen {
                 let wide = around(b);
-                let sheets = look.sheets(server, &address, &self.crs, wide)?;
-                note_signed(server, &address, &sheets);
+                let mut sheets = look.sheets(server, &address, &self.crs, wide)?;
+                look.file_under(server, &address, &mut sheets);
                 let seen = self.seen.entry((at, address)).or_default();
+                seen.rows.retain(|known| known.filed.is_none() || sheets.iter().all(|sheet| sheet.filed != known.filed));
                 for sheet in sheets {
                     if !seen.rows.contains(&sheet) {
                         seen.rows.push(sheet);
@@ -461,7 +529,7 @@ impl Finder {
                 Ok(())
             })?;
         }
-        read.iter().for_each(|(address, found)| note_signed(server, address, found));
+        read.iter_mut().for_each(|(address, found)| look.file_under(server, address, found));
         if let Some(file) = kept_as.filter(|_| !read.iter().flat_map(|(_, found)| found).any(|found| http::is_signed(&found.url))) {
             let all: BTreeMap<&String, &Vec<Found>> = self.seen.iter().filter(|((step, _), _)| *step == at).map(|((_, address), seen)| (address, &seen.rows)).chain(read.iter().map(|(address, rows)| (address, rows))).collect();
             if file.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok()) {
@@ -472,6 +540,16 @@ impl Finder {
         Ok(())
     }
 
+    pub fn forget_what_may_have_expired(&mut self) -> bool {
+        let is_old = self.signed_at.is_some_and(|at| at.elapsed() > FRESH);
+        let holds_signed = self.seen.values().flat_map(|seen| &seen.rows).any(|row| row.filed.is_some());
+        if is_old && holds_signed {
+            self.seen.clear();
+            self.signed_at = None;
+        }
+        is_old && holds_signed
+    }
+
     pub fn touching(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<Found>, Fault> {
         let mut found = vec![Found { url: server.form.url.clone(), ..Found::default() }];
         for at in 0..self.looks.len() {
@@ -479,6 +557,8 @@ impl Finder {
             self.look(server, at, &addresses, b)?;
             let mut next: Vec<Found> = Vec::new();
             for (before, address) in found.iter().zip(addresses) {
+                let signed = self.seen.get(&(at, address.clone())).into_iter().flat_map(|seen| &seen.rows).filter(|row| row.touches(b));
+                signed.filter_map(|row| Some((row, row.filed.as_ref()?))).for_each(|(row, name)| server.caller().file_signed(&row.url, name));
                 next.extend(self.seen.get(&(at, address)).into_iter().flat_map(|seen| &seen.rows).map(|row| row.after(before)).filter(|row| row.touches(b)));
             }
             found = next;
@@ -491,22 +571,6 @@ impl Finder {
             return Err(too_many(found.len()));
         }
         Ok(found)
-    }
-}
-
-fn note_signed(server: &Server, asked: &str, found: &[Found]) {
-    let path = |url: &str| url.split('?').next().unwrap_or(url).to_owned();
-    let asked = server.caller().filed_under(asked);
-    let mut paths: HashMap<String, usize> = HashMap::new();
-    for row in found.iter().filter(|row| http::is_signed(&row.url)) {
-        let path = path(&row.url);
-        let before = paths.entry(path.clone()).or_default();
-        let name = match found.len() {
-            1 => asked.clone(),
-            _ => format!("{asked}#{path}#{before}"),
-        };
-        *before += 1;
-        server.caller().file_signed(&row.url, &name);
     }
 }
 

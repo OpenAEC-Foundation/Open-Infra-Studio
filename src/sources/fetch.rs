@@ -609,6 +609,10 @@ impl Fault {
         self.clone().message()
     }
 
+    pub fn come_back(&self) -> Option<Duration> {
+        if let Fault::Answered { wait, .. } = self { wait.map(Duration::from_secs) } else { None }
+    }
+
     pub fn how_large(&self) -> Option<String> {
         let Fault::Large { source, bytes } = self else { return None };
         Some(format!("{source}: {} {}. {}", megabytes(*bytes), tr("op te halen", "to fetch"), tr("Dat is veel.", "That is a lot.")))
@@ -1253,11 +1257,7 @@ impl<'a> Server<'a> {
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
-        if http::origin(&to) != http::origin(from) {
-            return Err(Fault::Failed(format!("{} · {}", origin(&self.clean(&to)), tr("de server stuurt de volgende pagina naar een andere host; niet gevolgd", "the server sends the next page to another host; not followed"))));
-        }
-        Ok(to)
+        http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))
     }
 }
 
@@ -2227,12 +2227,14 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     }
     let into_area = request.form.placing(request.layer, &Placement::default(), served, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
     let on_the_globe = crs::is_geographic(&request.area.crs);
+    let around_the_globe = if on_the_globe { globe::every_turn(request.area.bbox) } else { vec![request.area.bbox] };
+    let is_bent_onto_the_globe = on_the_globe && !crs::is_geographic(served.crs);
     let in_area = |feature: &Json| match &into_area {
         Some(t) => {
-            let mut e = None;
-            let through = |p| t.probe(p).ok().map(|p| if on_the_globe { globe::turned_to(request.area.bbox, p) } else { p });
+            let (mut e, first) = (None, Cell::new(None));
+            let through = |p| t.probe(p).ok().map(|p| if is_bent_onto_the_globe { globe::beside(first.get().unwrap_or_else(|| { first.set(Some(p)); p }), p) } else { p });
             extent(&feature["geometry"]["coordinates"], &through, &mut e);
-            e.is_none_or(|e| meets(e, request.area.bbox) && reaches(&feature["geometry"], &through, request.area.bbox).unwrap_or(true))
+            e.is_none_or(|e| around_the_globe.iter().any(|area| meets(e, *area) && reaches(&feature["geometry"], &through, *area).unwrap_or(true)))
         }
         None => inside(place(feature, false)),
     };

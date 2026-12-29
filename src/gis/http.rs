@@ -43,6 +43,7 @@ fn default_agent(up_to: Nearness) -> &'static Agent {
 
 #[derive(Clone)]
 pub struct Fetched {
+    pub status: u16,
     pub content_type: String,
     pub content_crs: Option<String>,
     pub body: Vec<u8>,
@@ -593,6 +594,12 @@ impl Way {
         }
     }
 
+    fn answered_from(&self, at: &str) {
+        if let Way::Of(routes) = self {
+            routes.answered_from(at);
+        }
+    }
+
     fn too_near(&self, at: &str, found: Nearness) -> String {
         match self {
             Way::Of(routes) => routes.too_near(at, found),
@@ -796,6 +803,7 @@ impl Caller {
                 Some(found) => self.way.too_near(&at, found).into(),
                 None => Error { silence, ..Error::unanswered(&at, e) },
             }))?;
+            self.way.answered_from(&at);
             response.extensions_mut().insert(Asked { url: at.clone(), asking });
             let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308).then(|| said_in(&response, "location")).flatten();
             match onward {
@@ -849,7 +857,7 @@ impl Caller {
         if body.len() <= LARGEST_FIREWALL_PAGE && is_firewall_page(&String::from_utf8_lossy(&body)) {
             return Err(self.left_alone(&asked, self.refused(status, &reached, &decode_text(body))));
         }
-        Ok(Fetched { content_type, content_crs, body, url: reached, retry_after })
+        Ok(Fetched { status, content_type, content_crs, body, url: reached, retry_after })
     }
 
     fn ask(&self, url: &str, headers: &[(&str, &str)]) -> Result<Response, Error> {
@@ -1101,13 +1109,25 @@ const SHORTEST_SIGNATURE: usize = 12;
 fn signing_pairs(query: &str) -> impl Iterator<Item = (&str, &str)> {
     let signs = |name: &str| {
         let name = name.to_ascii_lowercase();
-        ["signature", "credential", "token", "hmac"].iter().any(|word| name.contains(word)) || matches!(name.as_str(), "sig" | "policy" | "key-pair-id" | "hdnea" | "hdnts" | "awsaccesskeyid" | "googleaccessid")
+        ["signature", "credential", "token", "hmac"].iter().any(|word| name.contains(word)) || matches!(name.as_str(), "sig" | "auth" | "auth_key" | "authkey" | "hash" | "jwt" | "md5" | "ticket" | "verify" | "policy" | "key-pair-id" | "hdnea" | "hdnts" | "awsaccesskeyid" | "googleaccessid")
     };
     query.split('&').filter_map(|pair| pair.split_once('=')).filter(move |(name, _)| signs(name))
 }
 
 pub fn is_signed(url: &str) -> bool {
     url.split_once('?').is_some_and(|(_, query)| signing_pairs(query).any(|(_, value)| value.len() >= SHORTEST_SIGNATURE))
+}
+
+pub fn without_the_signature(url: &str) -> String {
+    const HOW_LONG_AZURE_LETS_IN: [&str; 4] = ["se", "st", "ske", "skt"];
+    let Some((path, query)) = url.split_once('?') else { return url.to_owned() };
+    let signing: BTreeSet<&str> = signing_pairs(query).map(|(name, _)| name).collect();
+    let lasts = |pair: &&str| {
+        let name = pair.split('=').next().unwrap_or(pair);
+        let plain = name.to_ascii_lowercase();
+        !signing.contains(name) && !["x-amz-", "x-goog-"].iter().any(|start| plain.starts_with(start)) && plain != "expires" && !(signing.contains("sig") && HOW_LONG_AZURE_LETS_IN.contains(&plain.as_str()))
+    };
+    std::iter::once(path).chain(query.split('&').filter(lasts)).collect::<Vec<_>>().join("&")
 }
 
 pub fn origin(url: &str) -> Option<String> {

@@ -207,7 +207,8 @@ def made_here(form, path, root):
     hosts = root / "OpenCADStudio" / "open-infra" / "hosts.json"
     hosts.parent.mkdir(parents=True, exist_ok=True)
     known = json.loads(hosts.read_text()) if hosts.exists() else {}
-    hosts.write_text(json.dumps({**known, f"form:{path.resolve()}": {"made_here": True, "hosts": {"127.0.0.1": "this_computer"}}}))
+    beginning = "/".join(form["url"].split("/")[:3]) + "/"
+    hosts.write_text(json.dumps({**known, f"form:{path.resolve()}": {"made_for": [beginning], "asks": [form["url"]], "hosts": {"127.0.0.1": "this_computer"}}}))
     return path
 
 
