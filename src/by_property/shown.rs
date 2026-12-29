@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use ocs_plugin_api::host::codec::entities::Mesh;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
-use super::{decimals_that_matter, matched, Matched, Object, Objects, Property, Question, Swatch, Value};
+use super::{decimals_that_matter, matched, nothing_matches, Matched, Object, Objects, Property, Question, Swatch, Value};
 use crate::beside::{self, FoundItsPlace, Sheet, Shows, Stood};
 use crate::bridge::{self, ImportRecord};
 use crate::coloured;
@@ -376,6 +376,9 @@ pub(super) fn table(doc: &CadDocument, groups: &[Matched], asking: &Asking, at: 
     let (columns, lines) = table_of(groups);
     let title = heading(groups, asking);
     let is_former = |shows: &Shows| matches!(shows, Shows::ByProperty(told) if told.question == *asking.question && told.selected == asking.selected);
+    if nothing_matches(groups) && !beside::sheets().iter().any(|sheet| is_former(&sheet.shows) && sheet.parts().is_ok_and(|parts| !parts.is_empty())) {
+        return Ok(tr("Niets voldoet, dus er is geen tabel getekend.", "Nothing matches, so no table was drawn.").into());
+    }
     let new = Drawn { columns, lines, at, title, asking, shows: Shows::ByProperty };
     let note = replace(doc, tr("Tabel per eigenschap", "Table by property"), Repaint::default(), is_former, Some(new))?;
     Ok(tr("De tabel staat in de tekening. Hij telt niet vanzelf opnieuw; vraag hem nog eens en hij wordt vervangen.", "The table is in the drawing. It is not counted again by itself; ask again and it is replaced.").to_owned() + &note)
@@ -384,7 +387,7 @@ pub(super) fn table(doc: &CadDocument, groups: &[Matched], asking: &Asking, at: 
 fn lags_behind(sheet: &Sheet, told: &Told, doc: &CadDocument, all: &Objects) -> bool {
     let chosen = told.selected.as_ref().map(|selected| all.only(selected));
     let groups = matched(chosen.as_ref().unwrap_or(all), &told.question);
-    if groups.iter().all(|group| group.hits.is_empty()) {
+    if groups.is_empty() || matches!(sheet.shows, Shows::Legend(_)) && nothing_matches(&groups) {
         return true;
     }
     match sheet.shows {
