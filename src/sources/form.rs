@@ -1014,8 +1014,13 @@ impl Measured {
 pub enum Place<'a> {
     Layer,
     Owner,
+    Sample,
     Field(&'a str),
     Page(&'a str),
+}
+
+pub fn is_about_writing_a_date(claim: &str) -> bool {
+    claim.starts_with("properties.") && claim.ends_with(".date")
 }
 
 impl Evidence {
@@ -1035,6 +1040,7 @@ impl Evidence {
         match at.split_once(' ').map(|(a, b)| (a, b.trim())) {
             None if at == "layer" => Some(Place::Layer),
             None if at == "owner" => Some(Place::Owner),
+            None if at == "sample" => Some(Place::Sample),
             Some(("field", name)) if !name.is_empty() => Some(Place::Field(name)),
             Some(("page", url)) if url.starts_with("https://") || url.starts_with("http://") => Some(Place::Page(url)),
             _ => None,
@@ -1958,8 +1964,8 @@ impl Form {
             p.add("own_file", "true", tr("alleen als url de naam van een eigen bestand is; van een dienst lees je de voorwaarden (terms)", "only when url is the name of a file of your own; of a service you read the terms"));
         }
         if let Some(Coverage { bbox: [w, s, e, n] }) = &self.coverage {
-            if !(-180.0..=180.0).contains(w) || !(-180.0..=180.0).contains(e) || !(-90.0..=90.0).contains(s) || !(-90.0..=90.0).contains(n) || s >= n {
-                p.add("coverage.box", format!("[{w}, {s}, {e}, {n}]"), tr("[west, zuid, oost, noord] in graden WGS 84", "[west, south, east, north] in degrees WGS 84"));
+            if !(-180.0..=180.0).contains(w) || !(-180.0..=180.0).contains(e) || !(-90.0..=90.0).contains(s) || !(-90.0..=90.0).contains(n) || s >= n || w > e && w - e < 180.0 {
+                p.add("coverage.box", format!("[{w}, {s}, {e}, {n}]"), tr("[west, zuid, oost, noord] in graden WGS 84; west is alleen groter dan oost als het vak over de 180°-lijn loopt, zoals [177, -40, -177, -29]", "[west, south, east, north] in degrees WGS 84; west is larger than east only when the box runs over the 180° line, such as [177, -40, -177, -29]"));
             }
         }
         let country = |c: &String| c == WORLD || (c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()));
@@ -1967,9 +1973,12 @@ impl Form {
             p.add("countries", format!("«{wrong}»"), tr("landcodes van twee hoofdletters (ISO 3166-1), of world", "two-letter country codes in capitals (ISO 3166-1), or world"));
         }
         self.check_alternatives(&mut p);
-        if !self.own_file {
-            let of_the_layers = self.layers.iter().enumerate().filter_map(|(at, layer)| Some((format!("layers[{at}].meaning"), layer.meaning.as_ref()?)));
-            for (at, meaning) in self.meaning.iter().map(|meaning| ("meaning".to_owned(), meaning)).chain(of_the_layers) {
+        let of_the_layers = self.layers.iter().enumerate().filter_map(|(at, layer)| Some((format!("layers[{at}].meaning"), layer.meaning.as_ref()?)));
+        for (at, meaning) in self.meaning.iter().map(|meaning| ("meaning".to_owned(), meaning)).chain(of_the_layers) {
+            for (claim, _) in meaning.evidence.iter().filter(|(claim, evidence)| evidence.place() == Some(Place::Sample) && !is_about_writing_a_date(claim)) {
+                p.add(format!("{at}.evidence.{claim}.at"), "sample", tr("alleen voor properties.<naam>.date: hoe een datum geschreven is, kan het voorbeeld zelf laten zien; voor de rest de woorden van de leverancier: layer, field <naam> of page <https://…>", "only for properties.<name>.date: the sample itself can show how a date is written; for the rest the supplier's words: layer, field <name> or page <https://…>"));
+            }
+            if !self.own_file {
                 for (claim, _) in meaning.evidence.iter().filter(|(_, evidence)| evidence.place() == Some(Place::Owner)) {
                     p.add(format!("{at}.evidence.{claim}.at"), "owner", tr("alleen bij een eigen bestand (own_file: true); anders de woorden van de leverancier: layer, field <naam> of page <https://…>", "only with a file of your own (own_file: true); otherwise the supplier's words: layer, field <name> or page <https://…>"));
                 }

@@ -3,8 +3,8 @@
   "axis_order": "auto",
   "check": {
     "by": "checker-nord6",
-    "checked": "2026-12-22T18:59:05.170853300+01:00",
-    "digest": "dda49e74e7c3117b",
+    "checked": "2026-12-29T01:08:31.999718271+01:00",
+    "digest": "fbe04b8d741aae4e",
     "expect": {
       "count": [
         185,
@@ -78,6 +78,9 @@
           "tolerance": 0.5
         }
       ]
+    },
+    "kinds": {
+      "tree@7": "4b4bc0281333f6a5"
     },
     "result": "188 objects, 9 pieces of evidence found",
     "sample": {

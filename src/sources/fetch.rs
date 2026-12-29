@@ -13,7 +13,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::secret::Secret;
-use crate::gis::{downloads, http, vector};
+use crate::gis::{downloads, globe, http, vector};
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
 use crate::sources::{heights, image, meaning, near, own_file, store, techniques};
@@ -41,21 +41,28 @@ impl Area {
         let parts: Vec<&str> = text.split(',').map(str::trim).collect();
         let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
         let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
-        let bbox = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
-        if let Some(code) = parts.get(4) {
-            return Ok(Area { crs: code.to_ascii_uppercase(), bbox });
+        let sorted = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        let within = |crs: &str| match sorted {
+            [w, s, e, n] if x0 > x1 && e - w > 180.0 && crs::is_geographic(crs) => globe::unrolled([e, s, w, n]),
+            sorted => sorted,
+        };
+        if let Some(code) = parts.get(4).map(|code| code.to_ascii_uppercase()) {
+            return Ok(Area { bbox: within(&code), crs: code });
         }
         let crs = here.map(|h| h.crs.clone()).ok_or_else(|| format!("{}: {}", wrong(), tr("geef het stelsel: de tekening heeft geen locatie", "give the CRS: the drawing has no location")))?;
-        let looks_like_degrees = bbox[0] >= -180.0 && bbox[2] <= 180.0 && bbox[1] >= -90.0 && bbox[3] <= 90.0;
+        let looks_like_degrees = sorted[0] >= -180.0 && sorted[2] <= 180.0 && sorted[1] >= -90.0 && sorted[3] <= 90.0;
         if looks_like_degrees && !crs::is_geographic(&crs) {
             return Err(format!("AREA={text}: {} {crs}. {} AREA={text},EPSG:4326 {} AREA={text},{crs}", tr("deze getallen lijken lengte en breedte, maar zonder code gelden ze in het stelsel van de tekening,", "these numbers look like longitude and latitude, but without a code they are read in the drawing's system,"),
                 tr("Zijn het graden, geef dan", "If they are degrees, give"), tr("en anders", "and otherwise")));
         }
-        Ok(Area { crs, bbox })
+        Ok(Area { bbox: within(&crs), crs })
     }
 
     pub fn lonlat(&self) -> Option<[f64; 4]> {
-        self.within("EPSG:4326").ok()
+        if crs::normalize(&self.crs) == "EPSG:4326" {
+            return Some(self.bbox);
+        }
+        globe::lonlat(self.bbox, &Transformer::new(&self.crs, "EPSG:4326").ok()?).ok()
     }
 
     pub fn within(&self, to: &str) -> Result<[f64; 4], String> {
@@ -1484,6 +1491,16 @@ fn reach(request: &Request, served: crs::Served) -> Area {
 }
 
 fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
+    let round = if crs::is_geographic(to) { Some(360.0) } else if crs::is_web_mercator(to) { Some(2.0 * 20_037_508.342_789_244) } else { None };
+    if round.is_none() || !crs::is_geographic(&area.crs) {
+        return box_in(area, to, round);
+    }
+    let halves = globe::halves(area.bbox).into_iter().map(|bbox| box_in(&Area { crs: area.crs.clone(), bbox }, to, None)).collect::<Result<Vec<_>, _>>()?;
+    let approximate = halves.iter().any(|(_, approximate)| *approximate);
+    Ok((halves.into_iter().flat_map(|(boxes, _)| boxes).collect(), approximate))
+}
+
+fn box_in(area: &Area, to: &str, round: Option<f64>) -> Result<(Vec<[f64; 4]>, bool), String> {
     let [w, s, e, n] = area.bbox;
     if !(area.bbox.iter().all(|v| v.is_finite()) && w < e && s < n) {
         return Err(tr("Gebied: [minx, miny, maxx, maxy] met min onder max.", "Area: [minx, miny, maxx, maxy] with min below max.").into());
@@ -1501,14 +1518,12 @@ fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
         }
     }
     let span = |values: &mut dyn Iterator<Item = f64>| values.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    let geographic = crs::is_geographic(to);
     let (mut y0, mut y1) = span(&mut points.iter().map(|p| p[1]));
-    if geographic {
+    if crs::is_geographic(to) {
         (y0, y1) = (y0.max(-90.0), y1.min(90.0));
     }
     let (x0, x1) = span(&mut points.iter().map(|p| p[0]));
-    let period = if geographic { Some(360.0) } else if crs::is_web_mercator(to) { Some(2.0 * 20_037_508.342_789_244) } else { None };
-    let boxes = match period {
+    let boxes = match round {
         Some(p) if x1 - x0 > p / 2.0 => {
             let (lo, hi) = span(&mut points.iter().map(|q| if q[0] < 0.0 { q[0] + p } else { q[0] }));
             if hi > p / 2.0 { vec![[lo, y0, p / 2.0, y1], [-p / 2.0, y0, hi - p, y1]] } else { vec![[lo, y0, hi, y1]] }
@@ -2211,10 +2226,11 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             "The coordinates come with swapped axes: no object lies in the area, swapped they do. Set axis_order in the form."))));
     }
     let into_area = request.form.placing(request.layer, &Placement::default(), served, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
+    let on_the_globe = crs::is_geographic(&request.area.crs);
     let in_area = |feature: &Json| match &into_area {
         Some(t) => {
             let mut e = None;
-            let through = |p| t.probe(p).ok();
+            let through = |p| t.probe(p).ok().map(|p| if on_the_globe { globe::turned_to(request.area.bbox, p) } else { p });
             extent(&feature["geometry"]["coordinates"], &through, &mut e);
             e.is_none_or(|e| meets(e, request.area.bbox) && reaches(&feature["geometry"], &through, request.area.bbox).unwrap_or(true))
         }
@@ -2266,7 +2282,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     }
     if features.is_empty() && (run.short.is_empty() || beside + filtered > 0) {
         let covers = form.coverage.as_ref().map(|c| c.bbox);
-        let covers = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
+        let covers = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !globe::meet(asked, *covers)));
         let unseen = covers.is_none() && run.short.is_empty() && session.misses_enclosing_areas();
         notes.push(Note::NothingHere { covers, beside, filtered, left_out, more });
         notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));

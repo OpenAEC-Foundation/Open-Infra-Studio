@@ -649,8 +649,7 @@ impl ProjectArea {
     }
 
     fn overlaps(&self, other: &ProjectArea) -> bool {
-        let ([w, s, e, n], [west, south, east, north]) = (self.0, other.0);
-        w <= east && west <= e && s <= north && south <= n
+        crate::gis::globe::meet(self.0, other.0)
     }
 }
 

@@ -12,6 +12,7 @@ pub mod files;
 pub mod foto;
 pub mod geocode;
 pub mod geodata;
+pub mod globe;
 pub mod gml_curve;
 pub mod ground_claim;
 pub mod gwsw;

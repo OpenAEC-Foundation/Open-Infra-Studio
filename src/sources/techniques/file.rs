@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value as Json};
 use super::geopackage::{Package, RemoteLayer, Stop, Table};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
+use crate::gis::globe;
 use crate::gis::http::{self, Standing};
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
@@ -587,13 +588,55 @@ fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
     items.iter().for_each(|item| extent(item, into));
 }
 
-fn around_the_first(sample: &[Json]) -> Option<[f64; 4]> {
-    let boxes: Vec<[f64; 4]> = sample.iter().filter_map(|feature| bounds(&feature["geometry"])).collect();
-    let first = *boxes.first()?;
+fn nearest_to_the_first(sample: &[Json]) -> Vec<&Json> {
+    let mut placed: Vec<([f64; 4], &Json)> = sample.iter().filter_map(|feature| Some((bounds(&feature["geometry"])?, &feature["geometry"]))).collect();
+    let Some((first, _)) = placed.first().copied() else { return Vec::new() };
     let reach = |b: &[f64; 4]| [first[0] - b[0], first[1] - b[1], b[2] - first[2], b[3] - first[3]].into_iter().fold(0.0, f64::max);
-    let mut nearest = boxes;
-    nearest.sort_by(|a, b| reach(a).total_cmp(&reach(b)));
-    nearest.into_iter().take(ENOUGH_FOR_A_SAMPLE).reduce(around_both)
+    placed.sort_by(|(a, _), (b, _)| reach(a).total_cmp(&reach(b)));
+    placed.into_iter().take(ENOUGH_FOR_A_SAMPLE).map(|(_, geometry)| geometry).collect()
+}
+
+struct Extent<'a> {
+    code: &'a str,
+    north_first: bool,
+    plane: Option<[f64; 4]>,
+    globe: Option<globe::Around>,
+}
+
+impl<'a> Extent<'a> {
+    fn of(code: &'a str, north_first: bool) -> Extent<'a> {
+        Extent { code, north_first, plane: None, globe: crs::is_geographic(code).then(globe::Around::default) }
+    }
+
+    fn take(&mut self, geometry: &Json) {
+        match &mut self.globe {
+            Some(globe) => each_point(geometry, &mut |[x, y]| globe.point(if self.north_first { [y, x] } else { [x, y] })),
+            None => if let Some(b) = bounds(geometry) {
+                self.plane = Some(self.plane.map_or(b, |a| around_both(a, b)));
+            },
+        }
+    }
+
+    fn lonlat(self) -> Option<[f64; 4]> {
+        match self.globe {
+            Some(globe) => in_degrees(globe.tightest()?, self.code, false),
+            None => in_degrees(self.plane?, self.code, self.north_first),
+        }
+    }
+}
+
+fn each_point(geometry: &Json, each: &mut dyn FnMut([f64; 2])) {
+    fn within(coordinates: &Json, each: &mut dyn FnMut([f64; 2])) {
+        let Some(items) = coordinates.as_array() else { return };
+        match items.first().and_then(Json::as_f64).zip(items.get(1).and_then(Json::as_f64)) {
+            Some((x, y)) => each([x, y]),
+            None => items.iter().for_each(|item| within(item, each)),
+        }
+    }
+    within(&geometry["coordinates"], each);
+    for part in geometry["geometries"].as_array().into_iter().flatten() {
+        each_point(part, each);
+    }
 }
 
 pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
@@ -1215,11 +1258,11 @@ fn first_of(listed: listing::Here) -> Result<String, Fault> {
 fn in_degrees(b: [f64; 4], code: &str, north_first: bool) -> Option<[f64; 4]> {
     let t = Transformer::new(code, "EPSG:4326").ok()?;
     let flip = |p: [f64; 2]| if north_first { [p[1], p[0]] } else { p };
-    let corners: Vec<[f64; 2]> = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].into_iter().filter_map(|p| t.probe(flip(p)).ok()).collect();
-    (corners.len() == 4).then(|| [
-        corners.iter().map(|p| p[0]).fold(f64::MAX, f64::min), corners.iter().map(|p| p[1]).fold(f64::MAX, f64::min),
-        corners.iter().map(|p| p[0]).fold(f64::MIN, f64::max), corners.iter().map(|p| p[1]).fold(f64::MIN, f64::max),
-    ])
+    let mut around = globe::Around::default();
+    for corner in [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]] {
+        around.point(t.probe(flip(corner)).ok()?);
+    }
+    around.tightest()
 }
 
 fn listed(table: &Table, size: u64) -> Offered {
@@ -1507,23 +1550,24 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     }
     let opening = openings(server, url)?.into_iter().next().ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     let code = opening.crs()?;
-    let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
+    let mut whole = Extent::of(&code, opening.opened.north_first);
+    let (mut sample, mut count) = (Vec::new(), 0u64);
     read(&opening.opened.source, None, &|| server.cancelled(), &mut |feature| {
         count += 1;
-        if let Some(b) = bounds(&feature["geometry"]) {
-            let a = bbox.get_or_insert(b);
-            *a = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
-        }
+        whole.take(&feature["geometry"]);
         if sample.len() < SAMPLED {
             sample.push(feature);
         }
         true
     })?;
+    let extent = whole.lonlat();
+    let mut near = Extent::of(&code, opening.opened.north_first);
+    nearest_to_the_first(&sample).into_iter().for_each(|geometry| near.take(geometry));
     Ok(Offered {
         name: opening.layer.name.clone(),
         title: opening.layer.name.clone(),
-        extent: bbox.and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
-        objects_in: around_the_first(&sample).and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
+        extent,
+        objects_in: near.lonlat(),
         crs: vec![code.clone()],
         storage: Some(code),
         fields: fields(&sample),

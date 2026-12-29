@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+use crate::gis::globe;
 use crate::lang::tr;
 
 const MOST_OUTSIDE: f64 = 0.5;
@@ -45,20 +46,17 @@ pub struct Covers {
     pub of_the_supplier_outside_the_form: f64,
 }
 
-fn size([w, s, e, n]: [f64; 4]) -> f64 {
-    (e - w).max(0.0) * (n - s).max(0.0)
+fn size(boxes: Vec<[f64; 4]>) -> f64 {
+    boxes.into_iter().map(|[w, s, e, n]| (e - w) * (n - s)).sum()
 }
 
-fn shared(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
-    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
-}
-
-fn on_earth([w, s, e, n]: [f64; 4]) -> bool {
+fn on_earth(b: [f64; 4]) -> bool {
+    let [w, s, e, n] = globe::unrolled(b);
     [w, e].iter().all(|x| (-180.5..=360.5).contains(x)) && [s, n].iter().all(|y| (-90.5..=90.5).contains(y)) && w < e && s < n
 }
 
 fn written(b: [f64; 4]) -> String {
-    format!("[{}]", b.map(|x| format!("{x:.3}")).join(", "))
+    format!("[{}]", globe::rolled(b).map(|x| format!("{x:.3}")).join(", "))
 }
 
 pub fn covers(form: [f64; 4], layers: &[(&str, Result<Option<[f64; 4]>, String>)]) -> (Option<Covers>, Judged) {
@@ -71,16 +69,16 @@ pub fn covers(form: [f64; 4], layers: &[(&str, Result<Option<[f64; 4]>, String>)
         };
         Some(format!("{} {layer}: {why}", tr("laag", "layer")))
     }).collect();
-    let supplier = layers.iter().filter_map(|(_, extent)| extent.as_ref().ok().copied().flatten()).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+    let supplier = globe::around(layers.iter().filter_map(|(_, extent)| extent.as_ref().ok().copied().flatten()));
     let Some(supplier) = supplier.filter(|_| unknown.is_empty()) else {
         return (None, Judged::NotLookedAt(unknown.join("; ")));
     };
     if !on_earth(form) {
         return (None, Judged::Wrong(format!("{} {}", written(form), tr("ligt niet op aarde", "is not on earth"))));
     }
-    let both = size(shared(form, supplier));
-    let outside = |whole: [f64; 4]| ((1.0 - both / size(whole)) * 1000.0).round() / 1000.0;
-    let covers = Covers { form, supplier, of_the_form_outside_the_supplier: outside(form), of_the_supplier_outside_the_form: outside(supplier) };
+    let both = size(globe::shared(form, supplier));
+    let outside = |whole: [f64; 4]| ((1.0 - both / size(globe::halves(whole))) * 1000.0).round() / 1000.0;
+    let covers = Covers { form, supplier: globe::rolled(supplier), of_the_form_outside_the_supplier: outside(form), of_the_supplier_outside_the_form: outside(supplier) };
     let judged = covers.judged();
     (Some(covers), judged)
 }
@@ -89,8 +87,7 @@ pub fn sample_inside(form: [f64; 4], sample: Option<[f64; 4]>) -> Judged {
     let Some(sample) = sample else {
         return Judged::NotLookedAt(tr("het stelsel van het voorbeeld is niet naar graden om te rekenen", "the CRS of the sample does not convert to degrees").into());
     };
-    let [w, s, e, n] = shared(form, sample);
-    if w <= e && s <= n {
+    if globe::meet(form, sample) {
         return Judged::Good;
     }
     Judged::Wrong(format!("{} · {} {}", written(form), tr("het voorbeeld ligt erbuiten, dus de bron wordt daar niet aangeboden:", "the sample lies outside it, so the source is not offered there:"), written(sample)))

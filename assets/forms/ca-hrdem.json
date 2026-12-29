@@ -4,8 +4,8 @@
   "cell": 1.0,
   "check": {
     "by": "checker-canada",
-    "checked": "2026-12-22T11:43:33.338405124+01:00",
-    "digest": "bba9b1ae04574249",
+    "checked": "2026-12-29T00:39:29.877190550+01:00",
+    "digest": "9f424eec1961d1e5",
     "expect": {
       "values": [
         {
@@ -45,6 +45,9 @@
       "crs": "EPSG:3979"
     }
   },
+  "countries": [
+    "CA"
+  ],
   "coverage": {
     "box": [
       -141.1,
@@ -69,6 +72,10 @@
   ],
   "form": 1,
   "id": "ca-hrdem",
+  "label": {
+    "en": "Ground heights",
+    "nl": "Maaiveldhoogte"
+  },
   "layers": [
     {
       "asset": {
@@ -117,11 +124,6 @@
   "limits": {
     "max_pixels": 4000000
   },
-  "label": {
-    "en": "Ground heights",
-    "nl": "Maaiveldhoogte"
-  },
-  "countries": ["CA"],
   "name": {
     "en": "High resolution terrain model of Canada, 1 m (HRDEM)",
     "fr": "Modèle numérique de terrain haute résolution du Canada, 1 m (MNEHR)"

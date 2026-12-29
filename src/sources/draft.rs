@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::Value as Json;
 
 use crate::lang::tr;
-use crate::gis::crs;
+use crate::gis::{crs, globe};
 use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
 use crate::gis::reach::Nearness;
@@ -105,7 +105,7 @@ pub fn choose_layer(form: &mut Form, offered: &Offered, here: Option<&Area>) {
     }
     form.request_crs = here.and_then(|h| techniques::find(&form.technique).ok()?.request_crs(offered, h));
     if form.coverage.is_none() {
-        form.coverage = offered.extent.filter(|[w, s, e, n]| w < e && s < n && *w >= -180.0 && *e <= 180.0 && *s >= -90.0 && *n <= 90.0)
+        form.coverage = offered.extent.map(globe::rolled).filter(|[w, s, e, n]| w != e && s < n && [w, e].iter().all(|x| (-180.0..=180.0).contains(*x)) && *s >= -90.0 && *n <= 90.0)
             .map(|bbox| crate::sources::form::Coverage { bbox });
     }
 }
@@ -201,7 +201,8 @@ pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(
         return None;
     }
     let [w, s, e, n] = request.area.lonlat()?;
-    let mut grids = vec![crs::normalize(&request.area.crs), crs::suggest((w + e) / 2.0, (s + n) / 2.0)];
+    let [middle, ..] = globe::rolled([(w + e) / 2.0, s, (w + e) / 2.0, n]);
+    let mut grids = vec![crs::normalize(&request.area.crs), crs::suggest(middle, (s + n) / 2.0)];
     grids.dedup();
     grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
     grids.into_iter().find_map(|grid| {

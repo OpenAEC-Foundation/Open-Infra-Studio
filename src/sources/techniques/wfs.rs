@@ -5,7 +5,7 @@ use serde_json::Value as Json;
 
 use super::file;
 use crate::gis::crs::{self, Transformer};
-use crate::gis::http;
+use crate::gis::{globe, http};
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique, askable, may_be_cut_off, with_one_for_any};
@@ -406,8 +406,8 @@ pub(crate) fn read_north_first(features: &[Json], within: [f64; 4]) -> Option<bo
 
 fn reach(server: &Server, layer: Option<[f64; 4]>, code: &str) -> Option<[f64; 4]> {
     let form = server.form.coverage.as_ref().map(|c| c.bbox);
-    let lonlat = layer.zip(form).and_then(|(a, b)| file::overlap(a, b)).or(form).or(layer).or(crs::is_geographic(code).then_some(WORLD))?;
-    envelope(lonlat, &Transformer::new("EPSG:4326", code).ok()?).ok()
+    let lonlat = layer.zip(form).and_then(|(a, b)| globe::around(globe::shared(a, b))).or(form).or(layer).or(crs::is_geographic(code).then_some(WORLD))?;
+    envelope(if crs::is_geographic(code) { globe::span(lonlat) } else { globe::unrolled(lonlat) }, &Transformer::new("EPSG:4326", code).ok()?).ok()
 }
 
 fn lies_in_its_system(b: [f64; 4], code: &str) -> bool {

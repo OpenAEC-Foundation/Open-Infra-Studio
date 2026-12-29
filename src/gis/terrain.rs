@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use super::crs::{self, Transformer, XY};
+use super::globe;
 use super::ground_claim::GroundClaim;
 use super::site::{envelope, Site};
 use crate::lang::tr;
@@ -258,7 +259,7 @@ impl Source {
         };
         if let (Some(coverage), Ok(here)) = (&form.coverage, site.bbox_lonlat()) {
             let [w, s, e, n] = coverage.bbox;
-            if here[2] < w || here[0] > e || here[3] < s || here[1] > n {
+            if !globe::meet(coverage.bbox, here) {
                 let name = heights::form_name(form);
                 return Err(format!("{name} {} [{w}, {s}, {e}, {n}]; {}", tr("dekt deze plek niet, alleen", "does not cover this place, only"), tr("GIS_SOURCE COVERING noemt de formulieren die hier hoogtes geven", "GIS_SOURCE COVERING names the forms that give heights here")));
             }

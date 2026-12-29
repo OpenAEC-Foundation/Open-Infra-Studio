@@ -3,8 +3,8 @@
   "axis_order": "auto",
   "check": {
     "by": "checker-ceuk-nine",
-    "checked": "2026-12-22T21:20:30.364342602+01:00",
-    "digest": "9f4596f6ef1a99c0",
+    "checked": "2026-12-29T01:07:00.960649469+01:00",
+    "digest": "0979d3b21b243059",
     "expect": {
       "values": [
         {
@@ -38,6 +38,9 @@
           "tolerance": 0
         }
       ]
+    },
+    "kinds": {
+      "water_course@1": "c255b3c76c77ab11"
     },
     "result": "68 objects, 4 pieces of evidence found",
     "sample": {
