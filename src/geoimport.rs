@@ -257,7 +257,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
                 let v = row.get_ref(i).map_err(err)?;
                 if n.eq_ignore_ascii_case(geom_col) {
                     if let ValueRef::Blob(b) = v {
-                        shapes = Some(files::gpkg_measured_shapes(b));
+                        shapes = Some(files::gpkg_shapes(b));
                     }
                     continue;
                 }
@@ -432,7 +432,9 @@ impl SurveyShifts {
 
 fn geoms_of(s: files::MeasuredShapes) -> Vec<Geom> {
     let points = s.points.into_iter().map(|(xy, z)| Geom::point(xy, z));
-    points.chain(s.lines.into_iter().map(Geom::Line)).chain(s.polygons.into_iter().map(Geom::Polygon)).collect()
+    let line = |line: Vec<files::Measured>| line.into_iter().map(files::level_where_unknown).collect();
+    let polygon = |rings: Vec<Vec<files::Measured>>| Geom::Polygon(rings.into_iter().map(line).collect());
+    points.chain(s.lines.into_iter().map(line).map(Geom::Line)).chain(s.polygons.into_iter().map(polygon)).collect()
 }
 
 fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {

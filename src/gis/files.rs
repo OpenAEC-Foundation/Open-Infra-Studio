@@ -18,6 +18,7 @@ pub struct FileData {
     pub layers: Vec<String>,
     pub warnings: Vec<String>,
     pub skipped: usize,
+    pub without_place: Vec<serde_json::Map<String, serde_json::Value>>,
     pub source_crs: Option<String>,
     pub unread_crs: Option<Unresolved>,
 }
@@ -521,11 +522,11 @@ impl Wkb<'_> {
                 for _ in 2 + has_z as usize..dims { w.f64(le)?; }
                 Some(([x, y], z))
             };
-            let line = |w: &mut Self| -> Option<Vec<P3>> {
+            let line = |w: &mut Self| -> Option<Vec<Measured>> {
                 let n = w.u32(le)? as usize;
                 if n.checked_mul(dims * 8)? > w.b.len().saturating_sub(w.i) { return None; }
-                let points: Vec<P3> = (0..n).map(|_| point(w).map(position)).collect::<Option<_>>()?;
-                points.iter().all(|p| p[0].is_finite() && p[1].is_finite()).then_some(points)
+                let points: Vec<Measured> = (0..n).map(|_| point(w)).collect::<Option<_>>()?;
+                points.iter().all(|(p, _)| p[0].is_finite() && p[1].is_finite()).then_some(points)
             };
             match base {
                 1 => {
@@ -556,15 +557,15 @@ impl Wkb<'_> {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Shapes<P = P3> {
-    pub points: Vec<P>,
-    pub lines: Vec<Vec<P3>>,
-    pub polygons: Vec<Vec<Vec<P3>>>,
+pub struct MeasuredShapes {
+    pub points: Vec<Measured>,
+    pub lines: Vec<Vec<Measured>>,
+    pub polygons: Vec<Vec<Vec<Measured>>>,
 }
 
-pub(crate) type MeasuredShapes = Shapes<([f64; 2], Option<f64>)>;
+pub type Measured = ([f64; 2], Option<f64>);
 
-fn position(([x, y], z): ([f64; 2], Option<f64>)) -> P3 {
+pub fn level_where_unknown(([x, y], z): Measured) -> P3 {
     [x, y, z.unwrap_or(0.0)]
 }
 
@@ -574,8 +575,8 @@ pub fn gpkg_geometry(blob: &[u8], f: &mut Feature) -> bool {
 
 fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometryError> {
     let parsed = gpkg_shapes_result(blob)?;
-    let xy = |p: &P3| [p[0], p[1]];
-    f.points.extend(parsed.points.iter().map(|(xy, _)| *xy));
+    let xy = |(xy, _): &Measured| *xy;
+    f.points.extend(parsed.points.iter().map(xy));
     f.lines.extend(parsed.lines.iter().map(|l| (l.iter().map(xy).collect(), false)));
     for polygon in &parsed.polygons {
         f.push_area(polygon.iter().map(|r| r.iter().map(xy).collect()));
@@ -583,12 +584,7 @@ fn gpkg_geometry_result(blob: &[u8], f: &mut Feature) -> Result<(), GpkgGeometry
     Ok(())
 }
 
-pub fn gpkg_shapes(blob: &[u8]) -> Result<Shapes, String> {
-    let Shapes { points, lines, polygons } = gpkg_measured_shapes(blob)?;
-    Ok(Shapes { points: points.into_iter().map(position).collect(), lines, polygons })
-}
-
-pub(crate) fn gpkg_measured_shapes(blob: &[u8]) -> Result<MeasuredShapes, String> {
+pub(crate) fn gpkg_shapes(blob: &[u8]) -> Result<MeasuredShapes, String> {
     gpkg_shapes_result(blob).map_err(gpkg_error_text)
 }
 
@@ -615,7 +611,7 @@ fn gpkg_shapes_result(blob: &[u8]) -> Result<MeasuredShapes, GpkgGeometryError> 
         };
         blob.get(8 + envelope..).ok_or(Corrupt)?
     } else { blob };
-    let mut parsed = Shapes::default();
+    let mut parsed = MeasuredShapes::default();
     let mut wkb = Wkb { b: bytes, i: 0 };
     let kind = match wkb.geometry(&mut parsed) {
         Err(Corrupt) if extended => return Err(UnsupportedEncoding),
@@ -1418,8 +1414,9 @@ pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
     let geographic = pair.is_some_and(|(_, _, g)| g);
     let mut beyond_degrees = false;
     let mut features = Vec::new();
-    let mut skipped = 0;
+    let mut without_place = Vec::new();
     for (line_number, vals) in records {
+        let row = |used: &[usize]| cols.iter().enumerate().filter(|(i, _)| !used.contains(i)).filter_map(|(i, c)| Some((c.clone(), cell(vals.get(i)?)))).collect();
         let skip = |what: &str| format!("CSV: {} {line_number}: {what}; {}", crate::lang::tr("regel", "line"), crate::lang::tr("rij overgeslagen", "row skipped"));
         let coordinate = |index: usize| {
             vals.get(index).and_then(|v| number(v)).filter(|v| v.is_finite()).ok_or_else(|| skip(&format!("{} {}", crate::lang::tr("ontbrekende of ongeldige coördinaat in kolom", "missing or invalid coordinate in column"), cols[index])))
@@ -1432,7 +1429,7 @@ pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
                 vec![i]
             }
             (Some((i, _)), _) => {
-                skipped += 1;
+                without_place.push(row(&[]));
                 warnings.push(skip(&format!("{} {}", crate::lang::tr("onleesbare WKT-geometrie in kolom", "unreadable WKT geometry in column"), cols[i])));
                 continue;
             }
@@ -1441,27 +1438,21 @@ pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
                     f.points.push(xy);
                     vec![ix, iy]
                 }
-                Err(error) => { skipped += 1; warnings.push(error); continue; }
+                Err(error) => { without_place.push(row(&[])); warnings.push(error); continue; }
             },
             (None, None) => {
-                skipped += 1;
+                without_place.push(row(&[]));
                 warnings.push(skip(crate::lang::tr("geen geometrie", "no geometry")));
                 continue;
             }
         };
-        for (i, c) in cols.iter().enumerate() {
-            if !used.contains(&i) {
-                if let Some(v) = vals.get(i) {
-                    f.props.insert(c.clone(), cell(v));
-                }
-            }
-        }
+        f.props = row(&used);
         features.push(f);
     }
     if geographic && beyond_degrees {
         warnings.push(format!("CSV: {}", crate::lang::tr("de WKT-geometrie ligt buiten lengte- en breedtegraden; het coördinatenstelsel is onbekend", "the WKT geometry lies outside longitude and latitude; the coordinate system is unknown")));
     }
-    Ok(FileData { format: "CSV", features, crs: (geographic && !beyond_degrees).then(|| "EPSG:4326".to_string()), warnings, skipped, ..Default::default() })
+    Ok(FileData { format: "CSV", features, crs: (geographic && !beyond_degrees).then(|| "EPSG:4326".to_string()), warnings, skipped: without_place.len(), without_place, ..Default::default() })
 }
 
 #[cfg(test)]

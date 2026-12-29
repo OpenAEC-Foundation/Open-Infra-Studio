@@ -77,7 +77,6 @@ pub struct ThingChange {
 pub struct Change {
     pub seq: u32,
     pub time: String,
-    pub person: u16,
     pub cause: Cause,
     pub count: u32,
     pub things: Vec<ThingChange>,
@@ -86,6 +85,7 @@ pub struct Change {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Journal {
     pub next: u32,
+    pub reader_needed: i32,
     pub checkpoint: Checkpoint,
     pub changes: Vec<Change>,
 }
@@ -106,14 +106,10 @@ pub fn bucket_names() -> impl Iterator<Item = String> {
     (0..16).map(bucket_name)
 }
 
-const READER_NEEDED: i32 = 1;
+const THIS_READER: i32 = 2;
 
-fn too_new(head: &[XRecordEntry]) -> bool {
-    head.get(1).and_then(|needed| needed.value.as_i32()).is_some_and(|needed| needed > READER_NEEDED)
-}
-
-pub fn head(next: u32) -> Named {
-    ("HEAD".into(), vec![XRecordEntry::new(90, XRecordValue::Int32(next as i32)), XRecordEntry::new(90, XRecordValue::Int32(READER_NEEDED))])
+pub fn head(next: u32, reader_needed: i32) -> Named {
+    ("HEAD".into(), vec![XRecordEntry::new(90, XRecordValue::Int32(next as i32)), XRecordEntry::new(90, XRecordValue::Int32(reader_needed))])
 }
 
 pub fn kinds(cp: &Checkpoint) -> Named {
@@ -151,11 +147,13 @@ pub fn change_name(seq: u32) -> String {
     format!("C{seq:08}")
 }
 
+const NOBODY: i16 = 0;
+
 pub fn change_record(c: &Change) -> Result<Named, String> {
     let mut e = vec![
         XRecordEntry::new(90, XRecordValue::Int32(c.seq as i32)),
         XRecordEntry::string(1, c.time.clone()),
-        XRecordEntry::new(70, XRecordValue::Int16(c.person as i16)),
+        XRecordEntry::new(70, XRecordValue::Int16(NOBODY)),
     ];
     let (name, of) = match &c.cause {
         Cause::Import(d) => ("import", Some((*d, None))),
@@ -299,7 +297,7 @@ fn read_change(entries: &[XRecordEntry]) -> Result<Change, String> {
     let int = |v: &XRecordValue| v.as_i32().ok_or_else(|| format!("expected a number, found {v:?}"));
     let seq = int(next()?)? as u32;
     let time = next()?.as_string().ok_or("time")?.to_string();
-    let person = int(next()?)? as u16;
+    int(next()?)?;
     let cause_name = next()?.as_string().ok_or("cause")?.to_string();
     let uuid = |v: &XRecordValue| match v {
         XRecordValue::Chunk(b) => Uuid::from_slice(b).map_err(|e| e.to_string()),
@@ -345,14 +343,15 @@ fn read_change(entries: &[XRecordEntry]) -> Result<Change, String> {
         }
         things.push(ThingChange { id, base_rev, rev, patch });
     }
-    Ok(Change { seq, time, person, cause, count, things })
+    Ok(Change { seq, time, cause, count, things })
 }
 
 pub fn read(records: &[Named]) -> Result<Journal, String> {
     let mut j = Journal::default();
     for (name, entries) in records {
         if name == "HEAD" {
-            if too_new(entries) {
+            j.reader_needed = entries.get(1).and_then(|needed| needed.value.as_i32()).unwrap_or_default();
+            if j.reader_needed > THIS_READER {
                 return Err(tr("Deze tekening is bewaard door een nieuwere Open Infra Studio, die objecten anders bijhoudt. Werk het programma bij; er is niets veranderd.", "This drawing was saved by a newer Open Infra Studio, which keeps objects in another way. Update the program; nothing was changed.").into());
             }
             j.next = entries.first().and_then(|e| e.value.as_i32()).unwrap_or(0) as u32;

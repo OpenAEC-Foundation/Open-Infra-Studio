@@ -707,6 +707,7 @@ impl Technique for Reader {
         let t = kind_of(&caps, &server.layer.name)?;
         let schema = schema(server, &caps.version, &t.name).unwrap_or_default();
         Ok(Offered {
+            objects_in: None,
             name: t.name.clone(),
             title: t.title.clone(),
             description: t.description.clone(),

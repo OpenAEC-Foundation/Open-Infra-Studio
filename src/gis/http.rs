@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
 use super::reach::agent_that_reaches;
@@ -408,15 +410,163 @@ impl<R: std::io::Read> std::io::Read for Listening<R> {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Place {
+    path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    within: Option<PathBuf>,
+}
+
+impl Place {
+    pub fn picked(path: &Path) -> Place {
+        Place { path: path.to_owned(), within: None }
+    }
+
+    pub fn beside(folder: &Path, name: &str) -> std::io::Result<Place> {
+        Ok(Place { path: folder.join(name), within: Some(folder.canonicalize()?) })
+    }
+
+    fn companion(&self, ending: &std::ffi::OsStr) -> std::io::Result<Place> {
+        let within = self.within.clone().map_or_else(|| self.path.parent().unwrap_or(Path::new("")).canonicalize(), Ok)?;
+        Ok(Place { path: self.path.with_extension(ending), within: Some(within) })
+    }
+
+    pub fn name(&self) -> String {
+        self.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    pub fn is_the_file_of(&self, other: &Place) -> bool {
+        self.path == other.path
+    }
+
+    pub fn open(&self) -> std::io::Result<std::fs::File> {
+        if !std::fs::metadata(&self.path)?.is_file() {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        let file = std::fs::File::open(&self.path)?;
+        let outside = |folder: &PathBuf| Ok::<_, std::io::Error>(really_at(&file, &self.path)?.parent() != Some(folder.as_path()));
+        if self.within.as_ref().map_or(Ok(false), outside)? {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} · {}", self.name(), tr("dit is een verwijzing naar een plek buiten de map van het formulier en wordt niet gelezen", "this is a link to a place outside the folder of the form and is not read"))));
+        }
+        Ok(file)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn really_at(file: &std::fs::File, _: &Path) -> std::io::Result<PathBuf> {
+    std::fs::read_link(format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(file)))
+}
+
+#[cfg(windows)]
+fn really_at(file: &std::fs::File, _: &Path) -> std::io::Result<PathBuf> {
+    use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+    let mut name = vec![0u16; 1 << 15];
+    let length = unsafe { windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW(file.as_raw_handle(), name.as_mut_ptr(), name.len() as u32, 0) } as usize;
+    match name.get(..length) {
+        Some(name) if length > 0 => Ok(std::ffi::OsString::from_wide(name).into()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn really_at(file: &std::fs::File, path: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let real = path.canonicalize()?;
+    let (opened, there) = (file.metadata()?, std::fs::symlink_metadata(&real)?);
+    if (opened.dev(), opened.ino()) == (there.dev(), there.ino()) { Ok(real) } else { Err(std::io::ErrorKind::PermissionDenied.into()) }
+}
+
+#[derive(Clone, Debug)]
+pub struct OwnFile {
+    pub name: String,
+    pub place: Result<Place, String>,
+}
+
+impl OwnFile {
+    fn asked_for(&self, url: &str) -> Option<Result<Place, Error>> {
+        let beside_it = || Path::new(url).file_stem() == Path::new(&self.name).file_stem();
+        let ending = Path::new(url).extension().filter(|_| !url.contains('/') && beside_it())?;
+        let place = self.place.clone().map_err(Error::from);
+        Some(if url == self.name { place } else { place.and_then(|place| place.companion(ending).map_err(|e| Error::from(format!("{url}: {e}")))) })
+    }
+}
+
+fn spans_of(range: &str, size: u64) -> Vec<std::ops::Range<u64>> {
+    range.trim_start_matches("bytes=").split(',').filter_map(|span| {
+        let (first, last) = span.trim().split_once('-')?;
+        let first: u64 = first.parse().ok()?;
+        let last = if last.is_empty() { size.checked_sub(1)? } else { last.parse().ok()? };
+        (first < size && first <= last).then(|| first..size.min(last + 1))
+    }).collect()
+}
+
+fn from_disk(place: &Place, headers: Option<&ureq::http::HeaderMap>, asking: Asking) -> std::io::Result<Response> {
+    use std::io::{Read, Seek, SeekFrom};
+    const BETWEEN: &str = "next";
+    let mut file = match place.open() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(response(404, &[], ureq::Body::builder().data(""))),
+        file => file?,
+    };
+    let about = file.metadata()?;
+    let size = about.len();
+    let written = chrono::DateTime::<chrono::Utc>::from(about.modified()?);
+    let etag = format!("\"{size:x}-{:x}\"", written.timestamp_micros());
+    let standing = [("etag", etag.clone()), ("last-modified", written.format("%a, %d %b %Y %H:%M:%S GMT").to_string()), ("accept-ranges", "bytes".to_owned())];
+    let answer = |status: u16, more: &[(&str, String)], body: ureq::Body| response(status, &[&standing, more].concat(), body);
+    let told = |name: &str| headers.and_then(|headers| headers.get(name)).and_then(|value| value.to_str().ok());
+    if told("if-none-match") == Some(etag.as_str()) {
+        return Ok(answer(304, &[], ureq::Body::builder().data("")));
+    }
+    let length = |bytes: u64| ("content-length", bytes.to_string());
+    if asking == Asking::AboutFile {
+        return Ok(answer(200, &[length(size)], ureq::Body::builder().data("")));
+    }
+    let Some(range) = told("range").filter(|_| told("if-range").is_none_or(|version| version == etag)) else {
+        return Ok(answer(200, &[length(size)], ureq::Body::builder().reader(file)));
+    };
+    let within = |span: &std::ops::Range<u64>| format!("bytes {}-{}/{size}", span.start, span.end - 1);
+    match spans_of(range, size).as_slice() {
+        [] => Ok(answer(416, &[], ureq::Body::builder().data(""))),
+        [one] => {
+            file.seek(SeekFrom::Start(one.start))?;
+            Ok(answer(206, &[length(one.end - one.start), ("content-range", within(one))], ureq::Body::builder().reader(file.take(one.end - one.start))))
+        }
+        several => {
+            let mut body = Vec::new();
+            for span in several {
+                body.extend(format!("--{BETWEEN}\r\nContent-Range: {}\r\n\r\n", within(span)).into_bytes());
+                file.seek(SeekFrom::Start(span.start))?;
+                file.by_ref().take(span.end - span.start).read_to_end(&mut body)?;
+                body.extend(b"\r\n");
+            }
+            body.extend(format!("--{BETWEEN}--\r\n").into_bytes());
+            Ok(answer(206, &[("content-type", format!("multipart/byteranges; boundary={BETWEEN}"))], ureq::Body::builder().data(body)))
+        }
+    }
+}
+
+fn response(status: u16, headers: &[(&str, String)], body: ureq::Body) -> Response {
+    let mut response = Response::new(body);
+    *response.status_mut() = ureq::http::StatusCode::from_u16(status).expect("a status that exists");
+    for (name, value) in headers {
+        let named = ureq::http::HeaderName::from_bytes(name.as_bytes()).ok();
+        if let Some((name, value)) = named.zip(ureq::http::HeaderValue::from_str(value).ok()) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    response
+}
+
 #[derive(Clone, Debug)]
 pub struct Caller {
     credential: Option<Credential>,
+    own: Option<OwnFile>,
     guessing: bool,
 }
 
 impl Caller {
-    pub const ANONYMOUS: Caller = Caller { credential: None, guessing: false };
-    pub const GUESSING: Caller = Caller { credential: None, guessing: true };
+    pub const ANONYMOUS: Caller = Caller { credential: None, own: None, guessing: false };
+    pub const GUESSING: Caller = Caller { credential: None, own: None, guessing: true };
 
     pub fn with(credential: Option<Credential>) -> Caller {
         Caller { credential, ..Caller::ANONYMOUS }
@@ -424,6 +574,21 @@ impl Caller {
 
     pub fn guessing_with(credential: Option<Credential>) -> Caller {
         Caller { credential, ..Caller::GUESSING }
+    }
+
+    pub fn reading(self, own: Option<OwnFile>) -> Caller {
+        Caller { own, ..self }
+    }
+
+    pub fn reads_from_disk(&self, url: &str) -> bool {
+        self.own.as_ref().is_some_and(|own| own.asked_for(url).is_some())
+    }
+
+    pub fn filed_under(&self, url: &str) -> String {
+        match self.own.as_ref().and_then(|own| own.asked_for(url)) {
+            Some(Ok(place)) => format!("file:{}", place.path.display()),
+            _ => url.to_owned(),
+        }
     }
 
     pub fn has_key(&self) -> bool {
@@ -506,6 +671,12 @@ impl Caller {
     }
 
     fn call(&self, url: &str, asking: Asking, request: impl Fn(&str) -> Request) -> Result<Response, Error> {
+        const NOWHERE: &str = "http://localhost/";
+        if let Some(place) = self.own.as_ref().and_then(|own| own.asked_for(url)) {
+            let mut response = from_disk(&place?, request(NOWHERE).headers_ref(), asking).map_err(|e| Error::from(format!("{url}: {e}")))?;
+            response.extensions_mut().insert(Asked { url: url.to_owned(), asking });
+            return self.opened(response);
+        }
         self.follow(url, asking, |at, key| carrying(request(at), key).call())
     }
 
@@ -547,8 +718,7 @@ impl Caller {
     }
 
     fn reached(&self, response: &Response) -> String {
-        use ureq::ResponseExt;
-        self.without_key(&response.get_uri().to_string())
+        self.without_key(&Asked::with(response).url)
     }
 
     fn opened(&self, mut response: Response) -> Result<Response, Error> {

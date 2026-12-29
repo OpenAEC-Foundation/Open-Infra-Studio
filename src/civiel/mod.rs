@@ -124,6 +124,20 @@ pub fn settings() -> CivielOptions {
     o
 }
 
+pub fn plot_scale() -> f64 {
+    settings().nlcs.scale
+}
+
+pub fn set_plot_scale(scale: f64) -> Result<Option<String>, String> {
+    if !SCALES.contains(&scale) {
+        return Err(tr_format!("schaal 1:{scale} kan niet; geef een getal van 1 tot 1000000, zoals 50000 voor 1:50000", "scale 1:{scale} is not possible; give a number from 1 to 1000000, such as 50000 for 1:50000"));
+    }
+    let tab = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.tab_id;
+    let style = Style { scale, ..Style::of(&settings()) };
+    styles().lock().unwrap().insert(tab, DrawingStyle { style: Some(style), in_the_drawing: false });
+    write_style(tab)
+}
+
 pub fn set_settings(o: CivielOptions) {
     change_settings(&settings(), o);
 }
@@ -137,6 +151,8 @@ pub fn change_settings(before: &CivielOptions, mut after: CivielOptions) {
     Style::of(&shared).put_on(&mut after);
     *shared = after;
 }
+
+const SCALES: std::ops::RangeInclusive<f64> = 1.0..=1_000_000.0;
 
 pub(crate) const STYLE_RECORD: &str = "CIVIEL";
 
@@ -156,12 +172,12 @@ impl Style {
     }
 
     fn from_record(text: &str) -> Option<Style> {
-        serde_json::from_str::<Style>(text).ok().filter(|s| (1.0..=1_000_000.0).contains(&s.scale))
+        serde_json::from_str::<Style>(text).ok().filter(|s| SCALES.contains(&s.scale))
     }
 }
 
 struct DrawingStyle {
-    style: Style,
+    style: Option<Style>,
     in_the_drawing: bool,
 }
 
@@ -171,18 +187,23 @@ fn styles() -> &'static Mutex<HashMap<u64, DrawingStyle>> {
 }
 
 fn style_of(tab: u64) -> Option<Style> {
-    styles().lock().unwrap().get(&tab).map(|kept| kept.style)
+    styles().lock().unwrap().get(&tab).and_then(|kept| kept.style)
 }
 
 pub(crate) fn style_was_read(tab: u64, record: Option<String>) {
-    let mut styles = styles().lock().unwrap();
-    if styles.get(&tab).is_some_and(|kept| !kept.in_the_drawing) {
-        return;
-    }
-    match record.as_deref().and_then(Style::from_record) {
-        Some(style) => styles.insert(tab, DrawingStyle { style, in_the_drawing: true }),
-        None => styles.remove(&tab),
+    let by_default = store().lock().unwrap().nlcs.scale;
+    let scale = |style: Option<Style>| style.map_or(by_default, |s| s.scale);
+    let style = record.as_deref().and_then(Style::from_record);
+    let before = {
+        let mut styles = styles().lock().unwrap();
+        if styles.get(&tab).is_some_and(|kept| !kept.in_the_drawing) {
+            return;
+        }
+        styles.insert(tab, DrawingStyle { style, in_the_drawing: true })
     };
+    if before.is_some_and(|before| scale(before.style) != scale(style)) {
+        crate::things::follow::scale_changed(tab);
+    }
 }
 
 pub(crate) fn style_forgotten(tab: u64) {
@@ -190,24 +211,25 @@ pub(crate) fn style_forgotten(tab: u64) {
 }
 
 fn keep_style(tab: u64, style: Style) {
-    styles().lock().unwrap().insert(tab, DrawingStyle { style, in_the_drawing: false });
+    styles().lock().unwrap().insert(tab, DrawingStyle { style: Some(style), in_the_drawing: false });
     bridge::spawn_command(move || {
         let label = tr("Schaal en status", "Scale and status");
+        let _following = crate::settings::things().then(crate::things::follow::caught_up);
         if let Err(e) = bridge::as_one_step(label, || write_style(tab)) {
             bridge::error(&format!("{label}: {e}"));
         }
     });
 }
 
-fn write_style(tab: u64) -> Result<(), String> {
+fn write_style(tab: u64) -> Result<Option<String>, String> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(style) = styles().lock().unwrap().get(&tab).filter(|kept| !kept.in_the_drawing).map(|kept| kept.style) else { return Ok(()) };
+    let Some(style) = styles().lock().unwrap().get(&tab).filter(|kept| !kept.in_the_drawing).and_then(|kept| kept.style) else { return Ok(None) };
     bridge::json_record_write(STYLE_RECORD, &serde_json::to_string(&style).map_err(|e| e.to_string())?)?;
-    if let Some(kept) = styles().lock().unwrap().get_mut(&tab).filter(|kept| kept.style == style) {
+    if let Some(kept) = styles().lock().unwrap().get_mut(&tab).filter(|kept| kept.style == Some(style)) {
         kept.in_the_drawing = true;
     }
-    Ok(())
+    Ok(crate::settings::things().then(crate::things::follow::draw_all_again).and_then(Result::err))
 }
 
 fn store() -> &'static Mutex<CivielOptions> {

@@ -78,7 +78,7 @@ pub fn set(host: &mut dyn HostApi, layer: Layer) {
         PANEL.lock().unwrap().message = Some((TextStyle::Warning, tr("Typ eerst de nieuwe waarde.", "Type the new value first.").into()));
         return redraw(Some(host));
     }
-    let shown = row.terms.iter().find(|(code, _)| *code == raw).map_or_else(|| with_unit(typed.trim().trim_end_matches(row.unit).trim(), row.unit), |(_, word)| word.clone());
+    let shown = row.terms.iter().find(|(code, _)| *code == raw).map_or_else(|| with_unit(typed.trim().trim_end_matches(row.unit.as_str()).trim(), &row.unit), |(_, word)| word.clone());
     let as_what = match layer {
         Layer::Designed => tr("als ontwerp", "as design"),
         _ => tr("als correctie", "as correction"),

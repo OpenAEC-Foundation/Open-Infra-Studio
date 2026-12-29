@@ -1814,9 +1814,7 @@ impl OpenInfra {
             "GIS_PARKING" => library::parking::command(host, cmd),
             "GIS_VEHICLE_CATALOG" => catalogue_command(host, cmd),
             "GIS_HELP" => {
-                bridge::tell(
-                    host,
-                    lang::tr(
+                let mut help = vec![lang::tr(
                         "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
                      snel: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
                      GIS_Q_PARCELS, GIS_Q_NWB, GIS_Q_HECTO, GIS_Q_RAIL, GIS_Q_OSM; \
@@ -1853,11 +1851,13 @@ impl OpenInfra {
                      files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description], \
                      GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
-                    ),
-                );
+                    ).to_string()];
                 if settings::things() {
-                    bridge::tell(host, &lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
+                    help.push(lang::tr("[Open Infra] Eigen bronnen: GIS_FORM_KINDS legt uit hoe een formulier werkt en noemt de opdrachten.", "[Open Infra] Own sources: GIS_FORM_KINDS explains how a form works and names its commands.").to_string());
+                    help.push(lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
                 }
+                help.iter().for_each(|line| bridge::tell(host, line));
+                bridge::reply(true, &help.join("\n"));
             }
             v => match QUICK.iter().find(|(c, ..)| *c == v) {
                 Some((_, label, q)) => quick(host, q, ql(label)),

@@ -19,7 +19,7 @@ use crate::sources::form::Filter;
 use crate::sources::sheets::Index;
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
-use crate::sources::{gml, recognise};
+use crate::sources::{gml, meaning, recognise};
 use crate::things::kinds::Shape;
 
 pub struct Reader;
@@ -34,6 +34,7 @@ pub(super) const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
 const SMALL: u64 = 20 * 1024 * 1024;
 const MOST_FILES: usize = 40;
 const SAMPLED: usize = 500;
+const ENOUGH_FOR_A_SAMPLE: usize = 10;
 pub(super) const COMPANIONS: [&str; 4] = ["dbf", "shx", "prj", "cpg"];
 const ABOUT: &str = "about.json";
 
@@ -124,7 +125,7 @@ impl Copy {
 }
 
 fn path_of(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let Some((_, rest)) = url.split_once("://") else { return url.to_owned() };
     let path = rest.find('/').map_or("", |i| &rest[i..]);
     recognise::decoded(path.split(['?', '#']).next().unwrap_or(""))
 }
@@ -206,6 +207,10 @@ pub(super) fn short(text: &str) -> String {
 
 pub(super) fn folder_for(url: &str) -> PathBuf {
     crate::gis::servers::config_dir().join("downloads").join(short(url))
+}
+
+pub(super) fn folder_of(server: &Server, url: &str) -> PathBuf {
+    folder_for(&server.caller().filed_under(url))
 }
 
 pub(super) fn is_said(name: &str) -> bool {
@@ -303,10 +308,10 @@ pub(super) fn is_kmz(from: &str, url: &str) -> bool {
 
 pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let url = url.to_owned();
-    let folder = folder_for(&url);
+    let folder = folder_of(server, &url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
     let known = copied(&folder);
-    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| has_this_copy(&url, &standing));
+    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| has_this_copy(server, &url, &standing));
     if let Some(about) = known.clone().filter(|_| is_the_same()) {
         server.keep_file(&url);
         return Ok(Copy { folder, about, fresh: false });
@@ -582,6 +587,15 @@ fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
     items.iter().for_each(|item| extent(item, into));
 }
 
+fn around_the_first(sample: &[Json]) -> Option<[f64; 4]> {
+    let boxes: Vec<[f64; 4]> = sample.iter().filter_map(|feature| bounds(&feature["geometry"])).collect();
+    let first = *boxes.first()?;
+    let reach = |b: &[f64; 4]| [first[0] - b[0], first[1] - b[1], b[2] - first[2], b[3] - first[3]].into_iter().fold(0.0, f64::max);
+    let mut nearest = boxes;
+    nearest.sort_by(|a, b| reach(a).total_cmp(&reach(b)));
+    nearest.into_iter().take(ENOUGH_FOR_A_SAMPLE).reduce(around_both)
+}
+
 pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
     let mut e = None;
     extent(&geometry["coordinates"], &mut e);
@@ -674,7 +688,9 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
             let crs = data.crs.clone().or(data.source_crs.clone());
-            plain(Source::Whole { features: data.features.into_iter().map(feature_json).collect(), unread: data.skipped as u64 }, crs)
+            let unread = data.skipped.saturating_sub(data.without_place.len()) as u64;
+            let without_place = data.without_place.into_iter().map(|row| json!({"type": "Feature", "properties": row, "geometry": null}));
+            plain(Source::Whole { features: data.features.into_iter().map(feature_json).chain(without_place).collect(), unread }, crs)
         }
     }
 }
@@ -771,9 +787,10 @@ fn sql_value(v: rusqlite::types::ValueRef) -> Option<Json> {
 
 pub(super) fn package_shape(blob: &[u8]) -> Result<Json, String> {
     let shapes = files::gpkg_shapes(blob)?;
-    let line = |l: &Vec<[f64; 3]>| Json::Array(l.iter().map(|p| position(p)).collect());
+    let place = |([x, y], z): &files::Measured| Json::Array([*x, *y].into_iter().chain(*z).map(number).collect());
+    let line = |l: &Vec<files::Measured>| Json::Array(l.iter().map(place).collect());
     Ok(shape_json(
-        shapes.points.iter().map(|p| position(p)).collect(),
+        shapes.points.iter().map(place).collect(),
         shapes.lines.iter().map(line).collect(),
         shapes.polygons.iter().map(|rings| Json::Array(rings.iter().map(line).collect())).collect(),
     ))
@@ -875,8 +892,32 @@ fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Resul
     Ok(())
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
-    let mut nowhere = 0;
+#[derive(Default)]
+pub(super) struct Nowhere {
+    pub rows: u64,
+    first: Vec<Map<String, Json>>,
+}
+
+impl Nowhere {
+    pub fn see(&mut self, feature: &Json) {
+        self.rows += 1;
+        if self.first.len() < meaning::NAMED_AT_MOST {
+            self.first.extend(feature["properties"].as_object().cloned());
+        }
+    }
+
+    pub fn note(&self, server: &Server) -> Option<Note> {
+        let filled = |row: &Map<String, Json>| row.iter().find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value)?)));
+        let called = |row: &Map<String, Json>| {
+            let row = server.flat(row.clone());
+            meaning::identifier_of(server.form, &server.layer.name, &json!({"properties": row})).or_else(|| filled(&row))
+        };
+        (self.rows > 0).then(|| Note::WithoutPosition { rows: self.rows, called: self.first.iter().filter_map(called).collect() })
+    }
+}
+
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, each: &mut dyn FnMut(Json) -> bool) -> Result<Nowhere, Fault> {
+    let mut nowhere = Nowhere::default();
     let stopped = Cell::new(false);
     let going = || {
         stopped.set(stopped.get() || cancelled());
@@ -887,7 +928,9 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
             return false;
         }
         let bounds = bounds(&feature["geometry"]);
-        nowhere += u64::from(bounds.is_none());
+        if bounds.is_none() {
+            nowhere.see(&feature);
+        }
         if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
     };
     let read = match source {
@@ -903,7 +946,11 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
             Ok(*unread)
         }
     };
-    if stopped.get() { Err(Fault::Cancelled) } else { Ok(read? + nowhere) }
+    if stopped.get() {
+        return Err(Fault::Cancelled);
+    }
+    nowhere.rows += read?;
+    Ok(nowhere)
 }
 
 fn fields(sample: &[Json]) -> Vec<Field> {
@@ -946,8 +993,8 @@ fn is_package(url: &str) -> bool {
     suffix(&path_of(url)).as_deref() == Some("gpkg")
 }
 
-fn has_this_copy(url: &str, standing: &Standing) -> bool {
-    let folder = folder_for(url);
+fn has_this_copy(server: &Server, url: &str, standing: &Standing) -> bool {
+    let folder = folder_of(server, url);
     let about: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     about.is_some_and(|about| folder.join(&about.file).exists() && standing.is_proven_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
 }
@@ -962,7 +1009,7 @@ fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl F
     };
     let room = FETCHED_UNASKED.saturating_sub(others);
     let fits = standing.size.map_or(room > 0, |size| size <= room);
-    if fits && standing.size.is_none_or(|size| size <= SMALL) || has_this_copy(url, &standing) {
+    if fits && standing.size.is_none_or(|size| size <= SMALL) || has_this_copy(server, url, &standing) {
         return Ok(None);
     }
     let size = standing.size.unwrap_or(0);
@@ -1037,7 +1084,7 @@ struct Download<'a> {
     server: &'a Server<'a>,
     opening: Opening<'a>,
     crs: String,
-    nowhere: u64,
+    nowhere: Nowhere,
 }
 
 impl Technique for Reader {
@@ -1060,7 +1107,7 @@ impl Technique for Reader {
         let first = listed_here(server, None)?.map(first_of).transpose()?;
         let url = first.as_ref().unwrap_or(&server.form.url);
         let size = server.caller().content_length(url).ok();
-        let cached = std::fs::read(folder_for(url).join(ABOUT)).is_ok();
+        let cached = std::fs::read(folder_of(server, url).join(ABOUT)).is_ok();
         if size.is_some_and(|s| s > FETCHED_UNASKED) && !cached && !is_package(url) {
             if let Some(names) = zipped::names(server, url)? {
                 let title = |name: &String| if suffix(name).as_deref() == Some("gpkg") { format!("{name}/…") } else { name.clone() };
@@ -1268,7 +1315,7 @@ fn delivered<'a>(server: &'a Server<'a>, url: &str, others: u64) -> Result<Vec<D
     }
     openings(server, url)?.into_iter().map(|opening| {
         let crs = opening.crs()?;
-        Ok(Delivered::Whole(Download { server, opening, crs, nowhere: 0 }))
+        Ok(Delivered::Whole(Download { server, opening, crs, nowhere: Nowhere::default() }))
     }).collect()
 }
 
@@ -1481,6 +1528,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
         name: opening.layer.name.clone(),
         title: opening.layer.name.clone(),
         extent: bbox.and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
+        objects_in: around_the_first(&sample).and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
         crs: vec![code.clone()],
         storage: Some(code),
         fields: fields(&sample),
@@ -1555,7 +1603,7 @@ impl Session for Download<'_> {
             Source::Shapes { text, .. } => text.assumed.as_ref().map(|says| copy.failed("cpg").into_iter().chain([says.as_str()]).collect::<Vec<_>>().join(" · ")),
             _ => None,
         };
-        let nowhere = (self.nowhere > 0).then_some(Note::WithoutPosition { rows: self.nowhere });
+        let nowhere = self.nowhere.note(self.server);
         std::iter::once(copy.note()).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

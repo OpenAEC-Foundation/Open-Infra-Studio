@@ -6,10 +6,12 @@ use crate::lang::tr;
 use crate::gis::crs;
 use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
+use crate::sources::own_file::ReadFrom;
 use crate::sources::{meaning, rounded, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
 use crate::things::kinds::{with_unit, Kind, Property, ValueType};
+use crate::things::units::{fifteen_digits, significant};
 
 pub fn language() -> &'static str {
     if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" }
@@ -51,6 +53,8 @@ pub fn start(spot: &Spot) -> Form {
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,
+        read_from: spot.own.clone().map_or_else(Default::default, ReadFrom::Picked),
+        own_file: false,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,
@@ -128,7 +132,7 @@ pub fn reason(r: &Reason) -> &'static str {
 
 pub fn says(value: &Value, property: Option<&Property>) -> String {
     match value {
-        Value::Number(n) => property.map_or_else(|| number(*n), |p| with_unit(&number(p.for_people(*n)), p.unit_for_people())),
+        Value::Number(n) => property.map_or_else(|| number(*n), |p| with_unit(&number_of(p, *n), p.unit_for_people())),
         Value::Elevation(e) => match e.datum() {
             Some(d) => format!("{} m {}", number(e.metres()), d.name()),
             None => format!("{} m {}", number(e.without_reference().unwrap_or_default()), tr("zonder peil", "without reference")),
@@ -139,11 +143,24 @@ pub fn says(value: &Value, property: Option<&Property>) -> String {
     }
 }
 
+fn in_the_language(number: String) -> String {
+    if language() == "nl" { number.replace('.', ",") } else { number }
+}
+
+fn number_of(property: &Property, stored: f64) -> String {
+    let n = property.for_people(stored);
+    if n.abs() < 0.01 && property.is_more_than_rounding(n) { in_the_language(significant(n, 3)) } else { number(n) }
+}
+
+pub fn exact(n: f64) -> String {
+    in_the_language((fifteen_digits(n) + 0.0).to_string())
+}
+
 pub fn number(n: f64) -> String {
     let text = format!("{:.3}", n);
     let text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
     let text = if text == "-0" { "0".to_owned() } else { text };
-    if language() == "nl" { text.replace('.', ",") } else { text }
+    in_the_language(text)
 }
 
 pub fn counted(sample: &[Json], field: &str, offered: &[String]) -> Vec<(String, usize)> {

@@ -16,7 +16,7 @@ use crate::gis::secret::Secret;
 use crate::gis::{downloads, http, vector};
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
-use crate::sources::{heights, image, meaning, store, techniques};
+use crate::sources::{heights, image, meaning, own_file, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
@@ -37,7 +37,7 @@ pub struct Area {
 
 impl Area {
     pub fn given(text: &str, here: Option<&Area>) -> Result<Area, String> {
-        let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
+        let wrong = || format!("AREA={text}: {} AREA=4.88,52.36,4.91,52.38,EPSG:4326 ({})", tr("vier getallen met komma's, zonder spaties, en het stelsel waarin ze staan, zoals", "four numbers with commas, without spaces, and the system they are in, such as"), tr("west, zuid, oost, noord", "west, south, east, north"));
         let parts: Vec<&str> = text.split(',').map(str::trim).collect();
         let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
         let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
@@ -185,7 +185,7 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize, left_out: Vec<LeftOut>, more: bool },
     EnclosingAreaUnseen,
     ReadParts { release: Option<String>, bytes: u64 },
-    WithoutPosition { rows: u64 },
+    WithoutPosition { rows: u64, called: Vec<String> },
     TwoShapes { objects: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
@@ -276,10 +276,18 @@ impl Delivery {
     }
 
     pub fn without_position(&self) -> Option<String> {
-        match self.notes.iter().map(|note| if let Note::WithoutPosition { rows } = note { *rows } else { 0 }).sum() {
+        let (mut all, mut named) = (0, Vec::new());
+        for note in &self.notes {
+            if let Note::WithoutPosition { rows, called } = note {
+                all += rows;
+                named.extend(called.iter().cloned());
+            }
+        }
+        let which = if named.is_empty() { String::new() } else { format!(" ({})", meaning::some_of(&named, all as usize)) };
+        match all {
             0 => None,
-            1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
-            rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
+            1 => Some(format!("{}{which}: {}", tr("1 rij van de leverancier is weggelaten", "1 row of the supplier was left out"), tr("de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "its position is missing, or a kind of shape that cannot be read."))),
+            rows => Some(format!("{rows} {}{which}: {}", tr("rijen van de leverancier zijn weggelaten", "rows of the supplier were left out"), tr("de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "their position is missing, or a kind of shape that cannot be read."))),
         }
     }
 
@@ -361,6 +369,8 @@ pub struct Offered {
     pub crs: Vec<String>,
     pub storage: Option<String>,
     pub extent: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objects_in: Option<[f64; 4]>,
     pub fields: Vec<Field>,
     pub identifier: Option<String>,
     pub count: Option<u64>,
@@ -728,6 +738,10 @@ pub struct Server<'a> {
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
+    with_the_key(form, given).reading(own_file::of(form))
+}
+
+fn with_the_key(form: &Form, given: Option<&str>) -> http::Caller {
     let Some(asked) = &form.key else { return http::Caller::ANONYMOUS };
     let given = given.map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned);
     http::Caller::with(given.or_else(|| store::key_for(form).released()).map(|value| http::Credential {
@@ -1194,7 +1208,8 @@ impl<'a> Server<'a> {
     }
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>) -> Result<http::Downloaded, Fault> {
-        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most, self.cancelled, &|bytes| self.will_fetch(bytes).is_ok()))?;
+        let on_disk = self.caller.reads_from_disk(url);
+        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most.filter(|_| !on_disk), self.cancelled, &|bytes| on_disk || self.will_fetch(bytes).is_ok()))?;
         got.held_back.map_or(Ok(()), |bytes| self.will_fetch(bytes)).map(|()| got)
     }
 

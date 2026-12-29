@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
-use super::file::{self, bounds, meets};
+use super::file::{self, bounds, meets, Nowhere};
 use super::pages::Pages;
 use super::zipped;
 use super::ranges::{joined_up, only_whole, total, Remote, Span};
@@ -100,7 +100,7 @@ fn page_size(name: &str, start: &[u8], size: u64) -> Result<u64, Stop> {
 
 impl<'a> Book<'a> {
     fn open(server: &'a Server<'a>, url: &str, standing: Standing) -> Result<Book<'a>, Stop> {
-        let kept = file::folder_for(url).join("parts");
+        let kept = file::folder_of(server, url).join("parts");
         let remote = Remote::open_as(server, url, &kept, standing)?;
         let start = 0..START.min(remote.pieces.size);
         remote.get(std::slice::from_ref(&start))?;
@@ -359,7 +359,7 @@ impl<'a> Package<'a> {
         }
         let crs = self.server.form.crs.clone().or_else(|| table.crs.clone()).ok_or_else(|| Fault::Failed(file::names_no_crs(&table.name)))?;
         crate::gis::crs::ensure(&crs).map_err(Fault::Failed)?;
-        Ok(RemoteLayer { server: self.server, url: self.url.clone(), book: self.book.clone(), table, crs, not_indexed: indexed.missing, nowhere: 0 })
+        Ok(RemoteLayer { server: self.server, url: self.url.clone(), book: self.book.clone(), table, crs, not_indexed: indexed.missing, nowhere: Nowhere::default() })
     }
 }
 
@@ -370,7 +370,7 @@ pub struct RemoteLayer<'a> {
     pub table: Table,
     crs: String,
     not_indexed: u64,
-    nowhere: u64,
+    nowhere: Nowhere,
 }
 
 impl RemoteLayer<'_> {
@@ -401,20 +401,23 @@ impl RemoteLayer<'_> {
         let ids = self.book.near(&self.table, area)?;
         let room = usize::try_from(room).unwrap_or(usize::MAX);
         let mut features = Vec::new();
-        let mut nowhere = 0;
+        let mut nowhere = Nowhere::default();
         let mut read = 0;
         while read < ids.len() && features.len() < room {
             let next = &ids[read..ids.len().min(read + ROWS_AT_ONCE.min(room - features.len()))];
             self.server.tell(format!("{read} / {} {}; {}", ids.len(), tr("objecten", "objects"), megabytes(self.read_bytes())));
             for feature in self.book.rows(&self.table, next)? {
                 let around = bounds(&feature["geometry"]);
-                nowhere += u64::from(around.is_none());
+                if around.is_none() {
+                    nowhere.see(&feature);
+                }
                 if meets(around, area) {
                     features.push(feature);
                 }
             }
             read += next.len();
         }
+        nowhere.rows += self.not_indexed;
         self.nowhere = nowhere;
         let all = read == ids.len();
         Ok(Part { matched: Some(if all { features.len() } else { ids.len() } as u64), end: if all { End::All } else { End::Capped }, features })
@@ -455,9 +458,7 @@ impl Session for RemoteLayer<'_> {
     }
 
     fn notes(&self) -> Vec<Note> {
-        let nowhere = self.nowhere + self.not_indexed;
-        let nowhere = (nowhere > 0).then_some(Note::WithoutPosition { rows: nowhere });
-        [Note::ReadParts { release: Some(file::file_name(&self.url)), bytes: self.read_bytes() }].into_iter().chain(nowhere).collect()
+        [Note::ReadParts { release: Some(file::file_name(&self.url)), bytes: self.read_bytes() }].into_iter().chain(self.nowhere.note(self.server)).collect()
     }
 
     fn updated(&self) -> Option<String> {

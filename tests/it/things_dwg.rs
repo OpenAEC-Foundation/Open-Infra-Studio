@@ -155,11 +155,10 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     for t in &things {
         cp.set(t.id, t.record.rev, &t.record.kind);
     }
-    let import = Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), person: 1, cause: Cause::Import(delivery), count: things.len() as u32, things: Vec::new() };
+    let import = Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), cause: Cause::Import(delivery), count: things.len() as u32, things: Vec::new() };
     let edit = Change {
         seq: 1,
         time: "2026-12-15T10:05:00+0100".into(),
-        person: 1,
         cause: Cause::Edit,
         count: 1,
         things: vec![ThingChange {
@@ -177,7 +176,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     records.push(journal::kinds(&cp));
     records.push(journal::change_record(&import).unwrap());
     records.push(journal::change_record(&edit).unwrap());
-    records.push(journal::head(2));
+    records.push(journal::head(2, 1));
     journal::put_in(doc, journal::PATH, records).unwrap();
     let rows: Vec<(Option<String>, String)> = things.iter().map(|t| (t.record.origin.as_ref().unwrap().source.clone(), format!("{{\"identifiant\":{},\"essence\":\"Pirus calleryana\",\"hauteurtotale_m\":6,\"dateplantation\":\"9999-12-31\",\"naturerevetement\":null}}", serde_json::to_string(&t.record.origin.as_ref().unwrap().source).unwrap()))).collect();
     let header = originals::Header { form: "lyon-trees@9".into(), address: "https://data.grandlyon.com/geoserver/ogc/features/v1".into(), area: "852000,6514300,852260,6514480".into(), time: "2026-12-15T10:00:00+0100".into(), count: rows.len() as u32, licence: "Licence Ouverte".into(), attribution: "Métropole de Lyon".into(), complete: true, fields: vec![("identifiant".into(), "number".into()), ("essence".into(), "text".into())], crs: "EPSG:2154".into(), quality: vec!["Les positions sont relevées au GPS".into()], position: "Converted EPSG:4326 → EPSG:2154: within about 2 m".into(), routes_without_grid: vec!["EPSG:4326 EPSG:2154 2 ".into()], updated: "2022-08-24".into(), said: vec![
@@ -189,7 +188,7 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
     let store: Vec<&str> = store.iter().map(String::as_str).collect();
     journal::put_in(doc, &store, vec![originals::header(&header), originals::row(0, &rows).unwrap()]).unwrap();
     journal::put_in(doc, &["OPENINFRA", "DELIVERY"], vec![("LIST".into(), vec![ocs_plugin_api::host::XRecordEntry::string(1, delivery.to_string())])]).unwrap();
-    Drawn { things, journal: journal::Journal { next: 2, checkpoint: cp, changes: vec![import, edit] }, rows, delivery }
+    Drawn { things, journal: journal::Journal { next: 2, reader_needed: 1, checkpoint: cp, changes: vec![import, edit] }, rows, delivery }
 }
 
 pub(crate) fn save_and_read(doc: &CadDocument, version: DxfVersion, name: &str) -> CadDocument {
@@ -292,8 +291,8 @@ fn packed_things() -> Vec<(Uuid, Geometry, Record)> {
 fn packed_journal() -> Vec<Change> {
     let patch = |property: &str, layer, old, new| Patch { property: property.into(), layer, old, new };
     vec![
-        Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), person: 1, cause: Cause::Import(Uuid::from_u128(0xD1)), count: 3, things: Vec::new() },
-        Change { seq: 1, time: "2026-12-15T10:05:00+0100".into(), person: 1, cause: Cause::Edit, count: 1, things: vec![ThingChange { id: Uuid::from_u128(2), base_rev: 1, rev: 3, patch: vec![
+        Change { seq: 0, time: "2026-12-15T10:00:00+0100".into(), cause: Cause::Import(Uuid::from_u128(0xD1)), count: 3, things: Vec::new() },
+        Change { seq: 1, time: "2026-12-15T10:05:00+0100".into(), cause: Cause::Edit, count: 1, things: vec![ThingChange { id: Uuid::from_u128(2), base_rev: 1, rev: 3, patch: vec![
             patch("flow", Layer::Supplied, Some(Value::Text("pressure".into())), Some(Value::Text("gravity".into()))),
             patch("invert_start", Layer::Corrected, None, Some(Value::Elevation(Elevation::new(3.5, Some(Datum::Known(7839)))))),
             patch("species", Layer::Supplied, Some(Value::Text("x".into())), Some(Value::Unknown(Reason::Absent))),
