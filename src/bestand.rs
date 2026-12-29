@@ -36,7 +36,6 @@ impl FileOptions {
         FileOptions {
             crs: given.map(crate::gis::crs::normalize).or_else(|| data.source_crs.clone()).or_else(|| data.crs.clone()).unwrap_or_else(|| match data.unread_crs {
                 Some(_) => String::new(),
-                None if data.format == "GeoJSON" => "EPSG:4326".into(),
                 None => site.crs.clone(),
             }),
             crs_given: given.is_some(),
@@ -57,6 +56,11 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
 }
 
 pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let typed = format!("GIS_FILE_IMPORT \"{}\"", path.display());
+    import_line(site, path, crs, survey, &typed, progress)
+}
+
+pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, typed: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
     if survey.is_some() || crs.is_none() {
         if let Some(export) = geoimport::read(path, &site.crs)? {
@@ -68,8 +72,8 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
         }
     }
     let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
-    if let (None, None, Some(said)) = (crs, survey, &data.unread_crs) {
-        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code.{}", files::unread_warning(data.format, said), tr("en geef het mee", "and give it"), path.display(), said.if_it_is_the_project(Some(&format!("GIS_FILE_IMPORT \"{}\"", path.display())), &site.crs)));
+    if let Some(said) = data.needs_system(crs) {
+        return Err(said.question(data.format, Some(typed), &site.crs));
     }
     let opt = FileOptions::for_file(path, &data, site, crs);
     if let Some(description) = survey {

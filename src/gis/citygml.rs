@@ -59,7 +59,7 @@ pub struct CityModel {
     pub warnings: Vec<String>,
 }
 
-pub fn epsg(srs: &str) -> Option<String> {
+pub(crate) fn adv_system(srs: &str) -> Option<String> {
     let up = srs.to_ascii_uppercase();
     if let Some(i) = up.find("ETRS89_UTM") {
         let zone: String = up[i + 10..].chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -68,12 +68,7 @@ pub fn epsg(srs: &str) -> Option<String> {
     if let Some(i) = up.find("DHDN_3GK") {
         return up[i + 8..].chars().next().and_then(|c| c.to_digit(10)).map(|z| format!("EPSG:{}", 31464 + z));
     }
-    let digits: String = srs.rsplit(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty())?.to_string();
-    let code = match digits.as_str() {
-        "7415" => "28992".to_string(),
-        d => d.to_string(),
-    };
-    up.contains("EPSG").then(|| format!("EPSG:{code}"))
+    None
 }
 
 pub(crate) fn theme_of(name: &str) -> Theme {
@@ -246,7 +241,7 @@ fn first_attribute(xml: &str, name: &str) -> Option<String> {
                 for attr in tag.attributes() {
                     let Ok(attr) = attr else { continue; };
                     if attr.key.as_ref() == name.as_bytes() {
-                        return attr.decode_and_unescape_value(reader.decoder()).ok().map(|value| value.into_owned());
+                        return attr.decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder()).ok().map(|value| value.into_owned());
                     }
                 }
             }
@@ -256,8 +251,8 @@ fn first_attribute(xml: &str, name: &str) -> Option<String> {
     }
 }
 
-pub fn crs_of(xml: &str) -> Option<String> {
-    first_attribute(xml, "srsName").as_deref().and_then(epsg)
+fn crs_of(xml: &str) -> super::files::Statement {
+    super::files::xml_system(xml).map(|(code, _)| code.map(|c| super::crs::without_height(&c)))
 }
 
 fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
@@ -316,9 +311,14 @@ fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
 }
 
 pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+    let crs = crs_of(xml).map_err(|said| super::files::unread_warning("CityGML", &said))?;
+    parse_in(xml, crs, keep, progress)
+}
+
+fn parse_in(xml: &str, crs: Option<String>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
     xml[root_start..].find('>').ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
-    let mut model = CityModel { crs: crs_of(xml), ..Default::default() };
+    let mut model = CityModel { crs, ..Default::default() };
     let unavailable = || crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found").to_string();
     let (list, attrs, depth) = members(xml).map_err(|_| unavailable())?;
     let mut envelope = String::new();
@@ -366,17 +366,18 @@ pub fn parse(xml: &str) -> Result<CityModel, String> {
     parse_with(xml, &|_| true, &|_| {})
 }
 
-pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Option<&str>) -> Result<Box<dyn Fn(&CityObject) -> bool>, String>, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Result<Option<&str>, &super::files::Unresolved>) -> Result<Box<dyn Fn(&CityObject) -> bool>, String>, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     progress(crate::lang::tr_format!("{} lezen ({:.0} MB)…", "Reading {} ({:.0} MB)…", path.display(), size as f64 / 1e6));
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let json = text.trim_start().starts_with('{');
     let crs = if json { super::cityjson::crs_of(&text) } else { crs_of(&text) };
-    let filter = keep(crs.as_deref())?;
+    let filter = keep(crs.as_ref().map(|c| c.as_deref()))?;
+    let crs = crs.unwrap_or_default();
     if json {
-        super::cityjson::parse_with(&text, &*filter, progress)
+        super::cityjson::parse_in(&text, crs, &*filter, progress)
     } else {
-        parse_with(&text, &*filter, progress)
+        parse_in(&text, crs, &*filter, progress)
     }
 }
 
@@ -397,13 +398,13 @@ mod tests {
         text.replace_range(range, &format!("{bad}{good}"));
         assert_eq!(text.matches("srsName=").count(), 1);
 
-        let scanned_crs = crs_of(&text);
+        let scanned_crs = crs_of(&text).unwrap();
         let parsed = parse(&text).unwrap();
         let path = std::env::temp_dir().join(format!("oi-citygml-crs-{label}-{}.gml", std::process::id()));
         std::fs::write(&path, &text).unwrap();
         let filter_crs = std::cell::RefCell::new(None);
         let loaded = read_file(&path, &|crs| {
-            *filter_crs.borrow_mut() = crs.map(str::to_string);
+            *filter_crs.borrow_mut() = crs.unwrap().map(str::to_string);
             Ok(Box::new(|_| true))
         }, &|_| {}).unwrap();
         std::fs::remove_file(path).unwrap();
@@ -576,7 +577,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/citygml/mixed.gml");
         let progress = std::cell::RefCell::new(Vec::new());
         let model = read_file(&path, &|crs| {
-            assert_eq!(crs, Some("EPSG:2056"));
+            assert_eq!(crs, Ok(Some("EPSG:2056")));
             Ok(Box::new(|_| true))
         }, &|message| progress.borrow_mut().push(message)).unwrap();
         assert_eq!((model.seen, model.objects.len(), model.warnings.len()), (1, 1, 2));
@@ -674,7 +675,7 @@ mod tests {
         }
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/citygml/building.gml");
         let model = read_file(&path, &|crs| {
-            assert_eq!(crs, Some("EPSG:2056"));
+            assert_eq!(crs, Ok(Some("EPSG:2056")));
             Ok(Box::new(|_| true))
         }, &|_| {}).unwrap();
         assert_eq!(model.objects[0].id, "synthetic-building");
@@ -704,7 +705,7 @@ mod tests {
     #[test]
     fn citygml_accepts_single_quotes_and_whitespace_around_crs_attributes() {
         let text = BUILDING.replace("srsName=\"urn:ogc:def:crs:EPSG::2056\"", "srsName = 'urn:ogc:def:crs:EPSG::2056'");
-        assert_eq!(crs_of(&text).as_deref(), Some("EPSG:2056"));
+        assert_eq!(crs_of(&text).unwrap().as_deref(), Some("EPSG:2056"));
         assert_eq!(parse(&text).unwrap().crs.as_deref(), Some("EPSG:2056"));
     }
 
@@ -788,6 +789,7 @@ mod tests {
         let w = &m.objects[0];
         assert_eq!((w.theme, w.flat, w.id.as_str()), (Theme::Transport, true, "w1"));
         assert_eq!(w.surfaces[0].1.len(), 2, "outer ring and a hole");
+        let epsg = |name| super::super::files::named_system(name).unwrap().map(|code| super::super::crs::without_height(&code));
         assert_eq!(epsg("http://www.opengis.net/def/crs/EPSG/0/7415").as_deref(), Some("EPSG:28992"));
         assert_eq!(epsg("EPSG:4326").as_deref(), Some("EPSG:4326"));
         assert_eq!(epsg("urn:adv:crs:ETRS89_UTM32*DE_DHHN2016_NH").as_deref(), Some("EPSG:25832"));

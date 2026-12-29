@@ -232,9 +232,6 @@ impl FilesPage {
     fn take_restore(&mut self, r: Restore, keep_mode: bool) {
         let Some(d) = &self.data else { return };
         let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
-        if let (Some(said), None) = (&d.unread_crs, &self.chosen_crs) {
-            report.push_str(&format!("\n{}", crate::gis::files::unread_warning(d.format, said)));
-        }
         if let Some(e) = &r.unrestorable {
             report.push_str(&format!("\n{} {e}", tr("Niet terug te zetten als tekening:", "Cannot be restored as a drawing:")));
         }
@@ -454,8 +451,16 @@ impl FilesPage {
             return;
         }
         ui.add_space(8.0);
+        let unresolved = data.needs_system(self.chosen_crs.as_deref());
+        if let Some(said) = unresolved {
+            let warning = match (&self.loaded, bridge::site()) {
+                (Some((path, None)), Some(site)) => said.question(data.format, Some(&format!("GIS_FILE \"{}\"", path.display())), &site.crs),
+                _ => files::unread_warning(data.format, said),
+            };
+            ui.colored_label(Color32::from_rgb(229, 192, 123), warning);
+        }
         let current = self.selected.is_none() || self.checked_crs == self.chosen_crs;
-        let can = current && self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
+        let can = unresolved.is_none() && current && self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
         let action = if self.selected.is_some() || self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
         let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
@@ -791,6 +796,17 @@ mod tests {
     }
 
     const GML_POINT: &str = r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:t="urn:t"><wfs:member><t:p gml:id="p"><t:geometry><gml:Point srsName="SRS"><gml:pos>155000 463000</gml:pos></gml:Point></t:geometry></t:p></wfs:member></wfs:FeatureCollection>"#;
+
+    #[test]
+    fn only_a_missing_system_gets_a_default_in_the_files_window() {
+        let json = r#"{"type":"FeatureCollection","features":[]}"#;
+        let named = json.replace(r#""features""#, r#""crs":{"type":"name","properties":{"name":"Site"}}, "features""#);
+        let source = |text: &str, extension| load_page(text, extension).opt.unwrap().crs;
+        assert_eq!(source(json, "geojson"), "EPSG:4326");
+        assert_eq!(source(&named, "geojson"), "");
+        assert_eq!(source(&GML_POINT.replace("SRS", "Site"), "gml"), "");
+        assert_eq!(source(&GML_POINT.replace("SRS", "urn:ogc:def:crs:EPSG::28992"), "gml"), "EPSG:28992");
+    }
 
     #[test]
     fn gpkg_file_page_reports_the_broken_row_and_keeps_layer_choices() {

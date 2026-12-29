@@ -895,12 +895,17 @@ fn server_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-pub(crate) fn path_and_crs(rest: &str) -> (&str, Option<String>) {
+fn split_crs(rest: &str) -> (&str, Option<String>) {
     let rest = rest.trim();
     match rest.rsplit_once(char::is_whitespace) {
-        Some((path, code)) if gis::crs::is_code(code) => (path.trim().trim_matches('"'), Some(code.to_string())),
-        _ => (rest.trim_matches('"'), None),
+        Some((path, code)) if gis::crs::is_code(code) => (path.trim_end(), Some(code.to_string())),
+        _ => (rest, None),
     }
+}
+
+pub(crate) fn path_and_crs(rest: &str) -> (&str, Option<String>) {
+    let (path, code) = split_crs(rest);
+    (path.trim_matches('"'), code)
 }
 
 fn require_site(host: &mut dyn HostApi) -> Option<Site> {
@@ -1122,7 +1127,7 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     }));
 }
 
-fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: Option<String>) {
+fn file_import(host: &mut dyn HostApi, typed: &str, path: &str, crs: Option<String>, survey: Option<String>) {
     let Some(site) = require_site_to_read_in(host, crs.as_deref()) else { return };
     if path.is_empty() {
         bridge::warn(host, lang::tr("[Open Infra] GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving]", "[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]"));
@@ -1130,7 +1135,8 @@ fn file_import(host: &mut dyn HostApi, path: &str, crs: Option<String>, survey: 
     }
     let path = std::path::PathBuf::from(path);
     bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
-    bridge::spawn_command(move || match bestand::import_described(&site, &path, crs.as_deref(), survey.as_deref(), &|_| {}) {
+    let typed = typed.to_owned();
+    bridge::spawn_command(move || match bestand::import_line(&site, &path, crs.as_deref(), survey.as_deref(), &typed, &|_| {}) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
     });
@@ -1731,7 +1737,7 @@ impl OpenInfra {
                 } else if ui::open(ui::Tab::Files).is_ok() {
                     ui::send(ui::UiMsg::File(arg.into(), chosen));
                 } else {
-                    file_import(host, arg, chosen, None);
+                    file_import(host, cmd, arg, chosen, None);
                 }
             }
             "GIS_BGT_UPDATE" => {
@@ -1774,9 +1780,10 @@ impl OpenInfra {
             }
             "GIS_FILE_IMPORT" => {
                 let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
+                let (rest, last) = split_crs(rest);
                 let (rest, survey) = survey::split_option(rest);
                 let (path, crs) = path_and_crs(rest);
-                file_import(host, path, crs, survey);
+                file_import(host, cmd, path, last.or(crs), survey);
             }
             "GIS_IMPORT_REMOVE" => import_remove_command(host, cmd),
             "GIS_VEHICLE" => vehicle_command(host, cmd),

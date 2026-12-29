@@ -227,7 +227,7 @@ impl Bron {
             Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut |edition, s| {
                 v(s, Some(edition))
             }),
-            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), self.height_unit.metres, progress, &mut |s| v(s, None)),
+            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), &self.crs, self.height_unit.metres, progress, &mut |s| v(s, None)),
         }?;
         if read_any {
             api::note_height_unit(&self.height_unit);
@@ -732,7 +732,7 @@ mod tests {
         let k = Klassen::Lijst(Klassen::DEFAULT.to_vec());
         let mut grid = CellGrid::new(0.5, 1_000_000, true);
         let mut class2 = 0;
-        pointcloud::stream_file(&path, None, 0.0, 1.0, &|_| {}, &mut |s| {
+        pointcloud::stream_file(&path, None, 0.0, "", 1.0, &|_| {}, &mut |s| {
             if s.class == Some(2) {
                 class2 += 1;
             }
