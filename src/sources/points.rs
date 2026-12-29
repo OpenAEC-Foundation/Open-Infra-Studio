@@ -106,8 +106,12 @@ pub fn named(name: &str) -> Result<Option<Form>, String> {
     Ok(crate::sources::store::delivering(Delivery::Points).into_iter().find(|form| form.id == name))
 }
 
+pub fn means_every_point(text: &str) -> bool {
+    ["0", "all", "alles"].contains(&text.trim().to_lowercase().as_str())
+}
+
 pub fn spacing(a: &crate::civiel::api::Args) -> Result<Option<f64>, String> {
-    let every = ["RESOLUTION", "RESOLUTIE", "SPACING", "AFSTAND"].into_iter().find_map(|name| a.str(name)).is_some_and(|text| ["0", "all", "alles"].contains(&text.to_lowercase().as_str()));
+    let every = ["RESOLUTION", "RESOLUTIE", "SPACING", "AFSTAND"].into_iter().find_map(|name| a.str(name)).is_some_and(means_every_point);
     if every { Ok(Some(0.0)) } else { crate::sources::image::resolution(a) }
 }
 
@@ -120,7 +124,7 @@ pub struct Wish {
     pub large: bool,
 }
 
-const COLOURINGS: [(&str, Colouring); 3] = [("class", Colouring::Classification), ("height", Colouring::Height), ("rgb", Colouring::Rgb)];
+pub const COLOURINGS: [(&str, Colouring); 3] = [("class", Colouring::Classification), ("height", Colouring::Height), ("rgb", Colouring::Rgb)];
 
 fn colouring_named(name: &str) -> Result<Colouring, String> {
     COLOURINGS.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)).map(|(_, colouring)| *colouring).ok_or_else(|| format!("COLOUR={name} · {} class, height, rgb", tr("één van", "one of")))

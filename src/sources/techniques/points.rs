@@ -89,6 +89,7 @@ impl Sheet {
         let held = match header {
             Some(header) if crs::is_geographic(&its) && extent(&header).iter().any(|side| side.abs() > 360.0) => return Err(faulty(on_no_ground().into())),
             Some(_) if has_levels => {
+                read.rewind().map_err(|e| faulty(e.to_string()))?;
                 let index = copc::Index::read(&mut read).map_err(faulty)?;
                 let levels = pointcloud::levels_within(&index, &bounds(within));
                 Held::InLevels { index: Box::new(index), levels }
