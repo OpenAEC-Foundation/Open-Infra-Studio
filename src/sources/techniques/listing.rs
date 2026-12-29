@@ -161,7 +161,7 @@ pub fn here(server: &Server, area: Option<[f64; 4]>) -> Result<Here, Fault> {
     let fetched = server.get(&index)?;
     let listed = http::decode_text(fetched.body);
     let listed = if web::is_page(&listed) {
-        web::anchors(&listed, &fetched.url).into_iter().map(|link| link.href).collect::<Vec<_>>().join("\n")
+        web::listing(&listed, &fetched.url)
     } else {
         listed
     };
