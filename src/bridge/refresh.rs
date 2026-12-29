@@ -113,7 +113,7 @@ impl Look {
             "" => "BYLAYER".to_owned(),
             name => name.to_uppercase(),
         };
-        Self { pen: format!("{:?} {:?} {linetype}", common.color, common.line_weight), scale: common.linetype_scale }
+        Self { pen: format!("{:?} {:?} {linetype}", crate::coloured::own(entity), common.line_weight), scale: common.linetype_scale }
     }
 
     pub(super) fn written(&self) -> String {
@@ -134,8 +134,8 @@ impl Look {
     }
 
     fn put_on(entity: &mut EntityType, from: &EntityType) {
+        crate::coloured::give(entity, crate::coloured::own(from));
         let (from, common) = (from.common(), entity.common_mut());
-        common.color = from.color;
         common.line_weight = from.line_weight;
         common.linetype.clone_from(&from.linetype);
         common.linetype_handle = from.linetype_handle;
@@ -377,10 +377,6 @@ impl Earlier {
         self.piece.print != self.print || self.drawn_as.as_ref().is_some_and(|look| !look.matches(&self.piece.look))
     }
 
-    fn moved(&self) -> bool {
-        self.piece.prints().all(|print| print != self.print)
-    }
-
     fn relayered(&self) -> bool {
         self.drawn_on.as_ref().is_some_and(|layer| *layer != self.piece.layer)
     }
@@ -440,6 +436,10 @@ impl Imported {
         self.as_drawn.get(&handle)
     }
 
+    pub(crate) fn left_as_drawn(&self, handle: Handle) -> bool {
+        self.as_drawn(handle).is_some_and(|now| !now.reshaped && !now.relayered)
+    }
+
     pub(crate) fn made_by_hand(&self, handle: Handle) -> bool {
         let made_after_an_import = self.listed.iter().map(Handle::value).min().is_some_and(|first| handle.value() > first);
         made_after_an_import && !self.listed.contains(&handle)
@@ -496,7 +496,7 @@ fn centre(rect: Rect) -> [f64; 2] {
     [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
 }
 
-pub(super) fn are_around_each_other(one: Rect, other: Rect) -> bool {
+pub(crate) fn are_around_each_other(one: Rect, other: Rect) -> bool {
     inside(centre(one), other) && inside(centre(other), one)
 }
 
@@ -989,7 +989,7 @@ impl<'a> Rule<'a> {
                 objects.entry(key).or_default().push(at);
             }
         }
-        objects.retain(|_, olds| olds.iter().all(|&at| self.earlier[at].moved()));
+        objects.retain(|_, olds| olds.iter().any(|&at| self.earlier[at].mine));
         let mut changed = BTreeSet::new();
         for (new, piece) in self.arriving.iter().enumerate().filter(|(_, piece)| piece.text.is_none()) {
             let Some(key) = piece.key().filter(|key| self.new[new] == New::Open && objects.contains_key(key)) else { continue };

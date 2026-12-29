@@ -1113,8 +1113,7 @@ pub fn any_form() -> bool {
 pub fn named(name: &str) -> Result<Option<Form>, String> {
     let file = std::path::Path::new(name);
     if file.is_file() && any_form() {
-        let text = std::fs::read_to_string(file).map_err(|e| format!("{name}: {e}"))?;
-        let form = Form::parse(&text, crate::sources::forms::kinds())?;
+        let form = crate::sources::store::from_file(file)?;
         return Ok((form.delivery == Delivery::Heights).then_some(form));
     }
     Ok(forms().into_iter().find(|f| f.id == name))
@@ -1141,7 +1140,7 @@ fn inside(outer: [f64; 4], inner: [f64; 4]) -> bool {
 }
 
 pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
-    let own: BTreeSet<String> = store::list().into_iter().filter(|k| k.own && k.finished).map(|k| k.id).collect();
+    let own: BTreeSet<String> = store::list().into_iter().filter(|k| k.own && k.finished()).map(|k| k.id).collect();
     let mut found: Vec<(Form, Offer)> = Vec::new();
     for form in forms() {
         let covers = match &form.coverage {

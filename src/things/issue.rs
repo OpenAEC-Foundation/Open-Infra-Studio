@@ -170,7 +170,7 @@ pub fn contents(store: &dyn Store, doc: &CadDocument, drawing: Uuid) -> Result<C
         let path = originals::path(&id);
         let at = parts(&path);
         let header = store.read(&at, &["HEADER"])?.first().and_then(|(_, e)| originals::read_header(e)).unwrap_or_default();
-        let form = forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == header.form);
+        let form = forms.iter().find(|f| f.key() == header.form);
         let name = form.map_or_else(|| header.form.clone(), |f| f.called(language()).to_owned());
         let allowed = match form {
             None => Err(tr("het formulier staat niet in de tekening", "the form is not in the drawing").to_string()),

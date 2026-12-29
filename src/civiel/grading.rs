@@ -1174,17 +1174,7 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     rec.add_value(ocs_plugin_api::host::XDataValue::String(format!("bewerkt={what}")));
     ent.common_mut().extended_data.upsert_record(rec);
     let label = tf!("{name} bewerken", "Edit {name}");
-    let new_handle = match bridge::update_entities(&label, vec![ent.clone()]) {
-        Ok(_) => h,
-        Err(_) => {
-            bridge::remove_entities(&label, &[h])?;
-            ent.common_mut().handle = Handle::NULL;
-            let hs = bridge::add_entities_handles(&label, vec![ent])?;
-            let nh = *hs.first().ok_or(tr("de kantlijn is niet opnieuw getekend", "the feature line was not redrawn"))?;
-            bridge::index_add("kantlijn", &name, &[nh], true);
-            nh
-        }
-    };
+    bridge::update_drawn(&label, vec![ent])?;
     let old_labels: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "kantlijnlabel" && *key == api::handle_text(h)).flat_map(|(_, _, hs)| hs).collect();
     let _ = bridge::remove_entities(tr("Kantlijnlabels", "Feature line labels"), &old_labels);
     let kept: Vec<Handle> = if old_labels.is_empty() { Vec::new() } else { bridge::entities(&old_labels)?.into_iter().flatten().map(|e| e.common().handle).collect() };
@@ -1198,11 +1188,11 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
     let mut out = Out::default();
     out.put(&spec_t, feature_labels(&ctx, &pts, line.closed, &spec_t));
     let labels = if out.is_empty() { Vec::new() } else { out.write_handles(tr("Kantlijnlabels", "Feature line labels"))? };
-    bridge::index_add("kantlijnlabel", &api::handle_text(new_handle), &[labels.as_slice(), kept.as_slice()].concat(), true);
+    bridge::index_add("kantlijnlabel", &api::handle_text(h), &[labels.as_slice(), kept.as_slice()].concat(), true);
     let gone: Vec<Handle> = old_labels.iter().copied().filter(|l| !kept.contains(l)).chain([h]).collect();
-    super::rerun::edited(h, &gone, &[&[new_handle][..], labels.as_slice()].concat());
+    super::rerun::edited(h, &gone, &[&[h][..], labels.as_slice()].concat());
     let (lo, hi) = zs_m(&pts, f);
-    api::note("kantlijn", api::handle_text(new_handle));
+    api::note("kantlijn", api::handle_text(h));
     api::note("punten", pts.len());
     api::note("hoogtes", pts.iter().map(|p| p[2] / f).collect::<Vec<_>>());
     api::note("hellingen_pct", grades(&pts, line.closed));

@@ -8,10 +8,15 @@ use serde_json::{Map, Value as Json};
 
 use crate::lang::tr;
 use crate::sources::form::{Delivery, Form, Subject};
+use crate::sources::form_file;
+use crate::sources::forms::why_not_finished;
+use crate::things::kinds::{without_revision, Kind, Kinds};
+use crate::things::settle::settle;
 
 static SHIPPED: LazyLock<Vec<(Form, bool)>> = LazyLock::new(|| {
     let texts: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/forms.rs"));
-    texts.iter().filter_map(|(_, text)| Form::parse(text, crate::sources::forms::kinds()).ok().map(|form| { let checked = crate::sources::forms::checked(&form, text); (form, checked) })).collect()
+    let kinds = Kinds::shipped().unwrap_or_default();
+    texts.iter().filter_map(|(_, text)| Form::parse(text, &kinds).ok().map(|form| { let checked = crate::sources::forms::checked(&form, text); (form, checked) })).collect()
 });
 
 const BEFORE_THINGS: [&str; 2] = ["ahn4", "terrain-tiles"];
@@ -20,7 +25,7 @@ const BEFORE_THINGS: [&str; 2] = ["ahn4", "terrain-tiles"];
 pub struct Kept {
     pub id: String,
     pub name: String,
-    pub finished: bool,
+    pub unfinished: Option<String>,
     pub own: bool,
     pub delivery: Delivery,
     pub subject: Option<Subject>,
@@ -33,7 +38,7 @@ pub struct Kept {
 }
 
 impl Kept {
-    fn of(form: &Form, finished: bool, own: bool) -> Kept {
+    fn of(form: &Form, unfinished: Option<String>, own: bool) -> Kept {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
         let provider = form.provider.clone().unwrap_or_else(|| form.credit());
         Kept {
@@ -41,15 +46,19 @@ impl Kept {
             words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
             id: form.id.clone(),
             delivery: form.delivery,
-            subject: form.about(crate::sources::forms::kinds()),
+            subject: form.about(),
             coverage: form.coverage.as_ref().map(|c| c.bbox),
             key: form.key.as_ref().map(|k| k.name.clone()),
             terms: form.terms_note(),
             note: form.reading_note().map(str::to_owned),
             provider,
-            finished,
+            unfinished,
             own,
         }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.unfinished.is_none()
     }
 }
 
@@ -60,6 +69,108 @@ fn folder(finished: bool) -> PathBuf {
 
 fn own_folders() -> impl Iterator<Item = bool> {
     [true, false].into_iter().filter(|_| crate::settings::things())
+}
+
+fn own_kind_files() -> PathBuf {
+    folder(true).join("kinds")
+}
+
+fn kind_file(id: &str) -> PathBuf {
+    own_kind_files().join(format!("{id}.json"))
+}
+
+const LARGEST_KIND: u64 = 1 << 20;
+
+pub(super) fn read_kind(path: &Path) -> Result<Kind, String> {
+    let about = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !about.is_file() || about.len() > LARGEST_KIND {
+        return Err(tr("geen bestand van een soort; dat is hooguit 1 MB", "not the file of a kind; that is at most 1 MB").to_owned());
+    }
+    Kind::parse(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+}
+
+fn kinds_in(folder: &Path) -> (Kinds, Vec<(PathBuf, String)>) {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    let mut kinds = Kinds::default();
+    let unread = files.into_iter().filter_map(|path| {
+        let why = read_kind(&path).and_then(|kind| kinds.add(kind)).err()?;
+        Some((path, why))
+    }).collect();
+    (kinds, unread)
+}
+
+fn own_kinds() -> (Kinds, Vec<(PathBuf, String)>) {
+    if crate::settings::things() { kinds_in(&own_kind_files()) } else { Default::default() }
+}
+
+fn may_hold(path: &Path, kind: &str) -> bool {
+    path.file_stem().and_then(|stem| stem.to_str()).is_some_and(|file| kind == file || without_revision(kind) == without_revision(file) && !(kind.contains('@') && file.contains('@')))
+}
+
+pub fn why_not_read(kind: &str) -> Option<String> {
+    own_kinds().1.into_iter().find(|(path, _)| may_hold(path, kind)).map(|(path, why)| format!("{}: {why}", path.display()))
+}
+
+pub fn kinds() -> Kinds {
+    Kinds::shipped().unwrap_or_default().beneath(own_kinds().0)
+}
+
+pub struct Catalogue {
+    pub kinds: Kinds,
+    pub not_read: Vec<String>,
+}
+
+impl Catalogue {
+    pub fn own() -> Catalogue {
+        Catalogue::with(own_kinds())
+    }
+
+    fn with((own, unread): (Kinds, Vec<(PathBuf, String)>)) -> Catalogue {
+        let not_read = unread.iter().map(|(path, why)| format!("{}: {why}", path.display())).collect();
+        Catalogue { kinds: Kinds::shipped().unwrap_or_default().beneath(own), not_read }
+    }
+
+    pub fn beside(path: &Path, form: &str) -> Result<Catalogue, String> {
+        let whole = |path: &Path| path.canonicalize().ok();
+        let beside = whole(path).and_then(|path| path.parent().map(Path::to_owned)).filter(|beside| ![true, false].into_iter().any(|finished| whole(&folder(finished)).as_ref() == Some(beside)));
+        let own = own_kinds();
+        let (theirs, unread) = beside.map_or_else(Default::default, |beside| kinds_in(&beside.join("kinds")));
+        let named = form_file::kinds_named_in(form);
+        let needed = |path: &Path| named.iter().any(|kind| may_hold(path, kind));
+        if let Some((path, why)) = unread.iter().chain(&own.1).find(|(path, _)| needed(path)) {
+            return Err(format!("{}: {why}", path.display()));
+        }
+        let mut catalogue = Catalogue::with((own.0, own.1.into_iter().chain(unread).collect()));
+        catalogue.kinds = catalogue.kinds.beneath(theirs.beside_the_form());
+        Ok(catalogue)
+    }
+}
+
+fn read_with_its_kinds(path: &Path) -> Result<(Form, String), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((Form::parse(&text, &Catalogue::beside(path, &text)?.kinds)?, text))
+}
+
+pub fn from_file(path: &Path) -> Result<Form, String> {
+    read_with_its_kinds(path).map(|(form, _)| form)
+}
+
+pub fn pointed_at(path: &Path) -> Result<(Form, Option<String>), String> {
+    let (form, text) = read_with_its_kinds(path)?;
+    let said = crate::sources::forms::why_not_checked(&form, &text).map(|why| format!("{} · {}. {why}", form.id, tr("door jou aangewezen, niet nagekeken", "pointed at by you, not checked")));
+    Ok((form, said))
+}
+
+fn install(kinds_of_the_form: &Kinds, here: &Kinds) -> Result<Vec<PathBuf>, String> {
+    let new: Vec<(PathBuf, &Kind)> = kinds_of_the_form.iter().filter(|kind| here.get(&kind.id()).is_none()).map(|kind| (kind_file(&kind.id()), kind)).collect();
+    if let Some((path, _)) = new.iter().find(|(path, _)| path.exists()) {
+        return Err(format!("{} · {}", path.display(), tr("dit bestand staat er al maar is niet als soort te lezen; herstel het of haal het weg", "this file is already there but cannot be read as a kind; repair it or remove it")));
+    }
+    for (path, kind) in &new {
+        write(path, kind)?;
+    }
+    Ok(new.into_iter().map(|(path, _)| path).collect())
 }
 
 fn file(id: &str, finished: bool) -> Result<PathBuf, String> {
@@ -90,17 +201,56 @@ fn write_bytes(path: &Path, json: &[u8]) -> Result<(), String> {
     std::fs::write(&temporary, json).and_then(|()| std::fs::rename(&temporary, path)).map_err(|e| e.to_string())
 }
 
-pub(super) fn save_checked(id: &str, text: &str) -> Result<PathBuf, String> {
-    let path = file(id, true)?;
-    write_bytes(&path, text.as_bytes())?;
-    let _ = std::fs::remove_file(file(id, false)?);
-    Ok(path)
+pub(super) struct Saved {
+    pub form: Form,
+    pub path: PathBuf,
+    pub kinds: Vec<PathBuf>,
+    pub said: Vec<String>,
 }
 
-pub fn keep(form: &Form) -> Result<PathBuf, String> {
-    let path = file(&form.id, false)?;
-    write(&path, form)?;
-    Ok(path)
+fn revision_after(before: Option<&Form>, form: &Form) -> u32 {
+    before.map_or(form.revision, |before| form.revision.max(before.revision + u32::from(before.reads_as() != form.reads_as())))
+}
+
+fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result<(Saved, bool), String> {
+    let here = kinds();
+    let before = std::fs::read_to_string(&path).ok().and_then(|text| form_file::stored(&text, &here).ok());
+    let (settled, mut said) = settle(form, &here, before.as_slice())?;
+    let revision = if finished { revision_after(before.as_ref(), &settled) } else { form.revision };
+    if revision != form.revision {
+        said.push(format!("{} · {} {revision}: {} {} {}", form.id, tr("bewaard als revision", "saved as revision"), tr("onder revision", "under revision"), form.revision, tr("stond hier al een andere inhoud. GIS_UPDATE biedt de verandering aan in tekeningen met deze bron.", "other content was already here. GIS_UPDATE offers the change in drawings with this source.")));
+    }
+    let as_written = revision == form.revision && settled.kind_names == form.kind_names && settled.digests_of_its_kinds() == form.digests_of_its_kinds();
+    let kinds = install(&settled.kinds, &here)?;
+    said.extend(settled.kinds.iter().map(|kind| (kind.id(), kind_file(&kind.id()))).filter(|(_, path)| path.exists()).map(|(id, path)| {
+        let copied = if kinds.contains(&path) { tr("deze soort is gekopieerd; vanaf nu telt dit bestand:", "this kind was copied; from now on this file counts:") } else { tr("deze soort was hier al; dit bestand telt:", "this kind was already here; this file counts:") };
+        format!("{id} · {copied} {}", path.display())
+    }));
+    Ok((Saved { form: Form { revision, ..if as_written { form.clone() } else { settled } }, path, kinds, said }, as_written))
+}
+
+pub(super) fn save_checked(form: &Form, text: &str) -> Result<Saved, String> {
+    let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
+    if as_written {
+        write_bytes(&saved.path, text.as_bytes())?;
+    } else {
+        saved.form.check.get_or_insert_default().kinds = saved.form.digests_of_its_kinds();
+        let mut document = serde_json::to_value(&saved.form).map_err(|e| e.to_string())?;
+        document["check"]["digest"] = form_file::digest_of(&document).into();
+        write(&saved.path, &document)?;
+    }
+    let _ = std::fs::remove_file(file(&form.id, false)?);
+    Ok(saved)
+}
+
+pub(super) fn keep(form: &Form) -> Result<Saved, String> {
+    let (saved, _) = with_kinds_settled_here(form, file(&form.id, false)?, false)?;
+    write(&saved.path, &saved.form)?;
+    Ok(saved)
+}
+
+pub(super) fn is_installed(path: &Path) -> bool {
+    path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| folder(true).canonicalize().is_ok_and(|installed| installed == parent))
 }
 
 pub fn path_of(id: &str) -> Result<PathBuf, String> {
@@ -127,41 +277,43 @@ fn offered(id: &str) -> bool {
 }
 
 pub fn delivering(delivery: Delivery) -> Vec<Form> {
-    list().into_iter().filter(|k| k.finished && k.delivery == delivery && offered(&k.id)).filter_map(|k| open(&k.id).ok().map(|(form, _)| form)).collect()
+    listed().into_iter().filter(|(k, _)| k.finished() && k.delivery == delivery && offered(&k.id)).map(|(_, form)| form).collect()
 }
 
-fn finished(saved: bool, form: &Form, text: &str) -> bool {
-    saved && crate::sources::forms::checked(form, text)
+pub fn open_finished(id: &str) -> Result<Form, String> {
+    match open(id)? {
+        (form, None) => Ok(form),
+        (_, Some(why)) => Err(format!("{id} · {why}")),
+    }
 }
 
-pub fn open(id: &str) -> Result<(Form, bool), String> {
-    let mut own = None;
+pub fn open(id: &str) -> Result<(Form, Option<String>), String> {
+    let (mut own, kinds) = (None, kinds());
     for saved in own_folders() {
         let path = file(id, saved)?;
         if let Ok(text) = std::fs::read_to_string(&path) {
-            match serde_json::from_str::<Form>(&text) {
-                Ok(form) if finished(saved, &form, &text) => return Ok((form, true)),
-                read => own = own.or(Some(read.map(|form| (form, false)).map_err(|e| format!("{} · {e}", path.display())))),
+            match form_file::stored(&text, &kinds) {
+                Ok(form) => match why_not_finished(&form, &text, saved) {
+                    None => return Ok((form, None)),
+                    why => own = own.or(Some(Ok((form, why)))),
+                },
+                Err(e) => own = own.or(Some(Err(format!("{} · {e}", path.display())))),
             }
         }
     }
     if let Some(form) = shipped().find(|form| form.id == id) {
-        return Ok((form.clone(), true));
+        return Ok((form.clone(), None));
     }
     own.unwrap_or_else(|| Err(format!("{id} · {}", tr("geen bron met deze naam", "no source with this name"))))
 }
 
-pub fn unfinished() -> String {
-    tr("Deze bron is nog niet af. Maak hem eerst af en sla hem op.", "This source is not finished yet. Finish it and save it first.").to_owned()
-}
-
 pub fn copy(id: &str) -> Result<String, String> {
-    let (mut form, finished) = open(id)?;
+    let (mut form, unfinished) = open(id)?;
     form.id = free(&format!("{id}-copy"));
     for name in form.name.values_mut() {
         name.push_str(" (copy)");
     }
-    write(&file(&form.id, finished)?, &form)?;
+    write(&file(&form.id, unfinished.is_none())?, &form)?;
     Ok(form.id)
 }
 
@@ -190,7 +342,11 @@ pub fn delete(id: &str) -> Result<(), String> {
 }
 
 pub fn list() -> Vec<Kept> {
-    let mut kept = Vec::new();
+    listed().into_iter().map(|(kept, _)| kept).collect()
+}
+
+pub fn listed() -> Vec<(Kept, Form)> {
+    let (mut kept, kinds) = (Vec::new(), kinds());
     for saved in own_folders() {
         let Ok(entries) = std::fs::read_dir(folder(saved)) else { continue };
         for entry in entries.flatten() {
@@ -198,14 +354,13 @@ pub fn list() -> Vec<Kept> {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Form>(&t).ok().map(|f| (f, t))) else { continue };
-            let finished = finished(saved, &form, &text);
-            kept.push(Kept::of(&form, finished, true));
+            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| form_file::stored(&t, &kinds).ok().map(|f| (f, t))) else { continue };
+            kept.push((Kept::of(&form, why_not_finished(&form, &text, saved), true), form));
         }
     }
-    let own: BTreeSet<String> = kept.iter().filter(|k| k.finished).map(|k| k.id.clone()).collect();
-    kept.extend(shipped().filter(|form| !own.contains(&form.id)).map(|form| Kept::of(form, true, false)));
-    kept.sort_by(|a, b| (!a.finished, a.name.to_lowercase(), &a.id).cmp(&(!b.finished, b.name.to_lowercase(), &b.id)));
+    let own: BTreeSet<String> = kept.iter().filter(|(k, _)| k.finished()).map(|(k, _)| k.id.clone()).collect();
+    kept.extend(shipped().filter(|form| !own.contains(&form.id)).map(|form| (Kept::of(form, None, false), form.clone())));
+    kept.sort_by(|(a, _), (b, _)| (!a.finished(), a.name.to_lowercase(), &a.id).cmp(&(!b.finished(), b.name.to_lowercase(), &b.id)));
     kept
 }
 

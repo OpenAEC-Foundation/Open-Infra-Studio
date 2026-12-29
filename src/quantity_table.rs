@@ -69,7 +69,7 @@ pub(crate) fn place(at: [f64; 2]) -> Result<String, String> {
     })
 }
 
-fn corner(there: &[EntityType]) -> Option<[f64; 2]> {
+pub(crate) fn corner(there: &[EntityType]) -> Option<[f64; 2]> {
     there.iter().find_map(|e| if let EntityType::Line(line) = e { Some([line.start.x, line.start.y]) } else { None })
 }
 
@@ -83,11 +83,20 @@ fn colour(colour: Color) -> String {
     }
 }
 
-fn look(there: &[EntityType]) -> Option<u64> {
+fn steps(v: f64) -> i64 {
     const STEPS_PER_UNIT: f64 = 1e4;
     const BESIDE_A_HALF_STEP: f64 = 0.137;
+    (v * STEPS_PER_UNIT + BESIDE_A_HALF_STEP).round() as i64
+}
+
+pub(crate) fn pen(part: &EntityType) -> String {
+    let common = part.common();
+    let linetype = if common.linetype.is_empty() { "bylayer".into() } else { common.linetype.to_lowercase() };
+    format!("{} {} {} {linetype} {} {}", common.layer, colour(common.color), common.line_weight.value(), steps(common.linetype_scale), common.transparency.to_alpha_value())
+}
+
+pub(crate) fn look(there: &[EntityType]) -> Option<u64> {
     let [x, y] = corner(there)?;
-    let steps = |v: f64| (v * STEPS_PER_UNIT + BESIDE_A_HALF_STEP).round() as i64;
     let from_the_corner = |at: Vector3| format!("{} {}", steps(at.x - x), steps(at.y - y));
     let told = there.iter().map(|part| {
         let drawn = match part {
@@ -97,14 +106,13 @@ fn look(there: &[EntityType]) -> Option<u64> {
                 from_the_corner(text.alignment_point.unwrap_or(text.insertion_point)), steps(text.height), steps(text.rotation), steps(text.width_factor), steps(text.oblique_angle),
                 text.horizontal_alignment as u8, text.vertical_alignment as u8, text.style.to_lowercase(), text.value,
             ),
+            EntityType::LwPolyline(line) => {
+                let corners = line.vertices.iter().map(|corner| from_the_corner(Vector3::new(corner.location.x, corner.location.y, 0.0))).collect::<Vec<_>>().join(" ");
+                format!("polyline {corners} {}", steps(line.constant_width))
+            }
             _ => return None,
         };
-        let common = part.common();
-        let linetype = if common.linetype.is_empty() { "bylayer".into() } else { common.linetype.to_lowercase() };
-        Some(format!(
-            "{} {} {} {linetype} {} {} {drawn}\n",
-            common.layer, colour(common.color), common.line_weight.value(), steps(common.linetype_scale), common.transparency.to_alpha_value(),
-        ))
+        Some(format!("{} {drawn}\n", pen(part)))
     }).collect::<Option<String>>()?;
     Some(crate::identity::hash(&told))
 }
