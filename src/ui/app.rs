@@ -3620,9 +3620,8 @@ impl App {
         };
         let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
         let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
-        let filter = self.hoev.filter.trim().to_lowercase();
         let looks = q.looks();
-        let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
+        let rows: Vec<_> = rows.into_iter().filter(|r| r.is_found_by(&self.hoev.filter)).collect();
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(8).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
