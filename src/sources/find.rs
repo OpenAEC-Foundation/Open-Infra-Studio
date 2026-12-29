@@ -8,6 +8,7 @@ use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::gis::site::envelope;
 use crate::lang::tr;
+use crate::sources::answers::Shape;
 use crate::sources::fetch::{kept, passes, Area, End, Fault, Server};
 use crate::sources::form::{AxisOrder, Delivery, FieldMap, Filter, Form, Layer, Limits, Op, Problem, Step};
 use crate::sources::meaning;
@@ -32,6 +33,8 @@ pub struct Found {
     pub extent: Option<[f64; 4]>,
     pub crs: Option<String>,
     newest: String,
+    #[serde(default)]
+    margin: [f64; 2],
     row: Json,
     #[serde(skip)]
     filed: Option<String>,
@@ -51,10 +54,21 @@ impl Found {
     fn after(&self, before: &Found) -> Found {
         Found {
             extent: self.extent.or(before.extent),
+            margin: if self.extent.is_some() { self.margin } else { before.margin },
             crs: self.crs.clone().or_else(|| before.crs.clone()),
             newest: if self.newest.is_empty() { before.newest.clone() } else { self.newest.clone() },
             ..self.clone()
         }
+    }
+
+    fn overlaps(&self, other: &Found, area: [f64; 4]) -> bool {
+        let a = self.extent.unwrap_or(EVERYWHERE);
+        let b = other.extent.unwrap_or(EVERYWHERE);
+        (0..2).all(|i| {
+            let from = a[i].max(b[i]);
+            let to = a[i + 2].min(b[i + 2]);
+            from.max(area[i]) < to.min(area[i + 2]) && to - from > self.margin[i] + other.margin[i]
+        })
     }
 
     fn touches(&self, b: [f64; 4]) -> bool {
@@ -171,12 +185,23 @@ pub(super) fn extent_in(row: &Json, path: &str) -> Option<[f64; 4]> {
     if said.is_object() {
         return bounds(said);
     }
+    if let Some(text) = said.as_str() {
+        if let Some(shape) = crate::sources::techniques::file::shape_in_words(text) {
+            return bounds(&shape);
+        }
+        let sides: Vec<f64> = text.trim_matches(['[', ']']).split(|c: char| c.is_whitespace() || c == ',').filter(|word| !word.is_empty()).map(str::parse).collect::<Result<_, _>>().ok()?;
+        return sides_of(&sides);
+    }
     let sides = said.as_array()?;
     if sides.first().is_some_and(Json::is_array) {
         return extent_in(&sides[0], ".");
     }
     let sides: Vec<f64> = sides.iter().filter_map(meaning::number).collect();
-    match sides[..] {
+    sides_of(&sides)
+}
+
+fn sides_of(sides: &[f64]) -> Option<[f64; 4]> {
+    match *sides {
         [west, south, east, north] | [west, south, _, east, north, _] => Some([west, south, east, north]),
         _ => None,
     }
@@ -207,7 +232,71 @@ fn chosen<'a>(item: &'a Json, choice: &Asset) -> Option<&'a str> {
 
 fn when(item: &Json) -> String {
     let said = &item["properties"];
-    said["datetime"].as_str().or(said["end_datetime"].as_str()).unwrap_or_default().to_owned()
+    text(said, "datetime").or_else(|| text(said, "end_datetime")).unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SheetOrder {
+    #[default]
+    AsListed,
+    ByDate,
+    UndatedLast,
+}
+
+impl SheetOrder {
+    pub(super) fn note(self) -> Option<String> {
+        match self {
+            Self::AsListed => None,
+            Self::ByDate => Some(tr("De nieuwste bladen liggen bovenaan, met de einddatum voor een periode.", "The newest sheets come first, using the end date for a period.").to_owned()),
+            Self::UndatedLast => Some(tr("Bladen zonder leesbare datum komen na de gedateerde bladen, in de volgorde van de leverancier.", "Sheets without a readable date come after dated sheets, in the supplier’s order.").to_owned()),
+        }
+    }
+}
+
+fn projected(b: [f64; 4], through: &Transformer) -> Option<([f64; 4], [f64; 2])> {
+    let extent = envelope(b, through).ok()?;
+    let corner = through.probe([b[0], b[1]]).ok()?;
+    let along = [through.probe([b[0], b[3]]).ok()?, through.probe([b[2], b[1]]).ok()?];
+    let margin = [0, 1].map(|i| {
+        let size = extent[i + 2] - extent[i];
+        let skew = (corner[i] - along[i][i]).abs();
+        (skew + size * 1e-5).min(size * 0.25)
+    });
+    Some((extent, margin))
+}
+
+fn order_dates(found: &mut [Found], area: [f64; 4]) -> Option<SheetOrder> {
+    let mut formats = [true, true];
+    let dates: Vec<_> = found.iter().map(|file| {
+        let [day, month] = crate::things::moment::list_date(file.dated());
+        if day.is_some() || month.is_some() {
+            formats[0] &= day.is_some();
+            formats[1] &= month.is_some();
+        }
+        match (day, month) {
+            (Some(day), Some(month)) => [day, month],
+            (Some(one), None) | (None, Some(one)) => [one.clone(), one],
+            _ => Default::default(),
+        }
+    }).collect();
+    let first = usize::from(formats == [false, true]);
+    let mut order = SheetOrder::AsListed;
+    for (i, file) in found.iter().enumerate() {
+        if dates[i][first].is_empty() {
+            order = SheetOrder::UndatedLast;
+            continue;
+        }
+        for j in 0..i {
+            if dates[j][first].is_empty() || !file.overlaps(&found[j], area) { continue }
+            let compare = |at: usize| dates[i][at].cmp(&dates[j][at]);
+            if formats[0] == formats[1] && compare(0) != compare(1) { return None }
+            if compare(first) != file.dated().cmp(found[j].dated()) { order = order.max(SheetOrder::ByDate); }
+        }
+    }
+    for (file, mut date) in found.iter_mut().zip(dates) {
+        file.newest = std::mem::take(&mut date[first]);
+    }
+    Some(order)
 }
 
 fn too_many(count: usize) -> Fault {
@@ -261,7 +350,7 @@ impl Look {
         Fault::Failed(format!("find[].{key} · {what}"))
     }
 
-    fn file_under(&self, server: &Server, asked: &str, found: &mut [Found]) {
+    fn name_signed_files(&self, server: &Server, asked: &str, found: &mut [Found]) {
         let asked = server.caller().filed_under(asked);
         let mut taken = HashSet::new();
         for row in found {
@@ -307,17 +396,24 @@ impl Look {
         http::joined(base, written.trim())
     }
 
-    fn found(&self, row: &Json, base: &str, extent: Option<[f64; 4]>, is_one_of_many: bool) -> Result<Option<Found>, Fault> {
+    fn found(&self, row: &Json, base: &str, bounds: Option<([f64; 4], [f64; 2])>, is_one_of_many: bool) -> Result<Option<Found>, Fault> {
+        let (extent, margin) = bounds.unzip();
+        let margin = margin.unwrap_or_default();
         let Some(url) = self.link(row, base) else { return Ok(None) };
         let newest = match &self.item {
             Some(_) => when(row),
-            None => self.step.newest.as_ref().and_then(|field| text(row, field)).unwrap_or_default(),
+            None => match self.step.newest.as_deref() {
+                Some("after") if self.step.shape == Some(Shape::Html) => text(row, "date").unwrap_or_default(),
+                Some("properties.datetime" | "properties.end_datetime") => when(row),
+                Some(field) => text(row, field).unwrap_or_default(),
+                None => String::new(),
+            },
         };
         let crs = self.step.link_crs.as_ref().map(|by| crs_named(by, row)).transpose()?;
         let filed = http::is_signed(&url).then(|| {
             if is_one_of_many { format!("{}#{}", http::without_the_signature(&url), short(&format!("{extent:?}{}", without_signed_links(row)))) } else { String::new() }
         });
-        Ok(Some(Found { url, extent, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null }, otherwise: Vec::new() }))
+        Ok(Some(Found { url, extent, margin, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null }, otherwise: Vec::new() }))
     }
 
     fn in_answer(&self, json: &Json, base: &str, own: &str, unlinked: &mut Option<Fault>) -> Result<Vec<Found>, Fault> {
@@ -347,9 +443,9 @@ impl Look {
         for row in &passing {
             let extent = match self.step.extent.as_deref().zip(through.as_ref()) {
                 Some((path, through)) => match extent_in(row, path) {
-                    Some(extent) => match envelope(extent, through) {
-                        Ok(extent) => Some(extent),
-                        Err(_) => continue,
+                    Some(extent) => match projected(extent, through) {
+                        Some(sheet) => Some(sheet),
+                        None => continue,
                     },
                     None if self.item.is_some() => continue,
                     None => return Err(self.says("extent", format!("«{path}» · {} {}", tr("geen west, zuid, oost, noord en geen vlak; een rij bevat", "no west, south, east, north and no outline; a row holds"), fields_of(row)))),
@@ -378,6 +474,24 @@ impl Look {
         self.says("link", format!("«{}» · {says}", self.step.link))
     }
 
+    fn answer(&self, fetched: http::Fetched) -> Result<Json, Fault> {
+        if self.step.shape != Some(Shape::Html) {
+            if let Some(page) = fetched.web_page() {
+                let links = tr("voor een lijst met links gebruik", "for a list of links use");
+                return Err(Fault::Page(format!("{} «{page}» · {links} {}", tr("webpagina", "web page"), serde_json::json!({"as": "html"}))));
+            }
+        }
+        if let Some(shape) = self.step.shape {
+            return shape.rows(&http::decode_text(fetched.body), &fetched.url).map_err(|why| self.says("as", why));
+        }
+        serde_json::from_slice(&fetched.body).map_err(|error| {
+            match Shape::of(&http::decode_text(fetched.body)) {
+                Some(shape) => self.says("as", format!("{} {}", tr("geen JSON, probeer", "not JSON, try"), serde_json::json!({"as": shape}))),
+                None => self.says("as", format!("{} ({error})", tr("geen leesbare JSON", "no readable JSON"))),
+            }
+        })
+    }
+
     fn pages(&self, server: &Server, address: &str, own: &str) -> Result<(Vec<Found>, Option<String>), Fault> {
         let mut found = Vec::new();
         let mut url = address.to_owned();
@@ -386,13 +500,14 @@ impl Look {
         let mut patience = Patience::new();
         let mut unlinked = None;
         loop {
-            let (json, come_back) = match server.get(&url) {
+            let (json, base, come_back) = match server.get(&url) {
                 Ok(fetched) => {
                     let come_back = fetched.retry_after;
                     let says_nothing_yet = self.step.wait && (fetched.status == 202 || fetched.body.trim_ascii().is_empty());
-                    match server.readable(&url, fetched) {
-                        Err(_) if says_nothing_yet => (Json::Null, come_back),
-                        json => (json?, come_back),
+                    let base = fetched.url.clone();
+                    match self.answer(fetched) {
+                        Err(_) if says_nothing_yet => (Json::Null, base, come_back),
+                        json => (json?, base, come_back),
                     }
                 }
                 Err(fault) if self.step.wait && found.is_empty() && is_not_there_yet(&fault) && patience.waits(server, fault.come_back())? => continue,
@@ -402,7 +517,7 @@ impl Look {
             if json["stac_version"].is_string() && asked.is_empty() {
                 edition = Some(format!("{url}|{}|{}", json["updated"].as_str().unwrap_or_default(), json["links"].as_array().map_or(0, Vec::len)));
             }
-            let here = self.in_answer(&json, &url, own, &mut unlinked)?;
+            let here = self.in_answer(&json, &base, own, &mut unlinked)?;
             if self.step.wait && here.is_empty() && found.is_empty() {
                 if !patience.waits(server, come_back)? {
                     return Err(self.not_ready(&json, come_back));
@@ -412,7 +527,9 @@ impl Look {
             }
             found.extend(here);
             asked.insert(url.clone());
-            let next = self.step.next.as_ref().and_then(|path| text(&json, path)).and_then(|next| http::joined(&url, &next));
+            let next = self.step.next.as_ref().and_then(|path| {
+                if path.contains('{') { from_fields(path, &json) } else { text(&json, path) }
+            }).and_then(|next| http::joined(&base, &next));
             url = match next {
                 Some(next) if asked.contains(&next) => return Err(self.says("next", tr("de dienst noemt steeds dezelfde volgende pagina", "the service keeps naming the same next page"))),
                 Some(_) if found.len() > MOST && self.step.depends_on_the_area() => return Err(too_many(found.len())),
@@ -448,7 +565,7 @@ impl Look {
                 let through = Transformer::new(form.crs.as_deref().unwrap_or(session.crs()), own)?;
                 for row in part.features.iter().filter(|row| kept(&form, &layer.name, row)) {
                     let outline = bounds(&row["geometry"]).map(|e| if session.north_first() { [e[1], e[0], e[3], e[2]] } else { e });
-                    let Some(extent) = outline.and_then(|e| envelope(e, &through).ok()) else { continue };
+                    let Some(extent) = outline.and_then(|e| projected(e, &through)) else { continue };
                     match self.found(&row["properties"], address, Some(extent), true)? {
                         Some(sheet) => found.push(sheet),
                         None => unlinked = Some(self.no_link(&row["properties"])),
@@ -519,7 +636,7 @@ impl Finder {
             for address in unseen {
                 let wide = around(b);
                 let mut sheets = look.sheets(server, &address, &self.crs, wide)?;
-                look.file_under(server, &address, &mut sheets);
+                look.name_signed_files(server, &address, &mut sheets);
                 let seen = self.seen.entry((at, address)).or_default();
                 seen.rows.retain(|known| known.filed.is_none() || sheets.iter().all(|sheet| sheet.filed != known.filed));
                 for sheet in sheets {
@@ -542,12 +659,16 @@ impl Finder {
             }
         } else {
             server.get_each(unseen, String::clone, |address, answer| {
-                let json = answer.and_then(|fetched| server.readable(&address, fetched)).map_err(|fault| fault.told(|says| format!("{} · {says}", server.clean(&address))))?;
-                read.push((address.clone(), look.in_answer(&json, &address, &self.crs, &mut None)?));
+                let fetched = answer.map_err(|fault| fault.told(|says| format!("{} · {says}", server.clean(&address))))?;
+                let base = fetched.url.clone();
+                let json = look.answer(fetched)?;
+                read.push((address, look.in_answer(&json, &base, &self.crs, &mut None)?));
                 Ok(())
             })?;
         }
-        read.iter_mut().for_each(|(address, found)| look.file_under(server, address, found));
+        for (address, found) in &mut read {
+            look.name_signed_files(server, address, found);
+        }
         if let Some(file) = kept_as.filter(|_| !read.iter().flat_map(|(_, found)| found).any(|found| http::is_signed(&found.url))) {
             let all: BTreeMap<&String, &Vec<Found>> = self.seen.iter().filter(|((step, _), _)| *step == at).map(|((_, address), seen)| (address, &seen.rows)).chain(read.iter().map(|(address, rows)| (address, rows))).collect();
             let text = serde_json::to_string(&all).unwrap_or_default();
@@ -582,8 +703,24 @@ impl Finder {
             }
             found = next;
         }
+        let by_date = self.looks.iter().rev().find(|look| look.step.newest.is_some());
+        if let Some(look) = by_date {
+            let mut urls = HashSet::new();
+            found.retain(|file| urls.insert(file.url.clone()));
+            if found.len() > MOST { return Err(too_many(found.len())) }
+            if let Some(order) = order_dates(&mut found, b) {
+                server.sheet_order.set(server.sheet_order.get().max(order));
+            } else if let Some(unclear) = &look.step.unclear_in_draft {
+                let _ = unclear.set(());
+                for file in &mut found { file.newest.clear(); }
+            } else {
+                return Err(look.says("newest", tr("De datums van twee overlappende bladen in dit gebied geven geen duidelijke volgorde. Kies een veld met een eenduidige datum of een jaar.", "The dates of two overlapping sheets in this area do not give a clear order. Choose a field with an unambiguous date or year.")));
+            }
+        }
         let elsewhere = |found: &Found| found.crs.as_deref().map(crs::normalize).filter(|its| *its != self.crs);
-        found.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| elsewhere(a).cmp(&elsewhere(b))));
+        found.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| {
+            if by_date.is_some() && a.newest.is_empty() { std::cmp::Ordering::Equal } else { elsewhere(a).cmp(&elsewhere(b)) }
+        }));
         let mut named = HashSet::new();
         found.retain(|found| named.insert(found.url.clone()));
         if found.len() > MOST {
@@ -625,13 +762,16 @@ pub fn faults(form: &Form) -> Vec<Problem> {
                 if crate::sources::techniques::find(technique).is_err() {
                     add(here("technique"), format!("«{technique}»"), &format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
                 }
-                let beside = [("rows", step.rows.is_some()), ("extent", step.extent.is_some()), ("next", step.next.is_some()), ("wait", step.wait)];
+                let beside = [("as", step.shape.is_some()), ("rows", step.rows.is_some()), ("extent", step.extent.is_some()), ("next", step.next.is_some()), ("wait", step.wait)];
                 for (key, _) in beside.into_iter().filter(|(_, given)| *given) {
                     add(here(key), tr("bij technique", "with technique").into(), tr("weglaten: de techniek leest de rijen, hun ligging en alle pagina's zelf", "leave it out: the technique reads the rows, where they lie and all pages itself"));
                 }
             }
             None if !step.layers.is_empty() => add(here("layers"), tr("zonder technique", "without technique").into(), tr("alleen bij technique, de lagen van de index", "only with technique, the layers of the index")),
             None => {}
+        }
+        if step.rows.is_some() && matches!(step.shape, Some(Shape::Html | Shape::Csv | Shape::Lines)) {
+            add(here("rows"), tr("al een lijst", "already a list").into(), tr("laat rows weg", "leave out rows"));
         }
         let systems = step.link_crs.iter().flat_map(|by| by.map.values()).map(|code| ("link_crs", code)).chain(step.crs.iter().map(|code| ("crs", code)));
         for (key, code) in systems.filter(|(_, code)| !crate::sources::form::horizontal(code)) {

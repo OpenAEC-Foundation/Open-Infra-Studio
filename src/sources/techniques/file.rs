@@ -576,7 +576,7 @@ fn feature_json(f: Feature) -> Json {
     json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
 }
 
-pub(super) fn shape_in_words(text: &str) -> Option<Json> {
+pub(in crate::sources) fn shape_in_words(text: &str) -> Option<Json> {
     let mut feature = Feature::default();
     files::wkt(text, &mut feature).then(|| feature_json(feature)["geometry"].take())
 }
