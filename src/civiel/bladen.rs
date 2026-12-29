@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 
-use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment, Viewport};
-use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, EntityType, Handle, Vector3};
+use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
+use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
@@ -1301,23 +1301,7 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
 }
 
 fn viewport(r: &Rect, target: XY, view_height: f64, twist: f64, layer: &str, data: &ExtendedDataRecord) -> EntityType {
-    let mut vp = Viewport::new();
-    let c = r.centre();
-    vp.center = Vector3::new(c[0], c[1], 0.0);
-    vp.width = r.w();
-    vp.height = r.h();
-    vp.view_target = Vector3::new(target[0], target[1], 0.0);
-    vp.view_center = Vector3::new(0.0, 0.0, 0.0);
-    vp.view_direction = Vector3::new(0.0, 0.0, 1.0);
-    vp.view_height = view_height;
-    vp.twist_angle = twist;
-    vp.custom_scale = vp.height / vp.view_height;
-    vp.status.locked = true;
-    let mut e = EntityType::Viewport(Box::new(vp));
-    let cm = e.common_mut();
-    cm.layer = layer.to_string();
-    cm.extended_data.add_record(data.clone());
-    e
+    crate::emit::viewport(r.centre(), [r.w(), r.h()], target, view_height, twist, layer, data)
 }
 
 fn ptext(at: XY, value: &str, mm: f64, rot: f64, spec: &LayerSpec, h: TextHorizontalAlignment) -> EntityType {

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use ocs_plugin_api::host::codec::tables::{Layer, Table};
 use ocs_plugin_api::host::codec::types::Matrix3;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3};
-use ocs_plugin_api::host::XDataValue;
+use ocs_plugin_api::host::{TableOperation, XDataValue};
 
 use crate::basisdata::NlcsOptions;
 use crate::beside::{Boarding, SheetColumn};
@@ -597,6 +597,43 @@ fn nice(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
+fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -> Result<(), String> {
+    let mut number = 1;
+    let (name, previous) = loop {
+        let name = if number == 1 { "GIS".to_owned() } else { format!("GIS {number}") };
+        match bridge::change_table(TableOperation::LayoutCreate { name: name.clone() }) {
+            Ok(_) => break (name, None),
+            Err(e) if e.ends_with("already exists") => {}
+            Err(e) => return Err(e),
+        }
+        let views = bridge::query(serde_json::json!({"layout": name, "type": "VIEWPORT", "xdata_app": bridge::XDATA_APP}))?;
+        let same_sheet = views.into_iter().find(|e| {
+            crate::object_data::value(e, "blad") == Some(bridge::SHEET_GROUP)
+                && crate::object_data::value(e, "gebied").and_then(bridge::corners_read).is_some_and(|old| bridge::are_around_each_other(area, old))
+        });
+        if same_sheet.is_some() { break (name, same_sheet); }
+        number += 1;
+    };
+    bridge::change_table(TableOperation::LayoutSetPage { name: name.clone(), paper_size: Some([ph, pw]), rotation: Some(90), scale: Some([1.0, 1.0]) })?;
+    bridge::change_table(TableOperation::LayoutSetCurrent { name })?;
+    let center = [pw / 2.0, ph / 2.0];
+    let target = [x + center[0] * k, y + center[1] * k];
+    let mark = bridge::object_data([("blad", bridge::SHEET_GROUP.to_string()), ("gebied", bridge::corners(area))]);
+    let mut view = emit::viewport(center, [pw, ph], target, ph * k, 0.0, "0", &mark);
+    if let Some(EntityType::Viewport(old)) = previous {
+        if let EntityType::Viewport(new) = &mut view {
+            new.common = old.common;
+            new.common.extended_data.upsert_record(mark);
+            new.id = old.id;
+        }
+        bridge::update_entities(label, vec![view])?;
+    } else {
+        bridge::append_entities(label, None, vec![view], &[])?;
+        bridge::zoom_extents();
+    }
+    Ok(())
+}
+
 pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
@@ -638,7 +675,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
             entities.extend(parts);
         }
         let refreshed = bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })?;
-        Ok((refreshed, boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default()))
+        let taken_in = boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default();
+        print_layout(label, [pw, ph], origin, k, rect)?;
+        Ok((refreshed, taken_in))
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown == 0 && total > 0 {

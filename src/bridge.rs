@@ -20,7 +20,7 @@ use crate::gis::vector::{inside, Rect};
 mod asking;
 mod operations;
 mod refresh;
-pub(crate) use refresh::{are_around_each_other, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{are_around_each_other, corners, corners_read, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 pub(crate) use operations::hidden_layers;
 use asking::{Asking, HostStep, OpenCommand};

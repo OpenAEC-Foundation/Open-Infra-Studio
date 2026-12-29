@@ -493,11 +493,11 @@ struct Relations {
     service: Option<String>,
 }
 
-fn corners(rect: Rect) -> String {
+pub(crate) fn corners(rect: Rect) -> String {
     rect.map(|at| format!("{at:.3}")).join(" ")
 }
 
-fn corners_read(written: &str) -> Option<Rect> {
+pub(crate) fn corners_read(written: &str) -> Option<Rect> {
     written.split(' ').map(|at| at.parse().ok()).collect::<Option<Vec<f64>>>()?.try_into().ok()
 }
 
