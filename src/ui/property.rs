@@ -43,7 +43,7 @@ impl PropertyPage {
         self.read();
     }
 
-    fn read(&mut self) {
+    pub(super) fn read(&mut self) {
         if self.doing.is_none() {
             self.reading = Some(Job::spawn(tr("Tekening lezen…", "Reading the drawing…"), |_| by_property::known()));
         }

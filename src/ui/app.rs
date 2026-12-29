@@ -4237,8 +4237,16 @@ impl App {
             Some(Ok(stored)) => {
                 self.reload_site();
                 self.ok(stored);
+                if self.is_small() {
+                    self.property.read();
+                }
             }
-            Some(Err(e)) => self.err(e),
+            Some(Err(e)) => {
+                if self.is_small() {
+                    bridge::push_error(&e);
+                }
+                self.err(e);
+            }
             None => {}
         }
         if self.is_small() {
