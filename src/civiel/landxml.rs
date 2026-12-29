@@ -20,6 +20,7 @@ use super::puntenwolk::trf;
 #[derive(Debug, Default)]
 pub struct LandXml {
     pub unit: f64,
+    pub elevation_unit: Option<f64>,
     pub stated_systems: Vec<String>,
     pub vertical: super::heights::HeightReference,
     pub points: Vec<SurveyPoint>,
@@ -65,8 +66,9 @@ fn by_number(id: &str) -> &str {
     if number.is_empty() { "0" } else { number }
 }
 
-fn numbers(s: &str, unit: f64) -> Result<Vec<f64>, String> {
-    s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(|t| {
+fn numbers(s: &str, unit: f64, elevation: Option<f64>) -> Result<Vec<f64>, String> {
+    s.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).enumerate().map(|(i, t)| {
+        let unit = if i == 2 { elevation.unwrap_or(unit) } else { unit };
         let value = t.parse::<f64>().map_err(|_| crate::lang::tr_format!("ongeldig getal '{t}'", "invalid number '{t}'"))? * unit;
         if !value.is_finite() { return Err(crate::lang::tr_format!("niet-eindig getal '{t}' na eenhedenconversie", "number '{t}' is not finite after unit conversion")); }
         Ok(value)
@@ -75,14 +77,15 @@ fn numbers(s: &str, unit: f64) -> Result<Vec<f64>, String> {
 
 #[derive(Default)]
 struct NamedPoints<'a, 'i> {
+    elevation: Option<f64>,
     first: HashMap<String, roxmltree::Node<'a, 'i>>,
     at_two_places: HashSet<String>,
 }
 
 impl<'a, 'i> NamedPoints<'a, 'i> {
-    fn of(survey_points: &[roxmltree::Node<'a, 'i>], unit: f64) -> Self {
+    fn of(survey_points: &[roxmltree::Node<'a, 'i>], unit: f64, elevation: Option<f64>) -> Self {
         let named = || survey_points.iter().filter_map(|p| Some((p.attribute("name").or(p.attribute("oID"))?.trim().to_string(), *p)));
-        let mut points = NamedPoints::default();
+        let mut points = NamedPoints { elevation, ..Default::default() };
         for (name, p) in named() {
             points.first.entry(name).or_insert(p);
         }
@@ -94,7 +97,7 @@ impl<'a, 'i> NamedPoints<'a, 'i> {
 
 fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoints<'a, 'i>, depth: usize) -> Result<Vec<f64>, String> {
     let text = text_of(n);
-    if !text.trim().is_empty() { return numbers(&text, unit); }
+    if !text.trim().is_empty() { return numbers(&text, unit, points.elevation); }
     if depth > 64 { return Err(crate::lang::tr("puntverwijzing te diep of cyclisch", "point reference too deep or cyclic").into()); }
     if let Some(reference) = n.attribute("pntRef") {
         let reference = reference.trim();
@@ -104,7 +107,7 @@ fn point_values<'a, 'i>(n: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoi
         let target = points.first.get(reference).ok_or_else(|| crate::lang::tr_format!("onbekende puntverwijzing '{reference}'", "unknown point reference '{reference}'"))?;
         return point_values(*target, unit, points, depth + 1);
     }
-    numbers(&text, unit)
+    Ok(Vec::new())
 }
 
 fn en<'a, 'i>(n: Option<roxmltree::Node<'a, 'i>>, unit: f64, points: &NamedPoints<'a, 'i>) -> Result<Option<XY>, String> {
@@ -247,8 +250,8 @@ fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: O
             let retry = typed.map(|line| format!("{line} {code}")).unwrap_or_else(|| format!("{} {code}", crate::import::with_file(COMMAND)));
             let unit = crate::gis::units::foot_name(x.unit).map(|name| format!(" ({name})")).unwrap_or_default();
             return Err(trf!(
-                "LandXML: horizontaal {code}{unit}. Hoogtestelsel «{label}» is niet herkend. Controleer het peil. Hoogten ongewijzigd overnemen: {retry}",
-                "LandXML: horizontal system {code}{unit}. Height system «{label}» is not recognised. Check the datum. To keep the supplied heights: {retry}"
+                "Horizontaal {code}{unit}. Hoogtestelsel «{label}» is niet herkend. Controleer het peil. Hoogten ongewijzigd overnemen: {retry}",
+                "Horizontal system {code}{unit}. Height system «{label}» is not recognised. Check the datum. To keep the supplied heights: {retry}"
             ));
         }
     }
@@ -394,7 +397,7 @@ fn ring_of(boundary: roxmltree::Node, unit: f64) -> Result<Vec<XY>, String> {
         (None, Some(list)) => (list, 3),
         (None, None) => return Err(crate::lang::tr("er staan geen punten in", "it holds no points").into()),
     };
-    let values = numbers(&text_of(list), unit)?;
+    let values = numbers(&text_of(list), unit, None)?;
     if values.len() % size != 0 {
         return Err(crate::lang::tr("er ontbreekt een coördinaat", "a coordinate is missing").into());
     }
@@ -626,11 +629,12 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     if let Some(units) = child(root, "Units") {
         if let Some(u) = units.children().find(|c| c.is_element()) {
             out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"))?;
+            out.elevation_unit = u.attribute("elevationUnit").filter(|s| !s.trim().is_empty()).map(unit_of).transpose()?;
         }
     }
     let unit = out.unit;
     let survey_points: Vec<_> = children(root, "CgPoints").flat_map(|set| set.descendants().filter(|n| n.is_element() && local(n) == "CgPoint")).collect();
-    let points = NamedPoints::of(&survey_points, unit);
+    let points = NamedPoints::of(&survey_points, unit, out.elevation_unit);
     let mut unread_points = Vec::new();
     for p in survey_points {
         let parsed = (|| -> Result<(), String> {
@@ -1042,7 +1046,13 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let hint = if stale.is_empty() { hint.to_string() } else { format!("{hint} {} {}.", trf!("Op de herziene as getekend, nu verouderd:", "Drawn on the revised alignment, now out of date:"), stale.join(", ")) };
     let mut after = placement.report(replaced, &new_ground);
     if let Some(unit) = crate::gis::units::foot_name(x.unit) {
-        after.push_str(&trf!(" Lengte-eenheid: {unit}.", "Length unit: {unit}."));
+        after.push(' ');
+        after.push_str(&trf!("Lengte-eenheid: {unit}.", "Length unit: {unit}."));
+    }
+    if let Some(scale) = x.elevation_unit.filter(|z| *z != x.unit) {
+        let unit = crate::gis::units::foot_name(scale).map(str::to_owned).unwrap_or_else(|| format!("{scale} m"));
+        after.push(' ');
+        after.push_str(&trf!("Hoogte-eenheid: {unit}.", "Height unit: {unit}."));
     }
     if x.vertical.known() {
         after.push(' ');
