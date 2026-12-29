@@ -12,7 +12,7 @@ pub enum ReadFrom {
     #[default]
     Program,
     FormFile(PathBuf),
-    Drawing(String),
+    Drawing { digest: String, shipped: bool },
     Picked(PathBuf),
     Typed { up_to: Nearness, led_to: LedTo },
 }
@@ -42,7 +42,7 @@ impl Reader {
             ReadFrom::Program => Some(Reader::Program(form.id.clone())),
             ReadFrom::FormFile(path) if path.parent().is_some_and(store::is_own_folder) => Some(Reader::Installed(path.file_stem()?.to_str()?.to_owned())),
             ReadFrom::FormFile(path) => Some(Reader::Elsewhere(path.canonicalize().ok()?)),
-            ReadFrom::Drawing(digest) => Some(Reader::Drawing(digest.clone())),
+            ReadFrom::Drawing { digest, .. } => Some(Reader::Drawing(digest.clone())),
             ReadFrom::Picked(_) | ReadFrom::Typed { .. } => None,
         }
     }

@@ -16,7 +16,7 @@ use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, flat};
-use crate::sources::form::Filter;
+use crate::sources::form::{Filter, OWN_ID};
 use crate::sources::find::{is_not_there_yet, Finder, Patience};
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
@@ -944,7 +944,10 @@ pub(super) struct Nowhere {
 
 impl Nowhere {
     pub fn see(&mut self, server: &Server, feature: &Json) {
-        let row = server.flat(feature["properties"].as_object().cloned().unwrap_or_default());
+        let mut row = server.flat(feature["properties"].as_object().cloned().unwrap_or_default());
+        if let Some(id) = fetch::own_id(feature) {
+            row.insert(OWN_ID.into(), Json::String(id));
+        }
         let filled = || row.iter().find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value)?)));
         let identifier = meaning::identifier_of(server.form, &server.layer.name, &json!({"properties": row}));
         self.rows += 1;

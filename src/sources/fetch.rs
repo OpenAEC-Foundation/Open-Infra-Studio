@@ -1454,8 +1454,12 @@ fn number_by_own_id(features: &mut [Json]) -> Result<(), Note> {
     Ok(())
 }
 
+pub(super) fn own_id(feature: &Json) -> Option<String> {
+    meaning::text(&feature["id"]).filter(|id| !made_up_for_this_answer(id))
+}
+
 pub fn numbered(features: &[Json]) -> bool {
-    let ids: Vec<String> = features.iter().filter_map(|f| meaning::text(&f["id"])).filter(|id| !made_up_for_this_answer(id)).collect();
+    let ids: Vec<String> = features.iter().filter_map(own_id).collect();
     !ids.is_empty() && ids.len() == features.len() && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
 }
 

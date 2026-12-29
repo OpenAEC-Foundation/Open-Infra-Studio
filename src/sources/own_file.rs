@@ -1,4 +1,4 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -23,8 +23,12 @@ pub fn of(form: &Form) -> Option<OwnFile> {
     is_name(&form.url).then(|| OwnFile { name: form.url.clone(), place: located(form) })
 }
 
+pub fn selected(form: &Form) -> Option<Place> {
+    of(form)?.place.ok()
+}
+
 pub fn said(form: &Form) -> Option<String> {
-    let place = of(form)?.place.ok()?;
+    let place = selected(form)?;
     Some(format!("{} · {} {}", form.id, tr("gelezen uit jouw bestand", "read from your file"), place.name()))
 }
 
@@ -34,7 +38,7 @@ fn located(form: &Form) -> Result<Place, String> {
         (ReadFrom::Picked(path), _) => Some(Place::picked(path)),
         (_, Some(known)) => Some(known),
         (ReadFrom::FormFile(path), None) => path.parent().and_then(|folder| Place::beside(folder, &form.url).ok()),
-        (ReadFrom::Drawing(_) | ReadFrom::Program | ReadFrom::Typed { .. }, None) => None,
+        (ReadFrom::Drawing { .. } | ReadFrom::Program | ReadFrom::Typed { .. }, None) => None,
     };
     match place.map(|place| place.open().map(|_| place)) {
         Some(Ok(place)) => Ok(place),
@@ -71,8 +75,6 @@ pub fn name_of(path: &Path) -> Result<String, String> {
 #[derive(Deserialize, Serialize)]
 struct Choice {
     name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    from_the_drawing: Option<PathBuf>,
     #[serde(flatten)]
     place: Place,
 }
@@ -81,47 +83,27 @@ pub(super) const CHOICES: Remembered = Remembered("files.json");
 
 fn chosen(reader: &Reader, name: &str) -> Option<Place> {
     let choice: Choice = serde_json::from_value(CHOICES.of(&key_in(reader, DrawingId::read().stored())?)?).ok()?;
-    if choice.name != name {
-        return None;
-    }
-    let seen_from_the_drawing = |way: &Path| {
-        let path = folder_of_the_drawing()?.join(way);
-        Place::beside(path.parent()?, path.file_name()?.to_str()?).ok().filter(|place| place.open().is_ok())
-    };
-    match (&choice.from_the_drawing, reader) {
-        (Some(way), _) => Some(seen_from_the_drawing(way).unwrap_or(choice.place)),
-        (None, Reader::Drawing(_)) => Some(choice.place).filter(|place| seen_from_the_drawing(Path::new(name)).is_none_or(|beside| beside.is_the_file_of(place))),
-        _ => Some(choice.place),
-    }
+    (choice.name == name).then_some(choice.place)
 }
 
 fn key_in(reader: &Reader, drawing: Option<Uuid>) -> Option<String> {
     match reader {
-        Reader::Drawing(_) => Some(format!("{}:{}", reader.key(), drawing?)),
+        Reader::Drawing(_) => {
+            let path = bridge::target()?.doc_path.unwrap_or_default();
+            Some(format!("{}:{}:{}", reader.key(), drawing?, path.to_str()?))
+        }
         _ => Some(reader.key()),
     }
 }
 
-fn folder_of_the_drawing() -> Option<PathBuf> {
-    bridge::target()?.doc_path?.parent().map(Path::to_owned)
-}
-
-fn the_way_from(folder: &Path, file: &Path) -> Option<PathBuf> {
-    let shared = folder.components().zip(file.components()).take_while(|(one, other)| one == other).count();
-    let has_a_folder_in_common = file.components().take(shared).any(|part| matches!(part, Component::Normal(_)));
-    let up = folder.components().skip(shared).map(|_| Component::ParentDir);
-    has_a_folder_in_common.then(|| up.chain(file.components().skip(shared)).collect())
-}
-
 fn choose(reader: &Reader, name: &str, place: Place) -> Result<(), String> {
     let drawing = DrawingId::read();
-    let is_in_the_drawing = matches!(reader, Reader::Drawing(_));
-    if is_in_the_drawing {
+    if matches!(reader, Reader::Drawing(_)) {
         drawing.keep()?;
     }
-    let from_the_drawing = folder_of_the_drawing().filter(|_| is_in_the_drawing).and_then(|folder| the_way_from(&folder, place.path()));
-    let written = serde_json::to_value(Choice { name: name.to_owned(), from_the_drawing, place }).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
-    CHOICES.put(&key_in(reader, Some(drawing.id)).unwrap_or_default(), written)
+    let key = key_in(reader, Some(drawing.id)).ok_or_else(|| tr("de naam van de tekening is niet te lezen", "the drawing name cannot be read"))?;
+    let written = serde_json::to_value(Choice { name: name.to_owned(), place }).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
+    CHOICES.put(&key, written)
 }
 
 pub(super) fn hand_over(form: &Form, to: &Reader) -> Result<(), String> {
