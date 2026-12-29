@@ -604,6 +604,20 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_NLCS_REPAIR", doc: "NLCS 5.0.2 check of the drawing that also sets layer styles and ByLayer.", args: &[] },
     Cmd { name: "GIS_QUANTITIES_CSV", doc: "Quantities as CSV beside the drawing: objects from a source by number, length or area as their kind says, other linework per layer; in the unit of the project.", args: &[] },
     Cmd {
+        name: "GIS_PROPERTY",
+        doc: "Ask the objects of the drawing by a property they carry (3D BAG buildings, BGT, placed objects and other imported data): which ones, how many, how much together; then select, colour or label them, or draw a table. Without property: every property there is, with its unit and for how many objects it is known. What is not known is counted apart, never as 0. Colour also puts a legend in the drawing; uncolour takes both back, unlabel takes the labels away, window opens the window with this property.",
+        args: &[
+            k("property", "PROPERTY", Ty::Text, "Name or key of the property, for example Height, Homes, bouwjaar"),
+            k("group", "GROUP", Ty::Text, "Only this kind of object, as the answer without property names it"),
+            k("min", "MIN", Ty::Num, "Only this much or more, in the unit of the property"),
+            k("max", "MAX", Ty::Num, "Only this much or less"),
+            k("is", "IS", Ty::Text, "Only these values, several with ;"),
+            k("do", "DO", Ty::Choice(&["tell", "select", "colour", "uncolour", "label", "unlabel", "table", "window"]), "Default tell: only the answer"),
+            k("at", "AT", Ty::Point, "Top left corner of the table (project coordinates); default below the project area, or where that table stands"),
+            f("selection", "SELECTIE", "Only among what is selected"),
+        ],
+    },
+    Cmd {
         name: "GIS_BGT_MUTATION",
         doc: "The NLCS design as a BGT mutation (IMGeo-GML 2.1.1) with a report, beside the drawing. Layers N become plan topography (as_built: built), R built (changed when it carries a BGT lokaal_id), V ends the BGT object; ambiguous objects are listed in the report, not exported.",
         args: &[k("bronhouder", "BRONHOUDER", Ty::Text, "BGT source holder code"), f("as_built", "GEREALISEERD", "Layers N as built instead of plan"), f("selection", "SELECTIE", "Only the selection")],
@@ -659,7 +673,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },
     Cmd {
         name: "CIV_LANDXML",
-        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it.",
+        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it. It also names what was not read (an alignment's design profile and station equations, a surface with a doubtful point) and voids that triangles still cover.",
         args: &[req(w("path", Ty::Path, "LandXML file")), FILE_CRS, REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
     },
     Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },

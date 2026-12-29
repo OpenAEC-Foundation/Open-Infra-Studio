@@ -1955,8 +1955,9 @@ impl<'a, W: Write> Exporter<'a, W> {
         let g = self.guid(object, "horizontal");
         let horizontal = self.step.add("IFCALIGNMENTHORIZONTAL", &format!("{g},$,$,$,$,$,$"))?;
         let mut layouts = vec![horizontal];
+        let numbers = Alignment::seg_numbers(e);
         let mut hs = Vec::new();
-        for (i, s) in h.iter().chain(std::iter::once(&HSeg::new(end, end_dir, 0.0, 0.0))).enumerate() {
+        for (i, s) in numbers.iter().zip(h.iter().chain(std::iter::once(&HSeg::new(end, end_dir, 0.0, 0.0)))) {
             let p = self.point2(s.start)?;
             let dp = self.step.add(
                 "IFCALIGNMENTHORIZONTALSEGMENT",
@@ -1986,14 +1987,17 @@ impl<'a, W: Write> Exporter<'a, W> {
             let g = self.guid(object, "vnest");
             self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{vertical},{}", refs(&vs)))?;
         }
-        let cant = get(data, "verkanting_mm").map(|c| crate::civiel::spoor::cant_segments(al, self.fr.f, c)).unwrap_or_default();
+        let (speed, given) = (get(data, "snelheid_kmh"), get(data, "verkanting_mm"));
+        let is_track = speed.or(given).is_some();
+        let speed_kmh = speed.and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let cant = is_track.then(|| crate::civiel::spoor::cant_segments(al, self.fr.f, speed_kmh, given.unwrap_or_default())).unwrap_or_default();
         if let Some(last) = cant.last().cloned() {
             let g = self.guid(object, "cant");
             let layout = self.step.add("IFCALIGNMENTCANT", &format!("{g},$,$,$,$,$,$,{}", real(crate::civiel::spoor::RAIL_HEAD_DISTANCE)))?;
             layouts.push(layout);
             let end_seg = crate::civiel::spoor::CantSeg { s0: last.s0 + last.len, len: 0.0, d0: last.d1, d1: last.d1, side: last.side };
             let mut cs = Vec::new();
-            for (i, c) in cant.iter().chain(std::iter::once(&end_seg)).enumerate() {
+            for (i, c) in numbers.iter().zip(cant.iter().chain(std::iter::once(&end_seg))) {
                 let rails = |d: f64| if c.side > 0.0 { (0.0, d / 1000.0) } else if c.side < 0.0 { (d / 1000.0, 0.0) } else { (0.0, 0.0) };
                 let ((l0, r0), (l1, r1)) = (rails(c.d0), rails(c.d1));
                 let linear = (c.d1 - c.d0).abs() > 1e-9;

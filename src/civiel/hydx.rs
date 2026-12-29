@@ -97,7 +97,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 field(&p.naam),
                 n(q[0], 2),
                 n(q[1], 2),
-                p.direct_ground().map(|v| n(v, 2)).unwrap_or_default(),
+                p.delivered_ground().map(|v| n(v, 2)).unwrap_or_default(),
                 shape,
                 bottom.map(|v| n(v, 2)).unwrap_or_default(),
                 breadth,

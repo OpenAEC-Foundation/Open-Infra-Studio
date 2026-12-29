@@ -605,6 +605,18 @@ def t_ifc(a):
     return OCS.run(f"CIV_IFC {_kv(BESTAND=_file(a))}{words}", 1800)
 
 
+@tool("by_property", "Ask the objects of the drawing by a property they carry (3D BAG buildings, BGT, placed objects, other imported data): "
+      "which are higher than 15 m, how many homes, how much flat roof. Then select, colour or label them, or draw a table. "
+      "Without property: every property there is, with unit and for how many objects it is known. Unknown is counted apart, never as 0. Colour also puts a legend in the drawing; uncolour takes both back.",
+      {"property": STR, "group": STR, "min": NUM, "max": NUM, "is": {"type": "array", "items": STR},
+       "do": {"type": "string", "enum": ["tell", "select", "colour", "uncolour", "label", "unlabel", "table"]},
+       "at": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2}, "selection": {"type": "boolean"}})
+def t_by_property(a):
+    at = ",".join(str(v) for v in a["at"]) if a.get("at") else None
+    words = " SELECTIE" if a.get("selection") else ""
+    return OCS.run(f"GIS_PROPERTY {_kv(PROPERTY=a.get('property'), GROUP=a.get('group'), MIN=a.get('min'), MAX=a.get('max'), IS=';'.join(a['is']) if a.get('is') else None, DO=a.get('do') or 'tell', AT=at)}{words}", 600)
+
+
 @tool("quantities", "Quantities per NLCS layer (count, length, area) as CSV beside the drawing.")
 def t_quantities(a):
     return OCS.run("GIS_QUANTITIES_CSV")

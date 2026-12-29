@@ -680,27 +680,45 @@ pub fn is_geographic(code: &str) -> bool {
     known(code).is_some_and(|i| i.proj4.contains("+proj=longlat") || i.proj4.contains("+proj=latlong"))
 }
 
-pub fn rounding(points: &[XY], code: &str) -> f64 {
+fn half_steps_in_metres(steps: [f64; 2], latitude: f64, code: &str) -> f64 {
     let Some(per_unit) = metres_per_unit(code) else { return 0.0 };
+    let across = if is_geographic(code) { latitude.to_radians().cos().abs() } else { 1.0 };
+    (steps[0] / 2.0 * per_unit * across).hypot(steps[1] / 2.0 * per_unit)
+}
+
+fn step_of(decimals: usize) -> f64 {
+    10f64.powi(-(decimals.min(300) as i32))
+}
+
+const MOST_DECIMALS: usize = 17;
+const LOST_IN_CALCULATION: f64 = 4.0 * f64::EPSILON;
+
+fn written_with(decimals: usize, value: f64) -> bool {
+    let scale = 10f64.powi(decimals as i32);
+    ((value * scale).round() / scale - value).abs() <= value.abs() * LOST_IN_CALCULATION
+}
+
+pub fn decimals_with(so_far: usize, p: XY) -> usize {
+    p.into_iter().filter(|v| v.is_finite()).fold(so_far, |found, v| (found..MOST_DECIMALS).find(|decimals| written_with(*decimals, v)).unwrap_or(MOST_DECIMALS))
+}
+
+pub fn written_to(decimals: usize, at: XY, code: &str) -> f64 {
+    half_steps_in_metres([step_of(decimals); 2], at[1], code)
+}
+
+pub fn rounding(points: &[XY], code: &str) -> f64 {
     if points.is_empty() {
         return 0.0;
     }
-    let step = |axis: usize| {
+    let written = step_of(points.iter().fold(0, |found, p| decimals_with(found, *p)));
+    let stored = |axis: usize| {
         let values = || points.iter().map(move |p| p[axis]).filter(|v| v.is_finite());
-        let decimals = values().map(|v| v.to_string().split_once('.').map_or(0, |(_, d)| d.len())).max().unwrap_or(0);
-        let written = 10f64.powi(-(decimals.min(300) as i32));
         let single = values().all(|v| (v as f32).to_string().parse::<f64>() == Ok(v));
         let largest = values().map(|v| (v as f32).abs()).fold(0f32, f32::max);
-        let stored = if single { (f32::from_bits(largest.to_bits() + 1) - largest) as f64 } else { 0.0 };
-        written.max(stored) / 2.0
+        if single { (f32::from_bits(largest.to_bits() + 1) - largest) as f64 } else { 0.0 }
     };
-    let across = if is_geographic(code) {
-        let middle = points.iter().map(|p| p[1]).sum::<f64>() / points.len() as f64;
-        middle.to_radians().cos().abs()
-    } else {
-        1.0
-    };
-    (step(0) * per_unit * across).hypot(step(1) * per_unit)
+    let middle = points.iter().map(|p| p[1]).sum::<f64>() / points.len() as f64;
+    half_steps_in_metres([0, 1].map(|axis| written.max(stored(axis))), middle, code)
 }
 
 pub fn plane_unit_in_metres(code: &str) -> f64 {

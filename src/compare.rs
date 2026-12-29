@@ -576,7 +576,7 @@ fn shape_follows(kind: &str) -> bool {
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
-        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD | crate::civiel::GROUND_PLACE_RECORD)
+        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD | crate::civiel::GROUND_PLACE_RECORD | crate::civiel::riool::GROUND_REPLACED_RECORD)
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 
@@ -586,7 +586,7 @@ pub fn shape_of(e: &EntityType, f: f64) -> Shape {
     let mut s = Shape {
         entity: entity_name(e).to_string(),
         layer: c.layer.clone(),
-        style: format!("{:?}|{}|{:?}", c.color, if c.linetype.is_empty() { "bylayer".into() } else { c.linetype.to_ascii_lowercase() }, c.line_weight),
+        style: format!("{:?}|{}|{:?}", crate::coloured::own(e), if c.linetype.is_empty() { "bylayer".into() } else { c.linetype.to_ascii_lowercase() }, c.line_weight),
         ..Default::default()
     };
     let ring = |pts: &[[f64; 3]], closed: bool| {
@@ -1476,6 +1476,7 @@ fn differ(before: &State, after: &State, fields: Fields<'_>) -> (Change, Vec<Wor
         let same = match k.as_str() {
             "verhang" => same_slope(o, n, after.fields.get("lengte")),
             "bron" => same_value(info.unit, without_caveat(o), without_caveat(n)),
+            key if crate::building_data::once_left_out_a_no(key) && o.is_empty() && crate::building_data::is_a_no(n) => true,
             _ => same_value(info.unit, o, n),
         };
         if same {

@@ -40,7 +40,7 @@ fn a_spiral_turning_more_than_a_full_circle_is_skipped_with_a_warning() {
         let text = SPIRAL.replace(from, to);
         assert_ne!(text, SPIRAL, "{from}");
         let x = landxml::parse(&text).unwrap();
-        assert!(x.alignments.is_empty() && x.warnings.iter().any(|w| w.contains("Alignment as")), "{to}: {:?}", x.warnings);
+        assert!(x.alignments.is_empty() && x.warnings.iter().any(|w| w.contains(open_infra::lang::tr("as as overgeslagen", "alignment as skipped"))), "{to}: {:?}", x.warnings);
     }
 }
 
