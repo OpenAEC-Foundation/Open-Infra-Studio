@@ -1543,6 +1543,7 @@ pub struct LineInput {
     line: Line3,
     feature: Option<Handle>,
     own_edge: bool,
+    projected: bool,
     previous: Option<Handle>,
     original: Option<Handle>,
     edge: Option<EntityType>,
@@ -1718,6 +1719,68 @@ fn moved(line: &Line3, e: &EntityType, tol: f64) -> bool {
     !matches!((x.parse::<f64>(), y.parse::<f64>()), (Ok(x), Ok(y)) if (x-a).hypot(y-b) < tol)
 }
 
+pub fn plateau_fall(args: &api::Args) -> Result<Option<(f64, f64)>, String> {
+    let Some(value) = args.str("AFSCHOT") else { return Ok(None) };
+    let (pct, dir) = match value.split_once(';') {
+        Some((a, b)) => (a, Some(b)),
+        None => (value, args.str("RICHTING")),
+    };
+    let pct = number(pct)?;
+    if pct == 0.0 && dir.is_none() {
+        return Ok(None);
+    }
+    let dir = dir.ok_or(tr("AFSCHOT: geef RICHTING=N|NO|O|ZO|Z|ZW|W|NW|<graden>", "AFSCHOT: give RICHTING=N|NE|E|SE|S|SW|W|NW|<degrees>"))?;
+    Ok(Some((pct, parse_bearing(dir)?)))
+}
+
+fn reference_from_edge(ctx: &Ctx, e: &EntityType, bearing: f64) -> Option<XY> {
+    let value = |key| crate::object_data::value(e, key);
+    let level = number(value("peil")?).ok()? * ctx.f;
+    let grade = number(value("afschot_pct")?).ok()? / 100.0;
+    let old = parse_bearing(value("afschot_richting")?.trim_end_matches('°')).ok()?;
+    if grade == 0.0 || (old - bearing).sin().abs() > 1e-10 {
+        return None;
+    }
+    let edge = line_of(e)?;
+    let [x, y, z] = edge.pts[0];
+    let (dx, dy) = old.sin_cos();
+    let offset = (z - level) / grade;
+    let at = [x + dx * offset, y + dy * offset];
+    let agrees = edge.pts.iter().all(|p| {
+        let drop = grade * ((p[0] - at[0]) * dx + (p[1] - at[1]) * dy);
+        (p[2] + drop - level).abs() < 1e-7 * ctx.f
+    });
+    agrees.then(|| ctx.from_drawing(at))
+}
+
+fn keep_level_point(ctx: &Ctx, line: &Line3, e: &EntityType, args: &api::Args, kept: &mut std::collections::BTreeMap<String, String>) -> Result<bool, String> {
+    let from_edge = crate::object_data::value(e, "peilpunt_projectie").is_some()
+        || !kept.contains_key("STAP") && kept.contains_key("PEIL") && kept.contains_key("AFSCHOT");
+    if args.str("PEILPUNT").is_some() || !from_edge && !kept.contains_key("PEILPUNT") {
+        return Ok(false);
+    }
+    let shifted = moved(line, e, 1e-6 * ctx.f);
+    let Some((_, bearing)) = plateau_fall(&args.clone().or(kept))?.filter(|(g, _)| *g != 0.0) else {
+        if shifted || from_edge {
+            kept.remove("PEILPUNT");
+        }
+        return Ok(false);
+    };
+    let name = crate::object_data::value(e, "grading").unwrap_or_default();
+    if shifted {
+        return Err(tf!("De omtrek van '{name}' is verplaatst. Geef PEILPUNT=x,y opnieuw.", "The outline of '{name}' has moved. Give PEILPUNT=x,y again."));
+    }
+    if !from_edge {
+        return Ok(false);
+    }
+    let [x, y] = reference_from_edge(ctx, e, bearing).ok_or_else(|| tf!(
+        "Het peilpunt van '{name}' is niet bekend voor dit afschot. Geef PEILPUNT=x,y.",
+        "The level point of '{name}' is unknown for this fall. Give PEILPUNT=x,y."
+    ))?;
+    kept.insert("PEILPUNT".into(), format!("{x},{y}"));
+    Ok(true)
+}
+
 pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args, use_of_line: LineUse) -> Result<LineInput, String> {
     let ctx = Ctx::new(opt)?;
     let (mut line, entity) = read_source(&ctx, &source, (use_of_line == LineUse::Plateau).then_some(true))?;
@@ -1731,14 +1794,18 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
     let heads = if handle.is_none() && given.str("NAAM").is_none() { Vec::new() } else { indexed_lines(&ctx, key)? };
     let (previous, mut original, mut reply) = previous_line(&heads, key, kind, &given, handle, &line, 1e-6 * ctx.f)?;
     let mut args = given;
+    let mut projected = false;
     let name = if let Some(e) = previous {
         let name = super::data_value(e, key).unwrap_or_default();
         let mut kept = earlier_args(e, ctx.f);
         if !kept.contains_key("STAP") {
             reply.push_str(tr(" Deze oudere tekening bevat niet alle instellingen. Controleer de overgenomen waarden.", " This older drawing lacks some settings. Check the values used."));
         }
-        if kept.contains_key("PEILPUNT") && args.str("PEILPUNT").is_none() && moved(&line, e, 1e-6 * ctx.f) {
-            return Err(tf!("De omtrek van '{name}' is verplaatst. Geef PEILPUNT=x,y opnieuw.", "The outline of '{name}' has moved. Give PEILPUNT=x,y again."));
+        if use_of_line == LineUse::Plateau {
+            projected = keep_level_point(&ctx, &line, e, &args, &mut kept)?;
+            if projected {
+                reply.push_str(tr(" Peilpunt afgeleid uit de randhoogten.", " Level point derived from the edge heights."));
+            }
         }
         if args.str("TALUD").is_some() {
             kept.remove("TALUD_AF");
@@ -1763,7 +1830,7 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
     opt.nlcs.scale = args.f64("SCHAAL")?.unwrap_or(opt.nlcs.scale).max(1.0);
     let edge = previous.filter(|e| handle.is_some() && is_edge(e) && (feature.is_none() || use_of_line == LineUse::Feature)).cloned();
     let own_edge = edge.as_ref().is_some_and(|e| Some(e.common().handle) == handle);
-    Ok(LineInput { args, line, feature, original, edge, own_edge, previous: previous.map(|e| e.common().handle), name, reply })
+    Ok(LineInput { args, line, feature, original, edge, own_edge, projected, previous: previous.map(|e| e.common().handle), name, reply })
 }
 
 impl LineInput {
@@ -1882,6 +1949,7 @@ pub fn plateau(opt: &super::CivielOptions, input: LineInput, req: PlateauRequest
         ("samenvoegen", req.join.to_string()),
         ("soort", "plateau".into()),
         ("peil", level.map(|z| z.to_string()).unwrap_or_default()),
+        ("peilpunt_projectie", if input.projected { "ja".into() } else { String::new() }),
         ("peilpunt_bron", req.reference.map(|_| format!("{},{}", line.pts[0][0], line.pts[0][1])).unwrap_or_default()),
         ("peilpunt", req.reference.map(|[x, y]| format!("{x},{y}")).unwrap_or_default()),
         ("reikwijdte", req.reach.to_string()),

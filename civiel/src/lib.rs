@@ -972,17 +972,7 @@ fn draw_plateau(mut o: civiel::CivielOptions, source: grading::Source, given: Ar
     let input = grading::prepare(&mut o, source, given, grading::LineUse::Plateau)?;
     let args = &input.args;
     let ratio = |k: &str| args.str(k).map(grading::parse_ratio).transpose();
-    let fall = match args.str("AFSCHOT") {
-        None => None,
-        Some(v) => {
-            let (pct, dir) = match v.split_once(';') {
-                Some((a, b)) => (a, Some(b)),
-                None => (v, args.str("RICHTING")),
-            };
-            let dir = dir.ok_or(tr("AFSCHOT: geef RICHTING=N|NO|O|ZO|Z|ZW|W|NW|<graden>", "AFSCHOT: give RICHTING=N|NE|E|SE|S|SW|W|NW|<degrees>"))?;
-            Some((grading::number(pct)?, grading::parse_bearing(dir)?))
-        }
-    };
+    let fall = grading::plateau_fall(args)?;
     let both = ratio("TALUD")?;
     let req = grading::PlateauRequest {
         level: args.f64("PEIL")?,
