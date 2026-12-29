@@ -868,13 +868,18 @@
   "name": "infra_civ_length_profile"
  },
  {
-  "description": "Design (vertical) profile of an axis from PVIs [station, height] with parabolic vertical curves; drawn in its length profile.",
+  "description": "Give exactly one of pvis (station and height pairs) or line (a drawing handle). The line must lie in the specified alignment’s long section.",
   "inputSchema": {
    "type": "object",
    "properties": {
     "axis": {
      "type": "string",
      "description": "Handle of the axis (hex, from civ_alignment or oi_status); empty = the selection"
+    },
+    "line": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Hex handle of a straight line or a lightweight 2D polyline with straight segments in the long section. Omit when giving pvis."
     },
     "pvis": {
      "type": "array",
@@ -891,9 +896,7 @@
      "type": "number"
     }
    },
-   "required": [
-    "pvis"
-   ]
+   "required": []
   },
   "name": "infra_civ_design_profile"
  },
@@ -1007,7 +1010,7 @@
   "name": "infra_civ_corridor"
  },
  {
-  "description": "3D feature line (OG-BREUKLIJN, object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3').",
+  "description": "3D feature line (OG-BREUKLIJN, object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3'). Using the same line revises the feature line and keeps omitted settings.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1114,7 +1117,7 @@
   "name": "infra_civ_feature_line_edit"
  },
  {
-  "description": "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N).",
+  "description": "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N). Using the same line revises the plateau and keeps omitted settings.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -1173,7 +1176,7 @@
   "name": "infra_civ_plateau"
  },
  {
-  "description": "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface.",
+  "description": "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface. Using the same line and side revises the slope and keeps omitted settings.",
   "inputSchema": {
    "type": "object",
    "properties": {
