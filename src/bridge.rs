@@ -5554,24 +5554,56 @@ pub fn drawing_name() -> String {
     target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| crate::lang::tr("(niet opgeslagen tekening)", "(unsaved drawing)").into())
 }
 
-pub fn image_dir() -> PathBuf {
-    let doc = target().and_then(|t| t.doc_path);
-    match doc {
-        Some(p) => {
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("tekening").to_string();
-            p.parent().map(|d| d.join(format!("{stem}_GIS"))).unwrap_or_else(|| crate::gis::servers::config_dir().join("kaarten"))
-        }
-        None => crate::gis::servers::config_dir().join("kaarten"),
-    }
+const PICTURE_FOLDERS: &str = "OCS_OWN_FOLDERS";
+const PICTURES: &str = "OPEN_INFRA";
+
+fn waiting_pictures() -> PathBuf {
+    crate::gis::servers::config_dir().join("GIS")
 }
 
-pub fn image_apart_from_drawing() -> Option<String> {
-    target().filter(|t| t.doc_path.is_none())?;
-    Some(crate::lang::tr_format!(
-        "Deze tekening is nog niet opgeslagen, dus het beeld staat apart in {}. Sla de tekening eerst op en plaats het beeld opnieuw om ze bij elkaar te houden.",
-        "This drawing has not been saved yet, so the picture is kept apart in {}. Save the drawing first and place the picture again to keep them together.",
-        image_dir().display()
-    ))
+fn recorded_folder() -> Option<String> {
+    let (_, entries) = xrecords_read(&[PICTURE_FOLDERS.into()], &[PICTURES]).ok()?.into_iter().next()?;
+    Some(record_text(entries))
+}
+
+pub fn image_dir() -> PathBuf {
+    let Some(t) = target() else { return waiting_pictures() };
+    let path = match request_on(&t, PluginRequest::DocumentPath { tab_id: t.tab_id }) {
+        Ok(PluginResponse::DocumentPath(path)) => path.map(PathBuf::from),
+        _ => t.doc_path,
+    };
+    let Some(path) = path else { return waiting_pictures() };
+    if let Some(name) = recorded_folder().filter(|n| n.ends_with("_GIS") && file_name(std::path::Path::new(n)) == *n) {
+        if let Some(parent) = path.parent() {
+            return parent.join(name);
+        }
+    }
+    file_beside(Some(path), t.tab_id, "GIS")
+}
+
+fn register_pictures(entities: &[EntityType]) -> Result<(), String> {
+    let Some(dir) = entities.iter().find_map(|e| match e {
+        EntityType::RasterImage(image) => std::path::Path::new(&image.file_path).parent().filter(|dir| dir.is_absolute()),
+        _ => None,
+    }) else { return Ok(()) };
+    if dir != image_dir() {
+        return Err(crate::lang::tr("De tekening is tijdens het ophalen opgeslagen op een andere plek. Haal het beeld opnieuw op.", "The drawing was saved to a different location during the import. Fetch the picture again.").into());
+    }
+    let name = if dir == waiting_pictures() { dir.to_string_lossy().into_owned() } else { file_name(dir) };
+    if recorded_folder().as_ref() == Some(&name) {
+        return Ok(());
+    }
+    xrecords_write(&[PICTURE_FOLDERS.into()], vec![(PICTURES.into(), vec![XRecordEntry::string(1, name)])])
+}
+
+pub fn picture_folder_notice(image: &std::path::Path) -> String {
+    let Some(dir) = image.parent() else { return String::new() };
+    if dir == waiting_pictures() {
+        crate::lang::tr("Bij het opslaan komt het beeld in de map <tekening>_GIS naast de tekening. Stuur die map mee.", "Saving places the picture in <drawing>_GIS next to the drawing. Send that folder too.").into()
+    } else {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        crate::lang::tr_format!("Stuur de map {name} mee met de tekening.", "Send the {name} folder with the drawing.")
+    }
 }
 
 #[cfg(test)]

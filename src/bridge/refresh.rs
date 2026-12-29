@@ -1461,6 +1461,7 @@ impl ImportLayers {
 
     pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
         let area = if matches!(delivery.service, Service::File) { None } else { entities.iter().filter_map(extent).reduce(union) };
+        register_pictures(&entities)?;
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 
