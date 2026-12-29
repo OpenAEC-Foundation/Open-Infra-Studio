@@ -4515,7 +4515,7 @@ fn drawn_as_read(drawn: &[(Handle, usize)]) -> (Vec<Element>, BTreeMap<String, V
         let read = entities_bounded(group).unwrap_or_default();
         let seen = crate::parallel::map(&read, |entity| {
             let entity = entity.as_ref()?;
-            Some(((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)), Look::of(entity).written()))
+            Some(((refresh::print_as_placed(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)), Look::of(entity).written()))
         });
         for ((handle, _), seen) in group.iter().zip(seen.into_iter().chain(std::iter::repeat(None))) {
             elements.push((*handle, seen.as_ref().map(|(print, _)| *print)));
