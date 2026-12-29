@@ -1526,7 +1526,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 return Err(tr(&format!("geef een bestand: {verb} <pad> (of kies via de knop in het lint)"), &format!("give a file: {verb} <path> (or choose one with the ribbon button)")).to_string());
             };
             if verb == "CIV_LANDXML" {
-                let o = opt(&["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
+                let o = args.landxml_options(&base, &file)?;
                 let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
                 let design: Vec<String> = args.str("ONTWERP").map(|v| v.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
                 let ribbon = args.str("VRAAG").is_some_and(|v| v.eq_ignore_ascii_case("JA")) && id.is_none();

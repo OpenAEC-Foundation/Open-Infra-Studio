@@ -394,7 +394,7 @@ pub fn register_wkt(wkt: &str) -> Option<String> {
     Projection::from_proj4(&proj4, 1.0).ok()?;
     let frame = if proj4.contains("+towgs84=") { None } else { Some(frame_of(wkt)?) };
     let mut hasher = std::hash::DefaultHasher::new();
-    std::hash::Hash::hash(&proj4, &mut hasher);
+    std::hash::Hash::hash(&(&proj4, frame), &mut hasher);
     let code = format!("{name} [{:08x}]", std::hash::Hasher::finish(&hasher) as u32);
     register(CrsInfo { code: code.clone(), name, region: tr("bestand", "file").into(), proj4 });
     if let Some(frame) = frame {
@@ -663,16 +663,23 @@ pub(super) const FILE_NAMES: &[(&str, &str)] = &[
     ("Rijksdriehoeksstelsel", RD_NEW),
     ("Netherlands-RDNew", RD_NEW),
     ("RD/NAP", "EPSG:7415"),
-    ("RD+NAP", "EPSG:7415"),
-    ("RDNew+NAP", "EPSG:7415"),
-    ("RDNew/NAP", "EPSG:7415"),
+    ("RD New + NAP", "EPSG:7415"),
+    ("Amersfoort / RD New + NAP", "EPSG:7415"),
+    ("Belgian Lambert 72 + TAW", "EPSG:6190"),
 ];
+
+pub(crate) fn file_key(name: &str) -> String {
+    name.split(|c: char| c.is_whitespace() || "-_+/,.".contains(c))
+        .filter(|s| !s.eq_ignore_ascii_case("en") && !s.eq_ignore_ascii_case("and"))
+        .collect::<String>().to_ascii_uppercase()
+}
 
 pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
     let name = name.trim();
-    let compact = name.split_whitespace().collect::<String>();
-    if let Some((_, code)) = FILE_NAMES.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(&compact)) {
-        return vec![*code];
+    if let Some((label, id)) = name.strip_suffix(')').and_then(|n| n.rsplit_once('(')).filter(|(_, id)| is_code(id.trim())) {
+        let Some((code, _)) = explicit_code(id.trim()).as_deref().and_then(find) else { return Vec::new() };
+        let named = codes_for_name(label);
+        return if named.is_empty() || named.contains(&code) { vec![code] } else { Vec::new() };
     }
     type Entry = (&'static str, &'static str);
     static INDEX: OnceLock<HashMap<String, Vec<Entry>>> = OnceLock::new();
@@ -694,6 +701,13 @@ pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
     let entries = lookup(&key).or_else(|| {
         (key.starts_with("NAD83_") && key.contains("_STATE_PLANE_")).then(|| lookup(&key.replace("_ZONE_", "_"))).flatten()
     });
+    static SPELLINGS: OnceLock<HashMap<String, Entry>> = OnceLock::new();
+    let spellings = SPELLINGS.get_or_init(|| FILE_NAMES.iter().map(|&(alias, code)| (file_key(alias), (alias, code))).collect());
+    if let Some(&(alias, code)) = spellings.get(&file_key(name)) {
+        if alias.eq_ignore_ascii_case(name) || !entries.is_some_and(|list| list.iter().any(|(s, _)| s.eq_ignore_ascii_case(name))) {
+            return vec![code];
+        }
+    }
     let Some(entries) = entries else { return Vec::new() };
     let rank = |&(spelling, code): &Entry| {
         let c = &t.crs[code];
@@ -729,24 +743,20 @@ pub fn code_for_name(name: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn same_plane(a: &str, b: &str) -> bool {
+pub(crate) fn same_plane(a: &str, b: &str, points: impl Iterator<Item = XY>) -> bool {
     if a == b { return true; }
     if let (Some((_, a)), Some((_, b))) = (find(a), find(b)) {
         return a.kind == Kind::Projected && b.kind == Kind::Projected && a.datum == b.datum && !a.proj.is_empty() && a.proj == b.proj;
     }
-    if !known_frame(a).zip(known_frame(b)).is_some_and(|(x, y)| x == y) { return false; }
-    let (Ok(Projection::Proj { proj: x, .. }), Ok(Projection::Proj { proj: y, .. })) = (Projection::of(a), Projection::of(b)) else { return false };
-    let (ax, bx) = x.ellipse_parameters();
-    let (ay, by) = y.ellipse_parameters();
-    x.projname() == y.projname() && matches!(x.projname(), "tmerc" | "etmerc")
-        && (x.to_meter() - y.to_meter()).abs() < 1e-12
-        && (x.from_greenwich() - y.from_greenwich()).abs() < 1e-12
-        && (x.longitude_of_origin() - y.longitude_of_origin()).abs() < 1e-12
-        && (x.latitude_of_origin() - y.latitude_of_origin()).abs() < 1e-12
-        && (x.scaling_factor() - y.scaling_factor()).abs() < 1e-12
-        && (x.false_easting() - y.false_easting()).abs() < 0.001
-        && (x.false_northing() - y.false_northing()).abs() < 0.001
-        && (ax - ay).abs() < 0.001 && (bx - by).abs() < 0.001
+    let unit = plane_unit_in_metres(a);
+    if !counts_in(b, unit) || known_frame(a).zip(known_frame(b)).is_none_or(|(x, y)| x != y) { return false; }
+    let (Ok(from), Ok(to)) = (Projection::of(a), Projection::of(b)) else { return false };
+    let mut points = points.peekable();
+    points.peek().is_some() && points.all(|p| {
+        from.inverse(p.map(|v| v / unit)).and_then(|ll| to.forward(ll)).is_ok_and(|q| {
+            (p[0] - q[0] * unit).hypot(p[1] - q[1] * unit) < 0.001
+        })
+    })
 }
 
 pub(crate) fn covers_metres(code: &str, mut points: impl Iterator<Item = XY>) -> bool {

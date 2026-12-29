@@ -723,7 +723,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area
                         each_point(&feature["geometry"], &mut |point| range.point(number, point));
                         true
                     })?;
-                    range.system(area.map(|a| (a.crs.as_str(), a.bbox)))?
+                    range.system(area.map(|a| (a.crs.as_str(), a.bbox)))
                 }
             };
             plain(Source::Stream { path: layer.path.clone() }, system(stated)?)

@@ -148,11 +148,13 @@ fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super:
 }
 
 fn stated_systems(system: roxmltree::Node) -> Vec<String> {
+    let generic = system.attribute("name").is_some_and(|name| matches!(name.trim().to_ascii_uppercase().as_str(), "INTERNATIONAL" | "WCS"));
     let of_plan = system.attribute("datum").is_some_and(|v| v.trim().eq_ignore_ascii_case("OfPlan"));
     ["epsgCode", "ogcWktCode", "horizontalCoordinateSystemName", "projectedCoordinateSystemName", "name", "horizontalDatum", "datum", "desc"]
         .into_iter()
         .filter_map(|key| Some((key, system.attribute(key)?.trim())))
         .filter(|(_, said)| !said.is_empty())
+        .filter(|(key, said)| !generic || !(*key == "name" || *key == "desc" && said.parse::<u32>().is_ok()))
         .filter(|(key, said)| *key != "desc" || !of_plan || matches!(files::named_system(said), Ok(Some(_))))
         .map(|(key, said)| if key == "epsgCode" && said.bytes().all(|b| b.is_ascii_digit()) { format!("EPSG:{said}") } else { said.to_owned() })
         .collect()
@@ -189,16 +191,14 @@ impl LandXml {
         let Some(name) = self.stated_systems.first() else { return Ok(None) };
         let mut planes = self.stated_systems.iter().filter_map(|said| plane_system(said, site));
         if let Some(first) = planes.next() {
-            if let Some(other) = planes.find(|code| !crs::same_plane(&first, code)) {
-                let mut conflict = files::Unresolved::named(Some(format!("{first}, {other}")), Some(self.unit));
-                conflict.outside_project_system = true;
-                return Err(conflict);
+            if let Some(other) = planes.find(|code| !crs::same_plane(&first, code, self.locations())) {
+                return Err(files::Unresolved::conflicting(&first, &other, self.unit));
             }
             return Ok(Some(first));
         }
         let (names_plane, mut candidates) = match crs::code_for_name(name) {
             Some(code) if crs::is_geographic(&code) => (false, crs::planes_on(&code)),
-            _ if name.eq_ignore_ascii_case("RDNAPTRANS2018") => (false, vec!["EPSG:28992"]),
+            _ if matches!(crs::file_key(name).as_str(), "RDNAPTRANS2008" | "RDNAPTRANS2018") => (false, vec!["EPSG:28992"]),
             _ => (true, crs::codes_for_name(name).into_iter().filter(|c| plane_code(c).is_some()).collect()),
         };
         candidates.retain(|c| crs::covers_metres(c, self.locations()));
@@ -206,10 +206,11 @@ impl LandXml {
         let area = |code: &str| crs::area_at(code, site.lon, site.lat);
         candidates.sort_by(|a, b| area(a).total_cmp(&area(b)));
         match candidates.as_slice() {
-            [one] if (names_plane || crs::same_plane(one, &project)) && self.locations().next().is_some() && crs::supported(one) => Ok(Some(one.to_string())),
+            ["EPSG:28991"] if !names_plane && project != "EPSG:28991" => Err(files::Unresolved::local_numbers(name, self.unit)),
+            [one] if (names_plane || crs::same_plane(one, &project, self.locations())) && self.locations().next().is_some() && crs::supported(one) => Ok(Some(one.to_string())),
             [] => {
-                let mut said = files::Unresolved::named(Some(name.to_string()), Some(self.unit));
-                said.outside_project_system = !crs::covers_metres(&site.crs, self.locations());
+                let mut said = files::named_system(name).err().unwrap_or_else(|| files::Unresolved::named(Some(name.to_owned()), None));
+                said.metres_per_unit.get_or_insert(self.unit);
                 Err(said)
             }
             _ => Err(files::Unresolved::ambiguous(name, candidates)),
@@ -273,7 +274,10 @@ fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: O
         use crate::datum::Datum;
         if let (Some(a), Some(b)) = (stated.as_deref(), height) {
             if Datum::coded(a).zip(Datum::coded(b)).is_some_and(|(x, y)| x != y) {
-                return Err(trf!("Twee hoogtestelsels: {label} en {b}.", "Two height systems: {label} and {b}."));
+                return Err(trf!(
+                    "Twee hoogtestelsels: {label} en {b}. Hoogten ongewijzigd overnemen: {}",
+                    "Two height systems: {label} and {b}. To keep the supplied heights: {}", retry()
+                ));
             }
         }
         if Datum::resembles_code(label) && stated.is_none() {
@@ -309,7 +313,7 @@ fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: O
             "Plan read in {plane} instead of {file}, as requested"
         )));
     }
-    if crs::same_plane(&system, &crs::without_height(&site.crs)) {
+    if crs::same_plane(&system, &crs::without_height(&site.crs), x.locations()) {
         return Ok(match given {
             Some(_) => crs::Position::said(trf!("Gelezen als {system}, zoals opgegeven.", "Read as {system}, as given.")),
             None => crs::position(&site.crs, &site.crs),
@@ -1531,7 +1535,7 @@ mod tests {
         let mut x = parse("<LandXML><CoordinateSystem horizontalDatum='Amersfoort'/><CgPoints><CgPoint name='A'>1000 1000 3</CgPoint></CgPoints></LandXML>").unwrap();
         let site = Site { crs: "EPSG:28992".into(), ..Site::default() };
         let question = convert_to(&site, None, "local.xml".as_ref(), Some("CIV_LANDXML local.xml"), &mut x).err().unwrap();
-        assert!(question.contains("CIV_LANDXML local.xml EPSG:28991"), "{question}");
+        assert!(question.contains("CIV_LANDXML local.xml EPSG:28992") && !question.contains("28991"), "{question}");
         assert_eq!((x.points[0].e, x.points[0].n), (1000.0, 1000.0));
     }
 

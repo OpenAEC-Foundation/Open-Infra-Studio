@@ -191,6 +191,24 @@ impl Args {
         self.str("ID").filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).map(str::to_string)
     }
 
+    pub fn landxml_options(&self, base: &CivielOptions, file: &str) -> Result<CivielOptions, String> {
+        let mut args = self.clone();
+        let mut source = None;
+        for value in self.words.iter().map(String::as_str).filter(|w| *w != file).chain(self.str("CRS")) {
+            let name = value.trim();
+            let name = name.get(..4).filter(|s| s.eq_ignore_ascii_case("CRS:")).map_or(name, |_| &name[4..]);
+            let code = crs::explicit_code(name).or_else(|| crs::code_for_name(name))
+                .ok_or_else(|| crate::lang::tr_format!("Onbekend bronstelsel «{value}».", "Unknown source system «{value}»."))?;
+            if source.as_ref().is_some_and(|earlier| earlier != &code) {
+                return Err(crate::lang::tr_format!("Geef één bronstelsel op, controleer «{value}».", "Give one source system. Check «{value}»."));
+            }
+            source = Some(code);
+        }
+        args.words.clear();
+        if let Some(code) = source { args.kv.insert("CRS".into(), code); }
+        args.apply(base, &["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])
+    }
+
     pub fn apply(&self, base: &CivielOptions, own: &[&str]) -> Result<CivielOptions, String> {
         let mut o = CivielOptions { source_crs: self.source_crs(), typed: self.typed.clone(), ..base.clone() };
         for (k, v) in &self.kv {
