@@ -2,9 +2,6 @@
   "attribution": "Contains Ordnance Survey data © Crown copyright and database right 2026",
   "axis_order": "auto",
   "check": {
-    "by": "checker-gap-87",
-    "checked": "2026-12-29T01:05:01.950067329+01:00",
-    "digest": "e32ecd1b76eefb04",
     "expect": {
       "values": [
         {
@@ -33,10 +30,6 @@
         }
       ]
     },
-    "kinds": {
-      "green_area@1": "b61c9ed299ea5c5d"
-    },
-    "result": "33 objects, 3 pieces of evidence found",
     "sample": {
       "area": [
         384000,
