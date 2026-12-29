@@ -173,7 +173,7 @@
     "sample": {
       "area": [
         136440,
-        455820,
+        455840,
         136560,
         455960
       ],
@@ -276,11 +276,11 @@
       },
       "properties.highest_level.datum": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
-        "says": "\"crs\":[\"http://www.opengis.net/def/crs/EPSG/0/7415\"]"
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
       },
       "properties.highest_level.unit": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
-        "says": "\"crs\":[\"http://www.opengis.net/def/crs/EPSG/0/7415\"]"
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
       },
       "properties.lowest_level": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
@@ -288,11 +288,11 @@
       },
       "properties.lowest_level.datum": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
-        "says": "\"crs\":[\"http://www.opengis.net/def/crs/EPSG/0/7415\"]"
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
       },
       "properties.lowest_level.unit": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
-        "says": "\"crs\":[\"http://www.opengis.net/def/crs/EPSG/0/7415\"]"
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
       },
       "properties.model_quality": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
@@ -372,11 +372,11 @@
       },
       "properties.underpass_level.datum": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
-        "says": "\"crs\":[\"http://www.opengis.net/def/crs/EPSG/0/7415\"]"
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
       },
       "properties.underpass_level.unit": {
         "at": "page https://api.3dbag.nl/latest/features/collections/pand",
-        "says": "\"crs\":[\"http://www.opengis.net/def/crs/EPSG/0/7415\"]"
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
       },
       "properties.volume": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
@@ -535,8 +535,8 @@
     "nl": "Gebouwen in 3D (3DBAG)"
   },
   "note": {
-    "en": "The body is made automatically from an aerial height survey: a building that was built, raised or demolished after the survey year is wrong or missing. Ground and roof level usually agree with the national height survey (AHN) to within a few decimetres, but the highest point is more than a metre off for about one building in five. A building with a demolition permit is shown as existing until the register (BAG) says that it is demolished; its original status is with the building.",
-    "nl": "De vorm is automatisch gemaakt uit een hoogtemeting vanuit de lucht: een gebouw dat na het jaar van de meting is gebouwd, verhoogd of gesloopt, klopt niet of ontbreekt. Maaiveld en dakhoogte komen meestal op enkele decimeters overeen met de landelijke hoogtemeting (AHN), maar het hoogste punt zit er bij ongeveer één op de vijf gebouwen meer dan een meter naast. Een gebouw met een sloopvergunning staat er als bestaand tot de BAG meldt dat het gesloopt is; de oorspronkelijke status staat bij het gebouw."
+    "en": "The body is made automatically from an aerial height survey: a building that was built, raised or demolished after the survey year is wrong or missing. Ground and roof level usually agree with the national height survey (AHN) to within a few decimetres, but the highest point is more than a metre off for about one building in five. A building with a demolition permit is shown as existing until a newer edition of 3DBAG leaves it out; its original status is kept with the building.",
+    "nl": "De vorm is automatisch gemaakt uit een hoogtemeting vanuit de lucht: een gebouw dat na het jaar van de meting is gebouwd, verhoogd of gesloopt, klopt niet of ontbreekt. Maaiveld en dakhoogte komen meestal op enkele decimeters overeen met de landelijke hoogtemeting (AHN), maar het hoogste punt zit er bij ongeveer één op de vijf gebouwen meer dan een meter naast. Een gebouw met een sloopvergunning staat er als bestaand tot een nieuwere uitgave van de 3DBAG het weglaat; de oorspronkelijke status wordt bij het gebouw bewaard."
   },
   "provider": "3DGI",
   "revision": 3,

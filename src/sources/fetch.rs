@@ -1691,7 +1691,8 @@ impl Run<'_> {
         };
         let (first, id) = (known.at, known.called.clone());
         let held = &mut self.features[first];
-        if *held == feature && !self.crowded.contains(&number) {
+        let rounded_anew = known.answer != self.answers && crate::sources::city::is_the_same_but_for_rounding(held, &feature);
+        if (*held == feature || rounded_anew) && !self.crowded.contains(&number) {
             known.answer = self.answers;
             self.duplicates += 1;
             return id;

@@ -18,6 +18,7 @@ pub const MEASURED: [&str; 4] = [LOWEST, HIGHEST, CEILING, VOLUME];
 
 const ROLES: [(Part, &str); 5] = [(Part::Roof, "roof"), (Part::Wall, "wall"), (Part::Ground, "ground"), (Part::Ceiling, "ceiling"), (Part::Any, "other")];
 const HARDLY_A_SQUARE_METRE: f64 = 1e-4;
+const APART_BY_ROUNDING: f64 = 0.002;
 
 pub fn is_city_xml(head: &str) -> bool {
     head.contains("citygml") && head.contains("CityModel")
@@ -119,6 +120,19 @@ fn feature(whole: Whole) -> Json {
         feature[BODY] = Json::Object(body);
     }
     feature
+}
+
+fn agree(one: &Json, other: &Json) -> bool {
+    match (one, other) {
+        (Json::Array(one), Json::Array(other)) => one.len() == other.len() && one.iter().zip(other).all(|(one, other)| agree(one, other)),
+        (Json::Object(one), Json::Object(other)) => one.len() == other.len() && one.iter().all(|(name, one)| other.get(name).is_some_and(|other| agree(one, other))),
+        _ => one == other || one.as_f64().zip(other.as_f64()).is_some_and(|(one, other)| (one - other).abs() <= APART_BY_ROUNDING),
+    }
+}
+
+pub fn is_the_same_but_for_rounding(one: &Json, other: &Json) -> bool {
+    let supplied = |feature: &Json| feature["properties"].as_object().filter(|all| all.contains_key(LOWEST)).map(|all| all.iter().filter(|(name, _)| !MEASURED.contains(&name.as_str())).map(|(name, value)| (name.clone(), value.clone())).collect::<Map<_, _>>());
+    one["id"] == other["id"] && supplied(one).is_some_and(|one| Some(one) == supplied(other)) && agree(&one["geometry"], &other["geometry"]) && agree(&one[BODY], &other[BODY])
 }
 
 pub fn crs_of_a_page(page: &Json) -> Option<&str> {
