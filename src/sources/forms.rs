@@ -1878,6 +1878,7 @@ fn point_at_file(args: &Args) -> Result<Json, Failed> {
         _ => (in_the_drawing, "drawing"),
     };
     let (path, changed) = own_file::point(&forms, file).map_err(failed)?;
+    crate::things::update::file_selected();
     Ok(json!({"form": forms[0].id, "reads_own_file": path, "for": whose, "drawing_changed": changed}))
 }
 

@@ -174,7 +174,15 @@ impl Frame {
     }
 }
 
-static LOOKED: FirstLooks<Look> = FirstLooks::new();
+static LOOKED: FirstLooks<Option<Look>> = FirstLooks::new();
+
+pub fn file_selected() {
+    let Some(target) = bridge::target() else { return };
+    if let Some(mut preview) = LOOKED.take(&target) {
+        preview.shown = None;
+        LOOKED.keep_again(preview);
+    }
+}
 
 pub const TO_THE_SITE: &str = "TO_THE_SITE";
 const KNOWN: [&str; 18] = ["FORM", "AREA", TO_THE_SITE, "TAKE", "OVERNEMEN", "CHOOSE", "KIES", "LET_GO", "LOSLATEN", "GONE", "WEG", "REFERENCE", "PEIL", "ESTIMATE", "SCHATTING", "LARGE", "KEY", "ID"];
@@ -1320,7 +1328,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
     let (mut json, text) = report(&here, &groups, &warnings, &notes, started.elapsed().as_millis() as u64);
     json["timings"] = json!(timings);
     json["says"] = json!(text);
-    LOOKED.keep(&target, content, Look { asked, file_bindings, frame: Frame::of(&site, here.unit_factor), groups });
+    LOOKED.keep(&target, content, Some(Look { asked, file_bindings, frame: Frame::of(&site, here.unit_factor), groups }));
     Ok((json, text))
 }
 
@@ -2126,14 +2134,15 @@ pub fn take(a: &Args) -> Result<(Json, String), String> {
     taken
 }
 
-fn take_over(first: &FirstLook<Look>, a: &Args) -> Result<(Json, String), String> {
+fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String), String> {
     let started = Instant::now();
-    let look = &first.shown;
+    let file_changed = || tr("Het aangewezen bestand is veranderd sinds je keek. Kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The file selection changed since you looked. Look again with GIS_UPDATE. Nothing was updated.").to_owned();
+    let look = first.shown.as_ref().ok_or_else(file_changed)?;
     let Said { choice, source_wins, let_go, gone_too } = Said::of(look, a)?;
     let mut here = Here::read()?;
     let unchanged = first.still_shows(here.content()?);
     if look.file_bindings != here.file_bindings() || look.groups.iter().any(|g| g.file != own_file::selected(&g.form)) {
-        return Err(tr("Het aangewezen bestand is veranderd sinds je keek. Kijk opnieuw met GIS_UPDATE. Er is niets bijgewerkt.", "The file selection changed since you looked. Look again with GIS_UPDATE. Nothing was updated.").into());
+        return Err(file_changed());
     }
     let brought_by = |groups: &mut dyn Iterator<Item = &Group>| groups.fold(Kinds::default(), |brought, group| brought.beneath(group.form.kinds.clone()));
     here.kinds = std::mem::take(&mut here.kinds).beneath(brought_by(&mut look.groups.iter()));
