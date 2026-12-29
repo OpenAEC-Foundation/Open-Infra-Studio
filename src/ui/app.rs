@@ -97,6 +97,7 @@ fn icon(name: &str) -> egui::Image<'static> {
         "axis" => include_str!("../../assets/as.svg"),
         "services" => include_str!("../../assets/services.svg"),
         "compare" => include_str!("../../assets/vergelijken.svg"),
+        "property" => include_str!("../../assets/eigenschap.svg"),
         _ => include_str!("../../assets/list.svg"),
     };
     let bytes = svg.replace("currentColor", "#dfe5ea").into_bytes();
@@ -1071,6 +1072,7 @@ pub struct App {
     svc: services::ServicesPage,
     planning: super::planning::PlanningPage,
     compare: super::compare::ComparePage,
+    property: super::property::PropertyPage,
 }
 
 #[cfg(test)]
@@ -1606,6 +1608,7 @@ impl App {
             svc: Default::default(),
             planning: Default::default(),
             compare: Default::default(),
+            property: Default::default(),
         }
     }
 
@@ -1643,11 +1646,11 @@ impl App {
         }
     }
 
-    pub(super) fn store_site(&mut self, site: Site, stored: &'static str) {
+    fn store_site(&mut self, site: Site, stored: &'static str) {
         self.hold_until_stored(move || bridge::save_site(&site).map(|_| stored.into()));
     }
 
-    fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    pub(super) fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
         self.storing_site = Some(Job::spawn(tr("Projectlocatie opslaan…", "Storing the project location…"), move |_| stored()));
     }
 
@@ -1694,6 +1697,10 @@ impl App {
                     Tab::Hoeveelheden => self.start_quantities(),
                     _ => {}
                 }
+            }
+            UiMsg::Property { property, group, only_selected } => {
+                self.tab = Tab::Property;
+                self.property.open(property.map(|property| (property, group)), only_selected);
             }
             UiMsg::Compare { path, draw } => {
                 self.tab = Tab::Compare;
@@ -4226,14 +4233,33 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 }
 
 impl App {
+    pub(super) fn is_small(&self) -> bool {
+        self.tab == Tab::Property
+    }
+
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
         match poll(&mut self.storing_site) {
             Some(Ok(stored)) => {
                 self.reload_site();
                 self.ok(stored);
+                if self.is_small() {
+                    self.property.read();
+                }
             }
-            Some(Err(e)) => self.err(e),
+            Some(Err(e)) => {
+                if self.is_small() {
+                    bridge::push_error(&e);
+                }
+                self.err(e);
+            }
             None => {}
+        }
+        if self.is_small() {
+            if self.storing_site.is_some() {
+                egui::Panel::bottom("storing").show(ui, |ui| ui.horizontal(|ui| job_status(ui, &self.storing_site)));
+                ui.disable();
+            }
+            return self.property.ui(ui);
         }
         let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
@@ -4392,6 +4418,7 @@ impl App {
                     Tab::Localisation => self.localisation_page(ui),
                     Tab::Planning => self.planning.page(ui),
                     Tab::Compare => self.compare.page(ui),
+                    Tab::Property => {}
                 }
             });
         });

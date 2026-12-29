@@ -25,13 +25,13 @@ const LABELS: [(&str, &str, &str); 32] = [
     ("woningen", "Woningen", "Homes"),
     ("bouwlagen", "Lagen (geschat)", "Floors (estimate)"),
     ("gebouwhoogte_m", "Hoogte (m)", "Height (m)"),
-    ("hoogte_m", "Hoogte 70% (m)", "Height 70% (m)"),
+    ("hoogte_m", "Dakhoogte (m)", "Roof height (m)"),
     ("maaiveld_m", "Maaiveld (m NAP)", "Ground (m NAP)"),
-    ("dak_min_m", "Dak min. (m NAP)", "Roof min. (m NAP)"),
-    ("dak_50p_m", "Dak 50% (m NAP)", "Roof 50% (m NAP)"),
-    ("dak_70p_m", "Dak 70% (m NAP)", "Roof 70% (m NAP)"),
+    ("dak_min_m", "Laagste dak (m NAP)", "Lowest roof (m NAP)"),
+    ("dak_50p_m", "Midden dak (m NAP)", "Middle roof (m NAP)"),
+    ("dak_70p_m", "Dakpeil (m NAP)", "Roof level (m NAP)"),
     ("nok_m", "Nok (m NAP)", "Ridge (m NAP)"),
-    ("dak_max_m", "Dak max. (m NAP)", "Roof max. (m NAP)"),
+    ("dak_max_m", "Hoogste dak (m NAP)", "Highest roof (m NAP)"),
     ("inhoud_m3", "Inhoud (m³)", "Volume (m³)"),
     ("grond_m2", "Grondvlak (m²)", "Ground area (m²)"),
     ("buitenmuur_m2", "Buitenmuur (m²)", "Outer wall (m²)"),
@@ -45,6 +45,48 @@ const LABELS: [(&str, &str, &str); 32] = [
     ("onderdoorgang", "Onderdoorgang", "Underpass"),
     ("uitgave", "3DBAG-uitgave", "3DBAG edition"),
 ];
+
+const OF_AN_UNDERPASS: [&str; 3] = ["vrije_hoogte_m", "vrije_hoogte_uit", "doorgang"];
+
+pub(crate) fn is_of_an_underpass(key: &str) -> bool {
+    OF_AN_UNDERPASS.contains(&key)
+}
+
+pub(crate) fn once_left_out_a_no(key: &str) -> bool {
+    ["veranderd", "glasdak", "kas", "onderdoorgang"].contains(&key)
+}
+
+pub(crate) fn is_a_no(told: &str) -> bool {
+    ["nee", "no"].contains(&told)
+}
+
+pub(crate) fn meaning(key: &str) -> &'static str {
+    match key {
+        "kwaliteit" => tr("Wat de bron zelf van het model vindt.", "What the source itself says of the model."),
+        "gemeten" => tr("De hoogtemeting (AHN) waar het model op rust, en het jaar ervan.", "The height survey (AHN) the model rests on, and its year."),
+        "veranderd" => tr("Of het gebouw is veranderd na de hoogtemeting van het model.", "Whether the building changed after the height survey of the model."),
+        "positie" => tr("Alleen bekend van gebouwen met een woning.", "Only known of buildings with a home."),
+        "woningen" => tr("Aantal adressen met een woonfunctie; 0 is geen woning.", "Number of units with a residential use; 0 is no home."),
+        "bouwlagen" => tr("Geschat door de bron, en alleen tot en met 5 lagen.", "Estimated by the source, and only up to 5 floors."),
+        "gebouwhoogte_m" => tr("Van het maaiveld tot het hoogste punt van het dak.", "From the ground to the highest point of the roof."),
+        "hoogte_m" => tr("Van het maaiveld tot het dakpeil: 70% van het dak ligt lager.", "From the ground to the roof level: 70% of the roof lies lower."),
+        "maaiveld_m" => tr("Bijna de laagste grond binnen 4 m rond het gebouw.", "Nearly the lowest ground within 4 m around the building."),
+        "dak_50p_m" => tr("De helft van het dak ligt lager.", "Half of the roof lies lower."),
+        "dak_70p_m" => tr("70% van het dak ligt lager.", "70% of the roof lies lower."),
+        "scheidingsmuur_m2" => tr("De muren die aan een buurgebouw vastzitten.", "The walls shared with a building next door."),
+        "dakrichting" => tr("Per windstreek de oppervlakte van het schuine dak en de helling.", "For each direction the area of the sloped roof and its slope."),
+        "kas" => tr("Een kas of hal volgens de topografische kaart, of groter dan 70.000 m².", "A greenhouse or hall by the topographic map, or larger than 70,000 m²."),
+        "vrije_hoogte_uit" => tr("Of de hoogte onder het gebouw door is gemeten of door de bron is aangenomen.", "Whether the height below the building was measured or assumed by the source."),
+        _ => "",
+    }
+}
+
+pub(crate) fn properties(of_an_underpass: bool) -> impl Iterator<Item = (&'static str, String, String, bool)> {
+    LABELS.iter().filter(move |(key, ..)| is_of_an_underpass(key) == of_an_underpass).map(|(key, nl, en)| {
+        let (name, unit) = tr(nl, en).strip_suffix(')').and_then(|label| label.rsplit_once(" (")).filter(|(_, unit)| unit.starts_with('m')).unwrap_or((tr(nl, en), ""));
+        (*key, name.to_owned(), unit.to_owned(), *key == "woningen" || unit == "m²" || unit == "m³")
+    })
+}
 
 pub fn declaration() -> &'static str {
     static TOLD: OnceLock<String> = OnceLock::new();
@@ -118,6 +160,7 @@ fn underpasses(b: &Building) -> String {
     match told.is_empty() {
         false => whole_within(ROOM_FOR_A_VALUE, told.into_iter().map(|(_, said)| said).collect()),
         true if b.attributes["b3_bevat_overbouw"] == true => tr("ja, hoogte niet in dit model", "yes, height not in this model").into(),
+        true if b.attributes["b3_bevat_overbouw"] == false => tr("nee", "no").into(),
         true => String::new(),
     }
 }
@@ -142,7 +185,8 @@ pub fn of(b: &Building, lod: Lod, edition: Option<&str>) -> Vec<(&'static str, S
     let a = &b.attributes;
     let number = |key: &str, decimals: usize| a[key].as_f64().map(|v| format!("{v:.decimals$}")).unwrap_or_default();
     let text = |key: &str| a[key].as_str().unwrap_or("");
-    let when = |key: &str| if a[key] == true { tr("ja", "yes").to_owned() } else { String::new() };
+    let yes_or_no = |known: Option<bool>| known.map(|yes| if yes { tr("ja", "yes") } else { tr("nee", "no") }.to_owned()).unwrap_or_default();
+    let when = |key: &str| yes_or_no(a[key].as_bool());
     let footprint = || b.footprint.iter().map(bag3d::area).sum::<f64>();
     vec![
         ("model", match b.model {
@@ -157,7 +201,11 @@ pub fn of(b: &Building, lod: Lod, edition: Option<&str>) -> Vec<(&'static str, S
             None => tr("niet beoordeeld", "not assessed").into(),
         }),
         ("gemeten", [text("b3_pw_bron").to_uppercase(), number("b3_pw_datum", 0)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")),
-        ("veranderd", if b.changed_since_measured() { tr("ja, model kan verouderd zijn", "yes, model may be out of date").into() } else { String::new() }),
+        ("veranderd", match b.changed_since_measured() {
+            Some(true) => tr("ja, model kan verouderd zijn", "yes, model may be out of date").into(),
+            Some(false) => tr("nee", "no").into(),
+            None => String::new(),
+        }),
         ("bouwjaar", b.year.map(|y| y.to_string()).unwrap_or_default()),
         ("status", status(text("status")).into()),
         ("positie", position(text("b3_gebouwpositie")).into()),

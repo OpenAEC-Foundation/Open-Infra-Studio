@@ -427,12 +427,13 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             let class = mm.and_then(nlcs::text_class);
             let pen_ok = |col: &Color, lw: &LineWeight| class.is_some_and(|(cc, cl)| color_index(col) == Some(cc) && lineweight_value(lw).is_none_or(|v| v == cl));
             let mut bad = false;
-            let sample = legend && crate::tekenblad::is_legend_sample(e);
-            if !sample && !matches!(c.color, Color::ByLayer) && !pen_ok(&c.color, &c.line_weight) {
+            let sample = legend && crate::tekenblad::is_legend_sample(e) || crate::coloured::is_a_swatch(e);
+            let color = crate::coloured::own(e);
+            if !sample && !matches!(color, Color::ByLayer) && !pen_ok(&color, &c.line_weight) {
                 colour.push(c.handle);
                 bad = true;
             }
-            if !sample && !matches!(c.line_weight, LineWeight::ByLayer) && !pen_ok(&c.color, &c.line_weight) {
+            if !sample && !matches!(c.line_weight, LineWeight::ByLayer) && !pen_ok(&color, &c.line_weight) {
                 weight.push(c.handle);
                 bad = true;
             }
@@ -520,8 +521,8 @@ pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> 
     for e in doc.model_space_entities() {
         if wanted.contains(&e.common().handle) {
             let mut e = e.clone();
+            crate::coloured::give(&mut e, Color::ByLayer);
             let c = e.common_mut();
-            c.color = Color::ByLayer;
             c.line_weight = LineWeight::ByLayer;
             c.linetype = String::new();
             changed.push(e);
