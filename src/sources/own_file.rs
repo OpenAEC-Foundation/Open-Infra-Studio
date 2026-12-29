@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::host::XRecordEntry;
+use ring::digest::{Context, SHA256};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -111,13 +112,16 @@ fn drawing_folder() -> Option<PathBuf> {
     bridge::target()?.doc_path?.parent()?.canonicalize().ok()
 }
 
+fn mark_of(digest: &str) -> Option<(Uuid, Option<String>)> {
+    let (_, entries) = bridge::xrecords_read(&marks(), &[digest]).ok()?.pop()?;
+    let mark = Uuid::parse_str(entries.first()?.value.as_string()?).ok()?;
+    let location = entries.get(1).and_then(|entry| entry.value.as_string()).map(str::to_owned);
+    Some((mark, location))
+}
+
 fn chosen(reader: &Reader, name: &str) -> Option<Result<Place, String>> {
     let key = match reader {
-        Reader::Drawing(digest) => {
-            let records = bridge::xrecords_read(&marks(), &[digest]).ok()?;
-            let mark = Uuid::parse_str(records.first()?.1.first()?.value.as_string()?).ok()?;
-            format!("{}:file:{mark}", reader.key())
-        }
+        Reader::Drawing(digest) => format!("{}:file:{}", reader.key(), mark_of(digest)?.0),
         _ => reader.key(),
     };
     let choice: Choice = serde_json::from_value(CHOICES.of(&key)?).ok()?;
@@ -131,6 +135,18 @@ fn chosen(reader: &Reader, name: &str) -> Option<Result<Place, String>> {
 }
 
 impl Choice {
+    fn location(&self, mark: Uuid) -> Option<String> {
+        let relative = self.relative.as_ref()?;
+        let mut digest = Context::new(&SHA256);
+        digest.update(mark.as_bytes());
+        digest.update(&(relative.up as u64).to_le_bytes());
+        for part in relative.down.iter().chain([self.place.path().file_name()?]) {
+            digest.update(b"/");
+            digest.update(part.to_str()?.as_bytes());
+        }
+        Some(hex::encode(digest.finish()))
+    }
+
     fn in_drawing(self) -> Result<Place, String> {
         let Some(other) = drawing_folder().and_then(|folder| self.other_file(&folder)) else {
             return Ok(self.place);
@@ -176,18 +192,30 @@ impl Choice {
 }
 
 fn choose(reader: &Reader, name: &str, place: Place) -> Result<Option<bridge::Put>, String> {
-    let mut key = reader.key();
     let mut choice = Choice { name: name.to_owned(), place, relative: None, file_id: None };
-    let mut record = None;
-    if let Reader::Drawing(digest) = reader {
-        let mark = Uuid::new_v4();
-        key = format!("{key}:file:{mark}");
+    if matches!(reader, Reader::Drawing(_)) {
         choice.relative = Relative::to(choice.place.path());
         choice.file_id = choice.place.id();
-        record = Some((marks(), digest.clone(), vec![XRecordEntry::string(1, mark.to_string())]));
     }
-    let written = serde_json::to_value(choice).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
-    CHOICES.put(&key, written)?;
+    let written = serde_json::to_value(&choice).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
+    let Reader::Drawing(digest) = reader else {
+        CHOICES.put(&reader.key(), written)?;
+        return Ok(None);
+    };
+    let key = |mark| format!("{}:file:{mark}", reader.key());
+    let shared = mark_of(digest).and_then(|(mark, location)| (location? == choice.location(mark)?).then(|| key(mark)));
+    let mut record = None;
+    CHOICES.change(|all| {
+        if let Some(key) = shared.filter(|key| !all.contains_key(key)) {
+            all.insert(key, written);
+            return;
+        }
+        let mark = Uuid::new_v4();
+        let mut entries = vec![XRecordEntry::string(1, mark.to_string())];
+        entries.extend(choice.location(mark).map(|location| XRecordEntry::string(1, location)));
+        record = Some((marks(), digest.clone(), entries));
+        all.insert(key(mark), written);
+    })?;
     Ok(record)
 }
 
