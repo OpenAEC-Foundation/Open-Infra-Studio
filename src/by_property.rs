@@ -14,7 +14,7 @@ use crate::civiel::api::{self, Args};
 use crate::civiel::landmeten::is_cross;
 use crate::identity::{self, Identities};
 use crate::lang::{tr, tr_format, DecimalMark};
-use crate::things::kinds::{with_unit, Kinds, PlainUnit, Quantity};
+use crate::things::kinds::{with_unit, Kinds};
 use crate::things::record::{self, Read};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -272,7 +272,7 @@ impl Objects {
             self.properties.entry(group.clone()).or_insert_with(|| kind.properties.iter().map(|(key, property)| (key.clone(), Property {
                 name: property.called(key, language),
                 unit: property.unit_for_people().to_owned(),
-                adds_up: property.quantity == Some(Quantity::Area) || property.unit == Some(PlainUnit::Watt),
+                adds_up: property.adds_up(),
                 meaning: property.defined.get(language).or_else(|| property.defined.get("en")).cloned().unwrap_or_default(),
             })).collect());
             return self.all.push(Object { id, group, parts: handles(parts), values });
