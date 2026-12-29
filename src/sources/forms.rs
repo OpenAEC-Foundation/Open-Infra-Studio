@@ -333,6 +333,9 @@ pub fn checked(form: &Form, text: &str) -> bool {
 }
 
 pub fn why_not_checked(form: &Form, text: &str) -> Option<String> {
+    if form.personal {
+        return Some(Form::personal_mark().into());
+    }
     let check = form.check.as_ref();
     let Some(by) = check.and_then(|check| check.by.as_deref()) else {
         return Some(tr("Laat eerst GIS_FORM_CHECK draaien door iemand die het niet invulde.", "First have GIS_FORM_CHECK run by somebody who did not fill it in.").to_owned());
@@ -355,6 +358,12 @@ pub fn why_not_checked(form: &Form, text: &str) -> Option<String> {
 pub fn why_not_finished(form: &Form, text: &str, saved: bool) -> Option<String> {
     if !form.questions.is_empty() {
         return Some(format!("{} {}", tr("Er staan nog vragen open:", "Questions are still open:"), form.questions.iter().map(|question| question.claim.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    if form.personal {
+        if store::is_shipped(&form.id) {
+            return Some(tr("kies een eigen naam voor deze bron", "choose a name of your own for this source").into());
+        }
+        return form.validate().err().or_else(|| (!saved).then(|| format!(">GIS_FORM_SAVE FORM={}", form.id)));
     }
     why_not_checked(form, text).or_else(|| (!saved).then(|| format!("{} >GIS_FORM_SAVE FORM={}", tr("Gecontroleerd, maar nog niet opgeslagen:", "Checked, but not saved yet:"), form.id)))
 }
@@ -686,6 +695,9 @@ fn first_of(read: &[Json]) -> Vec<Json> {
 
 fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let Loaded { form, path, text, kinds_not_read } = load(reference)?;
+    if form.personal {
+        return Err(failed(format!("{} · >GIS_FORM_SAVE FORM={}", Form::personal_mark(), form.id)));
+    }
     let expect = form.check.as_ref().map(|c| c.expect.clone()).unwrap_or_default();
     let apart = expect.values_apart();
     let form = if apart && values.is_none() { form } else { load_with(reference, Some(Revisions::Newest))?.form };
@@ -1099,8 +1111,9 @@ fn save(reference: &str) -> Result<Json, Failed> {
     if let Some(http::OwnFile { place: Err(why), .. }) = own_file::of(&form) {
         return Err(failed(why));
     }
-    let saved = store::save_checked(&form, &text).map_err(failed)?;
+    let saved = store::save(&form, &text).map_err(failed)?;
     Ok(json!({
+        "personal": form.personal, "notice": form.terms_note(),
         "form": form.id, "revision": saved.form.revision, "saved": saved.path.display().to_string(), "checked_by": form.check.as_ref().and_then(|check| check.by.as_ref()), "filled_by": form.filled_by, "reads_from": near::hosts(&form),
         "kinds": saved.kinds.iter().map(|path| path.display().to_string()).collect::<Vec<_>>(),
         "kinds_said": saved.said,
@@ -1323,7 +1336,7 @@ fn pictures_help() -> Json {
     example["revision"] = json!(1);
     example["check"] = json!({"sample": example["check"]["sample"], "expect": example["check"]["expect"]});
     json!({
-        "start": ">GIS_FORM_DRAFT ADDRESS=<service address> BY=<your name> writes a file. If it lists layers, run it again with LAYER=<name>, copying name from beside the title you want. Supply AREA=west,south,east,north,EPSG:code for a particular place, or set GIS_SITE first.",
+        "start": ">GIS_FORM_DRAFT ADDRESS=<service address> writes a personal form. Answer its questions, remove them and use >GIS_FORM_SAVE FORM=<id>. To prepare a separate form for independent checking, add BY=<your name> when drafting. If it lists layers, run it again with LAYER=<name>, copying name from beside the title you want. Supply AREA=west,south,east,north,EPSG:code for a particular place, or set GIS_SITE first.",
         "choose": "Use KIND=aerial for a photo, KIND=map for a drawn map and KIND=heights for measured heights. A TIFF can contain any of these. For an ArcGIS MapServer use KIND=map LAYER=map for the whole map, or a layer number. For objects, give their kind instead.",
         "services": "For WMS and WMTS give the service or GetCapabilities address. STYLE selects a named style and MATRIX_SET selects a WMTS grid. The program reads the axis order and request size limits. Write boxes in the form as west, south, east, north even when the service asks for north first.",
         "tiles": "For XYZ use the supplier's template with {z}, {x}, {y}. For TMS use {-y} instead of {y}. Give MAX_ZOOM=<highest level> and a sample AREA. For GeoTIFF photos give the file or a catalogue of files, as in files.find.",
@@ -1390,6 +1403,7 @@ fn kinds_answer() -> Json {
         "steps": [
             ">GIS_FORM_FIND ADDRESS=<data portal> SEARCH=<words>: its datasets and the addresses that can be read",
             ">GIS_FORM_FIND ADDRESS=<address>: what the address is, its layers and counts",
+            ">GIS_FORM_DRAFT ADDRESS=<address> creates a personal source. It stays marked as unchecked when saved, shared or exported. Use >GIS_FORM_SAVE FORM=<id> once its questions are answered.",
             ">GIS_FORM_DRAFT ADDRESS=<address> LAYER=<layer> KIND=<kind> BY=<you>: writes the form with proposals, evidence and questions, and shows rows and the owner's terms. For pictures see pictures or >GIS_FORM_KINDS KIND=image. For heights and point clouds see files",
             "fill in terms (read, commercial, automated, copies, public_sample, evidence, limits); they are shown with the source and block nothing; >GIS_FORM_TERMS FORM=<id> shows the terms of an existing form",
             ">GIS_FORM_PAGE URL=<supplier page>: the words on a page, for evidence",
@@ -1483,7 +1497,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
         let delivers = if spot.technique == "cog" { json!(["image", "heights"]) } else { json!(form.delivery) };
         return Ok(json!({
             "found": "recognised", "technique": spot.technique, "url": spot.url, "find": form.find, "delivers": delivers,
-            "next": ">GIS_FORM_DRAFT ADDRESS=<this address> BY=<who fills it in> AREA=<west,south,east,north,EPSG:code>; pictures, heights and point clouds need no KIND",
+            "next": ">GIS_FORM_DRAFT ADDRESS=<this address> AREA=<west,south,east,north,EPSG:code>; pictures, heights and point clouds need no KIND",
         }));
     }
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
@@ -1524,7 +1538,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
         "layers": layers,
         "layers_offered": all,
         "counted_in": here.as_ref().map(|h| json!(h)),
-        "next": ">GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS> BY=<who fills it in>; for pictures use KIND=aerial or KIND=map, or leave KIND out for files with photos, heights or points",
+        "next": ">GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS>; for pictures use KIND=aerial or KIND=map, or leave KIND out for files with photos, heights or points",
     });
     if matched > LISTED || (form.delivery == form::Delivery::Objects && here.is_some() && uncounted) {
         answer["narrow"] = json!(format!("{matched} {} {COUNTED} {} {LISTED}. {}", tr("lagen passen. Geteld wordt alleen bij", "layers match. Counted is only at"), tr("of minder, getoond worden er hoogstens", "or fewer, listed are at most"), tr("SEARCH=<woorden uit naam of titel> maakt de lijst korter; de laag waarop het adres eindigt, wordt altijd geteld.", "SEARCH=<words from name or title> makes the list shorter; the layer the address ends at is always counted.")));
@@ -1638,6 +1652,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
         t.probe([(w + e) / 2.0, (s + n) / 2.0])
     }).ok();
     let form = &mut d.form;
+    let personal = form.personal;
     let mut questions = Vec::new();
     let meaning = draft::meaning_mut(form);
     meaning.kind = Some(kind.kind.clone());
@@ -1663,6 +1678,9 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             continue;
         };
         let Some(field) = fields.iter().find(|f| f.name == found.field) else { continue };
+        if number && d.sample.iter().map(|row| &row["properties"][&field.name]).filter(|v| !meaning::blank(v)).any(|v| meaning::number(v).is_none()) {
+            continue;
+        }
         let mut source = PropertySource { from: Some(field.name.clone()), ..PropertySource::default() };
         meaning.evidence.insert(format!("properties.{name}"), field_evidence(field));
         if number && property.quantity.is_some() {
@@ -1713,6 +1731,10 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             if !open.is_empty() {
                 questions.push(question(format!("properties.{name}.map"), format!("{}: {}. {} {}", tr("Waarden zonder term", "Values without a term"), open.join(" | "), tr("Terms:", "Terms:"), property.terms.join(", ")), Vec::new()));
             }
+        }
+        if personal && (property.value_type() == ValueType::Term && source.map.is_empty() || property.value_type() == ValueType::Date && (source.date.is_none() || source.day_in.is_some())) {
+            meaning.evidence.remove(&format!("properties.{name}"));
+            continue;
         }
         taken.push(field.name.clone());
         meaning.properties.insert(name, source);
@@ -1904,7 +1926,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     let up_to = typed(address, by_a_person)?;
     let asking = |address: &str| typed(address, by_a_person).map(|up_to| Caller::no_nearer_than(up_to).guessing());
     let caller = asking(address)?;
-    let by = args.str("BY").filter(|b| !b.trim().is_empty()).ok_or_else(|| failed(tr("BY=… : wie het formulier invult", "BY=… : who fills in the form")))?;
+    let by = args.str("BY").map(str::trim).filter(|b| !b.is_empty());
     let recognised = |address: &str| recognise::recognise(&caller, address);
     let mut dataset = match args.str("DATASET") {
         Some(page) => Some(match (portals::holding(&asking(page)?, page), asking(page)?) {
@@ -1946,7 +1968,8 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     let dataset = dataset.or_else(|| portals::holding(&caller, address));
     let (spot, mut form) = started(spot, up_to, cancelled)?;
     form.crs = args.str("CRS").map(str::to_owned);
-    form.filled_by = Some(by.trim().to_owned());
+    form.filled_by = by.map(str::to_owned);
+    form.personal = by.is_none();
     let given = args.str("AREA").map(|text| Area::given(text, here.as_ref())).transpose().map_err(failed)?;
     if ground_draft::is_for(&form) {
         let layer = match (&spot.layer, args.str("LAYER")) {
@@ -1986,10 +2009,9 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
             None => &described.title,
         })),
     };
-    let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier);
+    let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier).filter(|earlier| !form.personal || earlier.personal && earlier.url == form.url);
     form.terms = earlier.as_ref().and_then(|e| e.terms.clone());
     form.own_file = spot.own.is_some() && earlier.as_ref().is_some_and(|earlier| earlier.own_file);
-    form.filled_by = Some(by.trim().to_owned());
     if form.terms.is_none() && !form.own_file {
         form.questions.push(if spot.own.is_some() { own_file_question() } else { terms_question() });
     }
@@ -2036,7 +2058,6 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     let mut d = Drafted { form, described, sample: delivery.features, area, count: delivery.count };
     propose_meaning(&mut d, &kind);
     let Drafted { mut form, described, sample, area, count } = d;
-    form.filled_by = Some(by.trim().to_owned());
     let said = described.said.clone();
     let attribution = sentences(&said, &["©", "copyright", "credit", "source:", "bron:", "attribution"]);
     if form.attribution.is_empty() && spot.own.is_none() {
@@ -2048,6 +2069,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
     draft::finish_search(&mut form);
+    let omitted = super::personal::prepare(&mut form, &sample);
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
@@ -2058,12 +2080,14 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         "file": path.display().to_string(),
         "questions": form.questions,
         "kinds_said": kinds_said,
+        "omitted": omitted,
+        "personal": form.personal, "notice": form.terms_note(),
         "meaning": form.meaning,
         "layer": {"name": described.name, "title": described.title, "description": described.description, "crs": described.crs, "extent": described.extent.map(globe::rolled), "links": pages_of(&said)},
         "terms_first": terms_seen(&described, &owner, dataset.as_ref()),
         "fields": fields,
         "sample": {"area": area, "count_at_supplier": count, "fetched": n, "rows": sample.iter().take(5).map(|f| f["properties"].clone()).collect::<Vec<_>>()},
-        "next": "edit the file; then >GIS_FORM_CHECK FORM=<id> BY=<somebody else>",
+        "next": super::personal::next(&form),
     }))
 }
 
@@ -2099,7 +2123,7 @@ impl Index<'_> {
             let title = [&described.title, &layer].into_iter().find(|title| !title.is_empty()).cloned();
             let catalogue = catalogue::Catalogue { title, covers: described.extent, ..catalogue };
             let spot = recognise::Spot { technique: catalogue.technique, layer: Some("file".into()), catalogue: Some(catalogue), ..spot.clone() };
-            let started = Form { crs: form.crs.clone(), filled_by: form.filled_by.clone(), layers: vec![form::Layer { name: "file".into(), ..form::Layer::default() }], ..draft::start(&spot, up_to) };
+            let started = Form { crs: form.crs.clone(), personal: form.personal, filled_by: form.filled_by.clone(), layers: vec![form::Layer { name: "file".into(), ..form::Layer::default() }], ..draft::start(&spot, up_to) };
             if !ground_draft::is_for(&started) {
                 let link = started.find[0].link.clone();
                 return Err(failed(format!("{layer} · {} {link}. {}", tr("elk object van deze laag wijst een bestand aan, in", "every object of this layer names a file, in"), tr("Voor die bestanden vul je find in, met deze laag als index; GIS_FORM_KINDS zegt hoe. Voor de omtrekken zelf geef je KIND.", "For those files fill in find, with this layer as the index; GIS_FORM_KINDS says how. For the outlines themselves give KIND."))));
@@ -2150,6 +2174,7 @@ fn list() -> Json {
             "form": k.id,
             "name": k.name,
             "finished": k.finished(),
+            "personal": form.personal,
             "why_not_finished": k.unfinished,
             "terms": k.terms,
             "note": k.note,
@@ -2177,6 +2202,12 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
     match verb {
         "GIS_FORM_FIND" if data["portal"].is_string() => format!("{} {} · {} {}, {} {}", tr("Een portaal:", "A portal:"), text("portal"), data["matched"].as_u64().map_or("?".to_owned(), |n| n.to_string()), tr("gevonden", "found"), count("entries"), tr("getoond", "listed")),
         "GIS_FORM_FIND" => format!("{} · {} {}, {} {}", text("technique"), data["layers_offered"], tr("lagen", "layers"), count("layers"), tr("getoond", "listed")),
+        "GIS_FORM_DRAFT" if data["personal"] == true => {
+            let mut lines = vec![text("file"), text("notice")];
+            lines.extend(data["questions"].as_array().into_iter().flatten().filter_map(|q| q["ask"].as_str().map(str::to_owned)));
+            lines.extend([text("omitted"), text("next")]);
+            lines.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+        }
         "GIS_FORM_DRAFT" => format!("{} {} · {} {}", tr("Formulier geschreven:", "Form written:"), text("file"), count("questions"), tr("vragen open", "questions open")),
         "GIS_FORM_CHECK" => format!("{} {} · {}", text("form"), if data["stamped"] == true { tr("klopt; de controle staat in het formulier", "holds; the check is written in the form") } else { tr("klopt, en de waarden zijn dezelfde als de controleur zag; het formulier is niet veranderd", "holds, and the values are the same as the checker saw; the form was not changed") }, text("checked_by"))
             + &data["worth_knowing"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|said| format!(". {}", said.trim_end_matches('.'))).collect::<String>()
@@ -2196,6 +2227,7 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
                 if l["looked"] == "around-the-sample" { tr(" objecten rond het voorbeeld", " objects around the sample") } else { tr(" objecten in de hele laag", " objects in the whole layer") })).collect::<String>()
             + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved"))
+            + &if data["personal"] == true { format!(" · {}", text("notice")) } else { String::new() }
             + &if count("reads_from") == 0 { String::new() } else { format!(". {} {}", tr("Het leest van:", "It reads from:"), data["reads_from"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")) },
         "GIS_FORM_FILE" => format!("{} {} {}. {}", text("form"), tr("leest op deze computer", "reads on this computer"), text("reads_own_file"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_ALLOW" => format!("{} {} {}. {}", text("form"), tr("mag op deze computer lezen van", "may read, on this computer, from"), text("may_read"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
@@ -2203,7 +2235,7 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
         "GIS_FORM_PAGE" => format!("{} {} {}", data["characters"], tr("tekens van", "characters from"), text("url")),
         "GIS_FORM_LIST" => {
             let (own, supplied): (Vec<&Json>, Vec<&Json>) = data.as_array().into_iter().flatten().partition(|kept| kept["file"].is_string());
-            let named: Vec<String> = own.iter().filter_map(|kept| Some(format!("{}{}", kept["form"].as_str()?, if kept["finished"] == true { "" } else { tr(" (niet af)", " (not finished)") }))).collect();
+            let named: Vec<String> = own.iter().filter_map(|kept| Some(format!("{}{}{}", kept["form"].as_str()?, if kept["personal"] == true { format!(" ({})", Form::personal_mark()) } else { String::new() }, if kept["finished"] == true { "" } else { tr(" (niet af)", " (not finished)") }))).collect();
             format!("{} {}. {} {}", tr("Eigen bronnen:", "Own sources:"), if named.is_empty() { tr("nog geen", "none yet").to_owned() } else { named.join(", ") }, supplied.len(), tr("bronnen komen met het programma mee", "sources come with the program"))
         }
         _ => verb.to_owned(),

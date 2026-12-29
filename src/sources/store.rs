@@ -162,7 +162,13 @@ pub fn from_file(path: &Path) -> Result<Form, String> {
 
 pub fn pointed_at(path: &Path) -> Result<(Form, Option<String>), String> {
     let (form, text) = read_with_its_kinds(path)?;
-    let said = crate::sources::forms::why_not_checked(&form, &text).map(|why| format!("{} · {}. {why}", form.id, tr("door jou aangewezen, niet nagekeken", "pointed at by you, not checked")));
+    if form.personal {
+        if let Some(why) = why_not_finished(&form, &text, true) {
+            return Err(why);
+        }
+        return Ok((form, None));
+    }
+    let said = crate::sources::forms::why_not_checked(&form, &text).map(|why| format!("{} · {}. {why}", form.id, Form::personal_mark()));
     Ok((form, said))
 }
 
@@ -222,6 +228,9 @@ fn revision_after(before: Option<&Form>, form: &Form) -> u32 {
 fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result<(Saved, bool), String> {
     let here = kinds();
     let before = std::fs::read_to_string(&path).ok().and_then(|text| form_file::stored(&text, &here).ok());
+    if form.personal && (is_shipped(&form.id) || path.exists() && before.as_ref().is_none_or(|old| !old.personal)) {
+        return Err(format!("{} · {}", form.id, tr("kies een andere naam voor je persoonlijke bron", "choose another name for your personal source")));
+    }
     let (settled, mut said) = settle(form, &here, before.as_slice())?;
     let revision = if finished { revision_after(before.as_ref(), &settled) } else { form.revision };
     if revision != form.revision {
@@ -236,10 +245,12 @@ fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result
     Ok((Saved { form: Form { revision, ..if as_written { form.clone() } else { settled } }, path, kinds, said }, as_written))
 }
 
-pub(super) fn save_checked(form: &Form, text: &str) -> Result<Saved, String> {
+pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
     let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
     if as_written {
         write_bytes(&saved.path, text.as_bytes())?;
+    } else if saved.form.personal {
+        write(&saved.path, &saved.form)?;
     } else {
         saved.form.check.get_or_insert_default().kinds = saved.form.digests_of_its_kinds();
         let mut document = serde_json::to_value(&saved.form).map_err(|e| e.to_string())?;

@@ -1222,6 +1222,10 @@ impl Meaning {
         self.series_behind(self.properties.get(property)?.from.as_deref()?)
     }
 
+    pub fn withheld(&self, form: &Form) -> BTreeSet<String> {
+        if form.personal { self.contradicted.keys().cloned().collect() } else { self.unproven() }
+    }
+
     pub fn unproven(&self) -> BTreeSet<String> {
         self.claims().into_iter().filter(|c| !self.evidence.get(c).is_some_and(Evidence::holds) || self.contradicted.contains_key(c)).collect()
     }
@@ -1428,6 +1432,8 @@ pub struct Form {
     pub use_answered_by: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_file: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub personal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<Key>,
     pub technique: String,
@@ -1759,20 +1765,32 @@ impl Form {
         Some(format!("{} {person} {}", tr("Gebruik niet vastgesteld uit de voorwaarden van de leverancier;", "Use not established from the supplier's terms;"), tr("staat ervoor in.", "answers for it.")))
     }
 
+    pub fn personal_mark() -> &'static str {
+        tr("door jou aangewezen, niet nagekeken", "pointed at by you, not checked")
+    }
+
+    fn marked(&self, credit: String) -> String {
+        if !self.personal {
+            return credit;
+        }
+        let name = if credit.trim().is_empty() { &self.id } else { &credit };
+        format!("{name} · {}", Self::personal_mark())
+    }
+
     pub fn credit(&self) -> String {
         self.credit_at(&chrono::Utc::now().to_rfc3339())
     }
 
     pub fn credit_at(&self, fetched: &str) -> String {
-        self.attribution.replace("{year}", fetched.get(..4).unwrap_or_default())
+        self.marked(self.attribution.replace("{year}", fetched.get(..4).unwrap_or_default()))
     }
 
     pub fn credit_of_any_year(&self) -> String {
         if !self.attribution.contains("{year}") {
-            return self.attribution.clone();
+            return self.marked(self.attribution.clone());
         }
         let words = self.attribution.replace("{year}", " ").split_whitespace().collect::<Vec<_>>().join(" ");
-        words.replace(" ,", ",").trim_matches([' ', ',', '-', '·']).to_owned()
+        self.marked(words.replace(" ,", ",").trim_matches([' ', ',', '-', '·']).to_owned())
     }
 
     pub fn licence_said(&self) -> String {
@@ -1781,6 +1799,9 @@ impl Form {
             if !words.is_empty() && !said.contains(&words) {
                 said.push(words);
             }
+        }
+        if self.personal && said.is_empty() {
+            return tr("licentie onbekend", "licence unknown").into();
         }
         said.join(" · ")
     }
@@ -1794,6 +1815,9 @@ impl Form {
     }
 
     pub fn terms_note(&self) -> Option<String> {
+        if self.personal {
+            return Some(format!("{} · {}", self.credit(), self.licence_said()));
+        }
         if self.own_file || self.answered_for().is_some() {
             return None;
         }
@@ -1963,7 +1987,10 @@ impl Form {
                 }
             }
         }
-        if self.attribution.trim().is_empty() && !self.own_file {
+        if self.personal && self.check.is_some() {
+            p.add("check", Self::personal_mark(), tr("laat check weg bij een persoonlijk formulier", "leave out check on a personal form"));
+        }
+        if self.attribution.trim().is_empty() && !self.own_file && !self.personal {
             p.add("attribution", tr("leeg", "empty"), tr("de bronvermelding zoals de leverancier die vraagt", "the credit line the supplier asks for"));
         }
         if self.credit().contains(['{', '}']) {
@@ -1997,6 +2024,9 @@ impl Form {
         self.check_alternatives(&mut p);
         let of_the_layers = self.layers.iter().enumerate().filter_map(|(at, layer)| Some((format!("layers[{at}].meaning"), layer.meaning.as_ref()?)));
         for (at, meaning) in self.meaning.iter().map(|meaning| ("meaning".to_owned(), meaning)).chain(of_the_layers) {
+            if self.personal && (meaning.identity == Identity::StableAcrossDeliveries || meaning.complete == Complete::Yes) {
+                p.add(at.clone(), Self::personal_mark(), tr("laat identity en complete op unknown", "leave identity and complete at unknown"));
+            }
             for (claim, _) in meaning.evidence.iter().filter(|(claim, evidence)| evidence.place() == Some(Place::Sample) && !is_about_writing_a_date(claim)) {
                 p.add(format!("{at}.evidence.{claim}.at"), "sample", tr("alleen voor properties.<naam>.date: hoe een datum geschreven is, kan het voorbeeld zelf laten zien; voor de rest de woorden van de leverancier: layer, field <naam> of page <https://…>", "only for properties.<name>.date: the sample itself can show how a date is written; for the rest the supplier's words: layer, field <name> or page <https://…>"));
             }
@@ -2101,6 +2131,21 @@ impl Form {
             let at = self.meaning_at(index);
             if self.has_passing_ids(&layer.name) && self.meaning(&layer.name).is_some_and(|m| m.identity == Identity::StableAcrossDeliveries) {
                 p.add(format!("{at}.identity"), format!("stable_across_deliveries {} \"{OWN_ID}\"", tr("bij", "with")), tr("unique_in_delivery: deze dienst geeft elke rij een nieuw nummer zodra de leverancier de dataset vervangt", "unique_in_delivery: this service gives every row a new number once the supplier replaces the dataset"));
+            }
+            if self.personal && matches!(self.delivery, Delivery::Heights | Delivery::Points) {
+                if let Some(meaning) = self.meaning(&layer.name) {
+                    if let Some(height) = meaning.properties.get("height") {
+                        if height.unit.is_none() {
+                            p.add(format!("{at}.properties.height.unit"), tr("ontbreekt", "missing"), tr("de eenheid van de hoogte", "the unit of the heights"));
+                        }
+                        if height.datum.is_none() {
+                            p.add(format!("{at}.properties.height.datum"), tr("ontbreekt", "missing"), tr("de EPSG-code van het hoogtepeil", "the EPSG code of the height datum"));
+                        }
+                    }
+                    if self.delivery == Delivery::Heights && meaning.model.is_none() {
+                        p.add(format!("{at}.model"), tr("ontbreekt", "missing"), tr("ground voor de grond of surface voor de bovenkant", "ground for bare ground or surface for the top"));
+                    }
+                }
             }
             match (self.delivery, self.meaning(&layer.name)) {
                 (Delivery::Objects, Some(meaning)) => check_objects(&at, meaning, &self.kinds, known, &mut p),

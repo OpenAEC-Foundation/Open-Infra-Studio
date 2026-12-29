@@ -264,7 +264,9 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     let seen = seen.ok_or_else(|| failed(format!("{} {}.{there}", tr("De leverancier heeft niets in", "The supplier has nothing in"), as_given(&area))))?;
     let of_the_layer = spot.catalogue.as_ref().filter(|catalogue| catalogue.is_a_layer).and_then(|catalogue| catalogue.title.as_deref());
     let of_the_file = described.title.rsplit('/').next().filter(|title| !title.is_empty()).unwrap_or(&described.name);
-    form.id = store::free(&draft::slug(of_the_layer.unwrap_or(of_the_file)));
+    let name = of_the_layer.unwrap_or(of_the_file);
+    form.name.entry("en".into()).or_insert_with(|| name.to_owned());
+    form.id = store::free(&draft::slug(name));
     if let Some(id) = args.str("FORM") {
         if store::is_shipped(id) {
             return Err(failed(format!("{id} · {} FORM={}", tr("deze bron zit al in het programma; geef het nieuwe formulier een eigen naam, bijvoorbeeld", "this source already comes with the program; give the new form a name of its own, such as"), store::free(id))));
@@ -282,7 +284,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     if form.delivery == Delivery::Image {
         image_draft::from_owner(&mut form, &owner);
     }
-    let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier);
+    let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier).filter(|earlier| !form.personal || earlier.personal && earlier.url == form.url);
     let existing_terms = earlier.as_ref().and_then(|earlier| earlier.terms.clone());
     let needs_terms = existing_terms.is_none();
     form.terms = existing_terms.or(form.terms);
@@ -317,8 +319,12 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         asks(&mut form, &seen, &described);
         form.questions.push(question("check.expect.values", tr("Zoek voor drie plekken in check.sample de hoogte op langs een andere weg dan dit programma, zoals de kaart van de leverancier, en zet ze in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <hoogte in meters>, \"tolerance\": 0.05}. De plek staat in het stelsel van check.sample.", "Look up the height at three places within check.sample by another way than this program, such as the supplier's own viewer, and put them in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <height in metres>, \"tolerance\": 0.05}. The place is in the system of check.sample."), Vec::new()));
     }
-    form.check = Some(Check { sample: Some(lays_out(&area, &own).map_err(failed)?), ..Check::default() });
+    let sample = lays_out(&area, &own).map_err(failed)?;
+    if !form.personal {
+        form.check = Some(Check { sample: Some(sample.clone()), ..Check::default() });
+    }
     draft::finish_search(&mut form);
+    super::personal::prepare(&mut form, &[]);
     let store::Saved { form, path, .. } = store::keep(&form).map_err(failed)?;
     Ok(json!({
         "form": form.id,
@@ -331,13 +337,14 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         "questions": form.questions,
         "meaning": form.meaning,
         "terms_first": terms_seen(&described, &owner, dataset),
-        "sample": {"area": form.check.as_ref().and_then(|check| check.sample.as_ref()), "says": seen.says, "classes": seen.classes},
+        "personal": form.personal, "notice": form.terms_note(),
+        "sample": {"area": sample, "says": seen.says, "classes": seen.classes},
         "delivery": form.delivery,
         "subject": form.subject,
         "finest": form.finest,
         "attribution": form.attribution,
         "coverage": form.coverage,
         "kind": tr("niet nodig voor beelden, hoogtes en puntenwolken", "not needed for images, heights or point clouds"),
-        "next": "edit the file; then >GIS_FORM_CHECK FORM=<id> BY=<somebody else>",
+        "next": super::personal::next(&form),
     }))
 }

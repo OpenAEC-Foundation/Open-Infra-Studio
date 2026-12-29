@@ -60,6 +60,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         reading: 0,
         read_from: spot.own.clone().map_or_else(|| ReadFrom::typed(up_to), ReadFrom::Picked),
         own_file: false,
+        personal: false,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,

@@ -12,7 +12,7 @@ use crate::gis::site::envelope;
 use crate::lang::{tr, tr_format};
 use crate::sources::detail::{size, strips, Detail, Unit, Why};
 use crate::sources::fetch::{Area, Fault, Heard, Server};
-use crate::sources::form::{self, Delivery, Form, Layer, Meaning, Model};
+use crate::sources::form::{self, Delivery, Form, Layer, Model};
 use crate::sources::{apart, store};
 
 pub(crate) const SIDE: usize = 2000;
@@ -487,7 +487,7 @@ impl Ground {
         let crs = form.crs.clone().unwrap_or_else(|| coverage.crs());
         crs::ensure(&crs)?;
         let meaning = form.meaning(&layer.name);
-        let unproven = meaning.map(Meaning::unproven).unwrap_or_default();
+        let unproven = meaning.map(|m| m.withheld(form)).unwrap_or_default();
         let measured = meaning.map(|m| m.evidence.iter().filter(|(c, e)| e.measured.is_some() && !unproven.contains(*c)).map(|(c, _)| c.clone()).collect()).unwrap_or_default();
         let height = meaning.and_then(|m| m.properties.get("height"));
         let unit_known = !unproven.contains("properties.height.unit");

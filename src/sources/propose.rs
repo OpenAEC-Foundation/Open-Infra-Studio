@@ -35,7 +35,7 @@ impl Said {
     }
 }
 
-fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], said: &Said, strict: bool) -> (u32, Vec<String>) {
+fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], said: &Said) -> (u32, Vec<String>) {
     let heads: Vec<&String> = own.iter().filter_map(|g| g.first()).collect();
     let rival = others.iter().any(|other| {
         let theirs: Vec<&Vec<String>> = other.iter().filter(|g| g.first().is_some_and(|h| !heads.contains(&h))).collect();
@@ -46,24 +46,22 @@ fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], s
     }
     let mut total: u32 = 0;
     let mut why = Vec::new();
-    let mut met = 0;
     for group in own {
         let kept = said.meets(group);
-        met += usize::from(!kept.is_empty());
+        if kept.is_empty() {
+            return (0, Vec::new());
+        }
         for (s, points) in kept {
             total += points;
             why.push(s);
         }
-    }
-    if met < own.len() {
-        total = if strict { 0 } else { total.saturating_sub(1) };
     }
     (total, why)
 }
 
 fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, fields: &[Field], shared: &[String]) -> bool {
     let shares_a_word = other.iter().flatten().any(|word| own.iter().flatten().any(|o| o == word));
-    let fits = |field: &Field| score(other, &[], &[], &Said::of(field, shared), true).0;
+    let fits = |field: &Field| score(other, &[], &[], &Said::of(field, shared)).0;
     let here = fits(field);
     !shares_a_word && fields.iter().any(|f| f.name != field.name && fits(f) > here)
 }
@@ -71,9 +69,13 @@ fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, 
 fn property_score(kind: &Kind, name: &str, field: &Field, fields: &[Field], shared: &[String]) -> (u32, Vec<String>) {
     let Some(property) = kind.property(name) else { return (0, Vec::new()) };
     let own = property.groups(name);
+    let said = Said::of(field, shared);
+    if property.quantity.is_some() && ["source", "quelle", "bron", "code", "herkunft", "origine"].iter().any(|key| said.joined.contains(key)) {
+        return (0, Vec::new());
+    }
     let others: Vec<Vec<Vec<String>>> = kind.properties.iter().filter(|(n, _)| n.as_str() != name).map(|(n, p)| p.groups(n))
         .filter(|other| !at_home_elsewhere(other, &own, field, fields, shared)).collect();
-    score(&own, &others, &property.against, &Said::of(field, shared), false)
+    score(&own, &others, &property.against, &said)
 }
 
 fn shared_words(fields: &[Field]) -> Vec<String> {
@@ -147,7 +149,7 @@ pub fn relation(kind: &Kind, role: &str, fields: &[Field], taken: &[&str]) -> Op
     let mut ranked: Vec<(u32, usize, &Field, Vec<String>)> = fields.iter()
         .filter(|f| !taken.contains(&f.name.as_str()))
         .map(|f| {
-            let (s, why) = score(&own, &others, &[], &Said::of(f, &shared), true);
+            let (s, why) = score(&own, &others, &[], &Said::of(f, &shared));
             (s, f.name.len(), f, why)
         })
         .collect();
@@ -214,8 +216,8 @@ pub fn identifier(fields: &[Field], features: &[Json], own: Option<&str>) -> Opt
     let named = |f: &&Field| tokens(&f.name).iter().any(|t| matches!(t.as_str(), "id" | "identifiant" | "identifier" | "identificador" | "guid" | "uuid" | "gml"));
     let suffixed = |f: &&Field| tokens(&f.name).iter().any(|t| t.len() > 2 && t.ends_with("id") && !matches!(t.as_str(), "objectid" | "oid" | "fid"));
     let counter = |f: &&Field| tokens(&f.name).iter().any(|t| matches!(t.as_str(), "fid" | "objectid" | "oid")) || own == Some(f.name.as_str());
-    let found = fields.iter().filter(|f| named(f) && !counter(f)).find(|f| unique(&f.name)).or_else(|| fields.iter().filter(|f| suffixed(f) && !counter(f)).find(|f| unique(&f.name)));
-    if let Some(found) = found {
+    let mut candidates = fields.iter().filter(|f| (named(f) || suffixed(f)) && !counter(f) && unique(&f.name));
+    if let (Some(found), None) = (candidates.next(), candidates.next()) {
         return Some(Proposal {
             field: found.name.clone(),
             why: tr("de naam zegt dat het een nummer is en elke waarde komt één keer voor in het voorbeeld", "the name says it is an identifier and each value occurs once in the sample").into(),

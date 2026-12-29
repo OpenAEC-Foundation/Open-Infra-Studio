@@ -14,6 +14,7 @@ mod ground_draft;
 pub mod heights;
 pub mod image;
 mod image_draft;
+mod personal;
 pub mod kind_help;
 pub mod measure;
 pub mod meaning;
