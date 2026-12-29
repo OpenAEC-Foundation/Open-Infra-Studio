@@ -85,13 +85,7 @@ pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>,
     match found.filter(|code| crs::is_geographic(code) != in_a_projection) {
         Some(code) if counts_as_stated(&code) => Ok(Some(code)),
         Some(code) => Err(unresolved(Some(files::in_another_unit(&crs::known(&code).map_or(code, |known| known.name))))),
-        None => {
-            if let Some(name) = names.first() {
-                let codes = crs::codes_for_name(name);
-                if codes.len() > 1 { return Err(Unresolved::ambiguous(name, codes)); }
-            }
-            Err(unresolved(names.first().map(|name| readable(name))))
-        }
+        None => Err(unresolved(names.first().map(|name| readable(name)))),
     }
 }
 

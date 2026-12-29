@@ -190,8 +190,7 @@ impl GeoLocation {
 pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
     let code = epsg_from_definition(&g.definition).ok_or_else(|| {
         let name = g.definition.split_once("CoordinateSystem id=\"").and_then(|(_, id)| id.split('"').next()).unwrap_or(&g.definition);
-        let said = super::files::named_system(name).err().unwrap_or_else(|| super::files::Unresolved::named(Some(name.to_string()), None));
-        said.reason("GEODATA")
+        super::files::Unresolved::named(Some(name.to_string()), None).reason("GEODATA")
     })?;
     crs::ensure(&code)?;
     let tilt = g.north[0].atan2(g.north[1]).abs();

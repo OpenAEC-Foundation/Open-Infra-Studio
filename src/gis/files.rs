@@ -263,7 +263,9 @@ pub struct Unresolved {
 impl Unresolved {
     pub(crate) fn named(name: Option<String>, metres_per_unit: Option<f64>) -> Unresolved {
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| tr("een eigen stelsel zonder naam", "an own system without a name").to_owned());
-        Unresolved { name, metres_per_unit, ..Default::default() }
+        let mut candidates = crs::codes_for_name(&name);
+        if candidates.len() < 2 { candidates.clear(); }
+        Unresolved { name, metres_per_unit, candidates, ..Default::default() }
     }
 
     pub(crate) fn ambiguous(name: &str, candidates: Vec<&'static str>) -> Self {
@@ -317,10 +319,6 @@ pub(crate) fn system_said(wkt: &str) -> Option<Unresolved> {
     if said.code.as_deref() == Some(NONE) {
         return None;
     }
-    if let Some(name) = &said.name {
-        let candidates = crs::codes_for_name(name);
-        if candidates.len() > 1 { return Some(Unresolved::ambiguous(name, candidates)); }
-    }
     let name = said.name.filter(|name| !name.trim().is_empty()).map(|name| told_apart(wkt, name));
     Some(Unresolved::named(name, super::wkt::metres_per_unit(wkt)))
 }
@@ -343,14 +341,7 @@ pub(crate) fn named_system(name: &str) -> Statement {
     match code.as_deref() {
         Some(code) if crs::known(code).is_some() => Ok(Some(code.to_owned())),
         _ if name.contains('[') => system_said(name).map_or(Ok(None), Err),
-        _ => {
-            let candidates = crs::codes_for_name(name);
-            if candidates.len() > 1 {
-                Err(Unresolved::ambiguous(name, candidates))
-            } else {
-                Err(Unresolved::named(Some(name.to_owned()), None))
-            }
-        }
+        _ => Err(Unresolved::named(Some(name.to_owned()), None)),
     }
 }
 
