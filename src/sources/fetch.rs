@@ -775,6 +775,7 @@ pub struct Server<'a> {
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
     heard: RefCell<Option<Heard>>,
+    silent_pages: RefCell<HashMap<String, Fault>>,
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
@@ -820,6 +821,7 @@ impl<'a> Server<'a> {
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
             heard: RefCell::new(None),
+            silent_pages: RefCell::default(),
         }
     }
 
@@ -1185,7 +1187,12 @@ impl<'a> Server<'a> {
             }
             attempt += 1;
             if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
-                return Err(error.into());
+                let silent = error.unanswered && error.silence > LONGEST_SILENCE_WORTH_REPEATING;
+                let fault = Fault::from(error);
+                if let Some(host) = http::origin(url).filter(|_| silent) {
+                    self.silent_pages.borrow_mut().insert(host, fault.clone());
+                }
+                return Err(fault);
             }
             self.wait(Duration::from_millis(250 << attempt))?;
         }
@@ -1294,7 +1301,11 @@ impl<'a> Server<'a> {
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))
+        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
+        if let Some(fault) = http::origin(&to).and_then(|host| self.silent_pages.borrow().get(&host).cloned()) {
+            return Err(fault);
+        }
+        Ok(to)
     }
 }
 
