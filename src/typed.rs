@@ -71,17 +71,17 @@ struct MayRead {
     answered: bool,
 }
 
-const KEYS_STILL_MEANT_FOR_THE_DRAWING: Duration = Duration::from_millis(1500);
+const INPUT_STILL_MEANT_FOR_THE_DRAWING: Duration = Duration::from_millis(1500);
 
 enum Unsettled {
     OpensWhenTheDrawingIsFree,
-    ClosedWithoutAnAnswer { asked: Waiting, tab: u64 },
+    ClosedWithoutAnAnswer(Waiting),
 }
 
-static UNSETTLED: Mutex<Option<Unsettled>> = Mutex::new(None);
+static UNSETTLED_IN_TAB: Mutex<Option<(u64, Unsettled)>> = Mutex::new(None);
 
-fn unsettled(now: Option<Unsettled>) -> Option<Unsettled> {
-    std::mem::replace(&mut UNSETTLED.lock().unwrap_or_else(PoisonError::into_inner), now)
+fn unsettled(now: Option<(u64, Unsettled)>) -> Option<(u64, Unsettled)> {
+    std::mem::replace(&mut UNSETTLED_IN_TAB.lock().unwrap_or_else(PoisonError::into_inner), now)
 }
 
 pub fn ask_whether_it_may_read(host: &mut dyn HostApi, asked: Waiting) {
@@ -98,7 +98,7 @@ pub fn put_the_question_on_screen() {
         return;
     }
     let Some(target) = bridge::target() else { return };
-    unsettled(Some(Unsettled::OpensWhenTheDrawingIsFree));
+    unsettled(Some((target.tab_id, Unsettled::OpensWhenTheDrawingIsFree)));
     std::thread::spawn(move || bridge::with_command_context(target, None, None, have_the_host_tell_that_the_drawing_is_free));
 }
 
@@ -108,18 +108,25 @@ fn have_the_host_tell_that_the_drawing_is_free() {
 
 pub fn notice(host: &mut dyn HostApi, notification: &HostNotification) {
     let HostNotification::CommandStateChanged { tab_id, command } = notification else { return };
-    match (unsettled(None), command) {
-        (Some(Unsettled::OpensWhenTheDrawingIsFree), None) => {
+    let (tab, left) = match unsettled(None) {
+        Some((tab, left)) if tab == *tab_id => (tab, left),
+        elsewhere => {
+            unsettled(elsewhere);
+            return;
+        }
+    };
+    match (left, command) {
+        (Unsettled::OpensWhenTheDrawingIsFree, None) => {
             if let Some(asked) = routes::waiting_for_a_yes().pop() {
                 open(host, asked, true);
             }
         }
-        (Some(Unsettled::ClosedWithoutAnAnswer { asked, tab }), None) if tab == *tab_id => refuse(&asked),
-        (Some(Unsettled::ClosedWithoutAnAnswer { tab, .. }), Some(_)) if tab == *tab_id => {
+        (Unsettled::ClosedWithoutAnAnswer(asked), None) => refuse(&asked),
+        (Unsettled::ClosedWithoutAnAnswer(_), Some(_)) => {
             bridge::post_info(tr("De vraag of het formulier daar mag lezen, wacht nog: typ GIS_FORM_ALLOW.", "The question whether the form may read there still waits: type GIS_FORM_ALLOW."));
         }
-        (later, _) => {
-            unsettled(later);
+        (Unsettled::OpensWhenTheDrawingIsFree, Some(_)) => {
+            unsettled(Some((tab, Unsettled::OpensWhenTheDrawingIsFree)));
         }
     }
 }
@@ -130,12 +137,12 @@ fn refuse(asked: &Waiting) {
 }
 
 impl MayRead {
-    fn may_be_answered_by_a_stray_key(&self) -> bool {
-        self.came_by_itself && self.opened.elapsed() < KEYS_STILL_MEANT_FOR_THE_DRAWING
+    fn came_too_recently_to_be_answered(&self) -> bool {
+        self.came_by_itself && self.opened.elapsed() < INPUT_STILL_MEANT_FOR_THE_DRAWING
     }
 
     fn refused(&mut self) -> CommandStep {
-        if self.may_be_answered_by_a_stray_key() {
+        if self.came_too_recently_to_be_answered() {
             return CommandStep::NeedPoint;
         }
         self.answered = true;
@@ -147,10 +154,11 @@ impl MayRead {
 impl Drop for MayRead {
     fn drop(&mut self) {
         if !self.answered {
-            unsettled(Some(match self.may_be_answered_by_a_stray_key() {
+            let left = match self.came_too_recently_to_be_answered() {
                 true => Unsettled::OpensWhenTheDrawingIsFree,
-                false => Unsettled::ClosedWithoutAnAnswer { asked: self.asked.clone(), tab: self.tab },
-            }));
+                false => Unsettled::ClosedWithoutAnAnswer(self.asked.clone()),
+            };
+            unsettled(Some((self.tab, left)));
         }
     }
 }
@@ -175,6 +183,9 @@ impl InteractiveCommand for MayRead {
 
     fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
         let DialogResponse::Submitted(_) = response else { return self.refused() };
+        if self.came_too_recently_to_be_answered() {
+            return CommandStep::NeedPoint;
+        }
         self.answered = true;
         match self.asked.allowed() {
             Ok(says) => bridge::push_info(&says),
