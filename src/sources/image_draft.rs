@@ -66,7 +66,7 @@ pub(super) fn classify(args: &Args, form: &mut Form, offered: &Offered, pixels: 
             None if p.bits == 8 && relief => false,
             None if p.vertical => true,
             None if p.bits <= 8 && aerial => false,
-            None if p.bits > 8 && elevation && !relief => true,
+            None if p.bits > 8 && elevation => true,
             None => return Err(ask().into()),
         },
         Some(_) if wanted.is_none() => return Err(ask().into()),

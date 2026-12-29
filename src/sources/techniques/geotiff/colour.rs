@@ -7,8 +7,19 @@ use tiff::ColorType;
 
 use crate::lang::tr;
 
-pub(crate) fn unsupported(kind: impl std::fmt::Display) -> String {
+fn unsupported(kind: impl std::fmt::Display) -> String {
     crate::lang::tr_format!("deze TIFF heeft een indeling die nog niet gelezen wordt ({kind}); sla een foto of kaart op als RGB- of grijs-TIFF met 8 bits per kleur, en hoogten als Float32-TIFF met één band", "this TIFF has a layout that cannot be read yet ({kind}); save a photo or map as an RGB or grey TIFF with 8 bits per colour, and heights as a Float32 TIFF with one band")
+}
+
+pub(crate) fn too_large(w: u32, h: u32) -> String {
+    crate::lang::tr_format!("deze TIFF is te groot om in één keer te lezen ({w} bij {h} pixels); knip hem in een GIS-programma in delen of maak de pixels groter", "this TIFF is too large to read at once ({w} by {h} pixels); cut it into parts in a GIS program or make the pixels larger")
+}
+
+pub(crate) fn read_fault(e: tiff::TiffError, w: u32, h: u32) -> String {
+    match e {
+        tiff::TiffError::LimitsExceeded => too_large(w, h),
+        other => fault(other),
+    }
 }
 
 fn fault(e: tiff::TiffError) -> String {
@@ -132,8 +143,8 @@ impl Colours {
         let bands = usize::from(self.kind.num_samples());
         let bits = usize::from(self.kind.bit_depth());
         let row = (w as usize * bits).div_ceil(8);
-        let plane = row.checked_mul(h as usize).filter(|n| *n <= super::LARGEST_STRIP as usize / bands).ok_or_else(|| unsupported(format!("{w}×{h}")))?;
         let (width, height) = dec.dimensions().map_err(fault)?;
+        let plane = row.checked_mul(h as usize).filter(|n| *n <= super::LARGEST_STRIP as usize / bands).ok_or_else(|| too_large(width, height))?;
         let (tw, th) = dec.chunk_dimensions();
         let per_plane = width.div_ceil(tw).checked_mul(height.div_ceil(th)).ok_or_else(|| unsupported("TIFF"))?;
         let mut values = Vec::new();
@@ -142,7 +153,7 @@ impl Colours {
             let mut samples = match dec.read_chunk(number) {
                 Ok(DecodingResult::U8(data)) => data,
                 Ok(_) => return Err(unsupported(format!("{:?}", self.kind))),
-                Err(e) => self.indices(dec, index, at).ok_or_else(|| fault(e))?,
+                Err(e) => self.indices(dec, index, at).ok_or_else(|| read_fault(e, width, height))?,
             };
             let used = if self.apart { plane } else { plane * bands };
             if samples.len() < used {
@@ -161,12 +172,12 @@ impl Colours {
                 let start = i / w as usize * row;
                 let most = 255u8 >> (8 - bits);
                 let number = values[start + at / 8] >> (8 - bits - at % 8) & most;
+                if Some(f64::from(number)) == self.nodata {
+                    return Ok([0; 4]);
+                }
                 if self.palette.is_empty() {
                     let shade = number * (255 / most);
                     return Ok([shade, shade, shade, 255]);
-                }
-                if Some(f64::from(number)) == self.nodata {
-                    return Ok([0; 4]);
                 }
                 let &[r, g, b] = self.palette.get(usize::from(number)).ok_or_else(no_palette)?;
                 return Ok([r, g, b, 255]);
@@ -192,7 +203,7 @@ impl Colours {
         if self.kind == ColorType::Gray(8) && self.palette.is_empty() {
             let mut visible = image.pixels().filter(|p| p[3] > 0).map(|p| p[0]);
             if visible.next().is_some_and(|first| first <= 15 && visible.clone().all(|v| v <= 15) && visible.any(|v| v != first)) {
-                return Err(no_palette());
+                return Err(tr("Dit gebied bevat alleen grijswaarden van 0 tot 15. Kies bij een donkere foto een groter gebied. Vraag voor een klassenkaart om een kleurentabel of een RGB-versie.", "This area contains only grey values from 0 to 15. For a dark photo, choose a larger area. For a map of classes, ask for a colour table or an RGB version.").into());
             }
         }
         Ok(image)

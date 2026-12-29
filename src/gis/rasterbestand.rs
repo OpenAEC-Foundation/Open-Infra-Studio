@@ -67,7 +67,7 @@ type Statement = Result<Option<String>, Unresolved>;
 fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>, settled: impl FnOnce(Statement) -> Result<Option<String>, String>) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     use tiff::tags::{SampleFormat, Tag};
-    use geotiff::colour::{Colours, unsupported};
+    use geotiff::colour::{Colours, read_fault, too_large};
     use tiff::ColorType;
     let err = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     turn_bits_stored_lowest_first(&mut bytes).map_err(err)?;
@@ -82,9 +82,8 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
         None => placed_beside(w, h)?.ok_or(tr("GeoTIFF zonder georeferentie (geen tiepoint of transformatie); een world file (.tfw) helpt", "GeoTIFF without georeference (no tie point or transformation); a world file (.tfw) helps"))?,
     };
     const MOST_PIXELS: u64 = 256 * 1024 * 1024;
-    let too_large = || crate::lang::tr_format!("deze TIFF is te groot om in één keer te lezen ({w} bij {h} pixels); knip hem in een GIS-programma in delen of maak de pixels groter", "this TIFF is too large to read at once ({w} by {h} pixels); cut it into parts in a GIS program or make the pixels larger");
     if u64::from(w) * u64::from(h) > MOST_PIXELS {
-        return Err(too_large());
+        return Err(too_large(w, h));
     }
     let heights = match dec.colortype() {
         Ok(ColorType::Gray(16 | 32 | 64)) => true,
@@ -96,11 +95,7 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
         let img = colours.whole(&mut dec)?;
         return Ok(Raster::Image { img, bbox, crs });
     }
-    let data = dec.read_image().map_err(|e| match e {
-        tiff::TiffError::LimitsExceeded => too_large(),
-        tiff::TiffError::UnsupportedError(kind) => unsupported(kind),
-        other => err(other),
-    })?;
+    let data = dec.read_image().map_err(|e| read_fault(e, w, h))?;
     let kept_as_half = matches!(data, DecodingResult::F16(_));
     let is_nodata = |v: f64| nodata.is_some_and(|n| v == n || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
     let v = geotiff::values(data)?;
