@@ -1731,9 +1731,9 @@ impl OpenInfra {
             "GIS_VEHICLES" | "GIS_LIBRARY" => open(host, ui::Tab::Library),
             "GIS_FILE" | "GIS_RASTER_IMPORT" => {
                 let (rest, last) = split_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
-                let (rest, nodata) = rest.rsplit_once(char::is_whitespace).and_then(|(path, option)| {
-                    let (key, value) = option.split_once('=')?;
-                    key.eq_ignore_ascii_case("NODATA").then(|| (path.trim_end(), Some(value.to_owned())))
+                let (rest, nodata) = rest.rsplit_once('=').and_then(|(left, value)| {
+                    let (path, key) = left.trim_end().rsplit_once(char::is_whitespace)?;
+                    (key.eq_ignore_ascii_case("NODATA") && !value.contains('"')).then(|| (path.trim_end(), Some(value.trim().to_owned())))
                 }).unwrap_or((rest, None));
                 let (arg, crs) = path_and_crs(rest);
                 let chosen = last.or(crs);
@@ -1827,7 +1827,7 @@ impl OpenInfra {
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                      bestanden: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving], \
-                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; GIS_FILE en GIS_RASTER_IMPORT bij hoogten: NODATA=0 voor lege nullen of NODATA=none om alle waarden te behouden, ook als het bestand iets anders zegt; \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; GIS_FILE en GIS_RASTER_IMPORT bij hoogterasters: NODATA=0 om ook nullen weg te laten, NODATA=none om alle getallen te behouden of NODATA=none;-9999 om alleen -9999 weg te laten; \
                      import verwijderen: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias.",
                         "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
                      quick: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
@@ -1845,7 +1845,7 @@ impl OpenInfra {
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=degrees] [PAD=x,y;x,y] (selected line or points); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                      files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description], \
-                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; for height grids with GIS_FILE or GIS_RASTER_IMPORT use NODATA=0 for empty zeros or NODATA=none to keep every value, overriding the file; \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; for height grids with GIS_FILE or GIS_RASTER_IMPORT use NODATA=0 to exclude zeros too, NODATA=none to keep all numbers or NODATA=none;-9999 to exclude only -9999; \
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
                     ).to_string()];
                 if settings::things() {

@@ -603,10 +603,10 @@ NETWORK = {"P101", "P102", "P103", "P101-P102", "P102-P103"}
 def empty_cells_in_a_height_grid(root):
     path = root / "slope.asc"
     header = "ncols 6\nnrows 8\nxllcorner 155000\nyllcorner 463000\ncellsize 1\nNODATA_value -32768\n"
-    path.write_text(header + "-9999 2 3 4 5 6\n" * 8, encoding="ascii")
+    path.write_text(header + "-32768 -9999 2 3 4 5\n" * 4 + "0 0 2 3 4 5\n" * 4, encoding="ascii")
     with drawing(root, offline=True) as (send, command):
         command("GIS_SITE RD 155003 463004 100 100 ABSOLUUT", "site", part=None)
-        command(f'GIS_FILE "{path}"', "slope", part=None)
+        command(f'GIS_FILE "{path}" NODATA=0', "slope", part=None)
         saved = root / "contours.dxf"
         send("save", path=str(saved))
     lines = saved.read_text(encoding="latin-1").splitlines()
@@ -617,7 +617,7 @@ def empty_cells_in_a_height_grid(root):
             entity = value
         elif code.strip() == "38" and entity == "LWPOLYLINE":
             levels.append(float(value))
-    assert 4 in levels and all(2 <= level <= 6 for level in levels), levels
+    assert 4 in levels and all(2 <= level <= 5 for level in levels), levels
 
 
 def local_ground(root):

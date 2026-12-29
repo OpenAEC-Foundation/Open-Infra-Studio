@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -64,62 +64,70 @@ fn turn_bits_stored_lowest_first(bytes: &mut [u8]) -> tiff::TiffResult<()> {
 
 #[derive(Default)]
 struct EmptyCells {
-    explicit: bool,
+    replace: bool,
     values: Vec<f64>,
+    counts: BTreeMap<u64, usize>,
 }
 
 impl EmptyCells {
     fn from_command(option: Option<&str>) -> Result<Self, String> {
         let Some(option) = option else { return Ok(Self::default()) };
+        let mut parts = option.split(';').map(str::trim).peekable();
+        let replace = parts.next_if(|p| p.eq_ignore_ascii_case("none")).is_some();
         let mut values = Vec::new();
-        if !option.eq_ignore_ascii_case("none") {
-            for part in option.split(';') {
-                let Some(value) = part.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()) else {
-                    return Err(tr("Geef de lege waarde als getal, bijvoorbeeld NODATA=-9999, of gebruik NODATA=none om alle hoogten te behouden.", "Give the empty value as a number, for example NODATA=-9999, or use NODATA=none to keep all heights.").into());
-                };
-                values.push(value);
-            }
+        for part in parts {
+            let Some(value) = part.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()) else {
+                return Err(tr("Geef de lege waarde als getal, bijvoorbeeld NODATA=-9999, of gebruik NODATA=none om alle hoogten te behouden.", "Give the empty value as a number, for example NODATA=-9999, or use NODATA=none to keep all heights.").into());
+            };
+            values.push(value);
         }
-        Ok(Self { explicit: true, values })
+        Ok(Self { replace, values, ..Self::default() })
     }
 
     fn use_file_marker(&mut self, value: Option<f64>) {
-        if !self.explicit {
+        if !self.replace {
             self.values.extend(value);
         }
     }
 
-    fn mask_and_report(&mut self, z: &mut [f32], path: &Path, chosen: Option<&str>) -> String {
-        if self.explicit {
-            return String::new();
-        }
-        let markers = terrain::likely_empty(z);
-        if markers.is_empty() {
-            return String::new();
+    fn count(&mut self, value: f64, cells: usize) {
+        let key = if value == 0.0 { 0 } else if value.is_nan() { f64::NAN.to_bits() } else { value.to_bits() };
+        *self.counts.entry(key).or_default() += cells;
+    }
+
+    fn mask_and_report(&mut self, z: &mut [f32], path: &Path, chosen: Option<&str>, option: Option<&str>) -> String {
+        let mut zeros = 0;
+        if !self.replace {
+            for (marker, count) in terrain::likely_empty(z) {
+                if marker == 0.0 {
+                    zeros = count;
+                } else {
+                    for value in z.iter_mut().filter(|v| **v == marker) {
+                        *value = f32::NAN;
+                    }
+                    self.count(f64::from(marker), count);
+                }
+            }
         }
         let mut notes = Vec::new();
-        let mut zeros = 0;
-        for (marker, count) in markers {
-            if marker == 0.0 {
-                zeros = count;
-                continue;
-            }
-            for value in z.iter_mut().filter(|v| **v == marker) {
-                *value = f32::NAN;
-            }
-            self.values.push(f64::from(marker));
-            let value = if marker.abs() >= 1e30 { format!("{marker:e}") } else { marker.to_string() };
+        for (&bits, count) in &self.counts {
+            let marker = f64::from_bits(bits);
+            let value = match marker.abs() >= 1e30 {
+                true if f64::from(marker as f32) == marker => format!("{:e}", marker as f32),
+                true => format!("{marker:e}"),
+                false => marker.to_string(),
+            };
             notes.push(crate::lang::tr_format!("{count} cellen met waarde {value} als leeg gelezen.", "Treated {count} cells with value {value} as empty."));
         }
         let mut line = format!(">GIS_FILE \"{}\"", path.display());
         if let Some(code) = chosen {
             line.push_str(&format!(" {code}"));
         }
-        if !notes.is_empty() {
+        if self.counts.keys().any(|&bits| f64::from_bits(bits).is_finite()) {
             notes.push(crate::lang::tr_format!("Zijn dit echte hoogten? Lees alle waarden in met {line} NODATA=none", "Are these real heights? Keep all values with {line} NODATA=none"));
         }
         if zeros > 0 {
-            let other: String = self.values.iter().filter(|v| v.is_finite()).map(|v| format!(";{v:?}")).collect();
+            let other = option.map(|v| format!(";{v}")).unwrap_or_default();
             notes.push(crate::lang::tr_format!("{zeros} cellen zijn precies 0 en tellen mee als hoogte. Zijn ze leeg? Gebruik {line} NODATA=0{other}", "Kept {zeros} cells at exactly 0 as heights. If they are empty, use {line} NODATA=0{other}"));
         }
         notes.join("\n")
@@ -161,14 +169,21 @@ fn read_geotiff(mut bytes: Vec<u8>, empty: &mut EmptyCells, placed_beside: impl 
     let kept_as_half = matches!(data, DecodingResult::F16(_));
     let kept_as_single = matches!(data, DecodingResult::F32(_));
     empty.use_file_marker(nodata);
-    let is_nodata = |v: f64| empty.values.iter().any(|&n| v == n || (kept_as_single && v == f64::from(n as f32)) || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
     let v = geotiff::values(data)?;
     let [x0, y0, x1, y1] = bbox;
     let (cell, tall) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
     if (cell - tall).abs() * h as f64 > cell / 2.0 {
         return Err(crate::lang::tr_format!("dit hoogtemodel heeft cellen die niet vierkant zijn ({cell} bij {tall}); maak er in een GIS-programma eerst vierkante cellen van", "this elevation model has cells that are not square ({cell} by {tall}); resample it to square cells in a GIS program first"));
     }
-    let z = v.into_iter().map(|v| if !v.is_finite() || is_nodata(v) { f32::NAN } else { v as f32 }).collect();
+    let z = v.into_iter().map(|v| {
+        let marked = empty.values.iter().any(|&n| v == n || (kept_as_single && v == f64::from(n as f32)) || (kept_as_half && (v - n).abs() <= n.abs() / 2048.0));
+        if !v.is_finite() || marked || (!empty.replace && v.abs() > 1.0e5) {
+            empty.count(v, 1);
+            f32::NAN
+        } else {
+            v as f32
+        }
+    }).collect();
     Ok(Raster::Heights { grid: Grid { x0, y1, cell, w: w as usize, h: h as usize, z, beside: None }, crs, height_unit })
 }
 
@@ -216,6 +231,7 @@ fn asc_grid(text: &str, empty: &mut EmptyCells) -> Result<Grid, String> {
         }
         let value = token.parse::<f64>().map_err(|_| crate::lang::tr_format!("ASC: ongeldige rasterwaarde {}: '{token}'", "ASC: invalid grid value {}: '{token}'", i + 1))?;
         if empty.values.contains(&value) || (value.abs() >= 1e30 && empty.values.iter().any(|&v| v as f32 == value as f32 && (v as f32).is_finite())) || (value.is_nan() && head.get("nodata_value").is_some_and(|n| n.is_nan())) {
+            empty.count(value, 1);
             z.push(f32::NAN);
         } else if !value.is_finite() || !(value as f32).is_finite() {
             return Err(crate::lang::tr_format!("ASC: rasterwaarde {} is niet eindig of te groot", "ASC: grid value {} is not finite or too large", i + 1));
@@ -320,7 +336,11 @@ fn typed(path: &Path) -> String {
 }
 
 pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, nodata: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let grids_only = tr("NODATA geldt alleen voor een hoogteraster in ASC of GeoTIFF. Laat NODATA weg voor dit bestand.", "NODATA applies only to ASC or GeoTIFF height grids. Remove NODATA for this file.");
     if super::pointcloud::is_point_file(path) {
+        if nodata.is_some() {
+            return Err(grids_only.into());
+        }
         return point_cloud(site, path, chosen, progress);
     }
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
@@ -337,6 +357,9 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, nodata: Optio
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     match raster {
         Raster::Image { img, bbox, crs } => {
+            if nodata.is_some() {
+                return Err(grids_only.into());
+            }
             let known = crs.is_some();
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let placement = super::crs::Placement::start();
@@ -358,13 +381,25 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, nodata: Optio
             let known = crs.is_some();
             let crs = crs.unwrap_or_else(|| site.crs.clone());
             let unit = site.height_unit(height_unit, &crs);
-            let note = empty.mask_and_report(&mut grid.z, path, chosen);
-            let limit = !empty.explicit && path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case("asc"));
+            let note = empty.mask_and_report(&mut grid.z, path, chosen, nodata);
             for z in &mut grid.z {
-                *z = if limit && z.abs() > 1.0e5 { f32::NAN } else { (f64::from(*z) * unit.metres) as f32 };
+                *z = (f64::from(*z) * unit.metres) as f32;
             }
-            let result = with_assumption(heights(site, &grid, (known, &crs), &name, &bridge::file_source(path), &dir, f, progress)?, &unit);
-            Ok(if note.is_empty() { result } else { format!("{result}\n{note}") })
+            let placed = heights(site, &grid, (known, &crs), &name, &bridge::file_source(path), &dir, f, progress);
+            let mut result = match placed {
+                Ok(summary) => with_assumption(summary, &unit),
+                Err(why) if !note.is_empty() => return Err(format!("{why}\n{note}")),
+                Err(why) => return Err(why),
+            };
+            if !note.is_empty() {
+                result.push_str(&format!("\n{note}"));
+            }
+            let has_terrain = || bridge::view_reader().and_then(|view| bridge::view_printed(&view))
+                .is_some_and(|entities| entities.iter().any(|(e, _)| crate::things::follow::terrain_input(e)));
+            if (nodata.is_some() || !empty.counts.is_empty()) && has_terrain() {
+                result.push_str(tr("\nEen bestaand terrein in deze tekening verandert niet vanzelf. Maak het opnieuw met de nieuwe hoogten.", "\nAn existing terrain in this drawing does not update automatically. Rebuild it with the new heights."));
+            }
+            Ok(result)
         }
     }
 }
