@@ -8,7 +8,7 @@ use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::gis::site::envelope;
 use crate::lang::tr;
-use crate::sources::answers::{self, Shape};
+use crate::sources::answers::Shape;
 use crate::sources::fetch::{kept, passes, Area, End, Fault, Server};
 use crate::sources::form::{AxisOrder, Delivery, FieldMap, Filter, Form, Layer, Limits, Op, Problem, Step};
 use crate::sources::meaning;
@@ -274,7 +274,15 @@ impl Look {
         Fault::Failed(format!("find[].{key} · {what}"))
     }
 
-    fn file_under(&self, server: &Server, asked: &str, found: &mut [Found]) {
+    fn prepare_rows(&self, server: &Server, asked: &str, found: &mut [Found]) -> Result<(), Fault> {
+        if let Some(field) = &self.step.newest {
+            let dates = crate::things::moment::list_dates(found.iter().map(Found::dated)).ok_or_else(|| {
+                self.says("newest", format!("«{field}» · {}", tr("datum ontbreekt of de volgorde van dag en maand is onduidelijk. Kies een veld met een eenduidige datum of een jaar", "missing or unclear date. If day and month are ambiguous, choose a field with an unambiguous date or year")))
+            })?;
+            for (file, date) in found.iter_mut().zip(dates) {
+                file.newest = date;
+            }
+        }
         let asked = server.caller().filed_under(asked);
         let mut taken = HashSet::new();
         for row in found {
@@ -283,6 +291,7 @@ impl Look {
                 if taken.insert(name.clone()) { name } else { format!("{name}#{}", short(&row.url)) }
             });
         }
+        Ok(())
     }
 
     fn request(&self, before: &Found, b: [f64; 4], own: &str, form: &Form) -> Result<(String, Option<Post>), Fault> {
@@ -354,9 +363,6 @@ impl Look {
         if let (Some(filter), true, false) = (self.step.only.first(), passing.is_empty(), objects.is_empty() || self.step.wait || self.step.depends_on_the_area()) {
             let named: BTreeSet<String> = objects.iter().filter_map(|row| text(row, &filter.field)).collect();
             let named = if named.is_empty() { fields_of(json) } else { named.into_iter().take(20).map(|word| word.chars().take(80).collect::<String>()).collect::<Vec<_>>().join(", ") };
-            if self.step.shape == Some(Shape::Html) {
-                return Err(self.says("where", answers::no_links()));
-            }
             return Err(self.says("where", format!("{} · {} {named}", filter.field, tr("geen rij voldoet; er staat", "no row fits; it says"))));
         }
         let through = self.step.extent.as_ref().map(|_| Transformer::new(self.step.system(), own)).transpose()?;
@@ -396,6 +402,12 @@ impl Look {
     }
 
     fn answer(&self, fetched: http::Fetched) -> Result<Json, Fault> {
+        if self.step.shape != Some(Shape::Html) {
+            if let Some(page) = fetched.web_page() {
+                let links = tr("voor een lijst met links gebruik", "for a list of links use");
+                return Err(Fault::Page(format!("{} «{page}» · {links} {}", tr("webpagina", "web page"), serde_json::json!({"as": "html"}))));
+            }
+        }
         if let Some(shape) = self.step.shape {
             return shape.rows(&http::decode_text(fetched.body), &fetched.url).map_err(|why| self.says("as", why));
         }
@@ -564,7 +576,7 @@ impl Finder {
             for address in unseen {
                 let wide = around(b);
                 let mut sheets = look.sheets(server, &address, &self.crs, wide)?;
-                look.file_under(server, &address, &mut sheets);
+                look.prepare_rows(server, &address, &mut sheets)?;
                 let seen = self.seen.entry((at, address)).or_default();
                 seen.rows.retain(|known| known.filed.is_none() || sheets.iter().all(|sheet| sheet.filed != known.filed));
                 for sheet in sheets {
@@ -598,7 +610,9 @@ impl Finder {
                 Ok(())
             })?;
         }
-        read.iter_mut().for_each(|(address, found)| look.file_under(server, address, found));
+        for (address, found) in &mut read {
+            look.prepare_rows(server, address, found)?;
+        }
         if let Some(file) = kept_as.filter(|_| !read.iter().flat_map(|(_, found)| found).any(|found| http::is_signed(&found.url))) {
             let all: BTreeMap<&String, &Vec<Found>> = self.seen.iter().filter(|((step, _), _)| *step == at).map(|((_, address), seen)| (address, &seen.rows)).chain(read.iter().map(|(address, rows)| (address, rows))).collect();
             let text = serde_json::to_string(&all).unwrap_or_default();

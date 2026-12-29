@@ -5,6 +5,7 @@ use serde_json::Value as Json;
 
 use crate::gis::http::{self, Caller};
 use crate::gis::secret::Secret;
+use crate::gis::web::addresses;
 use crate::lang::tr;
 use crate::sources::answers::Shape;
 use crate::sources::portals::{self, Listing};
@@ -114,25 +115,6 @@ fn settings(text: &str) -> Vec<(String, String)> {
     pairs
 }
 
-fn addresses(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut rest = text;
-    while let Some(start) = ["https://", "http://"].iter().filter_map(|s| rest.find(s)).min() {
-        let tail = &rest[start..];
-        let mut open = 0;
-        let end = tail.find(|c: char| {
-            open += i32::from(c == '(') - i32::from(c == ')');
-            c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ']') || open < 0
-        }).unwrap_or(tail.len());
-        let address = tail[..end].trim_end_matches(['.', ',', ';']).to_owned();
-        if !found.contains(&address) {
-            found.push(address);
-        }
-        rest = &tail[end..];
-    }
-    found
-}
-
 pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
     let text = text.trim();
     let qgis = settings(text);
@@ -151,7 +133,7 @@ pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
         }
         let (path, query) = address.split_once('?').unwrap_or((address.as_str(), ""));
         let kept: Vec<&str> = query.split('&').filter(|kv| !kv.is_empty() && !kv.to_ascii_lowercase().starts_with("f=")).collect();
-        *address = if kept.is_empty() { path.trim_end_matches('/').to_owned() } else { format!("{}?{}", path.trim_end_matches('/'), kept.join("&")) };
+        *address = if kept.is_empty() { path.to_owned() } else { format!("{path}?{}", kept.join("&")) };
     }
     (found, layer)
 }
@@ -267,7 +249,7 @@ pub fn recognise(caller: &Caller, text: &str) -> Found {
 }
 
 fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogue> {
-    let index = spot.technique == "atom" || spot.url.split('?').next()?.to_ascii_lowercase().ends_with(".csv");
+    let index = spot.url.split('?').next()?.to_ascii_lowercase().ends_with(".csv");
     if !index && !techniques::may_list_files(spot.technique) {
         return None;
     }
@@ -276,6 +258,9 @@ fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogu
     let fetched = caller.get_start(address, &[("Accept", ACCEPTED)], 8 << 20).ok()?;
     if index {
         let text = http::decode_text(fetched.body);
+        if text.lines().next().is_some_and(crate::gis::files::csv_with_coordinates) {
+            return None;
+        }
         let shape = Shape::of(&text)?;
         return catalogue::index(address, shape, &shape.rows(&text, &fetched.url).ok()?);
     }
@@ -310,17 +295,11 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     let head = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
     let whole = http::decode_text(fetched.body.clone());
     let shape = json.is_none().then(|| Shape::of(&whole)).flatten();
-    let catalogue = match shape {
-        Some(shape @ (Shape::Xml | Shape::Csv)) => shape.rows(&whole, &fetched.url).ok().and_then(|rows| catalogue::index(address, shape, &rows)),
-        _ => json.as_ref().and_then(|json| catalogue::read(&caller, address, json)),
-    };
+    let catalogue = json.as_ref().and_then(|json| catalogue::read(&caller, address, json));
     if let Some(catalogue) = catalogue.as_ref().filter(|found| found.says_where_files_lie()) {
         return Found::Recognised(catalogue.clone().into());
     }
     if let Some(spot) = known(address, Some(&Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &head })) {
-        if let Some(found) = catalogue.filter(|_| matches!(spot.technique, "atom" | "file") && shape.is_some()) {
-            return Found::Recognised(found.into());
-        }
         return Found::Recognised(spot);
     }
     if let Some(listing) = portals::dataset(&caller, address, &Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &whole }) {
@@ -340,27 +319,33 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
                 return found;
             }
         }
+        let links = clean(&whole.replace("&amp;", "&")).0;
+        let linked: Vec<Spot> = links.iter().filter(|link| !describes_the_standard(link)).filter_map(|a| known(a, None)).collect();
+        if linked.iter().any(|spot| !matches!(spot.technique, "file" | "cog" | "points")) {
+            return choose(linked);
+        }
+        let rows = Shape::Html.rows(&whole, &fetched.url);
+        if let Some(found) = rows.as_ref().ok().and_then(|rows| catalogue::index(address, Shape::Html, rows)) {
+            return Found::Recognised(found.into());
+        }
+        if !linked.is_empty() {
+            return choose(linked);
+        }
         let lower = whole.to_ascii_lowercase();
         if lower.contains("type=\"password\"") || lower.contains("login") && lower.contains("<form") {
             return Found::BrowserOnly;
         }
-    }
-    if let Some(shape @ (Shape::Html | Shape::Lines)) = shape {
-        let links = match shape.rows(&whole, &fetched.url) {
-            Ok(rows) => rows,
-            Err(why) => return Found::NotRecognised(caller.clean(&why)),
-        };
-        if let Some(found) = catalogue::index(address, shape, &links) {
+        if let Err(why) = rows {
+            return Found::NotRecognised(caller.clean(&why));
+        }
+    } else if let Some(shape) = shape {
+        if let Some(found) = shape.rows(&whole, &fetched.url).ok().and_then(|rows| catalogue::index(address, shape, &rows)) {
             return Found::Recognised(found.into());
         }
-        if shape == Shape::Lines {
-            return Found::NotRecognised(shown(&caller, &fetched));
-        }
-        let linked: Vec<Spot> = links.as_array().into_iter().flatten().filter_map(|row| row["href"].as_str()).filter(|link| !describes_the_standard(link)).filter_map(|a| known(a, None)).collect();
-        if !linked.is_empty() {
-            return if linked.len() == 1 { Found::Recognised(linked.into_iter().next().unwrap()) } else { Found::Choose(linked) };
-        }
-        return Found::NotRecognised(super::answers::no_links().into());
     }
     Found::NotRecognised(shown(&caller, &fetched))
+}
+
+fn choose(mut linked: Vec<Spot>) -> Found {
+    if linked.len() == 1 { Found::Recognised(linked.remove(0)) } else { Found::Choose(linked) }
 }

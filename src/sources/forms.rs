@@ -11,6 +11,7 @@ use crate::gis::globe;
 use crate::gis::http::{self, Caller};
 use crate::gis::reach::Nearness;
 use crate::gis::routes;
+use crate::gis::web::{self, addresses as links};
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Revisions, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
@@ -459,38 +460,6 @@ fn entities(text: &str) -> String {
     out
 }
 
-fn links(text: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    let mut rest = text;
-    while let Some(start) = ["https://", "http://"].iter().filter_map(|s| rest.find(s)).min() {
-        let tail = &rest[start..];
-        let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ')' | ']' | '\\')).unwrap_or(tail.len());
-        let link = tail[..end].trim_end_matches(['.', ',', ';']).to_owned();
-        if !found.contains(&link) {
-            found.push(link);
-        }
-        rest = &tail[end..];
-    }
-    found
-}
-
-fn relative_links(html: &str, base: &str) -> Vec<String> {
-    let Some((scheme, rest)) = base.split_once("://") else { return Vec::new() };
-    let root = format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or_default());
-    let folder = base.split(['?', '#']).next().unwrap_or(base).rsplit_once('/').map_or(root.clone(), |(f, _)| f.to_owned());
-    html.split("href=").skip(1).filter_map(|tail| {
-        let quote = tail.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let link = tail[1..].split(quote).next()?.trim();
-        match link {
-            l if l.is_empty() || l.contains("://") || l.starts_with('#') || l.contains(':') && !l.starts_with('/') => None,
-            l if l.starts_with("//") => Some(format!("{scheme}:{l}")),
-            l if l.starts_with('/') => Some(format!("{root}{l}")),
-            l if l.starts_with('?') => Some(format!("{}{l}", base.split(['?', '#']).next().unwrap_or(base))),
-            l => Some(format!("{folder}/{l}")),
-        }
-    }).collect()
-}
-
 fn same_page(a: &str, b: &str) -> bool {
     let tidy = |s: &str| s.trim().split('#').next().unwrap_or_default().trim_end_matches('/').trim_start_matches("https://").trim_start_matches("http://").to_ascii_lowercase();
     tidy(a) == tidy(b)
@@ -544,12 +513,16 @@ fn page_text(caller: &Caller, url: &str) -> Result<(String, String, Vec<String>)
     }
     let reached = fetched.url.clone();
     let raw = caller.clean(&http::decode_text(fetched.body));
-    let mut found = links(&raw);
-    found.extend(relative_links(&raw, &reached).into_iter().filter(|l| !found.contains(l)).collect::<Vec<_>>());
     let markup = raw.trim_start().starts_with('<');
+    let html = kind.contains("html") || web::is_page(&raw);
+    let mut found = links(&raw.replace("&amp;", "&"));
+    if markup || html {
+        let mut seen: BTreeSet<String> = found.iter().cloned().collect();
+        found.extend(web::anchors(&raw, &reached).into_iter().map(|link| link.href).filter(|href| seen.insert(href.clone())));
+    }
     let text = match serde_json::from_str::<Json>(&raw) {
         Ok(json) => strings_of(&json).join("\n"),
-        Err(_) if kind.contains("html") || markup && raw.to_ascii_lowercase().contains("<html") => readable(&raw),
+        Err(_) if html => readable(&raw),
         Err(_) if markup => format!("{}\n{}", readable(&raw), found.join("\n")),
         Err(_) => unmarked(&entities(&raw)),
     };
@@ -1260,7 +1233,7 @@ fn files_help() -> Json {
             "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff, and assets[type=image/tiff][gsd=0.5].href the one for which both hold, and assets[].href the first there is",
             "extent": "where the file lies: a field with west, south, east, north or with an outline (also WKT), or four fields with commas between them in that order. Only files that touch the area are read",
             "crs": "the system of the area in ask and of extent when that is not degrees; with technique only where the index does not say it",
-            "newest": "a field with a date or a year; the newest file goes on top",
+            "newest": "a field with a date or year. The newest file goes on top. Dates can be ISO, 04-Jan-2024 or numeric. If the list leaves day and month ambiguous the search stops.",
             "next": "where the answer names the address of its next page, or an address with {field} from the answer, such as ?marker={NextMarker}. An empty or missing field ends the search",
             "wait": "true where the supplier first has to prepare the file: as long as the answer holds no link, it is asked again, 2 minutes at most",
             "link_crs": "only for .asc and .xyz grids in more than one system: {\"field\": \"<field of the row>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}"
@@ -1967,7 +1940,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         None => only_layer(&spot, &mut form, here.as_ref(), cancelled)?,
     };
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
-    form.questions.extend(ground_draft::may_hold_more(&spot));
+    ground_draft::ask_about_files(&mut form, &spot);
     form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &form.layers[0], key, cancelled), address)).map_err(|fault| refused_at(&spot, fault))?;
     let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(given.clone().or(here.clone())).describe()).map_err(|fault| refused_at(&spot, fault))?;
     draft::choose_layer(&mut form, &described, here.as_ref());
