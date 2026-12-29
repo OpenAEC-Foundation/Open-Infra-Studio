@@ -453,6 +453,7 @@ Beside the drawing, unless the command is given a path.
 | **Point cloud** | `.rcs`, attached to the drawing | `GIS_POINT_CLOUD`, LAS/LAZ import |
 | **Survey points** | CSV as PENZD (default), PNEZD, NEZD or ENZD: `punten.csv` | `CIV_POINTS_EXPORT` |
 | **Mass balance** | CSV per corridor: `corridor_<name>.csv` | `CIV_CORRIDOR` |
+| **By property** | Ask the objects of the drawing by what is known of them, old imports and placed objects alike. Opens a window: which objects, which property, which value; then select, colour (with a legend), label or draw a table. As a command: `PROPERTY=Height MIN=15 DO=select`, `PROPERTY="Built in" DO=colour`, `PROPERTY=Homes DO=table`. The answer gives the number, the total (homes, m², m³) or the range, and counts apart what is not known. `DO=tell`: every property there is. `DO=uncolour` gives the own colours back, also after saving; a refresh of an import leaves the colours alone. | `GIS_PROPERTY` |
 | **Quantities** | CSV: `quantities.csv` (`hoeveelheden.csv` in Dutch), or a table in the drawing. Double-drawn elements (the same shape on the same layer to the millimetre, either direction, with the same object data) count once and are listed; the window can select the copies. | `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE` |
 | **NLCS check** | Markdown report: `nlcs-check.md` (`nlcs-controle.md` in Dutch) | `GIS_NLCS_REPORT` |
 | **NLCS++ delivery** | V12.1 XML `nlcspp.xml` and the check `nlcspp-controle.md` | `GIS_NLCSPP_EXPORT`, `GIS_NLCSPP_CHECK` |
@@ -506,7 +507,7 @@ For the command line, scripts and automation:
 | Vector data | `GIS_Q_BAG`, `GIS_Q_PARCELS`, `GIS_Q_NWB`, `GIS_Q_HECTO`, `GIS_Q_RAIL`, `GIS_Q_OSM` |
 | NLCS base data | `GIS_Q_BGT`, `GIS_Q_BRK`, `GIS_Q_CPT [BRON=]` (BRO CPTs and boreholes in plan), `GIS_KLIC [file]` (opens the page), `GIS_KLIC_IMPORT <file>`, `GIS_KLIC_REQUEST [SOORT=orientatie\|graaf\|calamiteit] [REFERENTIE=] [START=yyyy-mm-dd] [EIND=] [WERK=proefsleuvenGraven,…] [OMSCHRIJVING=] [PAD=]`, `GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja\|nee]`, `GIS_KLIC_WATCH [MAP=]`, `GIS_SHEET [subject]` |
 | AHN | `GIS_AHN` (page), `GIS_SPOT_HEIGHTS`, `GIS_CONTOURS`, `GIS_PROFILE`, `GIS_POINT_CLOUD` |
-| NLCS | `GIS_NLCS_CHECK`, `GIS_NLCS_REPORT`, `GIS_NLCS_REPAIR`, `GIS_QUANTITIES`, `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE`, `GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]` |
+| NLCS | `GIS_NLCS_CHECK`, `GIS_NLCS_REPORT`, `GIS_NLCS_REPAIR`, `GIS_QUANTITIES`, `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE`, `GIS_PROPERTY`, `GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]` |
 | IFC 4.3 | `GIS_IFC`, `CIV_IFC` `[BESTAND=<pad>] [SELECTIE] [TEKST=nee]` |
 | Civil design tab | `CIV_POINTS_IMPORT`, `CIV_POINT`, `CIV_POINTS_EXPORT`, `CIV_LANDXML`, `CIV_TIN`, `CIV_TERRAIN_ORDER`, `CIV_CONTOURS`, `CIV_ELEVATION_ANALYSIS`, `CIV_VOLUME`, `CIV_ALIGNMENT`, `CIV_ALIGNMENT_OFFSET`, `CIV_STATION`, `CIV_LONG_PROFILE`, `CIV_DESIGN_PROFILE`, `CIV_CROSS_SECTIONS`, `CIV_CORRIDOR`, `CIV_BAG3D`, `CIV_AERIAL_TERRAIN`, `CIV_BGT3D`, `CIV_WATER_LEVEL`, `CIV_CITYGML`, `CIV_KLIC3D`, `CIV_SEE_THROUGH`, `CIV_CPT3D`, `CIV_3DMODEL`, `CIV_INFO`, `CIV_SETTINGS` |
 | Imports | `GIS_IMPORT_REMOVE` (pick an element of the import), `GIS_IMPORT_REMOVE LIST`, `GIS_IMPORT_REMOVE <id>`: removes only what that import drew. `GIS_IMPORT_REMOVE FOLDERS` takes the folder names of a PC out of an older drawing |
@@ -593,7 +594,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
-| v2026.53 (API 108) | [v2026.53.0](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.0) |
+| v2026.53 (API 108) | [v2026.53.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.1) |
 | v2026.52 (API 81) | [v2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5) |
 | v2026.51 (API 66) | [v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |

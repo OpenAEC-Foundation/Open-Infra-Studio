@@ -302,7 +302,7 @@ fn told_of_the_models(buildings: &[Building], edition: Option<&str>) -> String {
     let without: Vec<&str> = buildings.iter().filter(|b| b.model == Model::FootprintOnly).map(|b| b.id.trim_start_matches("NL.IMBAG.Pand.")).collect();
     let blocks = all(&|b| b.model == Model::Block);
     let doubtful = all(&Building::may_be_wrong);
-    let changed = all(&Building::changed_since_measured);
+    let changed = all(&|b| b.changed_since_measured() == Some(true));
     let over = all(&|b| !b.underpasses.is_empty());
     let assumed = all(&|b| b.underpasses.iter().any(|u| u.clearance == Clearance::Assumed));
     super::api::note("zonder_model", without.iter().map(|id| id.to_string()).collect::<Vec<_>>());

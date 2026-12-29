@@ -84,6 +84,10 @@ pub(crate) fn object_key(record: &ExtendedDataRecord) -> Option<ObjectKey> {
     Some((value_in(record, &KINDS), value_in(record, &IDS)?))
 }
 
+pub(crate) fn object_ids(record: &ExtendedDataRecord) -> Vec<(&'static str, String)> {
+    IDS.iter().filter_map(|key| Some((*key, value_in(record, &[key])?))).collect()
+}
+
 fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {
     value_in(entity.common().extended_data.get_record(XDATA_APP)?, wanted)
 }
@@ -113,7 +117,7 @@ impl Look {
             "" => "BYLAYER".to_owned(),
             name => name.to_uppercase(),
         };
-        Self { pen: format!("{:?} {:?} {linetype}", common.color, common.line_weight), scale: common.linetype_scale }
+        Self { pen: format!("{:?} {:?} {linetype}", crate::coloured::own(entity), common.line_weight), scale: common.linetype_scale }
     }
 
     pub(super) fn written(&self) -> String {
@@ -134,8 +138,8 @@ impl Look {
     }
 
     fn put_on(entity: &mut EntityType, from: &EntityType) {
+        crate::coloured::give(entity, crate::coloured::own(from));
         let (from, common) = (from.common(), entity.common_mut());
-        common.color = from.color;
         common.line_weight = from.line_weight;
         common.linetype.clone_from(&from.linetype);
         common.linetype_handle = from.linetype_handle;
@@ -377,10 +381,6 @@ impl Earlier {
         self.piece.print != self.print || self.drawn_as.as_ref().is_some_and(|look| !look.matches(&self.piece.look))
     }
 
-    fn moved(&self) -> bool {
-        self.piece.prints().all(|print| print != self.print)
-    }
-
     fn relayered(&self) -> bool {
         self.drawn_on.as_ref().is_some_and(|layer| *layer != self.piece.layer)
     }
@@ -440,6 +440,10 @@ impl Imported {
         self.as_drawn.get(&handle)
     }
 
+    pub(crate) fn left_as_drawn(&self, handle: Handle) -> bool {
+        self.as_drawn(handle).is_some_and(|now| !now.reshaped && !now.relayered)
+    }
+
     pub(crate) fn made_by_hand(&self, handle: Handle) -> bool {
         let made_after_an_import = self.listed.iter().map(Handle::value).min().is_some_and(|first| handle.value() > first);
         made_after_an_import && !self.listed.contains(&handle)
@@ -496,7 +500,7 @@ fn centre(rect: Rect) -> [f64; 2] {
     [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
 }
 
-pub(super) fn are_around_each_other(one: Rect, other: Rect) -> bool {
+pub(crate) fn are_around_each_other(one: Rect, other: Rect) -> bool {
     inside(centre(one), other) && inside(centre(other), one)
 }
 
@@ -989,7 +993,7 @@ impl<'a> Rule<'a> {
                 objects.entry(key).or_default().push(at);
             }
         }
-        objects.retain(|_, olds| olds.iter().all(|&at| self.earlier[at].moved()));
+        objects.retain(|_, olds| olds.iter().any(|&at| self.earlier[at].mine));
         let mut changed = BTreeSet::new();
         for (new, piece) in self.arriving.iter().enumerate().filter(|(_, piece)| piece.text.is_none()) {
             let Some(key) = piece.key().filter(|key| self.new[new] == New::Open && objects.contains_key(key)) else { continue };
@@ -1353,6 +1357,14 @@ impl<'a> Judged<'a> {
         (refreshed, updates)
     }
 
+    fn reaches_beyond(&self, area: Option<Rect>) -> Vec<bool> {
+        let Some(area) = area else { return vec![false; self.imports.len()] };
+        let beyond: HashSet<Handle> = self.earlier.iter().zip(&self.decision.old)
+            .filter(|(old, fate)| **fate == Old::Aside && !old.mine && old.piece.text.is_none() && reach(&old.now, area) == Reach::Outside)
+            .map(|(old, _)| old.handle()).collect();
+        self.imports.iter().map(|import| import.handles().into_iter().chain(import.shared_handles()).any(|handle| beyond.contains(&handle))).collect()
+    }
+
     fn shares(&self, entities: &[EntityType], delivery: &Delivery) -> Shares {
         let asked = (!delivery.asked.is_empty()).then(|| delivery.asked.join(ASKED_SEPARATOR));
         let recorded: HashMap<Handle, usize> = self.earlier.iter().enumerate().map(|(at, old)| (old.handle(), at)).collect();
@@ -1447,6 +1459,7 @@ impl ImportLayers {
         let renewed: Vec<NewValues> = updates.iter().filter(|after| shared.contains(&after.common().handle))
             .map(|after| NewValues { before: now[&after.common().handle].clone(), after: after.clone() }).collect();
         let Shares { own, of_another, given_up } = judged.shares(&entities, delivery);
+        let reaches_beyond = judged.reaches_beyond(delivery.area);
         let handed: HashSet<Handle> = judged.standing().filter(|(_, fate)| **fate == Old::HandedOver).map(|(old, _)| old.common().handle).collect();
         let Judged { mut imports, relations, decision, .. } = judged;
         self.asks(&delivery.asked);
@@ -1466,7 +1479,7 @@ impl ImportLayers {
         }
         let gone: HashSet<Handle> = originals.into_iter().map(|(handle, _)| handle).collect();
         let before = imports.clone();
-        keep_their_own_values(&mut imports, &renewed);
+        keep_their_own_values(imports.iter_mut().zip(&relations.of_record).filter(|(_, relation)| is_of_another(**relation)).map(|(import, _)| import), &renewed);
         let handed = hand_over(&mut imports, &handed, |at| is_of_another(relations.of_record[at]));
         refreshed.without_contact_details = handed.without_contact_details();
         let label = self.label.clone();
@@ -1477,11 +1490,20 @@ impl ImportLayers {
                 import.no_longer_share(given_up);
             }
         }
-        let latest_of_this_delivery = (0..imports.len()).filter(|&at| relations.of_record[at] == Relation::Same).max_by_key(|&at| imports[at].at);
+        let of_this_source: Vec<usize> = (0..imports.len()).filter(|&at| relations.of_record[at] == Relation::Same).collect();
+        let has: Vec<HashSet<Handle>> = imports.iter().map(|import| import.handles().into_iter().chain(import.shared_handles()).collect()).collect();
+        let has_all = |at: usize| own.iter().chain(&of_another).all(|(handle, ..)| has[at].contains(handle));
+        let may_be_this_delivery = |at: usize| !reaches_beyond[at] && (!imports[at].notes_what_it_shares || own.iter().all(|(handle, ..)| has[at].contains(handle)));
+        let latest_of_this_delivery = of_this_source.iter().copied().filter(|&at| may_be_this_delivery(at)).max_by_key(|&at| (has_all(at), imports[at].at));
         match latest_of_this_delivery.filter(|_| refreshed.drawn.is_empty()) {
-            Some(at) if of_another.is_empty() || imports[at].shares_all(&of_another) => {}
-            Some(at) => imports[at].share(of_another),
-            None if refreshed.drawn.is_empty() && of_another.is_empty() => {}
+            Some(at) => {
+                let drawn_by_it: HashSet<Handle> = imports[at].handles().into_iter().collect();
+                let delivered: Vec<_> = own.into_iter().filter(|(handle, ..)| !drawn_by_it.contains(handle)).chain(of_another).collect();
+                if !imports[at].shares_all(&delivered) {
+                    imports[at].share(delivered);
+                }
+            }
+            None if refreshed.drawn.is_empty() && of_another.is_empty() && (own.is_empty() || of_this_source.is_empty()) => {}
             None => {
                 refreshed.has_its_own_record = true;
                 step_imports(|step| step.shares(&source, &self.origin, &self.label, own.into_iter().chain(of_another).collect()));

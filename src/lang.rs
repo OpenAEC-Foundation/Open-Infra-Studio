@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,9 +48,24 @@ fn from_host() -> Option<Option<Lang>> {
     Some(if code.eq_ignore_ascii_case("system") { None } else { Some(if code.to_ascii_lowercase().starts_with("nl") { Lang::Nl } else { Lang::En }) })
 }
 
+pub(crate) fn code() -> &'static str {
+    if current() == Lang::Nl { "nl" } else { "en" }
+}
+
+thread_local! {
+    static SPEAKING: Cell<Option<Lang>> = const { Cell::new(None) };
+}
+
+pub(crate) fn speaking<R>(code: &str, tell: impl FnOnce() -> R) -> R {
+    let before = SPEAKING.replace(parse(code));
+    let told = tell();
+    SPEAKING.set(before);
+    told
+}
+
 pub fn current() -> Lang {
     static L: OnceLock<Lang> = OnceLock::new();
-    *L.get_or_init(resolve)
+    SPEAKING.get().unwrap_or_else(|| *L.get_or_init(resolve))
 }
 
 pub fn next() -> Lang {

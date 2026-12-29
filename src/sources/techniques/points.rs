@@ -144,13 +144,17 @@ impl Sheet {
         }
     }
 
+    fn square_metres(&self, part: [f64; 4]) -> f64 {
+        surface(part) * self.metres_per_unit.powi(2)
+    }
+
     fn count(&self, spacing: f64) -> u64 {
         match &self.held {
             Held::InLevels { index, per_level } => per_level.iter().take(self.levels(index, spacing)).sum(),
             Held::Whole { extent, points } => {
                 let ground = surface(self.ground());
                 let there = points.map(|points| points as f64 * (ground / surface(*extent).max(f64::MIN_POSITIVE)).min(1.0));
-                let cells = (spacing > 0.0).then(|| ground * self.metres_per_unit.powi(2) / (spacing * spacing));
+                let cells = (spacing > 0.0).then(|| self.square_metres(self.ground()) / (spacing * spacing));
                 there.into_iter().chain(cells).reduce(f64::min).unwrap_or_default() as u64
             }
         }
@@ -276,6 +280,11 @@ impl Clouds {
 
     pub fn stored_step(&self, spacing: f64) -> f64 {
         self.sheets.iter().map(|sheet| sheet.stored_step(spacing)).fold(0.0, f64::max)
+    }
+
+    pub fn square_metres(&self) -> Option<f64> {
+        let area = self.sheets.iter().map(|sheet| sheet.square_metres(sheet.within)).reduce(f64::max)?;
+        Some(self.sheets.iter().map(|sheet| sheet.square_metres(sheet.ground())).sum::<f64>().min(area))
     }
 
     pub fn lacks_colours(&self) -> bool {

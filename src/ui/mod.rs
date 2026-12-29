@@ -7,6 +7,7 @@ mod library;
 mod infra;
 mod map;
 mod planning;
+mod property;
 
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,6 +35,7 @@ pub enum Tab {
     Planning,
     Civiel,
     Compare,
+    Property,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +64,7 @@ pub enum UiMsg {
     File(std::path::PathBuf, Option<String>),
     Run(Tab),
     Compare { path: std::path::PathBuf, draw: bool },
+    Property { property: Option<String>, group: Option<String>, only_selected: bool },
     AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
 }
 
@@ -217,6 +220,9 @@ impl Workbench {
     }
 }
 
+const WORKBENCH: [f32; 2] = [1280.0, 1000.0];
+const WORKBENCH_AT_LEAST: [f32; 2] = [760.0, 560.0];
+
 fn run_workbench(rx: Receiver<Message>) {
     let mut workbench = Workbench::default();
     while let Ok(msg) = rx.recv() {
@@ -231,8 +237,8 @@ fn run_workbench(rx: Receiver<Message>) {
             viewport: egui::ViewportBuilder::default()
                 .with_title(if product() == Product::Civiel { crate::lang::tr("Open Infra — Civiel", "Open Infra — Civil design") } else { "Open Infra — GIS-workbench" })
                 .with_app_id(if product() == Product::Civiel { "open-infra-civiel" } else { "open-infra-gis" })
-                .with_inner_size([1280.0, 1000.0])
-                .with_min_inner_size([760.0, 560.0])
+                .with_inner_size(WORKBENCH)
+                .with_min_inner_size(WORKBENCH_AT_LEAST)
                 .with_icon(std::sync::Arc::new(app_icon())),
             run_and_return: true,
             event_loop_builder: Some(Box::new(|builder| {
@@ -252,7 +258,7 @@ fn run_workbench(rx: Receiver<Message>) {
             Box::new(|cc| {
                 app::App::configure_window(&cc.egui_ctx);
                 HANDLE.lock().unwrap().ctx = Some(cc.egui_ctx.clone());
-                Ok(Box::new(Window { workbench: &mut workbench, rx: &rx, question: &mut question }))
+                Ok(Box::new(Window { workbench: &mut workbench, rx: &rx, question: &mut question, is_small: false }))
             }),
         );
         HANDLE.lock().unwrap().ctx = None;
@@ -272,6 +278,7 @@ struct Window<'a> {
     workbench: &'a mut Workbench,
     rx: &'a Receiver<Message>,
     question: &'a mut Option<Message>,
+    is_small: bool,
 }
 
 impl eframe::App for Window<'_> {
@@ -291,7 +298,16 @@ impl eframe::App for Window<'_> {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.workbench.with_document_ui(ui, |app, ui, offsets| app.ui(ui, offsets));
+        let mut is_small = false;
+        self.workbench.with_document_ui(ui, |app, ui, offsets| {
+            is_small = app.is_small();
+            app.ui(ui, offsets);
+        });
+        if std::mem::replace(&mut self.is_small, is_small) != is_small {
+            let (size, at_least) = if is_small { (property::SIZE, property::AT_LEAST) } else { (WORKBENCH, WORKBENCH_AT_LEAST) };
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::MinInnerSize(at_least.into()));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
+        }
     }
 }
 

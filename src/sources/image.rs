@@ -239,7 +239,7 @@ fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, S
         }
         None => None,
     };
-    Ok(Detail { finest, asked, used, why, finest_up_to, unit: Unit::Pixels, count: pixels as u64, parts: pieces(IMAGE_SIDE_PX), requests, megabytes: fetched * BYTES_PER_PIXEL / 1e6, megabytes_kept: pixels * kept / 1e6, lighter, fetches_much: false, most_here: None, lacks_colours: false })
+    Ok(Detail { finest, asked, used, why, finest_up_to, unit: Unit::Pixels, count: pixels as u64, parts: pieces(IMAGE_SIDE_PX), requests, megabytes: fetched * BYTES_PER_PIXEL / 1e6, megabytes_kept: pixels * kept / 1e6, lighter, fetches_much: false, most_here: None, lacks_colours: false, square_metres: None })
 }
 
 fn middle(site: &Site, side: f64) -> Result<Site, String> {
