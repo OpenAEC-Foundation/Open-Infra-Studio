@@ -317,7 +317,7 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let folder = folder_of(server, &url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
     let known = copied(&folder);
-    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| has_this_copy(server, &url, &standing));
+    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| copy_here(server, &url, &standing).is_some());
     if let Some(about) = known.clone().filter(|_| is_the_same()) {
         server.keep_file(&url);
         return Ok(Copy { folder, about, fresh: false });
@@ -1066,8 +1066,8 @@ impl Drop for CloudFiles {
     }
 }
 
-pub(super) fn clouds(server: &Server, url: &str) -> Result<CloudFiles, Fault> {
-    let copy = copy(server, url)?;
+pub(super) fn clouds(server: &Server, url: &str, here: Option<&Copy>) -> Result<CloudFiles, Fault> {
+    let copy = here.map_or_else(|| copy(server, url), |here| Ok(here.clone()))?;
     if !copy.is_zip() {
         return Ok(CloudFiles { paths: vec![copy.data()], unpacked: None });
     }
@@ -1083,18 +1083,15 @@ pub(super) fn clouds(server: &Server, url: &str) -> Result<CloudFiles, Fault> {
     Ok(CloudFiles { paths, unpacked: Some(root) })
 }
 
-pub(super) fn is_kept(server: &Server, url: &str, standing: &Standing) -> bool {
-    server.has_file(url) || has_this_copy(server, url, standing)
-}
-
 fn is_package(url: &str) -> bool {
     suffix(&path_of(url)).as_deref() == Some("gpkg")
 }
 
-fn has_this_copy(server: &Server, url: &str, standing: &Standing) -> bool {
+pub(super) fn copy_here(server: &Server, url: &str, standing: &Standing) -> Option<Copy> {
     let folder = folder_of(server, url);
-    let about: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    about.is_some_and(|about| folder.join(&about.file).exists() && standing.is_proven_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
+    let about = copied(&folder)?;
+    let as_kept = Standing { size: Some(about.size), etag: about.etag.clone(), modified: about.modified.clone(), ..Standing::default() };
+    standing.is_proven_same_as(&as_kept).then(|| Copy { folder, about, fresh: false })
 }
 
 fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl Fn(Package<'a>) -> Result<T, Stop>) -> Result<Option<T>, Fault> {
@@ -1107,7 +1104,7 @@ fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl F
     };
     let room = FETCHED_UNASKED.saturating_sub(others);
     let fits = standing.size.map_or(room > 0, |size| size <= room);
-    if fits && standing.size.is_none_or(|size| size <= SMALL) || has_this_copy(server, url, &standing) {
+    if fits && standing.size.is_none_or(|size| size <= SMALL) || copy_here(server, url, &standing).is_some() {
         return Ok(None);
     }
     let size = standing.size.unwrap_or(0);

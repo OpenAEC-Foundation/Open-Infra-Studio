@@ -33,6 +33,7 @@ pub struct Sheet {
     metres_per_height: f64,
     metres_per_unit: f64,
     pub names_its_unit: bool,
+    here: Option<file::Copy>,
     held: Held,
 }
 
@@ -64,6 +65,12 @@ fn surface(b: [f64; 4]) -> f64 {
     (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
 }
 
+fn system_of<const N: usize>(header: Option<&las::Header>, otherwise: [&Option<String>; N]) -> Option<String> {
+    let stated = header.and_then(pointcloud::stated_system);
+    let is_known = |code: &String| crs::known(code).is_some();
+    stated.clone().filter(is_known).or_else(|| otherwise.into_iter().flatten().next().cloned()).or(stated)
+}
+
 fn on_no_ground() -> &'static str {
     tr("deze puntenwolk zegt niet in welk stelsel hij staat, en crs in het formulier past er niet bij: zet daar het stelsel van de punten", "this point cloud does not say which system it is in, and crs in the form does not suit it: put the system of the points there")
 }
@@ -78,7 +85,7 @@ impl Sheet {
         read.read_exact(&mut mark).and_then(|()| read.rewind()).map_err(|e| faulty(e.to_string()))?;
         let is_zip = mark == *b"PK";
         let header = if is_zip { None } else { Some(las::Header::new(&mut read).map_err(|e| faulty(e.to_string()))?) };
-        let its = header.as_ref().and_then(pointcloud::stated_system).or_else(|| place.crs.clone()).or_else(|| server.form.crs.clone()).ok_or_else(|| faulty(on_no_ground().into()))?;
+        let its = system_of(header.as_ref(), [&place.crs, &server.form.crs]).ok_or_else(|| faulty(on_no_ground().into()))?;
         crs::ensure(&its)?;
         let stated = header.as_ref().and_then(pointcloud::las_height_unit).and_then(|stated| if let Stated::Metres(metres) = stated { Some(metres) } else { None });
         let metres_per_height = stated.or_else(|| heights::metres_per_height(server.form, server.layer)).unwrap_or(1.0);
@@ -99,9 +106,10 @@ impl Sheet {
             Held::InLevels { levels, .. } => levels.per_level.is_empty(),
             Held::Whole { extent, .. } => file::overlap(*extent, within).is_none(),
         };
-        let fetched_whole = if matches!(held, Held::InLevels { .. }) || file::is_kept(server, &url, standing) { 0 } else { size };
+        let here = file::copy_here(server, &url, standing);
+        let fetched_whole = if matches!(held, Held::InLevels { .. }) || here.is_some() { 0 } else { size };
         let metres_per_unit = crs::metres_per_unit(&its).unwrap_or(1.0);
-        Ok((!empty).then(|| Sheet { url: url.clone(), edition, dated: place.dated().to_owned(), crs: its, version, within, fetched_whole, metres_per_height, metres_per_unit, names_its_unit: stated.is_some(), held }))
+        Ok((!empty).then(|| Sheet { url: url.clone(), edition, dated: place.dated().to_owned(), crs: its, version, within, fetched_whole, metres_per_height, metres_per_unit, names_its_unit: stated.is_some(), here, held }))
     }
 
     pub fn is_whole(&self) -> bool {
@@ -158,7 +166,7 @@ impl Sheet {
             }
             Held::Whole { .. } => {
                 let [w, s, e, n] = self.within;
-                let files = file::clouds(server, &self.url)?;
+                let files = file::clouds(server, &self.url, self.here.as_ref())?;
                 for path in &files.paths {
                     let within = &mut |sample: &Sample| {
                         let [x, y, _] = sample.xyz;
@@ -291,7 +299,7 @@ impl Technique for Reader {
         if !patterned(url) && server.form.find.is_empty() && file::is_cloud(url) {
             let size = server.standing(url)?.size.unwrap_or_default();
             let header = las::Header::new(RangeReader::of(server.caller().clone(), url, size, Arc::new(AtomicU64::new(0)))).map_err(|e| Fault::Failed(e.to_string()))?;
-            if let Some(its) = pointcloud::stated_system(&header).or_else(|| server.form.crs.clone()) {
+            if let Some(its) = system_of(Some(&header), [&server.form.crs]) {
                 crs::ensure(&its)?;
                 offered.sheet = Some(extent(&header));
                 offered.extent = Transformer::new(&its, "EPSG:4326").and_then(|t| envelope(extent(&header), &t)).ok();

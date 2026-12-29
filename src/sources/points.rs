@@ -29,6 +29,16 @@ impl Class {
     pub fn name(&self) -> &'static str {
         tr(self.nl, self.en)
     }
+
+    pub fn explained(&self) -> Option<&'static str> {
+        match self.term {
+            "structure" => Some(tr("Bruggen, viaducten en andere kunstwerken.", "Bridges, viaducts and other structures.")),
+            "unclassified" => Some(tr("Wat de leverancier niet verder indeelt; vaak zit de begroeiing hierin.", "What the supplier does not sort any further; the vegetation is often in it.")),
+            NOISE => Some(tr("Meetfouten: losse punten in de lucht of onder de grond.", "Measuring errors: stray points in the air or below ground.")),
+            OTHER => Some(tr("Klassen die het formulier van deze bron niet noemt.", "Classes the form of this source does not name.")),
+            _ => None,
+        }
+    }
 }
 
 const NOISE: &str = "noise";
@@ -39,11 +49,11 @@ pub const CLASSES: &[Class] = &[
     Class { term: "building", nl: "Gebouwen", en: "Buildings", colour: [214, 86, 64] },
     Class { term: "water", nl: "Water", en: "Water", colour: [64, 128, 224] },
     Class { term: "vegetation", nl: "Begroeiing", en: "Vegetation", colour: [60, 140, 60] },
-    Class { term: "structure", nl: "Kunstwerken", en: "Bridges and structures", colour: [170, 90, 200] },
+    Class { term: "structure", nl: "Kunstwerken", en: "Structures", colour: [170, 90, 200] },
     Class { term: "road", nl: "Wegen", en: "Roads", colour: [120, 120, 132] },
     Class { term: "rail", nl: "Spoor", en: "Rail", colour: [110, 84, 72] },
     Class { term: "power_line", nl: "Hoogspanning", en: "Power lines", colour: [240, 200, 40] },
-    Class { term: "unclassified", nl: "Overig (o.a. begroeiing)", en: "Other (vegetation among it)", colour: [86, 170, 72] },
+    Class { term: "unclassified", nl: "Overig", en: "Other", colour: [86, 170, 72] },
     Class { term: NOISE, nl: "Ruis", en: "Noise", colour: [230, 60, 200] },
     Class { term: OTHER, nl: "Niet benoemd", en: "Not named", colour: [160, 160, 160] },
 ];
@@ -189,6 +199,7 @@ fn server<'a>(form: &'a Form, cancelled: &'a dyn Fn() -> bool, progress: &'a dyn
 fn nothing_here(clouds: &Clouds) -> Option<String> {
     clouds.sheets.is_empty().then(|| match clouds.missing {
         0 => tr("De leverancier heeft hier geen punten.", "The supplier has no points here.").into(),
+        1 if clouds.touched == 1 => tr("De leverancier heeft hier geen punten: het bestand dat hier zou liggen is er niet.", "The supplier has no points here: the file that would lie here is not there.").into(),
         missing => tr_format!("De leverancier heeft hier geen punten: {missing} van de {} bestanden die hier zouden liggen zijn er niet.", "The supplier has no points here: {missing} of the {} files that would lie here are not there.", clouds.touched),
     })
 }

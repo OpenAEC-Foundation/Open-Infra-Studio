@@ -654,16 +654,26 @@ fn part_of_file(path: &Path) -> impl FnMut(u64, u64) -> Result<Vec<u8>, String> 
     }
 }
 
+fn projection_record(header: &las::Header, id: u16) -> Option<&Vec<u8>> {
+    header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data)
+}
+
+fn stated_wkt(header: &las::Header) -> Option<String> {
+    projection_record(header, 2112).map(|wkt| String::from_utf8_lossy(wkt).trim_end_matches('\0').to_owned())
+}
+
 pub(crate) fn stated_system(header: &las::Header) -> Option<String> {
-    las_crs::parse_las_crs(header).ok().map(|c| format!("EPSG:{}", c.horizontal))
+    match stated_wkt(header) {
+        Some(wkt) => super::files::crs_from_wkt(&wkt).map(|code| super::crs::without_height(&code)),
+        None => las_crs::parse_las_crs(header).ok().map(|c| format!("EPSG:{}", c.horizontal)),
+    }
 }
 
 pub(crate) fn las_height_unit(header: &las::Header) -> Option<Stated> {
-    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
-    if let Some(wkt) = record(2112) {
-        return super::wkt::height_unit(&String::from_utf8_lossy(wkt));
+    if let Some(wkt) = stated_wkt(header) {
+        return super::wkt::height_unit(&wkt);
     }
-    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
+    let keys: Vec<u64> = projection_record(header, 34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
     super::rasterbestand::stated_height_unit(&keys)
 }
 

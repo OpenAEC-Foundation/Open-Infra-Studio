@@ -1,0 +1,137 @@
+{
+  "attribution": "AHN (Het Waterschapshuis)",
+  "check": {
+    "by": "second-points",
+    "checked": "2026-12-29T05:18:57.993556005+01:00",
+    "digest": "b92a917af30e3bf7",
+    "expect": {
+      "values": [
+        {
+          "equals": 1.08,
+          "id": "121111.25 487278.75",
+          "property": "height",
+          "tolerance": 0.15
+        },
+        {
+          "equals": 1.83,
+          "id": "121279.25 487293.75",
+          "property": "height",
+          "tolerance": 0.15
+        },
+        {
+          "equals": 0.82,
+          "id": "121164.25 487157.75",
+          "property": "height",
+          "tolerance": 0.15
+        }
+      ]
+    },
+    "result": "942940 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        121100,
+        487100,
+        121300,
+        487300
+      ],
+      "crs": "EPSG:28992"
+    }
+  },
+  "countries": [
+    "NL"
+  ],
+  "coverage": {
+    "box": [
+      3.2,
+      50.72,
+      7.28,
+      53.55
+    ]
+  },
+  "crs": "EPSG:28992",
+  "delivery": "points",
+  "filled_by": "agent-points",
+  "form": 1,
+  "id": "nl-ahn-points",
+  "layers": [
+    {
+      "label": {
+        "en": "Points",
+        "nl": "Punten"
+      },
+      "name": "points"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "properties.class": {
+        "at": "page https://www.ahn.nl/dataroom",
+        "says": "via classificaties in het bestand kunt u maaiveld, water, gebouwen, kunstwerken en metingen filteren. Vanaf het AHN4 zijn ook hoogspanningsleidingen onderscheiden."
+      },
+      "properties.height": {
+        "at": "page https://www.ahn.nl/dataroom",
+        "says": "beschrijven de hoogte ten opzichte van het NAP (EPSG:5709)"
+      },
+      "properties.height.datum": {
+        "at": "page https://www.ahn.nl/dataroom",
+        "says": "beschrijven de hoogte ten opzichte van het NAP (EPSG:5709)"
+      }
+    },
+    "identity": "unknown",
+    "position": null,
+    "properties": {
+      "class": {
+        "from": "classification",
+        "map": {
+          "1": "unclassified",
+          "14": "power_line",
+          "2": "ground",
+          "26": "structure",
+          "6": "building",
+          "9": "water"
+        }
+      },
+      "height": {
+        "datum": "EPSG:5709",
+        "geometry": "z",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "en": "AHN point cloud (Netherlands)",
+    "nl": "AHN-puntenwolk"
+  },
+  "provider": "Het Waterschapshuis",
+  "revision": 1,
+  "subject": "height",
+  "technique": "points",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.ahn.nl/dataroom",
+        "says": "Ook de daarop volgende versies zijn kort na de verspreiding onder de deelnemers als open data vrijgegeven."
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "unclear",
+    "copies": "unclear",
+    "evidence": {},
+    "public_sample": "unclear",
+    "read": [
+      "https://www.ahn.nl/dataroom"
+    ]
+  },
+  "tiles": {
+    "otherwise": [
+      {
+        "name": "AHN4",
+        "url": "https://fsn1.your-objectstorage.com/hwh-ahn/AHN4_KM/01_LAZ/AHN4_C_{west:06}_{south:06}.COPC.LAZ"
+      }
+    ],
+    "span": 1000
+  },
+  "url": "https://fsn1.your-objectstorage.com/hwh-ahn/AHN5_KM/01_LAZ/AHN5_C_{west:06}_{south:06}.COPC.LAZ"
+}

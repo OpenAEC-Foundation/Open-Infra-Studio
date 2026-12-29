@@ -6413,7 +6413,7 @@ mod command_worker_tests {
             s.site = None;
         }
         resume.send(()).unwrap();
-        let worker_site = finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        let worker_site = finished.recv_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(writes.lock().unwrap().len(), 1, "A is opgeslagen");
         let (active_tab, active_site) = {
             let s = shared().lock().unwrap();

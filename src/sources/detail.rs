@@ -93,6 +93,14 @@ impl Detail {
         if self.unit == Unit::Points { spacing(metres) } else { size(metres) }
     }
 
+    fn takes_every_point(&self) -> bool {
+        self.unit == Unit::Points && self.used == 0.0
+    }
+
+    pub fn fetching_it_all(&self) -> String {
+        if self.takes_every_point() { tr("Toch alle punten ophalen", "Fetch all points anyway").to_owned() } else { format!("{} {}", tr("Toch alles op", "Fetch all of it at"), self.called(self.used)) }
+    }
+
     pub fn too_many_here(&self) -> Option<String> {
         let most = self.most_here?;
         let fits = self.lighter.map(|lighter| tr_format!("Wat wel past: {}, met RESOLUTION={}.", "What does fit: {}, with RESOLUTION={}.", spacing(lighter), crate::sources::draft::number(lighter)));
@@ -106,7 +114,7 @@ impl Detail {
         match self.lighter.filter(|_| !large) {
             None if self.fetches_much && !large => Err(tr_format!("{} Dat is veel om op te halen, en het is nog niet gebeurd. Toch ophalen: LARGE=yes.", "{} That is a lot to fetch, and it has not been done yet. To fetch it anyway: LARGE=yes.", self.says())),
             None => Ok(self),
-            Some(lighter) => Err(tr_format!("{} Dat is veel, en het is nog niet opgehaald. Alles op {} ophalen: LARGE=yes. Lichter: RESOLUTION={} ({}).", "{} That is a lot, and it has not been fetched yet. To fetch all of it at {}: LARGE=yes. Lighter: RESOLUTION={} ({}).", self.says(), self.called(self.used), lighter, self.called(lighter))),
+            Some(lighter) => Err(tr_format!("{} Dat is veel, en het is nog niet opgehaald. {}: LARGE=yes. Lichter: RESOLUTION={} ({}).", "{} That is a lot, and it has not been fetched yet. {}: LARGE=yes. Lighter: RESOLUTION={} ({}).", self.says(), self.fetching_it_all(), lighter, self.called(lighter))),
         }
     }
 
@@ -120,6 +128,7 @@ impl Detail {
             Why::AsNamed => tr_format!("Dit gebied komt op {}, het fijnste dat de naam van de bron noemt.", "This area comes at {}, the finest the name of the source mentions.", used),
             Why::OurChoice if self.unit == Unit::Points => tr_format!("Dit gebied komt op {}. Dat kiezen wij. Kies zelf een andere afstand, of 0 voor alle punten.", "This area comes at {}. That is our choice. Choose another distance yourself, or 0 for all points.", used),
             Why::OurChoice => tr_format!("Dit gebied komt op {}. Die maat kiezen wij, want de bron zegt niet hoe fijn hij is. Kies zelf een andere als die beter past.", "This area comes at {}. That size is our choice, as the source does not say how fine it is. Choose another yourself if it suits better.", used),
+            Why::Asked if self.takes_every_point() => tr("Alle punten in dit gebied, zoals gekozen.", "All points in this area, as chosen.").to_owned(),
             Why::Asked => tr_format!("Dit gebied komt op {}, zoals gekozen.", "This area comes at {}, as chosen.", used),
             Why::SourceHasNoFiner => tr_format!("Gekozen is {}, maar fijner dan {} levert de bron niet.", "{} was chosen, but the source delivers nothing finer than {}.", asked, used),
             Why::FinerIsMissing => tr_format!("Een deel van dit gebied heeft de bron niet fijner; het beeld komt op {}.", "The source has part of this area no finer; the image comes at {}.", size(self.used)),

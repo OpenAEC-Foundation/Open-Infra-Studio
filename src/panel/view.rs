@@ -401,9 +401,10 @@ fn home(panel: &Panel, out: &mut Out) {
                 out.controls.push(DialogControl::Checkbox { id: "legend".into(), label: tr("Legenda van de leverancier ernaast", "The supplier's legend beside it").into(), default: panel.legend });
             }
             if kept.delivery == Delivery::Points {
-                for pair in kept.classes.chunks(2) {
-                    let ticks = pair.iter().filter_map(|term| points::class(term)).map(|class| DialogControl::Checkbox { id: format!("{CLASS}{}", class.term), label: class.name().into(), default: home::takes_class(panel, class.term) });
-                    out.controls.push(row(ticks.collect()));
+                for class in kept.classes.iter().filter_map(|term| points::class(term)) {
+                    let id = format!("{CLASS}{}", class.term);
+                    out.tooltips.extend(class.explained().map(|says| (id.clone(), says.into())));
+                    out.controls.push(DialogControl::Checkbox { id, label: class.name().into(), default: home::takes_class(panel, class.term) });
                 }
                 let colours = [tr("Passend bij de bron", "To suit the source"), tr("Naar soort", "By kind"), tr("Naar hoogte", "By height"), tr("Echte kleuren", "Real colours")];
                 out.controls.push(choice("colour", tr("Kleur", "Colour"), colours.map(String::from).to_vec(), panel.colour));
@@ -415,7 +416,7 @@ fn home(panel: &Panel, out: &mut Out) {
             let is_much = detail.is_some_and(|d| d.lighter.is_some() || d.fetches_much);
             match detail {
                 Some(detail) if detail.most_here.is_some() => {}
-                Some(detail) if is_much => out.controls.push(button("place_large", &format!("{} {}", tr("Toch alles op", "Fetch all of it at"), detail.called(detail.used)), true)),
+                Some(detail) if is_much => out.controls.push(button("place_large", &detail.fetching_it_all(), true)),
                 _ => out.controls.push(button("place", tr("In de tekening zetten", "Place in the drawing"), true)),
             }
             if let Some((detail, lighter)) = detail.and_then(|d| Some((d, d.lighter?))) {
