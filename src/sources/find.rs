@@ -532,8 +532,9 @@ impl Finder {
         read.iter_mut().for_each(|(address, found)| look.file_under(server, address, found));
         if let Some(file) = kept_as.filter(|_| !read.iter().flat_map(|(_, found)| found).any(|found| http::is_signed(&found.url))) {
             let all: BTreeMap<&String, &Vec<Found>> = self.seen.iter().filter(|((step, _), _)| *step == at).map(|((_, address), seen)| (address, &seen.rows)).chain(read.iter().map(|(address, rows)| (address, rows))).collect();
-            if file.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok()) {
-                let _ = std::fs::write(&file, serde_json::to_vec(&all).unwrap_or_default());
+            let text = serde_json::to_string(&all).unwrap_or_default();
+            if !server.caller().is_secret_in(&text) && file.parent().is_some_and(|folder| std::fs::create_dir_all(folder).is_ok()) {
+                let _ = std::fs::write(&file, text);
             }
         }
         self.seen.extend(read.into_iter().map(|(address, rows)| ((at, address), Seen { around: vec![EVERYWHERE], rows })));

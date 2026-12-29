@@ -1561,7 +1561,8 @@ impl Form {
         let index = self.tiles.iter().filter_map(|tiles| tiles.index.as_ref());
         let key = self.key.iter().flat_map(|key| &key.origins);
         let asked = self.find.iter().filter_map(|step| step.ask.as_ref());
-        std::iter::once(&self.url).chain(asked).chain(editions).chain(index).chain(series).chain(key).cloned().collect()
+        let updated = self.updated.iter().map(|updated| &updated.at);
+        std::iter::once(&self.url).chain(asked).chain(editions).chain(index).chain(series).chain(key).chain(updated).cloned().collect()
     }
 
     fn may_follow(&self, start: &str) -> bool {

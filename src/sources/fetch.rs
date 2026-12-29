@@ -771,6 +771,10 @@ fn origin(url: &str) -> &str {
 
 impl<'a> Server<'a> {
     pub fn new(form: &'a Form, layer: &'a Layer, key: Option<&'a str>, cancelled: &'a dyn Fn() -> bool) -> Server<'a> {
+        Server::asking_through(caller(form, key), form, layer, cancelled)
+    }
+
+    fn asking_through(caller: http::Caller, form: &'a Form, layer: &'a Layer, cancelled: &'a dyn Fn() -> bool) -> Server<'a> {
         Server {
             form,
             layer,
@@ -778,7 +782,7 @@ impl<'a> Server<'a> {
             together: None,
             kept: None,
             read_by_name: form.meaning(&layer.name).map(|m| m.fields_read()).into_iter().flatten().chain(form.filter.iter().chain(&layer.filter).map(|f| f.field.clone())).collect(),
-            caller: caller(form, key),
+            caller,
             cancelled,
             progress: None,
             asks_before_much: false,
@@ -910,7 +914,7 @@ impl<'a> Server<'a> {
     }
 
     pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
-        Server { caller: self.caller.clone(), ..Server::new(form, layer, None, self.cancelled).within(Some(area)) }
+        Server::asking_through(self.caller.clone(), form, layer, self.cancelled).within(Some(area))
     }
 
     pub fn heard_from(&self, other: &Server) {
