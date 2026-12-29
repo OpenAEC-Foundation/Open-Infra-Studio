@@ -170,6 +170,16 @@ fn wkt_name(wkt: &str) -> String {
     super::wkt::identity(wkt).and_then(|ids| ids.first()?.name.clone()).unwrap_or_else(|| ".prj".into())
 }
 
+pub(crate) fn system_said(wkt: &str) -> Option<String> {
+    const NONE: &str = "EPSG:0";
+    const LIE_NOWHERE: [&str; 3] = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"];
+    if LIE_NOWHERE.iter().any(|kind| wkt.to_ascii_uppercase().starts_with(kind)) {
+        return None;
+    }
+    let said = super::wkt::identity(wkt)?.into_iter().next()?;
+    said.name.filter(|name| !name.trim().is_empty() && said.code.as_deref() != Some(NONE))
+}
+
 pub(crate) fn unread_warning(format: &str, name: &str) -> String {
     format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
 }

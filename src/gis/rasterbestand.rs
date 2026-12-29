@@ -22,7 +22,7 @@ pub enum Raster {
     Heights { grid: Grid, crs: Option<String>, height_unit: Option<Stated> },
 }
 
-fn geokey_epsg(keys: &[u64]) -> Option<String> {
+pub(super) fn geokey_epsg(keys: &[u64]) -> Option<String> {
     if keys.len() < 4 {
         return None;
     }
@@ -304,9 +304,13 @@ fn world_file(path: &Path, w: u32, h: u32) -> Result<Option<[f64; 4]>, String> {
     north_up([a, d, b, e], [x - a / 2.0, y - e / 2.0], w, h).map(Some).ok_or_else(|| format!("{name}: {}", turned_or_mirrored()))
 }
 
+fn called(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
 pub fn prj_crs(path: &Path) -> Result<Option<String>, String> {
     super::files::prj_beside(path).map_err(|name| {
-        let file = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let file = called(path);
         format!("{}: GIS_RASTER_IMPORT \"{}\" EPSG:code", super::files::unread_warning(&file, &name), path.display())
     })
 }
@@ -474,7 +478,8 @@ pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>) -> Result<
     if let Some(code) = chosen {
         return Ok((super::crs::normalize(code), "opdracht"));
     }
-    Ok(match super::pointcloud::file_crs(path) {
+    let unknown = |name: String| crate::lang::tr_format!("{}: het coördinatenstelsel in dit bestand, «{name}», is niet herkend; kies het bronstelsel: GIS_RASTER_IMPORT \"{}\" EPSG:code", "{}: the coordinate system in this file, «{name}», is not recognised; choose the source system: GIS_RASTER_IMPORT \"{}\" EPSG:code", called(path), path.display());
+    Ok(match super::pointcloud::file_crs(path).map_err(unknown)? {
         Some(c) => (c, "bestand"),
         None => match prj_crs(path)? {
             Some(c) => (c, ".prj"),

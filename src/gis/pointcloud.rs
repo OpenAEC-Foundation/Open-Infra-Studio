@@ -535,27 +535,29 @@ pub fn is_copc(path: &Path) -> bool {
     (ext == "las" || ext == "laz") && copc_index(path).is_ok()
 }
 
-pub fn file_crs(path: &Path) -> Option<String> {
+pub fn file_crs(path: &Path) -> Result<Option<String>, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "las" | "laz" => {
-            let reader = open_las(path).ok()?;
-            las_crs::parse_las_crs(reader.header()).ok().map(|c| format!("EPSG:{}", c.horizontal))
+            let Ok(reader) = open_las(path) else { return Ok(None) };
+            stated_system(reader.header())
         }
-        "e57" => {
-            let reader = e57::E57Reader::from_file(path).ok()?;
-            let meta = reader.coordinate_metadata()?.trim().to_string();
-            if meta.is_empty() {
-                return None;
-            }
-            super::files::epsg_from_wkt(&meta).or_else(|| {
-                let up = meta.to_ascii_uppercase();
-                let digits: String = up.split("EPSG").nth(1)?.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
-                (!digits.is_empty()).then(|| format!("EPSG:{digits}"))
-            })
-        }
-        _ => None,
+        "e57" => Ok(e57_system(path)),
+        _ => Ok(None),
     }
+}
+
+fn e57_system(path: &Path) -> Option<String> {
+    let reader = e57::E57Reader::from_file(path).ok()?;
+    let meta = reader.coordinate_metadata()?.trim().to_string();
+    if meta.is_empty() {
+        return None;
+    }
+    super::files::epsg_from_wkt(&meta).or_else(|| {
+        let up = meta.to_ascii_uppercase();
+        let digits: String = up.split("EPSG").nth(1)?.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+        (!digits.is_empty()).then(|| format!("EPSG:{digits}"))
+    })
 }
 
 pub fn stated_height_unit(path: &Path) -> Option<Stated> {
@@ -625,13 +627,34 @@ fn part_of_file(path: &Path) -> impl FnMut(u64, u64) -> Result<Vec<u8>, String> 
     }
 }
 
-fn las_height_unit(header: &las::Header) -> Option<Stated> {
-    let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
-    if let Some(wkt) = record(2112) {
-        return super::wkt::height_unit(&String::from_utf8_lossy(wkt));
+fn projection_record(header: &las::Header, id: u16) -> Option<&Vec<u8>> {
+    header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data)
+}
+
+fn stated_wkt(header: &las::Header) -> Option<String> {
+    let wkt = String::from_utf8_lossy(projection_record(header, 2112)?).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_owned();
+    (!wkt.is_empty()).then_some(wkt)
+}
+
+fn geokeys(header: &las::Header) -> Vec<u64> {
+    projection_record(header, 34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default()
+}
+
+fn stated_system(header: &las::Header) -> Result<Option<String>, String> {
+    let wkt = stated_wkt(header);
+    let known = |code: String| super::crs::known(&code).map(|_| super::crs::without_height(&code));
+    let named = wkt.as_deref().and_then(super::files::crs_from_wkt).and_then(known).or_else(|| super::rasterbestand::geokey_epsg(&geokeys(header)));
+    match wkt.as_deref().filter(|_| named.is_none()).and_then(super::files::system_said) {
+        Some(unknown) => Err(unknown),
+        None => Ok(named),
     }
-    let keys: Vec<u64> = record(34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default();
-    super::rasterbestand::stated_height_unit(&keys)
+}
+
+fn las_height_unit(header: &las::Header) -> Option<Stated> {
+    if let Some(wkt) = stated_wkt(header) {
+        return super::wkt::height_unit(&wkt);
+    }
+    super::rasterbestand::stated_height_unit(&geokeys(header))
 }
 
 pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_unit: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
@@ -918,6 +941,18 @@ mod tests {
     fn tiles_cover_the_box() {
         assert_eq!(tiles_for([104735.0, 425195.0, 105035.0, 425445.0]), vec![(104000, 425000), (105000, 425000)]);
         assert_eq!(Edition::Ahn5.tile_url(104000, 425000), "https://fsn1.your-objectstorage.com/hwh-ahn/AHN5_KM/01_LAZ/AHN5_C_104000_425000.COPC.LAZ");
+    }
+
+    #[test]
+    fn a_cloud_with_its_system_in_the_newer_notation_lies_in_that_system() {
+        const RD_WITH_NAP: &str = r#"COMPOUNDCRS["Amersfoort / RD New + NAP height",PROJCRS["Amersfoort / RD New",BASEGEOGCRS["Amersfoort",DATUM["Amersfoort",ELLIPSOID["Bessel 1841",6377397.155,299.1528128,LENGTHUNIT["metre",1]]],PRIMEM["Greenwich",0,ANGLEUNIT["degree",0.0174532925199433]],ID["EPSG",4289]],CONVERSION["RD New",METHOD["Oblique Stereographic",ID["EPSG",9809]],PARAMETER["Latitude of natural origin",52.1561605555556,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8801]],PARAMETER["Longitude of natural origin",5.38763888888889,ANGLEUNIT["degree",0.0174532925199433],ID["EPSG",8802]],PARAMETER["Scale factor at natural origin",0.9999079,SCALEUNIT["unity",1],ID["EPSG",8805]],PARAMETER["False easting",155000,LENGTHUNIT["metre",1],ID["EPSG",8806]],PARAMETER["False northing",463000,LENGTHUNIT["metre",1],ID["EPSG",8807]]],CS[Cartesian,2],AXIS["easting (X)",east,ORDER[1],LENGTHUNIT["metre",1]],AXIS["northing (Y)",north,ORDER[2],LENGTHUNIT["metre",1]]],VERTCRS["NAP height",VDATUM["Normaal Amsterdams Peil"],CS[vertical,1],AXIS["gravity-related height (H)",up,LENGTHUNIT["metre",1]]],ID["EPSG",7415]]"#;
+        let mut cloud = las::Builder::from((1, 4));
+        cloud.vlrs.push(las::Vlr { user_id: "LASF_Projection".into(), record_id: 2112, description: String::new(), data: RD_WITH_NAP.bytes().chain([0]).collect() });
+        let file = std::env::temp_dir().join(format!("newer-notation-{}.las", std::process::id()));
+        las::Writer::from_path(&file, cloud.into_header().unwrap()).unwrap().close().unwrap();
+        let said = file_crs(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(said, Ok(Some("EPSG:28992".into())));
     }
 
     fn tile() -> TileLevels {
@@ -1224,7 +1259,7 @@ mod tests {
         assert!(las.iter().all(|s| s.class == Some(1)));
         assert!(las.iter().all(|s| s.xyz[0] >= 105_400.0 && s.xyz[0] <= 105_480.5));
         assert!(!is_copc(&data.join("onbewerkt.las")));
-        assert_eq!(file_crs(&data.join("onbewerkt.las")), None);
+        assert_eq!(file_crs(&data.join("onbewerkt.las")), Ok(None));
         let ply = collect(&data.join("brug.ply"));
         assert_eq!(ply.len(), 20_648);
         assert!(ply.iter().all(|s| s.xyz[2] >= 0.0 && s.xyz[2] <= 4.6 + 1e-9));
