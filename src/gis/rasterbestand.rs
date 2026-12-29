@@ -298,12 +298,12 @@ fn code_goes_behind_the_file() -> &'static str {
 }
 
 pub struct Asked<'a> {
-    pub command: Option<&'a str>,
+    pub typed: Option<&'a str>,
     pub project: &'a str,
 }
 
 fn stated_in_or_beside(path: &Path, inside: Statement, asked: &Asked) -> Result<Option<(String, &'static str)>, String> {
-    let to_paste = |said: &Unresolved| said.if_it_is_the_project(asked.command, path, asked.project);
+    let to_paste = |said: &Unresolved| said.if_it_is_the_project(asked.typed, asked.project);
     if let Ok(Some(code)) = inside {
         return Ok(Some((code, "bestand")));
     }
@@ -361,7 +361,9 @@ pub fn hillshade(g: &Grid, cell_in_metres: f64) -> RgbaImage {
     img
 }
 
-const COMMAND: &str = "GIS_RASTER_IMPORT ";
+fn typed(path: &Path) -> String {
+    format!("GIS_RASTER_IMPORT \"{}\"", path.display())
+}
 
 pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     if super::pointcloud::is_point_file(path) {
@@ -371,7 +373,7 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
     let f = t.unit_factor;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("raster").to_string();
     progress(crate::lang::tr_format!("{} lezen…", "Reading {}…", path.display()));
-    let raster = read(path, chosen, &Asked { command: Some(COMMAND), project: &site.crs })?;
+    let raster = read(path, chosen, &Asked { typed: Some(&typed(path)), project: &site.crs })?;
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     match raster {
@@ -475,17 +477,17 @@ fn heights(site: &Site, grid: &Grid, (known, crs): (bool, &str), name: &str, gro
 
 const MAX_SCAN_POINTS: usize = 30_000_000;
 
-pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>, command: Option<&str>) -> Result<(String, &'static str), String> {
+pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>, typed: Option<&str>) -> Result<(String, &'static str), String> {
     if let Some(code) = chosen {
         return Ok((super::crs::normalize(code), "opdracht"));
     }
-    Ok(stated_in_or_beside(path, super::pointcloud::file_crs(path), &Asked { command, project: &site.crs })?.unwrap_or_else(|| (site.crs.clone(), "project")))
+    Ok(stated_in_or_beside(path, super::pointcloud::file_crs(path), &Asked { typed, project: &site.crs })?.unwrap_or_else(|| (site.crs.clone(), "project")))
 }
 
 fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
-    let (crs, crs_from) = point_file_crs(site, path, chosen, Some(COMMAND))?;
+    let (crs, crs_from) = point_file_crs(site, path, chosen, Some(&typed(path)))?;
     let height_unit = site.height_unit(super::pointcloud::stated_height_unit(path), &crs);
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
@@ -742,9 +744,9 @@ mod tests {
         for name in ["photo.tfw", "ground.tfw"] {
             std::fs::write(dir.join(name), "0.5\n0\n0\n-0.5\n100000.25\n400099.75\n").unwrap();
         }
-        let Ok(Raster::Image { img, bbox, .. }) = read(&photo, None, &Asked { command: None, project: "EPSG:28992" }) else { panic!("the photo is not placed") };
+        let Ok(Raster::Image { img, bbox, .. }) = read(&photo, None, &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the photo is not placed") };
         assert_eq!((img.get_pixel(0, 0).0, bbox), ([200, 100, 50, 255], [100000.0, 400099.5, 100001.0, 400100.0]));
-        let Ok(Raster::Heights { grid, .. }) = read(&ground, None, &Asked { command: None, project: "EPSG:28992" }) else { panic!("the heights are not placed") };
+        let Ok(Raster::Heights { grid, .. }) = read(&ground, None, &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the heights are not placed") };
         assert_eq!((grid.x0, grid.y1, grid.cell, grid.at(1, 0)), (100000.0, 400100.0, 0.5, Some(4.5)));
         let _ = std::fs::remove_dir_all(&dir);
     }

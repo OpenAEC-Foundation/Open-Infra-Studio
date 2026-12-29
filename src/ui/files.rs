@@ -232,6 +232,9 @@ impl FilesPage {
     fn take_restore(&mut self, r: Restore, keep_mode: bool) {
         let Some(d) = &self.data else { return };
         let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
+        if let (Some(said), None) = (&d.unread_crs, &self.chosen_crs) {
+            report.push_str(&format!("\n{}", crate::gis::files::unread_warning(d.format, said)));
+        }
         if let Some(e) = &r.unrestorable {
             report.push_str(&format!("\n{} {e}", tr("Niet terug te zetten als tekening:", "Cannot be restored as a drawing:")));
         }
