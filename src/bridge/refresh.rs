@@ -379,7 +379,7 @@ impl Earlier {
     }
 
     fn is_a_picture_where_it_was_placed(&self) -> bool {
-        matches!(self.now, EntityType::RasterImage(_)) && print_as_placed(&self.now) == self.print
+        self.drawn_on.is_some() && matches!(self.now, EntityType::RasterImage(_)) && print_as_placed(&self.now) == self.print
     }
 
     fn reshaped(&self) -> bool {
@@ -1489,11 +1489,15 @@ impl ImportLayers {
         }
         let mut own_layers = Vec::new();
         for ((entity, _), stands) in entities.iter_mut().zip(&judged.decision.new).zip(&judged.decision.stands).filter(|((_, new), _)| **new != New::Stands) {
-            let former = stands.and_then(|handle| judged.earlier.iter().find(|old| old.handle() == handle));
-            own_layers.push(former.filter(|old| old.is_a_picture_where_it_was_placed() && old.relayered()).map(|old| old.now.common().layer.clone()));
-            if let (EntityType::RasterImage(picture), Some(EntityType::RasterImage(former))) = (entity, former.map(|old| &old.now)) {
-                as_bright_as(former, picture);
+            let mut own_layer = None;
+            if let EntityType::RasterImage(picture) = entity {
+                let former = stands.and_then(|handle| judged.earlier.iter().find(|old| old.handle() == handle));
+                own_layer = former.filter(|old| old.is_a_picture_where_it_was_placed() && old.relayered()).map(|old| old.now.common().layer.clone());
+                if let Some(EntityType::RasterImage(former)) = former.map(|old| &old.now) {
+                    as_bright_as(former, picture);
+                }
             }
+            own_layers.push(own_layer);
         }
         let standing: Vec<Option<&EntityType>> = judged.decision.new.iter().zip(&judged.decision.stands).map(|(new, stands)| now.get(&(*stands).filter(|_| *new == New::Stands)?).copied()).collect();
         crate::identity::join_standing(&mut entities, &standing, now.values().copied());
