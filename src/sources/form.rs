@@ -1461,6 +1461,8 @@ pub struct Form {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<AnswerParts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csv_columns: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crs: Option<String>,

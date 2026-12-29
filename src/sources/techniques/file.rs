@@ -687,7 +687,8 @@ fn whole(path: &Path, size: u64) -> Result<String, String> {
     Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
 }
 
-fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area: Option<&Area>) -> Result<Opened, String> {
+fn open_layer(layer: &Layer, form: &crate::sources::form::Form, wanted: Option<Shape>, area: Option<&Area>) -> Result<Opened, String> {
+    let form_crs = form.crs.as_deref();
     let ext = kind_of(&layer.path);
     let size = std::fs::metadata(&layer.path).map(|m| m.len()).unwrap_or(0);
     let system = |statement: files::Statement| match form_crs {
@@ -742,7 +743,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area
                 "kmz" => files::kmz(&layer.path)?,
                 "kml" => files::kml(&whole(&layer.path, size)?)?,
                 "gpx" => files::gpx(&whole(&layer.path, size)?)?,
-                "csv" => files::csv_preferring(&whole(&layer.path, size)?, form_crs.is_some_and(|c| !crs::is_geographic(c)))?,
+                "csv" => files::csv_preferring(&whole(&layer.path, size)?, form_crs.is_some_and(|c| !crs::is_geographic(c)), form.csv_columns.as_ref())?,
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
             let crs = data.crs.clone().or(data.source_crs.clone());
@@ -1051,7 +1052,7 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     let (copy, layers, said) = layers_called(server, url)?;
     let form_crs = server.form.crs.as_deref();
     layers.into_iter().map(|layer| {
-        let opened = open_layer(&layer, form_crs, server.shape(), server.area.as_ref())?;
+        let opened = open_layer(&layer, server.form, server.shape(), server.area.as_ref())?;
         Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
     }).collect()
 }

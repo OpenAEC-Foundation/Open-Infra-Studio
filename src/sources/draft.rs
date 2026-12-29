@@ -91,6 +91,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         catalogue: None,
         find,
         answer: None,
+        csv_columns: None,
         encoding: None,
         crs: None,
         cell: None,

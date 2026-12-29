@@ -1246,6 +1246,13 @@ fn coordinate_pair(cols: &[String], first: &[&str], second: &[&str]) -> Option<(
                 second.iter().find_map(|b| at(&format!("{}{b}{}", &name[..s], &name[e..]))).filter(|j| *j != i).map(|j| (i, j))
             })
         })
+    }).or_else(|| {
+        let mut pairs = lower.iter().enumerate().filter_map(|(i, name)| {
+            let prefix = name.strip_suffix('x')?;
+            (first.contains(&"x") && prefix.ends_with(|c: char| c.is_ascii_digit())).then_some((i, at(&format!("{prefix}y"))?))
+        });
+        let pair = pairs.next()?;
+        pairs.next().is_none().then_some(pair)
     })
 }
 
@@ -1399,25 +1406,33 @@ pub(crate) fn csv_with_coordinates(header: &str) -> bool {
 }
 
 pub fn csv(text: &str) -> Result<FileData, String> {
-    csv_preferring(text, false)
+    csv_preferring(text, false, None)
 }
 
-pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
+pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>) -> Result<FileData, String> {
     let head = text.lines().find(|line| !line.trim().is_empty()).ok_or("CSV: empty file")?;
     let sep = [';', '\t', ','].into_iter().max_by_key(|s| head.matches(*s).count()).unwrap_or(',');
     let mut warnings = Vec::new();
     let mut records = csv_records(text, sep, &mut warnings).into_iter();
     let (_, head) = records.next().ok_or("CSV: empty file")?;
     let cols: Vec<String> = head.into_iter().map(|c| c.trim().trim_start_matches('\u{feff}').to_string()).collect();
-    let pair = match (coordinate_pair(&cols, LONGITUDE, LATITUDE), coordinate_pair(&cols, EASTING, NORTHING)) {
-        (_, Some((x, y))) if projected => Some((x, y, false)),
-        (Some((x, y)), _) => Some((x, y, true)),
-        (None, Some((x, y))) => Some((x, y, false)),
-        (None, None) => None,
+    let named = |name: &str| {
+        let mut found = cols.iter().enumerate().filter(|(_, c)| c.eq_ignore_ascii_case(name));
+        match (found.next(), found.next()) {
+            (Some((i, _)), None) => Ok(i),
+            _ => Err(format!("CSV · «{name}» · {} X=… Y=… · {}", crate::lang::tr("kies een unieke kolom met", "choose a unique column with"), cols.join(", "))),
+        }
     };
-    let shape = wkt_column(&cols);
+    let pair = match (columns, coordinate_pair(&cols, LONGITUDE, LATITUDE), coordinate_pair(&cols, EASTING, NORTHING)) {
+        (Some([x, y]), _, _) => Some((named(x)?, named(y)?, false)),
+        (_, _, Some((x, y))) if projected => Some((x, y, false)),
+        (_, Some((x, y)), _) => Some((x, y, true)),
+        (_, None, Some((x, y))) => Some((x, y, false)),
+        (_, None, None) => None,
+    };
+    let shape = wkt_column(&cols).filter(|_| columns.is_none());
     if pair.is_none() && shape.is_none() {
-        return Err(format!("CSV: no coordinate columns (x/y, easting/northing, lon/lat or a WKT geometry) in {}", cols.join(", ")));
+        return Err(format!("CSV: no coordinate columns (x/y, easting/northing, lon/lat or a WKT geometry) in {}. GIS_FORM_DRAFT … X=<column> Y=<column> CRS=EPSG:<code>", cols.join(", ")));
     }
     let geographic = pair.is_some_and(|(_, _, g)| g);
     let mut beyond_degrees = false;
