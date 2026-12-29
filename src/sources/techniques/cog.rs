@@ -18,6 +18,8 @@ pub struct Reader;
 
 const OPEN: usize = 24;
 
+const ALONE: &str = "file";
+
 const ASC_HEADER_LINES: usize = 6;
 
 enum Grid {
@@ -130,6 +132,10 @@ fn points_as_grid(text: &str) -> Result<Raw, String> {
 fn is_grid(url: &str) -> bool {
     let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
+}
+
+fn is_alone(url: &str, answer: Option<&Answer>) -> bool {
+    file::names_a_grid(url) || answer.is_some_and(|a| file::grid_in_words(a.text.as_bytes()) == Some("asc"))
 }
 
 fn catalogue(url: &str) -> bool {
@@ -260,11 +266,20 @@ impl Files {
         let mut elsewhere: Option<Turned> = None;
         let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
         let metres_per_height = heights::metres_per_height(server.form, server.layer).unwrap_or(1.0);
-        for url in self.urls(server, b)? {
+        let urls = self.urls(server, b)?;
+        for (n, url) in urls.iter().enumerate() {
+            let url = url.clone();
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
             let found = self.found.get(&url).cloned();
+            let lies = found.as_ref().and_then(|found| found.extent).and_then(|extent| file::overlap(extent, b));
+            if lies.is_some_and(|lies| is_filled(lies, cell, &pieces, elsewhere.as_ref())) {
+                continue;
+            }
+            if urls.len() > 1 && !is_file(&url) && !self.open.contains_key(&url) {
+                server.tell(crate::lang::tr_format!("{}: bestand {}/{}, {}…", "{}: file {}/{}, {}…", server.form.called(crate::sources::draft::language()), n + 1, urls.len(), file::file_name(&url)));
+            }
             for grid in self.grids(server, &url)?.into_iter().flatten() {
                 let its = found.as_ref().and_then(|found| found.crs.as_ref().or(grid.crs())).map(|c| crs::normalize(c)).filter(|c| *c != own);
                 if its.is_none() && found.as_ref().and_then(|found| found.extent).is_some_and(|extent| !file::meets(Some(extent), grid.extent())) {
@@ -308,6 +323,16 @@ fn beside_each_other(files: &[file::GridFile], grids: &[Grid]) -> Result<(), Fau
         }
     }
     Ok(())
+}
+
+fn is_filled(b: [f64; 4], cell: f64, pieces: &[Raw], elsewhere: Option<&Turned>) -> bool {
+    let along = |from: f64, to: f64| {
+        let steps = ((to - from) / cell).ceil().max(1.0) as usize;
+        (0..steps).map(move |n| from + (n as f64 + 0.5) * (to - from) / steps as f64)
+    };
+    let has_height = |x: f64, y: f64| pieces.iter().any(|raw| raw.nearest(x, y).is_some())
+        || elsewhere.is_some_and(|turned| turned.to_sheet.apply([x, y]).is_ok_and(|[x, y]| turned.raws.iter().any(|raw| raw.nearest(x, y).is_some())));
+    b[0] < b[2] && b[1] < b[3] && along(b[1], b[3]).all(|y| along(b[0], b[2]).all(|x| has_height(x, y)))
 }
 
 struct Turned {
@@ -367,7 +392,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
         files.said = crate::sources::fetch::said(&collection);
         files.locator = Locator::Found(Finder::of_a_catalogue(&asset, &files.crs));
-    } else if !is_grid(&url) {
+    } else if !is_grid(&url) && server.layer.name != ALONE {
         let root = url.trim_end_matches('/');
         let collection = server.json(&format!("{root}/collections/{}", server.layer.name))?;
         if files.crs.is_empty() {
@@ -394,7 +419,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
     }
     if files.crs.is_empty() {
-        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel; vul crs in", "the file names no CRS; fill in crs"))));
+        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel. Zoek het bij de leverancier en vul crs in, of geef bij GIS_FORM_DRAFT CRS=EPSG:<code>", "the file names no system. Look it up at the supplier and fill in crs, or give CRS=EPSG:<code> with GIS_FORM_DRAFT"))));
     }
     let per_unit = crs::metres_per_unit(&files.crs).unwrap_or(1.0);
     files.cell = heights::stated_cell(form, &files.crs).or(metres_per_cell.map(|cell: f64| cell / per_unit)).or(files.cell);
@@ -413,8 +438,8 @@ impl Technique for Reader {
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
-        if is_file(address) || patterned(address) {
-            return Some((address.to_owned(), Some("file".to_owned())));
+        if is_alone(address, answer) || patterned(address) {
+            return Some((address.to_owned(), Some(ALONE.to_owned())));
         }
         if answer.is_some_and(|a| a.text.starts_with("II*\0") || a.text.starts_with("MM\0*")) {
             return Some((address.to_owned(), Some("file".to_owned())));
@@ -429,7 +454,7 @@ impl Technique for Reader {
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let url = &server.form.url;
-        if is_file(url) || patterned(url) {
+        if is_alone(url, None) || patterned(url) {
             return Ok(vec![Offered { name: "file".into(), title: url.clone(), ..Offered::default() }]);
         }
         let root = url.trim_end_matches('/');

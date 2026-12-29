@@ -184,7 +184,7 @@ fn sniffed(head: &[u8]) -> Option<&'static str> {
     text.lines().next().filter(|header| files::csv_with_coordinates(header)).map(|_| "csv")
 }
 
-fn grid_in_words(head: &[u8]) -> Option<&'static str> {
+pub(super) fn grid_in_words(head: &[u8]) -> Option<&'static str> {
     let text = std::str::from_utf8(head).or_else(|e| std::str::from_utf8(&head[..e.valid_up_to()])).ok()?;
     if text.trim_start().get(..5).is_some_and(|word| word.eq_ignore_ascii_case("ncols")) {
         return Some("asc");
@@ -1126,6 +1126,10 @@ pub(super) struct GridFile {
 
 fn grid_ending(name: &str) -> Option<String> {
     suffix(name.strip_suffix(".gz").unwrap_or(name)).filter(|e| GRIDS.contains(&e.as_str()))
+}
+
+pub(super) fn names_a_grid(url: &str) -> bool {
+    grid_ending(&path_of(url)).is_some()
 }
 
 fn is_grid(name: &str) -> bool {

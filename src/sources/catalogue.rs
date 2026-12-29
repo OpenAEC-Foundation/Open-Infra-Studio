@@ -34,6 +34,7 @@ pub struct Catalogue {
     pub lies: Option<[f64; 4]>,
     pub other_files: Vec<String>,
     pub other_rows: Vec<String>,
+    pub is_a_layer: bool,
     pub may_hold_more: Option<usize>,
     pub title: Option<String>,
     pub covers: Option<[f64; 4]>,
@@ -218,6 +219,16 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
     let other_rows = only.iter().flat_map(|filter| rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).filter_map(|row| text(row, &filter.field))).take(20).collect();
     let step = Step { ask, rows: path, only, newest: newest_of(holding).filter(|_| !is_chosen_by_name), link: link.path, extent, next, ..Step::default() };
     Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name), ..Catalogue::default() })
+}
+
+pub fn of_a_layer(address: &str, technique: &str, layer: &str, rows: &[&Json]) -> Option<Catalogue> {
+    let (link, other_files) = chosen(rows)?;
+    let holding = rows.iter().find(|row| link.leads_somewhere(row))?;
+    let is_a_day = |path: &String| text(holding, path).is_some_and(|said| said.get(..10).is_some_and(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()));
+    let newest = newest_of(holding).or_else(|| holding.as_object()?.keys().find(|key| is_a_day(key)).cloned());
+    let other_rows = words_of(holding).into_iter().map(|(key, word)| format!("{key} = {word}")).take(20).collect();
+    let step = Step { technique: Some(technique.to_owned()), layers: vec![layer.to_owned()], newest, link: link.path, ..Step::default() };
+    Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], other_files, other_rows, is_a_layer: true, ..Catalogue::default() })
 }
 
 fn named_alone(rows: &[Json], one: &Json) -> Option<Filter> {

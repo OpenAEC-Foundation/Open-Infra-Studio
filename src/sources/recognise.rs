@@ -192,6 +192,17 @@ fn by_capabilities(caller: &Caller, address: &str) -> Option<Found> {
     spot.map(Found::Recognised).or(refusal.map(|refusal| Found::NeedsKey { spot: None, refusal: Some(refusal) }))
 }
 
+fn names_a_service(address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or(address);
+    let services: Vec<&str> = techniques::recognisers().into_iter().filter_map(|(_, technique)| technique.capabilities()).collect();
+    path.split('/').skip(3).flat_map(|part| part.split(['_', '-', '.'])).any(|word| services.iter().any(|service| word.eq_ignore_ascii_case(service)))
+}
+
+fn describes_the_standard(link: &str) -> bool {
+    let host = link.split('/').nth(2).unwrap_or_default();
+    ["opengeospatial.org", "opengis.net", "ogc.org"].iter().any(|owner| host == *owner || host.ends_with(&format!(".{owner}")))
+}
+
 fn asks_for_a_key(error: &http::Error) -> bool {
     error.is_locked() && !error.withheld && !error.is_closed_page()
 }
@@ -309,7 +320,12 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
         }
     }
     if fetched.content_type.contains("html") {
-        let linked: Vec<Spot> = clean(&whole).0.iter().filter_map(|a| known(a, None)).collect();
+        if names_a_service(address) {
+            if let Some(found) = by_capabilities(&caller, address) {
+                return found;
+            }
+        }
+        let linked: Vec<Spot> = clean(&whole.replace("&amp;", "&")).0.iter().filter(|link| !describes_the_standard(link)).filter_map(|a| known(a, None)).collect();
         if !linked.is_empty() {
             return if linked.len() == 1 { Found::Recognised(linked.into_iter().next().unwrap()) } else { Found::Choose(linked) };
         }

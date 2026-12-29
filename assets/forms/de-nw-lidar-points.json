@@ -100,8 +100,8 @@
     "nl": "Laserpunten 3DM (Noordrijn-Westfalen)"
   },
   "note": {
-    "en": "Trees and roofs are together in «Other»: the supplier names the ground, bridges and little else. Each km² is one file of 60 to 130 MB.",
-    "nl": "Bomen en daken staan samen onder «Overig»: de leverancier benoemt de grond, bruggen en weinig meer. Elke km² is één bestand van 60 tot 130 MB."
+    "en": "Trees and roofs are together in «Other»: the supplier names the ground, bridges and little else. Each km² is one file of 17 to 553 MB; above 200 MB the program asks first. The supplier does not say from which zero level the heights are measured.",
+    "nl": "Bomen en daken staan samen onder «Overig»: de leverancier benoemt de grond, bruggen en weinig meer. Elke km² is één bestand van 17 tot 553 MB; boven 200 MB vraagt het programma eerst of dat mag. De leverancier zegt niet vanaf welk nulpunt de hoogtes zijn gemeten."
   },
   "provider": "Geobasis NRW, Bezirksregierung Köln",
   "revision": 1,

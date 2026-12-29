@@ -16,8 +16,8 @@
           "tolerance": 0.15
         },
         {
-          "equals": 0.82,
-          "id": "121164.25 487157.75",
+          "equals": 0.74,
+          "id": "121185.25 487216.75",
           "property": "height",
           "tolerance": 0.15
         }
@@ -121,6 +121,7 @@
     ]
   },
   "tiles": {
+    "edition": "AHN5",
     "otherwise": [
       {
         "name": "AHN4",

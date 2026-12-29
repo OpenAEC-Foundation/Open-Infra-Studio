@@ -18,7 +18,7 @@ use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::rounded::{self, Rounded};
 use crate::sources::strict::Judged;
-use crate::sources::{apart, beyond, draft, form_file, ground_draft, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
+use crate::sources::{apart, beyond, catalogue, draft, form_file, ground_draft, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
@@ -1229,6 +1229,7 @@ fn files_help() -> Json {
             "class_terms": crate::sources::points::CLASSES.iter().map(|class| (class.term, class.explained().unwrap_or(class.name()))).collect::<BTreeMap<_, _>>(),
             "tiles.edition": "the name of the edition url gives, such as AHN5; the drawing says it",
             "tiles.otherwise": "older editions for a place where url has no file, the newest first. The drawing says which edition each part came from",
+            "check.expect": "choose places in open, hard ground, such as a road or a square: under trees and on slopes the lowest points of a cloud lie apart, and a value that just holds today fails after the next delivery",
             "sizes": "COPC is read in parts: only what the area and the spacing need. A plain .laz comes in whole, is kept and is used again for a neighbouring area. Above 200 MB the user is asked first",
             "crs": "the system the files name goes before crs in the form; crs is needed for {west} and {south}, for find, and for files that name none",
         },
@@ -1515,7 +1516,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
         "layers": layers,
         "layers_offered": all,
         "counted_in": here.as_ref().map(|h| json!(h)),
-        "next": "GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS> BY=<who fills it in>",
+        "next": "GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS> BY=<who fills it in>; leave KIND out when each object of the layer names a file with heights or points",
     });
     if matched > LISTED || (here.is_some() && uncounted) {
         answer["narrow"] = json!(format!("{matched} {} {COUNTED} {} {LISTED}. {}", tr("lagen passen. Geteld wordt alleen bij", "layers match. Counted is only at"), tr("of minder, getoond worden er hoogstens", "or fewer, listed are at most"), tr("SEARCH=<woorden uit naam of titel> maakt de lijst korter; de laag waarop het adres eindigt, wordt altijd geteld.", "SEARCH=<words from name or title> makes the list shorter; the layer the address ends at is always counted.")));
@@ -1875,7 +1876,7 @@ fn point_at_file(args: &Args) -> Result<Json, Failed> {
 fn kind_asked(args: &Args) -> Result<(Kind, String), Failed> {
     let kinds = store::kinds();
     let one_of = || format!("{} {}", tr("één van", "one of"), kinds.ids().join(", "));
-    let name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {}", one_of())))?;
+    let name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {}. {}", one_of(), tr("Zonder KIND kan alleen een laag waarvan elk object een bestand met hoogtes of punten noemt", "Without KIND only a layer of which each object names a file with heights or points"))))?;
     if Path::new(name).is_file() {
         let kind = store::read_kind(Path::new(name)).map_err(|e| failed(format!("{name}: {e}")))?;
         let id = kind.id();
@@ -1936,7 +1937,13 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         form.layers = vec![form::Layer { name: layer, ..form::Layer::default() }];
         return ground_draft::draft(ground_draft::Started { args, spot: &spot, form, dataset: dataset.as_ref(), here, given, cancelled });
     }
-    let (kind, named) = kind_asked(args)?;
+    let (kind, named) = match kind_asked(args) {
+        Err(no_kind) if args.str("KIND").is_none() => {
+            let index = Index { args, spot: &spot, up_to, dataset: dataset.as_ref(), here, given, cancelled };
+            return index.drafted(form).and_then(|drafted| drafted.ok_or(no_kind));
+        }
+        asked => asked?,
+    };
     let here = here.or_else(|| middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)));
     let technique = techniques::find(spot.technique).map_err(failed)?;
     let layer_name = match args.str("LAYER").map(str::to_owned).or(spot.layer.clone()) {
@@ -2036,6 +2043,49 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         "sample": {"area": area, "count_at_supplier": count, "fetched": n, "rows": sample.iter().take(5).map(|f| f["properties"].clone()).collect::<Vec<_>>()},
         "next": "edit the file; then GIS_FORM_CHECK FORM=<id> BY=<somebody else>",
     }))
+}
+
+struct Index<'a> {
+    args: &'a Args,
+    spot: &'a recognise::Spot,
+    up_to: Nearness,
+    dataset: Option<&'a Listing>,
+    here: Option<Area>,
+    given: Option<Area>,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl Index<'_> {
+    fn drafted(self, mut form: Form) -> Result<Option<Json>, Failed> {
+        const LOOKED_AT: u64 = 10;
+        let Index { args, spot, up_to, dataset, here, given, cancelled } = self;
+        let layer = match args.str("LAYER").map(str::to_owned).or_else(|| spot.layer.clone()) {
+            Some(name) => name,
+            None => only_layer(spot, &mut form, here.as_ref(), cancelled)?,
+        };
+        form.layers = vec![form::Layer { name: layer.clone(), ..form::Layer::default() }];
+        let looked_in = given.clone().or_else(|| here.clone());
+        let described = with_a_key_once_refused(spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(looked_in.clone()).describe()).map_err(|fault| refused_at(spot, fault))?;
+        let somewhere = [around(described.objects_in), middle_of(described.extent)].into_iter().flatten().filter(|_| given.is_none());
+        for area in looked_in.into_iter().chain(somewhere) {
+            let sample = with_a_key_once_refused(spot, &mut form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(LOOKED_AT), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(spot, fault))?;
+            let rows: Vec<&Json> = sample.features.iter().map(|feature| &feature["properties"]).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            let Some(catalogue) = catalogue::of_a_layer(&spot.url, spot.technique, &layer, &rows) else { return Ok(None) };
+            let title = [&described.title, &layer].into_iter().find(|title| !title.is_empty()).cloned();
+            let catalogue = catalogue::Catalogue { title, covers: described.extent, ..catalogue };
+            let spot = recognise::Spot { technique: catalogue.technique, layer: Some("file".into()), catalogue: Some(catalogue), ..spot.clone() };
+            let started = Form { crs: form.crs.clone(), filled_by: form.filled_by.clone(), layers: vec![form::Layer { name: "file".into(), ..form::Layer::default() }], ..draft::start(&spot, up_to) };
+            if !ground_draft::is_for(&started) {
+                let link = started.find[0].link.clone();
+                return Err(failed(format!("{layer} · {} {link}. {}", tr("elk object van deze laag wijst een bestand aan, in", "every object of this layer names a file, in"), tr("Voor die bestanden vul je find in, met deze laag als index; GIS_FORM_KINDS zegt hoe. Voor de omtrekken zelf geef je KIND.", "For those files fill in find, with this layer as the index; GIS_FORM_KINDS says how. For the outlines themselves give KIND."))));
+            }
+            return ground_draft::draft(ground_draft::Started { args, spot: &spot, form: started, dataset, here: None, given: Some(area), cancelled }).map(Some);
+        }
+        Ok(None)
+    }
 }
 
 fn only_layer(spot: &recognise::Spot, form: &mut Form, here: Option<&Area>, cancelled: &dyn Fn() -> bool) -> Result<String, Failed> {

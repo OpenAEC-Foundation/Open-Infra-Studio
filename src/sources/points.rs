@@ -707,7 +707,7 @@ fn looked_at(form: &Form, area: &Area, apart: bool, cancelled: &dyn Fn() -> bool
         };
         verdict.things.push(json!({"at": at, "expected": wanted, "found": found, "points": points, "tolerance": expected.tolerance, "ok": holds}));
         if !holds {
-            verdict.lines.push((TextStyle::Danger, format!("{} {} · {} {found:?} ({points} {}), {} {wanted:?} ± {}", tr("hoogte bij", "height at"), expected.id, tr("gelezen", "read"), tr("punten", "points"), tr("verwacht", "expected"), expected.tolerance)));
+            verdict.lines.push((TextStyle::Danger, format!("{} {} · {} {} ({points} {}), {} {} ± {}", tr("hoogte bij", "height at"), expected.id, tr("gelezen", "read"), heights::said(found), tr("punten", "points"), tr("verwacht", "expected"), heights::said(wanted), expected.tolerance)));
         }
     }
     Ok(())

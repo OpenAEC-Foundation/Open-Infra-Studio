@@ -138,7 +138,9 @@ fn asks(form: &mut Form, spot: &Spot, seen: &Seen, described: &Offered) {
         questions.push(question("properties.class", format!("{}{unnamed} {} {}.", tr("De punten zijn ingedeeld. Het voorstel in meaning.properties.class.map volgt de LAS-standaard; klopt het met wat de leverancier zegt? Zet zijn woorden in meaning.evidence[\"properties.class\"], of haal class weg.", "The points are sorted. The proposal in meaning.properties.class.map follows the LAS standard; does it hold with what the supplier says? Put its words in meaning.evidence[\"properties.class\"], or remove class."), tr("Onze soorten:", "Our kinds:"), points::CLASSES.iter().map(|class| class.term).collect::<Vec<_>>().join(", ")), from_the_supplier(&["class", "klasse"])));
     }
     if let Some(catalogue) = &spot.catalogue {
-        if !catalogue.other_rows.is_empty() {
+        if catalogue.is_a_layer {
+            questions.push(question("find.where", tr("Elk object van deze laag wijst een bestand aan. Op één plek kunnen er meer liggen: een oudere uitgave, een andere maat of een ander stelsel. Kies met where welke meetellen, en met newest het veld met de datum (de nieuwste ligt boven). Een rij zegt:", "Every object of this layer names a file. At one place there can be more: an older edition, another cell size or another system. Choose with where which ones count, and with newest the field with the date (the newest goes on top). A row says:"), catalogue.other_rows.iter().map(|row| Evidence::words(row, "layer")).collect()));
+        } else if !catalogue.other_rows.is_empty() {
             questions.push(question("find.where", tr("Het antwoord noemt meer bestanden, en zegt niet waar ze liggen. Gekozen is het eerste. Is dat het goede? Anders een van deze in where:", "The answer names more files, and does not say where they lie. Chosen is the first. Is that the right one? If not, one of these in where:"), catalogue.other_rows.iter().map(|row| Evidence::words(row, "answer")).collect()));
         }
         if !catalogue.other_files.is_empty() {
@@ -216,13 +218,19 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     let seen = match form.delivery {
         Delivery::Points => points_seen(&form, &area, cancelled),
         _ => heights_seen(&form, key.as_deref(), &area, cancelled),
-    }.map_err(|fault| refused_at(spot, fault))?;
+    };
+    let seen = match seen {
+        Err(Fault::Failed(said)) if spot.catalogue.as_ref().is_some_and(|catalogue| catalogue.is_a_layer) => {
+            form.questions.push(question("find", format!("{} {said}", tr("Het bestand van het eerste object kon nog niet gelezen worden:", "The file of the first object could not be read yet:")), Vec::new()));
+            Some(Seen { says: vec![said], classes: Vec::new() })
+        }
+        seen => seen.map_err(|fault| refused_at(spot, fault))?,
+    };
     let there = around(described.extent.and_then(|extent| middle_of(Some(extent))).map(|area| area.bbox)).map(|area| format!(" {} {}.", tr("Er ligt bijvoorbeeld iets in", "There is something in, for example,"), as_given(&area))).unwrap_or_default();
     let seen = seen.ok_or_else(|| failed(format!("{} {}.{there}", tr("De leverancier heeft niets in", "The supplier has nothing in"), as_given(&area))))?;
-    form.id = store::free(&draft::slug(match described.title.rsplit('/').next().filter(|title| !title.is_empty()) {
-        Some(title) => title,
-        None => &described.name,
-    }));
+    let of_the_layer = spot.catalogue.as_ref().filter(|catalogue| catalogue.is_a_layer).and_then(|catalogue| catalogue.title.as_deref());
+    let of_the_file = described.title.rsplit('/').next().filter(|title| !title.is_empty()).unwrap_or(&described.name);
+    form.id = store::free(&draft::slug(of_the_layer.unwrap_or(of_the_file)));
     if let Some(id) = args.str("FORM") {
         if store::is_shipped(id) {
             return Err(failed(format!("{id} · {} FORM={}", tr("deze bron zit al in het programma; geef het nieuwe formulier een eigen naam, bijvoorbeeld", "this source already comes with the program; give the new form a name of its own, such as"), store::free(id))));
