@@ -15,7 +15,7 @@ pub struct Level {
     pub resolution: f64,
     pub origin: [f64; 2],
     pub tile: [u32; 2],
-    pub matrix: Option<[i64; 2]>,
+    pub matrix: Option<TileRange>,
 }
 
 pub struct TileGrid {
@@ -35,9 +35,10 @@ pub struct Tiled {
     pub broke: Option<String>,
 }
 
-struct Range {
-    columns: [i64; 2],
-    rows: [i64; 2],
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileRange {
+    pub columns: [i64; 2],
+    pub rows: [i64; 2],
 }
 
 impl Level {
@@ -45,18 +46,20 @@ impl Level {
         [self.tile[0] as f64 * self.resolution, self.tile[1] as f64 * self.resolution]
     }
 
-    fn range(&self, b: [f64; 4]) -> Range {
+    fn range(&self, b: [f64; 4]) -> Option<TileRange> {
         let [tw, th] = self.span();
-        let mut columns = [((b[0] - self.origin[0]) / tw).floor() as i64, ((b[2] - self.origin[0]) / tw).floor() as i64];
-        let mut rows = [((self.origin[1] - b[3]) / th).floor() as i64, ((self.origin[1] - b[1]) / th).floor() as i64];
-        if let Some([width, height]) = self.matrix {
-            columns = columns.map(|c| c.clamp(0, width - 1));
-            rows = rows.map(|r| r.clamp(0, height - 1));
-        }
-        Range { columns, rows }
+        let indices = |min: f64, max: f64| {
+            let from = min.floor() as i64;
+            [from, ((max.ceil() - 1.0) as i64).max(from)]
+        };
+        let request = TileRange {
+            columns: indices((b[0] - self.origin[0]) / tw, (b[2] - self.origin[0]) / tw),
+            rows: indices((self.origin[1] - b[3]) / th, (self.origin[1] - b[1]) / th),
+        };
+        self.matrix.map_or(Some(request), |m| request.intersection(&m))
     }
 
-    fn bbox(&self, r: &Range) -> [f64; 4] {
+    fn bbox(&self, r: &TileRange) -> [f64; 4] {
         let [tw, th] = self.span();
         [
             self.origin[0] + r.columns[0] as f64 * tw,
@@ -67,7 +70,15 @@ impl Level {
     }
 }
 
-impl Range {
+impl TileRange {
+    pub fn intersection(&self, other: &Self) -> Option<Self> {
+        let overlap = |a: [i64; 2], b: [i64; 2]| {
+            let (lo, hi) = (a[0].max(b[0]), a[1].min(b[1]));
+            (lo <= hi).then_some([lo, hi])
+        };
+        Some(Self { columns: overlap(self.columns, other.columns)?, rows: overlap(self.rows, other.rows)? })
+    }
+
     fn count(&self) -> u64 {
         ((self.columns[1] - self.columns[0] + 1).max(0) * (self.rows[1] - self.rows[0] + 1).max(0)) as u64
     }
@@ -78,29 +89,31 @@ impl TileGrid {
         self.levels.iter().map(|l| l.resolution).fold(f64::INFINITY, f64::min)
     }
 
+    fn available(&self, area: [f64; 4]) -> Result<Vec<(&Level, TileRange)>, String> {
+        let mut levels: Vec<_> = self.levels.iter().filter(|l| l.resolution.is_finite() && l.resolution > 0.0 && !l.tile.contains(&0))
+            .filter_map(|l| Some((l, l.range(area)?))).collect();
+        if levels.is_empty() {
+            return Err(tr("De tegeldienst heeft geen tegels voor dit gebied.", "The tile service has no tiles for this area.").into());
+        }
+        levels.sort_by(|(a, _), (b, _)| b.resolution.total_cmp(&a.resolution));
+        Ok(levels)
+    }
+
     pub(crate) fn at_centre(&self, bbox: [f64; 4]) -> Result<(String, &Level), String> {
-        let level = self.levels.iter().filter(|l| l.resolution.is_finite() && l.resolution > 0.0 && !l.tile.contains(&0) && l.matrix.is_none_or(|m| m.iter().all(|n| *n > 0)))
-            .min_by(|a, b| a.resolution.total_cmp(&b.resolution)).ok_or_else(|| tr("Geen bruikbaar tegelniveau.", "No usable tile level.").to_owned())?;
         let [w, s, e, n] = bbox;
         let (x, y) = ((w + e) / 2.0, (s + n) / 2.0);
-        let range = level.range([x, y, x, y]);
+        let (level, range) = self.available([x, y, x, y])?.pop().unwrap();
         Ok(((self.url)(level, range.rows[0], range.columns[0]), level))
     }
 
-    fn sorted(mut self) -> Self {
-        self.levels.sort_by(|a, b| b.resolution.total_cmp(&a.resolution));
-        self
-    }
-
     pub fn plan(&self, site: &Site, resolution: f64, max_tiles: u32) -> Result<TilePlan, String> {
-        let mut levels = self.levels.clone();
-        levels.sort_by(|a, b| b.resolution.total_cmp(&a.resolution));
         let area = envelope(site.bbox(), &crate::gis::crs::Transformer::new(&site.crs, &self.crs)?)?;
+        let levels = self.available(area)?;
         let finest = self.finest();
         let pitch = super::raster::drawing_pitch(site, &self.crs, finest)? / finest;
-        let (at, limited) = fitting_level(&levels, area, resolution / pitch, max_tiles);
-        let level = levels.get(at).ok_or_else(|| tr("De tegeldienst noemt geen niveaus.", "The tile service names no levels.").to_owned())?;
-        let tiles = level.range(area).count();
+        let (at, limited) = fitting_level(&levels, resolution / pitch, max_tiles);
+        let (level, range) = levels[at];
+        let tiles = range.count();
         Ok(TilePlan { pitch: level.resolution * pitch, tiles, pixels: tiles * u64::from(level.tile[0]) * u64::from(level.tile[1]), limited })
     }
 }
@@ -108,29 +121,26 @@ impl TileGrid {
 pub fn finest_here(caller: &Caller, grid: &TileGrid, site: &Site) -> Result<f64, String> {
     static KNOWN: Mutex<BTreeMap<String, f64>> = Mutex::new(BTreeMap::new());
     let [e, n] = crate::gis::crs::Transformer::new(&site.crs, &grid.crs)?.apply([site.origin_e, site.origin_n])?;
-    let mut levels: Vec<&Level> = grid.levels.iter().collect();
-    levels.sort_by(|a, b| a.resolution.total_cmp(&b.resolution));
-    let address = |level: &Level| {
-        let at = level.range([e, n, e, n]);
-        (grid.url)(level, at.rows[0], at.columns[0])
-    };
-    let Some(first) = levels.first().map(|level| address(level)) else { return Ok(grid.finest()) };
+    let mut levels = grid.available([e, n, e, n])?;
+    levels.reverse();
+    let address = |(level, at): &(&Level, TileRange)| (grid.url)(level, at.rows[0], at.columns[0]);
+    let first = address(&levels[0]);
     if let Some(known) = KNOWN.lock().unwrap().get(&first) {
         return Ok(*known);
     }
-    let missing = |level: &Level| match caller.get_image(&address(level)) {
+    let missing = |level: &(&Level, TileRange)| match caller.get_image(&address(level)) {
         Ok(bytes) => grid.blank_is_missing && image::load_from_memory(&bytes).is_ok_and(|tile| tile.to_rgba8().pixels().all(|p| p[3] == 0)),
         Err(e) => e.is_missing(),
     };
-    let lacking = if missing(levels[0]) { levels.partition_point(|level| missing(level)) } else { 0 };
-    let here = levels.get(lacking).map_or(grid.finest(), |level| level.resolution);
+    let lacking = if missing(&levels[0]) { levels.partition_point(missing) } else { 0 };
+    let here = levels.get(lacking).unwrap_or(&levels[0]).0.resolution;
     KNOWN.lock().unwrap().insert(first, here);
     Ok(here)
 }
 
-fn fitting_level(levels: &[Level], area: [f64; 4], resolution: f64, max_tiles: u32) -> (usize, bool) {
-    let wanted = levels.iter().position(|l| l.resolution <= resolution * 1.001).unwrap_or(levels.len() - 1);
-    let fits = |i: &usize| levels[*i].range(area).count() <= u64::from(max_tiles);
+fn fitting_level(levels: &[(&Level, TileRange)], resolution: f64, max_tiles: u32) -> (usize, bool) {
+    let wanted = levels.iter().position(|(l, _)| l.resolution <= resolution * 1.001).unwrap_or(levels.len() - 1);
+    let fits = |i: &usize| levels[*i].1.count() <= u64::from(max_tiles);
     let fitting = (0..=wanted).rev().find(fits).unwrap_or(0);
     (fitting, fitting < wanted)
 }
@@ -152,26 +162,21 @@ enum Stop {
 }
 
 pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid, resolution: f64, max_tiles: u32, progress: &dyn Fn(String)) -> Result<Tiled, Error> {
-    let grid = grid.sorted();
-    let levels = &grid.levels;
-    if levels.is_empty() {
-        return Err(tr("De tegeldienst noemt geen niveaus.", "The tile service names no levels.").into());
-    }
     let b = envelope(site.bbox(), &placement.transformer(&site.crs, &grid.crs)?)?;
+    let levels = grid.available(b)?;
     let finest = grid.finest();
     let resolution = resolution * finest / super::raster::drawing_pitch(site, &grid.crs, finest)?;
-    let (fitting, _) = fitting_level(levels, b, resolution, max_tiles);
+    let (fitting, _) = fitting_level(&levels, resolution, max_tiles);
     let mut i = fitting;
     let mut best: Option<(f64, Tiled)> = None;
     let mut first = f64::INFINITY;
     let mut broke = None;
     loop {
-        let level = &levels[i];
+        let (level, range) = levels[i];
         let sparse = best.as_ref().is_some_and(|(share, _)| *share < SPARSE);
         if level.resolution > first * COARSER * 1.001 && !sparse {
             break;
         }
-        let range = level.range(b);
         let (nx, ny) = ((range.columns[1] - range.columns[0] + 1) as u32, (range.rows[1] - range.rows[0] + 1) as u32);
         let mut canvas = RgbaImage::new(nx * level.tile[0], ny * level.tile[1]);
         let mut delivered = vec![false; (nx * ny) as usize];
@@ -244,7 +249,11 @@ fn coverage((w, h): (u32, u32), bbox: [f64; 4], area: [f64; 4], filled: impl Fn(
         return 0.0;
     }
     let inside = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| filled(x, y)).count();
-    inside as f64 / total as f64
+    let fraction = |lo: usize, hi: usize| {
+        let span = area[hi] - area[lo];
+        if span > 0.0 { (area[hi].min(bbox[hi]) - area[lo].max(bbox[lo])).max(0.0) / span } else { 1.0 }
+    };
+    inside as f64 / total as f64 * fraction(0, 2) * fraction(1, 3)
 }
 
 #[cfg(test)]
