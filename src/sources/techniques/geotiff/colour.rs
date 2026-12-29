@@ -84,6 +84,10 @@ impl Colours {
         if !matches!(kind, ColorType::Gray(1 | 2 | 4 | 8) | ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8)) {
             return Err(unsupported(format!("{kind:?}")));
         }
+        let nodata = match kind {
+            ColorType::Gray(bits) if photo == Some(PhotometricInterpretation::WhiteIsZero.to_u16()) => nodata.map(|raw| f64::from(255u8 >> (8 - bits)) - raw),
+            _ => nodata,
+        };
         let mut palette = Vec::new();
         if let ColorType::Gray(bits) = kind {
             if let Some(parts) = dec.find_tag_unsigned_vec::<u16>(Tag::ColorMap).map_err(fault)? {
