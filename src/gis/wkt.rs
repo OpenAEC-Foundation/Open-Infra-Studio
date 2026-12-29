@@ -238,6 +238,24 @@ fn identity_of(crs: &Node) -> Identity {
     Identity { name: crs.text().map(str::to_string), code }
 }
 
+fn horizontal(root: &Node) -> Option<&Node> {
+    match root.keyword.to_ascii_uppercase().as_str() {
+        "BOUNDCRS" => horizontal(first_node(root.child("SOURCECRS")?)?),
+        "COMPD_CS" | "COMPOUNDCRS" => horizontal(first_node(root)?),
+        _ => Some(root),
+    }
+}
+
+pub fn projected_metres_per_unit(wkt: &str) -> Option<f64> {
+    let root = parse(wkt.trim())?;
+    let crs = horizontal(&root)?;
+    if !["PROJCS", "PROJCRS", "PROJECTEDCRS"].iter().any(|keyword| crs.keyword.eq_ignore_ascii_case(keyword)) {
+        return None;
+    }
+    let unit = |node: &Node| node.child("LENGTHUNIT").or_else(|| node.child("UNIT")).and_then(Node::number);
+    unit(crs).or_else(|| crs.children("AXIS").find_map(unit))
+}
+
 pub fn identity(wkt: &str) -> Option<Vec<Identity>> {
     let root = parse(wkt.trim())?;
     let mut crs = &root;

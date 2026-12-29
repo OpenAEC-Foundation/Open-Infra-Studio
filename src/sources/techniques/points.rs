@@ -65,10 +65,14 @@ fn surface(b: [f64; 4]) -> f64 {
     (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
 }
 
-fn system_of<const N: usize>(header: Option<&las::Header>, otherwise: [&Option<String>; N]) -> Option<String> {
-    let stated = header.and_then(pointcloud::stated_system);
-    let is_known = |code: &String| crs::known(code).is_some();
-    stated.clone().filter(is_known).or_else(|| otherwise.into_iter().flatten().next().cloned()).or(stated)
+fn system_of<const N: usize>(header: Option<&las::Header>, otherwise: [&Option<String>; N]) -> Result<String, String> {
+    let in_the_form = otherwise.into_iter().flatten().next().cloned();
+    match (in_the_form, header.map_or(Ok(None), pointcloud::stated_system)) {
+        (form, Ok(Some(stated))) => Ok(form.filter(|_| crs::known(&stated).is_none()).unwrap_or(stated)),
+        (Some(code), _) => Ok(code),
+        (None, Ok(None)) => Err(on_no_ground().to_owned()),
+        (None, Err(name)) => Err(crate::lang::tr_format!("deze puntenwolk staat in een stelsel dat niet herkend is, «{name}»: zet in crs van het formulier het stelsel van de punten", "this point cloud is in a system that is not recognised, «{name}»: put the system of the points in crs of the form")),
+    }
 }
 
 fn on_no_ground() -> &'static str {
@@ -85,7 +89,7 @@ impl Sheet {
         read.read_exact(&mut mark).and_then(|()| read.rewind()).map_err(|e| faulty(e.to_string()))?;
         let is_zip = mark == *b"PK";
         let header = if is_zip { None } else { Some(las::Header::new(&mut read).map_err(|e| faulty(e.to_string()))?) };
-        let its = system_of(header.as_ref(), [&place.crs, &server.form.crs]).ok_or_else(|| faulty(on_no_ground().into()))?;
+        let its = system_of(header.as_ref(), [&place.crs, &server.form.crs]).map_err(&faulty)?;
         crs::ensure(&its)?;
         let stated = header.as_ref().and_then(pointcloud::las_height_unit).and_then(|stated| if let Stated::Metres(metres) = stated { Some(metres) } else { None });
         let metres_per_height = stated.or_else(|| heights::metres_per_height(server.form, server.layer)).unwrap_or(1.0);
@@ -299,7 +303,7 @@ impl Technique for Reader {
         if !patterned(url) && server.form.find.is_empty() && file::is_cloud(url) {
             let size = server.standing(url)?.size.unwrap_or_default();
             let header = las::Header::new(RangeReader::of(server.caller().clone(), url, size, Arc::new(AtomicU64::new(0)))).map_err(|e| Fault::Failed(e.to_string()))?;
-            if let Some(its) = system_of(Some(&header), [&server.form.crs]) {
+            if let Ok(its) = system_of(Some(&header), [&server.form.crs]) {
                 crs::ensure(&its)?;
                 offered.sheet = Some(extent(&header));
                 offered.extent = Transformer::new(&its, "EPSG:4326").and_then(|t| envelope(extent(&header), &t)).ok();

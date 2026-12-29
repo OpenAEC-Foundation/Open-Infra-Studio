@@ -156,19 +156,42 @@ pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
 }
 
 fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
+    let unit = super::wkt::projected_metres_per_unit(wkt);
+    let by_name = |name: &str| super::crs::code_for_name(name).filter(|code| unit.is_none_or(|metres| super::crs::counts_in(code, metres)));
     match super::wkt::identity(wkt) {
         Some(parts) => {
             let found = parts.iter().find_map(|id| {
-                id.code.clone().filter(|c| super::crs::known(c).is_some()).or_else(|| id.name.as_deref().and_then(super::crs::code_for_name))
+                id.code.clone().filter(|c| super::crs::known(c).is_some()).or_else(|| id.name.as_deref().and_then(by_name))
             });
             (found, parts.first().and_then(|id| id.code.clone()))
         }
-        None => (wkt.split('"').nth(1).and_then(super::crs::code_for_name), None),
+        None => (wkt.split('"').nth(1).and_then(by_name), None),
     }
 }
 
 fn wkt_name(wkt: &str) -> String {
-    super::wkt::identity(wkt).and_then(|ids| ids.first()?.name.clone()).unwrap_or_else(|| ".prj".into())
+    super::wkt::identity(wkt).and_then(|ids| ids.first()?.name.clone()).map_or_else(|| ".prj".into(), |name| told_apart(wkt, name))
+}
+
+fn told_apart(wkt: &str, name: String) -> String {
+    match super::wkt::projected_metres_per_unit(wkt).zip(super::crs::code_for_name(&name)) {
+        Some((metres, code)) if !super::crs::counts_in(&code, metres) => in_another_unit(&name),
+        _ => name,
+    }
+}
+
+pub(crate) fn in_another_unit(name: &str) -> String {
+    format!("{name}, {}", tr("maar in een andere eenheid", "but in another unit"))
+}
+
+pub(crate) fn system_said(wkt: &str) -> Option<String> {
+    const NONE: &str = "EPSG:0";
+    const LIE_NOWHERE: [&str; 3] = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"];
+    if LIE_NOWHERE.iter().any(|kind| wkt.to_ascii_uppercase().starts_with(kind)) {
+        return None;
+    }
+    let said = super::wkt::identity(wkt)?.into_iter().next()?;
+    said.name.filter(|name| !name.trim().is_empty() && said.code.as_deref() != Some(NONE)).map(|name| told_apart(wkt, name))
 }
 
 pub(crate) fn unread_warning(format: &str, name: &str) -> String {

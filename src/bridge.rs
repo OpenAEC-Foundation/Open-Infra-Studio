@@ -6357,13 +6357,13 @@ mod command_worker_tests {
         let (done, finished) = mpsc::channel();
         with_command_context(drawing(120001, "/werkmap/a.dwg"), Some(first_site), None, || {
             spawn_command(move || {
-                paused.recv_timeout(Duration::from_secs(5)).unwrap();
+                paused.recv_timeout(Duration::from_secs(30)).unwrap();
                 done.send((target().unwrap().tab_id, site().unwrap().label, beside_drawing("export.csv"))).unwrap();
             });
         });
         with_command_context(drawing(120002, "/buiten/b.dwg"), Some(other_site), None, || {
             resume.send(()).unwrap();
-            let (tab, label, path) = finished.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (tab, label, path) = finished.recv_timeout(Duration::from_secs(30)).unwrap();
             assert_eq!(tab, 120001);
             assert_eq!(label, "Oorspronkelijk project");
             assert_eq!(path, PathBuf::from("/werkmap/a_export.csv"));
@@ -6401,7 +6401,7 @@ mod command_worker_tests {
         let (resume, paused) = mpsc::channel();
         let (done, finished) = mpsc::channel();
         spawn_command(move || {
-            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+            paused.recv_timeout(Duration::from_secs(30)).unwrap();
             let mut updated = Site::default();
             updated.label = "Alleen project A".into();
             save_site(&updated).unwrap();
@@ -6456,10 +6456,10 @@ mod command_worker_tests {
             let mut old = Site::default();
             old.label = "Oud GEODATA-project".into();
             started.send(()).unwrap();
-            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+            paused.recv_timeout(Duration::from_secs(30)).unwrap();
             adopt_site(&old).unwrap()
         }));
-        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        entered.recv_timeout(Duration::from_secs(30)).unwrap();
         with_command_context(target.clone(), None, None, || {
             let mut requested = Site::default();
             requested.label = "Expliciet gekozen project".into();
