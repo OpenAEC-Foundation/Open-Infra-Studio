@@ -602,8 +602,8 @@ NETWORK = {"P101", "P102", "P103", "P101-P102", "P102-P103"}
 
 def empty_cells_in_a_height_grid(root):
     path = root / "slope.asc"
-    header = "ncols 6\nnrows 8\nxllcorner 155000\nyllcorner 463000\ncellsize 1\nNODATA_value -32768\n"
-    path.write_text(header + "-32768 -9999 2 3 4 5\n" * 4 + "0 0 2 3 4 5\n" * 4, encoding="ascii")
+    header = "ncols 6\nnrows 12\nxllcorner 155000\nyllcorner 463000\ncellsize 1\nNODATA_value -32768\n"
+    path.write_text(header + "-32768 -9999 2 3 4 5\n" * 4 + "0 0 2 3 4 5\n" * 8, encoding="ascii")
     with drawing(root, offline=True) as (send, command):
         command("GIS_SITE RD 155003 463004 100 100 ABSOLUUT", "site", part=None)
         command(f'GIS_FILE "{path}" NODATA=0', "slope", part=None)
