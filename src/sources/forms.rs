@@ -1820,6 +1820,24 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
 
 const LICENCE_WORDS: &[&str] = &["licen", "terms", "conditions", "copyright", "©", "open data", "creative commons", "cc-by", "cc by", "public domain", "etalab", "odbl", "ogl", "gebruik", "nutzung", "artificial intelligence", "commercial", "rights reserved"];
 
+pub(super) fn licence(form: &mut Form, about: Option<&Json>, described: &Offered, owner: &OwnerSays) {
+    if !form.personal { return; }
+    super::image_draft::from_owner(form, owner);
+    if form.terms.is_some() { return; }
+    for term in about.and_then(|a| a["terms"].as_array()).into_iter().flatten() {
+        let Some(text) = term["says"].as_str().filter(|s| !s.trim().is_empty()) else { continue };
+        let Some(page) = term["at"].as_str().and_then(|s| s.strip_prefix("page ")) else { continue };
+        if term["of"].as_str().is_some_and(|s| s.starts_with("licen")) {
+            form.terms = Some(form::Terms { read: vec![page.into()], applies: vec![Evidence::words(text, format!("page {page}"))], ..Default::default() });
+            return;
+        }
+    }
+    let words = sentences(&described.said, &["licen", "creative commons", "cc-by", "cc by", "public domain", "odbl"]);
+    if let [text] = words.as_slice() {
+        form.terms = Some(form::Terms { read: vec![form.url.clone()], applies: vec![Evidence::words(text, "layer")], ..Default::default() });
+    }
+}
+
 pub(super) fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option<&Listing>) -> Json {
     let mut said = std::iter::once(&described.said).chain(&owner.words).cloned().collect::<Vec<_>>().join("\n");
     let about = dataset.and_then(|d| d.about.as_ref());
@@ -2071,6 +2089,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         form.questions.push(question("request_crs", format!("{e} {}", tr("als de leverancier in dat stelsel kan leveren, en draai GIS_FORM_DRAFT dan opnieuw met dezelfde FORM.", "if the supplier can deliver in that CRS, and run GIS_FORM_DRAFT again with the same FORM.")), Vec::new()));
     }
     let owner = technique.owner_says(&form, &fetch::caller(&form, key.as_deref()).to_any_page());
+    licence(&mut form, about, &described, &owner);
     let [w, s, e, n] = area.bbox;
     let doubt = Transformer::new(&area.crs, &delivery.crs).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0]))
         .and_then(|c| Transformer::new(&delivery.crs, &area.crs).map(|t| t.doubt_near(c))).unwrap_or(0.0);

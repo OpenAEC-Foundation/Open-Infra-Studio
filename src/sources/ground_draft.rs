@@ -293,13 +293,14 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     } else {
         technique.owner_says(&form, &fetch::caller(&form, key.as_deref()).to_any_page())
     };
-    if form.delivery == Delivery::Image {
+    if !form.personal && form.delivery == Delivery::Image {
         image_draft::from_owner(&mut form, &owner);
     }
     let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier).filter(|earlier| !form.personal || earlier.personal && earlier.url == form.url);
     let existing_terms = earlier.as_ref().and_then(|earlier| earlier.terms.clone());
     let needs_terms = existing_terms.is_none();
     form.terms = existing_terms.or(form.terms);
+    super::forms::licence(&mut form, about, &described, &owner);
     form.own_file = spot.own.is_some() && earlier.as_ref().is_some_and(|earlier| earlier.own_file);
     form.provider = earlier.as_ref().and_then(|earlier| earlier.provider.clone()).or(form.provider).or_else(|| words("publisher"));
     form.subject.get_or_insert(Subject::Height);
