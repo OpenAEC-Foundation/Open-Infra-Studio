@@ -3,6 +3,9 @@
   "axis_order": "auto",
   "cell": 1.0,
   "check": {
+    "by": "tester-461",
+    "checked": "2026-12-29T07:12:01.701985536+01:00",
+    "digest": "ae47fa5e1ef5e742",
     "expect": {
       "values": [
         {
@@ -15,6 +18,7 @@
         }
       ]
     },
+    "result": "40401 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         550000,

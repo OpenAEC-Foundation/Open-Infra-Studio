@@ -2,6 +2,9 @@
   "attribution": "Contains OS data © Crown copyright and database right 2026",
   "axis_order": "auto",
   "check": {
+    "by": "tester-461",
+    "checked": "2026-12-29T07:15:38.151308825+01:00",
+    "digest": "0979d3b21b243059",
     "expect": {
       "values": [
         {
@@ -36,6 +39,10 @@
         }
       ]
     },
+    "kinds": {
+      "water_course@1": "c255b3c76c77ab11"
+    },
+    "result": "68 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
         400000,
