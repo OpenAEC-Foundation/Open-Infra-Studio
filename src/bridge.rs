@@ -19,7 +19,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{are_around_each_other, cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{are_around_each_other, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
@@ -3399,6 +3399,16 @@ fn add_to_listing(listings: &mut BTreeMap<String, String>, what: &str, handles: 
     listing.push_str(&listed(handles.iter()));
 }
 
+pub(crate) fn drawn_by_an_import(doc: &ocs_plugin_api::host::codec::CadDocument) -> HashSet<Handle> {
+    use ocs_plugin_api::host::codec::objects::ObjectType;
+
+    let records = doc.objects.values().filter_map(|object| if let ObjectType::XRecord(record) = object { Some(record) } else { None });
+    records.filter(|record| record.name.starts_with(IMPORT_RECORD))
+        .filter_map(|record| serde_json::from_str::<ImportRecord>(&record_text(record.entries.clone())).ok())
+        .flat_map(|import| import.handles())
+        .collect()
+}
+
 impl ImportRecord {
     fn sources(self) -> Vec<String> {
         if !self.credits.is_empty() {
@@ -3742,7 +3752,7 @@ impl NewValues {
     }
 }
 
-fn keep_their_own_values(imports: &mut [ImportRecord], renewed: &[NewValues]) {
+fn keep_their_own_values<'a>(imports: impl IntoIterator<Item = &'a mut ImportRecord>, renewed: &[NewValues]) {
     let renewed: HashMap<Handle, &NewValues> = renewed.iter().map(|values| (values.before.common().handle, values)).collect();
     for import in imports {
         if import.shared_handles().any(|handle| renewed.contains_key(&handle)) {
@@ -7486,6 +7496,47 @@ mod layer_group_tests {
             assert_eq!(standing(), ["cable20 B x old", "cable30 B - old", "cable40 B x old"]);
             assert_eq!(remove("B"), (3, 0));
             assert!(standing().is_empty() && ImportRecord::all().is_empty());
+        });
+    }
+
+    #[test]
+    fn an_area_imported_again_stays_when_an_earlier_area_is_removed() {
+        in_drawing(143_026, |drawing| {
+            ensure_layer("GIS-PAND", Color::from_index(7));
+            let status = std::cell::Cell::new("planned");
+            let place = |west: f64, east: f64| {
+                let building = |x: f64| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-PAND", 1.0, Some(&data(&[("lokaal_id", &format!("building{x}")), ("status", status.get())])));
+                let buildings = [10.0, 110.0, 120.0, 210.0].into_iter().filter(|x| (west..east).contains(x)).map(building).collect();
+                refresh_import("BGT", "BGT", buildings, &Delivery { service: Service::Named("BGT".into()), asked: vec!["pand".into()], area: Some([west, 0.0, east, 100.0]), clipped: true, ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap()
+            };
+            let as_an_earlier_version_wrote_them = || ImportRecord::all().into_iter().for_each(|import| ImportRecord { shared: Vec::new(), notes_what_it_shares: false, ..import }.store().unwrap());
+            let remove_the_first = || {
+                let mut imports = ImportRecord::all();
+                imports.sort_by_key(|import| std::cmp::Reverse(import.handles().len()));
+                remove_import(&imports[0]).unwrap();
+                drawing.doc.lock().unwrap().model_space_entities().count()
+            };
+
+            place(0.0, 200.0);
+            place(100.0, 300.0);
+            as_an_earlier_version_wrote_them();
+            assert!(place(100.0, 300.0).drawn.is_empty());
+            assert_eq!(remove_the_first(), 3);
+
+            place(0.0, 300.0);
+            assert_eq!(ImportRecord::all().len(), 2);
+            assert!(place(100.0, 200.0).has_its_own_record);
+            let recorded = ImportRecord::all();
+            assert_eq!(recorded.len(), 3);
+            place(100.0, 200.0);
+            place(0.0, 300.0);
+            assert!(ImportRecord::all() == recorded);
+
+            status.set("built");
+            assert_eq!(place(100.0, 200.0).updated, 2);
+            assert_eq!(remove_the_first(), 4);
+            let doc = drawing.doc.lock().unwrap();
+            assert_eq!(doc.model_space_entities().filter(|building| crate::object_data::value(building, "status") == Some("built")).count(), 2);
         });
     }
 

@@ -46,6 +46,7 @@ static SQUARE_METRE: LazyLock<Unit> = LazyLock::new(|| Unit::of("m2"));
 static RADIAN: LazyLock<Unit> = LazyLock::new(|| Unit::of("rad"));
 static CUBIC_METRE_PER_SECOND: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3/s"));
 static CUBIC_METRE_PER_HOUR: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3/h"));
+static WATT: LazyLock<Unit> = LazyLock::new(|| Unit::of("W"));
 static ONE: LazyLock<Unit> = LazyLock::new(|| Unit::of("1"));
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -156,6 +157,10 @@ impl Property {
 
     pub fn in_unit(&self, unit: &Unit, stored: f64) -> f64 {
         self.own_unit().turned_into(unit, stored)
+    }
+
+    pub fn adds_up(&self) -> bool {
+        self.own_unit().is_a_size() && [&SQUARE_METRE, &WATT].iter().any(|unit| self.own_unit().converts_to(unit))
     }
 
     pub fn units_it_reads(&self) -> String {
