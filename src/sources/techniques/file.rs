@@ -615,7 +615,7 @@ fn whole(path: &Path, size: u64) -> Result<String, String> {
     Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
 }
 
-fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> Result<Opened, String> {
+fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area: Option<&Area>) -> Result<Opened, String> {
     let ext = kind_of(&layer.path);
     let size = std::fs::metadata(&layer.path).map(|m| m.len()).unwrap_or(0);
     let system = |statement: files::Statement| match form_crs {
@@ -636,13 +636,25 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> R
         ("geojson" | "json", _) => {
             #[derive(Deserialize)]
             struct Header {
-                #[serde(default = "wgs84")]
-                crs: Json,
+                crs: Option<Json>,
             }
-            fn wgs84() -> Json { Json::from("EPSG:4326") }
             let file = std::io::BufReader::new(std::fs::File::open(&layer.path).map_err(fault)?);
             let header: Header = serde_json::from_reader(file).map_err(|e| format!("GeoJSON: {e}"))?;
-            plain(Source::Stream { path: layer.path.clone() }, system(files::geojson_system(&header.crs))?)
+            let stated = match header.crs {
+                Some(member) => files::geojson_system(&member),
+                None if form_crs.is_some() => Ok(None),
+                None => {
+                    let mut extent = None;
+                    stream(&layer.path, &mut |feature| {
+                        if let Some(b) = bounds(&feature["geometry"]) {
+                            extent = Some(extent.map_or(b, |a| around_both(a, b)));
+                        }
+                        true
+                    })?;
+                    files::geojson_default(extent, area.map(|a| (a.crs.as_str(), a.bbox)))
+                }
+            };
+            plain(Source::Stream { path: layer.path.clone() }, system(stated)?)
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -925,7 +937,7 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     let (copy, layers, said) = layers_called(server, url)?;
     let form_crs = server.form.crs.as_deref();
     layers.into_iter().map(|layer| {
-        let opened = open_layer(&layer, form_crs, server.shape())?;
+        let opened = open_layer(&layer, form_crs, server.shape(), server.area.as_ref())?;
         Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
     }).collect()
 }

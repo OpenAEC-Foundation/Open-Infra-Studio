@@ -145,10 +145,15 @@ fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super:
 }
 
 fn stated_systems(system: roxmltree::Node) -> Vec<String> {
-    ["epsgCode", "ogcWktCode", "horizontalCoordinateSystemName", "projectedCoordinateSystemName", "name", "desc", "horizontalDatum"]
+    ["epsgCode", "ogcWktCode", "horizontalCoordinateSystemName", "projectedCoordinateSystemName", "name", "horizontalDatum", "datum", "desc"]
         .into_iter()
         .filter_map(|key| Some((key, system.attribute(key)?.trim())))
         .filter(|(_, said)| !said.is_empty())
+        .filter(|(key, said)| match *key {
+            "desc" => files::named_system(said).ok().flatten().and_then(|code| plane_code(&code)).is_some(),
+            "datum" => !said.eq_ignore_ascii_case("OfPlan"),
+            _ => true,
+        })
         .map(|(key, said)| if key == "epsgCode" && said.bytes().all(|b| b.is_ascii_digit()) { format!("EPSG:{said}") } else { said.to_owned() })
         .collect()
 }

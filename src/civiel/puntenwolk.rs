@@ -169,7 +169,7 @@ impl Bron {
                     Some(site) => {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
-                        let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
+                        let height_unit = pointcloud::height_unit(path, site, &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, read: RefCell::default(), used: RefCell::default() })
                     }
                     None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc, read: RefCell::default(), used: RefCell::default() }),

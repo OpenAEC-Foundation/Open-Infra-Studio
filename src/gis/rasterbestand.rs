@@ -481,7 +481,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let (crs, crs_from) = point_file_crs(site, path, chosen, Some(&typed(path)))?;
-    let height_unit = site.height_unit(super::pointcloud::stated_height_unit(path), &crs);
+    let height_unit = super::pointcloud::height_unit(path, site, &crs);
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
     let place = site.placing(f);

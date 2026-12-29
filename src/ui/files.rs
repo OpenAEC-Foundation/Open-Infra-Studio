@@ -114,9 +114,9 @@ impl FilesPage {
         self.opt = None;
         self.message = None;
         self.loaded = Some((p.clone(), layer.clone()));
-        let fallback = bridge::site().unwrap_or_default().crs;
+        let site = bridge::site().unwrap_or_default();
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
-            let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
+            let data = files::read_for_project(&p, layer.as_deref(), chosen.as_deref(), &site)?;
             let restore = Restore::check(&p, crs);
             Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore })
         }));
@@ -386,7 +386,11 @@ impl FilesPage {
                     if self.chosen_crs.is_some() {
                         ui.weak(tr("handmatig ingesteld", "entered manually"));
                     } else if data.format == "GeoJSON" && data.source_crs.is_some() {
-                        ui.weak(tr("GeoJSON-standaard (WGS 84)", "GeoJSON default (WGS 84)"));
+                        if data.system_is_known() {
+                            ui.weak(tr("GeoJSON-standaard (WGS 84)", "GeoJSON default (WGS 84)"));
+                        } else {
+                            ui.weak(tr("Geen graden, gelezen in het projectstelsel", "Outside degree range, read in the project system"));
+                        }
                     } else if data.crs.is_some() {
                         ui.weak(tr("uit het bestand", "from the file"));
                     } else {
@@ -453,11 +457,11 @@ impl FilesPage {
         ui.add_space(8.0);
         let unresolved = data.needs_system(self.chosen_crs.as_deref());
         if let Some(said) = unresolved {
-            let warning = match (&self.loaded, bridge::site()) {
-                (Some((path, None)), Some(site)) => said.question(data.format, Some(&format!("GIS_FILE \"{}\"", path.display())), &site.crs),
-                _ => files::unread_warning(data.format, said),
-            };
-            ui.colored_label(Color32::from_rgb(229, 192, 123), warning);
+            let mut warning = format!("{} {}", said.reason(data.format), tr("Vul bij ‘Coördinatenstelsel’ het bronstelsel in.", "Enter the source system in the ‘Coordinate system’ field."));
+            if let (Some((path, None)), Some(site)) = (&self.loaded, bridge::site()) {
+                warning.push_str(&said.if_it_is_the_project(Some(&format!("GIS_FILE \"{}\"", path.display())), &site.crs));
+            }
+            ui.colored_label(Color32::from_rgb(229, 192, 123), crate::typed::keeping_its_spaces(&warning));
         }
         let current = self.selected.is_none() || self.checked_crs == self.chosen_crs;
         let can = unresolved.is_none() && current && self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));

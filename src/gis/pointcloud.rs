@@ -563,11 +563,11 @@ fn e57_system(path: &Path) -> Result<Option<String>, Unresolved> {
     }
 }
 
-pub fn stated_height_unit(path: &Path) -> Option<Stated> {
+pub(crate) fn height_unit(path: &Path, site: &super::site::Site, crs: &str) -> super::crs::HeightUnit {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    if ext == "e57" { return Some(Stated::Metres(1.0)); }
+    if ext == "e57" { return super::crs::HeightUnit::e57(crs); }
     let own = matches!(ext.as_str(), "las" | "laz").then(|| open_las(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
-    super::units::known_first(own, || super::files::prj_height_unit(path))
+    site.height_unit(super::units::known_first(own, || super::files::prj_height_unit(path)), crs)
 }
 
 fn las_sample(p: las::Point, height_unit: f64) -> Sample {
