@@ -8,6 +8,7 @@ use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::gis::site::envelope;
 use crate::lang::tr;
+use crate::sources::answers::{self, Shape};
 use crate::sources::fetch::{kept, passes, Area, End, Fault, Server};
 use crate::sources::form::{AxisOrder, Delivery, FieldMap, Filter, Form, Layer, Limits, Op, Problem, Step};
 use crate::sources::meaning;
@@ -171,12 +172,23 @@ pub(super) fn extent_in(row: &Json, path: &str) -> Option<[f64; 4]> {
     if said.is_object() {
         return bounds(said);
     }
+    if let Some(text) = said.as_str() {
+        if let Some(shape) = crate::sources::techniques::file::shape_in_words(text) {
+            return bounds(&shape);
+        }
+        let sides: Vec<f64> = text.trim_matches(['[', ']']).split(|c: char| c.is_whitespace() || c == ',').filter(|word| !word.is_empty()).map(str::parse).collect::<Result<_, _>>().ok()?;
+        return sides_of(&sides);
+    }
     let sides = said.as_array()?;
     if sides.first().is_some_and(Json::is_array) {
         return extent_in(&sides[0], ".");
     }
     let sides: Vec<f64> = sides.iter().filter_map(meaning::number).collect();
-    match sides[..] {
+    sides_of(&sides)
+}
+
+fn sides_of(sides: &[f64]) -> Option<[f64; 4]> {
+    match *sides {
         [west, south, east, north] | [west, south, _, east, north, _] => Some([west, south, east, north]),
         _ => None,
     }
@@ -340,6 +352,9 @@ impl Look {
         if let (Some(filter), true, false) = (self.step.only.first(), passing.is_empty(), objects.is_empty() || self.step.wait || self.step.depends_on_the_area()) {
             let named: BTreeSet<String> = objects.iter().filter_map(|row| text(row, &filter.field)).collect();
             let named = if named.is_empty() { fields_of(json) } else { named.into_iter().take(20).map(|word| word.chars().take(80).collect::<String>()).collect::<Vec<_>>().join(", ") };
+            if self.step.shape == Some(Shape::Html) {
+                return Err(self.says("where", answers::no_links()));
+            }
             return Err(self.says("where", format!("{} · {} {named}", filter.field, tr("geen rij voldoet; er staat", "no row fits; it says"))));
         }
         let through = self.step.extent.as_ref().map(|_| Transformer::new(self.step.system(), own)).transpose()?;
@@ -378,6 +393,18 @@ impl Look {
         self.says("link", format!("«{}» · {says}", self.step.link))
     }
 
+    fn answer(&self, fetched: http::Fetched) -> Result<Json, Fault> {
+        if let Some(shape) = self.step.shape {
+            return shape.rows(&http::decode_text(fetched.body), &fetched.url).map_err(|why| self.says("as", why));
+        }
+        serde_json::from_slice(&fetched.body).map_err(|error| {
+            match Shape::of(&http::decode_text(fetched.body)) {
+                Some(shape) => self.says("as", format!("{} {}", tr("geen JSON, probeer", "not JSON, try"), serde_json::json!({"as": shape}))),
+                None => self.says("as", format!("{} ({error})", tr("geen leesbare JSON", "no readable JSON"))),
+            }
+        })
+    }
+
     fn pages(&self, server: &Server, address: &str, own: &str) -> Result<(Vec<Found>, Option<String>), Fault> {
         let mut found = Vec::new();
         let mut url = address.to_owned();
@@ -386,13 +413,14 @@ impl Look {
         let mut patience = Patience::new();
         let mut unlinked = None;
         loop {
-            let (json, come_back) = match server.get(&url) {
+            let (json, base, come_back) = match server.get(&url) {
                 Ok(fetched) => {
                     let come_back = fetched.retry_after;
                     let says_nothing_yet = self.step.wait && (fetched.status == 202 || fetched.body.trim_ascii().is_empty());
-                    match server.readable(&url, fetched) {
-                        Err(_) if says_nothing_yet => (Json::Null, come_back),
-                        json => (json?, come_back),
+                    let base = fetched.url.clone();
+                    match self.answer(fetched) {
+                        Err(_) if says_nothing_yet => (Json::Null, base, come_back),
+                        json => (json?, base, come_back),
                     }
                 }
                 Err(fault) if self.step.wait && found.is_empty() && is_not_there_yet(&fault) && patience.waits(server, fault.come_back())? => continue,
@@ -402,7 +430,7 @@ impl Look {
             if json["stac_version"].is_string() && asked.is_empty() {
                 edition = Some(format!("{url}|{}|{}", json["updated"].as_str().unwrap_or_default(), json["links"].as_array().map_or(0, Vec::len)));
             }
-            let here = self.in_answer(&json, &url, own, &mut unlinked)?;
+            let here = self.in_answer(&json, &base, own, &mut unlinked)?;
             if self.step.wait && here.is_empty() && found.is_empty() {
                 if !patience.waits(server, come_back)? {
                     return Err(self.not_ready(&json, come_back));
@@ -412,7 +440,9 @@ impl Look {
             }
             found.extend(here);
             asked.insert(url.clone());
-            let next = self.step.next.as_ref().and_then(|path| text(&json, path)).and_then(|next| http::joined(&url, &next));
+            let next = self.step.next.as_ref().and_then(|path| {
+                if path.contains('{') { from_fields(path, &json) } else { text(&json, path) }
+            }).and_then(|next| http::joined(&base, &next));
             url = match next {
                 Some(next) if asked.contains(&next) => return Err(self.says("next", tr("de dienst noemt steeds dezelfde volgende pagina", "the service keeps naming the same next page"))),
                 Some(_) if found.len() > MOST && self.step.depends_on_the_area() => return Err(too_many(found.len())),
@@ -542,8 +572,10 @@ impl Finder {
             }
         } else {
             server.get_each(unseen, String::clone, |address, answer| {
-                let json = answer.and_then(|fetched| server.readable(&address, fetched)).map_err(|fault| fault.told(|says| format!("{} · {says}", server.clean(&address))))?;
-                read.push((address.clone(), look.in_answer(&json, &address, &self.crs, &mut None)?));
+                let fetched = answer.map_err(|fault| fault.told(|says| format!("{} · {says}", server.clean(&address))))?;
+                let base = fetched.url.clone();
+                let json = look.answer(fetched)?;
+                read.push((address, look.in_answer(&json, &base, &self.crs, &mut None)?));
                 Ok(())
             })?;
         }
@@ -625,13 +657,16 @@ pub fn faults(form: &Form) -> Vec<Problem> {
                 if crate::sources::techniques::find(technique).is_err() {
                     add(here("technique"), format!("«{technique}»"), &format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
                 }
-                let beside = [("rows", step.rows.is_some()), ("extent", step.extent.is_some()), ("next", step.next.is_some()), ("wait", step.wait)];
+                let beside = [("as", step.shape.is_some()), ("rows", step.rows.is_some()), ("extent", step.extent.is_some()), ("next", step.next.is_some()), ("wait", step.wait)];
                 for (key, _) in beside.into_iter().filter(|(_, given)| *given) {
                     add(here(key), tr("bij technique", "with technique").into(), tr("weglaten: de techniek leest de rijen, hun ligging en alle pagina's zelf", "leave it out: the technique reads the rows, where they lie and all pages itself"));
                 }
             }
             None if !step.layers.is_empty() => add(here("layers"), tr("zonder technique", "without technique").into(), tr("alleen bij technique, de lagen van de index", "only with technique, the layers of the index")),
             None => {}
+        }
+        if step.rows.is_some() && matches!(step.shape, Some(Shape::Html | Shape::Csv | Shape::Lines)) {
+            add(here("rows"), tr("al een lijst", "already a list").into(), tr("laat rows weg", "leave out rows"));
         }
         let systems = step.link_crs.iter().flat_map(|by| by.map.values()).map(|code| ("link_crs", code)).chain(step.crs.iter().map(|code| ("crs", code)));
         for (key, code) in systems.filter(|(_, code)| !crate::sources::form::horizontal(code)) {

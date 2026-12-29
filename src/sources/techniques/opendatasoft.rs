@@ -129,7 +129,7 @@ fn condition(filters: &[&Filter]) -> Option<Vec<String>> {
             }
             Op::Null => format!("{field} IS NULL"),
             Op::NotNull => format!("{field} IS NOT NULL"),
-            Op::StartsWith | Op::NotStartsWith => return None,
+            Op::StartsWith | Op::NotStartsWith | Op::EndsWith => return None,
         })
     }).collect()
 }

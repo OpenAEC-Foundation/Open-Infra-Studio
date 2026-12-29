@@ -56,7 +56,7 @@ fn crs_of(term: &str) -> Option<String> {
     code.chars().all(|c| c.is_ascii_digit()).then(|| format!("EPSG:{code}"))
 }
 
-fn around(entry: Node) -> Option<[f64; 4]> {
+pub(in crate::sources) fn around(entry: Node) -> Option<[f64; 4]> {
     let shape = entry.children().find(|c| c.tag_name().namespace() == Some(GEORSS) && matches!(c.tag_name().name(), "polygon" | "box"))?;
     let numbers: Vec<f64> = shape.text()?.split_whitespace().filter_map(|t| t.parse().ok()).collect();
     if numbers.len() < 4 || numbers.len() % 2 == 1 {

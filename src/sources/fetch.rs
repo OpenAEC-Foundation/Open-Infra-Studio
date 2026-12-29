@@ -1310,7 +1310,7 @@ fn beginning(text: &str) -> String {
 }
 
 pub fn askable<'a>(filters: &[&'a Filter]) -> Vec<&'a Filter> {
-    filters.iter().copied().filter(|f| f.op != Op::NotStartsWith).collect()
+    filters.iter().copied().filter(|f| !matches!(f.op, Op::NotStartsWith | Op::EndsWith)).collect()
 }
 
 fn sql(filter: &Filter) -> Option<String> {
@@ -1328,7 +1328,7 @@ fn sql(filter: &Filter) -> Option<String> {
         Op::Null => format!("{field} IS NULL"),
         Op::NotNull => format!("{field} IS NOT NULL"),
         Op::StartsWith => format!("({})", filter.beginnings().into_iter().map(|b| format!("{field} LIKE {}", beginning(b))).collect::<Vec<_>>().join(" OR ")),
-        Op::NotStartsWith => return None,
+        Op::NotStartsWith | Op::EndsWith => return None,
     })
 }
 
@@ -1373,6 +1373,7 @@ pub(crate) fn passes(filter: &Filter, raw: &Json) -> bool {
         Op::Greater => compare(value, raw) == Some(Ordering::Greater),
         Op::StartsWith => starts(),
         Op::NotStartsWith => !starts(),
+        Op::EndsWith => meaning::text(raw).is_some_and(|text| filter.beginnings().iter().any(|end| text.ends_with(end.trim_end()))),
     }
 }
 

@@ -179,6 +179,8 @@ pub enum Op {
     StartsWith,
     #[serde(rename = "notstarts")]
     NotStartsWith,
+    #[serde(rename = "ends")]
+    EndsWith,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -193,7 +195,7 @@ pub struct Filter {
 impl Filter {
     pub fn drops_empty(&self) -> bool {
         match self.op {
-            Op::Equal | Op::Less | Op::Greater | Op::StartsWith => true,
+            Op::Equal | Op::Less | Op::Greater | Op::StartsWith | Op::EndsWith => true,
             Op::In => !self.accepts_null(),
             Op::NotEqual | Op::NotStartsWith | Op::Null | Op::NotNull => false,
         }
@@ -223,6 +225,7 @@ impl Filter {
             Op::Less => named(one(), "<"),
             Op::Greater => named(one(), ">"),
             Op::StartsWith => named(starts(), "="),
+            Op::EndsWith => named(self.beginnings().into_iter().map(|text| format!("…{text}")).collect(), "="),
             Op::NotStartsWith => named(starts(), "≠"),
             Op::In => named(self.accepts_null().then(|| empty.to_owned()).into_iter().chain(self.accepted().filter_map(super::meaning::text)).collect(), "="),
             Op::Null => format!("{field} {empty}"),
@@ -320,6 +323,8 @@ pub struct Catalogue {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
+    #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+    pub shape: Option<super::answers::Shape>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2186,7 +2191,7 @@ fn check_filter(at: &str, filter: &Filter, p: &mut Problems) {
         (Op::Null | Op::NotNull, None) => true,
         (Op::In, Some(Value::Array(_))) => filter.accepted().next().is_some() && filter.accepted().all(scalar),
         (Op::Equal | Op::NotEqual | Op::Less | Op::Greater, Some(value)) => scalar(value),
-        (Op::StartsWith | Op::NotStartsWith, Some(value)) => {
+        (Op::StartsWith | Op::NotStartsWith | Op::EndsWith, Some(value)) => {
             let texts = filter.beginnings();
             texts.len() == value.as_array().map_or(1, Vec::len) && !texts.is_empty() && texts.iter().all(|t| !t.trim().is_empty())
         }
@@ -2196,6 +2201,7 @@ fn check_filter(at: &str, filter: &Filter, p: &mut Problems) {
         let right = match filter.op {
             Op::Null | Op::NotNull => tr("geen value bij null en notnull", "no value with null and notnull"),
             Op::In => tr("value: een lijst van waarden; null erbij houdt ook rijen waar het veld leeg is", "value: a list of values; null among them keeps rows where the field is empty too"),
+            Op::EndsWith => tr("value: het einde van de tekst, of een lijst daarvan", "value: the end of the text, or a list of them"),
             Op::StartsWith | Op::NotStartsWith => tr("value: het begin van de tekst, of een lijst daarvan", "value: the beginning of the text, or a list of them"),
             _ => tr("value: één tekst of getal", "value: one text or number"),
         };

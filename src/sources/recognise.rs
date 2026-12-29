@@ -6,6 +6,7 @@ use serde_json::Value as Json;
 use crate::gis::http::{self, Caller};
 use crate::gis::secret::Secret;
 use crate::lang::tr;
+use crate::sources::answers::Shape;
 use crate::sources::portals::{self, Listing};
 use crate::sources::fetch::Answer;
 use crate::sources::catalogue::{self, Catalogue};
@@ -76,7 +77,7 @@ pub fn decoded(text: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        let hex = (bytes[i] == b'%' && i + 2 < bytes.len()).then(|| u8::from_str_radix(&text[i + 1..i + 3], 16).ok()).flatten();
+        let hex = (bytes[i] == b'%' && i + 2 < bytes.len()).then(|| text.get(i + 1..i + 3).and_then(|pair| u8::from_str_radix(pair, 16).ok())).flatten();
         match hex {
             Some(b) => {
                 out.push(b);
@@ -266,12 +267,19 @@ pub fn recognise(caller: &Caller, text: &str) -> Found {
 }
 
 fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogue> {
-    if !techniques::may_list_files(spot.technique) {
+    let index = spot.technique == "atom" || spot.url.split('?').next()?.to_ascii_lowercase().ends_with(".csv");
+    if !index && !techniques::may_list_files(spot.technique) {
         return None;
     }
     let address = addresses(text).into_iter().next()?;
     let address = address.split('#').next()?;
-    let json: Json = serde_json::from_slice(&caller.get_start(address, &[("Accept", ACCEPTED)], 8 << 20).ok()?.body).ok()?;
+    let fetched = caller.get_start(address, &[("Accept", ACCEPTED)], 8 << 20).ok()?;
+    if index {
+        let text = http::decode_text(fetched.body);
+        let shape = Shape::of(&text)?;
+        return catalogue::index(address, shape, &shape.rows(&text, &fetched.url).ok()?);
+    }
+    let json: Json = serde_json::from_slice(&fetched.body).ok()?;
     catalogue::read(caller, address, &json).filter(Catalogue::says_where_files_lie)
 }
 
@@ -300,14 +308,21 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
         return Found::NeedsKey { spot: None, refusal: None };
     }
     let head = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
-    let catalogue = json.as_ref().and_then(|json| catalogue::read(&caller, address, json));
+    let whole = http::decode_text(fetched.body.clone());
+    let shape = json.is_none().then(|| Shape::of(&whole)).flatten();
+    let catalogue = match shape {
+        Some(shape @ (Shape::Xml | Shape::Csv)) => shape.rows(&whole, &fetched.url).ok().and_then(|rows| catalogue::index(address, shape, &rows)),
+        _ => json.as_ref().and_then(|json| catalogue::read(&caller, address, json)),
+    };
     if let Some(catalogue) = catalogue.as_ref().filter(|found| found.says_where_files_lie()) {
         return Found::Recognised(catalogue.clone().into());
     }
     if let Some(spot) = known(address, Some(&Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &head })) {
+        if let Some(found) = catalogue.filter(|_| matches!(spot.technique, "atom" | "file") && shape.is_some()) {
+            return Found::Recognised(found.into());
+        }
         return Found::Recognised(spot);
     }
-    let whole = http::decode_text(fetched.body.clone());
     if let Some(listing) = portals::dataset(&caller, address, &Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &whole }) {
         return Found::Dataset(listing);
     }
@@ -319,20 +334,33 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
             return found;
         }
     }
-    if fetched.content_type.contains("html") {
+    if fetched.content_type.contains("html") || shape == Some(Shape::Html) {
         if names_a_service(address) {
             if let Some(found) = by_capabilities(&caller, address) {
                 return found;
             }
         }
-        let linked: Vec<Spot> = clean(&whole.replace("&amp;", "&")).0.iter().filter(|link| !describes_the_standard(link)).filter_map(|a| known(a, None)).collect();
-        if !linked.is_empty() {
-            return if linked.len() == 1 { Found::Recognised(linked.into_iter().next().unwrap()) } else { Found::Choose(linked) };
-        }
         let lower = whole.to_ascii_lowercase();
         if lower.contains("type=\"password\"") || lower.contains("login") && lower.contains("<form") {
             return Found::BrowserOnly;
         }
+    }
+    if let Some(shape @ (Shape::Html | Shape::Lines)) = shape {
+        let links = match shape.rows(&whole, &fetched.url) {
+            Ok(rows) => rows,
+            Err(why) => return Found::NotRecognised(caller.clean(&why)),
+        };
+        if let Some(found) = catalogue::index(address, shape, &links) {
+            return Found::Recognised(found.into());
+        }
+        if shape == Shape::Lines {
+            return Found::NotRecognised(shown(&caller, &fetched));
+        }
+        let linked: Vec<Spot> = links.as_array().into_iter().flatten().filter_map(|row| row["href"].as_str()).filter(|link| !describes_the_standard(link)).filter_map(|a| known(a, None)).collect();
+        if !linked.is_empty() {
+            return if linked.len() == 1 { Found::Recognised(linked.into_iter().next().unwrap()) } else { Found::Choose(linked) };
+        }
+        return Found::NotRecognised(super::answers::no_links().into());
     }
     Found::NotRecognised(shown(&caller, &fetched))
 }

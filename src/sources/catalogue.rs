@@ -3,6 +3,7 @@ use std::cmp::Reverse;
 use serde_json::Value as Json;
 
 use crate::gis::http::{self, Caller};
+use crate::sources::answers::Shape;
 use crate::sources::fetch::may_be_cut_off;
 use crate::sources::find::{extent_in, text};
 use crate::sources::form::{Filter, Op, Step};
@@ -81,7 +82,7 @@ fn technique_of(url: &str, beside: &Json) -> Option<&'static str> {
 }
 
 fn is_an_address(key: &str, text: &str) -> bool {
-    text.contains("://") || ["href", "url", "link"].iter().any(|word| key.to_ascii_lowercase().ends_with(word))
+    text.contains("://") || ["href", "url", "link", "file", "filename", "key", "path", "line"].iter().any(|word| key.to_ascii_lowercase().ends_with(word))
 }
 
 fn beneath(path: &str, name: &str) -> String {
@@ -114,10 +115,20 @@ fn selectors(items: &[&Json], one: &Json) -> Vec<String> {
 fn links_in(value: &Json, path: &str, deepest: usize, found: &mut Vec<Link>) {
     let Some(fields) = value.as_object() else { return };
     let is_the_data = value["roles"].as_array().is_none_or(|roles| roles.iter().any(|role| role == "data"));
+    if let Some(words) = value["words"].as_array().filter(|_| value["line"].is_string()) {
+        for (n, word) in words.iter().enumerate() {
+            if let Some(technique) = word.as_str().and_then(|word| technique_of(word, &Json::Null)) {
+                found.push(Link { path: format!("words.{n}"), technique, is_the_data, is_named_after_the_file: false });
+            }
+        }
+    }
     for (key, field) in fields.iter().filter(|(key, _)| !key.contains(['[', ']', '='])) {
         let here = beneath(path, key);
         let items: Vec<&Json> = match field {
             Json::String(text) => {
+                if key == "line" && value["words"].is_array() && text.split_whitespace().count() > 1 {
+                    continue;
+                }
                 if let Some(technique) = technique_of(text, value).filter(|_| is_an_address(key, text)) {
                     found.push(Link { is_named_after_the_file: path.rsplit_once('/').map_or(path, |(_, last)| last).to_ascii_lowercase().split('.').skip(1).any(|part| file::reader_of(&format!("_.{part}")).is_some()), path: here, technique, is_the_data });
                 }
@@ -149,7 +160,10 @@ fn chosen(rows: &[&Json]) -> Option<(Link, Vec<String>)> {
     let (row, links) = first?;
     let fits = |link: &Link| rows.iter().filter(|row| link.leads_somewhere(row)).count();
     let mut ranked: Vec<(usize, Link)> = links.into_iter().map(|link| (fits(&link), link)).collect();
-    ranked.sort_by_key(|(fits, link)| (!link.is_the_data, link.is_named_after_the_file, Reverse(*fits)));
+    ranked.sort_by_key(|(fits, link)| {
+        let address = text(row, &link.path).is_some_and(|url| url.contains("://")) || link.path.ends_with("href");
+        (!link.is_the_data, link.is_named_after_the_file, Reverse(*fits), !address)
+    });
     let mut seen = Vec::new();
     ranked.retain(|(_, link)| {
         let url = text(row, &link.path);
@@ -207,7 +221,9 @@ fn asking_per_area(address: &str) -> String {
 }
 
 fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<String>, json: &Json) -> Option<Catalogue> {
-    let sampled: Vec<&Json> = rows.iter().take(SAMPLED).collect();
+    let sampled: Vec<&Json> = rows.iter().filter(|row| {
+        row["after"].is_null() || row["href"].as_str().is_none_or(|url| technique_of(url, row).is_some())
+    }).take(SAMPLED).collect();
     let (link, other_files) = chosen(&sampled)?;
     let holding = rows.iter().find(|row| link.leads_somewhere(row))?;
     let extent = extent_of(holding);
@@ -215,7 +231,13 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
     let next = area_in_address::next_in(json).or_else(|| is_stac(json).then(|| "links[rel=next].href".to_owned()));
     let may_hold_more = (next.is_none() && (area_in_address::holds_more(json, rows.len()) || may_be_cut_off(rows.len() as u64, u64::MAX))).then_some(rows.len());
     let is_chosen_by_name = extent.is_none() && ask.is_none() && rows.len() > 1;
-    let only = if is_chosen_by_name { vec![named_alone(rows, holding)?] } else { Vec::new() };
+    let only = if is_chosen_by_name {
+        match named_alone(rows, holding) {
+            Some(filter) => vec![filter],
+            None if holding["line"].is_string() || holding["Key"].is_string() => Vec::new(),
+            None => return None,
+        }
+    } else { Vec::new() };
     let other_rows = only.iter().flat_map(|filter| rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).filter_map(|row| text(row, &filter.field))).take(20).collect();
     let step = Step { ask, rows: path, only, newest: newest_of(holding).filter(|_| !is_chosen_by_name), link: link.path, extent, next, ..Step::default() };
     Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name), ..Catalogue::default() })
@@ -246,6 +268,29 @@ fn in_answer(address: &str, json: &Json) -> Option<Catalogue> {
     lists_in(json, "", DEEPEST - 1, &mut lists);
     let in_a_list = lists.into_iter().find_map(|(path, rows)| in_rows(address, ask.clone(), rows, Some(path).filter(|path| !path.is_empty()), json));
     in_a_list.or_else(|| in_rows(address, ask.clone(), std::slice::from_ref(json), None, json))
+}
+
+pub fn index(address: &str, shape: Shape, json: &Json) -> Option<Catalogue> {
+    let mut found = match shape {
+        Shape::Xml => ["entry", "Contents", "item", "Blobs.Blob"].iter().find_map(|name| {
+            let one = at(json, name)?;
+            let rows = one.as_array().map_or_else(|| std::slice::from_ref(one), Vec::as_slice);
+            in_rows(address, None, rows, Some(name.to_string()), json)
+        }),
+        _ => None,
+    }.or_else(|| in_answer(address, json));
+    if let Some(step) = found.as_mut().and_then(|catalogue| catalogue.find.first_mut()) {
+        step.shape = Some(shape);
+        if shape == Shape::Xml {
+            if at(json, "link[rel=next].href").is_some() {
+                step.next = Some("link[rel=next].href".to_owned());
+            }
+            if step.link == "link.href" && at(json, "entry.link[rel=enclosure].href").is_some() {
+                step.link = "link[rel=enclosure].href".into();
+            }
+        }
+    }
+    found
 }
 
 fn each_item(address: &str, items: &[Json]) -> Option<Catalogue> {

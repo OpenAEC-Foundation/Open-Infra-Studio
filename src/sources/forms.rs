@@ -1235,17 +1235,27 @@ fn files_help() -> Json {
         },
         "name_with_the_corner": "one file per map sheet, for heights (cog) and points: url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:06} is padded with zeros to 6 digits, {west:04/100} does both), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
         "find": "a source where the file has to be asked for first: an index that says which file covers which area, a service that hands out a link, a file named in an answer. url = where the search starts, technique = how the file itself is read (cog for heights, points for point clouds, file for objects), and \"find\": [steps]. The link of a step is the address of the next one; the link of the last step is the file. Examples: {\"find\": [{\"technique\": \"file\", \"link\": \"url\", \"newest\": \"year\"}]} for an index of outlines; {\"find\": [{\"rows\": \"result.resources\", \"where\": [{\"field\": \"name\", \"op\": \"=\", \"value\": \"trees.gpkg\"}], \"link\": \"url\"}]} for one file named in an answer; {\"find\": [{\"link\": \"data.url\", \"wait\": true}]} for a file the supplier first prepares; {\"find\": [{\"ask\": \"https://…/items?bbox={west},{south},{east},{north}\", \"rows\": \"features\", \"link\": \"assets[type=image/tiff].href\", \"extent\": \"bbox\", \"next\": \"links[rel=next].href\"}]} for a catalogue asked per area",
+        "index_example": {
+            "form": 1, "id": "tree-index", "revision": 1, "name": {"en": "Trees by district"}, "attribution": "Example municipal tree register",
+            "technique": "file", "url": "http://127.0.0.1:38196/feed", "delivery": "objects", "layers": [{"name": "trees"}], "subject": "vegetation",
+            "find": [{"as": "xml", "rows": "entry", "link": "link[rel=enclosure].href", "next": "link[rel=next].href"}],
+            "meaning": {"kind": "tree", "identifier": ["id"], "status": {"all": "existing"}, "evidence": {
+                "kind": {"at": "layer", "says": "trees"}, "identifier": {"at": "field id", "says": "id"}, "status": {"at": "layer", "says": "existing trees"}
+            }}
+        },
+        "index_example_use": "This example reads an Atom feed from a test server on your own computer. Start with a form made here. For your supplier, replace url with the feed address and use their attribution, fields and evidence. Each entry needs an enclosure link to a file such as trees.geojson.",
         "find_step": {
+            "as": "Leave out for JSON. xml reads the root element. Attributes and children use their local names. Repeated children form a list. A plain leaf is its text, otherwise use text for the content. GeoRSS boxes and polygons also give bbox. html reads one row per link, with href, name (file name), text and after (text up to the next link). JavaScript cannot run. csv uses the header for field names and recognises commas, semicolons, tabs, pipes and double quotes. lines gives line and words, starting with words.0. For html, csv and lines omit rows.",
             "ask": "the address to ask; without it: url for the first step, the link of the step before for a later one. It may hold the area ({west} {south} {east} {north}, or {x} {y} {radius}, or {polygon}, in degrees unless crs says otherwise) and, from the second step on, {field} of the row before",
-            "technique": "only for an index that is a layer of objects, one per file, each lying where its file lies: how that layer is read (file, wfs, arcgis_layer, ogcapi_features …). Without it the answer is read as JSON",
+            "technique": "only for an index that is a layer of objects, one per file, each lying where its file lies: how that layer is read (file, wfs, arcgis_layer, ogcapi_features …). Without it the answer is read as JSON unless as says otherwise",
             "layers": ["with technique: the layers of the index, such as one per year; not needed for a file with one layer"],
             "rows": "where the list of rows is in the answer, such as features or result.resources; without it the answer itself is the row or the list",
-            "where": ["which rows count, written as filter elsewhere: to choose a name, a resolution, a system or an edition"],
+            "where": ["which rows count, written as filter elsewhere: to choose a name, a resolution, a system or an edition. Use ends on name to select a suffix such as .laz"],
             "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff, and assets[type=image/tiff][gsd=0.5].href the one for which both hold, and assets[].href the first there is",
-            "extent": "where the file lies: a field with west, south, east, north or with an outline, or four fields with commas between them in that order. Only files that touch the area are read",
+            "extent": "where the file lies: a field with west, south, east, north or with an outline (also WKT), or four fields with commas between them in that order. Only files that touch the area are read",
             "crs": "the system of the area in ask and of extent when that is not degrees; with technique only where the index does not say it",
             "newest": "a field with a date or a year; the newest file goes on top",
-            "next": "where the answer names the address of its next page",
+            "next": "where the answer names the address of its next page, or an address with {field} from the answer, such as ?marker={NextMarker}. An empty or missing field ends the search",
             "wait": "true where the supplier first has to prepare the file: as long as the answer holds no link, it is asked again, 2 minutes at most",
             "link_crs": "only for .asc and .xyz grids in more than one system: {\"field\": \"<field of the row>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}"
         },
