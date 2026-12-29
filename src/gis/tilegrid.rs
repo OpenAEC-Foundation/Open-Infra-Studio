@@ -78,6 +78,15 @@ impl TileGrid {
         self.levels.iter().map(|l| l.resolution).fold(f64::INFINITY, f64::min)
     }
 
+    pub(crate) fn at_centre(&self, bbox: [f64; 4]) -> Result<(String, &Level), String> {
+        let level = self.levels.iter().filter(|l| l.resolution.is_finite() && l.resolution > 0.0 && !l.tile.contains(&0) && l.matrix.is_none_or(|m| m.iter().all(|n| *n > 0)))
+            .min_by(|a, b| a.resolution.total_cmp(&b.resolution)).ok_or_else(|| tr("Geen bruikbaar tegelniveau.", "No usable tile level.").to_owned())?;
+        let [w, s, e, n] = bbox;
+        let (x, y) = ((w + e) / 2.0, (s + n) / 2.0);
+        let range = level.range([x, y, x, y]);
+        Ok(((self.url)(level, range.rows[0], range.columns[0]), level))
+    }
+
     fn sorted(mut self) -> Self {
         self.levels.sort_by(|a, b| b.resolution.total_cmp(&a.resolution));
         self

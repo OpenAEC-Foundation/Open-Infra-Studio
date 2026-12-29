@@ -161,7 +161,7 @@ pub fn allow(forms: &[&Form], host: &str) -> Result<String, String> {
         match found {
             Nearness::Internet => return Err(format!("{host} · {}", tr("dit is een gewoon adres op internet; daar is geen toestemming voor nodig", "this is an ordinary address on the internet; it needs no permission"))),
             Nearness::ThisComputer if !asker.made_here => {
-                return Err(format!("{host} · {}", tr("dit adres wijst naar deze computer zelf. Dat mag alleen een formulier dat je hier zelf maakte (GIS_FORM_DRAFT ADDRESS=…).", "this address points at this computer itself. Only a form you made here yourself (GIS_FORM_DRAFT ADDRESS=…) may do that.")));
+                return Err(format!("{host} · {}", tr("dit adres wijst naar deze computer zelf. Dat mag alleen een formulier dat je hier zelf maakte (>GIS_FORM_DRAFT ADDRESS=…).", "this address points at this computer itself. Only a form you made here yourself (>GIS_FORM_DRAFT ADDRESS=…) may do that.")));
             }
             found => permit(&asker, &host, found)?,
         }

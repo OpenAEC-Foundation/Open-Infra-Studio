@@ -31,7 +31,7 @@ fn entry(xml: &str, name: &str) -> Option<Entry> {
     let child = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.tag_name().name() == tag).and_then(|c| c.text()).map(|t| t.trim().to_owned()).unwrap_or_default();
     let layer = doc.descendants().find(|n| n.tag_name().name() == "Layer" && child(*n, "Name") == name)?;
     let mut said: Vec<String> = layer.descendants()
-        .filter(|n| n.is_element() && !n.ancestors().any(|a| a.tag_name().name() == "Layer" && a != layer))
+        .filter(|n| n.is_element() && n.ancestors().find(|a| a.tag_name().name() == "Layer") == Some(layer))
         .filter_map(|n| n.text().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned))
         .collect();
     said.extend(layer.ancestors().filter(|a| a.tag_name().name() == "Layer" && *a != layer).flat_map(|a| [child(a, "Title"), child(a, "Abstract")]).filter(|t| !t.is_empty()));
@@ -47,10 +47,13 @@ fn in_stated_axis_order(server: &Server, mut caps: WmsCaps) -> WmsCaps {
     if server.form.axis_order == AxisOrder::EastNorth {
         caps.version = VERSION_THAT_READS_EAST_FIRST_IN_EVERY_CRS.into();
     }
+    if let Some(style) = server.form.tiles.as_ref().and_then(|t| t.style.as_ref()) {
+        caps.styles.clone_from(style);
+    }
     caps
 }
 
-fn service(server: &Server) -> Result<Service, Fault> {
+pub(crate) fn capabilities(server: &Server) -> Result<(String, WmsCaps), Fault> {
     let url = http::clean_service_url(&server.form.url);
     let fetched = server.get(&http::with_params(&url, &[("SERVICE", "WMS".into()), ("REQUEST", "GetCapabilities".into())]))?;
     let xml = http::decode_text(fetched.body);
@@ -58,6 +61,11 @@ fn service(server: &Server) -> Result<Service, Fault> {
         return Err(Fault::Failed(format!("WMS · {e}")));
     }
     let caps = in_stated_axis_order(server, caps::parse_wms(&url, &xml).map_err(|e| Fault::Failed(format!("WMS GetCapabilities · {e}")))?);
+    Ok((xml, caps))
+}
+
+fn service(server: &Server) -> Result<Service, Fault> {
+    let (xml, caps) = capabilities(server)?;
     let name = &server.layer.name;
     let entry = entry(&xml, name).ok_or_else(|| Fault::Failed(format!("{name} · {}", tr("deze laag staat niet in de dienst", "the service has no such layer"))))?;
     Ok(Service { caps, entry })
@@ -98,7 +106,7 @@ impl Coverage for Grid {
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let (w, h) = (((b[2] - b[0]) / cell).round().max(1.0) as usize, ((b[3] - b[1]) / cell).round().max(1.0) as usize);
-        let asked = Lattice { x0: b[0], y1: b[3], dx: (b[2] - b[0]) / w as f64, dy: (b[3] - b[1]) / h as f64, w, h };
+        let asked = lattice(b, w, h);
         let url = raster::get_map_url(&self.caps, &self.layer, &self.crs, b, w as u32, h as u32, &self.format);
         let fetched = server.get(&url)?;
         if !geotiff::is_tiff(&fetched.body) {
@@ -109,7 +117,11 @@ impl Coverage for Grid {
     }
 }
 
-fn numeric(caps: &WmsCaps, asked: Option<&str>) -> Option<String> {
+pub(crate) fn lattice(b: [f64; 4], w: usize, h: usize) -> Lattice {
+    Lattice { x0: b[0], y1: b[3], dx: (b[2] - b[0]) / w as f64, dy: (b[3] - b[1]) / h as f64, w, h }
+}
+
+pub(crate) fn numeric(caps: &WmsCaps, asked: Option<&str>) -> Option<String> {
     if let Some(format) = asked {
         return Some(format.to_owned());
     }
@@ -150,15 +162,15 @@ fn legend(xml: &str, name: &str, caps: &WmsCaps) -> Option<String> {
 }
 
 fn drawn(server: &Server) -> Result<(String, WmsCaps, WmsLayer), Fault> {
-    let url = http::clean_service_url(&server.form.url);
-    let fetched = server.get(&http::with_params(&url, &[("SERVICE", "WMS".into()), ("REQUEST", "GetCapabilities".into())]))?;
-    let xml = http::decode_text(fetched.body);
-    if let Some(e) = http::service_error(&xml) {
-        return Err(Fault::Failed(format!("WMS · {e}")));
-    }
-    let caps = in_stated_axis_order(server, caps::parse_wms(&url, &xml).map_err(|e| Fault::Failed(format!("WMS GetCapabilities · {e}")))?);
+    let (xml, caps) = capabilities(server)?;
     let names: Vec<&str> = server.form.layers.iter().map(|l| l.name.as_str()).collect();
-    let layer = caps.resolve_layer(Some(&names.join(",")), "").map_err(Fault::Failed)?;
+    let mut layer = caps.resolve_layer(Some(&names.join(",")), "").map_err(Fault::Failed)?;
+    if let Some(request) = &server.form.request_crs {
+        layer.crs.retain(|c| raster::wms_transform(c) == raster::wms_transform(request));
+        if layer.crs.is_empty() {
+            return Err(format!("{} · {request}", layer.name).into());
+        }
+    }
     Ok((xml, caps, layer))
 }
 
@@ -199,7 +211,7 @@ impl Pictures for Reader {
 
 impl Technique for Reader {
     fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
-        Err(format!("wms · {}", tr("levert hoogtes of beelden, geen objecten; zet delivery op heights", "delivers heights or images, not objects; set delivery to heights")).into())
+        Err(format!("wms · {}", tr("levert hoogtes of beelden, geen objecten; zet delivery op heights of image", "delivers heights or images, not objects; set delivery to heights or image")).into())
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -209,7 +221,7 @@ impl Technique for Reader {
         }
         let layer = address.split(['?', '&']).find_map(|kv| {
             let (k, v) = kv.split_once('=')?;
-            k.eq_ignore_ascii_case("LAYERS").then(|| v.split(',').next().unwrap_or(v).to_owned())
+            k.eq_ignore_ascii_case("LAYERS").then(|| crate::sources::recognise::decoded(v.split(',').next().unwrap_or(v)))
         });
         Some((http::clean_service_url(address), layer))
     }
@@ -219,25 +231,13 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let url = http::clean_service_url(&server.form.url);
-        let fetched = server.get(&http::with_params(&url, &[("SERVICE", "WMS".into()), ("REQUEST", "GetCapabilities".into())]))?;
-        let caps = caps::parse_wms(&url, &http::decode_text(fetched.body)).map_err(|e| Fault::Failed(format!("WMS GetCapabilities · {e}")))?;
+        let (_, caps) = capabilities(server)?;
         Ok(caps.layers.into_iter().map(|l| Offered { name: l.name, title: l.title, crs: l.crs, extent: l.bbox, ..Offered::default() }).collect())
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        let Service { caps, entry } = service(server)?;
-        let layer = caps.layers.iter().find(|l| l.name == server.layer.name);
-        Ok(Offered {
-            name: server.layer.name.clone(),
-            title: entry.title,
-            description: entry.description,
-            crs: layer.map(|l| l.crs.clone()).unwrap_or_default(),
-            storage: server.form.crs.clone(),
-            extent: layer.and_then(|l| l.bbox),
-            said: entry.said,
-            ..Offered::default()
-        })
+        let (xml, caps) = capabilities(server)?;
+        described(server, &xml, &caps)
     }
 
     fn grids(&self) -> Option<&dyn Grids> {
@@ -247,4 +247,19 @@ impl Technique for Reader {
     fn pictures(&self) -> Option<&dyn Pictures> {
         Some(self)
     }
+}
+
+pub(crate) fn described(server: &Server, xml: &str, caps: &WmsCaps) -> Result<Offered, Fault> {
+    let layer = caps.resolve_layer(Some(&server.layer.name), "")?;
+    let entry = entry(xml, &layer.name).ok_or_else(|| Fault::Failed(layer.name.clone()))?;
+    Ok(Offered {
+        name: layer.name,
+        title: layer.title,
+        description: entry.description,
+        crs: layer.crs,
+        storage: server.form.crs.clone(),
+        extent: layer.bbox,
+        said: entry.said,
+        ..Offered::default()
+    })
 }
