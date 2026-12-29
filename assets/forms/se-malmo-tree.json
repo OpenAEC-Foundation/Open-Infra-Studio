@@ -100,7 +100,7 @@
   "delivery": "objects",
   "filled_by": "agent-nordics",
   "follows": [
-    "https://83025b28472d6aa2bf5ae59f3724aa78.eu.r2.cloudflarestorage.com/"
+    "https://83025b28472d6aa2bf5ae59f3724aa78.eu.r2.cloudflarestorage.com/ckan-city-of-malmo-prod/"
   ],
   "form": 1,
   "id": "se-malmo-tree",
