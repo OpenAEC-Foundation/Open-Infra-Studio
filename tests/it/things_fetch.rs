@@ -9,11 +9,13 @@ use serde_json::{json, Value as Json};
 
 use open_infra::gis::crs::{self, Accuracy, CrsInfo, Placement};
 use open_infra::gis::http::{self, Credential};
+use open_infra::gis::reach::Nearness;
 use open_infra::gis::secret::Secret;
 use open_infra::gis::site::Site;
 use open_infra::sources::fetch::{self, Area, Delivery, Fault, Request};
 use open_infra::sources::image as picture;
 use open_infra::sources::form::{AxisOrder, Filter, Form, Key, KeyIn, Op};
+use open_infra::sources::reader::ReadFrom;
 use open_infra::sources::rounded::Rounded;
 use open_infra::sources::series;
 use open_infra::things::kinds::Kinds;
@@ -376,6 +378,7 @@ fn serve(source: &str, quirks: Quirks) -> (Arc<Simulator>, String) {
 
 fn form(source: &str, host: &str) -> Form {
     let mut form = Form::parse(&read(&format!("{source}.json")), &Kinds::shipped().unwrap()).unwrap();
+    form.read_from = ReadFrom::typed(Nearness::ThisComputer);
     form.url = match form.technique.as_str() {
         "ogcapi_features" => format!("http://{host}/ogc"),
         "overpass" => format!("http://{host}/api/interpreter"),
@@ -705,7 +708,7 @@ fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
             "form": 1, "id": "invented-tiles", "revision": 1, "name": {"en": "Invented tiles"}, "subject": "aerial", "technique": "xyz", "delivery": "image",
             "url": format!("http://{host}/{{z}}/{{x}}/{{y}}.png"), "layers": [{"name": "tiles"}], "tiles": {"max_zoom": 18}, "attribution": "Invented"
         });
-        let form = Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap();
+        let form = Form { read_from: ReadFrom::typed(Nearness::ThisComputer), ..Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap() };
         let mut site = Site { crs: "EPSG:3857".into(), width: 400.0, height: 400.0, ..Site::default() };
         site.set_origin(500_000.0, 6_800_000.0).unwrap();
         let out = std::env::temp_dir().join(format!("ois-blank-{}-{}", std::process::id(), host.replace(':', "-")));
@@ -759,7 +762,7 @@ fn the_last_highest_and_lowest_level_count_only_what_was_measured_and_found_good
             "evidence": evidence
         }
     });
-    let form = Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap();
+    let form = Form { read_from: ReadFrom::typed(Nearness::ThisComputer), ..Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap() };
     let mut tubes = ["a", "dry", "silent", "lost"].map(|name| json!({"type": "Feature", "properties": {"name": name}, "geometry": {"type": "Point", "coordinates": [5.0, 52.0]}}));
     let never = || false;
     let request = Request { form: &form, layer: "tubes", together: &fetch::Together::default(), area: Area { crs: "EPSG:4326".into(), bbox: [4.9, 51.9, 5.1, 52.1] }, key: None, most: None, large: false, cancelled: &never, progress: &|_| {} };

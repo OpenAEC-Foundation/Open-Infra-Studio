@@ -52,6 +52,16 @@ impl Target {
     pub fn opened(&self) -> OpenedDrawing {
         OpenedDrawing(Arc::downgrade(&self.sender))
     }
+
+    fn is_closed(&self) -> bool {
+        CLOSED_WHILE_WORKING.lock().unwrap().contains(&self.opened())
+    }
+}
+
+static CLOSED_WHILE_WORKING: Mutex<Vec<OpenedDrawing>> = Mutex::new(Vec::new());
+
+pub(crate) fn works_for_a_closed_drawing() -> bool {
+    COMMAND_CONTEXT.with(|context| context.borrow().as_ref().and_then(|context| context.target.as_ref()).is_some_and(Target::is_closed))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -785,6 +795,10 @@ pub fn drawing_closed(tab_id: u64) {
     let mut state = shared().lock().unwrap();
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
+        let sender: Arc<dyn PluginRequestSender> = sender;
+        let mut closed = CLOSED_WHILE_WORKING.lock().unwrap();
+        closed.retain(OpenedDrawing::is_open);
+        closed.push(OpenedDrawing(Arc::downgrade(&sender)));
     }
     state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
@@ -1265,10 +1279,17 @@ pub fn scripted() -> bool {
 
 pub fn reply(ok: bool, msg: &str) {
     let data = crate::civiel::api::take();
+    let followed = crate::civiel::api::followed(&data);
+    followed.iter().for_each(|said| push_info(said));
+    let msg = &std::iter::once(msg).chain(followed.as_deref()).collect::<Vec<_>>().join(" ");
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
         crate::civiel::api::write(&reply, ok, msg, data);
+        if let Reply::Script(_) = reply {
+            crate::gis::routes::questions_are_on_screen();
+        }
     }
+    crate::typed::put_the_question_on_screen();
     crate::memory::give_back_when_quiet();
 }
 
@@ -5261,7 +5282,21 @@ impl From<ImportError> for String {
     }
 }
 
+pub(crate) struct ImportedCloud<'a> {
+    pub path: &'a str,
+    pub layer: &'a str,
+    pub group: &'a str,
+    pub credit: Option<String>,
+    pub position: Position,
+    pub data: Vec<(&'static str, String)>,
+    pub replaces: Option<Handle>,
+}
+
 pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>, position: Position) -> Result<Refreshed, ImportError> {
+    attach_cloud(ImportedCloud { path, layer, group, credit, position, data: Vec::new(), replaces: None })
+}
+
+pub(crate) fn attach_cloud(ImportedCloud { path, layer, group, credit, position, data, replaces }: ImportedCloud) -> Result<Refreshed, ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
@@ -5271,7 +5306,8 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
     let label = tr("Puntenwolk importeren", "Import point cloud");
     with_writes_held(|| {
         let before: HashSet<Handle> = point_clouds(layer)?.iter().map(|e| e.common().handle).collect();
-        with_import_layers(label, Some(group), |layers| crediting(credit, || {
+        let originals: Vec<(Handle, String)> = entities(&replaces.into_iter().collect::<Vec<_>>())?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+        with_import_layers(label, Some(group), |layers| crediting(credit, || layers.replace_originals(&originals, |layers| {
             ensure_layer(layer, Color::from_index(7));
             layers.unlock([layer.to_owned()])?;
             let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
@@ -5318,7 +5354,11 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             let Some(mut cloud) = attached? else {
                 return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
             };
-            if !at_world_origin(&mut cloud) {
+            let stands = at_world_origin(&mut cloud);
+            if !data.is_empty() {
+                cloud.common_mut().extended_data.add_record(object_data(data));
+            }
+            if !stands || cloud.common().extended_data.get_record(XDATA_APP).is_some() {
                 if let Err(error) = update_entities(label, vec![cloud.clone()]) {
                     let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
                     if removed {
@@ -5333,7 +5373,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             }
             layers.drew(&cloud, cloud.common().handle);
             Ok(Refreshed { drawn: vec![cloud.common().handle], position, ..Refreshed::default() })
-        }))
+        })))
         .map_err(|message| {
             let left_output = point_clouds(layer).map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
             ImportError { message, left_output }

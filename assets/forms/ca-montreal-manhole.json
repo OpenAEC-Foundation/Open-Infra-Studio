@@ -2,9 +2,9 @@
   "attribution": "Ville de Montréal, Regards d'égouts (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-canada",
-    "checked": "2026-12-22T11:42:22.937329501+01:00",
-    "digest": "d5d9e1216509ff82",
+    "by": "tester-461",
+    "checked": "2026-12-29T07:12:42.012965160+01:00",
+    "digest": "abebc512b90636af",
     "expect": {
       "values": [
         {
@@ -27,6 +27,9 @@
         }
       ]
     },
+    "kinds": {
+      "manhole@5": "1fc1e00c5c919d90"
+    },
     "result": "31 objects, 7 pieces of evidence found",
     "sample": {
       "area": [
@@ -38,6 +41,9 @@
       "crs": "EPSG:32188"
     }
   },
+  "countries": [
+    "CA"
+  ],
   "coverage": {
     "box": [
       -73.99,
@@ -49,8 +55,15 @@
   "crs": "EPSG:32188",
   "delivery": "objects",
   "filled_by": "agent-north-america",
+  "follows": [
+    "https://montreal-prod.storage.googleapis.com/"
+  ],
   "form": 1,
   "id": "ca-montreal-manhole",
+  "label": {
+    "en": "Manholes",
+    "nl": "Rioolputten"
+  },
   "layers": [
     {
       "filter": [
@@ -118,11 +131,6 @@
       }
     }
   },
-  "label": {
-    "en": "Manholes",
-    "nl": "Rioolputten"
-  },
-  "countries": ["CA"],
   "name": {
     "en": "Sewer manholes, Montréal",
     "fr": "Regards d'égouts, Montréal"

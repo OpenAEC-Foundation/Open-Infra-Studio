@@ -3,10 +3,11 @@ use std::collections::BTreeMap;
 use serde_json::Value as Json;
 
 use crate::lang::tr;
-use crate::gis::crs;
+use crate::gis::{crs, globe};
 use crate::sources::fetch::{self, Area, Offered, Request};
 use crate::sources::form::{self, Delivery, Form, Layer, Meaning};
-use crate::sources::own_file::ReadFrom;
+use crate::gis::reach::Nearness;
+use crate::sources::reader::ReadFrom;
 use crate::sources::{meaning, rounded, techniques};
 use crate::things::record::{Reason, Value};
 use crate::sources::recognise::Spot;
@@ -47,13 +48,13 @@ pub fn slug(text: &str) -> String {
     if out.is_empty() { "source".into() } else { out.trim_end_matches('-').to_owned() }
 }
 
-pub fn start(spot: &Spot) -> Form {
+pub fn start(spot: &Spot, up_to: Nearness) -> Form {
     let listed = spot.technique == "file" && ["*", form::NEWEST].iter().any(|mark| form::folder_and_file(&spot.url).1.contains(mark));
     Form {
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,
-        read_from: spot.own.clone().map_or_else(Default::default, ReadFrom::Picked),
+        read_from: spot.own.clone().map_or_else(|| ReadFrom::typed(up_to), ReadFrom::Picked),
         own_file: false,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
@@ -73,6 +74,7 @@ pub fn start(spot: &Spot) -> Form {
         key: None,
         technique: spot.technique.to_owned(),
         url: spot.url.clone(),
+        follows: Vec::new(),
         layers: Vec::new(),
         alternatives: Vec::new(),
         note: Default::default(),
@@ -82,12 +84,16 @@ pub fn start(spot: &Spot) -> Form {
         limits: Default::default(),
         tiles: listed.then(|| form::Tiles { index: Some(techniques::folder_of(&spot.url)), ..Default::default() }),
         catalogue: None,
-        sheets: None,
+        find: spot.catalogue.as_ref().map(|catalogue| catalogue.find.clone()).unwrap_or_default(),
         answer: None,
         encoding: None,
         crs: None,
         cell: None,
-        delivery: Delivery::Objects,
+        delivery: match techniques::find(spot.technique) {
+            _ if spot.technique == techniques::POINTS => Delivery::Points,
+            Ok(technique) if technique.grids().is_some() => Delivery::Heights,
+            _ => Delivery::Objects,
+        },
         meaning: None,
         filled_by: None,
         questions: Vec::new(),
@@ -103,7 +109,7 @@ pub fn choose_layer(form: &mut Form, offered: &Offered, here: Option<&Area>) {
     }
     form.request_crs = here.and_then(|h| techniques::find(&form.technique).ok()?.request_crs(offered, h));
     if form.coverage.is_none() {
-        form.coverage = offered.extent.filter(|[w, s, e, n]| w < e && s < n && *w >= -180.0 && *e <= 180.0 && *s >= -90.0 && *n <= 90.0)
+        form.coverage = offered.extent.map(globe::rolled).filter(|[w, s, e, n]| w != e && s < n && [w, e].iter().all(|x| (-180.0..=180.0).contains(*x)) && *s >= -90.0 && *n <= 90.0)
             .map(|bbox| crate::sources::form::Coverage { bbox });
     }
 }
@@ -199,7 +205,8 @@ pub fn written_sharper(request: Request, delivery: &fetch::Delivery) -> Option<(
         return None;
     }
     let [w, s, e, n] = request.area.lonlat()?;
-    let mut grids = vec![crs::normalize(&request.area.crs), crs::suggest((w + e) / 2.0, (s + n) / 2.0)];
+    let [middle, ..] = globe::rolled([(w + e) / 2.0, s, (w + e) / 2.0, n]);
+    let mut grids = vec![crs::normalize(&request.area.crs), crs::suggest(middle, (s + n) / 2.0)];
     grids.dedup();
     grids.retain(|code| !crs::is_geographic(code) && *code != crs::normalize(&delivery.crs));
     grids.into_iter().find_map(|grid| {

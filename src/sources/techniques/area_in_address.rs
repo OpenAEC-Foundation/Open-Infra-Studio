@@ -11,7 +11,7 @@ use crate::sources::{meaning, recognise};
 
 pub struct Reader;
 
-const LONLAT: &str = "EPSG:4326";
+pub(crate) const LONLAT: &str = "EPSG:4326";
 const OBJECTS: &str = "features";
 const EMPTY_PAGES: u32 = 20;
 const PARTS_WITHOUT_AN_END: u32 = 12;
@@ -34,12 +34,16 @@ enum Paging {
     Link,
 }
 
-struct Hole<'t> {
+pub(crate) struct Hole<'t> {
     name: &'t str,
     spec: &'t str,
 }
 
 impl Hole<'_> {
+    pub(crate) fn written(&self) -> String {
+        if self.spec.is_empty() { self.name.to_owned() } else { format!("{}:{}", self.name, self.spec) }
+    }
+
     fn parts(&self) -> impl Iterator<Item = &str> {
         self.spec.split(',').map(str::trim).filter(|part| !part.is_empty())
     }
@@ -66,7 +70,7 @@ impl Hole<'_> {
     }
 }
 
-fn filled(template: &str, value: &dyn Fn(&Hole) -> Option<String>) -> String {
+pub(crate) fn filled(template: &str, value: &dyn Fn(&Hole) -> Option<String>) -> String {
     let mut out = String::new();
     let mut rest = template;
     while let Some((before, after)) = rest.split_once('{') {
@@ -82,7 +86,7 @@ fn filled(template: &str, value: &dyn Fn(&Hole) -> Option<String>) -> String {
     out + rest
 }
 
-fn holds(template: &str, name: &str) -> bool {
+pub(crate) fn holds(template: &str, name: &str) -> bool {
     template.contains(&format!("{{{name}}}")) || template.contains(&format!("{{{name}:"))
 }
 
@@ -90,21 +94,30 @@ fn unknown(template: &str) -> Option<String> {
     let wrong = std::cell::RefCell::new(None);
     let left = filled(template, &|hole| {
         if !hole.is_understood() {
-            wrong.borrow_mut().get_or_insert(if hole.spec.is_empty() { format!("{{{}}}", hole.name) } else { format!("{{{}:{}}}", hole.name, hole.spec) });
+            wrong.borrow_mut().get_or_insert(format!("{{{}}}", hole.written()));
         }
         Some(String::new())
     });
     wrong.into_inner().or_else(|| left.contains(['{', '}']).then(|| "{".to_owned()))
 }
 
-fn names_an_area(template: &str) -> bool {
+pub(crate) fn is_of_the_area(template: &str, hole: &Hole) -> bool {
+    SIDES.contains(&hole.name) || matches!(hole.name, "radius" | "polygon") || matches!(hole.name, "x" | "y") && holds(template, "radius")
+}
+
+pub(crate) fn unreadable_area(template: &str) -> Option<String> {
+    let only_the_area = filled(template, &|hole| (!is_of_the_area(template, hole)).then(String::new));
+    unknown(&only_the_area)
+}
+
+pub(crate) fn names_an_area(template: &str) -> bool {
     let all = |names: &[&str]| names.iter().all(|name| holds(template, name));
     all(&SIDES) || all(&["x", "y", "radius"]) || holds(template, "polygon")
 }
 
-struct Written {
-    geographic: bool,
-    metres: f64,
+pub(crate) struct Written {
+    pub(crate) geographic: bool,
+    pub(crate) metres: f64,
 }
 
 impl Written {
@@ -137,7 +150,7 @@ impl Written {
         found.map(|c| c.get())
     }
 
-    fn area(&self, template: &str, hole: &Hole, b: [f64; 4]) -> Option<String> {
+    pub(crate) fn area(&self, template: &str, hole: &Hole, b: [f64; 4]) -> Option<String> {
         if let Some(side) = SIDES.iter().position(|name| *name == hole.name) {
             return Some(self.number(hole, b[side], if side < 2 { f64::floor } else { f64::ceil }));
         }
@@ -170,15 +183,38 @@ fn without_a_start(url: &str) -> String {
 fn step(from: &Json, name: &str) -> Option<String> {
     if let Some((list, condition)) = name.strip_suffix(']').and_then(|name| name.split_once('[')) {
         let (items, before) = if list.is_empty() { (from, String::new()) } else { (from.get(list)?, step(from, list)?) };
-        let (key, value) = condition.split_once('=')?;
-        let at = items.as_array()?.iter().position(|item| item[key].as_str() == Some(value))?;
-        return Some(format!("{before}/{at}"));
+        let conditions: Vec<(&str, &str)> = condition.split("][").filter(|one| !one.is_empty()).map(|one| one.split_once('=')).collect::<Option<_>>()?;
+        let fits = |item: &Json| conditions.iter().all(|(key, value)| at(item, key).and_then(meaning::text).is_some_and(|said| said == *value || is_the_media_type(&said, value)));
+        return Some(match items {
+            Json::Object(named) => format!("{before}/{}", in_a_pointer(named.iter().find(|(_, item)| fits(item))?.0)),
+            _ => format!("{before}/{}", items.as_array()?.iter().position(fits)?),
+        });
     }
     let known = match from {
         Json::Array(items) => name.parse::<usize>().is_ok_and(|at| at < items.len()),
         _ => from.get(name).is_some(),
     };
-    known.then(|| format!("/{}", name.replace('~', "~0").replace('/', "~1")))
+    known.then(|| format!("/{}", in_a_pointer(name)))
+}
+
+fn is_the_media_type(said: &str, wanted: &str) -> bool {
+    wanted.contains('/') && said.split_once(';').is_some_and(|(media, _)| media.trim().eq_ignore_ascii_case(wanted))
+}
+
+pub(crate) fn choices(json: &Json, path: &str) -> Option<(String, String)> {
+    let (before, rest) = path.split_once('[')?;
+    let key = rest.split_once('=')?.0;
+    let there = if before.is_empty() { json } else { at(json, before)? };
+    let items: Vec<&Json> = match there {
+        Json::Object(named) => named.values().collect(),
+        items => items.as_array()?.iter().collect(),
+    };
+    let said: BTreeSet<String> = items.into_iter().filter_map(|item| meaning::text(at(item, key)?)).collect();
+    Some((format!("{before}[].{key}"), said.into_iter().take(20).collect::<Vec<_>>().join(", ")))
+}
+
+fn in_a_pointer(name: &str) -> String {
+    name.replace('~', "~0").replace('/', "~1")
 }
 
 fn pointer(json: &Json, path: &str) -> Option<String> {
@@ -194,7 +230,7 @@ fn pointer(json: &Json, path: &str) -> Option<String> {
     Some(pointer)
 }
 
-fn at<'j>(json: &'j Json, path: &str) -> Option<&'j Json> {
+pub(crate) fn at<'j>(json: &'j Json, path: &str) -> Option<&'j Json> {
     json.pointer(&pointer(json, path)?)
 }
 
@@ -205,7 +241,7 @@ fn holding(json: &Json) -> String {
     }
 }
 
-fn complaint(json: &Json) -> Option<String> {
+pub(crate) fn complaint(json: &Json) -> Option<String> {
     ["message", "error.message", "error", "detail.0.msg", "detail", "title", "errors"].iter().find_map(|path| at(json, path)).filter(|said| !said.is_null()).map(|said| meaning::text(said).unwrap_or_else(|| said.to_string()).chars().take(300).collect())
 }
 
@@ -523,7 +559,23 @@ fn box_in(value: &str) -> Option<String> {
     (n[0] < n[2] && n[1] < n[3]).then(|| format!("{{west}},{{south}},{{east}},{{north}}{behind}"))
 }
 
+pub(crate) fn next_in(json: &Json) -> Option<String> {
+    NEXT.iter().find(|path| at(json, path).is_some_and(|next| next.as_str().is_some_and(|next| next.contains(['/', '?'])))).map(|path| path.to_string())
+}
+
+pub(crate) fn holds_more(json: &Json, rows: usize) -> bool {
+    TOTALS.iter().any(|path| at(json, path).and_then(Json::as_u64).is_some_and(|total| total > rows as u64))
+}
+
+pub(crate) fn with_only_the_area_open(address: &str) -> Option<String> {
+    opened(address, false)
+}
+
 fn with_the_area_open(address: &str) -> Option<String> {
+    opened(address, true)
+}
+
+fn opened(address: &str, pages_too: bool) -> Option<String> {
     let (path, query) = address.split_once('?')?;
     let pairs: Vec<(&str, String)> = query.split('&').filter_map(|pair| pair.split_once('=')).map(|(name, value)| (name, recognise::decoded(&value.replace('+', " ")))).collect();
     let is = |names: &[&str], name: &str| names.contains(&name.to_ascii_lowercase().as_str());
@@ -554,6 +606,8 @@ fn with_the_area_open(address: &str) -> Option<String> {
             Some("{y}".to_owned())
         } else if round && is(&AROUND, name) {
             Some("{radius}".to_owned())
+        } else if !pages_too {
+            None
         } else if is(&LIMITS, name) {
             Some("{limit}".to_owned())
         } else if is(&STARTS, name) {
@@ -593,7 +647,7 @@ impl Technique for Reader {
         let returned = at(&json, &objects).and_then(Json::as_array).map_or(0, Vec::len);
         let object = at(&json, &objects).map_or(&Json::Null, |list| &list[0]);
         let paged = ["offset", "page"].iter().any(|way| holds(&server.form.url, way));
-        let next = NEXT.iter().find(|path| at(&json, path).is_some_and(|next| next.as_str().is_some_and(|next| next.contains(['/', '?'])))).filter(|_| !paged).map(|path| path.to_string());
+        let next = next_in(&json).filter(|_| !paged);
         let counts = |json: &Json, path: &str| at(json, path).and_then(Json::as_u64);
         let beyond = |json: &Json| {
             let returned = at(json, &objects).and_then(Json::as_array).map(Vec::len)? as u64;

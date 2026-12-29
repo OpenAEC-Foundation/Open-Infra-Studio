@@ -5,27 +5,20 @@ use serde_json::Value as Json;
 use super::file;
 use super::geotiff::Cog;
 use crate::gis::crs::{self, Transformer};
-use crate::gis::downloads;
-use crate::gis::http::{self, Caller};
+use crate::gis::http;
 use crate::gis::rasterbestand;
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
-use crate::sources::{form, sheets};
+use crate::sources::find::{Finder, Found, Patience};
+use crate::sources::techniques::located::{patterned, Locator};
 
 pub struct Reader;
 
 const OPEN: usize = 24;
-const ITEMS: usize = 400;
 
-enum Locator {
-    File(String),
-    Pattern { template: String, span: f64, origin: [f64; 2], index: Option<Index> },
-    Stac { items: String },
-    Catalogue { collection: String, items: Option<Vec<Item>> },
-    Sheets { asked: form::Sheets, index: sheets::Index },
-}
+const ALONE: &str = "file";
 
 const ASC_HEADER_LINES: usize = 6;
 
@@ -141,133 +134,8 @@ fn is_grid(url: &str) -> bool {
     is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
 }
 
-struct Index {
-    url: String,
-    names: Option<Vec<String>>,
-}
-
-impl Index {
-    fn find(&mut self, server: &Server, pattern: &str) -> Result<Vec<String>, Fault> {
-        let names = match &mut self.names {
-            Some(names) => names,
-            unread => {
-                let text = http::decode_text(server.get(&self.url)?.body);
-                let mut names: Vec<String> = text.split(|c: char| c.is_whitespace() || "\"'<>/=,;".contains(c)).filter(|n| is_grid(n)).map(str::to_owned).collect();
-                names.sort_unstable();
-                names.dedup();
-                unread.insert(names)
-            }
-        };
-        let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-        let (start, end) = name.split_once('*').unwrap_or((name, ""));
-        let from = names.partition_point(|n| n.as_str() < start);
-        let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
-            .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
-            .map(|n| format!("{folder}/{n}")).collect();
-        found.reverse();
-        Ok(found)
-    }
-}
-
-#[derive(Clone, serde::Deserialize, serde::Serialize)]
-struct Item {
-    bbox: [f64; 4],
-    when: String,
-    href: String,
-}
-
-fn chosen<'a>(item: &'a Json, asset: &std::collections::BTreeMap<String, Json>) -> Option<&'a str> {
-    let assets = item["assets"].as_object()?;
-    let found = match asset.get("key").and_then(Json::as_str) {
-        Some(key) => assets.get(key),
-        None => assets.values().find(|a| wanted(a, asset)),
-    };
-    found.and_then(|a| a["href"].as_str())
-}
-
-fn when(item: &Json) -> String {
-    let p = &item["properties"];
-    p["datetime"].as_str().or(p["end_datetime"].as_str()).unwrap_or_default().to_owned()
-}
-
-fn catalogued(caller: &Caller, collection: &Json, url: &str, asset: &std::collections::BTreeMap<String, Json>) -> Result<Vec<Item>, Fault> {
-    let links: Vec<String> = collection["links"].as_array().into_iter().flatten().filter(|l| l["rel"] == "item").filter_map(|l| l["href"].as_str()).filter_map(|h| http::joined(url, h)).collect();
-    let store = crate::gis::servers::config_dir().join("catalogues");
-    let stamp = format!("{}|{}|{}|{}", url, collection["updated"].as_str().unwrap_or_default(), links.len(), serde_json::to_string(asset).unwrap_or_default());
-    let file = store.join(format!("{:016x}.json", {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        stamp.hash(&mut h);
-        h.finish()
-    }));
-    if let Some(kept) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Vec<Item>>(&b).ok()) {
-        return Ok(kept);
-    }
-    let mut items = Vec::new();
-    downloads::side_by_side(downloads::CONNECTIONS, links, |link| caller.get_json(link), |link, answer| -> Result<Vec<String>, Fault> {
-        let item = answer.map_err(|e| e.told(|says| format!("{link} · {says}")))?;
-        let bbox = item["bbox"].as_array().map(|b| b.iter().filter_map(Json::as_f64).collect::<Vec<_>>());
-        let bbox = match bbox.as_deref() {
-            Some([west, south, _, east, north, _, ..]) => Some([*west, *south, *east, *north]),
-            Some([west, south, east, north]) => Some([*west, *south, *east, *north]),
-            _ => None,
-        };
-        let href = chosen(&item, asset).and_then(|h| http::joined(&link, h)).map(|h| caller.without_key(&h));
-        items.extend(bbox.zip(href).map(|(bbox, href)| Item { bbox, when: when(&item), href }));
-        Ok(Vec::new())
-    })?;
-    items.sort_by(|a, b| a.href.cmp(&b.href));
-    if std::fs::create_dir_all(&store).is_ok() {
-        let _ = std::fs::write(&file, serde_json::to_vec(&items).unwrap_or_default());
-    }
-    Ok(items)
-}
-
-fn edge(spec: &str, value: f64) -> String {
-    let (spec, divisor) = spec.split_once('/').map_or((spec, 1.0), |(s, d)| (s, d.parse().unwrap_or(1.0)));
-    let value = value / divisor;
-    let letters: String = spec.chars().take_while(char::is_ascii_alphabetic).collect();
-    let width: usize = spec[letters.len()..].parse().unwrap_or(0);
-    let hemisphere = match letters.as_str() {
-        "ns" | "NS" | "ew" | "EW" => {
-            let mut l = letters.chars();
-            let (positive, negative) = (l.next().unwrap_or('n'), l.next().unwrap_or('s'));
-            Some(if value >= 0.0 { positive } else { negative })
-        }
-        _ => None,
-    };
-    let magnitude = if hemisphere.is_some() { value.abs() } else { value };
-    let number = if (magnitude - magnitude.round()).abs() < 1e-9 { format!("{:0width$}", magnitude.round() as i64, width = width) } else { format!("{magnitude}") };
-    format!("{}{number}", hemisphere.map(String::from).unwrap_or_default())
-}
-
-pub fn fill(template: &str, west: f64, south: f64, span: f64) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else { break };
-        let inner = &rest[open + 1..open + close];
-        let (name, spec) = inner.split_once(':').unwrap_or((inner, ""));
-        let value = match name {
-            "west" => Some(west),
-            "south" => Some(south),
-            "east" => Some(west + span),
-            "north" => Some(south + span),
-            _ => None,
-        };
-        match value {
-            Some(v) => out.push_str(&edge(spec, v)),
-            None => out.push_str(&rest[open..=open + close]),
-        }
-        rest = &rest[open + close + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn patterned(url: &str) -> bool {
-    ["{west", "{south", "{east", "{north"].iter().any(|p| url.contains(p))
+fn is_alone(url: &str, answer: Option<&Answer>) -> bool {
+    file::names_a_grid(url) || answer.is_some_and(|a| file::grid_in_words(a.text.as_bytes()) == Some("asc"))
 }
 
 fn catalogue(url: &str) -> bool {
@@ -279,102 +147,26 @@ fn is_file(url: &str) -> bool {
     path.ends_with(".tif") || path.ends_with(".tiff")
 }
 
-fn wanted(asset: &Json, choice: &std::collections::BTreeMap<String, Json>) -> bool {
-    let media = asset["type"].as_str().unwrap_or_default().to_ascii_lowercase();
-    let tiff = media.contains("tiff") || asset["href"].as_str().is_some_and(is_file);
-    tiff && choice.iter().filter(|(k, _)| k.as_str() != "key").all(|(k, v)| match (asset.get(k), v) {
-        (Some(a), Json::Number(n)) => a.as_f64().zip(n.as_f64()).is_some_and(|(a, n)| (a - n).abs() < 1e-9),
-        (Some(a), v) => a == v,
-        (None, _) => false,
-    })
-}
-
 struct Files {
     locator: Locator,
     crs: String,
     cell: Option<f64>,
     band: u32,
     nodata: Vec<f64>,
-    asset: std::collections::BTreeMap<String, Json>,
     open: HashMap<String, Vec<Grid>>,
     order: Vec<String>,
     absent: BTreeSet<String>,
-    sheets: HashMap<String, sheets::Link>,
+    found: HashMap<String, Found>,
     said: String,
 }
 
 impl Files {
     fn urls(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<String>, Fault> {
-        match &mut self.locator {
-            Locator::File(url) => Ok(vec![url.clone()]),
-            Locator::Sheets { asked, index } => {
-                let links = index.touching(server, asked, b)?;
-                self.sheets.extend(links.iter().map(|link| (link.url.clone(), link.clone())));
-                Ok(links.into_iter().map(|link| link.url).collect())
-            }
-            Locator::Pattern { template, span, origin, index } => {
-                let (span, [x0, y0]) = (*span, *origin);
-                let b = [b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0];
-                let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
-                let (j0, j1) = ((b[1] / span).floor() as i64, ((b[3] / span).ceil() as i64 - 1).max((b[1] / span).floor() as i64));
-                if (i1 - i0 + 1) * (j1 - j0 + 1) > ITEMS as i64 {
-                    return Err(Fault::Failed(format!("{} {}", (i1 - i0 + 1) * (j1 - j0 + 1), tr("bestanden is te veel voor één keer", "files is too many at once"))));
-                }
-                let mut urls = Vec::new();
-                for j in j0..=j1 {
-                    for i in i0..=i1 {
-                        let url = fill(template, x0 + i as f64 * span, y0 + j as f64 * span, span);
-                        match index {
-                            Some(index) => urls.extend(index.find(server, &url)?),
-                            None => urls.push(url),
-                        }
-                    }
-                }
-                Ok(urls)
-            }
-            Locator::Catalogue { collection, items } => {
-                if items.is_none() {
-                    let answer = server.json(collection)?;
-                    *items = Some(catalogued(server.caller(), &answer, collection, &self.asset)?);
-                }
-                crs::ensure(&self.crs).map_err(Fault::Failed)?;
-                let to_ll = Transformer::new(&self.crs, "EPSG:4326").map_err(Fault::Failed)?;
-                let ll = envelope(b, &to_ll).map_err(Fault::Failed)?;
-                let mut found: Vec<&Item> = items.iter().flatten().filter(|i| i.bbox[0] <= ll[2] && i.bbox[2] >= ll[0] && i.bbox[1] <= ll[3] && i.bbox[3] >= ll[1]).collect();
-                if found.len() > ITEMS {
-                    return Err(Fault::Failed(format!("{} {}", found.len(), tr("bestanden is te veel voor één keer", "files is too many at once"))));
-                }
-                found.sort_by(|a, b| b.when.cmp(&a.when));
-                Ok(found.into_iter().map(|i| i.href.clone()).collect())
-            }
-            Locator::Stac { items } => {
-                crs::ensure(&self.crs).map_err(Fault::Failed)?;
-                let to_ll = Transformer::new(&self.crs, "EPSG:4326").map_err(Fault::Failed)?;
-                let ll = envelope(b, &to_ll).map_err(Fault::Failed)?;
-                let mut next = Some(http::with_params(items, &[("bbox", format!("{},{},{},{}", ll[0], ll[1], ll[2], ll[3])), ("limit", "100".into())]));
-                let mut found: Vec<(String, String)> = Vec::new();
-                while let Some(url) = next.take() {
-                    let page = server.json(&url)?;
-                    for item in page["features"].as_array().into_iter().flatten() {
-                        let when = item["properties"]["datetime"].as_str().or(item["properties"]["end_datetime"].as_str()).unwrap_or_default().to_owned();
-                        let assets = item["assets"].as_object().into_iter().flatten();
-                        let chosen = match self.asset.get("key").and_then(Json::as_str) {
-                            Some(key) => assets.filter(|(k, _)| k.as_str() == key).map(|(_, a)| a).next(),
-                            None => assets.map(|(_, a)| a).find(|a| wanted(a, &self.asset)),
-                        };
-                        if let Some(href) = chosen.and_then(|a| a["href"].as_str()) {
-                            found.push((when, href.to_owned()));
-                        }
-                    }
-                    next = page["links"].as_array().into_iter().flatten().find(|l| l["rel"] == "next").and_then(|l| l["href"].as_str()).map(str::to_owned);
-                    if found.len() > ITEMS {
-                        return Err(Fault::Failed(format!("{} {}", found.len(), tr("bestanden is te veel voor één keer", "files is too many at once"))));
-                    }
-                }
-                found.sort_by(|a, b| b.0.cmp(&a.0));
-                Ok(found.into_iter().map(|(_, href)| href).collect())
-            }
+        let places = self.locator.places(server, b)?;
+        if matches!(self.locator, Locator::Found(_)) {
+            self.found.extend(places.iter().map(|one| (one.url.clone(), one.clone())));
         }
+        Ok(places.into_iter().map(|one| one.url).collect())
     }
 
     fn grids(&mut self, server: &Server, url: &str) -> Result<Option<&mut Vec<Grid>>, Fault> {
@@ -383,10 +175,20 @@ impl Files {
         }
         if !self.open.contains_key(url) {
             let grids = if is_file(url) {
-                let cog = server.unless_silent(|| match Cog::open(server.caller(), url) {
-                    Err(e) if e.is_missing() => Ok(None),
-                    cog => Ok(Some(cog?)),
-                });
+                let mut patience = Patience::for_the_file(server.form);
+                let cog = loop {
+                    let opened = server.unless_silent(|| match Cog::open(server.caller(), url) {
+                        Err(e) if e.is_missing() => Ok(None),
+                        cog => Ok(Some(cog?)),
+                    });
+                    let goes_on = match (&opened, &mut patience) {
+                        (Ok(None), Some(patience)) => patience.waits(server, None)?,
+                        _ => false,
+                    };
+                    if !goes_on {
+                        break opened;
+                    }
+                };
                 cog.map_err(Some).and_then(|cog| cog.ok_or(None)).map(|cog| vec![Grid::Cog(Box::new(cog))])
             } else {
                 let kept = file::grids(server, url).and_then(|files| {
@@ -437,19 +239,51 @@ impl Coverage for Files {
     }
 
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
+        match self.read_what_is_found(server, b, cell) {
+            Err(fault) if !matches!(fault, Fault::Cancelled) && self.links_may_have_expired() => self.read_what_is_found(server, b, cell),
+            read => read,
+        }
+    }
+}
+
+impl Files {
+    fn links_may_have_expired(&mut self) -> bool {
+        let forgotten = match &mut self.locator {
+            Locator::Found(finder) => finder.forget_what_may_have_expired(),
+            _ => false,
+        };
+        if forgotten {
+            self.open.clear();
+            self.order.clear();
+            self.absent.clear();
+            self.found.clear();
+        }
+        forgotten
+    }
+
+    fn read_what_is_found(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let mut pieces = Vec::new();
         let mut elsewhere: Option<Turned> = None;
         let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
         let metres_per_height = heights::metres_per_height(server.form, server.layer).unwrap_or(1.0);
-        for url in self.urls(server, b)? {
+        let urls = self.urls(server, b)?;
+        for (n, url) in urls.iter().enumerate() {
+            let url = url.clone();
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
-            let sheet = self.sheets.get(&url).cloned();
+            let found = self.found.get(&url).cloned();
+            let lies = found.as_ref().and_then(|found| found.extent).and_then(|extent| file::overlap(extent, b));
+            if lies.is_some_and(|lies| is_filled(lies, cell, &pieces, elsewhere.as_ref())) {
+                continue;
+            }
+            if urls.len() > 1 && !is_file(&url) && !self.open.contains_key(&url) {
+                server.tell(crate::lang::tr_format!("{}: bestand {}/{}, {}…", "{}: file {}/{}, {}…", server.form.called(crate::sources::draft::language()), n + 1, urls.len(), file::file_name(&url)));
+            }
             for grid in self.grids(server, &url)?.into_iter().flatten() {
-                let its = sheet.as_ref().and_then(|sheet| sheet.crs.as_ref().or(grid.crs())).map(|c| crs::normalize(c)).filter(|c| *c != own);
-                if its.is_none() && sheet.as_ref().is_some_and(|sheet| !file::meets(Some(sheet.extent), grid.extent())) {
-                    return Err(Fault::Failed(format!("{url} · {}", tr("dit blad ligt niet waar de index het aanwijst; noem het stelsel van de bladen in sheets.sheet_crs", "this sheet does not lie where the index points; name the system of the sheets in sheets.sheet_crs"))));
+                let its = found.as_ref().and_then(|found| found.crs.as_ref().or(grid.crs())).map(|c| crs::normalize(c)).filter(|c| *c != own);
+                if its.is_none() && found.as_ref().and_then(|found| found.extent).is_some_and(|extent| !file::meets(Some(extent), grid.extent())) {
+                    return Err(Fault::Failed(format!("{url} · {}", tr("dit bestand ligt niet waar de index het aanwijst; noem het stelsel van de bestanden in find[].link_crs", "this file does not lie where the index points; name the system of the files in find[].link_crs"))));
                 }
                 if let Some(before) = elsewhere.take_if(|turned| its.as_ref() != Some(&turned.its)) {
                     pieces.extend(before.back(b, cell, metres_per_height)?);
@@ -489,6 +323,16 @@ fn beside_each_other(files: &[file::GridFile], grids: &[Grid]) -> Result<(), Fau
         }
     }
     Ok(())
+}
+
+fn is_filled(b: [f64; 4], cell: f64, pieces: &[Raw], elsewhere: Option<&Turned>) -> bool {
+    let along = |from: f64, to: f64| {
+        let steps = ((to - from) / cell).ceil().max(1.0) as usize;
+        (0..steps).map(move |n| from + (n as f64 + 0.5) * (to - from) / steps as f64)
+    };
+    let has_height = |x: f64, y: f64| pieces.iter().any(|raw| raw.nearest(x, y).is_some())
+        || elsewhere.is_some_and(|turned| turned.to_sheet.apply([x, y]).is_ok_and(|[x, y]| turned.raws.iter().any(|raw| raw.nearest(x, y).is_some())));
+    b[0] < b[2] && b[1] < b[3] && along(b[1], b[3]).all(|y| along(b[0], b[2]).all(|x| has_height(x, y)))
 }
 
 struct Turned {
@@ -535,23 +379,9 @@ fn files(server: &Server) -> Result<Files, Fault> {
     let url = form.url.clone();
     let asset = server.layer.asset.clone();
     let mut metres_per_cell = None;
-    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), asset, open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), sheets: HashMap::new(), said: String::new() };
-    if let Some(asked) = form.sheets.clone() {
-        if files.crs.is_empty() {
-            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel van de bladen", "the CRS of the sheets"))));
-        }
-        files.locator = Locator::Sheets { asked, index: sheets::Index::seen_in(&files.crs) };
-    } else if patterned(&url) {
-        let span = form.tiles.as_ref().and_then(|t| t.span).filter(|s| *s > 0.0).ok_or_else(|| Fault::Failed(format!("tiles.span · {}", tr("de breedte van één bestand in het stelsel van crs, bij een adres met {west}/{south}", "the width of one file in the CRS of crs, with an address holding {west}/{south}"))))?;
-        if form.crs.is_none() {
-            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel waarin {west} en {south} staan", "the CRS {west} and {south} are given in"))));
-        }
-        if let Some((_, unknown)) = fill(&url, 0.0, 0.0, span).split_once('{') {
-            return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
-        }
-        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None });
-        let origin = form.tiles.as_ref().and_then(|t| t.origin).unwrap_or_default();
-        files.locator = Locator::Pattern { template: url, span, origin, index };
+    let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), found: HashMap::new(), said: String::new() };
+    if let Some(locator) = Locator::stated(form, &files.crs, is_grid)? {
+        files.locator = locator;
     } else if catalogue(&url) {
         let collection = server.json(&url)?;
         if files.crs.is_empty() {
@@ -561,8 +391,8 @@ fn files(server: &Server) -> Result<Files, Fault> {
             metres_per_cell = ["gsd", "eo:gsd"].iter().find_map(|k| collection.get(*k).and_then(Json::as_f64));
         }
         files.said = crate::sources::fetch::said(&collection);
-        files.locator = Locator::Catalogue { collection: url.clone(), items: None };
-    } else if !is_grid(&url) {
+        files.locator = Locator::Found(Finder::of_a_catalogue(&asset, &files.crs));
+    } else if !is_grid(&url) && server.layer.name != ALONE {
         let root = url.trim_end_matches('/');
         let collection = server.json(&format!("{root}/collections/{}", server.layer.name))?;
         if files.crs.is_empty() {
@@ -575,7 +405,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
         files.said = crate::sources::fetch::said(&collection);
         let items = collection["links"].as_array().into_iter().flatten().find(|l| l["rel"] == "items").and_then(|l| l["href"].as_str()).map_or_else(|| format!("{root}/collections/{}/items", server.layer.name), str::to_owned);
-        files.locator = Locator::Stac { items };
+        files.locator = Locator::Found(Finder::of_items(&items, &asset, &files.crs));
     }
     if files.crs.is_empty() || files.cell.is_none() {
         if let Locator::File(url) = &files.locator {
@@ -589,7 +419,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
     }
     if files.crs.is_empty() {
-        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel; vul crs in", "the file names no CRS; fill in crs"))));
+        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel. Zoek het bij de leverancier en vul crs in, of geef bij GIS_FORM_DRAFT CRS=EPSG:<code>", "the file names no system. Look it up at the supplier and fill in crs, or give CRS=EPSG:<code> with GIS_FORM_DRAFT"))));
     }
     let per_unit = crs::metres_per_unit(&files.crs).unwrap_or(1.0);
     files.cell = heights::stated_cell(form, &files.crs).or(metres_per_cell.map(|cell: f64| cell / per_unit)).or(files.cell);
@@ -608,8 +438,8 @@ impl Technique for Reader {
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
-        if is_file(address) || patterned(address) {
-            return Some((address.to_owned(), Some("file".to_owned())));
+        if is_alone(address, answer) || patterned(address) {
+            return Some((address.to_owned(), Some(ALONE.to_owned())));
         }
         if answer.is_some_and(|a| a.text.starts_with("II*\0") || a.text.starts_with("MM\0*")) {
             return Some((address.to_owned(), Some("file".to_owned())));
@@ -624,7 +454,7 @@ impl Technique for Reader {
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let url = &server.form.url;
-        if is_file(url) || patterned(url) {
+        if is_alone(url, None) || patterned(url) {
             return Ok(vec![Offered { name: "file".into(), title: url.clone(), ..Offered::default() }]);
         }
         let root = url.trim_end_matches('/');
@@ -643,8 +473,16 @@ impl Technique for Reader {
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        let files = files(server)?;
-        Ok(Offered { name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
+        let mut files = files(server)?;
+        let sheet = match &files.locator {
+            Locator::File(url) => {
+                let url = url.clone();
+                files.grids(server, &url)?.and_then(|grids| grids.iter().map(Grid::extent).reduce(file::around_both))
+            }
+            _ => None,
+        };
+        let extent = sheet.and_then(|sheet| envelope(sheet, &Transformer::new(&files.crs, "EPSG:4326").ok()?).ok());
+        Ok(Offered { sheet, extent, cell: files.cell, title: if sheet.is_some() { file::file_name(&server.form.url) } else { String::new() }, name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
     }
 
     fn grids(&self) -> Option<&dyn Grids> {

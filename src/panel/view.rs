@@ -3,12 +3,13 @@ use std::collections::HashMap;
 use ocs_plugin_api::dialog::{ButtonStyle, DialogControl, PanelDef, TableColumnKind, TextStyle};
 
 use super::review::{self, Group};
-use super::{chosen, home, Panel, Part, ID};
+use super::{chosen, home, Panel, Part, CLASS, ID};
+use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::detail::size;
 use crate::sources::draft;
 use crate::sources::form::{Delivery, Subject};
-use crate::sources::store;
+use crate::sources::{points, store};
 
 const CONFLICTS_SHOWN: usize = 20;
 
@@ -340,6 +341,11 @@ fn home(panel: &Panel, out: &mut Out) {
         out.controls.push(DialogControl::Password { id: format!("key:{supplier}"), label: tr("Sleutel", "Key").into(), default: String::new() });
         out.controls.push(button(&format!("key_save:{supplier}"), tr("Sleutel bewaren", "Keep the key"), true));
     }
+    for asked in routes::waiting_for_a_yes() {
+        out.controls.push(said(TextStyle::Warning, asked.says()));
+        out.controls.push(button(&asked.button(routes::ALLOWS), &format!("{} {}", tr("Lezen toestaan van", "Allow reading from"), asked.host), true));
+        out.controls.push(button(&asked.button(routes::REFUSES), tr("Niet toestaan", "Do not allow"), true));
+    }
     if mine.len() > 1 {
         filters(panel, out);
     }
@@ -353,6 +359,9 @@ fn home(panel: &Panel, out: &mut Out) {
         let about: Vec<String> = [kept.subject.map(|s| subject_name(s).to_owned()), (!kept.provider.is_empty()).then(|| kept.provider.clone())].into_iter().flatten().collect();
         if !about.is_empty() {
             out.controls.push(said(TextStyle::Muted, about.join(" · ")));
+        }
+        if !kept.reads_from.is_empty() {
+            out.controls.push(said(TextStyle::Muted, format!("{} {}", tr("Leest van:", "Reads from:"), kept.reads_from.join(", "))));
         }
         if let Some(note) = &kept.note {
             out.controls.push(said(TextStyle::Warning, note.clone()));
@@ -377,24 +386,43 @@ fn home(panel: &Panel, out: &mut Out) {
                 out.tooltips.insert("area".into(), tr("Wat in beeld is, kan pas gekozen worden als Open CAD Studio de tekening getoond heeft.", "What is in view can be chosen only once Open CAD Studio has shown the drawing.").into());
             }
             if kept.delivery != Delivery::Objects {
-                let label = if home::in_centimetres(kept) { tr("Fijnheid (cm per pixel)", "Detail (cm per pixel)") } else { tr("Fijnheid (m per cel)", "Detail (m per cell)") };
+                let (label, tip) = match kept.delivery {
+                    Delivery::Points => (tr("Puntafstand (m)", "Point spacing (m)"), tr("Typ elk getal; 0 is alle punten. Leeg: passend bij het gebied.", "Type any number; 0 is all points. Empty: to suit the area.")),
+                    _ if home::in_centimetres(kept) => (tr("Fijnheid (cm per pixel)", "Detail (cm per pixel)"), tr("Typ elk getal. Leeg: passend bij de bron en het gebied.", "Type any number. Empty: to suit the source and the area.")),
+                    _ => (tr("Fijnheid (m per cel)", "Detail (m per cell)"), tr("Typ elk getal. Leeg: passend bij de bron en het gebied.", "Type any number. Empty: to suit the source and the area.")),
+                };
                 out.controls.push(DialogControl::Text { id: "resolution".into(), label: label.into(), default: panel.resolution.clone() });
-                out.tooltips.insert("resolution".into(), tr("Typ elk getal. Leeg: passend bij de bron en het gebied.", "Type any number. Empty: to suit the source and the area.").into());
+                out.tooltips.insert("resolution".into(), tip.into());
+                let all = (kept.delivery == Delivery::Points).then(|| button("resolution_all", tr("Alle punten", "All points"), false));
                 let finest = panel.detail.and_then(|d| d.finest).map(|finest| button("resolution_finest", &format!("{}: {}", tr("Zo fijn als de bron", "As fine as the source"), size(finest)), false));
-                out.controls.push(row(finest.into_iter().chain([button("resolution_to_suit", tr("Passend bij het gebied", "To suit the area"), false)]).collect()));
+                out.controls.push(row(finest.into_iter().chain(all).chain([button("resolution_to_suit", tr("Passend bij het gebied", "To suit the area"), false)]).collect()));
             }
             if kept.delivery == Delivery::Image && kept.subject != Some(Subject::Aerial) {
                 out.controls.push(DialogControl::Checkbox { id: "legend".into(), label: tr("Legenda van de leverancier ernaast", "The supplier's legend beside it").into(), default: panel.legend });
             }
+            if kept.delivery == Delivery::Points {
+                for class in kept.classes.iter().filter_map(|term| points::class(term)) {
+                    let id = format!("{CLASS}{}", class.term);
+                    out.tooltips.extend(class.explained().map(|says| (id.clone(), says.into())));
+                    out.controls.push(DialogControl::Checkbox { id, label: class.name().into(), default: home::takes_class(panel, class.term) });
+                }
+                let mut colours = vec![tr("Passend bij de bron", "To suit the source"), tr("Naar soort", "By kind"), tr("Naar hoogte", "By height")];
+                colours.extend((!panel.detail.is_some_and(|detail| detail.lacks_colours)).then(|| tr("Echte kleuren", "Real colours")));
+                let chosen = Some(panel.colour).filter(|at| *at < colours.len()).unwrap_or_default();
+                out.controls.push(choice("colour", tr("Kleur", "Colour"), colours.into_iter().map(String::from).collect(), chosen));
+            }
             if let Some((style, line)) = &panel.counted {
                 out.controls.push(said(*style, line.clone()));
             }
-            match panel.detail.filter(|_| kept.delivery != Delivery::Objects).and_then(|d| Some((d.used, d.lighter?))) {
-                Some((used, lighter)) => {
-                    out.controls.push(button("place_large", &format!("{} {}", tr("Toch alles op", "Fetch all of it at"), size(used)), true));
-                    out.controls.push(button("resolution_lighter", &format!("{} {}", tr("Liever lichter, op", "Rather lighter, at"), size(lighter)), false));
-                }
-                None => out.controls.push(button("place", tr("In de tekening zetten", "Place in the drawing"), true)),
+            let detail = panel.detail.filter(|_| kept.delivery != Delivery::Objects);
+            let is_much = detail.is_some_and(|d| d.lighter.is_some() || d.fetches_much);
+            match detail {
+                Some(detail) if detail.most_here.is_some() && !home::leaves_kinds_out(panel) => {}
+                Some(detail) if is_much => out.controls.push(button("place_large", &detail.fetching_it_all(), true)),
+                _ => out.controls.push(button("place", tr("In de tekening zetten", "Place in the drawing"), true)),
+            }
+            if let Some((detail, lighter)) = detail.and_then(|d| Some((d, d.lighter?))) {
+                out.controls.push(button("resolution_lighter", &format!("{} {}", tr("Liever lichter, op", "Rather lighter, at"), detail.called(lighter)), false));
             }
             if busy_now {
                 out.disabled.extend(["place", "place_large"].map(String::from));
@@ -457,7 +485,11 @@ fn here(panel: &Panel, out: &mut Out) {
     let placed = p.when.as_deref().map(when).map_or_else(String::new, |w| format!(" · {} {w}", tr("geleverd", "delivered")));
     out.controls.push(said(TextStyle::Normal, format!("{} {}{placed}", p.count, tr("objecten", "objects"))));
     if !p.attribution.is_empty() {
-        out.controls.push(said(TextStyle::Muted, format!("{} {}", tr("Bron:", "Source:"), p.attribution)));
+        let whose = if p.reads_from.is_empty() { tr("Bron:", "Source:") } else { tr("Het formulier hoort niet bij het programma en noemt als bron:", "The form does not come with the program and names as its source:") };
+        out.controls.push(said(TextStyle::Muted, format!("{whose} {}", p.attribution)));
+    }
+    if !p.reads_from.is_empty() {
+        out.controls.push(said(TextStyle::Warning, format!("{} {}", tr("Het leest van:", "It reads from:"), p.reads_from.join(", "))));
     }
     if p.incomplete > 0 {
         out.controls.push(said(TextStyle::Warning, format!("{} ({} {} {})", tr("Onvolledig geleverd", "Delivered incomplete"), p.incomplete, tr("van", "of"), p.deliveries.len())));

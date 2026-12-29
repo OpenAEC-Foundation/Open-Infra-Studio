@@ -1,7 +1,9 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 
+use open_infra::gis::reach::Nearness;
 use open_infra::sources::form::Form;
+use open_infra::sources::reader::ReadFrom;
 use open_infra::sources::heights::Ground;
 use open_infra::things::kinds::Kinds;
 
@@ -44,6 +46,7 @@ fn serving(file_at: impl Fn(&str) -> Vec<u8> + Send + 'static) -> String {
 fn ground(host: &str, file: &str) -> Ground {
     let mut form = Form::parse(include_str!("../../assets/forms/copernicus-glo30.json"), &Kinds::shipped().unwrap()).unwrap();
     form.url = format!("http://{host}/{file}");
+    form.read_from = ReadFrom::typed(Nearness::ThisComputer);
     form.tiles = None;
     form.crs = None;
     form.cell = None;
@@ -77,7 +80,8 @@ fn a_zip_with_terrain_and_surface_delivers_the_one_the_form_names_and_never_a_gu
     let read = |name: &str| {
         let mut form = Form::parse(include_str!("../../assets/forms/copernicus-glo30.json"), &Kinds::shipped().unwrap()).unwrap();
         form.url = format!("http://{host}/site_7.zip");
-        form.tiles = None;
+        form.read_from = ReadFrom::typed(Nearness::ThisComputer);
+    form.tiles = None;
         form.crs = Some("EPSG:28992".into());
         form.cell = Some(1.0);
         form.layers[0].name = name.into();

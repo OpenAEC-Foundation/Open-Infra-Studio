@@ -708,6 +708,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
                     used: seen.used,
                     fade: 0,
                     legend: false,
+                    points: None,
                 });
             }
             let (points, cells) = bron.own_points(area, reading, counted_from, progress)?;

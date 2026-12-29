@@ -2,9 +2,9 @@
   "attribution": "Malmö stad (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord6",
-    "checked": "2026-12-22T18:59:05.170853300+01:00",
-    "digest": "dda49e74e7c3117b",
+    "by": "tester-461",
+    "checked": "2026-12-29T09:53:24.831350466+01:00",
+    "digest": "13b48dedd72043c7",
     "expect": {
       "count": [
         185,
@@ -79,6 +79,9 @@
         }
       ]
     },
+    "kinds": {
+      "tree@7": "4b4bc0281333f6a5"
+    },
     "result": "188 objects, 9 pieces of evidence found",
     "sample": {
       "area": [
@@ -103,6 +106,9 @@
   },
   "delivery": "objects",
   "filled_by": "agent-nordics",
+  "follows": [
+    "https://83025b28472d6aa2bf5ae59f3724aa78.eu.r2.cloudflarestorage.com/ckan-city-of-malmo-prod/"
+  ],
   "form": 1,
   "id": "se-malmo-tree",
   "label": {

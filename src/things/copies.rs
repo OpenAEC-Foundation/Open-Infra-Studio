@@ -10,7 +10,8 @@ use crate::bridge;
 use crate::lang::tr;
 use crate::sources::form::Form;
 use crate::sources::form_file::accepted_before;
-use crate::sources::own_file::{self, ReadFrom};
+use crate::sources::own_file;
+use crate::sources::reader::{self, ReadFrom};
 use crate::sources::store;
 
 pub const KIND_PATH: &[&str] = &["OPENINFRA", "KIND"];
@@ -56,6 +57,7 @@ fn is_new_to_the_first_reader(definition: &Json) -> bool {
     let new_unit = |unit: &str| if definition.get("quantity").is_some() { unit != "W" } else { !UNITS_OF_THE_FIRST_READER.contains(&unit) };
     let says = |key: &str| definition.get(key).and_then(Json::as_str);
     says("unit").is_some_and(new_unit) || says("type") == Some("date") || says("recipe") == Some("symbol") || says("template").is_some_and(|template| template.contains(":0"))
+        || ["follows", "find"].iter().any(|key| definition.get(key).is_some())
         || definition.get("own_file") == Some(&Json::Bool(true))
         || ["from", "geometry", "template"].iter().any(|origin| definition.get(origin).is_some()) && KEYS_OF_A_SOURCE_FOR_THE_SECOND_READER.iter().any(|key| definition.get(key).is_some())
         || within(definition)
@@ -83,7 +85,7 @@ pub fn remember_own_file(taken: &Form, drawn: Option<&Form>) -> Result<(), Strin
         Some(ReadFrom::Drawing(digest)) => digest.clone(),
         _ => digest(&text(&form(taken)?.1)),
     };
-    own_file::drawn_as(digest, taken)
+    reader::drawn_as(digest, taken)
 }
 
 pub fn kinds_here() -> Result<Vec<Kind>, String> {

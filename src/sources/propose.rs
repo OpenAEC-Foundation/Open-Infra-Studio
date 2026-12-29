@@ -61,10 +61,19 @@ fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], s
     (total, why)
 }
 
-fn property_score(kind: &Kind, name: &str, field: &Field, shared: &[String]) -> (u32, Vec<String>) {
+fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, fields: &[Field], shared: &[String]) -> bool {
+    let shares_a_word = other.iter().flatten().any(|word| own.iter().flatten().any(|o| o == word));
+    let fits = |field: &Field| score(other, &[], &[], &Said::of(field, shared), true).0;
+    let here = fits(field);
+    !shares_a_word && fields.iter().any(|f| f.name != field.name && fits(f) > here)
+}
+
+fn property_score(kind: &Kind, name: &str, field: &Field, fields: &[Field], shared: &[String]) -> (u32, Vec<String>) {
     let Some(property) = kind.property(name) else { return (0, Vec::new()) };
-    let others: Vec<Vec<Vec<String>>> = kind.properties.iter().filter(|(n, _)| n.as_str() != name).map(|(n, p)| p.groups(n)).collect();
-    score(&property.groups(name), &others, &property.against, &Said::of(field, shared), false)
+    let own = property.groups(name);
+    let others: Vec<Vec<Vec<String>>> = kind.properties.iter().filter(|(n, _)| n.as_str() != name).map(|(n, p)| p.groups(n))
+        .filter(|other| !at_home_elsewhere(other, &own, field, fields, shared)).collect();
+    score(&own, &others, &property.against, &Said::of(field, shared), false)
 }
 
 fn shared_words(fields: &[Field]) -> Vec<String> {
@@ -113,7 +122,7 @@ fn ranked<'a>(kind: &Kind, property: &str, number: bool, fields: &'a [Field], ta
         .filter(|f| !taken.contains(&f.name.as_str()))
         .filter(|f| !number || f.number || f.values.is_empty())
         .map(|f| {
-            let (s, why) = property_score(kind, property, f, &shared);
+            let (s, why) = property_score(kind, property, f, fields, &shared);
             (s, f.name.len(), f, why)
         })
         .collect()

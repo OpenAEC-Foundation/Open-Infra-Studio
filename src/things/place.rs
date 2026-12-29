@@ -677,6 +677,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let id = Uuid::new_v4();
         let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "source": r.identifier, "reason": r.reason})).collect();
         let mut causes = causes_of(outcome.refused.iter());
+        let asks = delivery.waits_for_a_yes();
         let mut features = delivery.features;
         let mut things = Vec::with_capacity(outcome.things.len());
         let mut datums: BTreeMap<String, usize> = BTreeMap::new();
@@ -780,6 +781,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         if let Some(updated) = &delivery.updated {
             report["updated"] = json!(updated);
+        }
+        if let Some(asks) = asks {
+            report["asks"] = json!(asks);
         }
         let position = placement.note(&setting.site.crs).unwrap_or_else(|| if normalize(&delivery.crs) == normalize(&setting.site.crs) {
             tr("Geen omzetting nodig: de posities staan precies zoals de leverancier ze levert; hoe nauwkeurig ze zijn, zegt alleen de leverancier.", "No conversion needed: positions are exactly as the supplier delivers them; how accurate they are is the supplier's to say.").into()
@@ -1409,7 +1413,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
     parts.extend(once("release").into_iter().map(|release| format!("{} {release}", tr("gelezen uit uitgave", "read from release"))));
-    parts.extend(["reads_own_file", "use_answered_by", "terms", "status_unstated"].into_iter().flat_map(once));
+    parts.extend(["reads_own_file", "use_answered_by", "terms", "status_unstated", "asks"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));
