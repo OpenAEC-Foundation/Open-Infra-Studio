@@ -1535,6 +1535,7 @@ impl BuiltinPlugin for OpenInfra {
     fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: HostNotification) {
         bridge::follow(host, &notification, notice);
         panel::notify(host, &notification);
+        typed::notice(host, &notification);
         answer_held(host);
     }
 

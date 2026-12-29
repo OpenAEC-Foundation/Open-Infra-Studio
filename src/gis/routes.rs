@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use url::Url;
@@ -56,15 +57,21 @@ pub struct Waiting {
 }
 
 pub const ALLOWS: &str = "host_allow:";
+pub const REFUSES: &str = "host_refuse:";
 
 impl Waiting {
-    pub fn button(&self) -> String {
-        format!("{ALLOWS}{} {}", self.host, self.asker.key)
+    pub fn button(&self, answer: &str) -> String {
+        format!("{answer}{} {}", self.host, self.asker.key)
     }
 
     pub fn allowed(&self) -> Result<String, String> {
         crate::sources::near::permit(&self.asker, &self.host, self.found)?;
         Ok(tr_format!("{} mag lezen van {}. Doe het nu opnieuw.", "{} may read from {}. Now do it again.", self.form, self.host))
+    }
+
+    pub fn refused(&self) -> String {
+        no_longer_waiting(&self.asker.key, &self.host);
+        tr_format!("Niet toegestaan: {} leest niet van {}. Doe je het opnieuw, dan komt de vraag terug.", "Not allowed: {} does not read from {}. If you do it again, the question comes back.", self.form, self.host)
     }
 
     pub fn says(&self) -> String {
@@ -74,6 +81,15 @@ impl Waiting {
 }
 
 static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
+static NOT_ON_SCREEN: AtomicBool = AtomicBool::new(false);
+
+pub fn a_question_is_not_on_screen() -> bool {
+    NOT_ON_SCREEN.swap(false, Ordering::SeqCst)
+}
+
+pub fn questions_are_on_screen() {
+    NOT_ON_SCREEN.store(false, Ordering::SeqCst);
+}
 
 pub fn waiting_for_a_yes() -> Vec<Waiting> {
     WAITING.lock().unwrap_or_else(PoisonError::into_inner).clone()
@@ -215,8 +231,9 @@ impl Routes {
                     all.retain(|earlier| earlier.asker.key != asker.key || earlier.host != host);
                     all.push(waiting);
                 }
+                NOT_ON_SCREEN.store(true, Ordering::SeqCst);
                 crate::panel::asks();
-                Error::asks_for_a_yes(format!("{whose}. {}", tr("Er is niets opgevraagd. Mag dit formulier daar lezen? Dat zeg je zelf: typ GIS_FORM_ALLOW, dan komt de vraag in een venster.", "Nothing was requested. May this form read there? You say so yourself: type GIS_FORM_ALLOW, and the question comes in a window.")))
+                Error::asks_for_a_yes(format!("{whose}. {}", tr("Er is niets opgevraagd. Mag dit formulier daar lezen? Dat zeg je zelf, in het venster met de vraag. GIS_FORM_ALLOW opent het.", "Nothing was requested. May this form read there? You say so yourself, in the window with the question. GIS_FORM_ALLOW opens it.")))
             }
             (Nearness::ThisComputer, Some(_)) => format!("{whose}. {}", tr("Er is niets opgevraagd. Dat mag alleen een formulier dat je zelf op deze computer maakte (GIS_FORM_DRAFT ADDRESS=…).", "Nothing was requested. Only a form you made yourself on this computer (GIS_FORM_DRAFT ADDRESS=…) may do that.")).into(),
             _ => format!("{whose}. {}", not_followed()).into(),

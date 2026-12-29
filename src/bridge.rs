@@ -1249,7 +1249,11 @@ pub fn reply(ok: bool, msg: &str) {
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
         crate::civiel::api::write(&reply, ok, msg, data);
+        if let Reply::Script(_) = reply {
+            crate::gis::routes::questions_are_on_screen();
+        }
     }
+    crate::typed::put_the_question_on_screen();
     crate::memory::give_back_when_quiet();
 }
 
