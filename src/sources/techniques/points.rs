@@ -174,6 +174,15 @@ impl Sheet {
     }
 }
 
+fn is_an_older_edition(place: &Found, newer: &Found) -> bool {
+    const SAME: f64 = 0.01;
+    let same_sheet = place.extent.zip(newer.extent).is_some_and(|(a, b)| {
+        let within = [SAME * (a[2] - a[0]), SAME * (a[3] - a[1])];
+        (0..4).all(|side| (a[side] - b[side]).abs() <= within[side % 2])
+    });
+    same_sheet && place.dated() < newer.dated()
+}
+
 fn in_its_own(server: &Server, extent: [f64; 4], its: &str) -> Option<[f64; 4]> {
     let from = server.form.crs.as_deref()?;
     crs::ensure(from).ok()?;
@@ -201,7 +210,12 @@ impl Clouds {
         }
         let is_tiled = matches!(locator, Locator::Pattern { .. });
         let mut clouds = Clouds { sheets: Vec::new(), missing: 0, touched: places.len() };
+        let mut newer: Vec<&Found> = Vec::new();
         for (n, place) in places.iter().enumerate() {
+            if newer.iter().any(|newer| is_an_older_edition(place, newer)) {
+                clouds.touched -= 1;
+                continue;
+            }
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
@@ -217,7 +231,10 @@ impl Clouds {
                 }
             }
             match there {
-                Some((edition, url, standing)) => clouds.sheets.extend(Sheet::laid(server, place, url, edition, &standing, area)?),
+                Some((edition, url, standing)) => {
+                    newer.push(place);
+                    clouds.sheets.extend(Sheet::laid(server, place, url, edition, &standing, area)?);
+                }
                 None => clouds.missing += 1,
             }
         }

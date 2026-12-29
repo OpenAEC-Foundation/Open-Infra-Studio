@@ -180,7 +180,10 @@ fn touches(area: &Area, extent: Option<[f64; 4]>) -> bool {
 pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     let Started { args, spot, mut form, dataset, here, given, cancelled } = started;
     let looked_in = given.clone().or_else(|| here.clone()).or_else(|| middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)));
-    let described = described_by_the_file(spot, &mut form, looked_in.as_ref(), cancelled)?;
+    let mut described = described_by_the_file(spot, &mut form, looked_in.as_ref(), cancelled)?;
+    if let Some(catalogue) = spot.catalogue.as_ref().filter(|catalogue| !catalogue.said.is_empty()) {
+        described.said = format!("{}\n{}", catalogue.said, described.said);
+    }
     let said_by_the_file = described.storage.clone().or_else(|| described.crs.first().cloned()).filter(|code| !code.is_empty());
     let own = form.crs.clone().or(said_by_the_file).ok_or_else(|| failed(tr("Het bestand zegt niet in welk stelsel het staat. Zoek dat bij de leverancier en geef CRS=EPSG:<code>.", "The file does not say which coordinate system it is in. Look that up at the supplier and give CRS=EPSG:<code>.")))?;
     crs::ensure(&own).map_err(failed)?;
@@ -202,7 +205,10 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         form.tiles = Some(form::Tiles { span: Some(span), ..Default::default() });
         form.questions.push(question("tiles", format!("{} {span}. {seen} {beside}. {} {single}", tr("De naam van het bestand noemt zijn hoek, dus url leest nu elk blad: {west} en {south} zijn de hoek, tiles.span de breedte", "The name of the file gives its corner, so url now reads every sheet: {west} and {south} are the corner, tiles.span is the width"), tr("Klopt dat? Anders terug naar dit ene bestand, zonder tiles:", "Is that so? If not, back to this one file, without tiles:")), Vec::new()));
     } else {
-        draft::choose_layer(&mut form, &described, None);
+        let catalogue = spot.catalogue.as_ref();
+        let title = catalogue.map_or_else(|| Some(described.title.clone()), |catalogue| catalogue.title.clone()).unwrap_or_default();
+        let extent = catalogue.map_or(described.extent, |catalogue| catalogue.covers);
+        draft::choose_layer(&mut form, &Offered { title, extent, ..described.clone() }, None);
     }
     if form.delivery == Delivery::Heights && (!form.find.is_empty() || form.tiles.is_some()) {
         form.cell = described.cell;

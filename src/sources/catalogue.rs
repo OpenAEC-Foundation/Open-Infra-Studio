@@ -26,7 +26,7 @@ const SIDES: [&[&str]; 4] = [
 ];
 const OUTLINES: [&str; 6] = ["bbox", "geometry", "extent", "bounds", "boundingBox", "footprint"];
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
     pub url: String,
     pub technique: &'static str,
@@ -35,9 +35,18 @@ pub struct Catalogue {
     pub other_files: Vec<String>,
     pub other_rows: Vec<String>,
     pub may_hold_more: Option<usize>,
+    pub title: Option<String>,
+    pub covers: Option<[f64; 4]>,
+    pub said: String,
 }
 
 impl Catalogue {
+    fn of_the_collection(self, json: &Json) -> Catalogue {
+        let sides = &json["extent"]["spatial"]["bbox"][0];
+        let said = ["description", "license"].iter().filter_map(|key| json[*key].as_str()).collect::<Vec<_>>().join("\n");
+        Catalogue { title: json["title"].as_str().map(str::to_owned), covers: extent_in(sides, "."), said, ..self }
+    }
+
     pub fn says_where_files_lie(&self) -> bool {
         self.find.iter().any(|step| step.extent.is_some() || step.ask.as_deref().is_some_and(names_an_area))
     }
@@ -86,6 +95,9 @@ fn words_of(item: &Json) -> Vec<(&String, String)> {
 }
 
 fn selectors(items: &[&Json], one: &Json) -> Vec<String> {
+    if items.len() == 1 {
+        return vec!["[]".to_owned()];
+    }
     let words = words_of(one);
     let is = |item: &Json, (key, word): &(&String, String)| item.get(key.as_str()).and_then(meaning::text).as_ref() == Some(word);
     let written = |(key, word): &(&String, String)| format!("[{key}={word}]");
@@ -179,7 +191,7 @@ fn lists_in<'j>(json: &'j Json, path: &str, deepest: usize, found: &mut Vec<(Str
 }
 
 fn is_stac(json: &Json) -> bool {
-    json["stac_version"].is_string() || json["features"][0]["stac_version"].is_string()
+    json["stac_version"].is_string() || json["features"][0]["assets"].is_object()
 }
 
 fn links_to<'j>(json: &'j Json, rel: &'j str, address: &'j str) -> impl Iterator<Item = String> + 'j {
@@ -205,7 +217,7 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
     let only = if is_chosen_by_name { vec![named_alone(rows, holding)?] } else { Vec::new() };
     let other_rows = only.iter().flat_map(|filter| rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).filter_map(|row| text(row, &filter.field))).take(20).collect();
     let step = Step { ask, rows: path, only, newest: newest_of(holding).filter(|_| !is_chosen_by_name), link: link.path, extent, next, ..Step::default() };
-    Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name) })
+    Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name), ..Catalogue::default() })
 }
 
 fn named_alone(rows: &[Json], one: &Json) -> Option<Filter> {
@@ -234,13 +246,13 @@ fn each_item(address: &str, items: &[Json]) -> Option<Catalogue> {
 
 pub fn read(caller: &Caller, address: &str, json: &Json) -> Option<Catalogue> {
     let asked = |url: &str| caller.get(url, &[("Accept", "application/geo+json, application/json;q=0.9")]).ok().and_then(|fetched| serde_json::from_slice::<Json>(&fetched.body).ok());
-    if is_stac(json) && json["features"].is_null() && json["assets"].is_null() {
+    if is_stac(json) && json["features"].is_null() && json["type"] != "Feature" {
         if let Some(items) = links_to(json, "items", address).next() {
             let few = http::with_params(&items, &[("limit", SAMPLED.to_string())]);
-            return in_answer(&items, &asked(&few)?).map(|found| Catalogue { url: address.to_owned(), may_hold_more: None, ..found });
+            return in_answer(&items, &asked(&few)?).map(|found| Catalogue { url: address.to_owned(), may_hold_more: None, ..found }.of_the_collection(json));
         }
         let items: Vec<Json> = links_to(json, "item", address).take(ITEMS_SAMPLED).filter_map(|item| asked(&item)).collect();
-        return each_item(address, &items);
+        return each_item(address, &items).map(|found| found.of_the_collection(json));
     }
     in_answer(address, json)
 }

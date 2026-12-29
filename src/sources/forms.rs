@@ -1238,7 +1238,7 @@ fn files_help() -> Json {
             "layers": ["with technique: the layers of the index, such as one per year; not needed for a file with one layer"],
             "rows": "where the list of rows is in the answer, such as features or result.resources; without it the answer itself is the row or the list",
             "where": ["which rows count, written as filter elsewhere: to choose a name, a resolution, a system or an edition"],
-            "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff, and assets[type=image/tiff][gsd=0.5].href the one for which both hold",
+            "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff, and assets[type=image/tiff][gsd=0.5].href the one for which both hold, and assets[].href the first there is",
             "extent": "where the file lies: a field with west, south, east, north or with an outline, or four fields with commas between them in that order. Only files that touch the area are read",
             "crs": "the system of the area in ask and of extent when that is not degrees; with technique only where the index does not say it",
             "newest": "a field with a date or a year; the newest file goes on top",

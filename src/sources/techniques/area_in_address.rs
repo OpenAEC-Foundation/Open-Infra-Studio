@@ -183,7 +183,7 @@ fn without_a_start(url: &str) -> String {
 fn step(from: &Json, name: &str) -> Option<String> {
     if let Some((list, condition)) = name.strip_suffix(']').and_then(|name| name.split_once('[')) {
         let (items, before) = if list.is_empty() { (from, String::new()) } else { (from.get(list)?, step(from, list)?) };
-        let conditions: Vec<(&str, &str)> = condition.split("][").map(|one| one.split_once('=')).collect::<Option<_>>()?;
+        let conditions: Vec<(&str, &str)> = condition.split("][").filter(|one| !one.is_empty()).map(|one| one.split_once('=')).collect::<Option<_>>()?;
         let fits = |item: &Json| conditions.iter().all(|(key, value)| at(item, key).and_then(meaning::text).is_some_and(|said| said == *value || is_the_media_type(&said, value)));
         return Some(match items {
             Json::Object(named) => format!("{before}/{}", in_a_pointer(named.iter().find(|(_, item)| fits(item))?.0)),
