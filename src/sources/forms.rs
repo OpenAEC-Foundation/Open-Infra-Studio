@@ -1220,13 +1220,14 @@ fn files_help() -> Json {
         "points": {
             "what": "a point cloud in .laz, .las or COPC files, or a zip of them. technique and delivery are both points; meaning holds properties.height with geometry z and, where the supplier sorts its points, properties.class. The user chooses the area, the spacing, the classes and the colours; the form does not",
             "example": {
-                "technique": "points", "url": "https://files.example/AHN5_C_{west:06}_{south:06}.COPC.LAZ", "delivery": "points", "crs": "EPSG:28992", "tiles": {"span": 1000, "otherwise": [{"name": "AHN4", "url": "https://files.example/AHN4_C_{west:06}_{south:06}.COPC.LAZ"}]}, "layers": [{"name": "points"}], "subject": "height",
+                "technique": "points", "url": "https://files.example/AHN5_C_{west:06}_{south:06}.COPC.LAZ", "delivery": "points", "crs": "EPSG:28992", "tiles": {"span": 1000, "edition": "AHN5", "otherwise": [{"name": "AHN4", "url": "https://files.example/AHN4_C_{west:06}_{south:06}.COPC.LAZ"}]}, "layers": [{"name": "points"}], "subject": "height",
                 "meaning": {"properties": {"height": {"geometry": "z", "unit": "m", "datum": "EPSG:5709"}, "class": {"from": "classification", "map": {"2": "ground", "6": "building", "9": "water"}}}, "evidence": {
                     "properties.height": {"says": "…", "at": "page https://…"}, "properties.height.datum": {"says": "…", "at": "page https://…"}, "properties.class": {"says": "<its list of class numbers>", "at": "page https://…"}}},
                 "check": {"sample": {"area": [155200, 463200, 155300, 463300], "crs": "EPSG:28992"}, "expect": {"values": [{"id": "155250,463250", "property": "height", "equals": 3.16, "tolerance": 0.15}]}},
             },
             "unit": "the evidence of properties.height covers the unit too. A file that names its own unit is read in that unit; GIS_FORM_CHECK says when the files name none",
             "class_terms": crate::sources::points::CLASSES.iter().map(|class| (class.term, class.explained().unwrap_or(class.name()))).collect::<BTreeMap<_, _>>(),
+            "tiles.edition": "the name of the edition url gives, such as AHN5; the drawing says it",
             "tiles.otherwise": "older editions for a place where url has no file, the newest first. The drawing says which edition each part came from",
             "sizes": "COPC is read in parts: only what the area and the spacing need. A plain .laz comes in whole, is kept and is used again for a neighbouring area. Above 200 MB the user is asked first",
             "crs": "the system the files name goes before crs in the form; crs is needed for {west} and {south}, for find, and for files that name none",

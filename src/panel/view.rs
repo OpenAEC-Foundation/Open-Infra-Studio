@@ -406,8 +406,10 @@ fn home(panel: &Panel, out: &mut Out) {
                     out.tooltips.extend(class.explained().map(|says| (id.clone(), says.into())));
                     out.controls.push(DialogControl::Checkbox { id, label: class.name().into(), default: home::takes_class(panel, class.term) });
                 }
-                let colours = [tr("Passend bij de bron", "To suit the source"), tr("Naar soort", "By kind"), tr("Naar hoogte", "By height"), tr("Echte kleuren", "Real colours")];
-                out.controls.push(choice("colour", tr("Kleur", "Colour"), colours.map(String::from).to_vec(), panel.colour));
+                let mut colours = vec![tr("Passend bij de bron", "To suit the source"), tr("Naar soort", "By kind"), tr("Naar hoogte", "By height")];
+                colours.extend((!panel.detail.is_some_and(|detail| detail.lacks_colours)).then(|| tr("Echte kleuren", "Real colours")));
+                let chosen = Some(panel.colour).filter(|at| *at < colours.len()).unwrap_or_default();
+                out.controls.push(choice("colour", tr("Kleur", "Colour"), colours.into_iter().map(String::from).collect(), chosen));
             }
             if let Some((style, line)) = &panel.counted {
                 out.controls.push(said(*style, line.clone()));
@@ -415,7 +417,7 @@ fn home(panel: &Panel, out: &mut Out) {
             let detail = panel.detail.filter(|_| kept.delivery != Delivery::Objects);
             let is_much = detail.is_some_and(|d| d.lighter.is_some() || d.fetches_much);
             match detail {
-                Some(detail) if detail.most_here.is_some() => {}
+                Some(detail) if detail.most_here.is_some() && !home::leaves_kinds_out(panel) => {}
                 Some(detail) if is_much => out.controls.push(button("place_large", &detail.fetching_it_all(), true)),
                 _ => out.controls.push(button("place", tr("In de tekening zetten", "Place in the drawing"), true)),
             }

@@ -11,6 +11,7 @@ use crate::sources::draft;
 use crate::bridge::{self, Target};
 use crate::first_look::{content_of, FirstLook, FirstLooks};
 use crate::gis::globe;
+use crate::gis::pointcloud::Colouring;
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area};
@@ -168,6 +169,10 @@ pub fn takes_class(panel: &Panel, term: &str) -> bool {
     panel.classes.get(term).copied().unwrap_or_else(|| points::chosen_unasked(term))
 }
 
+pub fn leaves_kinds_out(panel: &Panel) -> bool {
+    panel.classes.iter().any(|(term, ticked)| !ticked && points::chosen_unasked(term))
+}
+
 fn look_of_the_points(panel: &Panel, kept: &Kept) -> Result<String, String> {
     let taken: Vec<&str> = kept.classes.iter().copied().filter(|term| takes_class(panel, term)).collect();
     let classes = match taken.as_slice() {
@@ -175,7 +180,8 @@ fn look_of_the_points(panel: &Panel, kept: &Kept) -> Result<String, String> {
         _ if panel.classes.is_empty() => String::new(),
         taken => format!(" CLASSES={}", taken.join(",")),
     };
-    let colour = panel.colour.checked_sub(1).and_then(|at| points::COLOURINGS.get(at)).map(|(name, _)| format!(" COLOUR={name}"));
+    let is_there = |colouring: &Colouring| *colouring != Colouring::Rgb || !panel.detail.is_some_and(|detail| detail.lacks_colours);
+    let colour = panel.colour.checked_sub(1).and_then(|at| points::COLOURINGS.get(at)).filter(|(_, colouring)| is_there(colouring)).map(|(name, _)| format!(" COLOUR={name}"));
     Ok(classes + &colour.unwrap_or_default())
 }
 

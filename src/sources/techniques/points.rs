@@ -33,6 +33,7 @@ pub struct Sheet {
     metres_per_height: f64,
     metres_per_unit: f64,
     pub names_its_unit: bool,
+    has_colours: Option<bool>,
     here: Option<file::Copy>,
     held: Held,
 }
@@ -94,26 +95,27 @@ impl Sheet {
         let stated = header.as_ref().and_then(pointcloud::las_height_unit).and_then(|stated| if let Stated::Metres(metres) = stated { Some(metres) } else { None });
         let metres_per_height = stated.or_else(|| heights::metres_per_height(server.form, server.layer)).unwrap_or(1.0);
         let within = area.within(&its)?;
+        let has_colours = header.as_ref().map(|header| header.point_format().has_color);
         let has_levels = header.as_ref().is_some_and(|header| header.all_vlrs().any(|v| v.user_id.eq_ignore_ascii_case("copc") && v.record_id == 1));
         let held = match header {
             Some(header) if crs::is_geographic(&its) && extent(&header).iter().any(|side| side.abs() > 360.0) => return Err(faulty(on_no_ground().into())),
             Some(_) if has_levels => {
                 read.rewind().map_err(|e| faulty(e.to_string()))?;
                 let index = copc::Index::read(&mut read).map_err(faulty)?;
-                let levels = pointcloud::levels_within(&index, &bounds(within));
+                let levels = TileLevels { copc_spacing: index.spacing, per_level: index.points_per_level(&bounds(within)) };
                 Held::InLevels { index: Box::new(index), levels }
             }
             Some(header) => Held::Whole { extent: extent(&header), points: Some(header.number_of_points()) },
             None => Held::Whole { extent: place.extent.and_then(|extent| in_its_own(server, extent, &its)).unwrap_or(within), points: None },
         };
         let empty = match &held {
-            Held::InLevels { levels, .. } => levels.per_level.is_empty(),
+            Held::InLevels { levels, .. } => levels.per_level.iter().all(|points| *points == 0),
             Held::Whole { extent, .. } => file::overlap(*extent, within).is_none(),
         };
         let here = file::copy_here(server, &url, standing);
         let fetched_whole = if matches!(held, Held::InLevels { .. }) || here.is_some() { 0 } else { size };
         let metres_per_unit = crs::metres_per_unit(&its).unwrap_or(1.0);
-        Ok((!empty).then(|| Sheet { url: url.clone(), edition, dated: place.dated().to_owned(), crs: its, version, within, fetched_whole, metres_per_height, metres_per_unit, names_its_unit: stated.is_some(), here, held }))
+        Ok((!empty).then(|| Sheet { url: url.clone(), edition, dated: place.dated().to_owned(), crs: its, version, within, fetched_whole, metres_per_height, metres_per_unit, names_its_unit: stated.is_some(), has_colours, here, held }))
     }
 
     pub fn is_whole(&self) -> bool {
@@ -128,7 +130,18 @@ impl Sheet {
     }
 
     fn levels(&self, index: &copc::Index, spacing: f64) -> usize {
-        pointcloud::levels_for(index.spacing, spacing / self.metres_per_unit)
+        const ROUNDED: f64 = 1.0 + 1.0e-9;
+        pointcloud::levels_for(index.spacing, spacing * ROUNDED / self.metres_per_unit)
+    }
+
+    fn stored_step(&self, spacing: f64) -> f64 {
+        match &self.held {
+            Held::InLevels { index, levels } if spacing > 0.0 => {
+                let taken = self.levels(index, spacing).min(levels.per_level.len()).max(1);
+                index.spacing * self.metres_per_unit / 2f64.powi(taken as i32 - 1)
+            }
+            _ => spacing,
+        }
     }
 
     fn count(&self, spacing: f64) -> u64 {
@@ -234,7 +247,7 @@ impl Clouds {
             if places.len() > 1 {
                 server.tell(tr_format!("{}: bestand {}/{} bekijken…", "{}: looking at file {}/{}…", form.called(crate::sources::draft::language()), n + 1, places.len()));
             }
-            let editions = std::iter::once((None, place.url.clone())).chain(place.otherwise.iter().map(|(name, url)| (Some(name.clone()), url.clone())));
+            let editions = std::iter::once((form.tiles.as_ref().and_then(|tiles| tiles.edition.clone()), place.url.clone())).chain(place.otherwise.iter().map(|(name, url)| (Some(name.clone()), url.clone())));
             let mut there = None;
             for (edition, url) in editions {
                 if let Some(standing) = standing(server, &url, is_tiled)? {
@@ -261,6 +274,14 @@ impl Clouds {
         self.sheets.iter().map(|sheet| sheet.bytes(spacing)).sum()
     }
 
+    pub fn stored_step(&self, spacing: f64) -> f64 {
+        self.sheets.iter().map(|sheet| sheet.stored_step(spacing)).fold(0.0, f64::max)
+    }
+
+    pub fn lacks_colours(&self) -> bool {
+        self.sheets.iter().all(|sheet| sheet.has_colours == Some(false))
+    }
+
     pub fn fetched_whole(&self) -> u64 {
         self.sheets.iter().map(|sheet| sheet.fetched_whole).sum()
     }
@@ -271,11 +292,11 @@ impl Clouds {
         file::short(&all.join("\n"))
     }
 
-    pub fn editions(&self) -> BTreeMap<&str, usize> {
+    pub fn editions(&self) -> Vec<(&str, usize)> {
         self.sheets.iter().filter_map(|sheet| sheet.edition.as_deref()).fold(BTreeMap::new(), |mut seen, edition| {
             *seen.entry(edition).or_default() += 1;
             seen
-        })
+        }).into_iter().collect()
     }
 }
 

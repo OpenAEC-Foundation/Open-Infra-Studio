@@ -62,6 +62,7 @@ const FIRST_SPACING: f64 = 0.25;
 const CLOSEST_SPACING: f64 = 0.05;
 const SAMPLED_SPACING: f64 = 1.0;
 const BYTES_PER_POINT: u64 = 60;
+const BYTES_PER_POINT_WHILE_THINNING: u64 = 100;
 const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
 
 pub fn class(term: &str) -> Option<&'static Class> {
@@ -91,7 +92,7 @@ impl Sorting {
 pub fn classes_of(form: &Form) -> Vec<&'static str> {
     let named: BTreeSet<&String> = form.layers.iter().filter_map(|layer| form.meaning(&layer.name)?.properties.get("class")).flat_map(|class| class.map.values()).collect();
     let mut found: Vec<&'static str> = CLASSES.iter().map(|class| class.term).filter(|term| named.iter().any(|named| named == term)).collect();
-    if !found.is_empty() {
+    if !found.is_empty() && !found.contains(&OTHER) {
         found.push(OTHER);
     }
     found
@@ -182,6 +183,10 @@ impl Wish {
         detail(&self.form, &self.area, self.spacing)
     }
 
+    fn leaves_kinds_out(&self) -> bool {
+        self.classes.as_ref().is_some_and(|chosen| classes_of(&self.form).into_iter().any(|term| chosen_unasked(term) && !chosen.contains(term)))
+    }
+
     fn keeps(&self, class: Option<&Class>) -> bool {
         match (&self.classes, class) {
             (Some(chosen), Some(class)) => chosen.contains(class.term),
@@ -218,10 +223,16 @@ fn closest_within(clouds: &Clouds, from: f64, most: u64) -> f64 {
     spacing
 }
 
+fn most_points_here(clouds: &Clouds, spacing: f64) -> Option<u64> {
+    let is_thinning = spacing > 0.0 && clouds.sheets.iter().any(Sheet::is_whole);
+    crate::cores::free_memory().map(|bytes| bytes / if is_thinning { BYTES_PER_POINT_WHILE_THINNING } else { BYTES_PER_POINT })
+}
+
 fn planned(clouds: &Clouds, asked: Option<f64>) -> Detail {
-    let used = asked.unwrap_or_else(|| closest_within(clouds, FIRST_SPACING, POINT_LIMIT));
+    let wanted = asked.unwrap_or_else(|| closest_within(clouds, FIRST_SPACING, POINT_LIMIT));
+    let used = clouds.stored_step(wanted);
     let count = clouds.count(used);
-    let most = pointcloud::most_points_here(BYTES_PER_POINT).filter(|most| count > *most);
+    let most = most_points_here(clouds, used).filter(|most| count > *most);
     let limit = most.map_or(POINT_LIMIT, |most| if count > POINT_LIMIT && most > POINT_LIMIT { most } else { most.min(POINT_LIMIT) });
     let lighter = (count > limit).then(|| closest_within(clouds, used.max(CLOSEST_SPACING), limit)).filter(|lighter| *lighter > used);
     let bytes = clouds.bytes(used);
@@ -231,7 +242,7 @@ fn planned(clouds: &Clouds, asked: Option<f64>) -> Detail {
         used,
         why: match asked {
             Some(_) => Why::Asked,
-            None if used > FIRST_SPACING => Why::LargeArea,
+            None if wanted > FIRST_SPACING => Why::LargeArea,
             None => Why::OurChoice,
         },
         unit: Unit::Points,
@@ -244,6 +255,7 @@ fn planned(clouds: &Clouds, asked: Option<f64>) -> Detail {
         finest_up_to: None,
         fetches_much: clouds.fetched_whole() > FETCHED_UNASKED,
         most_here: most,
+        lacks_colours: clouds.lacks_colours(),
     }
 }
 
@@ -331,12 +343,12 @@ fn gather(server: &Server, clouds: &Clouds, wish: &Wish, site: &Site, unit_facto
     const HEEDS_A_STOP_PER: u64 = 4096;
     let sorting = Sorting::of(&wish.form);
     let colouring = colouring(wish, sorting.is_some());
-    let most = pointcloud::most_points_here(BYTES_PER_POINT).unwrap_or(u64::MAX);
+    let most = most_points_here(clouds, plan.used).unwrap_or(u64::MAX);
     let per_metre = unit_factor * site.drawing_metres_per_unit() / site.crs_unit_in_metres();
     let name = wish.form.called(crate::sources::draft::language());
     let mut all = Gathered { xyz: Vec::new(), colour: Vec::new(), intensity: Vec::new(), spacing: plan.used, any_rgb: false, noise: 0 };
     let room = plan.count.min(most) as usize;
-    if clouds.sheets.iter().all(|sheet| !sheet.is_whole()) {
+    if clouds.sheets.iter().all(|sheet| !sheet.is_whole()) && !wish.leaves_kinds_out() {
         all.xyz.reserve_exact(room);
         all.colour.reserve_exact(room);
         all.intensity.reserve_exact(room);
@@ -377,7 +389,7 @@ fn gather(server: &Server, clouds: &Clouds, wish: &Wish, site: &Site, unit_facto
             if let Some(newer) = &mut newer {
                 newer.note(metres);
             }
-            all.any_rgb |= sample.rgb.is_some();
+            all.any_rgb |= sample.rgb.is_some_and(|colour| colour != [0; 3]);
             all.colour.push(match colouring {
                 Colouring::Rgb => sample.rgb,
                 _ => class.map(|class| class.colour),
@@ -394,7 +406,11 @@ fn gather(server: &Server, clouds: &Clouds, wish: &Wish, site: &Site, unit_facto
         })?;
         if too_many {
             let fits = closest_within(clouds, plan.used.max(CLOSEST_SPACING), most / 2);
-            return Err(pointcloud::too_many_here(plan.count.max(most), most, &format!("RESOLUTION={}.", crate::sources::draft::number(fits))));
+            return Err(tr_format!(
+                "Gestopt: het vrije geheugen van deze computer was vol bij {} miljoen punten uit {} van de {} bestanden. Er is niets geplaatst. Kies een kleiner gebied, minder soorten punten, of RESOLUTION={}.",
+                "Stopped: the free memory of this computer was full at {} million points from {} of the {} files. Nothing was placed. Choose a smaller area, fewer kinds of points, or RESOLUTION={}.",
+                crate::hoogte::millions(most), n + 1, clouds.sheets.len(), crate::sources::draft::number(fits)
+            ));
         }
         if !went_on || server.cancelled() {
             return Err(Fault::Cancelled.message());
@@ -479,7 +495,10 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
     if standing.is_some_and(|placed| placed.points.as_ref().is_some_and(|of| of.files == versions) && wish.spacing.is_none_or(|asked| asked == placed.resolution.unwrap_or(placed.used))) {
         return Ok(tr_format!("{name}: de bestanden van de leverancier zijn niet veranderd; de puntenwolk blijft zoals hij is.", "{name}: the files of the supplier have not changed; the point cloud stays as it is."));
     }
-    let detail = planned(&clouds, wish.spacing).confirmed(wish.large)?;
+    if wish.colouring == Some(Colouring::Rgb) && clouds.lacks_colours() {
+        return Err(format!("COLOUR=rgb · {name}: {}", no_colours()));
+    }
+    let detail = planned(&clouds, wish.spacing).confirmed(wish.large, wish.leaves_kinds_out())?;
     progress(format!("{name}: {}", detail.says()));
     let gathered = gather(&server, &clouds, wish, site, unit_factor, &detail, progress)?;
     if gathered.xyz.is_empty() {
@@ -513,13 +532,22 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
     let attached = bridge::attach_cloud(cloud)?;
     let mut says = vec![tr_format!("{name}: {} punten uit {} bestand(en), {}.", "{name}: {} points from {} file(s), {}.", crate::sources::detail::thousands(gathered.xyz.len() as u64), clouds.sheets.len(), crate::sources::detail::spacing(gathered.spacing))];
     says.extend((gathered.spacing > detail.used).then(|| tr_format!("Dat is grover dan {}, om onder {} miljoen punten te blijven.", "That is coarser than {}, to stay under {} million points.", crate::sources::detail::size(detail.used), POINT_LIMIT / 1_000_000)));
-    says.extend(editions.iter().map(|(edition, files)| tr_format!("Niet overal ligt hier de nieuwste uitgave: {files} van de {} bestanden zijn {edition}.", "The newest edition does not cover all of this: {files} of the {} files are {edition}.", clouds.sheets.len())));
+    says.extend((wish.colouring == Some(Colouring::Rgb) && !gathered.any_rgb).then(|| tr_format!("{} Ze staan nu op hoogte gekleurd.", "{} They are coloured by height now.", no_colours())));
+    says.extend(match editions.as_slice() {
+        [] => None,
+        [(edition, files)] if *files == clouds.sheets.len() => Some(tr_format!("Uitgave: {edition}.", "Edition: {edition}.")),
+        several => Some(tr_format!("Niet overal ligt hier de nieuwste uitgave: {}.", "The newest edition does not cover all of this: {}.", several.iter().map(|(edition, files)| format!("{files} × {edition}")).collect::<Vec<_>>().join(", "))),
+    });
     says.extend((clouds.missing > 0).then(|| tr_format!("{} bestand(en) die hier zouden liggen zijn er niet.", "{} file(s) that would lie here are not there.", clouds.missing)));
     says.extend((gathered.noise > 0).then(|| tr_format!("{} punten die de leverancier ruis noemt zijn weggelaten.", "{} points the supplier calls noise were left out.", crate::sources::detail::thousands(gathered.noise))));
     says.extend(datum_said(form));
     says.push(format!("{credit}."));
     says.extend(form.reading_note().map(str::to_owned));
     Ok(attached.tell(says.join(" ")))
+}
+
+fn no_colours() -> &'static str {
+    tr("Deze punten hebben zelf geen kleur; kies naar soort of naar hoogte.", "These points have no colour of their own; choose by kind or by height.")
 }
 
 fn datum_said(form: &Form) -> Option<String> {

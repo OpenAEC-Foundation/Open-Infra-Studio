@@ -789,6 +789,7 @@ impl Ground {
             finest_up_to: None,
             fetches_much: false,
             most_here: None,
+            lacks_colours: false,
         };
         (reading, detail)
     }
@@ -1096,7 +1097,7 @@ pub(crate) fn lay_with(opt: &crate::civiel::CivielOptions, site: &crate::gis::si
     let bbox = wish.area.within(&site.crs)?;
     let [w, s, e, n] = bbox;
     let of = Area { crs: site.crs.clone(), bbox };
-    let detail = wish.detail(site)?.confirmed(wish.large)?;
+    let detail = wish.detail(site)?.confirmed(wish.large, false)?;
     let side = (detail.parts as f64).sqrt();
     let columns = strips(w, e, (e - w) / side);
     let pieces = strips(s, n, (n - s) / side).into_iter().flat_map(|[bottom, top]| columns.iter().map(move |[left, right]| [*left, bottom, *right, top]));

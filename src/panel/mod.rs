@@ -472,7 +472,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             let ticked = on(value);
             let term = kept.and_then(|kept| kept.classes.into_iter().find(|term| *term == &other[CLASS.len()..]));
             panel.classes.extend(term.map(|term| (term, ticked)));
-            Next::Nothing
+            if panel.detail.is_some_and(|detail| detail.most_here.is_some()) { Next::Redraw } else { Next::Nothing }
         }
         ("resolution_to_suit", "click") => {
             panel.resolution.clear();

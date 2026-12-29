@@ -416,11 +416,7 @@ pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) 
 }
 
 fn levels_of(index: &copc::Index, bbox: [f64; 4]) -> TileLevels {
-    levels_within(index, &ahn_bounds(bbox))
-}
-
-pub(crate) fn levels_within(index: &copc::Index, area: &las::Bounds) -> TileLevels {
-    let nodes = index.nodes(usize::MAX, Some(area));
+    let nodes = index.nodes(usize::MAX, Some(&ahn_bounds(bbox)));
     let mut per_level = vec![0; nodes.iter().map(|node| node.level + 1).max().unwrap_or(0)];
     for node in nodes {
         per_level[node.level] += node.points;
@@ -466,21 +462,6 @@ pub fn plan(tiles: &[TileLevels], requested: f64, limit: u64, all_points: bool) 
     p
 }
 
-const BYTES_PER_POINT_OF_THE_AHN_ROUTE: u64 = 100;
-
-pub fn most_points_here(bytes_per_point: u64) -> Option<u64> {
-    cores::free_memory().map(|bytes| bytes / bytes_per_point)
-}
-
-pub fn too_many_here(points: u64, most: u64, fits: &str) -> String {
-    crate::lang::tr_format!(
-        "Dit gebied heeft zo ongeveer {} miljoen punten. In het vrije geheugen van deze computer passen er nu ongeveer {} miljoen. {fits} Of kies een kleiner gebied. Er is niets opgehaald.",
-        "This area holds about {} million points this way. The free memory of this computer now has room for about {} million. {fits} Or choose a smaller area. Nothing was fetched.",
-        crate::hoogte::millions(points),
-        crate::hoogte::millions(most),
-    )
-}
-
 pub fn ask_first(can_ask: bool, spacing: f64, count: impl FnOnce() -> Result<AhnIndex, String>) -> Option<Plan> {
     if !can_ask {
         return None;
@@ -499,10 +480,6 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
     let (tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
     let index = ahn_index(tiles.iter().map(|t| levels_of(&t.index, bbox)).collect(), missing)?;
     let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
-    if let Some(most) = most_points_here(BYTES_PER_POINT_OF_THE_AHN_ROUTE).filter(|most| opt.all_points && p.points > *most) {
-        let fits = plan(&index.tiles, p.spacing, most, false);
-        return Err(too_many_here(p.points, most, &crate::lang::tr_format!("Puntafstand {} m past wel.", "A point spacing of {} m does fit.", crate::hoogte::decimal(fits.spacing))));
-    }
     let read = Editions(tiles.iter().map(|tile| tile.edition).collect());
     let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, p.spacing, &fetched, progress, visit))?;
     if cloud.xyz.is_empty() {

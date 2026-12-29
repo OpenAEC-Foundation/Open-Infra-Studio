@@ -293,6 +293,8 @@ pub struct Tiles {
     pub index: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub areas: BTreeMap<String, [f64; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub otherwise: Vec<OtherEdition>,
 }
@@ -2047,6 +2049,9 @@ impl Form {
             let is_one_of_many = |url: &str| crate::sources::techniques::located::patterned(url);
             if !tiles.otherwise.is_empty() && (self.technique != "points" || !is_one_of_many(&self.url) || tiles.otherwise.iter().any(|other| !named(&other.name) || !is_one_of_many(&other.url))) {
                 p.add("tiles.otherwise", format!("{:?}", tiles.otherwise), tr("bij techniek points met {west} en {south} in url: [{\"name\": <de naam van een oudere uitgave>, \"url\": <haar adres, met dezelfde {west} en {south}>}], voor een plek waar url geen bestand heeft", "with technique points and {west} and {south} in url: [{\"name\": <the name of an older edition>, \"url\": <its address, with the same {west} and {south}>}], for a place where url has no file"));
+            }
+            if tiles.edition.as_ref().is_some_and(|edition| self.technique != "points" || !named(edition)) {
+                p.add("tiles.edition", format!("{:?}", tiles.edition), tr("bij techniek points: de naam van de uitgave die url geeft", "with technique points: the name of the edition url gives"));
             }
             if tiles.origin.is_some_and(|o| !["cog", "points"].contains(&self.technique.as_str()) || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
                 p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog of points met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog or points and {west} and {south} in url"));
