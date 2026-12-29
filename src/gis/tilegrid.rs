@@ -102,7 +102,8 @@ impl TileGrid {
     pub(crate) fn at_centre(&self, bbox: [f64; 4]) -> Result<(String, &Level), String> {
         let [w, s, e, n] = bbox;
         let (x, y) = ((w + e) / 2.0, (s + n) / 2.0);
-        let (level, range) = self.available([x, y, x, y])?.pop().unwrap();
+        let mut levels = self.available([x, y, x, y]).or_else(|_| self.available(bbox))?;
+        let (level, range) = levels.pop().unwrap();
         Ok(((self.url)(level, range.rows[0], range.columns[0]), level))
     }
 
@@ -120,8 +121,9 @@ impl TileGrid {
 
 pub fn finest_here(caller: &Caller, grid: &TileGrid, site: &Site) -> Result<f64, String> {
     static KNOWN: Mutex<BTreeMap<String, f64>> = Mutex::new(BTreeMap::new());
-    let [e, n] = crate::gis::crs::Transformer::new(&site.crs, &grid.crs)?.apply([site.origin_e, site.origin_n])?;
-    let mut levels = grid.available([e, n, e, n])?;
+    let to_grid = crate::gis::crs::Transformer::new(&site.crs, &grid.crs)?;
+    let [e, n] = to_grid.apply([site.origin_e, site.origin_n])?;
+    let mut levels = grid.available([e, n, e, n]).or_else(|_| grid.available(envelope(site.bbox(), &to_grid)?))?;
     levels.reverse();
     let address = |(level, at): &(&Level, TileRange)| (grid.url)(level, at.rows[0], at.columns[0]);
     let first = address(&levels[0]);
@@ -249,11 +251,7 @@ fn coverage((w, h): (u32, u32), bbox: [f64; 4], area: [f64; 4], filled: impl Fn(
         return 0.0;
     }
     let inside = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| filled(x, y)).count();
-    let fraction = |lo: usize, hi: usize| {
-        let span = area[hi] - area[lo];
-        if span > 0.0 { (area[hi].min(bbox[hi]) - area[lo].max(bbox[lo])).max(0.0) / span } else { 1.0 }
-    };
-    inside as f64 / total as f64 * fraction(0, 2) * fraction(1, 3)
+    inside as f64 / total as f64
 }
 
 #[cfg(test)]
