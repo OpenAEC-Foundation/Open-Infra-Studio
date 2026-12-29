@@ -312,7 +312,7 @@ pub fn take() -> Map<String, Value> {
 const WARNING: &str = "warning";
 
 pub fn warn(said: String) {
-    note(WARNING, said);
+    note(WARNING, format!("{} {said}", crate::lang::tr("Let op:", "Warning:")));
 }
 
 pub fn warning(data: &Map<String, Value>) -> Option<&str> {
