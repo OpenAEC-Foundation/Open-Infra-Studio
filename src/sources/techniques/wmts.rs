@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::gis::site::{envelope, Site};
-use crate::gis::tilegrid::{Level, TileGrid, TileRange};
+use crate::gis::tilegrid::{Level, TileGrid, TileRange, TileWindow};
 use crate::lang::tr;
 use crate::gis::raster;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
@@ -210,7 +210,7 @@ pub fn grid(caps: &Caps, layer_id: &str, asked_set: Option<&str>, asked_format: 
         .filter(|m| m.scale.is_finite() && m.scale > 0.0 && !m.tile.contains(&0) && m.size.iter().all(|n| *n > 0))
         .filter_map(|m| {
             let full = TileRange { columns: [0, m.size[0] - 1], rows: [0, m.size[1] - 1] };
-            let matrix = match limits {
+            let available = match limits {
                 Some(bounds) => full.intersection(bounds.get(&m.id)?)?,
                 None => full,
             };
@@ -219,7 +219,7 @@ pub fn grid(caps: &Caps, layer_id: &str, asked_set: Option<&str>, asked_format: 
                 resolution: m.scale * STANDARD_PIXEL / unit,
                 origin: if swap { [m.corner[1], m.corner[0]] } else { m.corner },
                 tile: m.tile,
-                matrix: Some(matrix),
+                matrix: Some(TileWindow { extent: full, available }),
             })
         })
         .collect();
