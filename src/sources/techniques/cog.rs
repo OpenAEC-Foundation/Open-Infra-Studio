@@ -15,6 +15,7 @@ use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::find::{Finder, Found, Patience};
 use crate::sources::techniques::located::{patterned, Locator};
 
+
 pub struct Reader;
 
 const OPEN: usize = 24;
@@ -133,6 +134,10 @@ fn points_as_grid(text: &str) -> Result<Raw, String> {
 fn is_grid(url: &str) -> bool {
     let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
+}
+
+fn may_be_a_grid(url: &str) -> bool {
+    is_grid(url) || file::reader_of(url.split('?').next().unwrap_or(url)).is_none()
 }
 
 fn is_alone(url: &str, answer: Option<&Answer>) -> bool {
@@ -477,7 +482,7 @@ impl Technique for Reader {
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
-        if is_alone(address, answer) || patterned(address) {
+        if is_alone(address, answer) || patterned(address) && may_be_a_grid(address) {
             return Some((address.to_owned(), Some(ALONE.to_owned())));
         }
         if answer.is_some_and(|a| a.text.starts_with("II*\0") || a.text.starts_with("MM\0*")) {

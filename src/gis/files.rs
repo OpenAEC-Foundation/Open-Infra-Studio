@@ -228,8 +228,11 @@ pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().trim_end_matches('/').to_ascii_uppercase();
     let name = horizontal_name(&name)?;
     let last = name.rsplit([':', '/', '#']).next()?;
-    if matches!(last, "CRS84" | "CRS84H") || name == "CRS:84" {
+    if last == "CRS84" || name == "CRS:84" {
         return Some("EPSG:4326".into());
+    }
+    if last == "CRS84H" {
+        return Some("EPSG:4979".into());
     }
     if name.split([':', '/']).any(|s| s == "ESRI") && !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
         return Some(format!("ESRI:{last}"));

@@ -56,7 +56,7 @@ fn is_new_to_the_first_reader(definition: &Json) -> bool {
     };
     let new_unit = |unit: &str| if definition.get("quantity").is_some() { unit != "W" } else { !UNITS_OF_THE_FIRST_READER.contains(&unit) };
     let says = |key: &str| definition.get(key).and_then(Json::as_str);
-    says("unit").is_some_and(new_unit) || says("type") == Some("date") || says("recipe") == Some("symbol") || says("template").is_some_and(|template| template.contains(":0"))
+    says("unit").is_some_and(new_unit) || says("type") == Some("date") || says("recipe").is_some_and(|recipe| ["symbol", "body"].contains(&recipe)) || says("quantity") == Some("volume") || says("template").is_some_and(|template| template.contains(":0"))
         || ["follows", "find"].iter().any(|key| definition.get(key).is_some())
         || definition.get("own_file") == Some(&Json::Bool(true))
         || ["from", "geometry", "template"].iter().any(|origin| definition.get(origin).is_some()) && KEYS_OF_A_SOURCE_FOR_THE_SECOND_READER.iter().any(|key| definition.get(key).is_some())

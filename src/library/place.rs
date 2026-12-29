@@ -415,6 +415,7 @@ pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<St
     let u = t.unit_factor;
     let metres: Vec<[f64; 2]> = path.iter().map(|p| [p[0] / u, p[1] / u]).collect();
     let s = simulate(v, &metres, o)?;
+    let buildings = super::headroom::met_on_the_way(v, &s, u);
     let data = swept_data(v, &s);
     let out = swept_entities(v, &s, u, &data)?;
     let handles = bridge::add_entities_handles(&format!("{} {}", tr("Veegpad", "Swept path"), v.name_en), out)?;
@@ -426,7 +427,14 @@ pub fn swept_path(v: &Vehicle, path: &[[f64; 2]], o: &SweptOptions) -> Result<St
     crate::civiel::api::note("scharen", v.units.len() > 1 && (s.reverse || o.limit.is_some()) && s.max_articulation_deg > limit);
     crate::civiel::api::note("achteruit", s.reverse);
     crate::civiel::api::note("elementen", handles.len());
-    Ok(swept_message(v, &s, o))
+    let buildings = match buildings {
+        Ok(met) => {
+            crate::civiel::api::note("gebouwen", super::headroom::as_data(&met));
+            super::headroom::said(v, &met)
+        }
+        Err(why) => vec![format!("{}: {why}", tr("Niet nagekeken of het pad een gebouw raakt", "Not checked whether the path hits a building"))],
+    };
+    Ok(buildings.into_iter().map(|said| said + ".").chain([swept_message(v, &s, o)]).collect::<Vec<_>>().join(" "))
 }
 
 const SWEPT_EVERY: f64 = 10.0;

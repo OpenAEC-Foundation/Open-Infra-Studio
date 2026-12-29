@@ -309,6 +309,16 @@ pub fn take() -> Map<String, Value> {
     data
 }
 
+const WARNING: &str = "warning";
+
+pub fn warn(said: String) {
+    note(WARNING, format!("{} {said}", crate::lang::tr("Let op:", "Warning:")));
+}
+
+pub fn warning(data: &Map<String, Value>) -> Option<&str> {
+    data.get(WARNING)?.as_str()
+}
+
 const FOLLOWED: &str = "followed_beyond_the_form";
 
 pub fn followed(data: &Map<String, Value>) -> Option<String> {
@@ -368,6 +378,7 @@ pub enum Reply {
 
 pub fn write(reply: &Reply, ok: bool, message: &str, data: Map<String, Value>) {
     crate::bridge::back_to_the_sheet();
+    let message = std::iter::once(message).chain(warning(&data)).collect::<Vec<_>>().join("\n");
     let body = serde_json::json!({ "ok": ok, "message": message, "data": Value::Object(data) });
     let id = match reply {
         Reply::Job(job) => return crate::agent::jobs::finish(job, body),

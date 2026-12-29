@@ -471,6 +471,18 @@ pub fn without_height(code: &str) -> String {
     }
 }
 
+pub fn is_above_the_ellipsoid(code: &str) -> bool {
+    find(code).is_some_and(|(_, crs)| crs.three)
+}
+
+pub fn above_the_ellipsoid(code: &str) -> Option<String> {
+    let name = known(code).filter(|_| is_above_the_ellipsoid(code))?.name;
+    Some(crate::lang::tr_format!(
+        "De hoogten in {name} tellen vanaf de ellipsoïde, niet vanaf zeeniveau. Ze zijn overgenomen zoals ze in het bestand staan en kunnen tientallen meters schelen met NAP of een ander landelijk hoogtestelsel.",
+        "The heights in {name} count from the ellipsoid, not from sea level. They were taken as they stand in the file and can be tens of metres off from a national height system."
+    ))
+}
+
 pub fn builtin_list() -> Vec<CrsInfo> {
     COMMON.iter().filter_map(|(code, ..)| known(code)).collect()
 }
@@ -810,6 +822,20 @@ pub fn northing_first(code: &str) -> bool {
 
 pub fn is_geographic(code: &str) -> bool {
     known(code).is_some_and(|i| i.proj4.contains("+proj=longlat") || i.proj4.contains("+proj=latlong"))
+}
+
+pub fn step_in_metres(code: &str, at: [f64; 2], north_first: bool) -> [f64; 2] {
+    const RADIUS: f64 = 6_378_137.0;
+    const FLATTENED: f64 = 0.006_694_38;
+    if !is_geographic(code) {
+        return [1.0, 1.0];
+    }
+    let radians = find(code).map_or(1.0, |(_, crs)| table().horizontal(crs).degrees_per_unit).to_radians();
+    let latitude = at[usize::from(!north_first)] * radians;
+    let round = 1.0 - FLATTENED * latitude.sin().powi(2);
+    let north = radians * RADIUS * (1.0 - FLATTENED) / round.powf(1.5);
+    let east = radians * RADIUS / round.sqrt() * latitude.cos();
+    if north_first { [north, east] } else { [east, north] }
 }
 
 fn half_steps_in_metres(steps: [f64; 2], latitude: f64, code: &str) -> f64 {

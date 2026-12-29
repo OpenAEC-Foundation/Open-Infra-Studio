@@ -10,6 +10,7 @@ use crate::gis::crs;
 use crate::lang::tr;
 use crate::sources::reader::ReadFrom;
 use crate::sources::{apart, own_file};
+use crate::sources::techniques::located::patterned;
 use crate::things::moment::{self, DateFrom};
 use crate::things::units::fifteen_digits;
 use crate::things::record::{Reason, Status};
@@ -1240,7 +1241,8 @@ impl Meaning {
 
     pub fn definition_unproven(&self, kind: &Kind, unproven: &BTreeSet<String>, name: &str) -> bool {
         let claim = format!("properties.{name}.defined");
-        kind.property(name).is_some_and(|p| !p.defined.is_empty()) && (!self.evidence.contains_key(&claim) || unproven.contains(&claim))
+        let is_measured_here = self.properties.get(name).and_then(|source| source.from.as_deref()).is_some_and(|from| crate::sources::city::MEASURED.contains(&from));
+        !is_measured_here && kind.property(name).is_some_and(|p| !p.defined.is_empty()) && (!self.evidence.contains_key(&claim) || unproven.contains(&claim))
     }
 
     pub fn proven_stable(&self) -> bool {
@@ -1566,6 +1568,10 @@ pub fn folder_and_file(url: &str) -> (&str, &str) {
 }
 
 impl Form {
+    pub fn is_a_grid_of_files(&self) -> bool {
+        self.find.is_empty() && ["cog", "file", "points"].contains(&self.technique.as_str()) && patterned(&self.url)
+    }
+
     pub fn names_come_from_a_list(&self) -> bool {
         self.technique == "file" && ["*", NEWEST].iter().any(|mark| folder_and_file(&self.url).1.contains(mark))
     }
@@ -1894,7 +1900,8 @@ impl Form {
         let mut read = meaning.fields_read();
         read.insert(OWN_ID.into());
         if let Some(parts) = feature.as_object_mut() {
-            parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()));
+            let with_body = read.iter().any(|field| field.starts_with(crate::sources::city::OF_THE_BODY));
+            parts.retain(|part, _| ["type", "id", "geometry", "properties"].contains(&part.as_str()) || with_body && part == crate::sources::city::BODY);
         }
         if let Some(properties) = feature["properties"].as_object_mut() {
             properties.retain(|field, _| read.contains(field) || meaning.series_behind(field).is_some_and(|name| crate::sources::series::is_result(&field[name.len() + 2..])));
@@ -2048,22 +2055,23 @@ impl Form {
             p.add("tiles.index", tr("leeg", "empty"), tr("het adres van de lijst waarin de bestandsnamen staan, zoals de map zelf", "the address of the list that names the files, such as the folder itself"));
         }
         if let Some(tiles) = &self.tiles {
-            if tiles.index.is_some() != (self.url.contains('*') || self.url.contains(NEWEST)) || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
-                p.add("tiles.index", format!("{:?}", tiles.index), tr("het adres van een lijst met bestandsnamen, en een * in url op de plek die alleen de lijst kent", "the address of a list of file names, and a * in url at the place only the list knows"));
+            let is_listed = self.url.contains('*') || self.url.contains(NEWEST);
+            if tiles.index.is_none() && is_listed || tiles.index.is_some() && !is_listed && !self.is_a_grid_of_files() || tiles.index.as_ref().is_some_and(|i| !i.starts_with("https://") && !i.starts_with("http://")) {
+                p.add("tiles.index", format!("{:?}", tiles.index), tr("het adres van een lijst met bestandsnamen, en in url een * op de plek die alleen de lijst kent, of {west} en {south}", "the address of a list of file names, and in url a * at the place only the list knows, or {west} and {south}"));
             }
             let boxes = |b: &[f64; 4]| (-180.0..=180.0).contains(&b[0]) && (-180.0..=180.0).contains(&b[2]) && (-90.0..=90.0).contains(&b[1]) && (-90.0..=90.0).contains(&b[3]) && b[0] < b[2] && b[1] < b[3];
             if !tiles.areas.is_empty() && (self.technique != "file" || !self.url.contains('*') || !tiles.areas.values().all(boxes)) {
                 p.add("tiles.areas", format!("{:?}", tiles.areas), tr("bij techniek file: per tekst die op de plek van * in url staat, het gebied van dat bestand als [west, zuid, oost, noord] in graden", "with technique file: for each text that stands at the * in url, the area of that file as [west, south, east, north] in degrees"));
             }
-            let is_one_of_many = |url: &str| crate::sources::techniques::located::patterned(url);
+            let is_one_of_many = patterned;
             if !tiles.otherwise.is_empty() && (self.technique != "points" || !is_one_of_many(&self.url) || tiles.otherwise.iter().any(|other| !named(&other.name) || !is_one_of_many(&other.url))) {
                 p.add("tiles.otherwise", format!("{:?}", tiles.otherwise), tr("bij techniek points met {west} en {south} in url: [{\"name\": <de naam van een oudere uitgave>, \"url\": <haar adres, met dezelfde {west} en {south}>}], voor een plek waar url geen bestand heeft", "with technique points and {west} and {south} in url: [{\"name\": <the name of an older edition>, \"url\": <its address, with the same {west} and {south}>}], for a place where url has no file"));
             }
             if tiles.edition.as_ref().is_some_and(|edition| self.technique != "points" || !named(edition)) {
                 p.add("tiles.edition", format!("{:?}", tiles.edition), tr("bij techniek points: de naam van de uitgave die url geeft", "with technique points: the name of the edition url gives"));
             }
-            if tiles.origin.is_some_and(|o| !["cog", "points"].contains(&self.technique.as_str()) || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
-                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog of points met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog or points and {west} and {south} in url"));
+            if tiles.origin.is_some_and(|o| !self.is_a_grid_of_files() || !o.iter().all(|v| v.is_finite())) {
+                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog, file of points met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog, file or points and {west} and {south} in url"));
             }
             if tiles.min_zoom.zip(tiles.max_zoom).is_some_and(|(lo, hi)| lo > hi) || tiles.size == Some(0) {
                 p.add("tiles", tr("min_zoom boven max_zoom of tegelgrootte 0", "min_zoom above max_zoom or tile size 0"), tr("min_zoom tot max_zoom en een tegelgrootte boven 0", "min_zoom up to max_zoom and a tile size above 0"));
