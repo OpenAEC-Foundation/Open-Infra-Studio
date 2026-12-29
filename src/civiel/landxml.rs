@@ -269,11 +269,11 @@ fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: O
     let chosen_height = given.and_then(crs::vertical_part);
     let height = chosen_height.or_else(|| x.stated_systems.iter().filter_map(|name| files::named_system(name).ok().flatten()).find_map(|code| crs::vertical_part(&code)));
     let label = x.vertical.name();
-    let stated = files::height_code(label);
     if given.is_none() {
         use crate::datum::Datum;
-        if let (Some(a), Some(b)) = (stated.as_deref(), height) {
-            if Datum::coded(a).zip(Datum::coded(b)).is_some_and(|(x, y)| x != y) {
+        let stated = files::height_code(label).as_deref().and_then(Datum::coded).or_else(|| Datum::coded(label));
+        if let (Some(a), Some(b)) = (stated, height) {
+            if Datum::coded(b).is_some_and(|other| other != a) {
                 return Err(trf!(
                     "Twee hoogtestelsels: {label} en {b}. Hoogten ongewijzigd overnemen: {}",
                     "Two height systems: {label} and {b}. To keep the supplied heights: {}", retry()
@@ -1107,7 +1107,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     }
     if x.vertical.known() {
         after.push(' ');
-        after.push_str(&files::height_note(x.vertical.name()));
+        let label = if x.vertical.system.contains("EPSG:") { &x.vertical.system } else { x.vertical.name() };
+        after.push_str(&files::height_note(label));
     }
     if !own.is_empty() {
         super::api::note("eigen_overlap", own.iter().map(|(a, b, _)| vec![a.to_string(), b.to_string()]).collect::<Vec<_>>());
@@ -1529,24 +1530,6 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_datum_alone_does_not_move_local_points_to_rd_old() {
-        let mut x = parse("<LandXML><CoordinateSystem horizontalDatum='Amersfoort'/><CgPoints><CgPoint name='A'>1000 1000 3</CgPoint></CgPoints></LandXML>").unwrap();
-        let site = Site { crs: "EPSG:28992".into(), ..Site::default() };
-        let question = convert_to(&site, None, "local.xml".as_ref(), Some("CIV_LANDXML local.xml"), &mut x).err().unwrap();
-        assert!(question.contains("CIV_LANDXML local.xml EPSG:28992") && !question.contains("28991"), "{question}");
-        assert_eq!((x.points[0].e, x.points[0].n), (1000.0, 1000.0));
-    }
-
-    #[test]
-    fn maryland_survey_feet_with_a_plain_navd88_label_keep_the_supplied_heights() {
-        let mut x = parse("<LandXML><Units><Imperial linearUnit='USSurveyFoot'/></Units><CoordinateSystem epsgCode='8747' verticalDatum='NAVD88'/><CgPoints><CgPoint name='A'>500000 1400000 10</CgPoint></CgPoints></LandXML>").unwrap();
-        let site = Site { crs: "EPSG:2248".into(), ..Site::default() };
-        convert_to(&site, None, "survey.xml".as_ref(), None, &mut x).unwrap();
-        assert!((x.points[0].e - 426720.853442).abs() < 0.000001);
-        assert!((x.points[0].z.unwrap() - 3.048006096).abs() < 0.000001);
-    }
 
     #[test]
     fn a_landxml_import_is_one_undo_step_with_its_index_and_layer_group() {

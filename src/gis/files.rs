@@ -1121,16 +1121,12 @@ pub(crate) fn height_code(name: &str) -> Option<String> {
     match name.trim().to_ascii_uppercase().as_str() {
         "PL-KRON86-NH" => Some("EPSG:9650".into()),
         "PL-EVRF2007-NH" => Some("EPSG:9651".into()),
-        _ => named_system(name).ok().flatten().filter(|c| crs::is_vertical(c)).or_else(|| {
-            let code = crate::datum::Datum::coded(name)?.code()?;
-            let height = format!("EPSG:{code}");
-            crs::is_vertical(&height).then_some(height)
-        }),
+        _ => named_system(name).ok().flatten().filter(|c| crs::is_vertical(c)),
     }
 }
 
 pub(crate) fn height_note(height: &str) -> String {
-    let name = height_code(height).map_or_else(|| height.to_owned(), |code| {
+    let name = height_code(height).filter(|code| code == height || !height.contains(code)).map_or_else(|| height.to_owned(), |code| {
         if code == height { crs::known(height).map_or(code, |c| format!("{} ({})", c.name, c.code)) } else { format!("{height} ({code})") }
     });
     crate::lang::tr_format!("Hoogtestelsel «{name}»: hoogten overgenomen zonder omrekening van het peil.", "Height system «{name}»: heights taken as supplied, without a datum conversion.")

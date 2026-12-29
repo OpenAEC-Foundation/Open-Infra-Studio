@@ -141,7 +141,7 @@ fn a_landxml_that_states_the_wrong_system_is_read_in_the_one_the_user_gives() {
     let import = |typed: &str| {
         let drawing = Arc::new(Drawing::default());
         let target = bridge::Target { sender: drawing.clone(), tab_id: 73009, unit_factor: 1.0, doc_path: None, writes: Default::default() };
-        let options = Args::parse(typed).apply(&base, &[]).unwrap();
+        let options = Args::parse(typed).file_options(&base, "overruled.xml", &[]).unwrap();
         let said = bridge::with_command_context(target, Some(site.clone()), None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
         let entities = drawing.entities.lock().unwrap();
         let at = entities.iter().find_map(|e| if let EntityType::Point(p) = e { Some([p.location.x, p.location.y]) } else { None }).unwrap();
