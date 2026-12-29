@@ -288,6 +288,7 @@ fn maat_text([breadth, length]: [f64; 2]) -> String {
 
 pub(crate) const GROUND_REPLACED_RECORD: &str = "maaiveld_vervangen";
 pub(crate) const EXISTING_BY_STATUS_RECORD: &str = "bestaand_door_status";
+const KEPT_END_IS_MEASURED: &str = "bob_naar_gemeten";
 
 type ObjectId = (uuid::Uuid, Option<String>);
 
@@ -379,7 +380,7 @@ pub struct Leiding {
     pub bob_geschat: [bool; 2],
     pub bob_gegeven: [Option<f64>; 2],
     pub turned: bool,
-    end_was_measured: bool,
+    keeps_its_end: bool,
     pub drawn: Option<Drawn>,
     ground_names: BTreeSet<String>,
 }
@@ -505,7 +506,7 @@ impl Leiding {
     }
 
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, existing_by_status: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, end_was_measured: false, drawn: None, ground_names: BTreeSet::new() }
+        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, existing_by_status: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, keeps_its_end: false, drawn: None, ground_names: BTreeSet::new() }
     }
 
     pub fn d(&self) -> f64 {
@@ -534,8 +535,9 @@ impl Leiding {
     }
 
     fn count_as_existing(&mut self, start_given: bool) {
-        (self.bestaand, self.existing_by_status) = (true, !start_given && !self.end_was_measured);
-        self.bob_geschat = [!start_given, !self.end_was_measured];
+        let end_is_measured = self.keeps_its_end && !self.bob_geschat[1];
+        (self.bestaand, self.existing_by_status) = (true, !start_given && !end_is_measured);
+        self.bob_geschat = [!start_given, !end_is_measured];
     }
 
     pub fn estimated(&self) -> [bool; 2] {
@@ -865,7 +867,7 @@ impl Net {
 
     fn given_levels(&self, i: usize) -> [Option<f64>; 2] {
         let l = &self.leidingen[i];
-        if l.end_was_measured { [self.putten[l.van].bob_vast, l.bob_naar] } else { l.bob_gegeven }
+        if l.keeps_its_end { [self.putten[l.van].bob_vast, l.bob_naar] } else { l.bob_gegeven }
     }
 
     fn supply(&self, i: usize) -> Option<f64> {
@@ -960,11 +962,11 @@ impl Net {
                     }
                 }
             }
-            let led_to_measured_end = from_in.filter(|_| l.end_was_measured && given_start.or(fixed).is_none());
-            if let Some((c, end)) = led_to_measured_end.zip(given_end).filter(|(c, end)| c <= end) {
+            let led_to_kept_end = from_in.filter(|_| l.keeps_its_end && given_start.or(fixed).is_none());
+            if let Some((c, end)) = led_to_kept_end.zip(given_end).filter(|(c, end)| c <= end) {
                 warn.push(t!(
-                    "leiding {} kan van de binnenkomende leiding ({}) niet aflopen naar haar gemeten eind ({}): dat eind is opnieuw bepaald",
-                    "pipe {} cannot fall from the incoming pipe ({}) to its measured end ({}): that end was laid again",
+                    "leiding {} kan van de binnenkomende leiding ({}) niet aflopen naar haar eind ({}): dat eind is opnieuw bepaald",
+                    "pipe {} cannot fall from the incoming pipe ({}) to its end ({}): that end was laid again",
                     name,
                     nap(c, 2),
                     nap(end, 2)
@@ -974,7 +976,7 @@ impl Net {
             let laid_freely = start.into_iter().chain(from_in).reduce(f64::min).map(|highest| laid_under(highest, &lim, slope)).map(|(start, slope)| (start, start - slope * len));
             let (b, arrive) = match (given_start.or(fixed), given_end) {
                 (Some(start), Some(end)) => (start, end),
-                (None, Some(end)) => (led_to_measured_end.into_iter().fold(end + slope * len, f64::min), end),
+                (None, Some(end)) => (led_to_kept_end.into_iter().fold(end + slope * len, f64::min), end),
                 (Some(start), None) => {
                     let covered = lim.iter().filter(|(x, _)| *x > 1e-6).map(|(x, v)| (start - v) / x).fold(slope, f64::max);
                     let deep_enough = laid_freely.map_or(f64::INFINITY, |(_, end)| end).min(start - slope * len);
@@ -984,7 +986,7 @@ impl Net {
             };
             let l = &mut self.leidingen[i];
             (l.bob_van, l.bob_naar) = (Some(b), Some(arrive));
-            l.end_was_measured &= given_end.is_some();
+            l.keeps_its_end &= given_end.is_some();
             let short_of_cover = lim.iter().map(|(x, v)| b + (arrive - b) * x / len - v).fold(0.0, f64::max);
             if let Some(v) = fixed.or(given_start.filter(|_| !stays)).filter(|_| short_of_cover > 1e-3) {
                 warn.push(t!(
@@ -2071,7 +2073,10 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.bestaand = yes(e, "bestaand");
         l.existing_by_status = yes(e, EXISTING_BY_STATUS_RECORD);
         l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
-        l.end_was_measured = yes(e, "bob_naar_gemeten");
+        if let Some(measured) = data_value(e, KEPT_END_IS_MEASURED) {
+            l.keeps_its_end = true;
+            l.bob_geschat[1] |= measured == "nee";
+        }
         if !l.bestaand && status_of_layer(e) == Some(nlcs::Status::B) {
             l.count_as_existing(false);
             existing_by_layer.insert(e.common().handle);
@@ -2109,7 +2114,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
             }
             up.2.bob_naar = down.2.bob_naar;
             up.2.bob_geschat[1] = down.2.bob_geschat[1];
-            up.2.end_was_measured = down.2.end_was_measured;
+            up.2.keeps_its_end = down.2.keeps_its_end;
             up.2.ground_names.extend(down.2.ground_names.iter().cloned());
             up.3 = match (up.3, down.3) {
                 (Some(u), Some(d)) => Some((u.0, d.1)),
@@ -2396,8 +2401,8 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
     if l.turned {
         data.push(("omgedraaid", "ja".into()));
     }
-    if l.end_was_measured && !l.bestaand {
-        data.push(("bob_naar_gemeten", "ja".into()));
+    if l.keeps_its_end && !l.bestaand {
+        data.push((KEPT_END_IS_MEASURED, if l.bob_geschat[1] { "nee" } else { "ja" }.into()));
     }
     if l.bestaand {
         for (k, geschat) in [("bob_van_geschat", l.bob_geschat[0]), ("bob_naar_geschat", l.bob_geschat[1])] {
@@ -3117,10 +3122,10 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
         match level {
             Some(z) if l.bestaand && !same(l.bob_van, level, SAME_LEVEL_M) => {
                 l.bestaand = false;
-                l.end_was_measured = l.bob_naar.is_some_and(|end| end < z);
+                l.keeps_its_end = l.bob_naar.is_some_and(|end| end < z);
             }
-            Some(z) if l.end_was_measured => l.end_was_measured = l.bob_naar.is_some_and(|end| end < z),
-            None if l.end_was_measured => l.end_was_measured = false,
+            Some(z) if l.keeps_its_end => l.keeps_its_end = l.bob_naar.is_some_and(|end| end < z),
+            None if l.keeps_its_end => l.keeps_its_end = false,
             Some(z) if !l.bestaand && meets_an_existing_pipe => l.bob_gegeven = [level, l.bob_naar.filter(|end| *end < z)],
             None if l.bestaand => kept.push(i),
             _ if was.is_none_or(|z| level.map(m) == Some(m(z))) => continue,
@@ -3185,11 +3190,11 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let whole = net.naam_leiding(i);
         let part = |van, naar, bob_van, bob_naar, bob_geschat, length, supply| {
             let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, ..Drawn::new(bobs, length) });
-            Leiding { van, naar, bob_van, bob_naar, bob_geschat, end_was_measured: false, drawn, ..l.clone() }
+            Leiding { van, naar, bob_van, bob_naar, bob_geschat, keeps_its_end: false, drawn, ..l.clone() }
         };
         let [start_estimated, end_estimated] = l.bob_geschat;
         net.leidingen[i] = part(l.van, new, l.bob_van, between, [start_estimated, true], t * len, net.supply(i));
-        net.leidingen.push(Leiding { end_was_measured: l.end_was_measured, ..part(new, l.naar, between, l.bob_naar, [true, end_estimated], (1.0 - t) * len, between) });
+        net.leidingen.push(Leiding { keeps_its_end: l.keeps_its_end, ..part(new, l.naar, between, l.bob_naar, [true, end_estimated], (1.0 - t) * len, between) });
         g.leiding_handles.push(None);
         let auto = g.verhang_auto.get(i).copied().unwrap_or(true);
         g.verhang_auto.push(auto);
@@ -3264,7 +3269,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             l.bestaand = false;
         }
         let changed = laid_by(l) != before;
-        l.end_was_measured &= !changed;
+        l.keeps_its_end &= !changed;
         if let Some(drawn) = &mut l.drawn {
             (drawn.named, drawn.lay_again) = (w.leiding.is_some(), changed);
         }
