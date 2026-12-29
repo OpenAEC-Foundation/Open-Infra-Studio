@@ -176,7 +176,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     if w > MAX_SIDE || h > MAX_SIDE {
         return Err(trf!("het gebied is {:.0} × {:.0} m; een 3D-mesh kan tot {:.0} m: kies een kleiner gebied", "the area is {:.0} × {:.0} m; a 3D mesh takes up to {:.0} m: choose a smaller area", w, h, MAX_SIDE));
     }
-    let bron = Bron::open(&ctx, &v.invoer)?;
+    let bron = Bron::open(&ctx, &v.invoer, Some(COMMAND))?;
     let mid = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
     let (zlo, zhi) = (v.zmin.map(|z| z * f), v.zmax.map(|z| z * f));
     let mut pts: Vec<[f64; 3]> = Vec::new();
