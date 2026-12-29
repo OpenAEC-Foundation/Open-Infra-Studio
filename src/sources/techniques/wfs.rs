@@ -365,7 +365,7 @@ impl Fes {
             Op::StartsWith => any_of(filter.beginnings().into_iter().map(|b| format!(
                 "<f:PropertyIsLike wildCard=\"*\" singleChar=\"#\" escapeChar=\"!\"><f:{r}>{}</f:{r}><f:Literal>{}*</f:Literal></f:PropertyIsLike>",
                 self.called(&filter.field), escaped(&with_one_for_any(b, &['*', '#', '!'], '#')), r = self.reference)).collect()),
-            Op::NotStartsWith => return None,
+            Op::NotStartsWith | Op::EndsWith => return None,
         })
     }
 

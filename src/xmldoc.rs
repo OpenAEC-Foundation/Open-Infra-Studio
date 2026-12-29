@@ -78,6 +78,13 @@ fn nesting(text: &str) -> usize {
     deepest.saturating_add(dtd.saturating_mul(10))
 }
 
+pub fn shallow(text: &str) -> Result<Document<'_>, String> {
+    if nesting(text) > 64 {
+        return Err(crate::lang::tr("XML te diep genest", "XML nested too deeply").into());
+    }
+    Document::parse(text).map_err(|error| error.to_string())
+}
+
 pub fn parse(text: &str, allow_dtd: bool) -> Result<Document<'_>, String> {
     let parse = || Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd, ..Default::default() }).map_err(|e| e.to_string());
     let depth = nesting(text);

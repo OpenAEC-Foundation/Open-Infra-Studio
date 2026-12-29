@@ -39,7 +39,7 @@ fn condition(filter: &Filter) -> Option<String> {
     let beginnings = || quoted(&format!("^({})", filter.beginnings().into_iter().map(literally).collect::<Vec<_>>().join("|")));
     match filter.op {
         _ if filter.field.starts_with('@') || filter.accepts_null() => None,
-        Op::NotNull | Op::Less | Op::Greater => Some(format!("[{key}]")),
+        Op::NotNull | Op::Less | Op::Greater | Op::EndsWith => Some(format!("[{key}]")),
         Op::Null => Some(format!("[!{key}]")),
         Op::Equal => Some(format!("[{key}={}]", word())),
         Op::NotEqual => Some(format!("[{key}!={}]", word())),
@@ -52,7 +52,7 @@ fn condition(filter: &Filter) -> Option<String> {
 fn decided_there(filter: &Filter) -> bool {
     match filter.field.strip_prefix('@') {
         Some(_) => filter.field == ELEMENT,
-        None => !filter.accepts_null() && !matches!(filter.op, Op::Less | Op::Greater),
+        None => !filter.accepts_null() && !matches!(filter.op, Op::Less | Op::Greater | Op::EndsWith),
     }
 }
 

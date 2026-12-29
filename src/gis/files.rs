@@ -1391,7 +1391,11 @@ pub(crate) fn wkt(text: &str, f: &mut Feature) -> bool {
 pub(crate) fn csv_with_coordinates(header: &str) -> bool {
     let sep = [';', '\t', ','].into_iter().max_by_key(|s| header.matches(*s).count()).unwrap_or(',');
     let cols: Vec<String> = header.split(sep).map(|c| c.trim().trim_start_matches('\u{feff}').trim_matches('"').to_string()).collect();
-    cols.len() > 1 && (coordinate_pair(&cols, LONGITUDE, LATITUDE).is_some() || coordinate_pair(&cols, EASTING, NORTHING).is_some() || wkt_column(&cols).is_some())
+    let named = |name| cols.iter().any(|column| column.eq_ignore_ascii_case(name));
+    let point = coordinate_pair(&cols, EASTING, NORTHING).is_some_and(|(x, y)| {
+        !(cols[x].eq_ignore_ascii_case("east") && cols[y].eq_ignore_ascii_case("north") && named("west") && named("south"))
+    });
+    cols.len() > 1 && (coordinate_pair(&cols, LONGITUDE, LATITUDE).is_some() || point || wkt_column(&cols).is_some())
 }
 
 pub fn csv(text: &str) -> Result<FileData, String> {
