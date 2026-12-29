@@ -198,14 +198,14 @@ fn text_of(o: Node, name: &str) -> Option<String> {
     o.descendants().find(|d| local(d) == name).and_then(|d| d.text()).map(|t| t.trim().to_string())
 }
 
-fn object(o: Node, fallback_dim: usize, north_first: bool) -> Result<Option<CityObject>, String> {
+fn object(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Option<CityObject>, String> {
     let class = local(&o).to_string();
     let polys: Vec<Node> = o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect();
     let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
     let mut surfaces = Vec::new();
     for p in polys.iter().filter(|p| lod_of(**p, o) == top) {
         let mut rings = polygon(*p, fallback_dim)?;
-        if super::files::gml_northing_first(*p, false).unwrap_or(north_first) {
+        if latitude_first.is_some_and(|first| super::files::gml_northing_first(*p, false).unwrap_or(first)) {
             for point in rings.iter_mut().flatten() { point.swap(0, 1); }
         }
         if !rings.is_empty() {
@@ -322,6 +322,7 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
 fn parse_in(xml: &str, crs: Option<String>, north: bool, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
     xml[root_start..].find('>').ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
+    let latitude_first = crs.as_deref().is_some_and(super::crs::is_geographic).then_some(north);
     let mut model = CityModel { crs, ..Default::default() };
     let unavailable = || crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found").to_string();
     let (list, attrs, depth) = members(xml).map_err(|_| unavailable())?;
@@ -345,7 +346,7 @@ fn parse_in(xml: &str, crs: Option<String>, north: bool, keep: &dyn Fn(&CityObje
         };
         for member in doc.root_element().children().filter(|c| c.is_element()) {
             for o in member.children().filter(|c| c.is_element()) {
-                match object(o, fallback_dim, north) {
+                match object(o, fallback_dim, latitude_first) {
                     Ok(Some(obj)) => {
                         seen += 1;
                         if keep(&obj) { model.objects.push(obj); }

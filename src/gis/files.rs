@@ -187,7 +187,7 @@ fn north_first(srs_name: &str, wfs_1_1: bool) -> bool {
 
 fn horizontal_name(name: &str) -> Option<&str> {
     if let Some(pair) = name.strip_prefix("URN:OGC:DEF:CRS,CRS:") {
-        let (plan, height) = pair.split_once(",CRS:")?;
+        let Some((plan, height)) = pair.split_once(",CRS:") else { return (!pair.contains(',')).then_some(pair) };
         return crs::is_vertical(&epsg_from_name(height)?).then_some(plan);
     }
     Some(name.split_once('+').filter(|(_, height)| height.bytes().all(|c| c.is_ascii_digit())).map_or(name, |(plan, _)| plan))
