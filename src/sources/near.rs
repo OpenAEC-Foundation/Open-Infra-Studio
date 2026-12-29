@@ -23,6 +23,8 @@ struct Permitted {
     hosts: BTreeMap<String, Nearness>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     shown: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    posts: BTreeSet<String>,
 }
 
 impl Permitted {
@@ -31,8 +33,10 @@ impl Permitted {
     }
 
     fn while_it_asks(self, asks: BTreeSet<String>) -> Permitted {
-        let hosts = if self.asks == asks { self.hosts } else { BTreeMap::new() };
-        Permitted { hosts, asks, ..self }
+        if self.asks == asks {
+            return self;
+        }
+        Permitted { hosts: BTreeMap::new(), posts: BTreeSet::new(), asks, ..self }
     }
 
     fn is_made_here(&self, form: &Form) -> bool {
@@ -41,7 +45,7 @@ impl Permitted {
 
     fn of(form: &Form) -> Permitted {
         match &form.read_from {
-            ReadFrom::Typed { up_to, .. } => Permitted { made_for: beginnings(form), asks: what_it_asks(form), hosts: host_of(&form.url).map(|host| (host, *up_to)).into_iter().filter(|(_, up_to)| *up_to > Nearness::Internet).collect(), shown: BTreeSet::new() },
+            ReadFrom::Typed { up_to, .. } => Permitted { made_for: beginnings(form), asks: what_it_asks(form), hosts: host_of(&form.url).map(|host| (host, *up_to)).into_iter().filter(|(_, up_to)| *up_to > Nearness::Internet).collect(), ..Default::default() },
             _ => Reader::of(form).and_then(|reader| Permitted::known(&reader.key())).unwrap_or_default().while_it_asks(what_it_asks(form)),
         }
     }
@@ -64,7 +68,11 @@ fn beginnings(form: &Form) -> BTreeSet<String> {
 
 fn what_it_asks(form: &Form) -> BTreeSet<String> {
     let steps = form.find.iter().enumerate().map(|(n, step)| format!("{n} {}", json!(step)));
-    form.named_addresses().into_iter().chain(form.follows.iter().cloned()).chain(steps).collect()
+    let mut asks: BTreeSet<String> = form.named_addresses().into_iter().chain(form.follows.iter().cloned()).chain(steps).collect();
+    if form.find.iter().any(|step| step.post.is_some()) {
+        asks.insert(format!("POST {}", json!((&form.id, &form.url, &form.key))));
+    }
+    asks
 }
 
 fn whence(form: &Form) -> String {
@@ -77,7 +85,12 @@ fn whence(form: &Form) -> String {
 }
 
 fn is_supplied(form: &Form) -> bool {
-    let reads_where = |shipped: &Form| matches!(form.read_from, ReadFrom::Program) || beginnings(form).is_subset(&beginnings(shipped));
+    let reads_where = |shipped: &Form| {
+        if form.find.iter().any(|step| step.post.is_some()) {
+            return shipped.find == form.find && shipped.url == form.url && shipped.key == form.key && shipped.follows == form.follows;
+        }
+        matches!(form.read_from, ReadFrom::Program) || beginnings(form).is_subset(&beginnings(shipped))
+    };
     store::in_this_program(&form.id).is_some_and(reads_where)
 }
 
@@ -167,4 +180,28 @@ pub fn allow(forms: &[&Form], host: &str) -> Result<String, String> {
         }
     }
     Ok(host)
+}
+
+pub(super) fn may_post(form: &Form, url: &str, template: &super::post::Post, description: String) -> Result<bool, String> {
+    let host = host_of(url).ok_or_else(|| tr("geen zoekadres", "not a search address").to_owned())?;
+    let permitted = Permitted::of(form);
+    let made_here = permitted.is_made_here(form);
+    if !made_here && !is_supplied(form) {
+        let routes = routes(form);
+        let asker = routes.reader.ok_or_else(|| tr("geen formulier voor deze zoekvraag", "no form for this search").to_owned())?;
+        let address = super::techniques::file::short(&json!((url, template)).to_string());
+        if !permitted.posts.contains(&address) {
+            return Err(routes::ask_to_post(form.id.clone(), asker, host, address, description));
+        }
+    }
+    crate::bridge::post_info(&description);
+    Ok(made_here)
+}
+
+pub(crate) fn permit_post(asker: &Asker, host: &str, address: &str) -> Result<(), String> {
+    let mut permitted = Permitted::known(&asker.key).unwrap_or_default().while_it_asks(asker.asks.clone());
+    permitted.posts.insert(address.to_owned());
+    permitted.write(&asker.key)?;
+    routes::no_longer_waiting(&asker.key, host);
+    Ok(())
 }

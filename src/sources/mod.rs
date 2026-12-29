@@ -20,6 +20,7 @@ pub mod near;
 pub mod own_file;
 pub mod points;
 pub mod portals;
+pub mod post;
 pub mod propose;
 pub mod reader;
 pub mod recognise;

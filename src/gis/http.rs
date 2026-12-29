@@ -311,6 +311,7 @@ enum Asker {
 enum Asking {
     Service,
     ServiceByPost,
+    Search { made_here: bool },
     AboutFile,
     File,
     HowLong,
@@ -795,6 +796,8 @@ impl Caller {
         let mut next = start.clone();
         for hop in 0..=HOPS {
             let (mut at, up_to) = self.way.to(next, &start, hop).map_err(|why| self.cleaned(why.into()))?;
+            let internet_only = asking == Asking::Search { made_here: false };
+            let up_to = if internet_only { Nearness::Internet } else { up_to };
             let credential = self.credential.as_ref().filter(|c| c.reaches(&at));
             at = if credential.is_some() { at } else { self.without_key(&at) };
             if credential.is_none() && self.is_secret_in(&at) {
@@ -811,11 +814,17 @@ impl Caller {
                 }
             });
             let mut response = sent.map_err(|(e, silence)| self.cleaned(match reach::too_near(&e) {
+                Some(_) if internet_only => Error::unanswered(&at, tr("alleen een hier gemaakt formulier mag op het eigen netwerk zoeken", "only a form made here may send a search to the local network")),
                 Some(found) => self.way.too_near(&at, found),
                 None => Error { silence, ..reach::silent_proxy(&at, &e).map_or_else(|| Error::unanswered(&at, e), Error::unanswered_by_the_proxy) },
             }))?;
             self.way.answered_from(&at);
             response.extensions_mut().insert(Asked { url: at.clone(), asking });
+            if matches!(asking, Asking::Search { .. }) && response.status().is_redirection() {
+                let location = said_in(&response, "location").and_then(|link| joined(&at, &link)).unwrap_or_else(|| at.clone());
+                self.note_signed(&location);
+                return Err(self.cleaned(format!("POST · {} {}", tr("niet doorgestuurd naar", "redirect not followed to"), self.to_be_kept(&location)).into()));
+            }
             let onward = matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308).then(|| said_in(&response, "location")).flatten();
             match onward {
                 Some(location) => {
@@ -888,6 +897,27 @@ impl Caller {
             carrying(default_agent(up_to).post(at).header("Accept-Language", "nl,en"), key).send_form(form.iter().map(|(name, value)| (*name, value.as_str())))
         })?;
         self.read(response, None)
+    }
+
+    pub(crate) fn search_address(&self, url: &str) -> Result<String, String> {
+        let mut start = url::Url::parse(url).ok().filter(|url| matches!(url.scheme(), "http" | "https") && url.username().is_empty() && url.password().is_none())
+            .ok_or_else(|| tr("geen geldig zoekadres", "not a valid search address").to_owned())?;
+        start.set_fragment(None);
+        let (at, _) = self.way.to(start.to_string(), url, 0)?;
+        Ok(at)
+    }
+
+    pub(crate) fn search(&self, url: &str, headers: &BTreeMap<String, String>, body: &str, made_here: bool) -> Result<Fetched, Error> {
+        let response = self.once(url, Asking::Search { made_here }, &|up_to, at, key| {
+            let agent = agent_that_reaches(up_to, Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).user_agent("GIS client").http_status_as_error(false).build());
+            let request = headers.iter().fold(agent.post(at), |r, (name, value)| r.header(name.as_str(), value.as_str()));
+            carrying(request, key).send(body)
+        })?;
+        let answer = self.read(response, None)?;
+        if self.is_secret_in(&String::from_utf8_lossy(&answer.body)) {
+            return Err(tr("de zoekdienst stuurde de sleutel terug", "the search service returned your key").into());
+        }
+        Ok(answer)
     }
 
     pub fn post_query(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {

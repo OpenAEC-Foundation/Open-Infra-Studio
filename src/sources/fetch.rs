@@ -91,8 +91,11 @@ impl Area {
     }
 }
 
+type Searches = Rc<RefCell<BTreeMap<String, Result<http::Fetched, Fault>>>>;
+
 #[derive(Default)]
 pub struct Together {
+    searches: Searches,
     layers: Vec<String>,
     answers: RefCell<BTreeMap<String, Result<Rc<Json>, Fault>>>,
     kept: Option<Kept>,
@@ -749,6 +752,7 @@ pub struct Server<'a> {
     pub layer: &'a Layer,
     pub area: Option<Area>,
     together: Option<&'a Together>,
+    searches: Searches,
     kept: Option<&'a Kept>,
     read_by_name: BTreeSet<String>,
     caller: http::Caller,
@@ -794,6 +798,7 @@ impl<'a> Server<'a> {
             layer,
             area: None,
             together: None,
+            searches: Default::default(),
             kept: None,
             read_by_name: form.meaning(&layer.name).map(|m| m.fields_read()).into_iter().flatten().chain(form.filter.iter().chain(&layer.filter).map(|f| f.field.clone())).collect(),
             caller,
@@ -941,7 +946,7 @@ impl<'a> Server<'a> {
     }
 
     pub fn remembering(self, together: &'a Together) -> Self {
-        Server { kept: together.kept.as_ref(), ..self }
+        Server { kept: together.kept.as_ref(), searches: together.searches.clone(), ..self }
     }
 
     pub fn layers_together(&self) -> Vec<&'a Layer> {
@@ -1235,6 +1240,25 @@ impl<'a> Server<'a> {
 
     pub fn once_within(&self, url: &str, allowance: &atomic::AtomicU64) -> Result<http::Fetched, Fault> {
         self.asked(url, 1, broke_off, || self.caller.get_within(url, &[("Accept", "text/csv, application/json, */*;q=0.1")], allowance))
+    }
+
+    pub(super) fn search(&self, url: &str, post: &super::post::Post, template: &super::post::Post) -> Result<http::Fetched, Fault> {
+        if !crate::settings::things() {
+            return Err(Fault::Failed(tr("zoeken via POST staat uit", "POST searches are disabled").into()));
+        }
+        let at = self.caller.search_address(url).map_err(|why| Fault::Failed(self.clean(&why)))?;
+        let id = super::post::Post::identity(&at, Some(post));
+        if let Some(answer) = self.searches.borrow().get(&id) {
+            return answer.clone();
+        }
+        let description = post.description(self.form, &at);
+        if self.caller.is_secret_in(&description) {
+            return Err(Fault::Failed(tr("gebruik de sleutel alleen via key", "use your key only through key").into()));
+        }
+        let made_here = near::may_post(self.form, &at, template, self.clean(&description)).map_err(Fault::Asks)?;
+        let answer = self.asked(&at, 1, broke_off, || self.caller.search(&at, &post.headers, &post.written(), made_here));
+        self.searches.borrow_mut().insert(id, answer.clone());
+        answer
     }
 
     pub fn post_once(&self, url: &str, form: &[(&str, String)]) -> Result<http::Fetched, Fault> {

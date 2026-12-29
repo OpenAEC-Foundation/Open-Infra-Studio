@@ -12,6 +12,7 @@ use crate::sources::answers::Shape;
 use crate::sources::fetch::{kept, passes, Area, End, Fault, Server};
 use crate::sources::form::{AxisOrder, Delivery, FieldMap, Filter, Form, Layer, Limits, Op, Problem, Step};
 use crate::sources::meaning;
+use crate::sources::post::Post;
 use crate::sources::techniques::area_in_address::{at, choices, complaint, filled, holds, is_of_the_area, names_an_area, unreadable_area, Written, LONLAT};
 use crate::sources::techniques::file::{bounds, short};
 
@@ -237,7 +238,7 @@ impl Step {
     }
 
     fn asks_per_area(&self) -> bool {
-        self.ask.as_deref().is_some_and(names_an_area)
+        self.ask.as_deref().is_some_and(names_an_area) || self.post.as_ref().is_some_and(Post::asks_per_area)
     }
 
     fn depends_on_the_area(&self) -> bool {
@@ -293,8 +294,7 @@ impl Look {
         Ok(())
     }
 
-    fn address(&self, before: &Found, b: [f64; 4], own: &str, form: &Form) -> Result<String, Fault> {
-        let Some(ask) = &self.step.ask else { return Ok(before.url.clone()) };
+    fn request(&self, before: &Found, b: [f64; 4], own: &str, form: &Form) -> Result<(String, Option<Post>), Fault> {
         let system = self.step.system();
         let there = match self.step.asks_per_area() {
             true => {
@@ -305,6 +305,8 @@ impl Look {
             false => b,
         };
         let written = Written { geographic: crs::is_geographic(system), metres: crs::metres_per_unit(system).unwrap_or(1.0) };
+        let post = self.step.post.as_ref().map(|post| post.fill(&written, there, &before.row)).transpose().map_err(|why| self.says("post", why))?;
+        let Some(ask) = &self.step.ask else { return Ok((before.url.clone(), post)) };
         let absent = std::cell::RefCell::new(None);
         let address = filled(ask, &|hole| {
             let value = if is_of_the_area(ask, hole) { written.area(ask, hole, there) } else { in_an_address(&before.row, &hole.written()) };
@@ -316,7 +318,7 @@ impl Look {
         if let Some(field) = absent.into_inner() {
             return Err(self.says("ask", format!("{{{field}}} · {} {}", tr("de stap ervoor levert dit veld niet; de velden zijn", "the step before does not deliver this field; the fields are"), fields_of(&before.row))));
         }
-        http::joined(&form.url, &address).ok_or_else(|| self.says("ask", format!("«{ask}» · {}", tr("geen leesbaar adres", "not a readable address"))))
+        http::joined(&form.url, &address).map(|address| (address, post)).ok_or_else(|| self.says("ask", format!("«{ask}» · {}", tr("geen leesbaar adres", "not a readable address"))))
     }
 
     fn link(&self, row: &Json, base: &str) -> Option<String> {
@@ -417,7 +419,7 @@ impl Look {
         })
     }
 
-    fn pages(&self, server: &Server, address: &str, own: &str) -> Result<(Vec<Found>, Option<String>), Fault> {
+    fn pages(&self, server: &Server, address: &str, own: &str, mut post: Option<Post>) -> Result<(Vec<Found>, Option<String>), Fault> {
         let mut found = Vec::new();
         let mut url = address.to_owned();
         let mut asked = HashSet::new();
@@ -425,7 +427,11 @@ impl Look {
         let mut patience = Patience::new();
         let mut unlinked = None;
         loop {
-            let (json, base, come_back) = match server.get(&url) {
+            let answer = match (&post, &self.step.post) {
+                (Some(search), Some(template)) => server.search(&url, search, template),
+                _ => server.get(&url),
+            };
+            let (json, base, come_back) = match answer {
                 Ok(fetched) => {
                     let come_back = fetched.retry_after;
                     let says_nothing_yet = self.step.wait && (fetched.status == 202 || fetched.body.trim_ascii().is_empty());
@@ -435,7 +441,7 @@ impl Look {
                         json => (json?, base, come_back),
                     }
                 }
-                Err(fault) if self.step.wait && found.is_empty() && is_not_there_yet(&fault) && patience.waits(server, fault.come_back())? => continue,
+                Err(fault) if post.is_none() && self.step.wait && found.is_empty() && is_not_there_yet(&fault) && patience.waits(server, fault.come_back())? => continue,
                 Err(fault) => return Err(fault),
             };
             let come_back = come_back.map(Duration::from_secs);
@@ -447,16 +453,25 @@ impl Look {
                 if !patience.waits(server, come_back)? {
                     return Err(self.not_ready(&json, come_back));
                 }
+                post = None;
                 server.forget(&url);
                 continue;
             }
             found.extend(here);
-            asked.insert(url.clone());
-            let next = self.step.next.as_ref().and_then(|path| {
-                if path.contains('{') { from_fields(path, &json) } else { text(&json, path) }
-            }).and_then(|next| http::joined(&base, &next));
+            asked.insert(Post::identity(&url, post.as_ref()));
+            let next = match (&post, &self.step.next) {
+                (Some(search), Some(path)) => {
+                    post = search.next(&base, &json, path)?;
+                    post.as_ref().map(|_| base.clone())
+                }
+                (None, Some(path)) => {
+                    let link = if path.contains('{') { from_fields(path, &json) } else { text(&json, path) };
+                    link.and_then(|next| http::joined(&base, &next))
+                }
+                _ => None,
+            };
             url = match next {
-                Some(next) if asked.contains(&next) => return Err(self.says("next", tr("de dienst noemt steeds dezelfde volgende pagina", "the service keeps naming the same next page"))),
+                Some(ref next) if asked.contains(&Post::identity(next, post.as_ref())) => return Err(self.says("next", tr("de dienst noemt steeds dezelfde volgende pagina", "the service keeps naming the same next page"))),
                 Some(_) if found.len() > MOST && self.step.depends_on_the_area() => return Err(too_many(found.len())),
                 Some(_) if asked.len() == MOST_PAGES => return Err(self.says("next", format!("{MOST_PAGES} {}", tr("pagina's, en er komen er nog meer; kies een kleiner gebied", "pages, and more are to come; choose a smaller area")))),
                 Some(next) => next,
@@ -507,7 +522,7 @@ impl Finder {
     fn of(crs: &str, form: &str, steps: impl IntoIterator<Item = (Step, Option<Asset>)>) -> Finder {
         let mut looks: Vec<Look> = steps.into_iter().enumerate().map(|(n, (step, item))| Look { named: format!("{form}#{n}"), step, item, row_is_asked_from: false }).collect();
         for before in 1..looks.len() {
-            looks[before - 1].row_is_asked_from = looks[before].step.ask.is_some();
+            looks[before - 1].row_is_asked_from = looks[before].step.ask.is_some() || looks[before].step.post.is_some();
         }
         Finder { crs: crs::normalize(crs), looks, seen: HashMap::new(), edition: None, signed_at: None }
     }
@@ -534,14 +549,14 @@ impl Finder {
     fn kept_edition(&self, at: usize) -> Option<std::path::PathBuf> {
         let edition = self.edition.as_ref().filter(|_| at > 0)?;
         let look = &self.looks[at];
-        let lasts = look.step.technique.is_none() && !look.step.asks_per_area() && !look.step.wait;
+        let lasts = look.step.post.is_none() && look.step.technique.is_none() && !look.step.asks_per_area() && !look.step.wait;
         lasts.then(|| {
             let asked = serde_json::to_string(&(edition, &self.crs, &look.step, &look.item)).unwrap_or_default();
             crate::gis::servers::config_dir().join("catalogues").join(format!("{}.json", short(&asked)))
         })
     }
 
-    fn look(&mut self, server: &Server, at: usize, addresses: &[String], b: [f64; 4]) -> Result<(), Fault> {
+    fn look(&mut self, server: &Server, at: usize, addresses: &[String], searches: &HashMap<String, (String, Post)>, b: [f64; 4]) -> Result<(), Fault> {
         let mut unseen: Vec<String> = addresses.iter().filter(|address| !self.seen.get(&(at, (*address).clone())).is_some_and(|seen| seen.around.iter().any(|around| contains(*around, b)))).cloned().collect();
         unseen.dedup();
         let kept_as = self.kept_edition(at);
@@ -574,10 +589,14 @@ impl Finder {
             return Ok(());
         }
         let mut read = Vec::new();
-        if look.step.wait || look.step.next.is_some() || unseen.len() == 1 {
+        if look.step.post.is_some() || look.step.wait || look.step.next.is_some() || unseen.len() == 1 {
             for address in unseen {
-                let (found, edition) = look.pages(server, &address, &self.crs)?;
-                if at == 0 {
+                let (url, post) = match searches.get(&address) {
+                    Some((url, post)) => (url, Some(post.clone())),
+                    None => (&address, None),
+                };
+                let (found, edition) = look.pages(server, url, &self.crs, post)?;
+                if at == 0 && look.step.post.is_none() {
                     self.edition = edition;
                 }
                 read.push((address, found));
@@ -618,8 +637,17 @@ impl Finder {
     pub fn touching(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<Found>, Fault> {
         let mut found = vec![Found { url: server.form.url.clone(), ..Found::default() }];
         for at in 0..self.looks.len() {
-            let addresses = found.iter().map(|before| self.looks[at].address(before, b, &self.crs, server.form)).collect::<Result<Vec<_>, _>>()?;
-            self.look(server, at, &addresses, b)?;
+            let look = &self.looks[at];
+            let mut searches = HashMap::new();
+            let addresses = found.iter().map(|before| {
+                let (url, post) = look.request(before, b, &self.crs, server.form)?;
+                let key = Post::identity(&url, post.as_ref());
+                if let Some(post) = post {
+                    searches.insert(key.clone(), (url, post));
+                }
+                Ok(key)
+            }).collect::<Result<Vec<_>, Fault>>()?;
+            self.look(server, at, &addresses, &searches, b)?;
             let mut next: Vec<Found> = Vec::new();
             for (before, address) in found.iter().zip(addresses) {
                 let signed = self.seen.get(&(at, address.clone())).into_iter().flat_map(|seen| &seen.rows).filter(|row| row.touches(b));
@@ -647,6 +675,11 @@ pub fn faults(form: &Form) -> Vec<Problem> {
     }
     for (n, step) in form.find.iter().enumerate() {
         let here = |key: &str| format!("find[{n}].{key}");
+        if let Some(post) = &step.post {
+            if let Err(why) = post.check(form, n) {
+                add(here("post"), why, tr("een zoekvraag volgens de beschrijving van de leverancier", "a search according to the supplier's documentation"));
+            }
+        }
         if step.link.trim().is_empty() {
             add(here("link"), tr("leeg", "empty").into(), tr("het veld van een rij met het adres van het bestand of van de volgende stap, zoals url of assets[type=image/tiff].href, of een adres met {veld} erin", "the field of a row that holds the address of the file or of the next step, such as url or assets[type=image/tiff].href, or an address with {field} in it"));
         }
@@ -671,7 +704,7 @@ pub fn faults(form: &Form) -> Vec<Problem> {
                 if crate::sources::techniques::find(technique).is_err() {
                     add(here("technique"), format!("«{technique}»"), &format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
                 }
-                let beside = [("as", step.shape.is_some()), ("rows", step.rows.is_some()), ("extent", step.extent.is_some()), ("next", step.next.is_some()), ("wait", step.wait)];
+                let beside = [("post", step.post.is_some()), ("as", step.shape.is_some()), ("rows", step.rows.is_some()), ("extent", step.extent.is_some()), ("next", step.next.is_some()), ("wait", step.wait)];
                 for (key, _) in beside.into_iter().filter(|(_, given)| *given) {
                     add(here(key), tr("bij technique", "with technique").into(), tr("weglaten: de techniek leest de rijen, hun ligging en alle pagina's zelf", "leave it out: the technique reads the rows, where they lie and all pages itself"));
                 }
