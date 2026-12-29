@@ -534,8 +534,8 @@ impl Leiding {
     }
 
     fn count_as_existing(&mut self, start_given: bool) {
-        (self.bestaand, self.existing_by_status) = (true, !start_given);
-        self.bob_geschat = [!start_given, true];
+        (self.bestaand, self.existing_by_status) = (true, !start_given && !self.end_was_measured);
+        self.bob_geschat = [!start_given, !self.end_was_measured];
     }
 
     pub fn estimated(&self) -> [bool; 2] {
@@ -2071,13 +2071,13 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.bestaand = yes(e, "bestaand");
         l.existing_by_status = yes(e, EXISTING_BY_STATUS_RECORD);
         l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
+        l.end_was_measured = yes(e, "bob_naar_gemeten");
         if !l.bestaand && status_of_layer(e) == Some(nlcs::Status::B) {
             l.count_as_existing(false);
             existing_by_layer.insert(e.common().handle);
         }
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.turned = yes(e, "omgedraaid");
-        l.end_was_measured = yes(e, "bob_naar_gemeten");
         l.bob_referentie = HeightReference::fixed(e);
         l.ground_names = recorded_ground_names(e);
         let when_laid = data_value(e, "dekking_gelegd").and_then(|text| read_cover_when_laid(&text));
@@ -2396,7 +2396,7 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
     if l.turned {
         data.push(("omgedraaid", "ja".into()));
     }
-    if l.end_was_measured {
+    if l.end_was_measured && !l.bestaand {
         data.push(("bob_naar_gemeten", "ja".into()));
     }
     if l.bestaand {
@@ -3090,7 +3090,7 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
         ));
     }
     let start_is_certain = by_gravity.len() == 1;
-    let end_is_certain = by_gravity.is_empty() && open_ends.len() == 1;
+    let end_is_certain = by_gravity.is_empty() && net.incoming_by_gravity(put).filter(is_meant).filter(|i| net.leidingen[*i].bestaand).count() == 1;
     let (mut measured, mut estimated) = (Vec::new(), Vec::new());
     if level.is_some() {
         for (i, end, certain) in open_starts.iter().map(|i| (*i, 0, start_is_certain)).chain(open_ends.iter().map(|i| (*i, 1, end_is_certain))) {
@@ -3101,7 +3101,8 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
             if certain { &mut measured } else { &mut estimated }.push(i);
         }
     }
-    let lays_a_design = by_gravity.iter().any(|i| !net.leidingen[*i].bestaand);
+    let becomes_a_design = |i: &usize| level.is_some() && !open_starts.contains(i) && !same(net.leidingen[*i].bob_van, level, SAME_LEVEL_M);
+    let lays_a_design = by_gravity.iter().any(|i| !net.leidingen[*i].bestaand || becomes_a_design(i));
     let was = net.putten[put].bob_vast;
     if named_here.is_none() || lays_a_design {
         net.putten[put].bob_vast = level;
