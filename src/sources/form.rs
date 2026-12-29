@@ -323,6 +323,8 @@ pub struct Catalogue {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post: Option<super::post::Post>,
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     pub shape: Option<super::answers::Shape>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1082,7 +1084,7 @@ impl Meaning {
     }
 
     pub fn claims(&self) -> Vec<String> {
-        let mut claims = Vec::new();
+        let mut claims: Vec<String> = self.evidence.keys().filter(|claim| claim.starts_with("find[") && claim.ends_with("].post")).cloned().collect();
         if self.kind.is_some() || self.kind_from.is_some() {
             claims.push("kind".to_owned());
         }
@@ -2032,6 +2034,13 @@ impl Form {
         }
         if (self.delivery == Delivery::Points) != (self.technique == crate::sources::techniques::POINTS) {
             p.add("delivery", format!("«{}» {} «{}»", words(&[self.delivery]), tr("bij techniek", "with technique"), self.technique), tr("delivery points hoort bij techniek points, en andersom", "delivery points belongs with technique points, and the other way round"));
+        }
+        for meaning in self.meaning.iter().chain(self.layers.iter().filter_map(|layer| layer.meaning.as_ref())) {
+            for claim in meaning.evidence.keys().filter(|name| name.starts_with("find[") && name.ends_with("].post")) {
+                if !self.find.iter().enumerate().any(|(n, step)| step.post.is_some() && *claim == format!("find[{n}].post")) {
+                    p.add(format!("meaning.evidence.{claim}"), tr("geen zoekvraag", "no search"), tr("alleen bij een stap met post", "only with a step that uses post"));
+                }
+            }
         }
         if !self.find.is_empty() {
             p.0.extend(crate::sources::find::faults(self));

@@ -123,7 +123,7 @@ pub fn notice(host: &mut dyn HostApi, notification: &HostNotification) {
         }
         (Unsettled::ClosedWithoutAnAnswer(asked), None) => refuse(&asked),
         (Unsettled::ClosedWithoutAnAnswer(_), Some(_)) => {
-            bridge::post_info(tr("De vraag of het formulier daar mag lezen, wacht nog: typ GIS_FORM_ALLOW.", "The question whether the form may read there still waits: type GIS_FORM_ALLOW."));
+            bridge::post_info(tr("Het formulier wacht op toestemming. Typ GIS_FORM_ALLOW.", "The form is waiting for permission. Type GIS_FORM_ALLOW."));
         }
         (Unsettled::OpensWhenTheDrawingIsFree, Some(_)) => {
             unsettled(Some((tab, Unsettled::OpensWhenTheDrawingIsFree)));
@@ -178,7 +178,8 @@ impl InteractiveCommand for MayRead {
 
     fn modal_dialog(&self) -> Option<DialogDef> {
         let question = DialogControl::StyledText { text: self.asked.says(), style: TextStyle::Warning, align_h: None };
-        Some(DialogDef::new(tr_format!("Lezen van {}?", "Read from {}?", self.asked.host)).width(560.0).with_control(question).submit_label(tr_format!("Toestaan: {}", "Allow: {}", self.asked.host)).cancel_label(tr("Niet toestaan", "Do not allow")))
+        let title = if self.asked.post.is_some() { tr_format!("Zoeken bij {}?", "Send a search to {}?", self.asked.host) } else { tr_format!("Lezen van {}?", "Read from {}?", self.asked.host) };
+        Some(DialogDef::new(title).width(560.0).with_control(question).submit_label(tr_format!("Toestaan: {}", "Allow: {}", self.asked.host)).cancel_label(tr("Niet toestaan", "Do not allow")))
     }
 
     fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {

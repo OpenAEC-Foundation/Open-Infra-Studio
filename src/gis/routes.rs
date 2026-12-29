@@ -54,6 +54,7 @@ pub struct Waiting {
     pub asker: Asker,
     pub host: String,
     pub found: Nearness,
+    pub post: Option<(String, String)>,
 }
 
 pub const ALLOWS: &str = "host_allow:";
@@ -61,23 +62,53 @@ pub const REFUSES: &str = "host_refuse:";
 
 impl Waiting {
     pub fn button(&self, answer: &str) -> String {
-        format!("{answer}{} {}", self.host, self.asker.key)
+        match &self.post {
+            Some((_, post)) => format!("{answer}{} {} {}", self.host, self.asker.key, crate::sources::techniques::file::short(post)),
+            None => format!("{answer}{} {}", self.host, self.asker.key),
+        }
     }
 
     pub fn allowed(&self) -> Result<String, String> {
+        if let Some((address, _)) = &self.post {
+            crate::sources::near::permit_post(&self.asker, &self.host, address)?;
+            return Ok(tr_format!("{} mag zoeken bij {}. Doe het nu opnieuw.", "{} may send this search to {}. Now do it again.", self.form, self.host));
+        }
         crate::sources::near::permit(&self.asker, &self.host, self.found)?;
         Ok(tr_format!("{} mag lezen van {}. Doe het nu opnieuw.", "{} may read from {}. Now do it again.", self.form, self.host))
     }
 
     pub fn refused(&self) -> String {
         no_longer_waiting(&self.asker.key, &self.host);
+        if self.post.is_some() {
+            return tr_format!("Niet toegestaan: {} stuurt geen zoekvraag naar {}.", "Not allowed: {} will not send this search to {}.", self.form, self.host);
+        }
         tr_format!("Niet toegestaan: {} leest niet van {}. Doe je het opnieuw, dan komt de vraag terug.", "Not allowed: {} does not read from {}. If you do it again, the question comes back.", self.form, self.host)
     }
 
     pub fn says(&self) -> String {
+        if let Some((_, post)) = &self.post {
+            return format!("{} ({}) · {} {}?\n{post}\n{}", self.form, self.asker.whence, tr("Deze zoekvraag sturen naar", "Send this search to"), self.host,
+                tr("Je ja geldt op deze computer voor dit formulier en deze host tot de zoekvraag verandert.", "Your yes applies on this computer to this form and host until the search changes."));
+        }
         format!("{} ({}) {} {}. {} {}. {}", self.form, self.asker.whence, tr("wil lezen van", "wants to read from"), self.host, tr("Dat is een adres", "That is an address"), place(self.found),
             tr("Je ja geldt alleen voor deze bron, zoals hij nu is, en voor deze host. Het blijft op deze computer.", "Your yes holds only for this source as it is now, and for this host. It stays on this computer."))
     }
+}
+
+pub(crate) fn ask_to_post(form: String, asker: Asker, host: String, address: String, description: String) -> String {
+    let says = format!("{form} · {host} · {}", tr("Zoekvraag nog niet verstuurd. Geef zelf toestemming in het venster of met GIS_FORM_ALLOW.", "Search not sent. Give permission in the window or with GIS_FORM_ALLOW."));
+    ask(Waiting { form, asker, host, found: Nearness::Internet, post: Some((address, description)) });
+    says
+}
+
+fn ask(waiting: Waiting) {
+    {
+        let mut all = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|earlier| earlier.asker.key != waiting.asker.key || earlier.host != waiting.host);
+        all.push(waiting);
+    }
+    NOT_ON_SCREEN.store(true, Ordering::SeqCst);
+    crate::panel::asks();
 }
 
 static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
@@ -225,14 +256,7 @@ impl Routes {
         let whose = tr_format!("{form}{from} · {host} is een adres {}", "{form}{from} · {host} is an address {}", place(found));
         match (found, &self.reader) {
             (Nearness::OwnNetwork | Nearness::ThisComputer, Some(asker)) if found == Nearness::OwnNetwork || asker.made_here => {
-                let waiting = Waiting { form: form.clone(), asker: asker.clone(), host: host.clone(), found };
-                {
-                    let mut all = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
-                    all.retain(|earlier| earlier.asker.key != asker.key || earlier.host != host);
-                    all.push(waiting);
-                }
-                NOT_ON_SCREEN.store(true, Ordering::SeqCst);
-                crate::panel::asks();
+                ask(Waiting { form: form.clone(), asker: asker.clone(), host: host.clone(), found, post: None });
                 Error::asks_for_a_yes(format!("{whose}. {}", tr("Er is niets opgevraagd. Mag dit formulier daar lezen? Dat zeg je zelf, in het venster met de vraag. GIS_FORM_ALLOW opent het.", "Nothing was requested. May this form read there? You say so yourself, in the window with the question. GIS_FORM_ALLOW opens it.")))
             }
             (Nearness::ThisComputer, Some(_)) => format!("{whose}. {}", tr("Er is niets opgevraagd. Dat mag alleen een formulier dat je zelf op deze computer maakte (GIS_FORM_DRAFT ADDRESS=…).", "Nothing was requested. Only a form you made yourself on this computer (GIS_FORM_DRAFT ADDRESS=…) may do that.")).into(),
