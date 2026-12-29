@@ -11,6 +11,7 @@ use ocs_plugin_api::dialog::{DialogValue, PanelDef, TextStyle};
 use ocs_plugin_api::host::{HostApi, HostNotification, PluginRequestSender};
 use ocs_plugin_api::ipc::protocol::PluginRequest;
 
+use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::store;
 use crate::things::change::Question;
@@ -90,6 +91,12 @@ pub fn made(host: Option<&mut dyn HostApi>, style: TextStyle, text: String) {
         panel.message = Some((style, text));
     }
     redraw(host);
+}
+
+pub fn asks() {
+    if crate::settings::things() {
+        redraw(None);
+    }
 }
 
 fn redraw(host: Option<&mut dyn HostApi>) {
@@ -178,7 +185,7 @@ where
     std::thread::spawn(move || {
         crate::things::this_thread_heeds(Some(cancel.clone()));
         let stop = cancel.clone();
-        let cancelled = move || stop.load(Ordering::SeqCst);
+        let cancelled = move || stop.load(Ordering::SeqCst) || crate::bridge::works_for_a_closed_drawing();
         let apply = work(&cancelled);
         {
             let mut panel = PANEL.lock().unwrap();
@@ -188,6 +195,7 @@ where
             panel.busy = None;
             apply(&mut panel);
         }
+        routes::questions_are_on_screen();
         redraw(None);
         changed();
     });
@@ -396,6 +404,19 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
                 },
             });
             if for_address { Next::Redraw } else { Next::Count }
+        }
+        (other, "click") if other.starts_with(routes::ALLOWS) => {
+            let asked = routes::waiting_for_a_yes().into_iter().find(|asked| asked.button(routes::ALLOWS) == other);
+            panel.message = asked.map(|asked| match asked.allowed() {
+                Ok(says) => (TextStyle::Success, says),
+                Err(e) => (TextStyle::Danger, e),
+            });
+            Next::Redraw
+        }
+        (other, "click") if other.starts_with(routes::REFUSES) => {
+            let asked = routes::waiting_for_a_yes().into_iter().find(|asked| asked.button(routes::REFUSES) == other);
+            panel.message = asked.map(|asked| (TextStyle::Success, asked.refused()));
+            Next::Redraw
         }
         ("cancel", "click") if !panel.writing => {
             panel.cancel.store(true, Ordering::SeqCst);

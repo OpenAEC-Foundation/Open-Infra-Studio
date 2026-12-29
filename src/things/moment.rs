@@ -210,8 +210,12 @@ pub fn by_pattern(text: &str, pattern: &str) -> Option<String> {
     FOUR_DIGITS.contains(&year).then(|| written(moment))
 }
 
+fn known_patterns() -> impl Iterator<Item = String> {
+    DAYS.iter().flat_map(|day| CLOCKS.iter().map(move |clock| format!("{day}{clock}")))
+}
+
 fn only_pattern(seen: &[&str]) -> Option<DateFrom> {
-    let mut fitting = DAYS.iter().flat_map(|day| CLOCKS.iter().map(move |clock| format!("{day}{clock}"))).filter(|pattern| seen.iter().all(|text| by_pattern(text, pattern).is_some()));
+    let mut fitting = known_patterns().filter(|pattern| seen.iter().all(|text| by_pattern(text, pattern).is_some()));
     let first = fitting.next()?;
     fitting.next().is_none().then_some(DateFrom::Pattern(first))
 }
@@ -228,6 +232,23 @@ pub fn guess(seen: &[serde_json::Value]) -> Option<DateFrom> {
     } else {
         only_pattern(&seen.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>().filter(|texts| !texts.is_empty())?)
     }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Shown {
+    OnlyThisWay,
+    AnotherWayToo(String),
+    NotThisWay,
+}
+
+pub fn shown_by(seen: &[serde_json::Value], date: &DateFrom) -> Shown {
+    let DateFrom::Pattern(pattern) = date else {
+        return if guess(seen).as_ref() == Some(date) { Shown::OnlyThisWay } else { Shown::NotThisWay };
+    };
+    let Some(texts) = seen.iter().map(serde_json::Value::as_str).collect::<Option<Vec<_>>>().filter(|texts| !texts.is_empty()) else { return Shown::NotThisWay };
+    let read = |pattern: &str| texts.iter().map(|text| by_pattern(text, pattern)).collect::<Option<Vec<_>>>();
+    let Some(ours) = read(pattern) else { return Shown::NotThisWay };
+    known_patterns().find(|other| read(other).is_some_and(|theirs| theirs != ours)).map_or(Shown::OnlyThisWay, Shown::AnotherWayToo)
 }
 
 pub fn for_people(text: &str, language: &str) -> String {

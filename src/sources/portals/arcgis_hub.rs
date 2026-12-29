@@ -8,18 +8,18 @@ use crate::sources::recognise;
 pub struct Reader;
 
 impl Portal for Reader {
-    fn search(&self, address: &str, words: &[String]) -> Option<Listing> {
-        hub(&origin(address)?, words)
+    fn search(&self, caller: &Caller, address: &str, words: &[String]) -> Option<Listing> {
+        hub(caller, &origin(address)?, words)
     }
 
-    fn dataset(&self, address: &str, _: &Answer) -> Option<Listing> {
-        hub_dataset(address)
+    fn dataset(&self, caller: &Caller, address: &str, _: &Answer) -> Option<Listing> {
+        hub_dataset(caller, address)
     }
 }
 
-fn hub(origin: &str, words: &[String]) -> Option<Listing> {
+fn hub(caller: &Caller, origin: &str, words: &[String]) -> Option<Listing> {
     let url = format!("{origin}/api/search/v1/collections/all/items?limit={SHOWN}{}", asked(words, "q"));
-    let json = Caller::GUESSING.get_json(&url).ok()?;
+    let json = caller.get_json(&url).ok()?;
     let features = json["features"].as_array()?;
     let entries = features.iter().map(|f| {
         let p = &f["properties"];
@@ -37,7 +37,7 @@ fn hub(origin: &str, words: &[String]) -> Option<Listing> {
     Some(Listing { matched: json["numberMatched"].as_u64(), entries, ..Listing::default() })
 }
 
-fn hub_dataset(address: &str) -> Option<Listing> {
+fn hub_dataset(caller: &Caller, address: &str) -> Option<Listing> {
     let named = recognise::decoded(segment_after(address, "/datasets/")?);
     let origin = origin(address)?;
     let by_id = named.get(..32).is_some_and(|start| start.chars().all(|c| c.is_ascii_hexdigit()));
@@ -47,7 +47,7 @@ fn hub_dataset(address: &str) -> Option<Listing> {
         (false, _) => format!("filter%5Bslug%5D={}", http::encode(&named)),
     };
     let asked = format!("{origin}/api/v3/datasets?{filter}");
-    let json = Caller::GUESSING.get_json(&asked).ok()?;
+    let json = caller.get_json(&asked).ok()?;
     let attributes = &json["data"].as_array()?.first()?["attributes"];
     let entries = attributes["url"].as_str().map(|url| vec![resource(url, attributes["type"].as_str().unwrap_or_default())]).unwrap_or_default();
     let about = json!({

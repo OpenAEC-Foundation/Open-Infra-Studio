@@ -10,11 +10,11 @@ pub struct Reader;
 const PLACED: &[&str] = &["point", "multipoint", "line", "multiline", "polygon", "multipolygon", "location"];
 
 impl Portal for Reader {
-    fn search(&self, address: &str, words: &[String]) -> Option<Listing> {
+    fn search(&self, caller: &Caller, address: &str, words: &[String]) -> Option<Listing> {
         let origin = origin(address)?;
         let host = origin.split("://").nth(1)?;
         let asked = [("domains", host.to_owned()), ("only", "dataset".into()), ("limit", SHOWN.to_string()), ("q", words.join(" "))];
-        let json = Caller::GUESSING.get_json(&http::with_params(&format!("{origin}/api/catalog/v1"), &asked)).ok()?;
+        let json = caller.get_json(&http::with_params(&format!("{origin}/api/catalog/v1"), &asked)).ok()?;
         let entries = json["results"].as_array()?.iter().filter_map(|found| {
             let dataset = &found["resource"];
             let page = format!("{origin}/d/{}", dataset["id"].as_str()?);
@@ -25,14 +25,14 @@ impl Portal for Reader {
         Some(Listing { matched: json["resultSetSize"].as_u64(), entries, ..Listing::default() })
     }
 
-    fn dataset(&self, address: &str, answer: &Answer) -> Option<Listing> {
+    fn dataset(&self, caller: &Caller, address: &str, answer: &Answer) -> Option<Listing> {
         let described = |json: &Json| json["viewType"].is_string() && json["id"].is_string();
         let origin = origin(address)?;
         let json = if described(answer.json) {
             answer.json.clone()
         } else {
             let id = address.split(['?', '#']).next()?.rsplit('/').find(|step| step.len() == 9 && step.as_bytes()[4] == b'-')?;
-            Caller::GUESSING.get_json(&format!("{origin}/api/views/{id}.json")).ok().filter(described)?
+            caller.get_json(&format!("{origin}/api/views/{id}.json")).ok().filter(described)?
         };
         let page = format!("{origin}/d/{}", json["id"].as_str()?);
         let licence = [("license", said(json["license"]["name"].as_str())), ("license_url", said(json["license"]["termsLink"].as_str()))];

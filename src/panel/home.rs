@@ -10,6 +10,7 @@ use super::{redraw, spawn, Apply, Panel, PANEL};
 use crate::sources::draft;
 use crate::bridge::{self, Target};
 use crate::first_look::{content_of, FirstLook, FirstLooks};
+use crate::gis::globe;
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area};
@@ -36,7 +37,7 @@ pub fn areas(panel: &Panel) -> usize {
 
 fn covers(coverage: Option<[f64; 4]>, site: Option<[f64; 4]>) -> bool {
     match (coverage, site) {
-        (Some(c), Some(s)) => c[0] <= s[2] && s[0] <= c[2] && c[1] <= s[3] && s[1] <= c[3],
+        (Some(c), Some(s)) => globe::meet(c, s),
         _ => true,
     }
 }

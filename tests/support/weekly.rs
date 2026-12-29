@@ -121,17 +121,17 @@ impl Probe {
             ("skipped", "Excluded".into())
         } else if let Ok((mode, url)) = self.request() {
             let caller = Caller::ANONYMOUS;
-            let agent: Agent = Agent::config_builder().user_agent("GIS client").http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into();
+            let config = Agent::config_builder().user_agent("GIS client").http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build();
             let blocked = Cell::new(false);
-            let answer = caller.once(&url, Asking::Service, &|at, _| {
+            let answer = caller.once(&url, Asking::Service, &|up_to, at, _| {
                 if hostname(at) != host || excluded(&host, at) || (self.url.starts_with("https:") && !at.starts_with("https:")) {
                     blocked.set(true);
                     return Err(ureq::Error::Other("destination not offered".into()));
                 }
                 if let Some(start) = since.get() { std::thread::sleep(Duration::from_secs(1).saturating_sub(start.elapsed())); }
                 since.set(Some(Instant::now()));
-                let request = agent.get(at);
+                let request = agent_that_reaches(up_to, config.clone()).get(at);
                 if mode == "file" { request.header("Range", "bytes=0-4095").call() } else { request.call() }
             }).and_then(|response| caller.read(response, Some(if mode == "file" { 4096 } else { 2 << 20 })));
             match answer {
@@ -269,7 +269,7 @@ fn the_catalogue_accepts_a_map_or_its_layers_but_never_an_error_page() {
     for (kind, mode, fixture) in [("xyz", "image", "tile.png"), ("xyz", "tile grid", "arcgis.json"), ("wms", "layers", "wms.xml"),
         ("wfs", "layers", "wfs.xml"), ("wmts", "layers", "wmts.xml")] {
         probe.kind = kind.into();
-        let check = |file| probe.check(mode, Fetched { body: std::fs::read(Path::new("tests/fixtures/catalogue-health").join(file)).unwrap(),
+        let check = |file| probe.check(mode, Fetched { status: 200, retry_after: None, body: std::fs::read(Path::new("tests/fixtures/catalogue-health").join(file)).unwrap(),
             url: probe.url.clone(), content_crs: None, content_type: String::new() }).0;
         assert_eq!(check(fixture), "works", "{fixture}");
         assert_eq!(check("exception.xml"), "failed");

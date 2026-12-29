@@ -1,8 +1,7 @@
 use roxmltree::{Document, Node};
 
 use super::file;
-use crate::gis::crs;
-use crate::gis::http;
+use crate::gis::{crs, globe, http};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 
@@ -123,7 +122,7 @@ fn walk(server: &Server, url: &str, area: Option<[f64; 4]>, depth: usize, first:
     let placed = feed.entries.iter().any(|e| e.around.is_some());
     for entry in &feed.entries {
         match (area, entry.around) {
-            (Some(a), Some(b)) if !meets(a, b) => continue,
+            (Some(a), Some(b)) if !globe::meet(a, b) => continue,
             (Some(_), None) if placed => {
                 said.push(format!("{}: {}", tr("Zegt niet waar het ligt en is overgeslagen", "Does not say where it lies and was skipped"), entry.title));
                 continue;

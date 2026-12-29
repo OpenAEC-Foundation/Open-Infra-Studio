@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::gis::crs::{Placement, Transformer};
+use crate::gis::globe;
 use crate::gis::http::Caller;
 use crate::gis::raster::{self, Laid, PlacedImage};
 use crate::gis::site::{envelope, Site};
@@ -442,9 +443,9 @@ pub struct Offer {
 pub fn covering(lonlat: [f64; 4]) -> Vec<Offer> {
     let mut found: Vec<Offer> = forms()
         .into_iter()
-        .filter(|f| f.coverage.as_ref().is_none_or(|c| c.bbox[0] <= lonlat[2] && c.bbox[2] >= lonlat[0] && c.bbox[1] <= lonlat[3] && c.bbox[3] >= lonlat[1]))
+        .filter(|f| f.coverage.as_ref().is_none_or(|c| globe::meet(c.bbox, lonlat)))
         .map(|f| Offer {
-            covers: f.coverage.as_ref().is_some_and(|c| c.bbox[0] <= lonlat[0] && c.bbox[1] <= lonlat[1] && c.bbox[2] >= lonlat[2] && c.bbox[3] >= lonlat[3]),
+            covers: f.coverage.as_ref().is_some_and(|c| globe::holds(c.bbox, lonlat)),
             name: f.called("en").to_owned(),
             subject: f.subject.map(|s| serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()),
             attribution: f.credit(),

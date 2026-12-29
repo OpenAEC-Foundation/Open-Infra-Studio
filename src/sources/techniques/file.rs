@@ -10,13 +10,14 @@ use serde_json::{json, Map, Value as Json};
 use super::geopackage::{Package, RemoteLayer, Stop, Table};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::files;
+use crate::gis::globe;
 use crate::gis::http::{self, Standing};
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, flat};
 use crate::sources::form::Filter;
-use crate::sources::sheets::Index;
+use crate::sources::find::{is_not_there_yet, Finder, Patience};
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
 use crate::sources::{gml, meaning, recognise};
@@ -201,7 +202,7 @@ fn unreadable(head: &[u8]) -> Option<String> {
     Some(what.to_owned())
 }
 
-pub(super) fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     hex::encode(&ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref()[..12])
 }
 
@@ -318,7 +319,17 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     }
     let headers = known.as_ref().map(|about| since(&about.etag, &about.modified)).unwrap_or_default();
     let partial = folder.join("download.part");
-    let got = server.download(&url, &headers, &partial, is_package(&url).then_some(FETCHED_UNASKED))?;
+    let mut patience = Patience::for_the_file(server.form);
+    let got = loop {
+        match (server.download(&url, &headers, &partial, is_package(&url).then_some(FETCHED_UNASKED)), &mut patience) {
+            (Err(fault), Some(patience)) if is_not_there_yet(&fault) => {
+                if !patience.waits(server, fault.come_back())? {
+                    return Err(fault);
+                }
+            }
+            (got, _) => break got?,
+        }
+    };
     let beside_it = |kind: &str, known: Option<&About>| match kind {
         "shp" => fetch_companions(server, [&url, &got.from], &folder, &known.map(|a| a.companions.clone()).unwrap_or_default(), got.unchanged),
         _ => Ok(BTreeMap::new()),
@@ -362,9 +373,9 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let _ = std::fs::remove_dir_all(folder.join("unpacked"));
     let file = format!("data.{kind}");
     std::fs::rename(&partial, folder.join(&file)).map_err(fault)?;
-    let from = if got.from == url { got.from } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
+    let from = if got.from == url { server.caller().to_be_kept(&url) } else { got.from.split(['?', '#']).next().unwrap_or_default().to_owned() };
     let about = About {
-        url: server.caller().without_key(&url),
+        url: server.caller().to_be_kept(&url),
         from,
         at: now(),
         size: got.size,
@@ -498,7 +509,7 @@ fn layers_called(server: &Server, url: &str) -> Result<(Copy, Vec<Layer>, String
                     found.push(Layer { name: name.clone(), path: path.clone(), table: None });
                 }
             }
-            Ok((Copy::of_taken(server.caller().without_key(url), &taken), found, taken.said))
+            Ok((Copy::of_taken(server.caller().to_be_kept(url), &taken), found, taken.said))
         }
         zipped::Source::Other(copy) => {
             copy.readable()?;
@@ -587,13 +598,55 @@ fn extent(coordinates: &Json, into: &mut Option<[f64; 4]>) {
     items.iter().for_each(|item| extent(item, into));
 }
 
-fn around_the_first(sample: &[Json]) -> Option<[f64; 4]> {
-    let boxes: Vec<[f64; 4]> = sample.iter().filter_map(|feature| bounds(&feature["geometry"])).collect();
-    let first = *boxes.first()?;
+fn nearest_to_the_first(sample: &[Json]) -> Vec<&Json> {
+    let mut placed: Vec<([f64; 4], &Json)> = sample.iter().filter_map(|feature| Some((bounds(&feature["geometry"])?, &feature["geometry"]))).collect();
+    let Some((first, _)) = placed.first().copied() else { return Vec::new() };
     let reach = |b: &[f64; 4]| [first[0] - b[0], first[1] - b[1], b[2] - first[2], b[3] - first[3]].into_iter().fold(0.0, f64::max);
-    let mut nearest = boxes;
-    nearest.sort_by(|a, b| reach(a).total_cmp(&reach(b)));
-    nearest.into_iter().take(ENOUGH_FOR_A_SAMPLE).reduce(around_both)
+    placed.sort_by(|(a, _), (b, _)| reach(a).total_cmp(&reach(b)));
+    placed.into_iter().take(ENOUGH_FOR_A_SAMPLE).map(|(_, geometry)| geometry).collect()
+}
+
+struct Extent<'a> {
+    code: &'a str,
+    north_first: bool,
+    plane: Option<[f64; 4]>,
+    globe: Option<globe::Around>,
+}
+
+impl<'a> Extent<'a> {
+    fn of(code: &'a str, north_first: bool) -> Extent<'a> {
+        Extent { code, north_first, plane: None, globe: crs::is_geographic(code).then(globe::Around::default) }
+    }
+
+    fn take(&mut self, geometry: &Json) {
+        match &mut self.globe {
+            Some(globe) => each_point(geometry, &mut |[x, y]| globe.point(if self.north_first { [y, x] } else { [x, y] })),
+            None => if let Some(b) = bounds(geometry) {
+                self.plane = Some(self.plane.map_or(b, |a| around_both(a, b)));
+            },
+        }
+    }
+
+    fn lonlat(self) -> Option<[f64; 4]> {
+        match self.globe {
+            Some(globe) => in_degrees(globe.tightest()?, self.code, false),
+            None => in_degrees(self.plane?, self.code, self.north_first),
+        }
+    }
+}
+
+fn each_point(geometry: &Json, each: &mut dyn FnMut([f64; 2])) {
+    fn within(coordinates: &Json, each: &mut dyn FnMut([f64; 2])) {
+        let Some(items) = coordinates.as_array() else { return };
+        match items.first().and_then(Json::as_f64).zip(items.get(1).and_then(Json::as_f64)) {
+            Some((x, y)) => each([x, y]),
+            None => items.iter().for_each(|item| within(item, each)),
+        }
+    }
+    within(&geometry["coordinates"], each);
+    for part in geometry["geometries"].as_array().into_iter().flatten() {
+        each_point(part, each);
+    }
 }
 
 pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
@@ -1088,7 +1141,12 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let first = listed_here(server, None)?.map(first_of).transpose()?;
+        let alone = !server.form.find.is_empty() && !Finder::stated(server.form, "").depends_on_the_area();
+        let first = match listed_here(server, None)? {
+            Some(listed) => Some(first_of(listed)?),
+            None if alone => found_here(server)?.and_then(|found| found.into_iter().next()),
+            None => None,
+        };
         let url = first.as_ref().unwrap_or(&server.form.url);
         let size = server.caller().content_length(url).ok();
         let cached = std::fs::read(folder_of(server, url).join(ABOUT)).is_ok();
@@ -1114,7 +1172,7 @@ impl Technique for Reader {
         if let Some(first) = listed_here(server, server.area.as_ref())?.map(first_of).transpose()? {
             return Ok(Offered { count: None, extent: None, ..described(server, &first)? });
         }
-        let Some(first) = sheets_here(server)? else {
+        let Some(first) = found_here(server)? else {
             let described = described(server, &server.form.url)?;
             return Ok(Offered { name: asked.unwrap_or_else(|| described.name.clone()), ..described });
         };
@@ -1141,7 +1199,7 @@ impl Technique for Reader {
             return Ok(Box::new(first?));
         }
         let mut several = several(server, &files_here(server)?)?;
-        several.whole = server.form.sheets.is_none() && several.parts.iter().all(|part| matches!(part, Delivered::Whole(_)));
+        several.whole = !Finder::stated(server.form, "").depends_on_the_area() && several.parts.iter().all(|part| matches!(part, Delivered::Whole(_)));
         Ok(Box::new(several))
     }
 
@@ -1188,7 +1246,7 @@ fn not_too_many(files: Vec<String>) -> Result<Vec<String>, Fault> {
 }
 
 fn files_here(server: &Server) -> Result<Vec<String>, Fault> {
-    let files = sheets_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
+    let files = found_here(server)?.unwrap_or_else(|| vec![server.form.url.clone()]);
     if files.is_empty() {
         return Err(names_no_file());
     }
@@ -1210,11 +1268,11 @@ fn first_of(listed: listing::Here) -> Result<String, Fault> {
 fn in_degrees(b: [f64; 4], code: &str, north_first: bool) -> Option<[f64; 4]> {
     let t = Transformer::new(code, "EPSG:4326").ok()?;
     let flip = |p: [f64; 2]| if north_first { [p[1], p[0]] } else { p };
-    let corners: Vec<[f64; 2]> = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].into_iter().filter_map(|p| t.probe(flip(p)).ok()).collect();
-    (corners.len() == 4).then(|| [
-        corners.iter().map(|p| p[0]).fold(f64::MAX, f64::min), corners.iter().map(|p| p[1]).fold(f64::MAX, f64::min),
-        corners.iter().map(|p| p[0]).fold(f64::MIN, f64::max), corners.iter().map(|p| p[1]).fold(f64::MIN, f64::max),
-    ])
+    let mut around = globe::Around::default();
+    for corner in [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]] {
+        around.point(t.probe(flip(corner)).ok()?);
+    }
+    around.tightest()
 }
 
 fn listed(table: &Table, size: u64) -> Offered {
@@ -1240,10 +1298,16 @@ pub(super) fn offered(server: &Server, url: &str, named: impl Fn(&str) -> String
     Ok(found.into_iter().map(|l| Offered { title: named(&l.name), name: named(&l.name), size: Some(copy.about.size), said: said.clone(), ..Offered::default() }).collect())
 }
 
-fn sheets_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
-    let Some(sheets) = &server.form.sheets else { return Ok(None) };
-    let area = server.area.clone().or_else(|| sample_of(server)).ok_or_else(|| tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area."))?;
-    Index::seen_in(&area.crs).touching(server, sheets, area.bbox).map(|links| Some(links.into_iter().map(|link| link.url).collect()))
+fn found_here(server: &Server) -> Result<Option<Vec<String>>, Fault> {
+    if server.form.find.is_empty() {
+        return Ok(None);
+    }
+    let area = server.area.clone().or_else(|| sample_of(server));
+    let mut finder = Finder::stated(server.form, area.as_ref().map_or("", |area| &area.crs));
+    if area.is_none() && finder.depends_on_the_area() {
+        return Err(tr("Een index van bestanden levert per gebied; geef een gebied.", "An index of files delivers per area; give an area.").into());
+    }
+    finder.touching(server, area.map_or([0.0; 4], |area| area.bbox)).map(|found| Some(found.into_iter().map(|one| one.url).collect()))
 }
 
 enum Delivered<'a> {
@@ -1496,23 +1560,24 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     }
     let opening = openings(server, url)?.into_iter().next().ok_or_else(|| tr("geen bestand dat we kunnen lezen", "not a file we can read"))?;
     let code = opening.crs()?;
-    let (mut sample, mut count, mut bbox) = (Vec::new(), 0u64, None);
+    let mut whole = Extent::of(&code, opening.opened.north_first);
+    let (mut sample, mut count) = (Vec::new(), 0u64);
     read(&opening.opened.source, None, &|| server.cancelled(), &mut |feature| {
         count += 1;
-        if let Some(b) = bounds(&feature["geometry"]) {
-            let a = bbox.get_or_insert(b);
-            *a = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
-        }
+        whole.take(&feature["geometry"]);
         if sample.len() < SAMPLED {
             sample.push(feature);
         }
         true
     })?;
+    let extent = whole.lonlat();
+    let mut near = Extent::of(&code, opening.opened.north_first);
+    nearest_to_the_first(&sample).into_iter().for_each(|geometry| near.take(geometry));
     Ok(Offered {
         name: opening.layer.name.clone(),
         title: opening.layer.name.clone(),
-        extent: bbox.and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
-        objects_in: around_the_first(&sample).and_then(|b| in_degrees(b, &code, opening.opened.north_first)),
+        extent,
+        objects_in: near.lonlat(),
         crs: vec![code.clone()],
         storage: Some(code),
         fields: fields(&sample),

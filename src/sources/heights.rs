@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::datum::Datum;
 use crate::gis::terrain::Grid;
 use crate::gis::crs::{self, Transformer, XY};
+use crate::gis::globe;
 use crate::gis::site::envelope;
 use crate::lang::{tr, tr_format};
 use crate::sources::detail::{size, strips, Detail, Unit, Why};
@@ -1135,19 +1136,15 @@ pub struct Offer {
     pub own: bool,
 }
 
-fn inside(outer: [f64; 4], inner: [f64; 4]) -> bool {
-    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
-}
-
 pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
     let own: BTreeSet<String> = store::list().into_iter().filter(|k| k.own && k.finished()).map(|k| k.id).collect();
     let mut found: Vec<(Form, Offer)> = Vec::new();
     for form in forms() {
         let covers = match &form.coverage {
-            Some(c) => inside(c.bbox, lonlat),
+            Some(c) => globe::holds(c.bbox, lonlat),
             None => false,
         };
-        if form.coverage.as_ref().is_some_and(|c| !(c.bbox[0] <= lonlat[2] && c.bbox[2] >= lonlat[0] && c.bbox[1] <= lonlat[3] && c.bbox[3] >= lonlat[1])) {
+        if form.coverage.as_ref().is_some_and(|c| !globe::meet(c.bbox, lonlat)) {
             continue;
         }
         if form.countries == ["NL"] && !own.contains(&form.id) && !crs::touches_netherlands(lonlat) {

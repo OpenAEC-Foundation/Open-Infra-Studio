@@ -11,7 +11,8 @@ use super::form::Measurement;
 use super::meaning;
 use super::propose;
 use super::strict::Judged;
-use crate::gis::crs::Transformer;
+use crate::gis::crs::{self, Transformer};
+use crate::gis::globe;
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::things::kinds::{Kind, ValueType};
@@ -420,7 +421,8 @@ impl Look<'_> {
 
     fn whole_box(&self, crs: &str) -> Option<[f64; 4]> {
         let extent = self.offered.extent.or(self.form.coverage.as_ref().map(|c| c.bbox)).unwrap_or(WORLD);
-        Transformer::new("EPSG:4326", crs).and_then(|t| envelope(with_its_edge(extent), &t)).ok()
+        let extent = with_its_edge(if crs::is_geographic(crs) || crs::is_web_mercator(crs) { globe::span(extent) } else { globe::unrolled(extent) });
+        Transformer::new("EPSG:4326", crs).and_then(|t| envelope(extent, &t)).ok()
     }
 
     fn left_out_of_the_layer(&self) -> Result<Option<LeftOut>, Fault> {

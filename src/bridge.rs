@@ -52,6 +52,16 @@ impl Target {
     pub fn opened(&self) -> OpenedDrawing {
         OpenedDrawing(Arc::downgrade(&self.sender))
     }
+
+    fn is_closed(&self) -> bool {
+        CLOSED_WHILE_WORKING.lock().unwrap().contains(&self.opened())
+    }
+}
+
+static CLOSED_WHILE_WORKING: Mutex<Vec<OpenedDrawing>> = Mutex::new(Vec::new());
+
+pub(crate) fn works_for_a_closed_drawing() -> bool {
+    COMMAND_CONTEXT.with(|context| context.borrow().as_ref().and_then(|context| context.target.as_ref()).is_some_and(Target::is_closed))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -785,6 +795,10 @@ pub fn drawing_closed(tab_id: u64) {
     let mut state = shared().lock().unwrap();
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
+        let sender: Arc<dyn PluginRequestSender> = sender;
+        let mut closed = CLOSED_WHILE_WORKING.lock().unwrap();
+        closed.retain(OpenedDrawing::is_open);
+        closed.push(OpenedDrawing(Arc::downgrade(&sender)));
     }
     state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
@@ -1265,10 +1279,17 @@ pub fn scripted() -> bool {
 
 pub fn reply(ok: bool, msg: &str) {
     let data = crate::civiel::api::take();
+    let followed = crate::civiel::api::followed(&data);
+    followed.iter().for_each(|said| push_info(said));
+    let msg = &std::iter::once(msg).chain(followed.as_deref()).collect::<Vec<_>>().join(" ");
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
         crate::civiel::api::write(&reply, ok, msg, data);
+        if let Reply::Script(_) = reply {
+            crate::gis::routes::questions_are_on_screen();
+        }
     }
+    crate::typed::put_the_question_on_screen();
     crate::memory::give_back_when_quiet();
 }
 
