@@ -372,9 +372,23 @@ impl Earlier {
         Ok(recorded.into_iter().zip(now.into_iter().zip(pieces)).filter_map(|((record, _, print, _, drawn_on, drawn_as, asked), (now, piece))| {
             let (now, piece) = (now?, piece?);
             let mut old = Self { record, print, drawn_on, drawn_as, asked, now, piece, mine: false };
-            old.mine = old.reshaped() || old.relayered();
+            old.mine = if old.is_a_picture() { old.is_a_picture_moved_or_cut() } else { old.reshaped() || old.relayered() };
             Some(old)
         }).collect())
+    }
+
+    fn is_a_picture(&self) -> bool {
+        matches!(self.now, EntityType::RasterImage(_))
+    }
+
+    fn is_a_picture_moved_or_cut(&self) -> bool {
+        let mut as_placed = self.now.clone();
+        as_bright_as(&EntityType::RasterImage(Default::default()), std::slice::from_mut(&mut as_placed));
+        geometry_print(&as_placed) != self.print
+    }
+
+    fn imported_onto(&self) -> &str {
+        self.drawn_on.as_ref().filter(|_| self.is_a_picture()).unwrap_or(&self.piece.layer)
     }
 
     fn reshaped(&self) -> bool {
@@ -466,7 +480,7 @@ fn claim_older_looks(earlier: &mut [Earlier], arriving: &[Piece], delivery: &Del
         .filter_map(|(key, counted)| Some((key, counted.into_iter().max_by_key(|(scale, n)| (*n, *scale))?.0)))
         .collect();
     let forms: HashSet<Discriminant<EntityType>> = arriving.iter().map(|piece| piece.form).collect();
-    for old in earlier.iter_mut().filter(|old| old.drawn_as.is_none()) {
+    for old in earlier.iter_mut().filter(|old| old.drawn_as.is_none() && !old.is_a_picture()) {
         let own_pen = forms.contains(&old.piece.form) && !pens.contains(&(old.piece.form, old.piece.look.pen.as_str()));
         let own_scale = usual.get(&(old.record, old.piece.form)).is_some_and(|scale| *scale != old.piece.look.scale.to_bits())
             && !(mixes_scales && old.piece.look.scale == UNSCALED);
@@ -814,7 +828,7 @@ impl<'a> Rule<'a> {
 
     fn pair_identical(&mut self, at: usize, new: usize) {
         let (old, piece) = (&mut self.earlier[at], &self.arriving[new]);
-        old.mine |= old.drawn_on.is_none() && old.piece.layer != piece.layer && !(self.delivery.on_its_earlier_layer)(&old.now, &self.entities[new]);
+        old.mine |= !old.is_a_picture() && old.drawn_on.is_none() && old.piece.layer != piece.layer && !(self.delivery.on_its_earlier_layer)(&old.now, &self.entities[new]);
         let moved_by_source = old.piece.layer != piece.layer || old.print != piece.print;
         (self.old[at], self.new[new]) = if old.mine {
             (Old::Yours, New::Stands)
@@ -1026,7 +1040,7 @@ impl<'a> Rule<'a> {
         };
         asked != Some(false) && !self.silent_label(at) && (answered || self.varieties.iter().any(|(form, kind, layer)| {
             *form == old.piece.form && (kind.is_none() || old.piece.kind.is_none() || *kind == old.piece.kind.as_deref())
-                && (asked.is_some() && self.relation[at] == Relation::Same || *layer == old.piece.layer)
+                && (asked.is_some() && self.relation[at] == Relation::Same || *layer == old.imported_onto())
         }))
     }
 
@@ -1070,6 +1084,15 @@ impl<'a> Rule<'a> {
     }
 }
 
+fn as_bright_as(former: &EntityType, entities: &mut [EntityType]) {
+    let EntityType::RasterImage(former) = former else { return };
+    for entity in entities {
+        if let EntityType::RasterImage(picture) = entity {
+            (picture.brightness, picture.contrast) = (former.brightness, former.contrast);
+        }
+    }
+}
+
 fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityType> {
     let mut arriving = arriving.clone();
     crate::civiel::heights::keep_declared(now, &mut arriving);
@@ -1107,6 +1130,7 @@ pub(crate) struct Refreshed {
     pub(crate) uncertain: BTreeMap<String, usize>,
     pub(crate) incomplete: bool,
     pub(crate) older_maps: usize,
+    pub(crate) pictures_moved_to: Option<String>,
     pub(crate) unrecorded: BTreeMap<String, usize>,
     pub(crate) beside: Option<f64>,
     pub(crate) changed_beside_yours: Vec<String>,
@@ -1147,6 +1171,7 @@ impl Refreshed {
         self.without_contact_details += other.without_contact_details;
         self.incomplete |= other.incomplete;
         self.older_maps += other.older_maps;
+        self.pictures_moved_to = self.pictures_moved_to.take().or(other.pictures_moved_to);
         for (removal, count) in other.unrecorded {
             *self.unrecorded.entry(removal).or_default() += count;
         }
@@ -1231,6 +1256,10 @@ impl Refreshed {
                 "Ze staan allemaal {apart} naast dezelfde objecten van nu; waarschijnlijk zijn ze eerder met een andere omzetting geplaatst. Haal de oude import weg met GIS_IMPORT_REMOVE.",
                 "They all stand {apart} beside the same objects of now; they were probably placed earlier by another conversion. Take the old import out with GIS_IMPORT_REMOVE."
             ));
+        }
+        if let Some(layer) = &self.pictures_moved_to {
+            told.push(' ');
+            told.push_str(&tr_format!("Het beeld ligt weer op uw laag {layer}.", "The image is on your layer {layer} again."));
         }
         if self.older_maps > 0 {
             told.push(' ');
@@ -1440,6 +1469,15 @@ impl ImportLayers {
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 
+    fn move_pictures(&mut self, drawn: &[Handle], layer: &str) -> Result<(), String> {
+        self.unlock([layer.to_owned()])?;
+        let pictures = entities(drawn)?.into_iter().flatten().filter(|entity| matches!(entity, EntityType::RasterImage(_))).map(|mut picture| {
+            picture.common_mut().layer = layer.to_owned();
+            picture
+        });
+        update_entities(&self.label, pictures.collect()).map(drop)
+    }
+
     fn refresh_entities(&mut self, mut entities: Vec<EntityType>, delivery: &Delivery, rollback_label: Option<&str>) -> Result<Refreshed, String> {
         let source = self.group.as_deref().unwrap_or_default().trim().to_owned();
         let judged = Judged::of(&source, &entities, delivery)?;
@@ -1453,6 +1491,11 @@ impl ImportLayers {
                 crate::civiel::heights::keep_declared(now, entity);
             }
         }
+        let picture_that_leaves = judged.earlier.iter().zip(&judged.decision.old).rev().find(|(old, fate)| fate.leaves() && old.is_a_picture()).map(|(old, _)| old);
+        let own_layer = picture_that_leaves.and_then(|former| {
+            as_bright_as(&former.now, &mut entities);
+            former.relayered().then(|| former.now.common().layer.clone())
+        });
         let standing: Vec<Option<&EntityType>> = judged.decision.new.iter().zip(&judged.decision.stands).map(|(new, stands)| now.get(&(*stands).filter(|_| *new == New::Stands)?).copied()).collect();
         crate::identity::join_standing(&mut entities, &standing, now.values().copied());
         let shared: HashSet<Handle> = judged.imports.iter().flat_map(ImportRecord::shared_handles).collect();
@@ -1468,8 +1511,13 @@ impl ImportLayers {
         if !new.is_empty() || !originals.is_empty() {
             refreshed.drawn = self.replace_originals(&originals, |layers| layers.write_entities_inner(new, rollback_label))?;
         }
+        if let Some(layer) = own_layer {
+            self.move_pictures(&refreshed.drawn, &layer)?;
+            refreshed.pictures_moved_to = Some(layer);
+        }
         let mut drawn = refreshed.drawn.iter().copied();
         refreshed.placed = decision.new.iter().zip(&decision.stands).filter_map(|(new, stands)| if *new == New::Stands { *stands } else { drawn.next() }).collect();
+        crate::read_back::stands(&refreshed.placed);
         refreshed.updated = updates.len();
         let looks: HashMap<Handle, String> = updates.iter().map(|entity| (entity.common().handle, Look::of(entity).written())).collect();
         if !updates.is_empty() {

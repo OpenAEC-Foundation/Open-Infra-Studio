@@ -237,7 +237,7 @@ impl PlanningPage {
                 let (site, data, source) =
                     (site.clone().unwrap(), data.clone(), self.source.clone());
                 let target = target.clone().unwrap();
-                self.run = Some(Job::spawn(
+                self.run = Some(Job::drawing(
                     tr("Plan plaatsen…", "Placing plan…"),
                     move |progress| {
                         bridge::with_command_context(target, Some(site.clone()), None, || {
@@ -275,7 +275,7 @@ impl PlanningPage {
                     let target = target.clone().unwrap();
                     let path = PathBuf::from(self.path.trim().trim_matches('"'));
                     self.message = None;
-                    self.run = Some(Job::spawn(
+                    self.run = Some(Job::drawing(
                         tr("GML importeren…", "Importing GML…"),
                         move |progress| {
                             bridge::with_command_context(target, Some(site.clone()), None, || {

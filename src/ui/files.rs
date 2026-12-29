@@ -467,18 +467,18 @@ impl FilesPage {
                     if let (Some(description), Some(Ok(_))) = (&self.selected, &self.survey) {
                         let description = description.clone();
                         let chosen = self.chosen_crs.clone();
-                        self.run = Some(Job::spawn(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
+                        self.run = Some(Job::drawing(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
                             description.place_file(&site, &path, &d, chosen.as_deref())
                         }));
                     }
                 }
                 Some(x) => {
-                    self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
+                    self.run = Some(Job::drawing(tr("Terugzetten…", "Restoring…"), move |p| {
                         bestand::place_export(&site, &x, &o.layer, o.text_m, &name, p)
                     }));
                 }
                 None => {
-                    self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                    self.run = Some(Job::drawing(tr("Importeren…", "Importing…"), move |p| {
                         let reread = bestand::reread_in(&path, layer.as_deref(), &d, &o.crs)?;
                         bestand::place(&site, reread.as_ref().unwrap_or(&d), &o, &name, p)
                     }));

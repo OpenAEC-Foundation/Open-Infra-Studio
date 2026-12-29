@@ -12,6 +12,7 @@ use crate::geoexport::{self, LayerStyle};
 use crate::geoimport::{self, Export};
 use crate::gis::files::{self, FileData};
 use crate::gis::site::Site;
+use crate::gis::crs::XY;
 use crate::gis::vector;
 use crate::lang::tr;
 use crate::nlcs::{self, LayerSpec};
@@ -228,7 +229,23 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
     );
+    let outside = data.bounds().filter(|_| !opt.clip).and_then(|there| metres_outside(site, there, &*to_site));
+    let summary = outside.map_or(summary.clone(), |metres| format!("{summary} {}", said_of_the_distance(metres)));
     Ok(data.report(refreshed.tell(summary)))
+}
+
+fn metres_outside(site: &Site, [w, s, e, n]: [f64; 4], to_site: &dyn Fn(XY) -> Option<XY>) -> Option<f64> {
+    let corners = [[w, s], [e, s], [e, n], [w, n]].into_iter().map(to_site).collect::<Option<Vec<_>>>()?;
+    let there = corners.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |[w, s, e, n], [x, y]| [w.min(*x), s.min(*y), e.max(*x), n.max(*y)]);
+    let here = site.bbox();
+    let gap = |low: usize, high: usize| (there[low] - here[high]).max(here[low] - there[high]).max(0.0);
+    Some(gap(0, 2).hypot(gap(1, 3)) * site.crs_unit_in_metres()).filter(|metres| *metres >= 1.0)
+}
+
+fn said_of_the_distance(metres: f64) -> String {
+    const SHOWN_IN_METRES: f64 = 2_000.0;
+    let far = if metres < SHOWN_IN_METRES { format!("{metres:.0} m") } else { format!("{} km", crate::lang::grouped((metres / 1000.0).round(), 0)) };
+    crate::lang::tr_format!("Let op: dit ligt buiten je projectgebied, {far} ervandaan.", "Note: this lies outside your project area, {far} away.")
 }
 
 fn value_of(feat: &vector::Feature, split_by: Option<&str>) -> Option<String> {

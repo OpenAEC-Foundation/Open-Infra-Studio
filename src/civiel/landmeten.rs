@@ -963,17 +963,7 @@ fn symbol_block(name: &str) -> (String, String) {
 pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
     use ocs_plugin_api::host::TableOperation;
-    use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
     let (shape, block) = symbol_block(name);
-    let t = crate::bridge::target().ok_or_else(|| crate::lang::tr("geen tekening actief", "no drawing active").to_string())?;
-    let table = |op: TableOperation| -> Result<(), String> {
-        match t.sender.request(PluginRequest::TableOperation { operation: op }) {
-            Ok(PluginResponse::TableResult(Ok(_))) => Ok(()),
-            Ok(PluginResponse::TableResult(Err(e))) | Ok(PluginResponse::Error(e)) => Err(e),
-            Ok(other) => Err(format!("{other:?}")),
-            Err(e) => Err(e.to_string()),
-        }
-    };
     if !crate::bridge::block_exists(&block) {
         let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
         let geometry: Vec<EntityType> = symbol_shapes(&shape)
@@ -998,8 +988,8 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
             })
             .collect();
         let handles = crate::bridge::add_entities_handles(&format!("Open Infra: {block}"), geometry)?;
-        table(TableOperation::BlockCreate { name: block.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
-        table(TableOperation::BlockModify { name: block.clone(), description: None, explodable: None, scale_uniformly: Some(true) })?;
+        crate::bridge::change_table(TableOperation::BlockCreate { name: block.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
+        crate::bridge::change_table(TableOperation::BlockModify { name: block.clone(), description: None, explodable: None, scale_uniformly: Some(true) })?;
     }
     Ok(block)
 }

@@ -4,7 +4,6 @@ use std::process::{Command, Stdio};
 
 use ocs_plugin_api::host::codec::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter, EntityType, Handle};
 use ocs_plugin_api::host::TableOperation;
-use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use uuid::Uuid;
 
 use crate::bridge;
@@ -55,18 +54,11 @@ fn unknown(path: &Path) -> String {
     format!("{}: {} {}", path.display(), tr("verwacht een tekening in", "expected a drawing in"), names())
 }
 
-fn host(operation: TableOperation) -> Result<(), String> {
-    match bridge::request(PluginRequest::TableOperation { operation })? {
-        PluginResponse::TableResult(done) => done.map(|_| ()),
-        other => Err(format!("{other:?}")),
-    }
-}
-
 fn save(path: &Path) -> Result<(), String> {
     if format(path) == Some(Format::Ifcx) {
         crate::things::schema::state()?;
     }
-    host(TableOperation::DrawingSaveAs { path: path.to_string_lossy().into_owned() }).map_err(|e| format!("{}: {}: {e}", path.display(), tr("niet opgeslagen", "not saved")))
+    bridge::change_table(TableOperation::DrawingSaveAs { path: path.to_string_lossy().into_owned() }).map_err(|e| format!("{}: {}: {e}", path.display(), tr("niet opgeslagen", "not saved"))).map(drop)
 }
 
 pub fn read(path: &Path) -> Result<CadDocument, String> {
