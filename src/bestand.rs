@@ -68,8 +68,8 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
         }
     }
     let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
-    if let (None, None, Some(name)) = (crs, survey, &data.unread_crs) {
-        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code", files::unread_warning(data.format, name), tr("en geef het mee", "and give it"), path.display()));
+    if let (None, None, Some(said)) = (crs, survey, &data.unread_crs) {
+        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code.{}", files::unread_warning(data.format, said), tr("en geef het mee", "and give it"), path.display(), said.if_it_is_the_project(Some("GIS_FILE_IMPORT "), path, &site.crs)));
     }
     let opt = FileOptions::for_file(path, &data, site, crs);
     if let Some(description) = survey {

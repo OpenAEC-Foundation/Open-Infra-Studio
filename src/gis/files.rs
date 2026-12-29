@@ -20,7 +20,7 @@ pub struct FileData {
     pub skipped: usize,
     pub without_place: Vec<serde_json::Map<String, serde_json::Value>>,
     pub source_crs: Option<String>,
-    pub unread_crs: Option<String>,
+    pub unread_crs: Option<Unresolved>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -169,8 +169,28 @@ fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
     }
 }
 
-pub(crate) fn a_system_without_a_name() -> String {
-    tr("een eigen stelsel zonder naam", "an own system without a name").to_owned()
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Unresolved {
+    pub name: String,
+    pub metres_per_unit: Option<f64>,
+}
+
+impl Unresolved {
+    pub(crate) fn named(name: Option<String>, metres_per_unit: Option<f64>) -> Unresolved {
+        let name = name.unwrap_or_else(|| tr("een eigen stelsel zonder naam", "an own system without a name").to_owned());
+        Unresolved { name, metres_per_unit }
+    }
+
+    pub(crate) fn if_it_is_the_project(&self, command: Option<&str>, path: &Path, project: &str) -> String {
+        let counts_alike = self.metres_per_unit.is_none_or(|metres| super::crs::counts_in(project, metres));
+        if !counts_alike || !super::crs::is_code(project) {
+            return String::new();
+        }
+        match command {
+            Some(command) => format!(" {} {command}\"{}\" {project}", tr("Staat het in het stelsel van dit project? Dan:", "Is it in the system of this project? Then:"), path.display()),
+            None => format!(" {} {project}", tr("Staat het in het stelsel van dit project? Zet dan dit achter de opdracht:", "Is it in the system of this project? Then put this behind the command:")),
+        }
+    }
 }
 
 fn told_apart(wkt: &str, name: String) -> String {
@@ -184,19 +204,20 @@ pub(crate) fn in_another_unit(name: &str) -> String {
     format!("{name}, {}", tr("maar in een andere eenheid", "but in another unit"))
 }
 
-pub(crate) fn system_said(wkt: &str) -> Option<String> {
+pub(crate) fn system_said(wkt: &str) -> Option<Unresolved> {
     const NONE: &str = "EPSG:0";
     let Some(said) = super::wkt::identity(wkt).and_then(|said| said.into_iter().next()) else {
-        return Some(tr("een tekst die geen stelsel beschrijft", "a text that describes no system").to_owned());
+        return Some(Unresolved::named(Some(tr("een tekst die geen stelsel beschrijft", "a text that describes no system").to_owned()), None));
     };
     if said.code.as_deref() == Some(NONE) {
         return None;
     }
-    Some(said.name.filter(|name| !name.trim().is_empty()).map_or_else(a_system_without_a_name, |name| told_apart(wkt, name)))
+    let name = said.name.filter(|name| !name.trim().is_empty()).map(|name| told_apart(wkt, name));
+    Some(Unresolved::named(name, super::wkt::metres_per_unit(wkt)))
 }
 
-pub(crate) fn unread_warning(format: &str, name: &str) -> String {
-    format!("{format}: .prj «{name}» {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
+pub(crate) fn unread_warning(format: &str, said: &Unresolved) -> String {
+    format!("{format}: .prj «{}» {}", said.name, tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
 }
 
 pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
@@ -215,13 +236,13 @@ fn prj_text(path: &Path) -> std::io::Result<String> {
     Ok(wkt.trim_start_matches('\u{feff}').to_owned())
 }
 
-pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
+pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, Unresolved> {
     let wkt = match prj_text(path) {
         Ok(wkt) => wkt,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(beside(path, "prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
+        Err(_) => return Err(Unresolved::named(beside(path, "prj").file_name().map(|name| name.to_string_lossy().into_owned()), None)),
     };
-    crs_from_wkt(&wkt).map(Some).ok_or_else(|| system_said(&wkt).unwrap_or_else(a_system_without_a_name))
+    crs_from_wkt(&wkt).map(Some).ok_or_else(|| system_said(&wkt).unwrap_or_else(|| Unresolved::named(None, None)))
 }
 
 pub(crate) fn prj_height_unit(path: &Path) -> Option<super::units::Stated> {

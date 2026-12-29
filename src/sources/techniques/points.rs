@@ -72,7 +72,7 @@ fn system_of<const N: usize>(header: Option<&las::Header>, otherwise: [&Option<S
         (form, Ok(Some(stated))) => Ok(form.filter(|_| crs::known(&stated).is_none()).unwrap_or(stated)),
         (Some(code), _) => Ok(code),
         (None, Ok(None)) => Err(on_no_ground().to_owned()),
-        (None, Err(name)) => Err(crate::lang::tr_format!("deze puntenwolk staat in een stelsel dat niet herkend is, «{name}»: zet in crs van het formulier het stelsel van de punten", "this point cloud is in a system that is not recognised, «{name}»: put the system of the points in crs of the form")),
+        (None, Err(said)) => Err(crate::lang::tr_format!("deze puntenwolk staat in een stelsel dat niet herkend is, «{}»: zet in crs van het formulier het stelsel van de punten", "this point cloud is in a system that is not recognised, «{}»: put the system of the points in crs of the form", said.name)),
     }
 }
 

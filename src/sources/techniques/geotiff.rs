@@ -6,7 +6,8 @@ use tiff::decoder::{ifd::Value as TiffValue, ChunkType, Decoder, DecodingResult,
 use tiff::tags::Tag;
 
 use crate::gis::units::{self, Stated};
-use crate::gis::{crs, files};
+use crate::gis::files::{self, Unresolved};
+use crate::gis::crs;
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::heights::{Lattice, Raw};
@@ -56,7 +57,7 @@ pub(crate) fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
     }).collect()
 }
 
-pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>, String> {
+pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>, Unresolved> {
     let given = keys_of(keys);
     let [model, geographic, projected, unit] = [MODEL, GEOGRAPHIC, PROJECTED, PROJECTED_UNIT].map(|key| given.get(&key).copied().filter(|value| *value > 0));
     let describes = |system: Range<u64>| keys.get(4..).unwrap_or_default().chunks_exact(4).any(|k| system.contains(&k[0]) && !UNITS.contains(&k[0]) && (k[1] != 0 || k[3] > 0));
@@ -70,16 +71,21 @@ pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>,
         return Ok(Some(format!("EPSG:{code}")));
     }
     let names = names_of(keys, texts, if in_a_projection { PROJECTED_NAME } else { GEOGRAPHIC_NAME });
-    let counts_as_stated = |code: &String| match unit.filter(|_| in_a_projection).and_then(|unit| units::stated(&format!("EPSG:{unit}"))) {
-        Some(Stated::Metres(metres)) => crs::counts_in(code, metres),
-        Some(Stated::Unknown(_)) => false,
-        None => true,
+    let metres_per_unit = if in_a_projection {
+        unit.and_then(|unit| units::stated(&format!("EPSG:{unit}"))).map(|unit| match unit {
+            Stated::Metres(metres) => metres,
+            Stated::Unknown(_) => f64::NAN,
+        })
+    } else {
+        Some(crs::METRES_PER_DEGREE)
     };
+    let counts_as_stated = |code: &String| !in_a_projection || metres_per_unit.is_none_or(|metres| crs::counts_in(code, metres));
+    let unresolved = |name| Unresolved::named(name, metres_per_unit);
     let found = names.iter().find_map(|name| if is_wkt(name) { files::crs_from_wkt(name) } else { crs::code_for_name(name) });
     match found.filter(|code| crs::is_geographic(code) != in_a_projection) {
         Some(code) if counts_as_stated(&code) => Ok(Some(code)),
-        Some(code) => Err(files::in_another_unit(&crs::known(&code).map_or(code, |known| known.name))),
-        None => Err(names.first().map_or_else(files::a_system_without_a_name, |name| readable(name))),
+        Some(code) => Err(unresolved(Some(files::in_another_unit(&crs::known(&code).map_or(code, |known| known.name))))),
+        None => Err(unresolved(names.first().map(|name| readable(name)))),
     }
 }
 
@@ -89,7 +95,7 @@ fn is_wkt(name: &str) -> bool {
 
 fn readable(name: &str) -> String {
     const LONGEST: usize = 60;
-    let whole = if is_wkt(name) { files::system_said(name) } else { None }.unwrap_or_else(|| name.to_owned());
+    let whole = if is_wkt(name) { files::system_said(name) } else { None }.map_or_else(|| name.to_owned(), |said| said.name);
     whole.lines().next().unwrap_or_default().chars().take(LONGEST).collect()
 }
 

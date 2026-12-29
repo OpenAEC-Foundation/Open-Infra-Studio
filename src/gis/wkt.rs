@@ -246,14 +246,29 @@ fn horizontal(root: &Node) -> Option<&Node> {
     }
 }
 
+impl Node {
+    fn is_one_of(&self, keywords: &[&str]) -> bool {
+        keywords.iter().any(|keyword| self.keyword.eq_ignore_ascii_case(keyword))
+    }
+
+    fn metres_per_unit(&self) -> Option<f64> {
+        let unit = |node: &Node| node.child("LENGTHUNIT").or_else(|| node.child("UNIT")).and_then(Node::number);
+        unit(self).or_else(|| self.children("AXIS").find_map(unit))
+    }
+}
+
 pub fn projected_metres_per_unit(wkt: &str) -> Option<f64> {
     let root = parse(wkt.trim())?;
+    horizontal(&root)?.metres_per_unit().filter(|_| horizontal(&root).is_some_and(|crs| crs.is_one_of(&["PROJCS", "PROJCRS", "PROJECTEDCRS"])))
+}
+
+pub fn metres_per_unit(wkt: &str) -> Option<f64> {
+    let root = parse(wkt.trim())?;
     let crs = horizontal(&root)?;
-    if !["PROJCS", "PROJCRS", "PROJECTEDCRS"].iter().any(|keyword| crs.keyword.eq_ignore_ascii_case(keyword)) {
-        return None;
+    if crs.is_one_of(&["GEOGCS", "GEOGCRS", "GEOGRAPHICCRS", "GEODCRS", "GEODETICCRS", "GEOCCS"]) {
+        return Some(super::crs::METRES_PER_DEGREE);
     }
-    let unit = |node: &Node| node.child("LENGTHUNIT").or_else(|| node.child("UNIT")).and_then(Node::number);
-    unit(crs).or_else(|| crs.children("AXIS").find_map(unit))
+    crs.metres_per_unit()
 }
 
 pub fn identity(wkt: &str) -> Option<Vec<Identity>> {

@@ -3,6 +3,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
 
+use super::files::Unresolved;
 use super::units::Stated;
 use super::{copc, downloads, http};
 use crate::cores;
@@ -542,7 +543,7 @@ pub fn is_copc(path: &Path) -> bool {
     (ext == "las" || ext == "laz") && copc_index(path).is_ok()
 }
 
-pub fn file_crs(path: &Path) -> Result<Option<String>, String> {
+pub fn file_crs(path: &Path) -> Result<Option<String>, Unresolved> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "las" | "laz" => {
@@ -554,7 +555,7 @@ pub fn file_crs(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-fn e57_system(path: &Path) -> Result<Option<String>, String> {
+fn e57_system(path: &Path) -> Result<Option<String>, Unresolved> {
     let Ok(reader) = e57::E57Reader::from_file(path) else { return Ok(None) };
     let Some(said) = reader.coordinate_metadata().map(str::trim).filter(|said| !said.is_empty()) else { return Ok(None) };
     let known = |code: String| super::crs::known(&code).map(|_| super::crs::without_height(&code));
@@ -566,19 +567,6 @@ fn e57_system(path: &Path) -> Result<Option<String>, String> {
         Some(code) => Ok(Some(code)),
         None => super::files::system_said(said).map_or(Ok(None), Err),
     }
-}
-
-fn e57_system(path: &Path) -> Option<String> {
-    let reader = e57::E57Reader::from_file(path).ok()?;
-    let meta = reader.coordinate_metadata()?.trim().to_string();
-    if meta.is_empty() {
-        return None;
-    }
-    super::files::epsg_from_wkt(&meta).or_else(|| {
-        let up = meta.to_ascii_uppercase();
-        let digits: String = up.split("EPSG").nth(1)?.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
-        (!digits.is_empty()).then(|| format!("EPSG:{digits}"))
-    })
 }
 
 pub fn stated_height_unit(path: &Path) -> Option<Stated> {
@@ -661,7 +649,7 @@ fn geokeys(header: &las::Header) -> Vec<u64> {
     projection_record(header, geotiff::GEO_KEYS).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default()
 }
 
-pub(crate) fn stated_system(header: &las::Header) -> Result<Option<String>, String> {
+pub(crate) fn stated_system(header: &las::Header) -> Result<Option<String>, Unresolved> {
     let wkt = stated_wkt(header);
     let known = |code: String| super::crs::known(&code).map(|_| super::crs::without_height(&code));
     if let Some(code) = wkt.as_deref().and_then(super::files::crs_from_wkt).and_then(known) {
@@ -969,7 +957,7 @@ mod tests {
         assert_eq!(Edition::Ahn5.tile_url(104000, 425000), "https://fsn1.your-objectstorage.com/hwh-ahn/AHN5_KM/01_LAZ/AHN5_C_104000_425000.COPC.LAZ");
     }
 
-    fn system_of_a_cloud_that_says(wkt: &str) -> Result<Option<String>, String> {
+    fn system_of_a_cloud_that_says(wkt: &str) -> Result<Option<String>, Unresolved> {
         let mut cloud = las::Builder::from((1, 4));
         cloud.vlrs.push(las::Vlr { user_id: "LASF_Projection".into(), record_id: 2112, description: String::new(), data: wkt.bytes().chain([0]).collect() });
         let file = std::env::temp_dir().join(format!("stated-system-{}-{}.las", std::process::id(), wkt.len()));
@@ -985,6 +973,10 @@ mod tests {
         for unresolved in [r#"PROJCS[""]"#, r#"GEOGCRS[" "]"#, r#"LOCAL_CS["Site"]"#, "ask the surveyor"] {
             assert!(system_of_a_cloud_that_says(unresolved).is_err(), "{unresolved}");
         }
+        let line_for = |wkt: &str| system_of_a_cloud_that_says(wkt).unwrap_err().if_it_is_the_project(Some("GIS_RASTER_IMPORT "), Path::new("a site.laz"), "EPSG:28992");
+        assert!(line_for(r#"LOCAL_CS["Site",UNIT["metre",1]]"#).ends_with(r#" GIS_RASTER_IMPORT "a site.laz" EPSG:28992"#));
+        assert_eq!(line_for(r#"LOCAL_CS["Site",UNIT["foot",0.3048]]"#), "");
+        assert_eq!(line_for(r#"GEOGCS[""]"#), "");
     }
 
     #[test]
