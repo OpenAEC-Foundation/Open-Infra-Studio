@@ -3,9 +3,6 @@
   "axis_order": "auto",
   "cell": 1.0,
   "check": {
-    "by": "checker-canada",
-    "checked": "2026-12-29T00:39:29.877190550+01:00",
-    "digest": "9f424eec1961d1e5",
     "expect": {
       "values": [
         {
@@ -34,7 +31,6 @@
         }
       ]
     },
-    "result": "31000 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         1510250,

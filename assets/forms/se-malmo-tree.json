@@ -2,9 +2,6 @@
   "attribution": "Malmö stad (CC0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-nord6",
-    "checked": "2026-12-29T01:08:31.999718271+01:00",
-    "digest": "fbe04b8d741aae4e",
     "expect": {
       "count": [
         185,
@@ -79,10 +76,6 @@
         }
       ]
     },
-    "kinds": {
-      "tree@7": "4b4bc0281333f6a5"
-    },
-    "result": "188 objects, 9 pieces of evidence found",
     "sample": {
       "area": [
         368823,

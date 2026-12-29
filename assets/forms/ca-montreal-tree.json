@@ -2,9 +2,6 @@
   "attribution": "Ville de Montréal, Arbres publics (CC BY 4.0)",
   "axis_order": "auto",
   "check": {
-    "by": "checker-na11",
-    "checked": "2026-12-29T01:16:53.558904336+01:00",
-    "digest": "af631f6b1399c2c6",
     "expect": {
       "values": [
         {
@@ -57,10 +54,6 @@
         }
       ]
     },
-    "kinds": {
-      "tree@7": "4b4bc0281333f6a5"
-    },
-    "result": "107 objects, 5 pieces of evidence found",
     "sample": {
       "area": [
         287900,
