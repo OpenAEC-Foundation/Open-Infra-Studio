@@ -84,6 +84,10 @@ pub(crate) fn object_key(record: &ExtendedDataRecord) -> Option<ObjectKey> {
     Some((value_in(record, &KINDS), value_in(record, &IDS)?))
 }
 
+pub(crate) fn object_ids(record: &ExtendedDataRecord) -> Vec<(&'static str, String)> {
+    IDS.iter().filter_map(|key| Some((*key, value_in(record, &[key])?))).collect()
+}
+
 fn value_of(entity: &EntityType, wanted: &[&str]) -> Option<String> {
     value_in(entity.common().extended_data.get_record(XDATA_APP)?, wanted)
 }

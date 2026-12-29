@@ -43,8 +43,6 @@ pub struct Row {
     pub rules: Vec<Rule>,
 }
 
-const SHORTEST_NAME: usize = 5;
-
 impl Row {
     fn is_thing(&self) -> bool {
         !self.kind.is_empty()
@@ -82,19 +80,6 @@ impl Row {
     pub fn is_found_by(&self, words: &str) -> bool {
         let words = words.trim().to_lowercase();
         [self.layer.clone(), self.object_label(), self.label_of_its_kind()].iter().any(|told| told.to_lowercase().contains(&words))
-    }
-    fn label_within(&self, most: usize) -> String {
-        let label = self.object_label();
-        if label.chars().count() <= most {
-            return label;
-        }
-        let room = |from: usize| most.saturating_sub(label[from..].chars().count());
-        let first_size = label.find(|letter: char| letter.is_ascii_digit()).and_then(|at| label[..at].rfind(", ").or_else(|| label[..at].rfind(' ')));
-        let mut sizes = first_size.into_iter().chain(label.match_indices(", ").map(|(at, _)| at).filter(|at| Some(*at) > first_size));
-        match first_size.and(sizes.find(|from| room(*from) > SHORTEST_NAME)) {
-            Some(from) => format!("{}…{}", label.chars().take(room(from) - 1).collect::<String>().trim_end(), &label[from..]),
-            None => label.chars().take(most - 1).chain(['…']).collect(),
-        }
     }
     pub fn main(&self) -> (f64, &'static str) {
         match self.quantity_unit.as_str() {
@@ -1812,9 +1797,12 @@ pub fn csv(q: &Quantities) -> String {
 }
 
 pub(crate) const ROW_MM: f64 = 6.0;
+pub(crate) const WIDTH_OF_A_LETTER: f64 = 0.95;
+const TEXT_MM: f64 = 2.5;
+const BESIDE_THE_TEXT_MM: f64 = 2.0;
 
 pub(crate) struct Column {
-    pub(crate) width: f64,
+    pub(crate) narrowest: f64,
     pub(crate) name: String,
     pub(crate) right: bool,
 }
@@ -1824,17 +1812,24 @@ pub(crate) struct Line {
     pub(crate) colour: Option<Color>,
 }
 
+pub(crate) fn column_widths(columns: &[Column], rows: &[Line]) -> Vec<f64> {
+    columns.iter().enumerate().map(|(at, column)| {
+        let written = rows.iter().filter_map(|row| row.cells.get(at)).chain([&column.name]);
+        let longest = written.map(|text| text.chars().count()).max().unwrap_or(0);
+        column.narrowest.max(longest as f64 * TEXT_MM * WIDTH_OF_A_LETTER + 2.0 * BESIDE_THE_TEXT_MM)
+    }).collect()
+}
+
 pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
     use ocs_plugin_api::host::codec::{Text, Vector3};
-    const TEXT_MM: f64 = 2.5;
     const TITLE_MM: f64 = 3.5;
     const SWATCH_MM: f64 = 4.0;
     let obj = nlcs::object_by_name("AL", "TEKENBLAD_VERKLARING").or_else(|| nlcs::object_by_name("AL", "LEGENDA"));
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let edges: Vec<f64> = std::iter::once(0.0).chain(columns.iter().scan(0.0, |edge, column| {
-        *edge += column.width;
+    let edges: Vec<f64> = std::iter::once(0.0).chain(column_widths(columns, rows).into_iter().scan(0.0, |edge, width| {
+        *edge += width;
         Some(*edge)
     })).collect();
     let width = edges[columns.len()];
@@ -1862,7 +1857,7 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
     text(0.0, -4.0, title, TITLE_MM, false);
     let mut write = |cells: &[&str], y: f64| {
         for (at, (cell, column)) in cells.iter().zip(columns).enumerate() {
-            text(if column.right { edges[at + 1] - 2.0 } else { edges[at] + 2.0 }, y, cell, TEXT_MM, column.right);
+            text(if column.right { edges[at + 1] - BESIDE_THE_TEXT_MM } else { edges[at] + BESIDE_THE_TEXT_MM }, y, cell, TEXT_MM, column.right);
         }
     };
     write(&columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ROW_MM / 2.0);
@@ -1890,8 +1885,7 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
 }
 
 pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
-    const LONGEST_NAME: usize = 42;
-    let column = |width: f64, name: String, right: bool| Column { width, name, right };
+    let column = |narrowest: f64, name: String, right: bool| Column { narrowest, name, right };
     let columns = [
         column(22.0, "code".into(), false),
         column(88.0, "object".into(), false),
@@ -1904,7 +1898,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
     let lines: Vec<Line> = rows.iter().map(|row| {
         let code = if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() };
-        Line { cells: vec![code, row.label_within(LONGEST_NAME), status_label(&row.status).into(), row.count.to_string(), n(Rule::Length, row.length), n(Rule::Length, row.perimeter), n(Rule::Area, row.area)], colour: None }
+        Line { cells: vec![code, row.object_label(), status_label(&row.status).into(), row.count.to_string(), n(Rule::Length, row.length), n(Rule::Length, row.perimeter), n(Rule::Area, row.area)], colour: None }
     }).collect();
     drawn_table(tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), &columns, &lines, at, k, discipline)
 }

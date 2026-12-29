@@ -19,7 +19,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{are_around_each_other, cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{are_around_each_other, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
@@ -3371,6 +3371,16 @@ fn add_to_listing(listings: &mut BTreeMap<String, String>, what: &str, handles: 
         listing.push(' ');
     }
     listing.push_str(&listed(handles.iter()));
+}
+
+pub(crate) fn drawn_by_an_import(doc: &ocs_plugin_api::host::codec::CadDocument) -> HashSet<Handle> {
+    use ocs_plugin_api::host::codec::objects::ObjectType;
+
+    let records = doc.objects.values().filter_map(|object| if let ObjectType::XRecord(record) = object { Some(record) } else { None });
+    records.filter(|record| record.name.starts_with(IMPORT_RECORD))
+        .filter_map(|record| serde_json::from_str::<ImportRecord>(&record_text(record.entries.clone())).ok())
+        .flat_map(|import| import.handles())
+        .collect()
 }
 
 impl ImportRecord {
