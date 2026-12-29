@@ -57,10 +57,12 @@ impl Locator {
                 let mut places = Vec::new();
                 for j in rows {
                     for i in columns.clone() {
-                        let filled = |template: &str| fill(template, x0 + i as f64 * span, y0 + j as f64 * span, span);
+                        let (west, south) = (x0 + i as f64 * span, y0 + j as f64 * span);
+                        let filled = |template: &str| fill(template, west, south, span);
+                        let here = |url: String, otherwise| Found::at(url, otherwise).filling([west, south, west + span, south + span]);
                         match index {
-                            Some(index) => places.extend(index.find(server, &filled(template), *is_wanted)?.into_iter().map(|url| Found::at(url, Vec::new()))),
-                            None => places.push(Found::at(filled(template), otherwise.iter().map(|(name, other)| (name.clone(), filled(other))).collect())),
+                            Some(index) => places.extend(index.find(server, &filled(template), *is_wanted)?.into_iter().map(|url| here(url, Vec::new()))),
+                            None => places.push(here(filled(template), otherwise.iter().map(|(name, other)| (name.clone(), filled(other))).collect())),
                         }
                     }
                 }

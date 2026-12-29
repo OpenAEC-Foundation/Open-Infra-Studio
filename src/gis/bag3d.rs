@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use super::citygml::corners;
 use super::downloads::{side_by_side, still_wanted, CONNECTIONS};
 
 pub const API: &str = "https://api.3dbag.nl/latest/features/collections/pand/items";
@@ -188,7 +189,7 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<Page, String> {
             b.roof = a["b3_z_dak_70p"].as_f64();
             b.attributes = a.clone();
         }
-        let ring = |r: &Value| -> Vec<[f64; 3]> { r.as_array().into_iter().flatten().filter_map(|i| verts.get(i.as_u64()? as usize).copied()).collect() };
+        let ring = |r: &Value| -> Vec<[f64; 3]> { corners(r.as_array().into_iter().flatten().filter_map(|i| verts.get(i.as_u64()? as usize).copied()).collect()) };
         for g in objects.values().flat_map(|o| o["geometry"].as_array().into_iter().flatten()) {
             let footprint = g["lod"].as_str() == Some("0");
             if !footprint && g["lod"].as_str() != Some(lod.code()) {
@@ -295,21 +296,30 @@ fn left_out_between(ends: [usize; 2], holes: &[usize], pts: &[[f64; 3]]) -> Vec<
     ways.into_iter().find(|path| path.iter().all(is_between)).unwrap_or_default()
 }
 
+struct Triangle {
+    corners: [usize; 3],
+    left_out: [Vec<usize>; 3],
+}
+
 fn with_every_corner(idx: &[usize], holes: &[usize], pts: &[[f64; 3]]) -> Vec<[usize; 3]> {
-    let mut left: Vec<[usize; 3]> = idx.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
-    let edges: std::collections::HashSet<[usize; 2]> = left.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).collect();
+    let sides = |t: &[usize]| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]];
+    let edges: std::collections::HashSet<[usize; 2]> = idx.chunks_exact(3).flat_map(sides).collect();
+    let mut left: Vec<Triangle> = idx.chunks_exact(3).map(|t| Triangle {
+        corners: [t[0], t[1], t[2]],
+        left_out: sides(t).map(|[a, b]| if edges.contains(&[b, a]) { Vec::new() } else { left_out_between([a, b], holes, pts) }),
+    }).collect();
     let mut out = Vec::with_capacity(left.len());
-    while let Some(t) = left.pop() {
-        let split = (0..3).find_map(|k| {
-            let (a, b, across) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
-            let is_outside = !edges.contains(&[b, a]);
-            let between = if is_outside { left_out_between([a, b], holes, pts) } else { Vec::new() };
-            between.first().map(|p| [[a, *p, across], [*p, b, across]])
-        });
-        match split {
-            Some(halves) => left.extend(halves),
-            None => out.push(t),
-        }
+    while let Some(Triangle { corners, mut left_out }) = left.pop() {
+        let Some(k) = left_out.iter().position(|points| !points.is_empty()) else {
+            out.push(corners);
+            continue;
+        };
+        let [a, b, across] = [k, (k + 1) % 3, (k + 2) % 3].map(|i| corners[i]);
+        let mut take = |i: usize| std::mem::take(&mut left_out[i % 3]);
+        let (mut onward, to_across, from_across) = (take(k), take(k + 1), take(k + 2));
+        let p = onward.remove(0);
+        left.push(Triangle { corners: [a, p, across], left_out: [Vec::new(), Vec::new(), from_across] });
+        left.push(Triangle { corners: [p, b, across], left_out: [onward, to_across, Vec::new()] });
     }
     out
 }
@@ -397,6 +407,9 @@ mod tests {
         let tris = triangulate(&roof);
         let filled: f64 = tris.iter().map(|t| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0).sum();
         assert!((filled - 96.0).abs() < 1e-9, "{filled}");
+        let doubled: Surface = vec![vec![[0.0, 0.0, 6.0], [10.0, 0.0, 6.0], [10.0, 0.0, 6.0], [10.0, 5.0, 6.0], [10.0, 10.0, 6.0], [0.0, 10.0, 6.0], [0.0, 0.0, 6.0], [0.0, 0.0, 6.0]]];
+        let filled: f64 = triangulate(&doubled).iter().map(|t| area(&vec![t.to_vec()])).sum();
+        assert!((filled - 100.0).abs() < 1e-9, "{filled}");
         let doc: Value = serde_json::from_str(
             r#"{"numberMatched":2,"metadata":{"transform":{"scale":[1,1,1],"translate":[0,0,0]}},"links":[{"rel":"self","href":"https://api.3dbag.nl/v20261215/features"}],
             "features":[{"vertices":[[0,0,1],[4,0,1],[4,3,1]],"CityObjects":{"a":{"type":"Building","attributes":{"b3_extrusie":"skip","b3_z_maaiveld":1.0},"geometry":[{"type":"MultiSurface","lod":"0","boundaries":[[[0,1,2]]]}]}}},

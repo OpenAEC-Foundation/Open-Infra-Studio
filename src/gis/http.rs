@@ -999,7 +999,7 @@ impl Caller {
         let once = || self.read(self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", &range))?, None).map(|f| f.body);
         let mut answer = once();
         for attempt in 1..3 {
-            if answer.as_ref().map_or_else(|error| error.is_refused() || error.retry_after.is_some(), |_| true) {
+            if answer.as_ref().map_or_else(|error| error.is_refused() || error.is_missing() || error.retry_after.is_some(), |_| true) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500 * attempt));
@@ -1188,7 +1188,7 @@ pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<
 
 pub fn decode_text(body: Vec<u8>) -> String {
     match String::from_utf8(body) {
-        Ok(s) => s,
+        Ok(s) => s.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(s),
         Err(e) => {
             let text: String = e.into_bytes().iter().map(|b| *b as char).collect();
             match text.find("?>").filter(|_| text.starts_with("<?xml")) {

@@ -335,7 +335,7 @@ fn same_label(a: &EntityType, b: &EntityType) -> bool {
     spot(a).zip(spot(b)).is_some_and(|(p, q)| near(p, q)) && x.value == y.value && x.common.layer.eq_ignore_ascii_case(&y.common.layer) && (x.rotation - y.rotation).abs() < 1e-9 && (x.height - y.height).abs() < 1e-9 && x.horizontal_alignment == y.horizontal_alignment && marks(a) == marks(b)
 }
 
-pub(super) fn dressed(made: &EntityType, old: &EntityType) -> EntityType {
+pub(crate) fn dressed(made: &EntityType, old: &EntityType) -> EntityType {
     let mut n = made.clone();
     let layer = n.common().layer.clone();
     *n.common_mut() = old.common().clone();

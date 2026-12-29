@@ -680,6 +680,20 @@ pub fn is_geographic(code: &str) -> bool {
     known(code).is_some_and(|i| i.proj4.contains("+proj=longlat") || i.proj4.contains("+proj=latlong"))
 }
 
+pub fn step_in_metres(code: &str, at: [f64; 2], north_first: bool) -> [f64; 2] {
+    const RADIUS: f64 = 6_378_137.0;
+    const FLATTENED: f64 = 0.006_694_38;
+    if !is_geographic(code) {
+        return [1.0, 1.0];
+    }
+    let radians = find(code).map_or(1.0, |(_, crs)| table().horizontal(crs).degrees_per_unit).to_radians();
+    let latitude = at[usize::from(!north_first)] * radians;
+    let round = 1.0 - FLATTENED * latitude.sin().powi(2);
+    let north = radians * RADIUS * (1.0 - FLATTENED) / round.powf(1.5);
+    let east = radians * RADIUS / round.sqrt() * latitude.cos();
+    if north_first { [north, east] } else { [east, north] }
+}
+
 fn half_steps_in_metres(steps: [f64; 2], latitude: f64, code: &str) -> f64 {
     let Some(per_unit) = metres_per_unit(code) else { return 0.0 };
     let across = if is_geographic(code) { latitude.to_radians().cos().abs() } else { 1.0 };

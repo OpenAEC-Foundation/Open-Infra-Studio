@@ -12,7 +12,7 @@ use super::views::{Looks, View};
 use crate::civiel::model3d::MeshBuilder;
 use crate::datum::Datum;
 use crate::gis::bag3d::triangulate;
-use crate::gis::citygml::Rings;
+use crate::gis::citygml::{corners, Rings};
 use crate::gis::crs::XY;
 use crate::identity;
 
@@ -60,12 +60,14 @@ pub struct Body {
 
 fn rings(told: &Json, metres: f64) -> Option<Rings> {
     told.as_array()?.iter().map(|ring| {
-        ring.as_array()?.iter().map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()? * metres])).collect::<Option<Vec<_>>>().filter(|r| r.len() >= 3)
+        ring.as_array()?.iter().map(|p| Some([p[0].as_f64()?, p[1].as_f64()?, p[2].as_f64()? * metres])).collect::<Option<Vec<_>>>().map(corners).filter(|r| r.len() >= 3)
     }).collect::<Option<Rings>>().filter(|rings| !rings.is_empty())
 }
 
 fn print(datum: Option<Datum>, faces: &[(Role, Rings)]) -> String {
-    let words = |(role, rings): &(Role, Rings)| rings.iter().flatten().fold(role.word().to_owned(), |said, p| format!("{said} {:.3} {:.3} {:.3}", p[0], p[1], p[2]));
+    let in_degrees = faces.iter().flat_map(|(_, rings)| rings).flatten().all(|p| p[0].abs() <= 360.0 && p[1].abs() <= 360.0);
+    let decimals = if in_degrees { 8 } else { 3 };
+    let words = |(role, rings): &(Role, Rings)| rings.iter().flatten().fold(role.word().to_owned(), |said, p| format!("{said} {:.decimals$} {:.decimals$} {:.3}", p[0], p[1], p[2]));
     let mut faces: Vec<String> = faces.iter().map(words).collect();
     faces.sort_unstable();
     let datum = datum.map(|d| d.to_string()).unwrap_or_default();
@@ -86,9 +88,15 @@ impl Body {
         Ok(Body { datum: self.datum, print: self.print.clone(), faces: faces.collect::<Result<_, String>>()? })
     }
 
+    pub fn gone_along(&self, stood: &[Placed], stands: &Placed) -> Option<Body> {
+        let now = Pose::of_outline(stands)?;
+        let motion = stood.iter().find_map(|placed| Pose::of_outline(placed)?.motion(now))?;
+        self.placed(&|x, y| Ok(motion.of([x, y])), 1.0).ok()
+    }
+
     pub fn stands_as(&self, shown: &[EntityType]) -> bool {
         let mut bodies = shown.iter().filter(|e| is_body(e)).peekable();
-        bodies.peek().is_some() && bodies.all(|e| identity::view_says(e, PRINT) == Some(self.print.as_str()))
+        bodies.peek().is_some() && bodies.all(|e| print_of(e) == Some(self.print.as_str()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -118,6 +126,10 @@ impl Body {
 
 pub fn is_body(e: &EntityType) -> bool {
     identity::view_of(e).is_some_and(|(_, tag)| tag == TAG)
+}
+
+pub fn print_of(e: &EntityType) -> Option<&str> {
+    identity::view_says(e, PRINT)
 }
 
 pub fn role_of(e: &EntityType) -> Role {

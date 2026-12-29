@@ -19,11 +19,10 @@ use crate::gis::vector::Feature;
 use crate::lang::tr;
 use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, flat};
 use crate::sources::form::Filter;
-use crate::sources::find::{is_not_there_yet, Finder, Patience};
+use crate::sources::find::{is_not_there_yet, Finder, Found, Patience};
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
 use crate::sources::{city, gml, meaning, recognise};
-use crate::things::kinds::Shape;
 
 pub struct Reader;
 
@@ -707,7 +706,8 @@ fn whole(path: &Path, size: u64) -> Result<String, String> {
     Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
 }
 
-fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> Result<Opened, String> {
+fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
+    let form_crs = server.form.crs.as_deref();
     let ext = kind_of(&layer.path);
     let size = std::fs::metadata(&layer.path).map(|m| m.len()).unwrap_or(0);
     let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false });
@@ -730,14 +730,16 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> R
             let text = whole(&layer.path, size)?;
             let mut read = if ext == CITYGML { citygml::wholes(&text)? } else { cityjson::wholes(&text)? };
             let (crs, unread) = (read.crs.take(), read.unread as u64);
-            plain(Source::Whole { features: city::features(read), unread }, crs)
+            let north_first = server.north_first(ext == CITYGML && citygml::north_first(&text));
+            let features = city::features(read, city::Axes { crs: form_crs.or(crs.as_deref()), north_first });
+            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
             let named = text.find("srsName=\"").map(|i| &text[i + 9..]).and_then(|t| t.split('"').next()).map(str::to_owned);
             let code = named.as_deref().map(crs::normalize);
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
-            let page = gml::read(&text, &metres, wanted)?;
+            let page = gml::read(&text, &metres, server.shape())?;
             let north_first = named.as_deref().is_some_and(|n| (n.starts_with("urn:") || n.contains("opengis.net/def/crs")) && crs::northing_first(n));
             Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first })
         }
@@ -1052,7 +1054,7 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     let (copy, layers, said) = layers_called(server, url)?;
     let form_crs = server.form.crs.as_deref();
     layers.into_iter().map(|layer| {
-        let opened = open_layer(&layer, form_crs, server.shape())?;
+        let opened = open_layer(server, &layer)?;
         Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
     }).collect()
 }
@@ -1276,8 +1278,10 @@ impl Technique for Reader {
         let is_a_grid = server.form.is_a_grid_of_files();
         if is_a_grid || server.form.names_come_from_a_list() {
             let has_a_list = !is_a_grid || server.form.tiles.as_ref().is_some_and(|tiles| tiles.index.is_some());
-            let read = || listed_here(server, area.as_ref())?.ok_or_else(names_no_file).and_then(|listed| Several::of_a_list(server, listed));
-            let is_gone = |error: &Fault| matches!(error, Fault::Answered { status: 404 | 410, .. });
+            let read = || match is_a_grid {
+                true => Several::of_a_grid(server, in_the_grid(server, area.as_ref())?),
+                false => listed_here(server, area.as_ref())?.ok_or_else(names_no_file).and_then(|listed| Several::of_a_list(server, listed)),
+            };
             let first = read();
             let list_is_old = match &first {
                 Ok(several) => several.left_out.iter().any(|short| matches!(short, Short::Without { error, .. } if is_gone(error))),
@@ -1325,6 +1329,10 @@ impl Technique for Reader {
     }
 }
 
+fn is_gone(error: &Fault) -> bool {
+    matches!(error, Fault::Answered { status: 404 | 410, .. })
+}
+
 fn names_no_file() -> Fault {
     tr("De index noemt geen bestand dat dit gebied raakt.", "The index names no file that touches this area.").into()
 }
@@ -1350,22 +1358,73 @@ fn sample_of(server: &Server) -> Option<Area> {
 
 fn listed_here(server: &Server, area: Option<&Area>) -> Result<Option<listing::Here>, Fault> {
     if server.form.is_a_grid_of_files() {
-        return in_the_grid(server, area).map(Some);
+        let urls = in_the_grid(server, area)?.here.into_iter().map(|file| file.url).collect();
+        return Ok(Some(listing::Here { urls, absent: Vec::new() }));
     }
     server.form.names_come_from_a_list().then(|| listing::here(server, area.and_then(Area::lonlat))).transpose()
 }
 
-fn in_the_grid(server: &Server, area: Option<&Area>) -> Result<listing::Here, Fault> {
+struct Grid {
+    files: Locator,
+    area: [f64; 4],
+    here: Vec<Found>,
+}
+
+fn in_the_grid(server: &Server, area: Option<&Area>) -> Result<Grid, Fault> {
     let crs = server.form.crs.as_deref().unwrap_or_default();
     let is_wanted = |name: &str| suffix(name).is_some_and(|ending| SUFFIXES.contains(&ending.as_str()));
-    let mut grid = Locator::stated(server.form, crs, is_wanted)?.ok_or_else(names_no_file)?;
+    let mut files = Locator::stated(server.form, crs, is_wanted)?.ok_or_else(names_no_file)?;
     let area = area.cloned().or_else(|| sample_of(server)).ok_or_else(|| tr("Deze bestanden liggen per vierkant; geef een gebied.", "These files lie per square; give an area."))?;
     crs::ensure(crs)?;
-    let urls: Vec<String> = grid.places(server, area.within(crs)?)?.into_iter().map(|place| place.url).collect();
-    if urls.len() > MOST_FILES {
-        return Err(format!("{} {}", urls.len(), tr("bestanden is te veel voor één keer", "files is too many at once")).into());
+    let area = area.within(crs)?;
+    let here = files.places(server, area)?;
+    if here.len() > MOST_FILES {
+        return Err(format!("{} {}", here.len(), tr("bestanden is te veel voor één keer", "files is too many at once")).into());
     }
-    Ok(listing::Here { urls, absent: Vec::new() })
+    Ok(Grid { files, area, here })
+}
+
+#[derive(Default)]
+struct Filed {
+    span: f64,
+    longest: [f64; 2],
+    past_the_lower_left: bool,
+    middle_elsewhere: bool,
+    sticks_out: bool,
+    ends_on_the_edge: bool,
+}
+
+impl Filed {
+    fn see_all(&mut self, file: &Download, square: [f64; 4]) -> Result<(), Fault> {
+        self.span = square[2] - square[0];
+        file.each_place(&mut |bounds| self.see(bounds, square))
+    }
+
+    fn see(&mut self, [w, s, e, n]: [f64; 4], square: [f64; 4]) {
+        let hardly = (square[2] - square[0]) * 1e-6;
+        let holds = |x: f64, y: f64| x >= square[0] - hardly && y >= square[1] - hardly && x <= square[2] + hardly && y <= square[3] + hardly;
+        self.longest = [self.longest[0].max(e - w), self.longest[1].max(n - s)];
+        self.past_the_lower_left |= !holds(w, s);
+        self.middle_elsewhere |= !holds((w + e) / 2.0, (s + n) / 2.0);
+        self.sticks_out |= !(holds(w, s) && holds(e, n));
+        self.ends_on_the_edge |= [w, s, e, n].iter().zip(square).any(|(side, edge)| (side - edge).abs() <= hardly);
+    }
+
+    fn is_cut_at_the_edge(&self) -> bool {
+        self.ends_on_the_edge && !self.sticks_out
+    }
+
+    fn is_by_the_lower_left_corner(&self) -> bool {
+        self.middle_elsewhere && !self.past_the_lower_left
+    }
+
+    fn reach(&self, at_least: f64) -> [f64; 2] {
+        self.longest.map(|longest| longest.max(at_least).min(self.span))
+    }
+
+    fn around(&self, [w, s, e, n]: [f64; 4], [x, y]: [f64; 2]) -> [f64; 4] {
+        if self.is_by_the_lower_left_corner() { [w - x, s - y, e, n] } else { [w - x, s - y, e + x, n + y] }
+    }
 }
 
 fn first_of(listed: listing::Here) -> Result<String, Fault> {
@@ -1462,6 +1521,14 @@ pub(super) struct Several<'a> {
     told: HashMap<String, Vec<(usize, u64)>>,
     two_shapes: BTreeSet<String>,
     dropped: usize,
+    beside: Option<Note>,
+}
+
+#[derive(Default)]
+struct Gathered<'a> {
+    parts: Vec<Delivered<'a>>,
+    left_out: Vec<Short>,
+    downloaded: u64,
 }
 
 fn delivered<'a>(server: &'a Server<'a>, url: &str, others: u64) -> Result<Vec<Delivered<'a>>, Fault> {
@@ -1490,32 +1557,81 @@ fn together<'a>(server: &'a Server<'a>, parts: Vec<Delivered<'a>>) -> Result<Sev
     if parts.iter().any(|p| p.session().north_first() != parts[0].session().north_first()) {
         return Err(tr("de bestanden in dit gebied hebben hun assen niet allemaal in dezelfde volgorde", "the files in this area do not all have their axes in the same order").into());
     }
-    Ok(Several { parts, crs, whole: false, server, listed: false, left_out: Vec::new(), told: HashMap::new(), two_shapes: BTreeSet::new(), dropped: 0 })
+    Ok(Several { parts, crs, whole: false, server, listed: false, left_out: Vec::new(), told: HashMap::new(), two_shapes: BTreeSet::new(), dropped: 0, beside: None })
+}
+
+impl<'a> Gathered<'a> {
+    fn file(&mut self, server: &'a Server<'a>, url: &str) -> Result<bool, Fault> {
+        match delivered(server, url, self.downloaded) {
+            Ok(read) => {
+                self.downloaded += read.iter().map(Delivered::just_downloaded).max().unwrap_or(0);
+                self.parts.extend(read);
+                Ok(false)
+            }
+            Err(Fault::Cancelled) => Err(Fault::Cancelled),
+            Err(error) => {
+                let gone = is_gone(&error);
+                self.left_out.push(Short::Without { file: file_name(url), error });
+                Ok(gone)
+            }
+        }
+    }
+
+    fn together(self, server: &'a Server<'a>) -> Result<Several<'a>, Fault> {
+        if self.parts.is_empty() {
+            return Err(self.left_out.into_iter().next().map_or_else(names_no_file, |short| match short {
+                Short::Without { file, error } => error.told(|says| if says.contains(&file) { says.to_owned() } else { format!("{file} · {says}") }),
+                other => other.says().into(),
+            }));
+        }
+        Ok(Several { listed: true, left_out: self.left_out, ..together(server, self.parts)? })
+    }
 }
 
 impl<'a> Several<'a> {
     fn of_a_list(server: &'a Server<'a>, listed: listing::Here) -> Result<Several<'a>, Fault> {
         let absent = |called: String| Short::Without { file: called, error: tr("de lijst van de leverancier noemt het bestand niet", "the supplier's list does not name the file").into() };
-        let mut left_out: Vec<Short> = listed.absent.into_iter().map(absent).collect();
-        let mut parts = Vec::new();
-        let mut downloaded = 0;
+        let mut read = Gathered { left_out: listed.absent.into_iter().map(absent).collect(), ..Gathered::default() };
         for url in not_too_many(listed.urls)? {
-            match delivered(server, &url, downloaded) {
-                Ok(read) => {
-                    downloaded += read.iter().map(Delivered::just_downloaded).max().unwrap_or(0);
-                    parts.extend(read);
+            read.file(server, &url)?;
+        }
+        read.together(server)
+    }
+
+    fn of_a_grid(server: &'a Server<'a>, mut grid: Grid) -> Result<Several<'a>, Fault> {
+        const LONGER_IS_RARE_METRES: f64 = 100.0;
+        let metres = crs::metres_per_unit(server.form.crs.as_deref().unwrap_or_default()).unwrap_or(1.0);
+        let mut read = Gathered::default();
+        let mut filed = Filed::default();
+        let mut asked: BTreeSet<String> = BTreeSet::new();
+        let mut absent = Vec::new();
+        let mut files = std::mem::take(&mut grid.here);
+        loop {
+            let is_here = asked.is_empty();
+            for Found { url, square, .. } in files.into_iter().filter(|file| asked.insert(file.url.clone())).collect::<Vec<_>>() {
+                let before = read.parts.len();
+                let gone = read.file(server, &url)?;
+                if gone && !is_here {
+                    read.left_out.pop();
+                    absent.push(file_name(&url));
                 }
-                Err(Fault::Cancelled) => return Err(Fault::Cancelled),
-                Err(error) => left_out.push(Short::Without { file: file_name(&url), error }),
+                for part in &read.parts[before..] {
+                    if let (Delivered::Whole(file), Some(square)) = (part, square) {
+                        filed.see_all(file, square)?;
+                    }
+                }
+            }
+            if read.parts.is_empty() || filed.is_cut_at_the_edge() {
+                return read.together(server);
+            }
+            let reach = filed.reach(LONGER_IS_RARE_METRES / metres);
+            files = grid.files.places(server, filed.around(grid.area, reach))?.into_iter().filter(|file| !asked.contains(&file.url)).collect();
+            let too_many = asked.len() + files.len() > MOST_FILES;
+            if files.is_empty() || too_many {
+                let beside = Some(Note::FiledInOneSquare { looked_metres: reach[0].max(reach[1]) * metres, absent, too_many });
+                return Ok(Several { beside, ..read.together(server)? });
             }
         }
-        if parts.is_empty() {
-            return Err(left_out.into_iter().next().map_or_else(names_no_file, |short| match short {
-                Short::Without { file, error } => error.told(|says| if says.contains(&file) { says.to_owned() } else { format!("{file} · {says}") }),
-                other => other.says().into(),
-            }));
-        }
-        Ok(Several { listed: true, left_out, ..together(server, parts)? })
     }
 
     fn is_told_elsewhere(&mut self, file: usize, feature: &Json) -> bool {
@@ -1635,7 +1751,7 @@ impl Session for Several<'_> {
     }
 
     fn notes(&self) -> Vec<Note> {
-        let mut notes: Vec<Note> = Vec::new();
+        let mut notes: Vec<Note> = self.beside.iter().cloned().collect();
         if self.dropped > 0 {
             notes.push(Note::Duplicates { dropped: self.dropped });
         }
@@ -1696,6 +1812,15 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 }
 
 impl Download<'_> {
+    fn each_place(&self, each: &mut dyn FnMut([f64; 4])) -> Result<(), Fault> {
+        read(&self.opening.opened.source, None, &|| self.server.cancelled(), &mut |feature| {
+            if let Some([a, b, c, d]) = bounds(&feature["geometry"]) {
+                each(if self.opening.opened.north_first { [b, a, d, c] } else { [a, b, c, d] });
+            }
+            true
+        }).map(drop)
+    }
+
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
         read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |mut feature| {
             let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());

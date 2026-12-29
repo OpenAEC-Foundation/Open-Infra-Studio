@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::citygml::{epsg, theme_of, CityModel, CityObject, Part, Rings, Whole, Wholes};
+use super::citygml::{corners, epsg, theme_of, CityModel, CityObject, Part, Rings, Whole, Wholes};
 
 #[derive(Deserialize, Default)]
 struct Transform {
@@ -83,12 +83,14 @@ fn surfaces_of(id: &str, g: &Value, verts: &[[f64; 3]]) -> Result<Vec<(Part, Rin
                 .filter(|p| p.iter().all(|v| v.is_finite())).ok_or_else(invalid)
         }).collect::<Result<Vec<_>, _>>()?;
         if points.len() < 3 { return Err(invalid()); }
-        Ok(points)
+        Ok(corners(points))
     };
     let mut surfaces = Vec::new();
     let mut push = |s: &Value, v: &Value| -> Result<(), String> {
         let rings = array(s)?.iter().map(ring).collect::<Result<Vec<_>, _>>()?;
-        if rings.is_empty() { return Err(invalid()); }
+        let Some(outer) = rings.first() else { return Err(invalid()) };
+        if outer.len() < 3 { return Ok(()); }
+        let rings: Rings = rings.into_iter().filter(|ring| ring.len() >= 3).collect();
         surfaces.push((v.as_u64().and_then(|i| sem.get(i as usize).copied()).unwrap_or(Part::Any), rings));
         Ok(())
     };

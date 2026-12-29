@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json};
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::secret::Secret;
 use crate::gis::{downloads, globe, http, vector};
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
 use crate::sources::{heights, image, meaning, near, own_file, store, techniques};
 use crate::things::kinds::Shape;
@@ -194,6 +194,7 @@ pub enum Note {
     ReadParts { release: Option<String>, bytes: u64 },
     WithoutPosition { rows: u64, called: Vec<String> },
     TwoShapes { objects: Vec<String> },
+    FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
 }
@@ -307,6 +308,21 @@ impl Delivery {
                 objects.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})")))),
             _ => None,
         })
+    }
+
+    pub fn filed_in_one_square(&self) -> Option<String> {
+        const NAMED: usize = 3;
+        let (looked_metres, absent, too_many) = self.notes.iter().find_map(|note| match note {
+            Note::FiledInOneSquare { looked_metres, absent, too_many } => Some((looked_metres.round(), absent, *too_many)),
+            _ => None,
+        })?;
+        if too_many {
+            return Some(tr("De leverancier zet elk object in één vierkant. Voor de vierkanten ernaast is dit gebied te groot; aan de rand kunnen objecten ontbreken die daar staan.", "The supplier files each object in one square. This area is too large to read the squares beside it as well; at the edge, objects filed there can be missing.").to_owned());
+        }
+        let looked = tr_format!("De leverancier zet elk object in één vierkant. De vierkanten tot {looked_metres} m om het gebied zijn meegelezen; een object dat vanuit een vierkant verderop tot hier reikt, kan ontbreken.", "The supplier files each object in one square. The squares up to {looked_metres} m around the area were read too; an object that reaches here from a square further away can be missing.");
+        let named = absent.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+        let more = absent.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})"));
+        Some(if absent.is_empty() { looked } else { format!("{looked} {} {named}{more}.", tr("Hier ernaast heeft de leverancier geen bestand:", "Beside the area the supplier has no file:")) })
     }
 
     pub fn earlier_companion(&self) -> Option<String> {

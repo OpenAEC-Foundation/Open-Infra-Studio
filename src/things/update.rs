@@ -73,6 +73,10 @@ struct Item {
     conflicts: Vec<Conflict>,
     designed: Vec<(String, Value)>,
     shape_stays: bool,
+    #[serde(skip)]
+    stood: Option<Shape>,
+    #[serde(skip)]
+    body_erased: bool,
     relabelled: Option<(String, String)>,
     layers: Option<(String, String)>,
     renewed: bool,
@@ -81,7 +85,7 @@ struct Item {
 
 impl Item {
     fn of(what: What, thing: Option<Uuid>, new: Option<usize>, kind: &str, source: Option<String>, own: bool) -> Item {
-        Item { what, thing, new, kind_before: kind.to_owned(), kind: kind.to_owned(), source, difference: Difference::default(), own, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, relabelled: None, layers: None, renewed: false, key: thing.map(|id| id.to_string()).unwrap_or_default() }
+        Item { what, thing, new, kind_before: kind.to_owned(), kind: kind.to_owned(), source, difference: Difference::default(), own, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, stood: None, body_erased: false, relabelled: None, layers: None, renewed: false, key: thing.map(|id| id.to_string()).unwrap_or_default() }
     }
 
     fn becomes_another_kind(&self) -> bool {
@@ -555,7 +559,7 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
             let identifier = number_in(now, layer, &form.key(), &features[thing.row], recorded.clone());
             let numbered_by = if identifier.is_some() { now } else { form };
             let identifier_parts = numbered_by.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
-            out.push(Old { index: i, identifier_parts, recorded, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape, model: thing.body.map(|b| b.print) } });
+            out.push(Old { index: i, identifier_parts, recorded, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape, model: here.things[i].views.iter().filter_map(|h| here.entity(h)).find_map(body::print_of).map(str::to_owned).or(thing.body.map(|b| b.print)) } });
         }
     }
     Ok(out)
@@ -890,7 +894,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     }
                 }
                 complete &= delivery.complete;
-                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).map(|said| format!("{form_id}: {said}")) {
+                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
                     }
@@ -1111,7 +1115,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let renewed = !d.none() && !another_kind(&r.kind, &kind) && only_new_readings(here.kinds.get(&r.kind), &d);
                 let layers = here.layers_worn(t, r, &after, &looks);
                 let relabelled = (after.kind != r.kind).then(|| (here.labelled(&r.kind, r), here.labelled(&after.kind, &after))).filter(|(old, new)| old != new);
-                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), key: t.id.to_string(), kind_before: r.kind.clone(), kind, relabelled, layers, source: news[*j].identifier.clone(), conflicts, own: own_work(r) || edited_unanswered(t), designed, difference: d, shape_stays: false, renewed });
+                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), key: t.id.to_string(), kind_before: r.kind.clone(), kind, relabelled, layers, source: news[*j].identifier.clone(), conflicts, own: own_work(r) || edited_unanswered(t), designed, body_erased: old_list[*i].supplied.model.is_some() && !t.views.iter().filter_map(|h| here.entity(h)).any(body::is_body), stood: d.model.then(|| old_list[*i].supplied.shape.clone()), difference: d, shape_stays: false, renewed });
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
@@ -1815,18 +1819,31 @@ fn redrawn_views(here: &Here, t: &Thing, kind: &Kind, looks: &Looks, r: &Record,
         Model::Supplied(model) => (!model.as_ref().is_some_and(|m| m.stands_as(&shown)), model.as_ref()),
     };
     let nothing_shown = shown.is_empty();
-    let replaced: Vec<Handle> = shown.extract_if(.., |v| renewed && body::is_body(v)).map(|v| v.common().handle).collect();
+    let mut replaced: Vec<EntityType> = shown.extract_if(.., |v| renewed && body::is_body(v)).collect();
+    let worn = replaced.first().filter(|first| replaced.iter().all(|v| v.common().color == first.common().color)).cloned();
     let followed = plan::follow_placed(kind, looks, t.id, place::status_of(r), &value, Some(placed), &shown, &|_| false);
-    let (mut adds, mut layers) = (followed.add, followed.layers);
+    let (mut updates, mut adds, mut layers) = (followed.update, followed.add, followed.layers);
     let is_text = |e: &EntityType| matches!(e, EntityType::Text(_));
     let labelled = shown.iter().any(is_text);
     for d in plan::views(kind, looks, t.id, view, place::status_of(r), placed, model, &value) {
-        if nothing_shown || is_text(&d.entity) && !labelled || renewed && body::is_body(&d.entity) {
+        if renewed && body::is_body(&d.entity) {
+            layers.push(d.layer);
+            match replaced.iter().position(|v| body::role_of(v) == body::role_of(&d.entity)) {
+                Some(at) => updates.push(plan::dressed(&d.entity, &replaced.remove(at))),
+                None => {
+                    let mut entity = d.entity;
+                    if let Some(worn) = &worn {
+                        entity.common_mut().color = worn.common().color;
+                    }
+                    adds.push(entity);
+                }
+            }
+        } else if nothing_shown || is_text(&d.entity) && !labelled {
             layers.push(d.layer);
             adds.push(d.entity);
         }
     }
-    (followed.update, adds, followed.remove.into_iter().chain(replaced).collect(), layers)
+    (updates, adds, followed.remove.into_iter().chain(replaced.iter().map(|v| v.common().handle)).collect(), layers)
 }
 
 fn labels_apart<'a>(here: &Here, looks: &Looks, writes: impl Iterator<Item = &'a mut Write>) -> Vec<EntityType> {
@@ -1896,8 +1913,11 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let base_rev = r.rev;
     let source_wins = |property: &str| wins.wins(&it.key, property);
     let mut patch = Vec::new();
+    let whole = !choice.aspects_only();
+    let measured = |p: &str| g.form.meaning(&g.layer).and_then(|m| m.properties.get(p)?.from.as_deref()).is_some_and(|from| crate::sources::city::MEASURED.contains(&from));
+    let body_too = whole || it.difference.model && (choice.shape || it.difference.properties.iter().any(|(p, ..)| measured(p) && choice.property(named, p)));
     for (p, old, new) in &it.difference.properties {
-        if !choice.property(named, p) {
+        if !choice.property(named, p) && !(body_too && measured(p)) {
             continue;
         }
         let was = match new {
@@ -1930,7 +1950,6 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
             patch.push(Patch { property: c.property.clone(), layer: c.layer, old, new: None });
         }
     }
-    let whole = !choice.aspects_only();
     let (moved, stuck) = if whole || !it.becomes_another_kind() { here.in_the_kind(&r, &it.kind, &g.things[j].properties) } else { (r.clone(), Vec::new()) };
     let keeps_its_kind = !stuck.is_empty() || !whole && it.becomes_another_kind();
     for (name, values) in &moved.properties {
@@ -1955,7 +1974,6 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     if let Some(old) = reshape.then(|| unset(&mut r, change::SHAPE, Layer::Corrected)).flatten() {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Corrected, old: Some(old), new: None });
     }
-    let model = if whole && (reshape || (shape_mine.is_none() && !it.shape_stays)) { Model::Supplied(model_of(g, j, borders)?) } else { Model::AsItStands };
     if patch.is_empty() && keeps_its_kind && !reshape && !it.difference.model && it.difference.quality.is_none() {
         return Ok(None);
     }
@@ -2038,6 +2056,16 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     for e in updates.iter_mut().chain(adds.iter_mut()) {
         node.onto(e)?;
     }
+    let stands_apart = !reshape && (shape_mine.is_some() || it.shape_stays || it.difference.moved.is_some());
+    let model = match body_too {
+        false => Model::AsItStands,
+        true if !reshape && (it.body_erased || stands_apart && !it.difference.model) => Model::AsItStands,
+        true => {
+            let new = model_of(g, j, borders)?;
+            let supplied: Vec<Placed> = std::iter::once(&g.shapes[j]).chain(&it.stood).map(|shape| placed_of(shape, borders.site, borders.unit)).collect();
+            Model::Supplied(if stands_apart { new.and_then(|body| body.gone_along(&supplied, &placed)) } else { new })
+        }
+    };
     let (vu, va, vr, vl) = redrawn_views(here, t, &kind, looks, &r, &placed, &model, view);
     updates.extend(vu);
     adds.extend(va);

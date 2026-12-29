@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Map, Value as Json};
 
 use crate::gis::citygml::{Part, Rings, Whole, Wholes};
-use crate::gis::cityjson;
+use crate::gis::{cityjson, crs};
 use crate::lang::tr;
 
 pub const CITY_FEATURE: &str = "CityJSONFeature";
@@ -28,13 +28,41 @@ pub fn is_city_json(head: &str) -> bool {
     head.contains("\"CityJSON\"") || head.contains("\"CityJSONFeature\"")
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Axes<'a> {
+    pub crs: Option<&'a str>,
+    pub north_first: bool,
+}
+
+struct InMetres {
+    step: [f64; 2],
+    mirrored: bool,
+}
+
+impl InMetres {
+    fn of(whole: &Whole, axes: Axes) -> InMetres {
+        let first = whole.surfaces.iter().map(|(_, rings)| rings).chain(&whole.footprint).flatten().flatten().next();
+        let step = first.zip(axes.crs).map_or([1.0, 1.0], |(p, code)| crs::step_in_metres(code, [p[0], p[1]], axes.north_first));
+        InMetres { step, mirrored: axes.north_first }
+    }
+
+    fn plan_area(&self, ring: &[[f64; 3]]) -> f64 {
+        let area = plan_area(ring) * self.step[0] * self.step[1];
+        if self.mirrored { -area } else { area }
+    }
+
+    fn lies_flat(&self, rings: &Rings) -> bool {
+        rings.first().is_some_and(|outer| self.plan_area(outer).abs() > HARDLY_A_SQUARE_METRE)
+    }
+
+    fn point(&self, p: [f64; 3]) -> [f64; 3] {
+        [p[0] * self.step[0], p[1] * self.step[1], p[2]]
+    }
+}
+
 fn plan_area(ring: &[[f64; 3]]) -> f64 {
     let [x, y, _] = ring.first().copied().unwrap_or_default();
     (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()])).map(|(a, b)| (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y)).sum::<f64>() / 2.0
-}
-
-fn lies_flat(rings: &&Rings) -> bool {
-    rings.first().is_some_and(|outer| plan_area(outer).abs() > HARDLY_A_SQUARE_METRE)
 }
 
 fn closed(ring: &[[f64; 3]]) -> Json {
@@ -45,19 +73,23 @@ fn of_role(whole: &Whole, role: Part) -> impl Iterator<Item = &Rings> {
     whole.surfaces.iter().filter(move |(part, _)| *part == role).map(|(_, rings)| rings)
 }
 
-fn outline(whole: &Whole) -> Json {
+fn outline(whole: &Whole, metres: &InMetres) -> Json {
+    let lies_flat = |rings: &&Rings| metres.lies_flat(rings);
     let stated: Vec<&Rings> = whole.footprint.iter().filter(lies_flat).collect();
     let ground = || of_role(whole, Part::Ground).filter(lies_flat).collect::<Vec<_>>();
     let roof = || of_role(whole, Part::Roof).filter(lies_flat).collect::<Vec<_>>();
-    let facing_down = || whole.surfaces.iter().map(|(_, rings)| rings).filter(lies_flat).filter(|rings| plan_area(&rings[0]) < 0.0).collect::<Vec<_>>();
+    let facing_down = || whole.surfaces.iter().map(|(_, rings)| rings).filter(lies_flat).filter(|rings| metres.plan_area(&rings[0]) < 0.0).collect::<Vec<_>>();
     let found = [Some(stated), Some(ground()), Some(roof()), Some(facing_down())].into_iter().flatten().find(|rings| !rings.is_empty());
     found.map_or(Json::Null, |polygons| json!({"type": "MultiPolygon", "coordinates": polygons.iter().map(|rings| rings.iter().map(|r| closed(r)).collect::<Json>()).collect::<Json>()}))
 }
 
-fn volume(whole: &Whole) -> Option<f64> {
-    let key = |p: [f64; 3]| p.map(|v| (v * 1000.0).round() as i64);
-    let origin = *whole.surfaces.first()?.1.first()?.first()?;
-    let from_origin = |p: [f64; 3]| [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+fn volume(whole: &Whole, metres: &InMetres) -> Option<f64> {
+    let key = |p: [f64; 3]| metres.point(p).map(|v| (v * 1000.0).round() as i64);
+    let origin = metres.point(*whole.surfaces.first()?.1.first()?.first()?);
+    let from_origin = |p: [f64; 3]| {
+        let p = metres.point(p);
+        [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]]
+    };
     let mut open: BTreeMap<([i64; 3], [i64; 3]), i32> = BTreeMap::new();
     let mut six_times = 0.0;
     for ring in whole.surfaces.iter().flat_map(|(_, rings)| rings) {
@@ -97,8 +129,9 @@ fn told_of_surfaces(whole: &Whole) -> BTreeMap<String, BTreeSet<String>> {
     told
 }
 
-fn feature(whole: Whole) -> Json {
-    let geometry = outline(&whole);
+fn feature(whole: Whole, axes: Axes) -> Json {
+    let metres = InMetres::of(&whole, axes);
+    let geometry = outline(&whole, &metres);
     let mut properties: Map<String, Json> = whole.attributes.clone();
     properties.extend(told_of_surfaces(&whole).into_iter().map(|(name, values)| (name, json!(values.into_iter().collect::<Vec<_>>().join(", ")))));
     let mut say = |name: &str, value: Option<f64>| {
@@ -110,7 +143,7 @@ fn feature(whole: Whole) -> Json {
     say(LOWEST, all.map(|[low, _]| low));
     say(HIGHEST, all.map(|[_, high]| high));
     say(CEILING, heights(of_role(&whole, Part::Ceiling)).map(|[low, _]| low));
-    say(VOLUME, volume(&whole));
+    say(VOLUME, volume(&whole, &metres));
     let mut feature = json!({"type": "Feature", "id": whole.id, "properties": properties, "geometry": geometry});
     let body: Map<String, Json> = ROLES.iter().filter_map(|(part, role)| {
         let surfaces: Vec<Json> = of_role(&whole, *part).map(|rings| rings.iter().map(|r| closed(r)).collect()).collect();
@@ -142,11 +175,30 @@ pub fn crs_of_a_page(page: &Json) -> Option<&str> {
 pub fn of_a_page(page: &Json) -> Result<Vec<Json>, String> {
     let wholes = cityjson::wholes_of_a_page(page, &Json::Null)?;
     match wholes.unread {
-        0 => Ok(features(wholes)),
+        0 => Ok(features(wholes, Axes { crs: crs_of_a_page(page).map(crs::normalize).as_deref(), north_first: false })),
         unread => Err(format!("CityJSON: {unread} {}", tr("objecten zijn niet leesbaar", "objects are not readable"))),
     }
 }
 
-pub fn features(wholes: Wholes) -> Vec<Json> {
-    wholes.objects.into_iter().map(feature).collect()
+pub fn features(wholes: Wholes, axes: Axes) -> Vec<Json> {
+    wholes.objects.into_iter().map(|whole| feature(whole, axes)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_building_in_degrees_keeps_its_outline_and_its_volume_in_cubic_metres() {
+        let [a, b, c, d] = [[35.681, 139.767], [35.6811, 139.767], [35.6811, 139.7671], [35.681, 139.7671]];
+        let at = |z: f64| [a, b, c, d].map(|p| [p[0], p[1], z]).to_vec();
+        let (low, high) = (at(3.0), at(13.0));
+        let mut surfaces = vec![(Part::Roof, vec![high.iter().rev().copied().collect()]), (Part::Ground, vec![low.clone()])];
+        surfaces.extend((0..4).map(|i| (Part::Wall, vec![vec![low[(i + 1) % 4], low[i], high[i], high[(i + 1) % 4]]])));
+        let whole = Whole { id: "tokyo".into(), surfaces, ..Whole::default() };
+        let read = features(Wholes { objects: vec![whole], ..Wholes::default() }, Axes { crs: Some("EPSG:6697"), north_first: true });
+        assert_eq!(read[0]["geometry"]["coordinates"].as_array().map(Vec::len), Some(1));
+        let volume = read[0]["properties"][VOLUME].as_f64().unwrap();
+        assert!((volume - 11.095_f64 * 9.052 * 10.0).abs() < 1.0, "{volume}");
+    }
 }

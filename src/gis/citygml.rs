@@ -39,6 +39,15 @@ pub enum Part {
 
 pub type Rings = Vec<Vec<[f64; 3]>>;
 
+pub fn corners(mut ring: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+    let same = |p: &[f64; 3], q: &[f64; 3]| (0..3).all(|k| p[k] == q[k] || p[k].is_nan() && q[k].is_nan());
+    ring.dedup_by(|p, q| same(p, q));
+    while ring.len() > 1 && same(&ring[0], &ring[ring.len() - 1]) {
+        ring.pop();
+    }
+    ring
+}
+
 #[derive(Clone, Debug)]
 pub struct CityObject {
     pub id: String,
@@ -175,10 +184,7 @@ fn polygon(p: Node, dim: usize) -> Result<Rings, String> {
     let mut out = Vec::new();
     for side in ["exterior", "outerBoundaryIs", "interior", "innerBoundaryIs"] {
         for b in p.children().filter(|c| local(c) == side) {
-            let mut r = ring(b, dim)?;
-            if r.len() > 1 && r[0][0] == r[r.len() - 1][0] && r[0][1] == r[r.len() - 1][1] {
-                r.pop();
-            }
+            let r = corners(ring(b, dim)?);
             if r.len() >= 3 {
                 if side.starts_with("ext") || side.starts_with("outer") { out.insert(0, r); } else { out.push(r); }
             }
@@ -327,6 +333,10 @@ pub fn crs_of(xml: &str) -> Option<String> {
     first_attribute(xml, "srsName").as_deref().and_then(epsg)
 }
 
+pub fn north_first(xml: &str) -> bool {
+    first_attribute(xml, "srsName").is_some_and(|name| (name.starts_with("urn:ogc") || name.contains("opengis.net/def/crs")) && super::crs::is_geographic(&name) && super::crs::northing_first(&name))
+}
+
 fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
     let mut reader = Reader::from_str(xml);
     let mut out = Vec::new();
@@ -395,7 +405,10 @@ fn walk(xml: &str, progress: &dyn Fn(String), each: &mut dyn FnMut(Node, usize) 
     let mut previous = 0;
     for &(start, end) in &list { envelope.push_str(&xml[previous..start]); previous = end; }
     envelope.push_str(&xml[previous..]);
-    document(&envelope, depth).map_err(|_| unavailable())?;
+    let around_the_members = document(&envelope, depth).map_err(|_| unavailable())?;
+    if list.is_empty() && polygons_of(around_the_members.root_element()).is_empty() {
+        return Ok(Vec::new());
+    }
     let global_end = list.first().map(|(s, _)| *s).unwrap_or(xml.len());
     let fallback_dim = first_attribute(&xml[..global_end], "srsDimension")
         .and_then(|v| v.trim().parse::<usize>().ok()).filter(|d| *d >= 2).unwrap_or(3);
@@ -435,7 +448,7 @@ pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn 
         }
         Ok(true)
     })?;
-    Ok(model)
+    if model.seen == 0 { Err(unavailable()) } else { Ok(model) }
 }
 
 pub fn wholes(xml: &str) -> Result<Wholes, String> {
