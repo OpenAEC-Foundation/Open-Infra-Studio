@@ -1,6 +1,9 @@
 {
   "attribution": "Geobasis NRW, dl-de/zero-2-0",
   "check": {
+    "by": "tester-461",
+    "checked": "2026-12-29T09:53:03.748901041+01:00",
+    "digest": "012020e20d021c09",
     "expect": {
       "values": [
         {
@@ -23,6 +26,7 @@
         }
       ]
     },
+    "result": "661181 objects, 2 pieces of evidence found",
     "sample": {
       "area": [
         350100,
