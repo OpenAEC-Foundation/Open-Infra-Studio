@@ -443,6 +443,17 @@ Open CAD Studio itself opens and saves the drawing (DWG and DXF, R13 to 2018) an
 | **3D city models** | CityGML 1.0, 2.0 and 3.0 (`.gml`, `.xml`, `.citygml`) · IMGeo/BGT GML · CityJSON 1.x and 2.0 (`.city.json`, `.json`) · CityJSONSeq (`.city.jsonl`, `.jsonl`) | `CIV_CITYGML <file>` |
 | **KLIC delivery** | IMKL 2.0: the delivery as `.zip`, or its GI `.xml` | `GIS_KLIC_IMPORT <file>`, or drop it on the workbench window |
 
+For an ASC or GeoTIFF height grid, check the import message before building a terrain.
+It lists up to five excluded values and their cell counts. For more values it gives
+the range and total number of excluded cells. Open Infra reads the file's
+empty value and looks for isolated values such as `-9999`. Unmarked zeros stay in the grid.
+
+If zero also means no measurement, run `>GIS_FILE "survey area.asc" NODATA=0` with your own file name.
+Use `NODATA=0;-9999` to add both values to the exclusions.
+If the file marks real heights as empty, use `NODATA=none` to keep every finite value
+or `NODATA=none;-9999` to exclude only `-9999`. The same options work with `GIS_RASTER_IMPORT`.
+Rebuild any terrain you made from the old heights after importing the corrected grid.
+
 ### Files it writes
 
 Beside the drawing, unless the command is given a path.
