@@ -360,6 +360,7 @@ pub fn why_not_checked(form: &Form, text: &str) -> Option<String> {
 
 pub fn why_not_finished(form: &Form, text: &str, saved: bool) -> Option<String> {
     if !form.questions.is_empty() {
+        if form.personal { return Some(super::personal::next(form, Path::new(&form.id))); }
         return Some(format!("{} {}", tr("Er staan nog vragen open:", "Questions are still open:"), form.questions.iter().map(|question| question.claim.as_str()).collect::<Vec<_>>().join(", ")));
     }
     if form.personal {
@@ -1104,6 +1105,18 @@ fn other_kinds(form: &Form) -> String {
         None => tr("De controle zegt niet met welke eigen soort zij is gedaan.", "The check does not say with which own kind it was done.").to_owned(),
     };
     format!("{unlike} {}", tr("Laat het formulier opnieuw controleren, met VALUES=<bestand> als het zijn waarden niet zelf noemt.", "Have the form checked again, with VALUES=<file> if it does not name its values itself."))
+}
+
+fn answer_draft(id: &str, args: &Args) -> Result<Json, Failed> {
+    let (Some(claim), Some(value)) = (args.str("QUESTION"), args.str("ANSWER")) else {
+        return Err(failed(format!("GIS_FORM_SAVE FORM={id} QUESTION=… ANSWER=…")));
+    };
+    let (form, path) = store::answer_draft(id, claim, value).map_err(failed)?;
+    Ok(json!({
+        "form": id, "personal": true, "file": path, "questions": form.questions,
+        "meaning": form.meaning, "notice": form.terms_note(), "summary": super::personal::summary(&form),
+        "next": super::personal::next(&form, &path),
+    }))
 }
 
 fn save(reference: &str, confirm_units: bool) -> Result<Json, Failed> {
@@ -2354,6 +2367,7 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
                         None => Err(failed("FORM=<id or file>")),
                     },
                     "GIS_FORM_SAVE" => match args.str("FORM") {
+                        Some(reference) if args.str("ANSWER").is_some() || args.str("QUESTION").is_some() => answer_draft(reference, &args),
                         Some(reference) => save(reference, args.str("CONFIRM_UNITS").is_some_and(|s| s.eq_ignore_ascii_case("yes"))),
                         None => Err(failed("FORM=<id or file>")),
                     },

@@ -282,6 +282,16 @@ pub(super) fn is_installed(path: &Path) -> bool {
     path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| folder(true).canonicalize().is_ok_and(|installed| installed == parent))
 }
 
+pub(super) fn answer_draft(id: &str, claim: &str, value: &str) -> Result<(Form, PathBuf), String> {
+    let path = file(id, false)?;
+    let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
+    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?;
+    if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
+    super::personal::answer(&mut form, claim, value)?;
+    write(&path, &form)?;
+    Ok((form, path))
+}
+
 pub(super) fn personal_draft(id: &str) -> Option<PathBuf> {
     let path = file(id, false).ok()?;
     if !path.is_file() || !file(id, true).ok()?.is_file() {

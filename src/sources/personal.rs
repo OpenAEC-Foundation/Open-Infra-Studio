@@ -126,6 +126,101 @@ fn start_question() -> Question {
         choice("first_vertex", tr("Eerste", "First")), choice("last_vertex", tr("Laatste", "Last")), choice("unknown", tr("Weet ik niet, eindwaarden blijven onbekend", "I don't know, leave end values unknown"))])
 }
 
+fn invalid() -> String {
+    tr("Kies een getoond antwoord op een open vraag.", "Choose one of the answers shown for an open question.").into()
+}
+
+pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
+    if !form.personal || form.check.is_some() || value.trim().is_empty() { return Err(invalid()); }
+    let index = form.questions.iter().position(|q| q.claim == claim).ok_or_else(invalid)?;
+    let q = &form.questions[index];
+    let choice = q.choices.iter().find(|c| c.value == value);
+    if choice.is_none() && !q.choices.is_empty() { return Err(invalid()); }
+    let mut next = choice.map(|c| c.then.clone()).unwrap_or_default();
+    let m = &mut form.meaning;
+    let omit = matches!(value, "none" | "unknown");
+    let parsed = || serde_json::from_value(Json::from(value)).map_err(|_| invalid());
+    if let Some(source) = choice.and_then(|c| c.source.as_deref()) {
+        let name = claim.strip_prefix("properties.").or_else(|| value.strip_prefix("property:")).ok_or_else(invalid)?;
+        let properties = &mut m.as_mut().ok_or_else(invalid)?.properties;
+        if properties.contains_key(name) { return Err(invalid()); }
+        properties.insert(name.into(), source.clone());
+        if needs_start(form) && !form.questions.iter().any(|q| q.claim == "start") { next.push(start_question()); }
+    } else if let Some(status) = choice.and_then(|c| c.status.clone()) {
+        m.as_mut().ok_or_else(invalid)?.status = Some(StatusSource::Field(status));
+    } else if let Some(exclude) = choice.and_then(|c| c.exclude.clone()) {
+        form.filter.push(exclude);
+    } else if let Some(word) = claim.strip_prefix("status.") {
+        let Some(StatusSource::Field(rule)) = m.as_mut().and_then(|m| m.status.as_mut()) else { return Err(invalid()) };
+        let state: Status = parsed()?;
+        rule.map.insert(word.into(), state);
+    } else if let Some(marker) = claim.strip_prefix("encoding.band.nodata.") {
+        let Some(form::Encoding::Band(band)) = &mut form.encoding else { return Err(invalid()) };
+        let z = marker.parse::<f64>().map_err(|_| invalid())?;
+        let mut values = band.nodata.as_ref().map(|v| v.values().to_vec()).unwrap_or_default();
+        values.retain(|v| *v != z);
+        if value != "no" { values.push(z); }
+        band.nodata = Some(form::Empty::Several(values));
+    } else if let Some((name, part)) = claim.strip_prefix("properties.").and_then(|s| s.split_once('.')) {
+        let properties = &mut m.as_mut().ok_or_else(invalid)?.properties;
+        let source = properties.get_mut(name).ok_or_else(invalid)?;
+        match part {
+            "unit" if omit => {
+                properties.remove(name);
+                let prefix = format!("properties.{name}.");
+                let start = needs_start(form);
+                form.questions.retain(|q| !q.claim.starts_with(&prefix) && (q.claim != "start" || start));
+                return Ok(());
+            }
+            "unit" => source.unit = Some(Unit::known(value).ok_or_else(invalid)?),
+            "datum" if value == "unknown" => source.datum = None,
+            "datum" => {
+                let code = crate::gis::crs::normalize(value);
+                if !crate::gis::crs::is_vertical(&code) { return Err(tr("Geef een verticale EPSG-code.", "Give a vertical EPSG code.").into()); }
+                source.datum = Some(code);
+            }
+            _ if part.starts_with("missing.") => {
+                let marker = part[8..].parse::<f64>().map_err(|_| invalid())?;
+                if value != "no" { source.missing.push(form::Missing::Value(marker.into())); }
+            }
+            _ if part.starts_with("map.") => {
+                if !omit { source.map.insert(part[4..].into(), value.into()); }
+            }
+            _ => return Err(invalid()),
+        }
+    } else if claim.starts_with("find") {
+        let index = claim.strip_prefix("find[").and_then(|s| s.split_once(']')).and_then(|(i, _)| i.parse().ok()).unwrap_or_else(|| form.find.len().saturating_sub(1));
+        let step = form.find.get_mut(index).ok_or_else(invalid)?;
+        match claim {
+            "find" | "find.where" | "find.link" if value == "keep" || value == "yes" => {}
+            "find.where" => {
+                let e = q.seen.get(value.parse::<usize>().map_err(|_| invalid())?).ok_or_else(invalid)?;
+                let filter = serde_json::from_str(&e.says).or_else(|_| e.says.split_once(" = ").map(|(field, v)| form::Filter { field: field.into(), op: form::Op::Equal, value: Some(v.into()) }).ok_or_else(invalid))?;
+                step.only = vec![filter];
+            }
+            "find.link" => step.link = value.into(),
+            "find.next" => step.next = (!omit).then(|| value.to_owned()),
+            _ if claim.ends_with(".newest") => step.newest = (!omit).then(|| value.to_owned()),
+            _ => return Err(invalid()),
+        }
+    } else {
+        match claim {
+            "start" if !omit => m.as_mut().ok_or_else(invalid)?.start = Some(form::LineStart::All(serde_json::from_value(Json::from(value)).map_err(|_| invalid())?)),
+            "properties.height" if form.delivery == Delivery::Heights => m.as_mut().ok_or_else(invalid)?.model = Some(serde_json::from_value(Json::from(value)).map_err(|_| invalid())?),
+            "axis_order" => form.axis_order = serde_json::from_value(Json::from(value)).map_err(|_| invalid())?,
+            "request_crs" => { crate::gis::crs::ensure(value)?; form.request_crs = Some(value.into()); }
+            "tiles" if value != "all" => { form.url = value.into(); form.tiles = None; }
+            _ if omit || claim == "tiles" => {}
+            _ => return Err(invalid()),
+        }
+    }
+    form.questions.splice(index..=index, next);
+    if let Some(m) = &form.meaning {
+        super::columns::remove_assigned(&mut form.questions, m);
+    }
+    Ok(())
+}
+
 pub(super) fn conflicting_units(form: &Form) -> Vec<String> {
     let Some(m) = &form.meaning else { return Vec::new() };
     let Some(kind) = m.kind.as_deref().and_then(|id| form.kinds.get(id)) else { return Vec::new() };
