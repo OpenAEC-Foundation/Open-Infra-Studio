@@ -30,6 +30,7 @@ url = "2.5"
 # Store a service fingerprint in a drawing without copying private URLs.
 ring = "0.17"
 roxmltree = "0.21"
+html5ever = "0.40"
 nlcspp = { path = "nlcspp" }
 quick-xml = { version = "0.41", features = ["escape-html"] }
 parquet = { version = "60.2", default-features = false, features = ["zstd", "snap", "flate2-rust_backend"] }

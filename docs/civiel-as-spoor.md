@@ -31,6 +31,8 @@ A new axis is new work: it goes on `N-…-AM-AS-G` unless `STATUS=` says otherwi
 
 - Which axis: without `STATUS=`, the axis of that name, whatever its status; an axis moved to another status by hand is revised where it is. When both an existing road on `B` and its new design on `N` have the name, the design (`N`) is revised and the result names the other status (`andere_status`). With `STATUS=` only an axis of that status counts. Names with axes on several statuses but none on `N` ask for `STATUS=`.
 - What the command draws beside an axis is kept by that axis's handle, never the axis itself: a run on one axis never removes another axis, or what was drawn on it. `CIV_ALIGNMENT AS=<handle>` with an axis draws its stationing again in its own status.
+- `CIV_ALIGNMENT AS=<handle>` with an axis and something new changes that axis, or refuses and says why; it never makes another axis beside it. `PI=` gives it other points, `NAAM=` another name and `BEGIN=` another begin station; what is not given stays as it was. `R=`, `LS=` and `A=` without `PI=` round the corners of an axis of straights. An axis that already has curves needs `PI=` too. A track is changed with `CIV_TRACK`; `CIV_ALIGNMENT` refuses it.
+- A line you drew yourself, selected or given with `AS=`, becomes an axis; `R=`, `LS=` and `A=` round its corners. The drawing remembers which axis came from the line. Run again on the same line without `NAAM=`, the command revises that axis. As long as the line is unchanged the axis keeps its geometry: the curves of an earlier `R=`, or the points of a later `PI=`. When the line was changed, or `R=` is given, the axis follows the line; `R=0` gives the sharp corners back. Any other command that needs an axis and gets the line takes the axis made from it. It refuses when several axes were made from the line, or when the line was changed after the axis was made.
 - A revision is all or nothing. When a layer it draws on, or the axis's own layer, is locked by hand, it is refused and names the layer; the axis stays where it was, so running it again once the layer is open still says what is out of date. A layer an import locked is opened for it and locked again after.
 - An axis with another name is not touched. An axis with the same name and another status is another axis: an existing road on `B` and its new design on `N` stay two axes.
 - Each of those two axes has its own length profile and design profile: the frame of a length profile and a design profile record the axis they were drawn for (`as_handle`, beside its name `as`), and `CIV_DESIGN_PROFILE`, `CIV_CORRIDOR` and the other tools that read a design profile find it by that axis. A design profile drawn again replaces only the earlier one of its own axis. One drawn before this version records only the name and still counts for the axis of that name.
@@ -84,13 +86,13 @@ Checked with IfcOpenShell 0.8.4 (`tests/ifc_validate.py`): no schema or EXPRESS 
 
 ```
 CIV_DESIGN_CRITERIA                                   lists the tables
-CIV_DESIGN_CRITERIA RICHTLIJN=roa CATEGORIE=niethoofdbaan V=70 [AS=<handle>]
+CIV_DESIGN_CRITERIA RICHTLIJN=roa CATEGORIE=niethoofdbaan V=70 [AS=<handle>]   (or select the axis)
 CIV_ALIGNMENT_CHECK AS=<handle> [RICHTLIJN= CATEGORIE= V=] [VERKANTING=<%>]
 ```
 
-`CIV_DESIGN_CRITERIA` shows the values of a guideline, road category and design speed, each with its source. It keeps the choice for the session and, with `AS=`, on the axis (object data `ontwerpcriteria=roa;niethoofdbaan;70`).
+`CIV_DESIGN_CRITERIA` shows the values of a guideline, road category and design speed, each with its source. It keeps the choice on the axis (object data `ontwerpcriteria=roa;niethoofdbaan;70`): the one given with `AS=`, else every selected axis, else the only axis of the drawing. With more axes and none chosen it refuses and names them.
 
-`CIV_ALIGNMENT_CHECK` checks the axis and its design profile against the choice (from the arguments, else the axis, else the session):
+`CIV_ALIGNMENT_CHECK` checks the axis and its design profile against the choice (from the arguments, else the axis):
 - every circular curve against the minimum radius;
 - every clothoid against the minimum A and the rule A ≥ R/3;
 - curves below the radius that needs transitions, when they meet a straight without a clothoid;
@@ -157,7 +159,7 @@ CIV_SIGHT_DISTANCE AS=<handle> [RICHTLIJN= CATEGORIE= V=] [NODIG=<m>] [OOG=<m>] 
           [LAGEN=-OG-BEBOUWING;…] [PLAATS=x,y]
 ```
 
-- **Required:** the stopping sight distance of the design criteria (the arguments, else the axis's choice, else the session's), or `NODIG=`. The eye and object heights come from the same guideline (ROA 2017: 1.10 and 0.50 m; NOA: 1.10 and 0.20 m; AASHTO: 1.08 and 0.60 m) unless `OOG=` and `OBJECT=` are given.
+- **Required:** the stopping sight distance of the design criteria (the arguments, else the axis's choice), or `NODIG=`. The eye and object heights come from the same guideline (ROA 2017: 1.10 and 0.50 m; NOA: 1.10 and 0.20 m; AASHTO: 1.08 and 0.60 m) unless `OOG=` and `OBJECT=` are given.
 - **Available, per station** (every `OM=` m, looking along and/or against the stationing, from the driver's line `RIJLIJN=` m right of the axis in the driving direction):
   - **over the profile:** the eye at the road height plus the eye height, the object at its road height plus the object height. The road is the design profile of the axis, else the ground along the axis (TIN or AHN). A road point blocks the view when it rises more steeply from the eye than the object;
   - **over the terrain:** the straight sight line in 3D against the existing-ground TIN (status B), only where the line leaves the road platform (`VRIJ=` m from the axis), such as the inside of a bend in a cutting;
@@ -173,13 +175,13 @@ Open CAD Studio sizes the shared view to the drawing. If the view is unavailable
 
 ```
 CIV_TRACK AS=<handle> | PI=x,y;… R=r;… [LS=l;…|A=a;…]  V=<km/h> [VMIN=<km/h>]
-          [VERKANTING=mm;…] [SPOREN=2] [SPOORAFSTAND=<m>] [NAAM=] [BEGIN=] [PLAATS=x,y]
+          [VERKANTING=mm;…|AUTO] [SPOREN=2] [SPOORAFSTAND=<m>] [NAAM=] [BEGIN=] [PLAATS=x,y]
 ```
 
-A track axis on `AM-AS_SPOOR_TREIN`, with stationing, main points, radii and clothoids as for `CIV_ALIGNMENT`, and per circular curve:
+A track axis on `AM-AS_SPOOR_TREIN`, with stationing, main points, radii and clothoids as for `CIV_ALIGNMENT`. `AS=<handle>` with a track changes that track in the same way, and keeps its speed when `V=` is not given; a new track has 100 km/h. A track made from a drawn line or from an alignment is found again by that line, and keeps its own name and begin station. A numbered track (`Spoor 1`) drawn again on the same place with `NAAM=` takes that name. Everything that belongs to a track is drawn in the track's own status; another `STATUS=` is refused. Per circular curve:
 
 - **Equilibrium cant** D_eq = 11.8 · V² / R (mm; V in km/h, R in m). It follows from D = s·v²/(g·R) with s ≈ 1500 mm between the rail heads of standard gauge, g = 9.81 m/s² and v = V/3.6: 1500/(9.81 · 3.6²) = 11.8 (Powell & Gräbe 2017, eq. 1, after Esveld, *Modern Railway Track*, 2001).
-- **Applied cant** D: given per curve with `VERKANTING=`, or chosen: D_eq, at most the maximum cant, and with `VMIN=` at most the slow train's equilibrium cant plus the allowed excess; rounded to 5 mm.
+- **Applied cant** D: given per curve with `VERKANTING=`, or chosen: D_eq, at most the maximum cant, and with `VMIN=` at most the slow train's equilibrium cant plus the allowed excess; rounded to 5 mm. A track keeps the cant and the `VMIN=` that were given, and the answer says so. A cant per curve is calculated again when the number of curves changes; `VERKANTING=AUTO` calculates it on request. A drawing from an earlier version does not record that a cant was given: there the answer names the old and the new cant when it changes.
 - **Cant deficiency** I = D_eq − D at V, and **cant excess** E = D − D_eq(VMIN).
 - **Cant ramps**, linear along the clothoids: from 0 at the straight to D at the curve (or between two curves' cants). Checked: the ramp gradient (mm/m), dD/dt = gradient · V/3.6 (mm/s); dI/dt is reported. A curve with cant and no clothoid towards a straight is reported (the cant has nowhere to ramp).
 - **Parallel tracks** with `SPOREN=n` at `SPOORAFSTAND=` (m; negative to the left). A track made again without them keeps the parallel tracks it has; `SPOREN=1` takes them away.

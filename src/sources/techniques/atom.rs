@@ -56,9 +56,15 @@ fn crs_of(term: &str) -> Option<String> {
     code.chars().all(|c| c.is_ascii_digit()).then(|| format!("EPSG:{code}"))
 }
 
-fn around(entry: Node) -> Option<[f64; 4]> {
-    let shape = entry.children().find(|c| c.tag_name().namespace() == Some(GEORSS) && matches!(c.tag_name().name(), "polygon" | "box"))?;
-    let numbers: Vec<f64> = shape.text()?.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+pub(in crate::sources) fn around(entry: Node) -> Option<[f64; 4]> {
+    entry.children().find_map(georss_bounds)
+}
+
+pub(in crate::sources) fn georss_bounds(shape: Node) -> Option<[f64; 4]> {
+    if shape.tag_name().namespace() != Some(GEORSS) || !matches!(shape.tag_name().name(), "polygon" | "box") {
+        return None;
+    }
+    let numbers: Vec<f64> = shape.text()?.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()?;
     if numbers.len() < 4 || numbers.len() % 2 == 1 {
         return None;
     }
@@ -68,7 +74,7 @@ fn around(entry: Node) -> Option<[f64; 4]> {
     Some([w, s, e, n])
 }
 
-fn read_feed(text: &str) -> Result<Feed, String> {
+fn read_feed(text: &str, address: &str) -> Result<Feed, String> {
     let document = Document::parse(text).map_err(|e| format!("Atom: {e}"))?;
     let root = document.root_element();
     if root.tag_name().name() != "feed" || root.tag_name().namespace() != Some(ATOM) {
@@ -78,7 +84,7 @@ fn read_feed(text: &str) -> Result<Feed, String> {
         title: text_of(entry, "title"),
         rights: text_of(entry, "rights"),
         links: entry.children().filter(|c| c.tag_name().name() == "link" && c.tag_name().namespace() == Some(ATOM)).filter_map(|l| Some(Link {
-            href: l.attribute("href")?.trim().to_owned(),
+            href: http::joined(address, l.attribute("href")?.trim())?,
             rel: l.attribute("rel").unwrap_or("alternate").to_ascii_lowercase(),
             kind: l.attribute("type").unwrap_or_default().to_ascii_lowercase(),
         })).collect(),
@@ -108,7 +114,7 @@ fn meets(a: [f64; 4], b: [f64; 4]) -> bool {
 
 fn feed(server: &Server, url: &str) -> Result<Feed, Fault> {
     let fetched = server.get(url)?;
-    read_feed(&http::decode_text(fetched.body)).map_err(|e| Fault::Failed(format!("{url} · {e}")))
+    read_feed(&http::decode_text(fetched.body), &fetched.url).map_err(|e| Fault::Failed(format!("{url} · {e}")))
 }
 
 fn walk(server: &Server, url: &str, area: Option<[f64; 4]>, depth: usize, first: bool, into: &mut Vec<Found>, said: &mut Vec<String>) -> Result<(), Fault> {

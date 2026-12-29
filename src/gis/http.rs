@@ -55,7 +55,7 @@ impl Fetched {
     pub fn web_page(&self) -> Option<String> {
         const LONGEST: usize = 160;
         let text = String::from_utf8_lossy(&self.body[..self.body.len().min(1 << 16)]);
-        is_web_page(&text).then(|| without_tags(&text).chars().take(LONGEST).collect())
+        super::web::is_page(&text).then(|| without_tags(&text).chars().take(LONGEST).collect())
     }
 }
 
@@ -446,6 +446,10 @@ impl Place {
     fn companion(&self, ending: &std::ffi::OsStr) -> std::io::Result<Place> {
         let within = self.within.clone().map_or_else(|| self.path.parent().unwrap_or(Path::new("")).canonicalize(), Ok)?;
         Ok(Place { path: self.path.with_extension(ending), within: Some(within) })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn name(&self) -> String {
@@ -1249,16 +1253,11 @@ pub fn post_json(url: &str, body: &serde_json::Value, timeout_s: u64) -> Result<
 
 const LARGEST_FIREWALL_PAGE: usize = 1 << 16;
 
-fn is_web_page(text: &str) -> bool {
-    let start: String = text.trim_start_matches('\u{feff}').trim_start().chars().take(14).collect::<String>().to_ascii_lowercase();
-    start.starts_with("<html") || start == "<!doctype html"
-}
-
 fn is_firewall_page(text: &str) -> bool {
     const SAID: [&str; 6] = ["url was rejected", "request blocked", "too many requests", "web page blocked", "you have been blocked", "incapsula incident"];
     const LONGEST: usize = 1500;
     const OPENING: usize = 240;
-    is_web_page(text) && {
+    super::web::is_page(text) && {
         let shown = without_tags(text).to_ascii_lowercase();
         let opening: String = shown.chars().take(OPENING).collect();
         shown.chars().count() <= LONGEST && SAID.iter().any(|said| opening.contains(said))
@@ -1294,7 +1293,7 @@ pub fn service_error(text: &str) -> Option<String> {
         let msg = text[start..end].replace("<![CDATA[", "").replace("]]>", "");
         let msg = msg.trim();
         if !msg.is_empty() {
-            return Some(if is_web_page(msg) { page_text(msg) } else { msg.to_string() });
+            return Some(if super::web::is_page(msg) { page_text(msg) } else { msg.to_string() });
         }
     }
     None

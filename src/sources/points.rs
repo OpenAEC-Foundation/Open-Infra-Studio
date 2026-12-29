@@ -540,6 +540,7 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
     let attached = bridge::attach_cloud(cloud)?;
     let mut says = vec![tr_format!("{name}: {} punten uit {} bestand(en), {}.", "{name}: {} points from {} file(s), {}.", crate::sources::detail::thousands(gathered.xyz.len() as u64), clouds.sheets.len(), crate::sources::detail::spacing(gathered.spacing))];
     says.extend(came.denser_than_told());
+    says.extend(server.sheet_order.get().note());
     says.extend((gathered.spacing > detail.used).then(|| tr_format!("Dat is grover dan {}, om onder {} miljoen punten te blijven.", "That is coarser than {}, to stay under {} million points.", crate::sources::detail::size(detail.used), POINT_LIMIT / 1_000_000)));
     says.extend((wish.colouring == Some(Colouring::Rgb) && !gathered.any_rgb).then(|| tr_format!("{} Ze staan nu op hoogte gekleurd.", "{} They are coloured by height now.", no_colours())));
     says.extend(match editions.as_slice() {

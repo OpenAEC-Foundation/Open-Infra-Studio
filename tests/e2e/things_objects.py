@@ -1,4 +1,5 @@
 import csv
+import getpass
 import hashlib
 import json
 import math
@@ -700,7 +701,7 @@ def things_to_ifc_and_issue(root):
     things_on()
     settings(root)
     replay = Replay()
-    watched = [os.environ.get("USER", ""), str(root)]
+    watched = [getpass.getuser(), str(root)]
     try:
         for name, area in AREAS.items():
             form, served = replay.recorded(name, root / "forms", proven=True)
@@ -1145,6 +1146,7 @@ def names_in_sight(root):
     try:
         form = dict(json.loads((FORMS / "lyon-trees.json").read_text()), id="lyon-trees-open")
         served = json.loads((FORMS / "served" / "lyon-trees.json").read_text())
+        form["meaning"] = dict(form["meaning"], keep=[*form["meaning"].get("keep", []), "nomvoie"])
         path = replay.form(form, "lyon-open", Ogc(served, form["request_crs"]), root / "forms")
         saved = root / "names.dwg"
         with drawing(root) as (send, command):

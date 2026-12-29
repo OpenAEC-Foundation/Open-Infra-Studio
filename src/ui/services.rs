@@ -627,7 +627,7 @@ impl App {
             if ui.add_enabled(ready, primary_button(tr("Laden in tekening", "Load into the drawing"))).clicked() {
                 let (site, caps, layer, res, limit) = (site.clone().unwrap(), self.svc.caps.clone(), self.svc.layer.clone(), self.svc.resolution, self.svc.limit);
                 let server = s.to_map_server();
-                self.svc.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| load(&site, &server, caps.as_ref(), layer.as_deref(), res, limit, p)));
+                self.svc.run = Some(Job::drawing(tr("Importeren…", "Importing…"), move |p| load(&site, &server, caps.as_ref(), layer.as_deref(), res, limit, p)));
             }
             match s.kind {
                 ServerKind::Wfs => {

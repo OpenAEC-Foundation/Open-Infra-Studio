@@ -383,18 +383,11 @@ pub fn layout_name(axis: &str, paper: &str, n: usize) -> String {
     format!("{}_{paper}_blad_{n:02}", if clean.is_empty() { "As" } else { clean })
 }
 
-fn table(op: TableOperation) -> Result<Handle, String> {
-    match bridge::request(PluginRequest::TableOperation { operation: op })? {
-        PluginResponse::TableResult(r) => r,
-        other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
-    }
-}
-
 struct BackToModel;
 
 impl Drop for BackToModel {
     fn drop(&mut self) {
-        let _ = bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
+        let _ = bridge::with_writes_held(|| bridge::change_table(TableOperation::LayoutSetCurrent { name: "Model".into() }));
     }
 }
 
@@ -587,7 +580,7 @@ fn layouts_still_there(rows: Vec<Listed>) -> Result<Vec<Listed>, String> {
     let _back = BackToModel;
     let mut there = Vec::new();
     for row in rows {
-        match table(TableOperation::LayoutSetCurrent { name: row.layout.clone() }) {
+        match bridge::change_table(TableOperation::LayoutSetCurrent { name: row.layout.clone() }) {
             Ok(_) => there.push(row),
             Err(e) if e.ends_with("does not exist") => {}
             Err(e) => return Err(format!("layout {}: {e}", row.layout)),
@@ -602,15 +595,15 @@ fn shares_a_layout(row: &Listed, rows: &[Listed]) -> bool {
 
 fn discard_empty_layout(id: Handle, name: String) -> Result<(), String> {
     let _back = BackToModel;
-    if table(TableOperation::LayoutSetCurrent { name: name.clone() })? != id {
+    if bridge::change_table(TableOperation::LayoutSetCurrent { name: name.clone() })? != id {
         return Err(name);
     }
     visit_layout(&name, false, |e| match e {
         EntityType::Viewport(v) if v.id == 1 => Ok(()),
         _ => Err(name.clone()),
     })?;
-    table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
-    table(TableOperation::LayoutDelete { name }).map(drop)
+    bridge::change_table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
+    bridge::change_table(TableOperation::LayoutDelete { name }).map(drop)
 }
 
 fn replace_set(
@@ -652,19 +645,19 @@ fn replace_set(
             for (i, layout) in layouts.iter().enumerate() {
                 let fresh = !old.iter().any(|row| &row.layout == layout);
                 if fresh {
-                    let id = table(TableOperation::LayoutCreate { name: layout.clone() }).map_err(|e| format!("layout {layout}: {e}"))?;
+                    let id = bridge::change_table(TableOperation::LayoutCreate { name: layout.clone() }).map_err(|e| format!("layout {layout}: {e}"))?;
                     created.push((id, layout.clone()));
                 }
                 drawn.push((layout.clone(), draw(i, layout, fresh)?));
                 next.push(Listed { name: name.into(), layout: layout.clone(), paper: paper.into(), axis: Some(axis) });
             }
-            table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
+            bridge::change_table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
             checking = true;
             let originals = old_paper(&set, &old, &drawn)?;
             checking = false;
             let handles = replace_and_publish(model, &set, &label, axis, || {
                 use PublicationError::*;
-                table(TableOperation::LayoutSetCurrent { name: "Model".into() }).map_err(Refused)?;
+                bridge::change_table(TableOperation::LayoutSetCurrent { name: "Model".into() }).map_err(Refused)?;
                 if sheets_read().map_err(Refused)? != before {
                     return Err(Refused(tr("Het bladregister is gewijzigd.", "The sheet register changed.").into()));
                 }
@@ -687,7 +680,7 @@ fn replace_set(
             bridge::remove_replaced(&label, &originals)?;
             for layout in old.into_iter().map(|row| row.layout) {
                 if !layouts.contains(&layout) {
-                    table(TableOperation::LayoutDelete { name: layout })?;
+                    bridge::change_table(TableOperation::LayoutDelete { name: layout })?;
                 }
             }
             Ok(handles)
@@ -781,7 +774,7 @@ fn replace_model(model: Sheets, set: &str, label: &str, axis: Handle) -> Result<
 fn replace_and_publish(model: Sheets, set: &str, label: &str, axis: Handle, publish: impl FnOnce() -> Result<(), PublicationError>) -> Result<Vec<Handle>, String> {
     let space = bridge::owner(axis)?;
     bridge::with_writes_held(|| {
-        table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
+        bridge::change_table(TableOperation::LayoutSetCurrent { name: "Model".into() })?;
         bridge::with_import_undo(label, || {
             let originals: Vec<(Handle, String)> = bridge::entities_together(&indexed(set))?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
             let elsewhere = tr(
@@ -808,7 +801,7 @@ fn replace_and_publish(model: Sheets, set: &str, label: &str, axis: Handle, publ
 
 fn write_sheet(paper: Sheets, label: &str, layout: &str) -> Result<Vec<Handle>, String> {
     bridge::with_writes_held(|| {
-        table(TableOperation::LayoutSetCurrent { name: layout.into() }).map_err(|e| format!("layout {layout}: {e}"))?;
+        bridge::change_table(TableOperation::LayoutSetCurrent { name: layout.into() }).map_err(|e| format!("layout {layout}: {e}"))?;
         paper.out.append(label)
     })
 }
@@ -945,7 +938,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     let lay = lay.with_profile_height(bands_mm + span * vert.v * 1000.0 / req.scale + 4.0);
 
     let source = tekenblad::legend_source();
-    bridge::with_writes_held(|| table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
+    bridge::with_writes_held(|| bridge::change_table(TableOperation::LayoutSetCurrent { name: "Model".into() }))?;
 
     let frame = Frame { h: lay.plan.h() * k, ..frame };
     let grens = ctx.layer("AL", "TEKENBLADGRENS", Element::G)?;
@@ -1014,7 +1007,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     let (handles, layouts) = replace_set(out, axis, &name, req.paper.name, views.len(), register, |i, lname, fresh| {
         let view = &views[i];
         if fresh {
-            table(TableOperation::LayoutSetPage { name: lname.into(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
+            bridge::change_table(TableOperation::LayoutSetPage { name: lname.into(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
                 .map_err(|e| format!("layout {lname}: {e}"))?;
         }
         let info = SheetInfo {

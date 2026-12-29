@@ -18,9 +18,11 @@ use crate::gis::site::{unit_factor_for_insunits, Place, Site};
 use crate::gis::vector::{inside, Rect};
 
 mod asking;
+mod operations;
 mod refresh;
 pub(crate) use refresh::{are_around_each_other, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
+pub(crate) use operations::hidden_layers;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -103,6 +105,7 @@ fn leaves_drawing_alone(req: &PluginRequest) -> bool {
             | Q::ReadXRecords { .. } | Q::ListXRecordsWithEntries { .. } | Q::QueryEntities { .. } | Q::RegisterPanel(..) | Q::UpdatePanel { .. }
             | Q::TogglePanel { .. } | Q::PanelSnapshot { .. } | Q::SetStatusText { .. } | Q::UpdatePanelValues { .. } | Q::RefreshPanelTable { .. }
     ) || matches!(req, Q::UpdateEntitiesTransaction { entities, .. } if never_written(entities))
+        || matches!(req, Q::OpInvoke { request } if operations::writes_nothing(request))
 }
 
 fn never_written(entities: &[EntityType]) -> bool {
@@ -238,6 +241,9 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
         }
     }
     let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
+    if old.is_none() {
+        crate::read_back::starts();
+    }
     let _restore = Restore(old);
     let _sheet = SheetKept::open();
     crate::identity::in_command(|| crate::sources::heights::in_command(|| crate::gis::crs::Placement::for_command(f)))
@@ -1233,8 +1239,13 @@ pub fn variable(name: &str) -> Option<ocs_plugin_api::host::HostSettingValue> {
 }
 
 pub fn info(msg: &str) {
-    push_info(msg);
-    reply(true, msg);
+    match crate::read_back::said(msg) {
+        Ok(said) => {
+            push_info(&said);
+            reply(true, &said);
+        }
+        Err(why) => error(&why),
+    }
 }
 
 pub fn push_info(msg: &str) {
@@ -1385,6 +1396,14 @@ pub fn define_linetype(name: &str, description: &str, pattern: Vec<f64>) -> Resu
         PluginResponse::TableResult(Err(e)) if e.contains("already exists") => Ok(false),
         PluginResponse::TableResult(Err(e)) => Err(e),
         other => Err(format!("LinetypeCreate: {other:?}")),
+    }
+}
+
+pub(crate) fn change_table(operation: TableOperation) -> Result<Handle, String> {
+    let used_up = if let TableOperation::BlockCreate { entities, erase_originals: true, .. } = &operation { entities.clone() } else { Vec::new() };
+    match request(PluginRequest::TableOperation { operation })? {
+        PluginResponse::TableResult(done) => done.inspect(|_| crate::read_back::took_out(&used_up)),
+        other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
     }
 }
 
@@ -2338,6 +2357,7 @@ fn start_step_tally() {
 }
 
 fn drew(handles: &[Handle]) {
+    crate::read_back::stands(handles);
     each_drawn_set(|drawn| drawn.extend(handles.iter().filter(|handle| !handle.is_null())));
 }
 
@@ -2937,6 +2957,7 @@ fn remove_each(handles: &[Handle]) -> Vec<Handle> {
     if STEP_DREW.with(|drawn| removed.iter().any(|handle| !drawn.borrow().contains(handle))) {
         STEP_REMOVED_WHAT_STOOD.set(true);
     }
+    crate::read_back::took_out(&removed);
     removed
 }
 
@@ -4494,7 +4515,7 @@ fn drawn_as_read(drawn: &[(Handle, usize)]) -> (Vec<Element>, BTreeMap<String, V
         let read = entities_bounded(group).unwrap_or_default();
         let seen = crate::parallel::map(&read, |entity| {
             let entity = entity.as_ref()?;
-            Some(((geometry_print(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)), Look::of(entity).written()))
+            Some(((refresh::print_as_placed(entity), bincode::serialized_size(entity).map_or(0, |size| size as usize)), Look::of(entity).written()))
         });
         for ((handle, _), seen) in group.iter().zip(seen.into_iter().chain(std::iter::repeat(None))) {
             elements.push((*handle, seen.as_ref().map(|(print, _)| *print)));
@@ -6206,6 +6227,7 @@ Q::UpdateEntitiesTransaction { entities, .. } => {
                 ),
                 Q::TableOperation { .. } => A::TableResult(Ok(Handle::new(1001))),
                 Q::OpenDocumentViewV4 { .. } => A::Error("no shared view in the test host".into()),
+                Q::OpInvoke { request } => super::operations::answer_of_a_test_drawing(&request, &doc),
                 Q::GetSelection => A::Selection(doc.model_space_entities().map(|e| e.common().handle).collect()),
                 Q::SetSelection { .. } => A::SelectionResult(Ok(())),
                 Q::GetEntitiesBatch { .. } if *self.unreadable.lock().unwrap() => A::GetEntitiesBatchResult(Err("the answer is too large".into())),

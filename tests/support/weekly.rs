@@ -193,7 +193,7 @@ impl Probe {
         let text = decode_text(answer.body);
         let text = text.trim_start_matches('\u{feff}').trim();
         if mode == "index" && text.contains(".tif") { return ok }
-        if text.is_empty() || is_web_page(text) { return unreadable }
+        if text.is_empty() || crate::gis::web::is_page(text) { return unreadable }
         if let Some(error) = service_error(text) {
             return if missing_layer(&error) { ("failed", "Unknown layer".into()) } else { unreadable };
         }

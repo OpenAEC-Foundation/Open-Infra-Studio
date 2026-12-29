@@ -154,3 +154,56 @@ fn heights_come_from_the_sheets_an_index_names_also_across_two_systems() {
         assert!((f64::from(grid.z[i]) - slope(x)).abs() < 0.02, "{x}: {} instead of {}", grid.z[i], slope(x));
     }
 }
+
+#[test]
+fn an_atom_draft_keeps_every_file_when_entries_have_no_outlines() {
+    use open_infra::gis::http::Caller;
+    use open_infra::sources::{draft, recognise};
+
+    let host = serve(|host, path| match path {
+        "/trees.xml" => {
+            let entries: String = ["north", "south", "west"].map(|area| format!(r#"<entry><title>{area}</title><link rel="alternate" type="application/geo+json" href="{host}/{area}.geojson"/></entry>"#)).concat();
+            (200, format!(r#"<feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>"#))
+        }
+        _ => (200, json!({"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"id": path}, "geometry": {"type": "Point", "coordinates": [10.005, 50.005]}}]}).to_string()),
+    });
+    let caller = Caller::no_nearer_than(Nearness::ThisComputer);
+    let recognise::Found::Recognised(spot) = recognise::recognise(&caller, &format!("{host}/trees.xml")) else { panic!("no draft") };
+    let draft = draft::start(&spot, Nearness::ThisComputer);
+    let form = form(json!({
+        "technique": draft.technique, "url": draft.url, "find": draft.find, "delivery": "objects", "subject": "vegetation",
+        "meaning": {"kind": "tree", "identifier": ["id"], "status": {"all": "existing"},
+            "evidence": {"kind": evidence("trees"), "identifier": evidence("id"), "status": evidence("existing trees")}}
+    }));
+    let area = Area { crs: "EPSG:4326".into(), bbox: [10.0, 50.0, 10.01, 50.01] };
+    let trees = fetch::fetch(Request { form: &form, layer: "file", together: &Default::default(), area, key: None, most: None, large: true, cancelled: &|| false, progress: &|_| {} }).unwrap();
+    let mut ids: Vec<_> = trees.features.iter().map(|tree| tree["properties"]["id"].as_str().unwrap()).collect();
+    ids.sort();
+    assert_eq!(ids, ["/north.geojson", "/south.geojson", "/west.geojson"]);
+}
+
+#[test]
+fn the_latest_height_wins_only_when_the_dates_tell_which_is_later() {
+    let height = |page: String| {
+        let host = serve(move |_, path| match path {
+            "/index" => (200, page.clone()),
+            _ => {
+                let height = if path == "/new.asc" { "2 " } else { "1 " };
+                (200, format!("ncols 40\nnrows 40\nxllcorner 500000\nyllcorner 5600000\ncellsize 5\nnodata_value -9999\n{}", height.repeat(1600)))
+            }
+        });
+        let form = form(json!({
+            "technique": "cog", "url": format!("{host}/index"), "delivery": "heights", "subject": "height", "crs": "EPSG:25832", "cell": 5,
+            "find": [{"as": "html", "link": "href", "newest": "after"}],
+            "meaning": {"model": "ground", "properties": {"height": {"unit": "m", "datum": "EPSG:7837", "band": 1}},
+                "evidence": {"model": evidence("ground"), "properties.height": evidence("height"), "properties.height.unit": evidence("metres"), "properties.height.datum": evidence("DHHN2016")}}
+        }));
+        Ground::open(&form, None, None).and_then(|mut ground| ground.grid([500050.0, 5600050.0, 500150.0, 5600150.0], 5.0, &|| false, &|_| {})).map(|grid| grid.z[5])
+    };
+    let heights = |old: &str, new: &str| height(format!("<pre><a href='old.asc'>old</a> {old} 10:11 200\n<a href='new.asc'>new</a> {new} 10:11 200</pre>"));
+    let iis = "<pre>12/31/2022 10:11 AM 200 <a href='old.asc'>old</a><br>1/25/2024 10:11 AM 200 <a href='new.asc'>new</a><br>6/30/2020 10:11 AM 200 <a href='extra.asc'>extra</a></pre>";
+    assert_eq!(height(iis.into()).unwrap(), 2.0);
+    assert_eq!(heights("31-Dec-2022", "04-Jan-2024").unwrap(), 2.0);
+    assert_eq!(heights("12/31/2022", "1/4/2024").unwrap(), 2.0);
+    assert!(heights("1/4/2024", "4/1/2024").is_err());
+}

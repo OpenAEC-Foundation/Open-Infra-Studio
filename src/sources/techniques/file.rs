@@ -576,7 +576,7 @@ fn feature_json(f: Feature) -> Json {
     json!({"type": "Feature", "properties": Json::Object(f.props), "geometry": shape_json(points, lines, polygons)})
 }
 
-pub(super) fn shape_in_words(text: &str) -> Option<Json> {
+pub(in crate::sources) fn shape_in_words(text: &str) -> Option<Json> {
     let mut feature = Feature::default();
     files::wkt(text, &mut feature).then(|| feature_json(feature)["geometry"].take())
 }
@@ -687,32 +687,54 @@ fn whole(path: &Path, size: u64) -> Result<String, String> {
     Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
 }
 
-fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> Result<Opened, String> {
+fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area: Option<&Area>) -> Result<Opened, String> {
     let ext = kind_of(&layer.path);
     let size = std::fs::metadata(&layer.path).map(|m| m.len()).unwrap_or(0);
+    let system = |statement: files::Statement| match form_crs {
+        Some(code) => Ok(Some(code.to_owned())),
+        None => statement.map_err(|said| files::unread_warning(&layer.name, &said)),
+    };
     let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false });
     match (ext.as_str(), &layer.table) {
         ("gpkg", Some(table)) => {
             let db = rusqlite::Connection::open_with_flags(&layer.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("GeoPackage: {e}"))?;
             let (_, geometry, srs) = files::gpkg_tables(&db)?.into_iter().find(|t| &t.0 == table).ok_or_else(|| format!("GeoPackage: {table}"))?;
-            plain(Source::Package { path: layer.path.clone(), table: table.clone(), geometry }, files::gpkg_crs(&db, srs))
+            plain(Source::Package { path: layer.path.clone(), table: table.clone(), geometry }, system(files::gpkg_crs(&db, srs))?)
         }
         ("shp", _) => {
-            let crs = files::prj_beside(&layer.path).ok().flatten();
+            let crs = system(files::prj_beside(&layer.path))?;
             plain(Source::Shapes { path: layer.path.clone(), text: Text::of(&layer.path) }, crs)
         }
         ("geojson" | "json", _) => {
-            let mut crs = None;
-            scan(&layer.path, &mut |_| false, &mut crs)?;
-            plain(Source::Stream { path: layer.path.clone() }, Some(crs.unwrap_or_else(|| "EPSG:4326".into())))
+            #[derive(Deserialize)]
+            struct Header {
+                crs: Option<Json>,
+            }
+            let file = std::io::BufReader::new(std::fs::File::open(&layer.path).map_err(fault)?);
+            let header: Header = serde_json::from_reader(file).map_err(|e| format!("GeoJSON: {e}"))?;
+            let stated = match header.crs {
+                Some(member) => files::geojson_system(&member),
+                None if form_crs.is_some() => Ok(None),
+                None => {
+                    let mut extent = None;
+                    stream(&layer.path, &mut |feature| {
+                        if let Some(b) = bounds(&feature["geometry"]) {
+                            extent = Some(extent.map_or(b, |a| around_both(a, b)));
+                        }
+                        true
+                    })?;
+                    files::geojson_default(extent, area.map(|a| (a.crs.as_str(), a.bbox)))
+                }
+            };
+            plain(Source::Stream { path: layer.path.clone() }, system(stated)?)
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
-            let named = text.find("srsName=\"").map(|i| &text[i + 9..]).and_then(|t| t.split('"').next()).map(str::to_owned);
-            let code = named.as_deref().map(crs::normalize);
+            let stated = files::xml_system(&text);
+            let north_first = stated.as_ref().is_ok_and(|(_, north)| *north);
+            let code = system(stated.map(|(code, _)| code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read(&text, &metres, wanted)?;
-            let north_first = named.as_deref().is_some_and(|n| (n.starts_with("urn:") || n.contains("opengis.net/def/crs")) && crs::northing_first(n));
             Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first })
         }
         _ => {
@@ -731,11 +753,11 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>) -> R
     }
 }
 
-fn scan(path: &Path, each: &mut dyn FnMut(Json) -> bool, crs: &mut Option<String>) -> Result<bool, String> {
+fn scan(path: &Path, each: &mut dyn FnMut(Json) -> bool) -> Result<bool, String> {
     let mut reader = std::io::BufReader::with_capacity(1 << 16, std::fs::File::open(path).map_err(fault)?);
     let (mut depth, mut in_string, mut escape, mut in_features, mut found) = (0usize, false, false, false, false);
     let (mut text, mut last, mut key): (Vec<u8>, Option<String>, Option<String>) = (Vec::new(), None, None);
-    let mut capture: Option<(Vec<u8>, bool)> = None;
+    let mut capture: Option<Vec<u8>> = None;
     let mut buffer = vec![0u8; 1 << 16];
     loop {
         let n = reader.read(&mut buffer).map_err(fault)?;
@@ -743,7 +765,7 @@ fn scan(path: &Path, each: &mut dyn FnMut(Json) -> bool, crs: &mut Option<String
             break;
         }
         for &b in &buffer[..n] {
-            if let Some((bytes, _)) = capture.as_mut() {
+            if let Some(bytes) = capture.as_mut() {
                 bytes.push(b);
             }
             if in_string {
@@ -772,10 +794,8 @@ fn scan(path: &Path, each: &mut dyn FnMut(Json) -> bool, crs: &mut Option<String
                     if depth == 1 && b == b'[' && key.as_deref() == Some("features") {
                         in_features = true;
                         found = true;
-                    } else if depth == 1 && b == b'{' && key.as_deref() == Some("crs") {
-                        capture = Some((vec![b], false));
                     } else if depth == 2 && in_features && b == b'{' {
-                        capture = Some((vec![b], true));
+                        capture = Some(vec![b]);
                     }
                     depth += 1;
                 }
@@ -784,12 +804,9 @@ fn scan(path: &Path, each: &mut dyn FnMut(Json) -> bool, crs: &mut Option<String
                     if depth == 1 && in_features && b == b']' {
                         in_features = false;
                     }
-                    let closes = capture.as_ref().is_some_and(|(_, feature)| depth == if *feature { 2 } else { 1 });
-                    if let Some((bytes, feature)) = capture.take_if(|_| closes) {
+                    if let Some(bytes) = capture.take_if(|_| depth == 2) {
                         let value: Json = serde_json::from_slice(&bytes).map_err(|e| format!("GeoJSON: {e}"))?;
-                        if !feature {
-                            *crs = value["properties"]["name"].as_str().map(crs::normalize);
-                        } else if !each(value) {
+                        if !each(value) {
                             return Ok(true);
                         }
                     }
@@ -805,8 +822,7 @@ fn scan(path: &Path, each: &mut dyn FnMut(Json) -> bool, crs: &mut Option<String
 }
 
 fn stream(path: &Path, each: &mut dyn FnMut(Json) -> bool) -> Result<(), String> {
-    let mut crs = None;
-    if !scan(path, each, &mut crs)? {
+    if !scan(path, each)? {
         let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         let value: Json = serde_json::from_str(&whole(path, size)?).map_err(|e| format!("GeoJSON: {e}"))?;
         if value["type"] == "Feature" {
@@ -936,30 +952,40 @@ fn shapes(path: &Path, text: &Text, each: &mut dyn FnMut(Json) -> bool) -> Resul
 
 #[derive(Default)]
 pub(super) struct Nowhere {
-    pub rows: u64,
-    first: Vec<Map<String, Json>>,
+    rows: u64,
+    nameless: u64,
+    identifiers: BTreeSet<String>,
+    first: Vec<String>,
 }
 
 impl Nowhere {
-    pub fn see(&mut self, feature: &Json) {
+    pub fn see(&mut self, server: &Server, feature: &Json) {
+        let row = server.flat(feature["properties"].as_object().cloned().unwrap_or_default());
+        let filled = || row.iter().find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value)?)));
+        let identifier = meaning::identifier_of(server.form, &server.layer.name, &json!({"properties": row}));
         self.rows += 1;
         if self.first.len() < meaning::NAMED_AT_MOST {
-            self.first.extend(feature["properties"].as_object().cloned());
+            self.first.extend(identifier.clone().or_else(filled));
+        }
+        match identifier {
+            Some(identifier) => {
+                self.identifiers.insert(identifier);
+            }
+            None => self.nameless += 1,
         }
     }
 
-    pub fn note(&self, server: &Server) -> Option<Note> {
-        let filled = |row: &Map<String, Json>| row.iter().find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value)?)));
-        let called = |row: &Map<String, Json>| {
-            let row = server.flat(row.clone());
-            meaning::identifier_of(server.form, &server.layer.name, &json!({"properties": row})).or_else(|| filled(&row))
-        };
-        (self.rows > 0).then(|| Note::WithoutPosition { rows: self.rows, called: self.first.iter().filter_map(called).collect() })
+    pub fn unread(&mut self, rows: u64) {
+        self.rows += rows;
+        self.nameless += rows;
+    }
+
+    pub fn note(&self) -> Option<Note> {
+        (self.rows > 0).then(|| Note::WithoutPosition { rows: self.rows, called: self.first.clone(), identifiers: self.identifiers.clone(), nameless: self.nameless })
     }
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, each: &mut dyn FnMut(Json) -> bool) -> Result<Nowhere, Fault> {
-    let mut nowhere = Nowhere::default();
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unplaced: &mut dyn FnMut(&Json), each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
     let stopped = Cell::new(false);
     let going = || {
         stopped.set(stopped.get() || cancelled());
@@ -971,7 +997,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
         }
         let bounds = bounds(&feature["geometry"]);
         if bounds.is_none() {
-            nowhere.see(&feature);
+            unplaced(&feature);
         }
         if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
     };
@@ -991,8 +1017,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, e
     if stopped.get() {
         return Err(Fault::Cancelled);
     }
-    nowhere.rows += read?;
-    Ok(nowhere)
+    Ok(read?)
 }
 
 fn fields(sample: &[Json]) -> Vec<Field> {
@@ -1026,7 +1051,7 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     let (copy, layers, said) = layers_called(server, url)?;
     let form_crs = server.form.crs.as_deref();
     layers.into_iter().map(|layer| {
-        let opened = open_layer(&layer, form_crs, server.shape())?;
+        let opened = open_layer(&layer, form_crs, server.shape(), server.area.as_ref())?;
         Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
     }).collect()
 }
@@ -1625,7 +1650,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let code = opening.crs()?;
     let mut whole = Extent::of(&code, opening.opened.north_first);
     let (mut sample, mut count) = (Vec::new(), 0u64);
-    read(&opening.opened.source, None, &|| server.cancelled(), &mut |feature| {
+    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_| {}, &mut |feature| {
         count += 1;
         whole.take(&feature["geometry"]);
         if sample.len() < SAMPLED {
@@ -1653,7 +1678,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 
 impl Download<'_> {
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
-        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |mut feature| {
+        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_| {}, &mut |mut feature| {
             let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
@@ -1678,8 +1703,8 @@ impl Session for Download<'_> {
 
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
-        let (mut features, mut matched) = (Vec::new(), 0u64);
-        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |mut feature| {
+        let (mut features, mut matched, mut nowhere) = (Vec::new(), 0u64, Nowhere::default());
+        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |feature| nowhere.see(self.server, feature), &mut |mut feature| {
             if !filters.is_empty() {
                 let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
                 if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
@@ -1695,7 +1720,8 @@ impl Session for Download<'_> {
         });
         match read {
             Err(fault) => Part { features, matched: None, end: fault.into() },
-            Ok(nowhere) => {
+            Ok(unread) => {
+                nowhere.unread(unread);
                 self.nowhere = nowhere;
                 Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } }
             }
@@ -1715,7 +1741,7 @@ impl Session for Download<'_> {
             Source::Shapes { text, .. } => text.assumed.as_ref().map(|says| copy.failed("cpg").into_iter().chain([says.as_str()]).collect::<Vec<_>>().join(" · ")),
             _ => None,
         };
-        let nowhere = self.nowhere.note(self.server);
+        let nowhere = self.nowhere.note();
         std::iter::once(copy.note()).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

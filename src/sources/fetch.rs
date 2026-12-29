@@ -192,10 +192,18 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize, left_out: Vec<LeftOut>, more: bool },
     EnclosingAreaUnseen,
     ReadParts { release: Option<String>, bytes: u64 },
-    WithoutPosition { rows: u64, called: Vec<String> },
+    WithoutPosition {
+        rows: u64,
+        called: Vec<String>,
+        #[serde(skip)]
+        identifiers: BTreeSet<String>,
+        #[serde(skip)]
+        nameless: u64,
+    },
     TwoShapes { objects: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
+    SheetOrder { says: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -282,10 +290,18 @@ impl Delivery {
         (!kept.is_empty()).then(|| format!("{} {}.", tr("Deze bron toont alleen:", "This source shows only:"), kept.join("; ")))
     }
 
+    pub fn identifiers_without_position(&self) -> impl Iterator<Item = &String> {
+        self.notes.iter().filter_map(|note| if let Note::WithoutPosition { identifiers, .. } = note { Some(identifiers) } else { None }).flatten()
+    }
+
+    pub fn has_nameless_rows_without_position(&self) -> bool {
+        self.notes.iter().any(|note| matches!(note, Note::WithoutPosition { nameless, .. } if *nameless > 0))
+    }
+
     pub fn without_position(&self) -> Option<String> {
         let (mut all, mut named) = (0, Vec::new());
         for note in &self.notes {
-            if let Note::WithoutPosition { rows, called } = note {
+            if let Note::WithoutPosition { rows, called, .. } = note {
                 all += rows;
                 named.extend(called.iter().cloned());
             }
@@ -305,6 +321,13 @@ impl Delivery {
                 tr("Hetzelfde nummer met een andere vorm in twee bestanden, beide vormen getekend:", "The same number with a different shape in two files, both shapes drawn:"),
                 objects.iter().take(NAMED).map(|number| number.replace('\u{1f}', "/")).collect::<Vec<_>>().join(", "),
                 objects.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})")))),
+            _ => None,
+        })
+    }
+
+    pub fn sheet_order(&self) -> Option<&str> {
+        self.notes.iter().find_map(|note| match note {
+            Note::SheetOrder { says } => Some(says.as_str()),
             _ => None,
         })
     }
@@ -760,6 +783,7 @@ pub struct Server<'a> {
     requests: Cell<usize>,
     urls: RefCell<Vec<String>>,
     heard: RefCell<Option<Heard>>,
+    pub(super) sheet_order: Cell<super::find::SheetOrder>,
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
@@ -805,6 +829,7 @@ impl<'a> Server<'a> {
             requests: Cell::new(0),
             urls: RefCell::new(Vec::new()),
             heard: RefCell::new(None),
+            sheet_order: Cell::default(),
         }
     }
 
@@ -1310,7 +1335,7 @@ fn beginning(text: &str) -> String {
 }
 
 pub fn askable<'a>(filters: &[&'a Filter]) -> Vec<&'a Filter> {
-    filters.iter().copied().filter(|f| f.op != Op::NotStartsWith).collect()
+    filters.iter().copied().filter(|f| !matches!(f.op, Op::NotStartsWith | Op::EndsWith)).collect()
 }
 
 fn sql(filter: &Filter) -> Option<String> {
@@ -1328,7 +1353,7 @@ fn sql(filter: &Filter) -> Option<String> {
         Op::Null => format!("{field} IS NULL"),
         Op::NotNull => format!("{field} IS NOT NULL"),
         Op::StartsWith => format!("({})", filter.beginnings().into_iter().map(|b| format!("{field} LIKE {}", beginning(b))).collect::<Vec<_>>().join(" OR ")),
-        Op::NotStartsWith => return None,
+        Op::NotStartsWith | Op::EndsWith => return None,
     })
 }
 
@@ -1373,6 +1398,7 @@ pub(crate) fn passes(filter: &Filter, raw: &Json) -> bool {
         Op::Greater => compare(value, raw) == Some(Ordering::Greater),
         Op::StartsWith => starts(),
         Op::NotStartsWith => !starts(),
+        Op::EndsWith => meaning::text(raw).is_some_and(|text| filter.beginnings().iter().any(|end| text.ends_with(end.trim_end()))),
     }
 }
 
@@ -2215,6 +2241,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         }
     }
     notes.extend(session.notes());
+    notes.extend(server.sheet_order.get().note().map(|says| Note::SheetOrder { says }));
     let updated = match &form.updated {
         Some(by_form) => updated_by_form(&server, by_form).map_err(|error| notes.push(Note::UpdatedUnread { error: server.told(error) })).ok(),
         None => session.updated(),
