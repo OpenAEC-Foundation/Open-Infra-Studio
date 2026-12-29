@@ -8,6 +8,35 @@ use ocs_plugin_api::ipc::protocol::PluginRequest;
 use crate::bridge;
 use crate::lang::tr;
 
+pub(crate) const SAME_POINT_M: f64 = 1e-6;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PathOrder {
+    Forward,
+    Reverse,
+}
+
+pub(crate) fn path_order<const N: usize>(a: &[[f64; N]], b: &[[f64; N]], closed: bool, tol: f64) -> Option<PathOrder> {
+    let count = |pts: &[[f64; N]]| {
+        let n = pts.len();
+        if closed && n > 3 && (pts[0][0] - pts[n - 1][0]).hypot(pts[0][1] - pts[n - 1][1]) <= tol { n - 1 } else { n }
+    };
+    let n = count(a);
+    if n < 2 || n != count(b) {
+        return None;
+    }
+    let near = |i: usize, j: usize| (a[i][0] - b[j][0]).hypot(a[i][1] - b[j][1]) <= tol;
+    for start in 0..if closed { n } else { 1 } {
+        if (0..n).all(|i| near(i, (start + i) % n)) {
+            return Some(PathOrder::Forward);
+        }
+        if (0..n).all(|i| near(i, (start + n - 1 - i) % n)) {
+            return Some(PathOrder::Reverse);
+        }
+    }
+    None
+}
+
 #[derive(PartialEq)]
 enum Happened {
     Selected,

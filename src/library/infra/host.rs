@@ -5,6 +5,8 @@ use super::{
 };
 use crate::{
     bridge,
+    civiel::{api, grading},
+    pointing,
     nlcs::{self, Element, LayerName, LayerSpec},
     object_data,
 };
@@ -690,9 +692,53 @@ fn entities_at(
 fn request(req: PluginRequest) -> Result<PluginResponse, String> {
     bridge::request(req)
 }
-pub fn place(p: Placement) -> Result<serde_json::Value, String> {
+fn check_path(doc: &CadDocument, units: f64, p: &Placement, args: &api::Args) -> Result<(), String> {
+    if p.path.is_empty() || p.link.is_some() || args.str("PARALLEL").is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "true" | "yes" | "ja" | "1")) {
+        return Ok(());
+    }
+    let site = bridge::site();
+    let closed = super::find(&p.item)?.kind == "area";
+    let mut updates = Vec::new();
+    let mut path = String::new();
+    for e in doc.model_space_entities() {
+        if object_data::value(e, "infra_item") != Some(p.item.as_str()) {
+            continue;
+        }
+        let Some(old) = primary(e).map(|m| m.placement).filter(|v| v.status == p.status) else { continue };
+        let Some(line) = grading::line_of(e) else { continue };
+        let points: Vec<_> = line.pts.iter().map(|&[x, y, _]| {
+            site.as_ref().map_or([x / units, y / units], |s| s.from_drawing([x, y], units))
+        }).collect();
+        if pointing::path_order(&p.path, &p.local_path(points.clone()), closed, pointing::SAME_POINT_M).is_none() {
+            continue;
+        }
+        path = points.iter().map(|[x, y]| format!("{x},{y}")).collect::<Vec<_>>().join(";");
+        let mut update = format!("GIS_INFRA_UPDATE INSTANCE={}", old.instance);
+        if p.values.is_empty() {
+            update.push_str(&format!(" PATH={path}"));
+        }
+        for (key, value) in &p.values {
+            update.push_str(&format!(" {}={value}", key.to_ascii_uppercase()));
+        }
+        updates.push(update);
+    }
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let options = args.spelled_without(&["ITEM", "PATH", "ID", "INSTANCE", "PARALLEL"]);
+    let path = args.str("PATH").unwrap_or(&path);
+    let another = format!("GIS_INFRA_PLACE ITEM={} PATH={path} PARALLEL=ja {options}", p.item);
+    Err(crate::lang::tr_format!(
+        "{} ligt al op dit pad. Niets geplaatst. Werk één exemplaar bij met:\n{}\nVoor een extra exemplaar op hetzelfde pad:\n{}",
+        "{} already follows this path. Nothing placed. Update one instance with:\n{}\nFor an additional instance on the same path:\n{}",
+        p.item, updates.join("\n"), another.trim_end()
+    ))
+}
+
+pub fn place(p: Placement, args: &api::Args) -> Result<serde_json::Value, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
+    check_path(&doc, t.unit_factor, &p, args)?;
     let mut network = network(&doc, t.unit_factor)?;
     if network.placements.iter().any(|v| v.instance == p.instance) {
         return Err(crate::lang::tr("instantie-ID bestaat al", "instance ID exists already").into());

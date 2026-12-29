@@ -82,6 +82,10 @@
     },
     "confirm": {
      "type": "boolean"
+    },
+    "parallel": {
+     "type": "boolean",
+     "description": "Place an additional instance of the same item on this path"
     }
    },
    "required": [
@@ -1234,6 +1238,10 @@
     },
     "name": {
      "type": "string"
+    },
+    "switch_side": {
+     "type": "boolean",
+     "description": "Move the named slope to the other side"
     }
    },
    "required": []
