@@ -2,6 +2,9 @@
   "attribution": "© 3DBAG by tudelft3d and 3DGI, CC BY 4.0, https://docs.3dbag.nl/en/copyright/",
   "axis_order": "auto",
   "check": {
+    "by": "checker-3dbag-nl",
+    "checked": "2026-12-29T09:31:07.927297794+01:00",
+    "digest": "3c9161b2b27fa96c",
     "expect": {
       "values": [
         {
@@ -170,6 +173,10 @@
         }
       ]
     },
+    "kinds": {
+      "building@3": "1f3a4a42269e0291"
+    },
+    "result": "85 objecten, 50 bewijzen gevonden",
     "sample": {
       "area": [
         136440,
