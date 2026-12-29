@@ -28,6 +28,6 @@ impl Portal for Reader {
     }
 
     fn next(&self) -> &'static str {
-        "GIS_FORM_FIND ADDRESS=<url of a folder or service> SEARCH=<words> searches its layers; services are often named by theme, so when no name holds your words all of them are listed"
+        ">GIS_FORM_FIND ADDRESS=<url of a folder or service> SEARCH=<words> searches its layers; services are often named by theme, so when no name holds your words all of them are listed"
     }
 }

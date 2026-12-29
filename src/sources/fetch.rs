@@ -404,6 +404,8 @@ pub struct Offered {
     #[serde(skip)]
     pub sheet: Option<[f64; 4]>,
     #[serde(skip)]
+    pub pixels: Option<crate::sources::techniques::geotiff::Pixels>,
+    #[serde(skip)]
     pub cell: Option<f64>,
     pub fields: Vec<Field>,
     pub identifier: Option<String>,

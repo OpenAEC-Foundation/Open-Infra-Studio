@@ -50,7 +50,7 @@ pub(crate) const MAX_TILE_PX: u32 = 2048;
 pub const MAX_TOTAL_PX: f64 = 64e6;
 const MAX_AERIAL_PX: u64 = 50_000_000;
 
-fn is_photo(name: &str) -> bool {
+pub(crate) fn is_photo(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     ["ortho", "luchtfoto", "lufo", "s2cloud", "sentinel", "satell", "imagery", "bluemarble"].iter().any(|k| n.contains(k))
 }
@@ -106,7 +106,7 @@ pub(crate) fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w
             ("VERSION", if v13 { "1.3.0" } else { "1.1.1" }.into()),
             ("REQUEST", "GetMap".into()),
             ("LAYERS", layer.into()),
-            ("STYLES", String::new()),
+            ("STYLES", caps.styles.clone()),
             (if v13 { "CRS" } else { "SRS" }, crs.into()),
             ("BBOX", format!("{},{},{},{}", bb[0], bb[1], bb[2], bb[3])),
             ("WIDTH", w.to_string()),

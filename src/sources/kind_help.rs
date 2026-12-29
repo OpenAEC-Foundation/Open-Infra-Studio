@@ -121,7 +121,7 @@ pub fn written_as() -> Result<Json, String> {
         },
         "section_recipes": recipe::<Section>("recipe"),
         "count_rules": recipe::<Count>("rule"),
-        "next": "write it as kinds/<kind>@1.json beside your form, or give the path at once: GIS_FORM_DRAFT ADDRESS=<address or file> KIND=<that file> BY=<you>. GIS_FORM_DRAFT reads the kind and says what is wrong in it",
+        "next": "write it as kinds/<kind>@1.json beside your form, or give the path at once: >GIS_FORM_DRAFT ADDRESS=<address or file> KIND=<that file> BY=<you>. GIS_FORM_DRAFT reads the kind and says what is wrong in it",
     }))
 }
 

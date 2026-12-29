@@ -39,6 +39,7 @@ pub struct Layer {
     pub style: String,
     pub formats: Vec<String>,
     pub sets: Vec<String>,
+    pub limits: std::collections::BTreeMap<String, Vec<String>>,
     pub templates: Vec<(String, String)>,
     pub dimensions: Vec<(String, String)>,
     pub legend: Option<String>,
@@ -46,6 +47,8 @@ pub struct Layer {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Caps {
+    pub provider: String,
+    pub constraints: String,
     pub layers: Vec<Layer>,
     pub sets: Vec<MatrixSet>,
     pub get_tile: Option<String>,
@@ -100,7 +103,7 @@ pub fn parse(xml: &str) -> Result<Caps, String> {
     let layers = named(contents, "Layer")
         .map(|l| {
             let styles: Vec<roxmltree::Node> = named(l, "Style").collect();
-            let style = styles.iter().find(|s| s.attribute("isDefault") == Some("true")).or(styles.first());
+            let style = styles.iter().find(|s| matches!(s.attribute("isDefault"), Some("true" | "1"))).or(styles.first());
             let legend = style.and_then(|s| named(*s, "LegendURL").next()).and_then(|u| u.attributes().find(|a| a.name() == "href").map(|a| a.value().to_owned()));
             let wgs84 = named(l, "WGS84BoundingBox").next().map(|b| [numbers(&text(b, "LowerCorner")), numbers(&text(b, "UpperCorner"))]).filter(|[lo, hi]| lo.len() == 2 && hi.len() == 2).map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]]);
             Layer {
@@ -112,6 +115,11 @@ pub fn parse(xml: &str) -> Result<Caps, String> {
                 style: style.map(|s| text(*s, "Identifier")).unwrap_or_default(),
                 formats: named(l, "Format").filter_map(|f| f.text()).map(|f| f.trim().to_owned()).collect(),
                 sets: named(l, "TileMatrixSetLink").map(|s| text(s, "TileMatrixSet")).collect(),
+                limits: named(l, "TileMatrixSetLink").filter_map(|s| {
+                    let limits = named(s, "TileMatrixSetLimits").next()?;
+                    let levels = named(limits, "TileMatrixLimits").map(|m| text(m, "TileMatrix")).collect::<Vec<_>>();
+                    (!levels.is_empty()).then(|| (text(s, "TileMatrixSet"), levels))
+                }).collect(),
                 templates: named(l, "ResourceURL")
                     .filter(|r| r.attribute("resourceType") == Some("tile"))
                     .filter_map(|r| Some((r.attribute("format").unwrap_or_default().to_owned(), r.attribute("template")?.to_owned())))
@@ -125,17 +133,18 @@ pub fn parse(xml: &str) -> Result<Caps, String> {
         .find(|n| n.tag_name().name() == "Operation" && n.attribute("name") == Some("GetTile"))
         .and_then(|op| op.descendants().find(|n| n.tag_name().name() == "Get"))
         .and_then(|get| get.attributes().find(|a| a.name() == "href").map(|a| a.value().to_owned()));
-    Ok(Caps { layers, sets, get_tile })
+    let first = |tag| doc.descendants().find(|n| n.tag_name().name() == tag).and_then(|n| n.text()).unwrap_or_default().trim().to_owned();
+    Ok(Caps { layers, sets, get_tile, provider: first("ProviderName"), constraints: first("AccessConstraints") })
 }
 
-fn capabilities_url(url: &str) -> String {
+pub(crate) fn capabilities_url(url: &str) -> String {
     if url.to_ascii_lowercase().contains("getcapabilities") || url.ends_with(".xml") {
         return url.to_owned();
     }
     http::with_params(&http::clean_service_url(url), &[("SERVICE", "WMTS".into()), ("REQUEST", "GetCapabilities".into()), ("VERSION", "1.0.0".into())])
 }
 
-fn capabilities(server: &Server) -> Result<Caps, Fault> {
+pub(crate) fn capabilities(server: &Server) -> Result<Caps, Fault> {
     let fetched = server.get(&capabilities_url(&server.form.url))?;
     let xml = http::decode_text(fetched.body);
     if let Some(e) = http::service_error(&xml) {
@@ -188,7 +197,10 @@ pub fn grid(caps: &Caps, layer_id: &str, asked_set: Option<&str>, asked_format: 
     let set = choose_set(caps, layer, asked_set, site_crs)?;
     let swap = corner_order(set, layer);
     let unit = metres_per_unit(&set.crs);
-    let levels = set.matrices.iter()
+    let limits = layer.limits.get(&set.id);
+    let levels: Vec<Level> = set.matrices.iter()
+        .filter(|m| limits.is_none_or(|ids| ids.contains(&m.id)))
+        .filter(|m| m.scale.is_finite() && m.scale > 0.0 && !m.tile.contains(&0) && m.size.iter().all(|n| *n > 0))
         .map(|m| Level {
             id: m.id.clone(),
             resolution: m.scale * STANDARD_PIXEL / unit,
@@ -197,6 +209,9 @@ pub fn grid(caps: &Caps, layer_id: &str, asked_set: Option<&str>, asked_format: 
             matrix: Some(m.size),
         })
         .collect();
+    if levels.is_empty() {
+        return Err(format!("{} · {}", set.id, tr("geen bruikbare tegelniveaus", "no usable tile levels")));
+    }
     let format = asked_format.map(str::to_owned)
         .or_else(|| layer.templates.first().map(|(f, _)| f.clone()))
         .or_else(|| layer.formats.first().cloned())
@@ -238,12 +253,12 @@ fn layer_grid(caps: &Caps, server: &Server, layer: &str, site: &Site) -> Result<
 
 impl Pictures for Reader {
     fn grids(&self, server: &Server, site: &Site) -> Result<Vec<TileGrid>, Fault> {
-        let caps = capabilities(server)?;
+        let caps = styled(server)?;
         server.form.layers.iter().map(|layer| layer_grid(&caps, server, &layer.name, site)).collect()
     }
 
     fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
-        let caps = capabilities(server)?;
+        let caps = styled(server)?;
         let mut pictured = Pictured::default();
         for layer in &server.form.layers {
             let grid = layer_grid(&caps, server, &layer.name, asked.site)?;
@@ -285,19 +300,33 @@ impl Technique for Reader {
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let caps = capabilities(server)?;
-        let layer = caps.layers.iter().find(|l| l.id == server.layer.name).ok_or_else(|| format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")))?;
-        Ok(Offered {
-            name: layer.id.clone(),
-            title: layer.title.clone(),
-            description: layer.description.clone(),
-            crs: caps.sets.iter().filter(|s| layer.sets.contains(&s.id)).map(|s| s.crs.clone()).collect(),
-            extent: layer.wgs84,
-            said: layer.said.clone(),
-            ..Offered::default()
-        })
+        described(server, &caps)
     }
 
     fn pictures(&self) -> Option<&dyn Pictures> {
         Some(self)
     }
+}
+
+pub(crate) fn described(server: &Server, caps: &Caps) -> Result<Offered, Fault> {
+    let layer = caps.layers.iter().find(|l| l.id == server.layer.name).ok_or_else(|| format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")))?;
+    Ok(Offered {
+        name: layer.id.clone(),
+        title: layer.title.clone(),
+        description: layer.description.clone(),
+        crs: caps.sets.iter().filter(|s| layer.sets.contains(&s.id)).map(|s| s.crs.clone()).collect(),
+        extent: layer.wgs84,
+        said: layer.said.clone(),
+        ..Offered::default()
+    })
+}
+
+fn styled(server: &Server) -> Result<Caps, Fault> {
+    let mut caps = capabilities(server)?;
+    if let Some(style) = server.form.tiles.as_ref().and_then(|t| t.style.as_ref()) {
+        for layer in &mut caps.layers {
+            layer.style.clone_from(style);
+        }
+    }
+    Ok(caps)
 }

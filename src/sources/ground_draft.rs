@@ -10,7 +10,7 @@ use crate::sources::forms::{around, as_given, failed, middle_of, own_file_questi
 use crate::sources::portals::Listing;
 use crate::sources::recognise::Spot;
 use crate::sources::techniques::{self, located::{patterned, Locator}};
-use crate::sources::{draft, points, store};
+use crate::sources::{draft, image_draft, points, store};
 
 const CELLS: f64 = 100.0;
 const SPANS: [f64; 13] = [100.0, 200.0, 250.0, 500.0, 1000.0, 1250.0, 2000.0, 2500.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0];
@@ -41,7 +41,7 @@ struct Corner {
 }
 
 pub(super) fn is_for(form: &Form) -> bool {
-    matches!(form.delivery, Delivery::Heights | Delivery::Points)
+    form.delivery != Delivery::Objects
 }
 
 fn first_file(form: &Form, key: Option<&str>, area: &Area, cancelled: &dyn Fn() -> bool) -> Result<Option<Form>, Fault> {
@@ -106,12 +106,13 @@ fn heights_seen(form: &Form, key: Option<&str>, area: &Area, cancelled: &dyn Fn(
     let (x, y) = ((w + e) / 2.0, (s + n) / 2.0);
     let half = |side: f64| (side / 2.0).min(CELLS * cell);
     let raws = server.heights(coverage.as_mut(), [x - half(e - w), y - half(n - s), x + half(e - w), y + half(n - s)], cell)?;
+    Ok(height_range(&raws, cell, &own).map(|says| Seen { says: vec![says], classes: Vec::new() }))
+}
+
+pub(super) fn height_range(raws: &[super::heights::Raw], cell: f64, own: &str) -> Option<String> {
     let known: Vec<f32> = raws.iter().flat_map(|raw| &raw.z).copied().filter(|z| z.is_finite()).collect();
     let range = known.iter().copied().reduce(f32::min).zip(known.iter().copied().reduce(f32::max));
-    Ok(range.map(|(lowest, highest)| Seen {
-        says: vec![format!("{} {}, {} {cell} {own}, {} {lowest:.2} … {highest:.2} ({})", known.len(), tr("hoogtes", "heights"), tr("cel", "cell"), tr("van", "from"), tr("in de eenheid van de leverancier", "in the supplier's unit"))],
-        classes: Vec::new(),
-    }))
+    range.map(|(lowest, highest)| format!("{} {}, {} {cell} {own}, {} {lowest:.2} … {highest:.2} ({})", known.len(), tr("hoogtes", "heights"), tr("cel", "cell"), tr("van", "from"), tr("in de eenheid van de leverancier", "in the supplier's unit")))
 }
 
 fn points_seen(form: &Form, area: &Area, cancelled: &dyn Fn() -> bool) -> Result<Option<Seen>, Fault> {
@@ -149,7 +150,7 @@ pub(super) fn ask_about_files(form: &mut Form, spot: &Spot) {
             questions.push(question("find.where", tr("Het antwoord noemt meer bestanden, en zegt niet waar ze liggen. Klopt het voorgestelde bestand? Kies anders een ander door het object in where te vervangen door een van deze regels.", "The answer names more files, and does not say where they lie. Is the proposed file right? To choose another, replace the object in where with one of these lines."), catalogue.other_rows.iter().map(|row| Evidence::words(row, "answer")).collect()));
         }
         if !catalogue.other_files.is_empty() {
-            questions.push(question("find.link", format!("{} {}. {}", tr("Een rij noemt meer bestanden. Gekozen is", "A row names more files. Chosen is"), form.find.last().map_or("", |step| step.link.as_str()), tr("Is dat het goede? Anders een van deze in link, met technique cog voor hoogtes, points voor .las en .laz, file voor objecten:", "Is that the right one? If not, one of these in link, with technique cog for heights, points for .las and .laz, file for objects:")), catalogue.other_files.iter().map(|path| Evidence::words(path, "answer")).collect()));
+            questions.push(question("find.link", format!("{} {}. {}", tr("Een rij noemt meer bestanden. Gekozen is", "A row names more files. Chosen is"), form.find.last().map_or("", |step| step.link.as_str()), tr("Is dat het goede? Anders een van deze in link, met technique cog voor hoogtes of beelden, points voor .las en .laz, file voor objecten:", "Is that the right one? If not, one of these in link, with technique cog for heights or images, points for .las and .laz, file for objects:")), catalogue.other_files.iter().map(|path| Evidence::words(path, "answer")).collect()));
         }
     }
     form.questions.extend(questions);
@@ -181,22 +182,41 @@ fn lays_out(area: &Area, own: &str) -> Result<Sample, String> {
     Ok(Sample { area: there, crs: if crs::is_geographic(own) { area.crs.clone() } else { own.to_owned() } })
 }
 
-fn touches(area: &Area, extent: Option<[f64; 4]>) -> bool {
-    extent.is_none_or(|extent| area.within("EPSG:4326").is_ok_and(|b| fetch::meets(extent, b)))
+pub(super) fn sample_area(given: Option<&Area>, here: Option<&Area>, extent: Option<[f64; 4]>) -> Option<Area> {
+    let touches = |area: &&Area| extent.is_none_or(|extent| area.within("EPSG:4326").is_ok_and(|b| fetch::meets(extent, b)));
+    given.or_else(|| here.filter(touches)).cloned().or_else(|| middle_of(extent))
 }
 
 pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     let Started { args, spot, mut form, dataset, here, given, cancelled } = started;
     let looked_in = given.clone().or_else(|| here.clone()).or_else(|| middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)));
-    let mut described = described_by_the_file(spot, &mut form, looked_in.as_ref(), cancelled)?;
+    let (mut described, mut sample) = if matches!(spot.technique, "wms" | "wmts" | "xyz" | "arcgis_map" | "arcgis_image") {
+        let (surveyed, offered, sample) = with_a_key_once_refused(spot, &mut form, |form, key| {
+            image_draft::survey(&Server::new(form, &form.layers[0], key, cancelled), args, given.as_ref(), here.as_ref())
+        }).map_err(|fault| refused_at(spot, fault))?;
+        form = surveyed;
+        (offered, sample)
+    } else {
+        (described_by_the_file(spot, &mut form, looked_in.as_ref(), cancelled)?, None)
+    };
     if let Some(catalogue) = spot.catalogue.as_ref().filter(|catalogue| !catalogue.said.is_empty()) {
         described.said = format!("{}\n{}", catalogue.said, described.said);
+    }
+    if let Some(pixels) = &described.pixels {
+        image_draft::classify(args, &mut form, &described, Some(pixels)).map_err(|fault| refused_at(spot, fault))?;
+        if form.delivery == Delivery::Image {
+            pixels.require_picture().map_err(failed)?;
+            sample = Some(format!("GeoTIFF · {} × {} bit", pixels.bands, pixels.bits));
+        }
+    }
+    if form.delivery == Delivery::Heights && matches!(image_draft::subject(args), Some(Subject::Aerial | Subject::Basemap)) {
+        return Err(failed(tr("Geef het adres van een afbeelding of een lijst met links naar GeoTIFF-foto’s.", "Give the address of a picture or a list of links to GeoTIFF photos.")));
     }
     let said_by_the_file = described.storage.clone().or_else(|| described.crs.first().cloned()).filter(|code| !code.is_empty());
     let own = form.crs.clone().or(said_by_the_file).ok_or_else(|| failed(tr("Het bestand zegt niet in welk stelsel het staat. Zoek dat bij de leverancier en geef CRS=EPSG:<code>.", "The file does not say which coordinate system it is in. Look that up at the supplier and give CRS=EPSG:<code>.")))?;
     crs::ensure(&own).map_err(failed)?;
     form.crs = Some(own.clone());
-    let area = given.or_else(|| here.filter(|here| touches(here, described.extent))).or_else(|| middle_of(described.extent)).or(looked_in)
+    let area = sample_area(given.as_ref(), here.as_ref(), described.extent).or(looked_in)
         .ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?;
     let key = store::key_at(&spot.url);
     let one_of_many = described.sheet.filter(|_| form.find.is_empty() && spot.own.is_none() && form.tiles.is_none() && !crs::is_geographic(&own));
@@ -214,15 +234,23 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         form.questions.push(question("tiles", format!("{} {span}. {seen} {beside}. {} {single}", tr("De naam van het bestand noemt zijn hoek, dus url leest nu elk blad: {west} en {south} zijn de hoek, tiles.span de breedte", "The name of the file gives its corner, so url now reads every sheet: {west} and {south} are the corner, tiles.span is the width"), tr("Klopt dat? Anders terug naar dit ene bestand, zonder tiles:", "Is that so? If not, back to this one file, without tiles:")), Vec::new()));
     } else {
         let catalogue = spot.catalogue.as_ref();
-        let title = catalogue.map_or_else(|| Some(described.title.clone()), |catalogue| catalogue.title.clone()).unwrap_or_default();
+        let title = catalogue.and_then(|catalogue| catalogue.title.clone()).unwrap_or_else(|| described.title.clone());
         let extent = catalogue.map_or(described.extent, |catalogue| catalogue.covers);
         draft::choose_layer(&mut form, &Offered { title, extent, ..described.clone() }, None);
+    }
+    if form.delivery == Delivery::Image {
+        form.name.entry("en".into()).or_insert_with(|| if described.title.is_empty() { described.name.clone() } else { described.title.clone() });
+        if !crs::is_geographic(&own) && !crs::is_web_mercator(&own) {
+            form.finest = form.finest.or_else(|| Some(described.cell? * crs::metres_per_unit(&own)?));
+        }
+        form.finest = form.finest.or_else(|| super::detail::finest_named(&form));
     }
     if form.delivery == Delivery::Heights && (!form.find.is_empty() || form.tiles.is_some()) {
         form.cell = described.cell;
     }
-    let seen = match form.delivery {
-        Delivery::Points => points_seen(&form, &area, cancelled),
+    let seen = match sample {
+        Some(says) => Ok(Some(Seen { says: vec![says], classes: Vec::new() })),
+        None if form.delivery == Delivery::Points => points_seen(&form, &area, cancelled),
         _ => heights_seen(&form, key.as_deref(), &area, cancelled),
     };
     let seen = match seen {
@@ -245,34 +273,52 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     }
     let about = dataset.and_then(|dataset| dataset.about.as_ref());
     let words = |key: &str| about.and_then(|about| about[key].as_str()).map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned);
+    let technique = techniques::find(spot.technique).map_err(failed)?;
+    let owner = if form.delivery == Delivery::Image && !matches!(form.read_from, crate::sources::reader::ReadFrom::Typed { up_to: crate::gis::reach::Nearness::Internet, .. }) {
+        fetch::OwnerSays::default()
+    } else {
+        technique.owner_says(&form, &fetch::caller(&form, key.as_deref()).to_any_page())
+    };
+    if form.delivery == Delivery::Image {
+        image_draft::from_owner(&mut form, &owner);
+    }
     let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier);
-    form.terms = earlier.as_ref().and_then(|earlier| earlier.terms.clone());
+    let existing_terms = earlier.as_ref().and_then(|earlier| earlier.terms.clone());
+    let needs_terms = existing_terms.is_none();
+    form.terms = existing_terms.or(form.terms);
     form.own_file = spot.own.is_some() && earlier.as_ref().is_some_and(|earlier| earlier.own_file);
-    form.provider = earlier.as_ref().and_then(|earlier| earlier.provider.clone()).or_else(|| words("publisher"));
-    form.subject = Some(Subject::Height);
+    form.provider = earlier.as_ref().and_then(|earlier| earlier.provider.clone()).or(form.provider).or_else(|| words("publisher"));
+    form.subject.get_or_insert(Subject::Height);
     if let Some(title) = words("title") {
         form.name.insert("en".into(), title);
     }
-    if form.terms.is_none() && !form.own_file {
+    if needs_terms && form.terms.is_some() {
+        form.questions.push(question("terms", tr("De voorwaarden van de leverancier staan in terms.applies. Welke toepassingen zijn toegestaan? Vul commercial, automated, copies en public_sample in met bewijs voor elk yes of no. Laat onbekende rechten op unclear.", "The supplier’s words are in terms.applies. Which uses are allowed? Fill in commercial, automated, copies and public_sample with evidence for each yes or no. Leave unknown rights unclear."), Vec::new()));
+    } else if needs_terms && !form.own_file {
         form.questions.push(if spot.own.is_some() { own_file_question() } else { terms_question() });
     }
     ask_about_files(&mut form, spot);
-    let height = if form.delivery == Delivery::Points { PropertySource { geometry: Some(form::Axis::Z), ..Default::default() } } else { PropertySource { band: Some(1), ..Default::default() } };
-    let meaning = draft::meaning_mut(&mut form);
-    meaning.properties.insert("height".into(), height);
-    let map: std::collections::BTreeMap<String, String> = AS_IN_THE_LAS_STANDARD.iter().filter(|(number, _)| seen.classes.contains(number)).map(|(number, term)| (number.to_string(), (*term).to_owned())).collect();
-    if map.keys().any(|number| number != "1") {
-        meaning.properties.insert("class".into(), PropertySource { from: Some("classification".into()), map, ..Default::default() });
-    }
-    asks(&mut form, &seen, &described);
     if form.attribution.is_empty() && spot.own.is_none() {
         form.questions.push(question("attribution", tr("Hoe wil de leverancier genoemd worden?", "How does the supplier want to be credited?"), sentences(&described.said, &["©", "copyright", "credit", "attribution"]).into_iter().map(|said| Evidence::words(said, "layer")).collect()));
     }
-    form.questions.push(question("check.expect.values", tr("Zoek voor drie plekken in check.sample de hoogte op langs een andere weg dan dit programma, zoals de kaart van de leverancier, en zet ze in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <hoogte in meters>, \"tolerance\": 0.05}. De plek staat in het stelsel van check.sample.", "Look up the height at three places within check.sample by another way than this program, such as the supplier's own viewer, and put them in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <height in metres>, \"tolerance\": 0.05}. The place is in the system of check.sample."), Vec::new()));
+    if form.delivery == Delivery::Image {
+        if spot.technique == "wms" && args.str("CRS").is_some() {
+            form.request_crs = Some(own.clone());
+        }
+        image_draft::questions(&mut form);
+    } else {
+        let height = if form.delivery == Delivery::Points { PropertySource { geometry: Some(form::Axis::Z), ..Default::default() } } else { PropertySource { band: Some(1), ..Default::default() } };
+        let meaning = draft::meaning_mut(&mut form);
+        meaning.properties.insert("height".into(), height);
+        let map: std::collections::BTreeMap<String, String> = AS_IN_THE_LAS_STANDARD.iter().filter(|(number, _)| seen.classes.contains(number)).map(|(number, term)| (number.to_string(), (*term).to_owned())).collect();
+        if map.keys().any(|number| number != "1") {
+            meaning.properties.insert("class".into(), PropertySource { from: Some("classification".into()), map, ..Default::default() });
+        }
+        asks(&mut form, &seen, &described);
+        form.questions.push(question("check.expect.values", tr("Zoek voor drie plekken in check.sample de hoogte op langs een andere weg dan dit programma, zoals de kaart van de leverancier, en zet ze in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <hoogte in meters>, \"tolerance\": 0.05}. De plek staat in het stelsel van check.sample.", "Look up the height at three places within check.sample by another way than this program, such as the supplier's own viewer, and put them in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <height in metres>, \"tolerance\": 0.05}. The place is in the system of check.sample."), Vec::new()));
+    }
     form.check = Some(Check { sample: Some(lays_out(&area, &own).map_err(failed)?), ..Check::default() });
     draft::finish_search(&mut form);
-    let technique = techniques::find(spot.technique).map_err(failed)?;
-    let owner = technique.owner_says(&form, &fetch::caller(&form, key.as_deref()).to_any_page());
     let store::Saved { form, path, .. } = store::keep(&form).map_err(failed)?;
     Ok(json!({
         "form": form.id,
@@ -286,7 +332,12 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         "meaning": form.meaning,
         "terms_first": terms_seen(&described, &owner, dataset),
         "sample": {"area": form.check.as_ref().and_then(|check| check.sample.as_ref()), "says": seen.says, "classes": seen.classes},
-        "kind": tr("niet nodig: hoogtes en puntenwolken hebben geen soort", "not needed: heights and point clouds have no kind"),
-        "next": "edit the file; then GIS_FORM_CHECK FORM=<id> BY=<somebody else>",
+        "delivery": form.delivery,
+        "subject": form.subject,
+        "finest": form.finest,
+        "attribution": form.attribution,
+        "coverage": form.coverage,
+        "kind": tr("niet nodig voor beelden, hoogtes en puntenwolken", "not needed for images, heights or point clouds"),
+        "next": "edit the file; then >GIS_FORM_CHECK FORM=<id> BY=<somebody else>",
     }))
 }

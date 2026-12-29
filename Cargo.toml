@@ -44,7 +44,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 hex = "0.4"
 # Large drawings: entities of the host's shared-memory view are bincode-encoded
 bincode = "1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
 # Local date for the title block
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = { version = "0.10", default-features = false }
