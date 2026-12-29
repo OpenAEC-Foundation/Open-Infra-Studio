@@ -439,6 +439,7 @@ pub struct Ground {
     between_cells: bool,
     heights_read: usize,
     doubtful_zeros: usize,
+    sheet_order: super::find::SheetOrder,
     beside: Option<f64>,
 }
 
@@ -497,7 +498,7 @@ impl Ground {
         let datum = height.and_then(|h| h.datum.as_deref()).and_then(form::epsg).filter(|_| !unproven.contains("properties.height.datum"));
         let model = meaning.and_then(|m| m.model).filter(|_| !unproven.contains("model"));
         let native = coverage.cell().filter(|c| *c > 0.0).or_else(|| stated_cell(form, &crs)).unwrap_or(if crs::is_geographic(&crs) { 1.0 / METRES_PER_DEGREE } else { 1.0 });
-        Ok(Ground { form: form.clone(), layer: layer.name.clone(), key, coverage, crs, native, factor, datum, model, unproven, measured, between_cells: any_form(), beside: None, heights_read: 0, doubtful_zeros: 0 })
+        Ok(Ground { form: form.clone(), layer: layer.name.clone(), key, coverage, crs, native, factor, datum, model, unproven, measured, between_cells: any_form(), beside: None, heights_read: 0, doubtful_zeros: 0, sheet_order: Default::default() })
     }
 
     pub fn form(&self) -> &Form {
@@ -552,6 +553,7 @@ impl Ground {
         let server = Server::new(&self.form, &layer, self.key.as_deref(), &never).ending_at_silence(heard_in_this_command(&self.form));
         let step = self.step(bbox, cell);
         let pieces = server.heights_on(tiles, self.coverage.as_mut(), bbox, step)?;
+        self.sheet_order = self.sheet_order.max(server.sheet_order.get());
         Ok(self.in_metres(pieces))
     }
 
@@ -606,6 +608,7 @@ impl Ground {
         loop {
             left -= 1;
             let pieces = server.heights(self.coverage.as_mut(), bbox, cell)?;
+            self.sheet_order = self.sheet_order.max(server.sheet_order.get());
             let pieces: Vec<Raw> = self.in_metres(pieces).into_iter().map(|p| p.without_voids_at_zero(metres_per_unit)).collect();
             let (known, zeros) = pieces.iter().fold((0, 0), |(known, zeros), p| (known + p.z.iter().filter(|z| z.is_finite()).count(), zeros + p.doubtful_zeros()));
             let wrong = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied());
@@ -896,6 +899,7 @@ impl Ground {
         if !self.measured.is_empty() {
             notes.push(Note::Measured { claims: self.measured.iter().cloned().collect() });
         }
+        notes.extend(self.sheet_order.note().map(|says| Note::Beforehand { says }));
         notes.extend(self.form.reading_note().map(|note| Note::Beforehand { says: note.to_owned() }));
         notes
     }

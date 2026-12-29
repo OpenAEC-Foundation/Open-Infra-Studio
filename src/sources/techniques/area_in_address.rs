@@ -186,6 +186,7 @@ fn step(from: &Json, name: &str) -> Option<String> {
         let conditions: Vec<(&str, &str)> = condition.split("][").filter(|one| !one.is_empty()).map(|one| one.split_once('=')).collect::<Option<_>>()?;
         let fits = |item: &Json| conditions.iter().all(|(key, value)| at(item, key).and_then(meaning::text).is_some_and(|said| said == *value || is_the_media_type(&said, value)));
         return Some(match items {
+            Json::Object(_) if !conditions.is_empty() && fits(items) => before,
             Json::Object(named) => format!("{before}/{}", in_a_pointer(named.iter().find(|(_, item)| fits(item))?.0)),
             _ => format!("{before}/{}", items.as_array()?.iter().position(fits)?),
         });
@@ -206,7 +207,7 @@ pub(crate) fn choices(json: &Json, path: &str) -> Option<(String, String)> {
     let key = rest.split_once('=')?.0;
     let there = if before.is_empty() { json } else { at(json, before)? };
     let items: Vec<&Json> = match there {
-        Json::Object(named) => named.values().collect(),
+        Json::Object(named) => std::iter::once(there).chain(named.values()).collect(),
         items => items.as_array()?.iter().collect(),
     };
     let said: BTreeSet<String> = items.into_iter().filter_map(|item| meaning::text(at(item, key)?)).collect();

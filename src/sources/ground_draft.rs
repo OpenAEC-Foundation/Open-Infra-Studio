@@ -10,7 +10,7 @@ use crate::sources::forms::{around, as_given, failed, middle_of, own_file_questi
 use crate::sources::portals::Listing;
 use crate::sources::recognise::Spot;
 use crate::sources::techniques::{self, located::{patterned, Locator}};
-use crate::sources::{draft, near, points, store};
+use crate::sources::{draft, points, store};
 
 const CELLS: f64 = 100.0;
 const SPANS: [f64; 13] = [100.0, 200.0, 250.0, 500.0, 1000.0, 1250.0, 2000.0, 2500.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0];
@@ -119,7 +119,7 @@ fn points_seen(form: &Form, area: &Area, cancelled: &dyn Fn() -> bool) -> Result
     Ok((sampled.points > 0).then(|| Seen { says: sampled.says(), classes: sampled.classes.keys().copied().collect() }))
 }
 
-fn asks(form: &mut Form, spot: &Spot, seen: &Seen, described: &Offered) {
+fn asks(form: &mut Form, seen: &Seen, described: &Offered) {
     let is_cloud = form.delivery == Delivery::Points;
     let from_the_supplier = |words: &[&str]| sentences(&described.said, words).into_iter().map(|said| Evidence::words(said, "layer")).collect::<Vec<_>>();
     let mut questions = Vec::new();
@@ -137,20 +137,26 @@ fn asks(form: &mut Form, spot: &Spot, seen: &Seen, described: &Offered) {
         let unnamed = if unnamed.is_empty() { String::new() } else { format!(" {} {}.", tr("Zonder voorstel, omdat de standaard ze niet noemt:", "Without a proposal, because the standard does not name them:"), unnamed.join(", ")) };
         questions.push(question("properties.class", format!("{}{unnamed} {} {}.", tr("De punten zijn ingedeeld. Het voorstel in meaning.properties.class.map volgt de LAS-standaard; klopt het met wat de leverancier zegt? Zet zijn woorden in meaning.evidence[\"properties.class\"], of haal class weg.", "The points are sorted. The proposal in meaning.properties.class.map follows the LAS standard; does it hold with what the supplier says? Put its words in meaning.evidence[\"properties.class\"], or remove class."), tr("Onze soorten:", "Our kinds:"), points::CLASSES.iter().map(|class| class.term).collect::<Vec<_>>().join(", ")), from_the_supplier(&["class", "klasse"])));
     }
+    form.questions.extend(questions);
+}
+
+pub(super) fn ask_about_files(form: &mut Form, spot: &Spot) {
+    let mut questions = Vec::new();
     if let Some(catalogue) = &spot.catalogue {
         if catalogue.is_a_layer {
             questions.push(question("find.where", tr("Elk object van deze laag wijst een bestand aan. Op één plek kunnen er meer liggen: een oudere uitgave, een andere maat of een ander stelsel. Kies met where welke meetellen, en met newest het veld met de datum (de nieuwste ligt boven). Een rij zegt:", "Every object of this layer names a file. At one place there can be more: an older edition, another cell size or another system. Choose with where which ones count, and with newest the field with the date (the newest goes on top). A row says:"), catalogue.other_rows.iter().map(|row| Evidence::words(row, "layer")).collect()));
         } else if !catalogue.other_rows.is_empty() {
-            questions.push(question("find.where", tr("Het antwoord noemt meer bestanden, en zegt niet waar ze liggen. Gekozen is het eerste. Is dat het goede? Anders een van deze in where:", "The answer names more files, and does not say where they lie. Chosen is the first. Is that the right one? If not, one of these in where:"), catalogue.other_rows.iter().map(|row| Evidence::words(row, "answer")).collect()));
+            questions.push(question("find.where", tr("Het antwoord noemt meer bestanden, en zegt niet waar ze liggen. Klopt het voorgestelde bestand? Kies anders een ander door het object in where te vervangen door een van deze regels.", "The answer names more files, and does not say where they lie. Is the proposed file right? To choose another, replace the object in where with one of these lines."), catalogue.other_rows.iter().map(|row| Evidence::words(row, "answer")).collect()));
         }
         if !catalogue.other_files.is_empty() {
             questions.push(question("find.link", format!("{} {}. {}", tr("Een rij noemt meer bestanden. Gekozen is", "A row names more files. Chosen is"), form.find.last().map_or("", |step| step.link.as_str()), tr("Is dat het goede? Anders een van deze in link, met technique cog voor hoogtes, points voor .las en .laz, file voor objecten:", "Is that the right one? If not, one of these in link, with technique cog for heights, points for .las and .laz, file for objects:")), catalogue.other_files.iter().map(|path| Evidence::words(path, "answer")).collect()));
         }
     }
     form.questions.extend(questions);
+    form.questions.extend(may_hold_more(spot));
 }
 
-pub(super) fn may_hold_more(spot: &Spot) -> Option<form::Question> {
+fn may_hold_more(spot: &Spot) -> Option<form::Question> {
     let rows = spot.catalogue.as_ref()?.may_hold_more?;
     Some(question("find.next", format!("{rows} {}", tr("rijen kwamen, en het antwoord zegt niet hoe de volgende pagina heet. Komen er per gebied meer, zet dan in find[].ask het grootste aantal per keer dat de dienst toestaat, of in find[].next waar het adres van de volgende pagina staat. Anders ontbreken er bestanden zonder dat iemand het ziet. Klopt het zo, haal deze vraag dan weg.", "rows came, and the answer does not name a next page. If an area can have more, put the largest number at a time that the service allows in find[].ask, or in find[].next where the address of the next page stands. Otherwise files are missing without anybody seeing it. If this is all, remove this question.")), Vec::new()))
 }
@@ -250,7 +256,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     if form.terms.is_none() && !form.own_file {
         form.questions.push(if spot.own.is_some() { own_file_question() } else { terms_question() });
     }
-    form.questions.extend(may_hold_more(spot));
+    ask_about_files(&mut form, spot);
     let height = if form.delivery == Delivery::Points { PropertySource { geometry: Some(form::Axis::Z), ..Default::default() } } else { PropertySource { band: Some(1), ..Default::default() } };
     let meaning = draft::meaning_mut(&mut form);
     meaning.properties.insert("height".into(), height);
@@ -258,13 +264,13 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     if map.keys().any(|number| number != "1") {
         meaning.properties.insert("class".into(), PropertySource { from: Some("classification".into()), map, ..Default::default() });
     }
-    asks(&mut form, spot, &seen, &described);
+    asks(&mut form, &seen, &described);
     if form.attribution.is_empty() && spot.own.is_none() {
         form.questions.push(question("attribution", tr("Hoe wil de leverancier genoemd worden?", "How does the supplier want to be credited?"), sentences(&described.said, &["©", "copyright", "credit", "attribution"]).into_iter().map(|said| Evidence::words(said, "layer")).collect()));
     }
     form.questions.push(question("check.expect.values", tr("Zoek voor drie plekken in check.sample de hoogte op langs een andere weg dan dit programma, zoals de kaart van de leverancier, en zet ze in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <hoogte in meters>, \"tolerance\": 0.05}. De plek staat in het stelsel van check.sample.", "Look up the height at three places within check.sample by another way than this program, such as the supplier's own viewer, and put them in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <height in metres>, \"tolerance\": 0.05}. The place is in the system of check.sample."), Vec::new()));
     form.check = Some(Check { sample: Some(lays_out(&area, &own).map_err(failed)?), ..Check::default() });
-    form.follows = near::followed(&form);
+    draft::finish_search(&mut form);
     let technique = techniques::find(spot.technique).map_err(failed)?;
     let owner = technique.owner_says(&form, &fetch::caller(&form, key.as_deref()).to_any_page());
     let store::Saved { form, path, .. } = store::keep(&form).map_err(failed)?;

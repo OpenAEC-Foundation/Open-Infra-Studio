@@ -11,6 +11,7 @@ use crate::gis::globe;
 use crate::gis::http::{self, Caller};
 use crate::gis::reach::Nearness;
 use crate::gis::routes;
+use crate::gis::web::{self, addresses as links};
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Revisions, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
@@ -459,38 +460,6 @@ fn entities(text: &str) -> String {
     out
 }
 
-fn links(text: &str) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    let mut rest = text;
-    while let Some(start) = ["https://", "http://"].iter().filter_map(|s| rest.find(s)).min() {
-        let tail = &rest[start..];
-        let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ')' | ']' | '\\')).unwrap_or(tail.len());
-        let link = tail[..end].trim_end_matches(['.', ',', ';']).to_owned();
-        if !found.contains(&link) {
-            found.push(link);
-        }
-        rest = &tail[end..];
-    }
-    found
-}
-
-fn relative_links(html: &str, base: &str) -> Vec<String> {
-    let Some((scheme, rest)) = base.split_once("://") else { return Vec::new() };
-    let root = format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or_default());
-    let folder = base.split(['?', '#']).next().unwrap_or(base).rsplit_once('/').map_or(root.clone(), |(f, _)| f.to_owned());
-    html.split("href=").skip(1).filter_map(|tail| {
-        let quote = tail.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let link = tail[1..].split(quote).next()?.trim();
-        match link {
-            l if l.is_empty() || l.contains("://") || l.starts_with('#') || l.contains(':') && !l.starts_with('/') => None,
-            l if l.starts_with("//") => Some(format!("{scheme}:{l}")),
-            l if l.starts_with('/') => Some(format!("{root}{l}")),
-            l if l.starts_with('?') => Some(format!("{}{l}", base.split(['?', '#']).next().unwrap_or(base))),
-            l => Some(format!("{folder}/{l}")),
-        }
-    }).collect()
-}
-
 fn same_page(a: &str, b: &str) -> bool {
     let tidy = |s: &str| s.trim().split('#').next().unwrap_or_default().trim_end_matches('/').trim_start_matches("https://").trim_start_matches("http://").to_ascii_lowercase();
     tidy(a) == tidy(b)
@@ -544,12 +513,16 @@ fn page_text(caller: &Caller, url: &str) -> Result<(String, String, Vec<String>)
     }
     let reached = fetched.url.clone();
     let raw = caller.clean(&http::decode_text(fetched.body));
-    let mut found = links(&raw);
-    found.extend(relative_links(&raw, &reached).into_iter().filter(|l| !found.contains(l)).collect::<Vec<_>>());
     let markup = raw.trim_start().starts_with('<');
+    let html = kind.contains("html") || web::is_page(&raw);
+    let mut found = links(&raw.replace("&amp;", "&"));
+    if markup || html {
+        let mut seen: BTreeSet<String> = found.iter().cloned().collect();
+        found.extend(web::anchors(&raw, &reached).into_iter().map(|link| link.href).filter(|href| seen.insert(href.clone())));
+    }
     let text = match serde_json::from_str::<Json>(&raw) {
         Ok(json) => strings_of(&json).join("\n"),
-        Err(_) if kind.contains("html") || markup && raw.to_ascii_lowercase().contains("<html") => readable(&raw),
+        Err(_) if html => readable(&raw),
         Err(_) if markup => format!("{}\n{}", readable(&raw), found.join("\n")),
         Err(_) => unmarked(&entities(&raw)),
     };
@@ -1235,17 +1208,27 @@ fn files_help() -> Json {
         },
         "name_with_the_corner": "one file per map sheet, for heights (cog) and points: url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:06} is padded with zeros to 6 digits, {west:04/100} does both), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
         "find": "a source where the file has to be asked for first: an index that says which file covers which area, a service that hands out a link, a file named in an answer. url = where the search starts, technique = how the file itself is read (cog for heights, points for point clouds, file for objects), and \"find\": [steps]. The link of a step is the address of the next one; the link of the last step is the file. Examples: {\"find\": [{\"technique\": \"file\", \"link\": \"url\", \"newest\": \"year\"}]} for an index of outlines; {\"find\": [{\"rows\": \"result.resources\", \"where\": [{\"field\": \"name\", \"op\": \"=\", \"value\": \"trees.gpkg\"}], \"link\": \"url\"}]} for one file named in an answer; {\"find\": [{\"link\": \"data.url\", \"wait\": true}]} for a file the supplier first prepares; {\"find\": [{\"ask\": \"https://…/items?bbox={west},{south},{east},{north}\", \"rows\": \"features\", \"link\": \"assets[type=image/tiff].href\", \"extent\": \"bbox\", \"next\": \"links[rel=next].href\"}]} for a catalogue asked per area",
+        "index_example": {
+            "form": 1, "id": "tree-index", "revision": 1, "name": {"en": "Trees by district"}, "attribution": "Example municipal tree register",
+            "technique": "file", "url": "http://127.0.0.1:38196/feed", "delivery": "objects", "layers": [{"name": "trees"}], "subject": "vegetation",
+            "find": [{"as": "xml", "rows": "entry", "link": "link[rel=enclosure].href", "next": "link[rel=next].href"}],
+            "meaning": {"kind": "tree", "identifier": ["id"], "status": {"all": "existing"}, "evidence": {
+                "kind": {"at": "layer", "says": "trees"}, "identifier": {"at": "field id", "says": "id"}, "status": {"at": "layer", "says": "existing trees"}
+            }}
+        },
+        "index_example_use": "This example reads an Atom feed from a test server on your own computer. Start with a form made here. For your supplier, replace url with the feed address and use their attribution, fields and evidence. Each entry needs an enclosure link to a file such as trees.geojson.",
         "find_step": {
+            "as": "Leave out for JSON. xml reads the root element. Attributes and children use their local names. Repeated children form a list. A plain leaf is its text, otherwise use text for the content. GeoRSS boxes and polygons also give bbox. html reads one row per link, with href, name (file name), text, after (text up to the next link) and date (on the same line, before or after the link). JavaScript cannot run. csv uses the header for field names and recognises commas, semicolons, tabs, pipes and double quotes. lines gives line and words, starting with words.0. For html, csv and lines omit rows.",
             "ask": "the address to ask; without it: url for the first step, the link of the step before for a later one. It may hold the area ({west} {south} {east} {north}, or {x} {y} {radius}, or {polygon}, in degrees unless crs says otherwise) and, from the second step on, {field} of the row before",
-            "technique": "only for an index that is a layer of objects, one per file, each lying where its file lies: how that layer is read (file, wfs, arcgis_layer, ogcapi_features …). Without it the answer is read as JSON",
+            "technique": "only for an index that is a layer of objects, one per file, each lying where its file lies: how that layer is read (file, wfs, arcgis_layer, ogcapi_features …). Without it the answer is read as JSON unless as says otherwise",
             "layers": ["with technique: the layers of the index, such as one per year; not needed for a file with one layer"],
             "rows": "where the list of rows is in the answer, such as features or result.resources; without it the answer itself is the row or the list",
-            "where": ["which rows count, written as filter elsewhere: to choose a name, a resolution, a system or an edition"],
+            "where": ["which rows count, written as filter elsewhere: to choose a name, a resolution, a system or an edition. Use ends on name to select a suffix such as .laz"],
             "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff, and assets[type=image/tiff][gsd=0.5].href the one for which both hold, and assets[].href the first there is",
-            "extent": "where the file lies: a field with west, south, east, north or with an outline, or four fields with commas between them in that order. Only files that touch the area are read",
+            "extent": "where the file lies: a field with west, south, east, north or with an outline (also WKT), or four fields with commas between them in that order. Only files that touch the area are read",
             "crs": "the system of the area in ask and of extent when that is not degrees; with technique only where the index does not say it",
-            "newest": "a field with a date or a year; the newest file goes on top",
-            "next": "where the answer names the address of its next page",
+            "newest": "a field with a date or year. The newest file goes on top. Use date on an HTML page. Dates can be ISO, 04-Jan-2024, numeric, Unix seconds or milliseconds. For intervals the end counts. Sheets without readable dates go last in supplier order. Only dated sheets that overlap in the area need a clear order.",
+            "next": "where the answer names the address of its next page, or an address with {field} from the answer, such as ?marker={NextMarker}. An empty or missing field ends the search",
             "wait": "true where the supplier first has to prepare the file: as long as the answer holds no link, it is asked again, 2 minutes at most",
             "link_crs": "only for .asc and .xyz grids in more than one system: {\"field\": \"<field of the row>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}"
         },
@@ -1951,7 +1934,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         None => only_layer(&spot, &mut form, here.as_ref(), cancelled)?,
     };
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
-    form.questions.extend(ground_draft::may_hold_more(&spot));
+    ground_draft::ask_about_files(&mut form, &spot);
     form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &form.layers[0], key, cancelled), address)).map_err(|fault| refused_at(&spot, fault))?;
     let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(given.clone().or(here.clone())).describe()).map_err(|fault| refused_at(&spot, fault))?;
     draft::choose_layer(&mut form, &described, here.as_ref());
@@ -2025,7 +2008,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     form.check = Some(Check { sample: Some(Sample { area: area.bbox, crs: area.crs.clone() }), expect: Expect { count: count.map(|c| [c as usize; 2]).or(whole.then_some([n, n])), ..Expect::default() }, ..Check::default() });
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
-    form.follows = near::followed(&form);
+    draft::finish_search(&mut form);
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
