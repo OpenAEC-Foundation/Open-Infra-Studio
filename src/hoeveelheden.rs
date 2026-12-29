@@ -7,6 +7,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
 use crate::civiel::as_profiel::{stands_for_axis, Alignment, Seg};
+use crate::civiel::riool::{Materiaal, Vorm};
 use crate::lang::{tr, tr_format};
 use crate::object_data::Part;
 use crate::things::kinds::Kinds;
@@ -25,6 +26,7 @@ pub struct Row {
     pub object: String,
     pub element: String,
     pub material: String,
+    pub product: String,
     pub unstated: String,
     pub count: usize,
     pub length: f64,
@@ -40,6 +42,8 @@ pub struct Row {
     pub kind: String,
     pub rules: Vec<Rule>,
 }
+
+const SHORTEST_NAME: usize = 5;
 
 impl Row {
     fn is_thing(&self) -> bool {
@@ -61,7 +65,9 @@ impl Row {
         !self.annotation() && !self.words()
     }
     pub fn object_label(&self) -> String {
-        let object = if self.is_thing() {
+        let object = if !self.product.is_empty() {
+            self.product.clone()
+        } else if self.is_thing() {
             self.object.clone()
         } else if self.nlcs() {
             nlcs::humanize(&self.object)
@@ -69,6 +75,26 @@ impl Row {
             self.layer.clone()
         };
         [object.as_str(), &self.unstated, &self.material].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" – ")
+    }
+    fn label_of_its_kind(&self) -> String {
+        Row { product: String::new(), ..self.clone() }.object_label()
+    }
+    pub fn is_found_by(&self, words: &str) -> bool {
+        let words = words.trim().to_lowercase();
+        [self.layer.clone(), self.object_label(), self.label_of_its_kind()].iter().any(|told| told.to_lowercase().contains(&words))
+    }
+    fn label_within(&self, most: usize) -> String {
+        let label = self.object_label();
+        if label.chars().count() <= most {
+            return label;
+        }
+        let room = |from: usize| most.saturating_sub(label[from..].chars().count());
+        let first_size = label.find(|letter: char| letter.is_ascii_digit()).and_then(|at| label[..at].rfind(", ").or_else(|| label[..at].rfind(' ')));
+        let mut sizes = first_size.into_iter().chain(label.match_indices(", ").map(|(at, _)| at).filter(|at| Some(*at) > first_size));
+        match first_size.and(sizes.find(|from| room(*from) > SHORTEST_NAME)) {
+            Some(from) => format!("{}…{}", label.chars().take(room(from) - 1).collect::<String>().trim_end(), &label[from..]),
+            None => label.chars().take(most - 1).chain(['…']).collect(),
+        }
     }
     pub fn main(&self) -> (f64, &'static str) {
         match self.quantity_unit.as_str() {
@@ -487,12 +513,13 @@ impl Course {
     fn has_a_section_at_every_change(&self, axis: &Alignment, unit: f64) -> bool {
         const SECTIONS_MERGE_WITHIN_M: f64 = 0.06;
         const SECTIONS_MERGE_WITHIN_INTERVAL: f64 = 1e-3;
+        const POINT_OF_INFLECTION: &str = "BP";
         let interval = self.sections.windows(2).map(|pair| distance(pair[0].point, pair[1].point)).fold(0.0, f64::max);
         let near = SECTIONS_MERGE_WITHIN_M * unit + SECTIONS_MERGE_WITHIN_INTERVAL * interval;
         let stations: Vec<f64> = self.sections.iter().map(|section| axis.station_offset(section.point).0).collect();
         let first = stations.iter().copied().fold(f64::INFINITY, f64::min);
         let last = stations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        axis.marks().iter().filter(|mark| first < mark.s && mark.s < last).all(|mark| {
+        axis.marks().iter().filter(|mark| mark.code != POINT_OF_INFLECTION && first < mark.s && mark.s < last).all(|mark| {
             let change = axis.at(mark.s).0;
             self.sections.iter().any(|section| distance(section.point, change) <= near)
         })
@@ -1404,6 +1431,33 @@ fn labels_an_object(e: &EntityType, element: &str) -> bool {
     matches!(e, EntityType::Text(_) | EntityType::MText(_)) && !matches!(element, "S" | "T" | "M" | "L")
 }
 
+fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
+    let told = |key: &str| fields.get(key).map(String::as_str).filter(|value| !value.is_empty());
+    if told("riool").is_none() || told("bestaand") == Some("ja") {
+        return String::new();
+    }
+    let number = |key: &str| told(key).and_then(|value| value.parse::<f64>().ok());
+    let shape = number("diameter").and_then(|across| Vorm::unless_round(told("vorm").unwrap_or_default(), across, number("hoogte_leiding")));
+    let layer_ends_in = |across: &str| nlcs::parse_layer(layer).is_ok_and(|named| named.object.ends_with(&format!("_{across}")));
+    let size = match told("rol") {
+        Some("leiding") if shape.is_none() && told("diameter").is_some_and(layer_ends_in) => return String::new(),
+        Some("leiding") => {
+            let material = told("materiaal").and_then(Materiaal::parse).map(|material| material.label().to_owned());
+            let named = shape.as_ref().filter(|shape| !shape.soort.is_empty()).map(|shape| shape.told().to_owned());
+            let size = told("diameter").map(|across| match (&shape, told("hoogte_leiding")) {
+                (None, _) => format!("Ø{across} mm"),
+                (Some(_), Some(high)) => format!("{across}×{high} mm"),
+                (Some(_), None) => format!("{across} mm"),
+            });
+            [material, named, size].into_iter().flatten().collect::<Vec<_>>().join(" ")
+        }
+        Some("put") => told("afmeting").filter(|size| size.starts_with(|first: char| first.is_ascii_digit())).map(|size| if size.contains('x') { format!("{} mm", size.replace('x', "×")) } else { format!("Ø{size} mm") }).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| nlcs::humanize(&named.object));
+    if size.is_empty() { size } else { format!("{object} – {size}") }
+}
+
 fn explains_a_sewer(e: &EntityType, fields: &BTreeMap<String, String>) -> bool {
     !matches!(e, EntityType::Text(_) | EntityType::MText(_)) && fields.contains_key("riool") && fields.get("rol").is_some_and(|role| role == "label")
 }
@@ -1550,11 +1604,12 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
             Some(Road::Junction { name, .. }) => name.clone(),
             _ => String::new(),
         };
+        let product = primary.as_ref().map_or_else(|| sewer_as_ordered(&layer, &fields), host::Primary::as_ordered);
         let unstated = crate::gis::gwsw::Unstated::by_source(&layer, |k| fields.get(k).cloned()).words().join(", ");
-        let row_key = (layer.clone(), klic_detail, library_key, material.clone(), unstated.clone());
+        let row_key = (layer.clone(), klic_detail, library_key, product.clone(), material.clone(), unstated.clone());
         let row = rows.entry(row_key.clone()).or_insert_with(|| {
             let role = primary.as_ref().map(|p| p.role.clone()).or_else(|| nlcs::parse_layer(&layer).ok());
-            let mut r = Row { layer, material, unstated, klic_detail, ..Default::default() };
+            let mut r = Row { layer, product, material, unstated, klic_detail, ..Default::default() };
             if let Some(p) = role {
                 r.status = p.status.code().into();
                 r.discipline = p.discipline;
@@ -1647,7 +1702,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     q.also_in_3d = bodies.also_flat.len();
     q.on_another = on_another;
     q.rows = rows.into_values().chain(things.rows).collect();
-    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.material, &a.unstated).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.material, &b.unstated)));
+    q.rows.sort_by(|a, b| (!a.nlcs(), &a.group, &a.object, &a.status, &a.element, &a.product, &a.material, &a.unstated).cmp(&(!b.nlcs(), &b.group, &b.object, &b.status, &b.element, &b.product, &b.material, &b.unstated)));
     q
 }
 
@@ -1662,7 +1717,7 @@ pub fn left_out_per_object(q: &Quantities) -> Option<String> {
 pub fn per_object(q: &Quantities) -> Vec<Row> {
     let mut m: BTreeMap<_, Row> = BTreeMap::new();
     for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity()) {
-        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
+        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.product.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
             layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
             kind: r.kind.clone(),
             rules: r.rules.clone(),
@@ -1670,6 +1725,7 @@ pub fn per_object(q: &Quantities) -> Vec<Row> {
             discipline: r.discipline.clone(),
             group: r.group.clone(),
             object: r.object.clone(),
+            product: r.product.clone(),
             material: r.material.clone(),
             unstated: r.unstated.clone(),
             element: String::new(),
@@ -1699,7 +1755,7 @@ fn without_material(r: &Row) -> String {
 }
 
 pub fn measured_together(rows: &[Row]) -> bool {
-    let kind = |r: &Row| (r.object_label(), r.status.clone());
+    let kind = |r: &Row| (r.label_of_its_kind(), r.status.clone());
     rows.windows(2).all(|pair| kind(&pair[0]) == kind(&pair[1]))
 }
 
@@ -1800,11 +1856,7 @@ pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str
     for (r, row) in rows.iter().enumerate() {
         let y = (r as f64 + 1.5) * row_h;
         text(cols[0] + 2.0, y, &if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() }, TEXT_MM, false);
-        let mut label = row.object_label();
-        if label.chars().count() > 42 {
-            label = label.chars().take(41).collect::<String>() + "…";
-        }
-        text(cols[1] + 2.0, y, &label, TEXT_MM, false);
+        text(cols[1] + 2.0, y, &row.label_within(42), TEXT_MM, false);
         text(cols[2] + 2.0, y, status_label(&row.status), TEXT_MM, false);
         text(cols[4] - 2.0, y, &row.count.to_string(), TEXT_MM, true);
         text(cols[5] - 2.0, y, &n(Rule::Length, row.length), TEXT_MM, true);

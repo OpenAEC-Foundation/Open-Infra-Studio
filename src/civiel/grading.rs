@@ -1130,6 +1130,7 @@ pub(super) fn data_pairs(e: &EntityType) -> Vec<(String, String)> {
 }
 
 pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: EditArgs) -> Result<String, String> {
+    bridge::open_step(tr("Kantlijn bewerken", "Edit feature line"))?;
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
     let src = match handle {

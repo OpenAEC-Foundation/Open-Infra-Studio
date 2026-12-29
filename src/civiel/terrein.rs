@@ -830,13 +830,13 @@ fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Opti
     super::api::note("laag", drawings.first().map(|(faces, ..)| faces.name.clone()).unwrap_or_default());
     super::api::note("hoogte_min", ranges.iter().map(|r| r.0).fold(f64::INFINITY, f64::min) / ctx.f);
     super::api::note("hoogte_max", ranges.iter().map(|r| r.1).fold(f64::NEG_INFINITY, f64::max) / ctx.f);
-    if provided && crate::things::stopping() {
-        return Err(crate::things::place::cancelled_text());
-    }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let label = names.join(", ");
     let credits: std::collections::BTreeSet<String> = all.iter().filter_map(|made| made.provider.as_ref()).map(|(_, attribution, _)| attribution.clone()).collect();
     let (said, written, replaced) = crate::bridge::credited(&label, credits, || {
+        if provided {
+            crate::things::unless_stopping()?;
+        }
         let (mut said, mut written) = (Vec::with_capacity(all.len()), crate::bridge::Refreshed::default());
         for (((made, name), (faces, meshes, out)), (zmin, zmax)) in all.iter().zip(&names).zip(drawings).zip(&ranges) {
             let handles = match &made.provider {

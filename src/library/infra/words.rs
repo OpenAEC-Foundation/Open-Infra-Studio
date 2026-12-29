@@ -74,6 +74,38 @@ pub fn in_words(stored: &str) -> &str {
     english(stored).map_or(stored, |english| tr(stored, english))
 }
 
+pub(super) struct Numbered {
+    parts: Vec<(String, bool)>,
+}
+
+impl Numbered {
+    pub fn of(name: &str) -> Numbered {
+        let letters: Vec<char> = name.chars().collect();
+        let is_digit = |at: usize| letters.get(at).is_some_and(char::is_ascii_digit);
+        let is_of_a_number = |at: usize| is_digit(at) || matches!(letters[at], '.' | ',') && at > 0 && is_digit(at - 1) && is_digit(at + 1);
+        let mut parts: Vec<(String, bool)> = Vec::new();
+        for (at, letter) in letters.iter().enumerate() {
+            let is_number = is_of_a_number(at);
+            match parts.last_mut() {
+                Some((part, was)) if *was == is_number => part.push(*letter),
+                _ => parts.push((letter.to_string(), is_number)),
+            }
+        }
+        Numbered { parts }
+    }
+
+    pub fn puts_in_place_of(&mut self, usual: f64, now: &str) -> bool {
+        let says_it = |part: &str| part.replace(',', ".").parse::<f64>().is_ok_and(|value| (value - usual).abs() < 1e-6);
+        let Some(part) = self.parts.iter_mut().find(|(part, is_free)| *is_free && says_it(part)) else { return false };
+        *part = (now.to_owned(), false);
+        true
+    }
+
+    pub fn told(&self) -> String {
+        self.parts.iter().map(|(part, _)| part.as_str()).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

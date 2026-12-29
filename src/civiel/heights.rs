@@ -269,7 +269,8 @@ impl HeightSelection {
     }
 
     pub fn update(handles: &[Handle], previous: Option<&str>, datum: &str, unlock: bool) -> Result<String, String> {
-        bridge::with_writes_held(|| Self::read(handles)?.apply(previous, datum, unlock))
+        bridge::open_step(tr("Hoogtereferentie", "Height reference"))?;
+        Self::read(handles)?.apply(previous, datum, unlock)
     }
 
     fn apply(mut self, previous: Option<&str>, datum: &str, unlock: bool) -> Result<String, String> {

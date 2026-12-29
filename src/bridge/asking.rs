@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -147,14 +147,59 @@ fn perhaps_done() -> PluginRequestError {
     ).into())
 }
 
+fn belongs_to_another_plugin(answer: &PluginResponse) -> bool {
+    matches!(answer, PluginResponse::Error(e) if e.contains("another plugin owns"))
+}
+
+fn another_plugin_is_busy() -> PluginRequestError {
+    PluginRequestError(crate::lang::tr(
+        "een andere plugin is nog bezig in deze tekening, dus dit is niet gedaan. Wacht even en probeer het opnieuw. Blijft dit zo, teken dan eerst een lijn met LINE; die kun je daarna wissen",
+        "another plugin is still busy in this drawing, so this was not done. Wait a moment and try again. If it stays like this, first draw a line with LINE; you can erase it afterwards",
+    ).into())
+}
+
 #[derive(Default)]
 pub(super) struct Asking {
     reached_after: AtomicU64,
     undo_group: Mutex<Option<String>>,
+    left_open: AtomicBool,
+    posting: AtomicBool,
 }
 
 impl Asking {
     pub(super) fn ask(&self, sender: &dyn PluginRequestSender, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
+        self.posting.store(false, SeqCst);
+        self.close_what_stayed_open(sender);
+        match req {
+            PluginRequest::BeginUndoGroup { label } => self.open_the_undo_group(sender, label),
+            PluginRequest::EndUndoGroup => self.close_the_undo_group(sender),
+            req => self.ask_until_answered(sender, req),
+        }
+    }
+
+    fn open_the_undo_group(&self, sender: &dyn PluginRequestSender, label: String) -> Result<PluginResponse, PluginRequestError> {
+        let answer = self.ask_until_answered(sender, PluginRequest::BeginUndoGroup { label: label.clone() })
+            .and_then(|answer| if belongs_to_another_plugin(&answer) { Err(another_plugin_is_busy()) } else { Ok(answer) });
+        if matches!(answer, Ok(PluginResponse::Ok)) {
+            *self.undo_group() = Some(label);
+        } else {
+            let _ = sender.post(PluginRequest::EndUndoGroup);
+        }
+        answer
+    }
+
+    fn close_the_undo_group(&self, sender: &dyn PluginRequestSender) -> Result<PluginResponse, PluginRequestError> {
+        *self.undo_group() = None;
+        let answer = self.ask_until_answered(sender, PluginRequest::EndUndoGroup);
+        self.left_open.store(answer.is_err(), SeqCst);
+        answer.map(|answer| if belongs_to_another_plugin(&answer) { PluginResponse::Ok } else { answer })
+    }
+
+    fn undo_group(&self) -> MutexGuard<'_, Option<String>> {
+        self.undo_group.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ask_until_answered(&self, sender: &dyn PluginRequestSender, req: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
         if host_waits_for_this_thread() {
             return sender.request(req).and_then(|answer| if asks_to_send_again(&answer) { Err(not_done()) } else { Ok(answer) });
         }
@@ -174,7 +219,9 @@ impl Asking {
                 };
                 self.keep_in_the_undo_group(sender, &req)?;
                 let answer = sender.request(req)?;
-                if !asks_to_send_again(&answer) {
+                if belongs_to_another_plugin(&answer) && sent_twice == (SentTwice::MovesTheUndoGroup { open: true }) {
+                    out_of_time = another_plugin_is_busy;
+                } else if !asks_to_send_again(&answer) {
                     if passed_on || !may_come_from_a_stand_in(&answer) || undisturbed_since(steps, sender)? {
                         return Ok(answer);
                     }
@@ -199,24 +246,38 @@ impl Asking {
     }
 
     pub(super) fn post(&self, sender: &dyn PluginRequestSender, req: PluginRequest) -> Result<(), PluginRequestError> {
-        self.keep_in_the_undo_group(sender, &req)?;
+        if host_waits_for_this_thread() || self.posting.swap(true, SeqCst) {
+            self.keep_in_the_undo_group_unanswered(sender, &req)?;
+        } else {
+            self.keep_in_the_undo_group(sender, &req)?;
+        }
         sender.post(req)
     }
 
+    fn keep_in_the_undo_group_unanswered(&self, sender: &dyn PluginRequestSender, req: &PluginRequest) -> Result<(), PluginRequestError> {
+        let group = self.undo_group();
+        match group.as_ref().filter(|_| when_sent_twice(req) == SentTwice::AnswerTellsItWasDone) {
+            Some(label) => sender.post(PluginRequest::BeginUndoGroup { label: label.clone() }),
+            None => Ok(()),
+        }
+    }
+
     fn keep_in_the_undo_group(&self, sender: &dyn PluginRequestSender, req: &PluginRequest) -> Result<(), PluginRequestError> {
-        let mut group = self.undo_group.lock().unwrap_or_else(|e| e.into_inner());
-        match (when_sent_twice(req), req) {
-            (_, PluginRequest::BeginUndoGroup { label }) => *group = Some(label.clone()),
-            (_, PluginRequest::EndUndoGroup) => *group = None,
-            (SentTwice::AnswerTellsItWasDone, _) => {
-                if let Some(label) = group.clone() {
-                    drop(group);
-                    sender.post(PluginRequest::BeginUndoGroup { label })?;
-                }
-            }
-            _ => {}
+        if when_sent_twice(req) != SentTwice::AnswerTellsItWasDone {
+            return Ok(());
+        }
+        let Some(label) = self.undo_group().clone() else { return Ok(()) };
+        self.ask_until_answered(sender, PluginRequest::BeginUndoGroup { label })?;
+        if self.undo_group().is_none() {
+            sender.post(PluginRequest::EndUndoGroup)?;
         }
         Ok(())
+    }
+
+    fn close_what_stayed_open(&self, sender: &dyn PluginRequestSender) {
+        if self.left_open.load(SeqCst) && !host_waits_for_this_thread() && sender.request(PluginRequest::EndUndoGroup).is_ok_and(|answer| !asks_to_send_again(&answer)) {
+            self.left_open.store(false, SeqCst);
+        }
     }
 
     fn reaches_the_drawing(&self, sender: &dyn PluginRequestSender) -> Result<bool, PluginRequestError> {

@@ -226,12 +226,13 @@ pub fn cant_plan(al: &Alignment, f: f64, v: f64, vmin: Option<f64>, given: &[f64
     plan
 }
 
-pub fn cant_segments(al: &Alignment, f: f64, cant: &str) -> Vec<CantSeg> {
+pub fn cant_segments(al: &Alignment, f: f64, speed_kmh: f64, cant: &str) -> Vec<CantSeg> {
     let given: Vec<f64> = cant.split(';').filter_map(|t| t.trim().replace(',', ".").parse().ok()).collect();
-    if given.is_empty() || al.segs.is_empty() {
+    let segments = cant_plan(al, f, speed_kmh, None, &given, &RailTable::load()).segments;
+    if given.is_empty() && segments.iter().all(|s| s.d0 == 0.0 && s.d1 == 0.0) {
         return Vec::new();
     }
-    cant_plan(al, f, 0.0, None, &given, &RailTable::load()).segments
+    segments
 }
 
 pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward: bool, extra: f64, f: f64) -> Result<(Alignment, [XY; 3]), String> {
@@ -379,7 +380,8 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         ("verkanting_mm".to_string(), cant_text),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];
-    as_profiel::draw_axis(&ctx, &al, &axis, &axis_t, along.is_none(), &data, &mut out)?;
+    let in_its_pieces = al.clone().in_the_pieces_of(earlier.as_ref().map(|(_, line)| line));
+    as_profiel::draw_axis(&ctx, &in_its_pieces, &axis, &axis_t, along.is_none(), &data, &mut out)?;
     for c in &plan.curves {
         let (p, dir) = al.at((c.s0 + c.s1) / 2.0 * f);
         let side = if c.left { -1.0 } else { 1.0 };
@@ -724,7 +726,7 @@ mod tests {
         assert!((near.0 - mid).abs() < 1e-9 && (near.1 - c.d / 2.0).abs() < 1e-9);
         let segs: Vec<(f64, f64, f64)> = plan.segments.iter().map(|g| (g.d0, g.d1, g.side)).collect();
         assert_eq!(segs, vec![(0.0, 0.0, 0.0), (0.0, c.d, 1.0), (c.d, c.d, 1.0), (c.d, 0.0, 1.0), (0.0, 0.0, 0.0)]);
-        assert_eq!(cant_segments(&al, 1.0, "160").iter().map(|g| g.d1).collect::<Vec<_>>(), [0.0, 160.0, 160.0, 0.0, 0.0]);
+        assert_eq!(cant_segments(&al, 1.0, 0.0, "160").iter().map(|g| g.d1).collect::<Vec<_>>(), [0.0, 160.0, 160.0, 0.0, 0.0]);
         let plan = cant_plan(&al, 1.0, 120.0, Some(60.0), &[200.0], &t);
         let checks: Vec<&str> = plan.breaches.iter().map(|b| b.check).collect();
         assert!(checks.contains(&"verkanting"), "{checks:?}");

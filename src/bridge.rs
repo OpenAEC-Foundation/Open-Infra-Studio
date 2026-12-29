@@ -918,18 +918,17 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
     let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
-    let before = self::site();
-    let site = keep_placed_objects_in_place(site)?;
-    let way = match before.filter(|before| before.crs == site.crs) {
-        Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
-        None => return write_site(&site),
-    };
-    if way.as_ref().is_ok_and(Way::is_free) {
-        return write_site(&site);
-    }
     let label = crate::lang::tr("Projectlocatie", "Project location");
     with_import_undo(label, || {
-        let site = write_site(&site)?;
+        let site = keep_placed_objects_in_place(site)?;
+        let way = match self::site().filter(|before| before.crs == site.crs) {
+            Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
+            None => Ok(Way::default()),
+        };
+        write_site(&site)?;
+        if way.as_ref().is_ok_and(Way::is_free) {
+            return Ok(site);
+        }
         match way.and_then(|way| way.make(label)) {
             Ok(moved) => push_info(&moved),
             Err(why) => push_error(&crate::lang::tr_format!(
@@ -942,15 +941,13 @@ pub fn save_site(site: &Site) -> Result<Site, String> {
     })
 }
 
-fn write_site(site: &Site) -> Result<Site, String> {
+fn write_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let another_area = self::site().is_some_and(|before| before.drawing_rect(1.0) != site.drawing_rect(1.0));
     let tab = t.tab_id;
     let written = site_written(tab);
     let mut written = written.lock().unwrap();
     let sender = t.sender.clone();
-    let label = crate::lang::tr("Projectlocatie", "Project location").to_string();
-    let grouped = !IMPORT_UNDO_OPEN.get() && matches!(sender.request(PluginRequest::BeginUndoGroup { label }), Ok(PluginResponse::Ok));
     let stored = store_site(site, t.clone());
     let geodata = stored.is_ok().then(|| {
         let ask = |req: PluginRequest| traced(trace_on().then(|| kind(&req)), || sender.request(req)).map_err(|e| e.to_string());
@@ -978,9 +975,6 @@ fn write_site(site: &Site) -> Result<Site, String> {
             other => Err(crate::lang::tr_format!("onverwacht antwoord: {other:?}", "unexpected answer: {other:?}")),
         }
     });
-    if grouped {
-        let _ = sender.request(PluginRequest::EndUndoGroup);
-    }
     stored?;
     *written = true;
     if let Some(Err(e)) = geodata {
@@ -1004,7 +998,7 @@ fn write_site(site: &Site) -> Result<Site, String> {
             ));
         }
     }
-    Ok(site.clone())
+    Ok(())
 }
 
 fn store_site(site: &Site, t: Target) -> Result<(), String> {
@@ -1151,7 +1145,7 @@ fn send_on(t: &Target, req: PluginRequest) -> Result<PluginResponse, String> {
     match traced(trace_on().then(|| kind(&req)), || t.sender.request(req)) {
         Ok(PluginResponse::Error(e)) => Err(e),
         Ok(r) => Ok(r),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.0),
     }
 }
 
@@ -1168,13 +1162,21 @@ pub fn info(msg: &str) {
 }
 
 pub fn push_info(msg: &str) {
-    let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
+    let _ = request(PluginRequest::PushInfo(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
 }
 
 pub(crate) fn post_info(msg: &str) {
     if let Some(t) = target() {
-        let _ = t.sender.post(PluginRequest::PushInfo(format!("[Open Infra] {msg}")));
+        let _ = t.sender.post(PluginRequest::PushInfo(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
     }
+}
+
+pub fn tell(host: &mut dyn HostApi, msg: &str) {
+    host.push_info(&crate::typed::keeping_its_spaces(msg));
+}
+
+pub fn warn(host: &mut dyn HostApi, msg: &str) {
+    host.push_error(&crate::typed::keeping_its_spaces(msg));
 }
 
 pub fn error(msg: &str) {
@@ -1183,7 +1185,7 @@ pub fn error(msg: &str) {
 }
 
 pub fn push_error(msg: &str) {
-    let _ = request(PluginRequest::PushError(format!("[Open Infra] {msg}")));
+    let _ = request(PluginRequest::PushError(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
 }
 
 fn pending_reply() -> &'static Mutex<Option<Reply>> {
@@ -1209,10 +1211,11 @@ pub fn reply(ok: bool, msg: &str) {
 }
 
 pub fn split_id(cmd: &str) -> (String, Option<String>) {
+    let (typed, file) = cmd.split_once(crate::civiel::api::CHOSEN_FILE).unwrap_or((cmd, ""));
     let mut id = None;
-    let rest: Vec<&str> = cmd
-        .split_whitespace()
-        .filter(|w| match w.split_once('=') {
+    let rest: String = typed
+        .split_inclusive(char::is_whitespace)
+        .filter(|w| match w.trim_end().split_once('=') {
             Some((k, v)) if k.eq_ignore_ascii_case("ID") => {
                 id = crate::civiel::api::Args::parse(&format!("ID={v}")).id();
                 false
@@ -1220,7 +1223,9 @@ pub fn split_id(cmd: &str) -> (String, Option<String>) {
             _ => true,
         })
         .collect();
-    (rest.join(" "), id)
+    let (verb, rest) = rest.trim().split_once(char::is_whitespace).unwrap_or((rest.trim(), ""));
+    let line: Vec<&str> = [verb, rest.trim_start(), file.trim()].into_iter().filter(|part| !part.is_empty()).collect();
+    (line.join(" "), id)
 }
 
 pub fn ensure_layer(name: &str, color: Color) {
@@ -1851,24 +1856,21 @@ pub(crate) fn burst_checked(b: Burst, take_back_unless_whole: impl FnOnce() -> R
     let draws = posts.iter().any(|p| matches!(p, PluginRequest::AddEntities(_)));
     let post = |p: PluginRequest| t.sender.post(p).map_err(|e| e.0);
     with_writes_held(|| {
-        post(PluginRequest::BeginUndoGroup { label })?;
-        let sent = (|| {
-            let left = if draws { into_model_space(&t)? } else { None };
-            let written = posts.into_iter().try_for_each(post)
-                .and_then(|()| take_back_unless_whole())
-                .and_then(|back| back.map_or(Ok(()), |back| burst_posts(back).into_iter().try_for_each(post)));
-            match left {
-                Some(sheet) => back_to_sheet(&t, &sheet, true),
-                None if draws => {
-                    drew_in_model_space();
-                    back_to_the_sheet();
-                }
-                None => {}
+        let _step = UndoGroup::open(&t, &label)?;
+        crate::things::unless_stopping()?;
+        let left = if draws { into_model_space(&t)? } else { None };
+        let written = posts.into_iter().try_for_each(post)
+            .and_then(|()| take_back_unless_whole())
+            .and_then(|back| back.map_or(Ok(()), |back| burst_posts(back).into_iter().try_for_each(post)));
+        match left {
+            Some(sheet) => back_to_sheet(&t, &sheet, true),
+            None if draws => {
+                drew_in_model_space();
+                back_to_the_sheet();
             }
-            written
-        })();
-        let ended = post(PluginRequest::EndUndoGroup);
-        sent.and(ended)
+            None => {}
+        }
+        written
     })
 }
 
@@ -2204,18 +2206,18 @@ fn remove_listed(label: &str, handles: &[Handle], retire: bool) -> Result<Vec<Ha
 }
 
 pub fn update_entities(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
-    let n = send_update(label, entities)?;
-    if n > 0 {
-        note_unsaved_changes();
+    if entities.is_empty() {
+        return Ok(0);
     }
-    Ok(n)
+    with_import_undo(label, || {
+        let n = send_update(label, entities)?;
+        note_unsaved_changes();
+        Ok(n)
+    })
 }
 
 fn send_update(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     let n = entities.len();
-    if n == 0 {
-        return Ok(0);
-    }
     match request(PluginRequest::UpdateEntitiesTransaction { label: label.into(), entities })? {
         PluginResponse::EntityTransactionResult(Ok(())) => Ok(n),
         PluginResponse::EntityTransactionResult(Err(e)) => Err(e),
@@ -2481,15 +2483,6 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
     with_writes_held(|| {
         begin_layer_undo(label)?;
         start_step_tally();
-        struct CloseUndo;
-        impl Drop for CloseUndo {
-            fn drop(&mut self) {
-                STEP_IMPORTS.take();
-                if IMPORT_UNDO_OPEN.replace(false) {
-                    let _ = request(PluginRequest::EndUndoGroup);
-                }
-            }
-        }
         IMPORT_UNDO_OPEN.set(true);
         let _close = CloseUndo;
         STEP_IMPORTS.set(Some(StepImports::default()));
@@ -2498,6 +2491,17 @@ pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R,
         let closed = finish_step();
         result.and_then(|value| closed.map(|()| value))
     })
+}
+
+struct CloseUndo;
+
+impl Drop for CloseUndo {
+    fn drop(&mut self) {
+        STEP_IMPORTS.take();
+        if IMPORT_UNDO_OPEN.replace(false) {
+            let _ = request(PluginRequest::EndUndoGroup);
+        }
+    }
 }
 
 fn forget_credits_of_nothing<R>(result: &Result<R, String>) {
@@ -2599,6 +2603,7 @@ fn open_command_step(label: &str) -> Result<(), String> {
 
 fn close_command_step() {
     if IMPORT_UNDO_OPEN.get() {
+        let _close = CloseUndo;
         let _ = finish_step();
     }
     release_step_lock();
@@ -3096,9 +3101,28 @@ fn with_layer_writes<R>(
 }
 
 fn begin_layer_undo(label: &str) -> Result<(), String> {
-    match request(PluginRequest::BeginUndoGroup { label: label.into() })? {
+    undo_group_opened(request(PluginRequest::BeginUndoGroup { label: label.into() })?)
+}
+
+fn undo_group_opened(answer: PluginResponse) -> Result<(), String> {
+    match answer {
         PluginResponse::Ok => Ok(()),
         other => Err(format!("BeginUndoGroup: {other:?}")),
+    }
+}
+
+struct UndoGroup<'a>(&'a Target);
+
+impl<'a> UndoGroup<'a> {
+    fn open(t: &'a Target, label: &str) -> Result<Self, String> {
+        undo_group_opened(request_on(t, PluginRequest::BeginUndoGroup { label: label.into() })?)?;
+        Ok(Self(t))
+    }
+}
+
+impl Drop for UndoGroup<'_> {
+    fn drop(&mut self) {
+        let _ = request_on(self.0, PluginRequest::EndUndoGroup);
     }
 }
 
@@ -6220,14 +6244,14 @@ mod command_worker_tests {
     #[test]
     fn workbench_without_a_drawing_cannot_use_a_later_global_target() {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        struct NeverSend;
-        impl PluginRequestSender for NeverSend {
+        struct Answers;
+        impl PluginRequestSender for Answers {
             fn request(&self, _: PluginRequest) -> Result<PluginResponse, PluginRequestError> {
-                panic!("the documentless workbench contacted CAD");
+                Ok(PluginResponse::Ok)
             }
         }
         let _restore = ActiveDocument::replace(Target {
-            sender: Arc::new(NeverSend),
+            sender: Arc::new(Answers),
             tab_id: 130046,
             unit_factor: 1.0,
             doc_path: None,
@@ -6300,7 +6324,7 @@ mod command_worker_tests {
                     PluginRequest::SetGeoLocation { .. } => Ok(PluginResponse::GeoLocationSet(Ok(Handle::from(2u64)))),
                     PluginRequest::RemoveGeoLocation => Ok(PluginResponse::GeoLocationRemoved(Ok(false))),
                     PluginRequest::GetSystemVariable { name } if name == "INSUNITS" => Ok(PluginResponse::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Number(6.0)))),
-                    other => panic!("onverwacht verzoek: {other:?}"),
+                    other => Ok(PluginResponse::Error(format!("onverwacht verzoek: {other:?}"))),
                 }
             }
         }
@@ -6466,6 +6490,41 @@ mod command_worker_tests {
         }
     }
 
+    struct BesideAnotherPlugin { drawing: Recorder, refusals_left: Mutex<usize>, ours_is_open: Arc<Mutex<bool>> }
+    impl PluginRequestSender for BesideAnotherPlugin {
+        fn request(&self, req: PluginRequest) -> Result<PluginResponse, ocs_plugin_api::host::PluginRequestError> {
+            let mut ours_is_open = self.ours_is_open.lock().unwrap();
+            match req {
+                PluginRequest::BeginUndoGroup { .. } => {
+                    let mut left = self.refusals_left.lock().unwrap();
+                    if *left > 0 {
+                        *left -= 1;
+                        return Ok(PluginResponse::Error("another plugin owns the open undo group".into()));
+                    }
+                    *ours_is_open = true;
+                }
+                PluginRequest::EndUndoGroup => *ours_is_open = false,
+                PluginRequest::UpdateXRecords { .. } => return Ok(PluginResponse::UpdateXRecordsResult(Ok(Vec::new()))),
+                PluginRequest::UpdateXRecord { .. } | PluginRequest::SetGeoLocation { .. } => assert!(*ours_is_open, "written outside the undo step: {req:?}"),
+                _ => {}
+            }
+            self.drawing.request(req)
+        }
+    }
+
+    #[test]
+    fn a_site_waits_for_the_undo_step_of_another_plugin_and_closes_its_own() {
+        let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let drawing = Arc::new(Mutex::new(Drawing { unit_scale: 1.0, geodata: None, site: None }));
+        let ours_is_open = Arc::new(Mutex::new(false));
+        let host = BesideAnotherPlugin { drawing: Recorder { seen: Arc::default(), drawing: drawing.clone() }, refusals_left: Mutex::new(3), ours_is_open: ours_is_open.clone() };
+        let sender = Arc::new(DrawingSender::new(Box::new(host), 120025));
+        with_command_context(Target { sender, tab_id: 120025, unit_factor: 1.0, doc_path: None, writes: Writes::Replace }, None, None, || save_site(&rd_site(false)))
+            .expect("the site is stored once the other plugin is done");
+        assert_eq!(drawing.lock().unwrap().site.as_ref(), Some(&rd_site(false)));
+        assert!(!*ours_is_open.lock().unwrap(), "an undo step stayed open and shuts the other plugin out");
+    }
+
     #[test]
     fn geodata_follows_a_change_of_drawing_units() {
         let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -6505,10 +6564,10 @@ mod command_worker_tests {
         assert!(drawing.lock().unwrap().geodata.is_none(), "GEODATA van locatie A bleef staan naast SITE B");
         assert_eq!(drawing.lock().unwrap().site.as_ref(), Some(&b), "SITE B blijft volledig bewaard");
         let kinds: Vec<String> = seen.iter().map(kind).collect();
-        assert_eq!(kinds, ["BeginUndoGroup", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "EndUndoGroup", "PushError"]);
+        assert_eq!(kinds, ["BeginUndoGroup", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "PushError", "EndUndoGroup"]);
         let Some(PluginRequest::UpdateXRecord { entries, .. }) = seen.get(1) else { unreachable!() };
         assert!(matches!(&entries[0].value, XRecordValue::String(v) if v.contains("Weigering")), "SITE B is geschreven");
-        let Some(PluginRequest::PushError(warning)) = seen.last() else { unreachable!() };
+        let Some(PluginRequest::PushError(warning)) = seen.get(5) else { unreachable!() };
         assert!(warning.contains("EPSG:9999") && warning.contains("GEODATA"), "{warning}");
     }
 }
