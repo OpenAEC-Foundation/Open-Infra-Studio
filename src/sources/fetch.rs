@@ -378,6 +378,10 @@ pub struct Offered {
     pub extent: Option<[f64; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub objects_in: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub sheet: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub cell: Option<f64>,
     pub fields: Vec<Field>,
     pub identifier: Option<String>,
     pub count: Option<u64>,
@@ -835,7 +839,7 @@ impl<'a> Server<'a> {
         Server { area, ..self }
     }
 
-    fn telling(self, progress: &'a dyn Fn(String)) -> Self {
+    pub(crate) fn telling(self, progress: &'a dyn Fn(String)) -> Self {
         Server { progress: Some(progress), ..self }
     }
 
@@ -1046,6 +1050,10 @@ impl<'a> Server<'a> {
             Some((field, _)) => Err(format!("{field} · {} {}", form.technique, tr("levert objecten en kan dit veld niet volgen; haal het weg.", "delivers objects and cannot follow this field; remove it."))),
             None => Ok(()),
         }
+    }
+
+    pub fn gap(&self) -> Duration {
+        self.gap
     }
 
     pub fn caller(&self) -> &http::Caller {

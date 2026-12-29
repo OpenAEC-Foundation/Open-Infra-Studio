@@ -35,9 +35,19 @@ pub struct Found {
     row: Json,
     #[serde(skip)]
     filed: Option<String>,
+    #[serde(skip)]
+    pub otherwise: Vec<(String, String)>,
 }
 
 impl Found {
+    pub fn at(url: String, otherwise: Vec<(String, String)>) -> Found {
+        Found { url, otherwise, ..Found::default() }
+    }
+
+    pub fn dated(&self) -> &str {
+        &self.newest
+    }
+
     fn after(&self, before: &Found) -> Found {
         Found {
             extent: self.extent.or(before.extent),
@@ -126,7 +136,7 @@ fn value<'j>(row: &'j Json, path: &str) -> Option<&'j Json> {
     row.get(path).or_else(|| at(row, path))
 }
 
-fn text(row: &Json, path: &str) -> Option<String> {
+pub(super) fn text(row: &Json, path: &str) -> Option<String> {
     value(row, path).and_then(meaning::text).filter(|text| !text.trim().is_empty())
 }
 
@@ -152,7 +162,7 @@ fn fields_of(row: &Json) -> String {
     }
 }
 
-fn extent_in(row: &Json, path: &str) -> Option<[f64; 4]> {
+pub(super) fn extent_in(row: &Json, path: &str) -> Option<[f64; 4]> {
     if path.contains(',') {
         let sides: Vec<f64> = path.split(',').map(|side| value(row, side.trim()).and_then(meaning::number)).collect::<Option<_>>()?;
         return sides.try_into().ok();
@@ -307,7 +317,7 @@ impl Look {
         let filed = http::is_signed(&url).then(|| {
             if is_one_of_many { format!("{}#{}", http::without_the_signature(&url), short(&format!("{extent:?}{}", without_signed_links(row)))) } else { String::new() }
         });
-        Ok(Some(Found { url, extent, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null } }))
+        Ok(Some(Found { url, extent, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null }, otherwise: Vec::new() }))
     }
 
     fn in_answer(&self, json: &Json, base: &str, own: &str, unlinked: &mut Option<Fault>) -> Result<Vec<Found>, Fault> {
@@ -586,8 +596,8 @@ impl Finder {
 pub fn faults(form: &Form) -> Vec<Problem> {
     let mut found = Vec::new();
     let mut add = |at: String, wrong: String, right: &str| found.push(Problem { at, wrong, right: right.into() });
-    if !["cog", "file"].contains(&form.technique.as_str()) || form.tiles.is_some() {
-        add("find".into(), format!("{} «{}»", tr("bij techniek", "with technique"), form.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres waar het zoeken begint", "only with technique cog (heights) or file (objects), without tiles; url is then the address where the search starts"));
+    if !["cog", "file", "points"].contains(&form.technique.as_str()) || form.tiles.is_some() {
+        add("find".into(), format!("{} «{}»", tr("bij techniek", "with technique"), form.technique), tr("alleen bij techniek cog (hoogtes), file (objecten) of points (puntenwolken), zonder tiles; url is dan het adres waar het zoeken begint", "only with technique cog (heights), file (objects) or points (point clouds), without tiles; url is then the address where the search starts"));
     }
     for (n, step) in form.find.iter().enumerate() {
         let here = |key: &str| format!("find[{n}].{key}");

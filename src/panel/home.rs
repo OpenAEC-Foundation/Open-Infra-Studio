@@ -11,12 +11,13 @@ use crate::sources::draft;
 use crate::bridge::{self, Target};
 use crate::first_look::{content_of, FirstLook, FirstLooks};
 use crate::gis::globe;
+use crate::gis::pointcloud::Colouring;
 use crate::gis::site::Site;
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area};
 use crate::sources::form::{Delivery, Form, Op};
 use crate::sources::store::{self, Kept};
-use crate::sources::{heights, image};
+use crate::sources::{heights, image, points};
 use crate::things::kinds::Kind;
 use crate::things::record::Reason;
 use crate::things::{self, place, present};
@@ -156,9 +157,32 @@ pub fn typed_resolution(panel: &Panel) -> Result<Option<f64>, String> {
     if text.is_empty() {
         return Ok(None);
     }
+    if chosen(panel).is_some_and(|kept| kept.delivery == Delivery::Points) && points::means_every_point(text) {
+        return Ok(Some(0.0));
+    }
     let number = text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0);
     let number = number.ok_or_else(|| format!("«{text}» · {}", tr("typ een getal boven 0, of laat het leeg", "type a number above 0, or leave it empty")))?;
     Ok(Some(if chosen(panel).is_some_and(|k| in_centimetres(&k)) { number / 100.0 } else { number }))
+}
+
+pub fn takes_class(panel: &Panel, term: &str) -> bool {
+    panel.classes.get(term).copied().unwrap_or_else(|| points::chosen_unasked(term))
+}
+
+pub fn leaves_kinds_out(panel: &Panel) -> bool {
+    panel.classes.iter().any(|(term, ticked)| !ticked && points::chosen_unasked(term))
+}
+
+fn look_of_the_points(panel: &Panel, kept: &Kept) -> Result<String, String> {
+    let taken: Vec<&str> = kept.classes.iter().copied().filter(|term| takes_class(panel, term)).collect();
+    let classes = match taken.as_slice() {
+        [] if !kept.classes.is_empty() => return Err(tr("Vink minstens één soort punten aan.", "Tick at least one kind of points.").into()),
+        _ if panel.classes.is_empty() => String::new(),
+        taken => format!(" CLASSES={}", taken.join(",")),
+    };
+    let is_there = |colouring: &Colouring| *colouring != Colouring::Rgb || !panel.detail.is_some_and(|detail| detail.lacks_colours);
+    let colour = panel.colour.checked_sub(1).and_then(|at| points::COLOURINGS.get(at)).filter(|(_, colouring)| is_there(colouring)).map(|(name, _)| format!(" COLOUR={name}"));
+    Ok(classes + &colour.unwrap_or_default())
 }
 
 fn refuse_detail(host: &mut dyn HostApi, why: String) {
@@ -194,13 +218,14 @@ fn see_detail(host: &mut dyn HostApi, kept: Kept, site: Site, area: Area) {
         }
         let seen = store::open(&kept.id).and_then(|(form, _)| match kept.delivery {
             Delivery::Heights => heights::detail(&form, None, &site, &area, asked),
+            Delivery::Points => points::detail(&form, &area, asked),
             _ => image::detail(&form, &site, &area, asked),
         });
         Box::new(move |panel: &mut Panel| match seen {
             Ok(detail) => {
                 panel.seen = Some(Seen { form: kept.id.clone(), resolution: asked, area });
                 panel.detail = Some(detail);
-                panel.counted = Some((if detail.needs_a_word() { TextStyle::Warning } else { TextStyle::Normal }, detail.says()));
+                panel.counted = Some((if detail.needs_a_word() { TextStyle::Warning } else { TextStyle::Normal }, detail.too_many_here().unwrap_or_else(|| detail.says())));
             }
             Err(e) => panel.counted = Some((TextStyle::Warning, e)),
         }) as Apply
@@ -313,7 +338,18 @@ pub fn place_now(host: &mut dyn HostApi, large: bool) {
         };
         let resolution = metres.map(|metres| format!(" RESOLUTION={metres}")).unwrap_or_default();
         let confirmed = if large { " LARGE=yes" } else { "" };
-        let legend = if PANEL.lock().unwrap().legend { " LEGEND=yes" } else { "" };
+        let looks = {
+            let panel = PANEL.lock().unwrap();
+            match kept.delivery {
+                Delivery::Points => look_of_the_points(&panel, &kept),
+                _ if panel.legend => Ok(" LEGEND=yes".to_owned()),
+                _ => Ok(String::new()),
+            }
+        };
+        let looks = match looks {
+            Ok(looks) => looks,
+            Err(why) => return fail(host, why),
+        };
         let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || area(at, &target, &site));
         let seen = PANEL.lock().unwrap().seen.clone();
         return match asked {
@@ -322,7 +358,7 @@ pub fn place_now(host: &mut dyn HostApi, large: bool) {
                 fail(host, tr("Het gebied is groter geworden sinds de maat werd bepaald. Kijk naar de nieuwe hoeveelheid en klik dan opnieuw.", "The area has grown since its size was worked out. Look at the new amount and click again.").into());
             }
             Ok(Area { crs, bbox: [w, s, e, n] }) => {
-                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{resolution}{confirmed}{legend}", kept.id));
+                things::dispatch(host, &format!("GIS_SOURCE FORM={} AREA={w},{s},{e},{n},{crs}{resolution}{confirmed}{looks}", kept.id));
                 PANEL.lock().unwrap().message = Some((TextStyle::Normal, tr("Wordt opgehaald; de opdrachtregel zegt hoe ver het is.", "Being fetched; the command line says how far it is.").into()));
                 redraw(Some(host));
             }

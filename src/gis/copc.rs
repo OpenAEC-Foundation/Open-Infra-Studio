@@ -51,6 +51,10 @@ impl Index {
         Ok(Index { spacing, header, chunks, lowest_corner, side, nodes })
     }
 
+    pub fn header(&self) -> &las::Header {
+        &self.header
+    }
+
     pub fn nodes(&self, levels: usize, within: Option<&las::Bounds>) -> Vec<Node> {
         let mut found = Vec::new();
         let mut open: Vec<Voxel> = vec![(0, [0; 3])];
@@ -67,6 +71,25 @@ impl Index {
         }
         found.sort_unstable_by_key(|node| node.offset);
         found
+    }
+
+    pub fn points_per_level(&self, area: &las::Bounds) -> Vec<u64> {
+        let file = self.header.bounds();
+        let (from, to) = ([file.min.x, file.min.y], [file.max.x, file.max.y]);
+        let (west_south, east_north) = ([area.min.x, area.min.y], [area.max.x, area.max.y]);
+        let mut per_level: Vec<f64> = Vec::new();
+        for (&(level, at), node) in self.nodes.iter().filter(|(voxel, node)| node.points > 0 && self.touches(**voxel, area)) {
+            let side = self.side / 2f64.powi(level);
+            let share: f64 = (0..2).map(|axis| {
+                let edge = self.lowest_corner[axis] + at[axis] as f64 * side;
+                let (low, high) = (edge.max(from[axis]), (edge + side).min(to[axis]));
+                let inside = high.min(east_north[axis]) - low.max(west_south[axis]);
+                if high > low { (inside / (high - low)).clamp(0.0, 1.0) } else { 1.0 }
+            }).product();
+            per_level.resize(per_level.len().max(node.level + 1), 0.0);
+            per_level[node.level] += node.points as f64 * share;
+        }
+        per_level.into_iter().map(|points| points.ceil() as u64).collect()
     }
 
     fn touches(&self, (level, at): Voxel, area: &las::Bounds) -> bool {

@@ -103,7 +103,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 breadth,
                 length,
                 if p.bestaand { "ACT" } else { "ONT" },
-                field(&format!("{} {}", p.stelsel.told(), p.maat_text())),
+                field(&format!("{} {}{}", p.stelsel.told(), p.maat_text(), if net.bob_laagst_is_estimate(i) { ", KNP_BOK geschat" } else { "" })),
             ));
         }
         for (i, l) in net.leidingen.iter().enumerate() {
@@ -116,6 +116,12 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 }
             };
             profiles.entry(pro.clone()).or_insert_with(|| format!("{pro};{};{size};;;{}\n", material(l.materiaal), field(&note)));
+            let estimated = match l.estimated() {
+                [true, true] => ", BOB_KN1 en BOB_KN2 geschat",
+                [true, false] => ", BOB_KN1 geschat",
+                [false, true] => ", BOB_KN2 geschat",
+                [false, false] => "",
+            };
             vrb.push_str(&format!(
                 "{};{};{};{};{};{};{};OPN;{};{};;{};{};;;;;{}\n",
                 pipes[k][i],
@@ -129,7 +135,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 sewage(l.stelsel),
                 pro,
                 if l.bestaand { "ACT" } else { "ONT" },
-                field(&if l.stelsel.is_given() { l.label() } else { format!("{} {} {}", l.label(), l.gwsw_soort(), l.stelsel.told()) }),
+                field(&(if l.stelsel.is_given() { l.label() } else { format!("{} {} {}", l.label(), l.gwsw_soort(), l.stelsel.told()) } + estimated)),
             ));
         }
     }

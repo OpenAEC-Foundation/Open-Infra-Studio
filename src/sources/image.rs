@@ -239,7 +239,7 @@ fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, S
         }
         None => None,
     };
-    Ok(Detail { finest, asked, used, why, finest_up_to, unit: Unit::Pixels, count: pixels as u64, parts: pieces(IMAGE_SIDE_PX), requests, megabytes: fetched * BYTES_PER_PIXEL / 1e6, megabytes_kept: pixels * kept / 1e6, lighter })
+    Ok(Detail { finest, asked, used, why, finest_up_to, unit: Unit::Pixels, count: pixels as u64, parts: pieces(IMAGE_SIDE_PX), requests, megabytes: fetched * BYTES_PER_PIXEL / 1e6, megabytes_kept: pixels * kept / 1e6, lighter, fetches_much: false, most_here: None, lacks_colours: false, square_metres: None })
 }
 
 fn middle(site: &Site, side: f64) -> Result<Site, String> {
@@ -347,7 +347,7 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
     let bbox = wish.area.within(&site.crs)?;
     let within = site.cut_to(bbox)?;
     let server = server(&form, None, &crate::things::stopping)?;
-    let mut detail = planned(&server, &within, wish.resolution)?.confirmed(wish.large)?;
+    let mut detail = planned(&server, &within, wish.resolution)?.confirmed(wish.large, false)?;
     progress(format!("{}: {}", form.called("en"), detail.says()));
     crate::civiel::api::note("detail", serde_json::json!(detail));
     let resolution = site.metres_to_crs(detail.used);
@@ -371,6 +371,7 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
         used: detail.used,
         fade: wish.fade,
         legend: wish.legend,
+        points: None,
     };
     let says = crate::import::form_map(site, &form, &pictured.images, &legends, pictured.part_missing().is_none(), &placed, &placement)?;
     crate::civiel::api::note("notes", serde_json::json!(pictured.notes));

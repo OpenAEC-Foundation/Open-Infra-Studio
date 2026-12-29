@@ -1,0 +1,152 @@
+{
+  "attribution": "Geobasis NRW, dl-de/zero-2-0",
+  "check": {
+    "by": "tester-461",
+    "checked": "2026-12-29T09:53:03.748901041+01:00",
+    "digest": "012020e20d021c09",
+    "expect": {
+      "values": [
+        {
+          "equals": 60.7,
+          "id": "350161.5 5645278.5",
+          "property": "height",
+          "tolerance": 0.15
+        },
+        {
+          "equals": 61.06,
+          "id": "350243.5 5645261.5",
+          "property": "height",
+          "tolerance": 0.15
+        },
+        {
+          "equals": 62.31,
+          "id": "350249.5 5645151.5",
+          "property": "height",
+          "tolerance": 0.15
+        }
+      ]
+    },
+    "result": "661181 objects, 2 pieces of evidence found",
+    "sample": {
+      "area": [
+        350100,
+        5645100,
+        350300,
+        5645300
+      ],
+      "crs": "EPSG:25832"
+    }
+  },
+  "countries": [
+    "DE"
+  ],
+  "coverage": {
+    "box": [
+      5.8,
+      50.3,
+      9.5,
+      52.6
+    ]
+  },
+  "crs": "EPSG:25832",
+  "delivery": "points",
+  "filled_by": "agent-points",
+  "form": 1,
+  "id": "de-nw-lidar-points",
+  "layers": [
+    {
+      "label": {
+        "en": "Points",
+        "nl": "Punten"
+      },
+      "name": "points"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "properties.class": {
+        "at": "page https://www.bezreg-koeln.nrw.de/system/files/media/document/file/geobasis_hm_3dm_nutzerinfo_3d-messdaten_aus_dem_laserscanning.pdf",
+        "says": "Die Höhenpunkte werden in neun Punktklassen unterteilt"
+      },
+      "properties.height": {
+        "at": "page https://www.bezreg-koeln.nrw.de/geobasis-nrw/produkte-und-dienste/hoehenmodelle/3d-messdaten",
+        "says": "beschreiben das Gelände und die Oberfläche durch unregelmäßig verteilte georeferenzierte Höhenpunkte"
+      }
+    },
+    "identity": "unknown",
+    "position": null,
+    "properties": {
+      "class": {
+        "from": "classification",
+        "map": {
+          "1": "unclassified",
+          "17": "structure",
+          "18": "noise",
+          "2": "ground",
+          "20": "unclassified",
+          "21": "building",
+          "24": "other",
+          "26": "ground",
+          "9": "water"
+        }
+      },
+      "height": {
+        "geometry": "z",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "3D-Messdaten Laserscanning (NRW)",
+    "en": "Laser points 3DM (North Rhine-Westphalia)",
+    "nl": "Laserpunten 3DM (Noordrijn-Westfalen)"
+  },
+  "note": {
+    "en": "Trees and roofs are together in «Other»: the supplier names the ground, bridges and little else. Each km² is one file of 17 to 553 MB; above 200 MB the program asks first. The supplier does not say from which zero level the heights are measured.",
+    "nl": "Bomen en daken staan samen onder «Overig»: de leverancier benoemt de grond, bruggen en weinig meer. Elke km² is één bestand van 17 tot 553 MB; boven 200 MB vraagt het programma eerst of dat mag. De leverancier zegt niet vanaf welk nulpunt de hoogtes zijn gemeten."
+  },
+  "provider": "Geobasis NRW, Bezirksregierung Köln",
+  "revision": 1,
+  "subject": "height",
+  "technique": "points",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.bezreg-koeln.nrw.de/geobasis-nrw/produkte-und-dienste/hoehenmodelle/3d-messdaten",
+        "says": "Die 3D-Messdaten werden über Online-Verfahren kostenfrei und zur Nutzung ohne Einschränkungen oder Bedingungen bereitgestellt. Es gelten die Lizenzbedingungen Geobasis NRW"
+      },
+      {
+        "at": "page https://www.bezreg-koeln.nrw.de/system/files/media/document/file/lizenzbedingungen_geobasis_nrw.pdf",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.bezreg-koeln.nrw.de/system/files/media/document/file/lizenzbedingungen_geobasis_nrw.pdf",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "copies": {
+        "at": "page https://www.bezreg-koeln.nrw.de/system/files/media/document/file/lizenzbedingungen_geobasis_nrw.pdf",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      },
+      "public_sample": {
+        "at": "page https://www.bezreg-koeln.nrw.de/system/files/media/document/file/lizenzbedingungen_geobasis_nrw.pdf",
+        "says": "Jede Nutzung ist ohne Einschränkungen oder Bedingungen zulässig"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.bezreg-koeln.nrw.de/geobasis-nrw/produkte-und-dienste/hoehenmodelle/3d-messdaten",
+      "https://www.bezreg-koeln.nrw.de/system/files/media/document/file/lizenzbedingungen_geobasis_nrw.pdf"
+    ]
+  },
+  "tiles": {
+    "span": 1000
+  },
+  "url": "https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/3dm_l_las/3dm_32_{west:/1000}_{south:/1000}_1_nw.laz"
+}

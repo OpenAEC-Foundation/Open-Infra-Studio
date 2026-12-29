@@ -183,8 +183,8 @@ fn without_a_start(url: &str) -> String {
 fn step(from: &Json, name: &str) -> Option<String> {
     if let Some((list, condition)) = name.strip_suffix(']').and_then(|name| name.split_once('[')) {
         let (items, before) = if list.is_empty() { (from, String::new()) } else { (from.get(list)?, step(from, list)?) };
-        let (key, value) = condition.split_once('=')?;
-        let fits = |item: &Json| at(item, key).and_then(meaning::text).is_some_and(|said| said == value || is_the_media_type(&said, value));
+        let conditions: Vec<(&str, &str)> = condition.split("][").filter(|one| !one.is_empty()).map(|one| one.split_once('=')).collect::<Option<_>>()?;
+        let fits = |item: &Json| conditions.iter().all(|(key, value)| at(item, key).and_then(meaning::text).is_some_and(|said| said == *value || is_the_media_type(&said, value)));
         return Some(match items {
             Json::Object(named) => format!("{before}/{}", in_a_pointer(named.iter().find(|(_, item)| fits(item))?.0)),
             _ => format!("{before}/{}", items.as_array()?.iter().position(fits)?),
@@ -559,7 +559,23 @@ fn box_in(value: &str) -> Option<String> {
     (n[0] < n[2] && n[1] < n[3]).then(|| format!("{{west}},{{south}},{{east}},{{north}}{behind}"))
 }
 
+pub(crate) fn next_in(json: &Json) -> Option<String> {
+    NEXT.iter().find(|path| at(json, path).is_some_and(|next| next.as_str().is_some_and(|next| next.contains(['/', '?'])))).map(|path| path.to_string())
+}
+
+pub(crate) fn holds_more(json: &Json, rows: usize) -> bool {
+    TOTALS.iter().any(|path| at(json, path).and_then(Json::as_u64).is_some_and(|total| total > rows as u64))
+}
+
+pub(crate) fn with_only_the_area_open(address: &str) -> Option<String> {
+    opened(address, false)
+}
+
 fn with_the_area_open(address: &str) -> Option<String> {
+    opened(address, true)
+}
+
+fn opened(address: &str, pages_too: bool) -> Option<String> {
     let (path, query) = address.split_once('?')?;
     let pairs: Vec<(&str, String)> = query.split('&').filter_map(|pair| pair.split_once('=')).map(|(name, value)| (name, recognise::decoded(&value.replace('+', " ")))).collect();
     let is = |names: &[&str], name: &str| names.contains(&name.to_ascii_lowercase().as_str());
@@ -590,6 +606,8 @@ fn with_the_area_open(address: &str) -> Option<String> {
             Some("{y}".to_owned())
         } else if round && is(&AROUND, name) {
             Some("{radius}".to_owned())
+        } else if !pages_too {
+            None
         } else if is(&LIMITS, name) {
             Some("{limit}".to_owned())
         } else if is(&STARTS, name) {
@@ -629,7 +647,7 @@ impl Technique for Reader {
         let returned = at(&json, &objects).and_then(Json::as_array).map_or(0, Vec::len);
         let object = at(&json, &objects).map_or(&Json::Null, |list| &list[0]);
         let paged = ["offset", "page"].iter().any(|way| holds(&server.form.url, way));
-        let next = NEXT.iter().find(|path| at(&json, path).is_some_and(|next| next.as_str().is_some_and(|next| next.contains(['/', '?'])))).filter(|_| !paged).map(|path| path.to_string());
+        let next = next_in(&json).filter(|_| !paged);
         let counts = |json: &Json, path: &str| at(json, path).and_then(Json::as_u64);
         let beyond = |json: &Json| {
             let returned = at(json, &objects).and_then(Json::as_array).map(Vec::len)? as u64;

@@ -464,6 +464,10 @@ pub(crate) fn in_command<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+fn told(progress: String) {
+    crate::bridge::post_info(&progress);
+}
+
 fn heard_in_this_command(source: &Form) -> Option<Heard> {
     HEARD_IN_THIS_COMMAND.with_borrow_mut(|sources| Some(sources.as_mut()?.entry(source.id.clone()).or_default().clone()))
 }
@@ -596,7 +600,7 @@ impl Ground {
 
     fn read_once(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
-        let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled).ending_at_silence(heard_in_this_command(&self.form));
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled).ending_at_silence(heard_in_this_command(&self.form)).telling(&told);
         let metres_per_unit = crs::metres_per_unit(&self.crs).unwrap_or(f64::INFINITY);
         let mut left = READS;
         loop {
@@ -787,6 +791,10 @@ impl Ground {
             parts: if split { ((needed / wished).ceil() as u64).pow(2) } else { 1 },
             lighter: (split && w * h > MANY_CELLS).then_some(native * needed),
             finest_up_to: None,
+            fetches_much: false,
+            most_here: None,
+            lacks_colours: false,
+            square_metres: None,
         };
         (reading, detail)
     }
@@ -1094,7 +1102,7 @@ pub(crate) fn lay_with(opt: &crate::civiel::CivielOptions, site: &crate::gis::si
     let bbox = wish.area.within(&site.crs)?;
     let [w, s, e, n] = bbox;
     let of = Area { crs: site.crs.clone(), bbox };
-    let detail = wish.detail(site)?.confirmed(wish.large)?;
+    let detail = wish.detail(site)?.confirmed(wish.large, false)?;
     let side = (detail.parts as f64).sqrt();
     let columns = strips(w, e, (e - w) / side);
     let pieces = strips(s, n, (n - s) / side).into_iter().flat_map(|[bottom, top]| columns.iter().map(move |[left, right]| [*left, bottom, *right, top]));
@@ -1194,6 +1202,10 @@ fn point_of(id: &str) -> Option<XY> {
     }
 }
 
+pub(super) fn said(height: Option<f64>) -> String {
+    height.map_or_else(|| tr("geen hoogte", "no height").to_owned(), |height| format!("{} m", (height * 1000.0).round() / 1000.0))
+}
+
 pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>, apart: bool) -> Verdict {
     let mut v = Verdict { green: false, lines: Vec::new(), failures: Vec::new(), cells: 0, known: 0, range: None, values: Vec::new(), seen: Vec::new() };
     let mut failures = Vec::new();
@@ -1257,7 +1269,7 @@ pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>, a
             };
             v.values.push(serde_json::json!({"layer": layer.name, "at": [x, y], "expected": wanted, "found": found, "tolerance": e.tolerance, "datum": datum, "ok": ok}));
             if !ok {
-                failures.push(format!("{} {} · {} {:?}, {} {:?} ± {}{}", tr("hoogte bij", "height at"), e.id, tr("gelezen", "read"), found, tr("verwacht", "expected"), wanted, e.tolerance, if datum_ok { String::new() } else { format!(" ({} {:?})", tr("ander peil", "other datum"), datum) }));
+                failures.push(format!("{} {} · {} {}, {} {} ± {}{}", tr("hoogte bij", "height at"), e.id, tr("gelezen", "read"), said(found), tr("verwacht", "expected"), said(wanted), e.tolerance, if datum_ok { String::new() } else { format!(" ({} {})", tr("ander peil:", "other datum:"), datum.map_or_else(|| tr("onbekend", "unknown").to_owned(), |code| format!("EPSG:{code}"))) }));
             }
         }
         if let Some(e) = sampler.error.take() {

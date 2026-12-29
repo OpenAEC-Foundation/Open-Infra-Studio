@@ -8,14 +8,28 @@ use crate::gis::secret::Secret;
 use crate::lang::tr;
 use crate::sources::portals::{self, Listing};
 use crate::sources::fetch::Answer;
+use crate::sources::catalogue::{self, Catalogue};
 use crate::sources::{own_file, store, techniques};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spot {
     pub technique: &'static str,
     pub url: String,
     pub layer: Option<String>,
     pub own: Option<PathBuf>,
+    pub catalogue: Option<Catalogue>,
+}
+
+impl Spot {
+    pub fn lists_collections(&self) -> bool {
+        self.technique == "cog" && self.catalogue.is_none() && self.layer.is_none()
+    }
+}
+
+impl From<Catalogue> for Spot {
+    fn from(catalogue: Catalogue) -> Spot {
+        Spot { technique: catalogue.technique, url: catalogue.url.clone(), layer: (catalogue.technique != "file").then(|| "file".to_owned()), own: None, catalogue: Some(catalogue) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,7 +177,7 @@ fn shown(caller: &Caller, fetched: &http::Fetched) -> String {
 }
 
 fn known(address: &str, answer: Option<&Answer>) -> Option<Spot> {
-    techniques::recognisers().into_iter().find_map(|(name, technique)| technique.recognise(address, answer).map(|(url, layer)| Spot { technique: name, url, layer, own: None }))
+    techniques::recognisers().into_iter().find_map(|(name, technique)| technique.recognise(address, answer).map(|(url, layer)| Spot { technique: name, url, layer, own: None, ..Spot::default() }))
 }
 
 fn by_capabilities(caller: &Caller, address: &str) -> Option<Found> {
@@ -173,9 +187,20 @@ fn by_capabilities(caller: &Caller, address: &str) -> Option<Found> {
         let fetched = caller.get(&asked, &[]).map_err(|error| if asks_for_a_key(&error) { refusal.get_or_insert(error.in_plain_words()); }).ok()?;
         let text = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
         let (url, layer) = technique.recognise(address, Some(&Answer { json: &Json::Null, text: &text }))?;
-        Some(Spot { technique: name, url, layer, own: None })
+        Some(Spot { technique: name, url, layer, own: None, ..Spot::default() })
     });
     spot.map(Found::Recognised).or(refusal.map(|refusal| Found::NeedsKey { spot: None, refusal: Some(refusal) }))
+}
+
+fn names_a_service(address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or(address);
+    let services: Vec<&str> = techniques::recognisers().into_iter().filter_map(|(_, technique)| technique.capabilities()).collect();
+    path.split('/').skip(3).flat_map(|part| part.split(['_', '-', '.'])).any(|word| services.iter().any(|service| word.eq_ignore_ascii_case(service)))
+}
+
+fn describes_the_standard(link: &str) -> bool {
+    let host = link.split('/').nth(2).unwrap_or_default();
+    ["opengeospatial.org", "opengis.net", "ogc.org"].iter().any(|owner| host == *owner || host.ends_with(&format!(".{owner}")))
 }
 
 fn asks_for_a_key(error: &http::Error) -> bool {
@@ -187,6 +212,7 @@ pub fn technique_of(address: &str) -> Option<&'static str> {
 }
 
 pub const KEY_NAME: &str = "token";
+const ACCEPTED: &str = "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1";
 
 fn on_this_computer(path: PathBuf) -> Found {
     const HEAD: u64 = 1 << 16;
@@ -202,7 +228,7 @@ fn on_this_computer(path: PathBuf) -> Found {
     let start = Answer { json: &Json::Null, text: &text };
     let spot = [None, Some(&start)].into_iter().flat_map(|answer| own_file::TECHNIQUES.map(|technique| (technique, answer))).find_map(|(technique, answer)| {
         let (url, layer) = techniques::find(technique).ok()?.recognise(&name, answer)?;
-        Some(Spot { technique, url, layer, own: Some(path.clone()) })
+        Some(Spot { technique, url, layer, own: Some(path.clone()), ..Spot::default() })
     });
     spot.map_or_else(|| Found::NotRecognised(name), Found::Recognised)
 }
@@ -216,12 +242,15 @@ pub fn recognise(caller: &Caller, text: &str) -> Found {
     let spots: Vec<Spot> = addresses.iter().filter_map(|a| known(a, None)).map(with_layer).collect();
     match (addresses.as_slice(), spots.len()) {
         ([], _) => return Found::NotRecognised(tr("geen webadres, en geen bestand op deze computer (geef dan het hele pad)", "no web address, and no file on this computer (for a file, give the whole path)").into()),
-        (_, 1) => return Found::Recognised(spots.into_iter().next().unwrap()),
+        (_, 1) => {
+            let spot = spots.into_iter().next().unwrap();
+            return Found::Recognised(catalogue_behind(caller, text, &spot).map_or(spot, Spot::from));
+        }
         (_, n) if n > 1 => return Found::Choose(spots),
         _ => {}
     }
     if addresses.len() > 1 {
-        return Found::Choose(addresses.iter().map(|a| Spot { technique: "", url: a.clone(), layer: None, own: None }).collect());
+        return Found::Choose(addresses.iter().map(|a| Spot { technique: "", url: a.clone(), layer: None, own: None, ..Spot::default() }).collect());
     }
     let address = &addresses[0];
     let without = asked(caller, address, None);
@@ -236,6 +265,16 @@ pub fn recognise(caller: &Caller, text: &str) -> Found {
     }
 }
 
+fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogue> {
+    if !techniques::may_list_files(spot.technique) {
+        return None;
+    }
+    let address = addresses(text).into_iter().next()?;
+    let address = address.split('#').next()?;
+    let json: Json = serde_json::from_slice(&caller.get_start(address, &[("Accept", ACCEPTED)], 8 << 20).ok()?.body).ok()?;
+    catalogue::read(caller, address, &json).filter(Catalogue::says_where_files_lie)
+}
+
 fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     let caller = caller.with_key(key.map(|k| http::Credential {
         name: KEY_NAME.into(),
@@ -248,7 +287,7 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
         None if address.contains('?') || !address.to_ascii_lowercase().contains("/rest/services") => address.to_owned(),
         None => format!("{address}?f=json"),
     };
-    let fetched = match caller.get_start(&asked, &[("Accept", "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1")], 8 << 20) {
+    let fetched = match caller.get_start(&asked, &[("Accept", ACCEPTED)], 8 << 20) {
         Ok(fetched) => fetched,
         Err(error) if asks_for_a_key(&error) => return Found::NeedsKey { spot: known(address, Some(&Answer { json: &Json::Null, text: "" })), refusal: Some(error.in_plain_words()) },
         Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501)) => {
@@ -261,6 +300,10 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
         return Found::NeedsKey { spot: None, refusal: None };
     }
     let head = String::from_utf8_lossy(&fetched.body[..fetched.body.len().min(65_536)]);
+    let catalogue = json.as_ref().and_then(|json| catalogue::read(&caller, address, json));
+    if let Some(catalogue) = catalogue.as_ref().filter(|found| found.says_where_files_lie()) {
+        return Found::Recognised(catalogue.clone().into());
+    }
     if let Some(spot) = known(address, Some(&Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &head })) {
         return Found::Recognised(spot);
     }
@@ -268,13 +311,21 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     if let Some(listing) = portals::dataset(&caller, address, &Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &whole }) {
         return Found::Dataset(listing);
     }
+    if let Some(catalogue) = catalogue {
+        return Found::Recognised(catalogue.into());
+    }
     if head.contains("ExceptionReport") || head.contains("ServiceException") {
         if let Some(found) = by_capabilities(&caller, address) {
             return found;
         }
     }
     if fetched.content_type.contains("html") {
-        let linked: Vec<Spot> = clean(&whole).0.iter().filter_map(|a| known(a, None)).collect();
+        if names_a_service(address) {
+            if let Some(found) = by_capabilities(&caller, address) {
+                return found;
+            }
+        }
+        let linked: Vec<Spot> = clean(&whole.replace("&amp;", "&")).0.iter().filter(|link| !describes_the_standard(link)).filter_map(|a| known(a, None)).collect();
         if !linked.is_empty() {
             return if linked.len() == 1 { Found::Recognised(linked.into_iter().next().unwrap()) } else { Found::Choose(linked) };
         }

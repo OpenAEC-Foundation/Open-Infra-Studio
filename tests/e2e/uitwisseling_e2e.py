@@ -414,8 +414,10 @@ def height_references(root, ahn=False):
         manholes = [r for r in records if "rol=put" in r and "riool=gap" in r]
         assert len(manholes) == 2 and all("oi.height.v1.datum=Pier" in r for r in manholes)
         assert any("maaiveld=11.600" in r and "maaiveld_schatting_m=34.000" in r for r in manholes), manholes
-        rows = (root / "gap_putten.csv").read_text().splitlines()
-        assert sum(row.endswith(";Pier;34,000") and "11,600" in row.split(";") for row in rows) == 1, rows
+        header, *rows = [row.split(";") for row in (root / "gap_putten.csv").read_text().splitlines()]
+        ground, reference, distance = (next(header.index(name) for name in names if name in header) for names in (
+            ("Maaiveld (m)", "Ground level (m)"), ("Hoogtereferentie", "Height reference"), ("Afstand bij geschat maaiveld (m)", "Ground estimate distance (m)")))
+        assert sum([row[ground], row[reference], row[distance]] == ["11,600", "Pier", "34,000"] for row in rows) == 1, (header, rows)
         for fmt in ("GWSW", "HYDX"):
             out = root / ("gap.ttl" if fmt == "GWSW" else "gap_hydx")
             run(f"CIV_SEWER_EXPORT RIOOL=gap FORMAAT={fmt} PAD={out}", fmt.lower(), success=False)

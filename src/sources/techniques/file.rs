@@ -29,6 +29,7 @@ const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv"
 const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx"];
 const HEAD: usize = 4096;
 const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
+const CLOUDS: &[&str] = &["laz", "las"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
 const READ_WHOLE: u64 = 256 * 1024 * 1024;
 pub(super) const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
@@ -160,6 +161,10 @@ fn sniffed(head: &[u8]) -> Option<&'static str> {
     if super::geotiff::is_tiff(head) {
         return Some("tif");
     }
+    if head.starts_with(b"LASF") {
+        const PACKED: u8 = 0x80;
+        return Some(if head.get(104).is_some_and(|format| format & PACKED != 0) { "laz" } else { "las" });
+    }
     if head.starts_with(b"SQLite format 3") {
         return Some("gpkg");
     }
@@ -179,7 +184,7 @@ fn sniffed(head: &[u8]) -> Option<&'static str> {
     text.lines().next().filter(|header| files::csv_with_coordinates(header)).map(|_| "csv")
 }
 
-fn grid_in_words(head: &[u8]) -> Option<&'static str> {
+pub(super) fn grid_in_words(head: &[u8]) -> Option<&'static str> {
     let text = std::str::from_utf8(head).or_else(|e| std::str::from_utf8(&head[..e.valid_up_to()])).ok()?;
     if text.trim_start().get(..5).is_some_and(|word| word.eq_ignore_ascii_case("ncols")) {
         return Some("asc");
@@ -300,7 +305,7 @@ fn ending_named(from: &str, url: &str, packed: bool) -> Option<String> {
         let path = path_of(address);
         suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
     };
-    [inner(from), inner(url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json")
+    [inner(from), inner(url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || CLOUDS.contains(&e.as_str()) || e == "json")
 }
 
 pub(super) fn is_kmz(from: &str, url: &str) -> bool {
@@ -312,7 +317,7 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
     let folder = folder_of(server, &url);
     std::fs::create_dir_all(&folder).map_err(fault)?;
     let known = copied(&folder);
-    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| has_this_copy(server, &url, &standing));
+    let is_the_same = || server.has_file(&url) || is_package(&url) && server.standing(&url).is_ok_and(|standing| copy_here(server, &url, &standing).is_some());
     if let Some(about) = known.clone().filter(|_| is_the_same()) {
         server.keep_file(&url);
         return Ok(Copy { folder, about, fresh: false });
@@ -1026,14 +1031,67 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     }).collect()
 }
 
+pub(in crate::sources) fn reader_of(name: &str) -> Option<&'static str> {
+    let ending = suffix(name.strip_suffix(".gz").unwrap_or(name))?;
+    let is_one_of = |known: &[&str]| known.contains(&ending.as_str());
+    match () {
+        () if is_one_of(CLOUDS) => Some(super::POINTS),
+        () if is_one_of(GRIDS) => Some("cog"),
+        () if is_one_of(SUFFIXES) => Some("file"),
+        () => None,
+    }
+}
+
+pub(in crate::sources) fn reader_of_the_zip(server: &Server, url: &str) -> Result<Option<&'static str>, Fault> {
+    let is_zip = suffix(&path_of(url)).as_deref() == Some("zip");
+    let names = if is_zip { zipped::names_fetching_a_small_one(server, url, FETCHED_UNASKED)? } else { None };
+    let readers: Vec<&str> = names.iter().flatten().filter_map(|name| reader_of(name)).collect();
+    Ok(["points", "cog", "file"].into_iter().find(|reader| readers.contains(reader)))
+}
+
+pub(super) fn is_cloud(name: &str) -> bool {
+    suffix(name).is_some_and(|ending| CLOUDS.contains(&ending.as_str()))
+}
+
+pub(super) struct CloudFiles {
+    pub paths: Vec<PathBuf>,
+    unpacked: Option<PathBuf>,
+}
+
+impl Drop for CloudFiles {
+    fn drop(&mut self) {
+        if let Some(folder) = &self.unpacked {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
+pub(super) fn clouds(server: &Server, url: &str, here: Option<&Copy>) -> Result<CloudFiles, Fault> {
+    let copy = here.map_or_else(|| copy(server, url), |here| Ok(here.clone()))?;
+    if !copy.is_zip() {
+        return Ok(CloudFiles { paths: vec![copy.data()], unpacked: None });
+    }
+    let root = unpacked(server, &copy)?;
+    let mut members = Vec::new();
+    walk(&root, &root, &mut members);
+    let names: Vec<String> = members.iter().map(|m| m.to_string_lossy().replace('\\', "/")).collect();
+    let paths: Vec<PathBuf> = names.iter().zip(&members).filter(|(name, _)| is_cloud(name)).map(|(_, member)| root.join(member)).collect();
+    if paths.is_empty() {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        return Err(format!("{} · {}: {}", file_name(url), tr("bevat geen puntenwolk (.laz of .las); erin zit", "holds no point cloud (.laz or .las); in it is"), zipped::listed(&names)).into());
+    }
+    Ok(CloudFiles { paths, unpacked: Some(root) })
+}
+
 fn is_package(url: &str) -> bool {
     suffix(&path_of(url)).as_deref() == Some("gpkg")
 }
 
-fn has_this_copy(server: &Server, url: &str, standing: &Standing) -> bool {
+pub(super) fn copy_here(server: &Server, url: &str, standing: &Standing) -> Option<Copy> {
     let folder = folder_of(server, url);
-    let about: Option<About> = std::fs::read(folder.join(ABOUT)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    about.is_some_and(|about| folder.join(&about.file).exists() && standing.is_proven_same_as(&Standing { size: Some(about.size), etag: about.etag, modified: about.modified, ..Standing::default() }))
+    let about = copied(&folder)?;
+    let as_kept = Standing { size: Some(about.size), etag: about.etag.clone(), modified: about.modified.clone(), ..Standing::default() };
+    standing.is_proven_same_as(&as_kept).then(|| Copy { folder, about, fresh: false })
 }
 
 fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl Fn(Package<'a>) -> Result<T, Stop>) -> Result<Option<T>, Fault> {
@@ -1046,7 +1104,7 @@ fn in_pieces<'a, T>(server: &'a Server<'a>, url: &str, others: u64, read: impl F
     };
     let room = FETCHED_UNASKED.saturating_sub(others);
     let fits = standing.size.map_or(room > 0, |size| size <= room);
-    if fits && standing.size.is_none_or(|size| size <= SMALL) || has_this_copy(server, url, &standing) {
+    if fits && standing.size.is_none_or(|size| size <= SMALL) || copy_here(server, url, &standing).is_some() {
         return Ok(None);
     }
     let size = standing.size.unwrap_or(0);
@@ -1068,6 +1126,10 @@ pub(super) struct GridFile {
 
 fn grid_ending(name: &str) -> Option<String> {
     suffix(name.strip_suffix(".gz").unwrap_or(name)).filter(|e| GRIDS.contains(&e.as_str()))
+}
+
+pub(super) fn names_a_grid(url: &str) -> bool {
+    grid_ending(&path_of(url)).is_some()
 }
 
 fn is_grid(name: &str) -> bool {
@@ -1141,10 +1203,11 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let alone = !server.form.find.is_empty() && !Finder::stated(server.form, "").depends_on_the_area();
+        let is_one_of_many = !server.form.find.is_empty() && Finder::stated(server.form, "").depends_on_the_area();
+        let alone = !server.form.find.is_empty() && !is_one_of_many;
         let first = match listed_here(server, None)? {
             Some(listed) => Some(first_of(listed)?),
-            None if alone => found_here(server)?.and_then(|found| found.into_iter().next()),
+            None if alone || is_one_of_many && server.area.is_some() => found_here(server)?.and_then(|found| found.into_iter().next()),
             None => None,
         };
         let url = first.as_ref().unwrap_or(&server.form.url);
@@ -1164,7 +1227,7 @@ impl Technique for Reader {
                 ..Offered::default()
             }]);
         }
-        offered(server, url, |name| name.to_owned())
+        offered(server, url, |name| if is_one_of_many { pattern(name) } else { name.to_owned() })
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {

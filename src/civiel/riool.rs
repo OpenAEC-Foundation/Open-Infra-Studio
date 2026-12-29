@@ -287,6 +287,10 @@ fn maat_text([breadth, length]: [f64; 2]) -> String {
 }
 
 pub(crate) const GROUND_REPLACED_RECORD: &str = "maaiveld_vervangen";
+pub(crate) const EXISTING_BY_STATUS_RECORD: &str = "bestaand_door_status";
+const KEPT_END_IS_MEASURED: &str = "bob_naar_gemeten";
+
+type ObjectId = (uuid::Uuid, Option<String>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Put {
@@ -295,7 +299,7 @@ pub struct Put {
     pub maaiveld: Option<f64>,
     pub maaiveld_schatting_m: Option<f64>,
     pub maaiveld_vast: bool,
-    pub maaiveld_vervangen: bool,
+    existing_by_status: bool,
     pub maaiveld_referentie: HeightReference,
     pub bob_vast: Option<f64>,
     pub maat: Option<[f64; 2]>,
@@ -303,13 +307,22 @@ pub struct Put {
     pub bestaand: bool,
     pub stelsel_iri: Option<String>,
     pub bron_naam: Option<String>,
+    identity: Option<ObjectId>,
     ground_names: BTreeSet<String>,
     ground_area: Option<super::ProjectArea>,
 }
 
 impl Put {
     pub fn new(naam: String, xy: Metric, stelsel: Stelsel, maat: Option<[f64; 2]>) -> Put {
-        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, maaiveld_vervangen: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None, ground_names: BTreeSet::new(), ground_area: None }
+        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, existing_by_status: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None, identity: None, ground_names: BTreeSet::new(), ground_area: None }
+    }
+
+    fn count_as_existing(&mut self) {
+        (self.bestaand, self.existing_by_status) = (true, true);
+    }
+
+    fn ground_was_not_measured(&self) -> bool {
+        self.bestaand && !self.maaiveld_vast
     }
 
     fn ground_label(&self, z: f64) -> String {
@@ -322,7 +335,7 @@ impl Put {
     }
 
     pub(super) fn delivered_ground(&self) -> Option<f64> {
-        self.direct_ground().filter(|_| !self.maaiveld_vervangen)
+        self.direct_ground().filter(|_| !self.ground_was_not_measured())
     }
 
     pub fn gwsw_naam(&self) -> &str {
@@ -357,6 +370,7 @@ pub struct Leiding {
     pub dekking_min: f64,
     pub verhang_min: f64,
     pub bestaand: bool,
+    existing_by_status: bool,
     pub bob_referentie: HeightReference,
     pub grond: Vec<(f64, f64)>,
     pub grond_onvolledig: bool,
@@ -366,7 +380,7 @@ pub struct Leiding {
     pub bob_geschat: [bool; 2],
     pub bob_gegeven: [Option<f64>; 2],
     pub turned: bool,
-    end_was_measured: bool,
+    keeps_its_end: bool,
     pub drawn: Option<Drawn>,
     ground_names: BTreeSet<String>,
 }
@@ -492,7 +506,7 @@ impl Leiding {
     }
 
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, end_was_measured: false, drawn: None, ground_names: BTreeSet::new() }
+        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, existing_by_status: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, keeps_its_end: false, drawn: None, ground_names: BTreeSet::new() }
     }
 
     pub fn d(&self) -> f64 {
@@ -518,6 +532,25 @@ impl Leiding {
 
     pub fn bobs(&self) -> Option<(f64, f64)> {
         self.bob_van.zip(self.bob_naar)
+    }
+
+    fn count_as_existing(&mut self, start_given: bool) {
+        let end_is_measured = self.keeps_its_end && !self.bob_geschat[1];
+        (self.bestaand, self.existing_by_status) = (true, !start_given && !end_is_measured);
+        self.bob_geschat = [!start_given, !end_is_measured];
+    }
+
+    pub fn estimated(&self) -> [bool; 2] {
+        self.bob_geschat.map(|estimated| self.bestaand && estimated)
+    }
+
+    fn told_levels(&self) -> [String; 2] {
+        let [start_estimated, end_estimated] = self.estimated();
+        [(self.bob_van, start_estimated), (self.bob_naar, end_estimated)].map(|(z, estimated)| if estimated && z.is_some() { format!("≈{}", known_level(z)) } else { known_level(z) })
+    }
+
+    fn drawn_as_existing(&self) -> bool {
+        self.bestaand && self.existing_by_status
     }
 
     fn keeps_its_inverts(&self) -> bool {
@@ -665,6 +698,17 @@ impl Net {
 
     pub fn bob_laagst(&self, put: usize) -> Option<f64> {
         self.leidingen.iter().filter(|l| l.van == put || l.naar == put).filter_map(|l| if l.van == put { l.bob_van } else { l.bob_naar }).reduce(f64::min)
+    }
+
+    pub fn bob_laagst_is_estimate(&self, put: usize) -> bool {
+        let ends = |l: &Leiding| [(l.van, l.bob_van, l.estimated()[0]), (l.naar, l.bob_naar, l.estimated()[1])];
+        let lowest = |also_estimates: bool| self.leidingen.iter().flat_map(ends).filter(|(p, _, estimated)| *p == put && (also_estimates || !estimated)).filter_map(|(_, z, _)| z).reduce(f64::min);
+        lowest(true) != lowest(false)
+    }
+
+    fn start_was_given(&self, i: usize) -> bool {
+        let van = self.leidingen[i].van;
+        self.putten[van].bob_vast.is_some() && self.outgoing(van).filter(|k| !self.leidingen[*k].stelsel.flows_under_pressure()).count() == 1
     }
 
     pub fn volgorde(&self) -> Result<Vec<usize>, String> {
@@ -823,7 +867,7 @@ impl Net {
 
     fn given_levels(&self, i: usize) -> [Option<f64>; 2] {
         let l = &self.leidingen[i];
-        if l.end_was_measured { [self.putten[l.van].bob_vast, l.bob_naar] } else { l.bob_gegeven }
+        if l.keeps_its_end { [self.putten[l.van].bob_vast, l.bob_naar] } else { l.bob_gegeven }
     }
 
     fn supply(&self, i: usize) -> Option<f64> {
@@ -918,11 +962,11 @@ impl Net {
                     }
                 }
             }
-            let led_to_measured_end = from_in.filter(|_| l.end_was_measured && given_start.or(fixed).is_none());
-            if let Some((c, end)) = led_to_measured_end.zip(given_end).filter(|(c, end)| c <= end) {
+            let led_to_kept_end = from_in.filter(|_| l.keeps_its_end && given_start.or(fixed).is_none());
+            if let Some((c, end)) = led_to_kept_end.zip(given_end).filter(|(c, end)| c <= end) {
                 warn.push(t!(
-                    "leiding {} kan van de binnenkomende leiding ({}) niet aflopen naar haar gemeten eind ({}): dat eind is opnieuw bepaald",
-                    "pipe {} cannot fall from the incoming pipe ({}) to its measured end ({}): that end was laid again",
+                    "leiding {} kan van de binnenkomende leiding ({}) niet aflopen naar haar eind ({}): dat eind is opnieuw bepaald",
+                    "pipe {} cannot fall from the incoming pipe ({}) to its end ({}): that end was laid again",
                     name,
                     nap(c, 2),
                     nap(end, 2)
@@ -932,7 +976,7 @@ impl Net {
             let laid_freely = start.into_iter().chain(from_in).reduce(f64::min).map(|highest| laid_under(highest, &lim, slope)).map(|(start, slope)| (start, start - slope * len));
             let (b, arrive) = match (given_start.or(fixed), given_end) {
                 (Some(start), Some(end)) => (start, end),
-                (None, Some(end)) => (led_to_measured_end.into_iter().fold(end + slope * len, f64::min), end),
+                (None, Some(end)) => (led_to_kept_end.into_iter().fold(end + slope * len, f64::min), end),
                 (Some(start), None) => {
                     let covered = lim.iter().filter(|(x, _)| *x > 1e-6).map(|(x, v)| (start - v) / x).fold(slope, f64::max);
                     let deep_enough = laid_freely.map_or(f64::INFINITY, |(_, end)| end).min(start - slope * len);
@@ -942,7 +986,7 @@ impl Net {
             };
             let l = &mut self.leidingen[i];
             (l.bob_van, l.bob_naar) = (Some(b), Some(arrive));
-            l.end_was_measured &= given_end.is_some();
+            l.keeps_its_end &= given_end.is_some();
             let short_of_cover = lim.iter().map(|(x, v)| b + (arrive - b) * x / len - v).fold(0.0, f64::max);
             if let Some(v) = fixed.or(given_start.filter(|_| !stays)).filter(|_| short_of_cover > 1e-3) {
                 warn.push(t!(
@@ -1712,8 +1756,10 @@ pub struct Gelezen {
     pub put_handles: Vec<Option<Handle>>,
     pub leiding_handles: Vec<Option<Handle>>,
     changes: Vec<String>,
+    doubles: Vec<String>,
     returned: Vec<Returned>,
     erased_pipes: usize,
+    existing_by_layer: usize,
     pub referentie: Referentie,
     pub verhang_auto: Vec<bool>,
     laid: Net,
@@ -1723,15 +1769,58 @@ pub struct Gelezen {
 impl Gelezen {
     fn new(net: Net, referentie: Referentie, verhang_auto: Vec<bool>) -> Gelezen {
         let (puts, pipes) = (net.putten.len(), net.leidingen.len());
-        Gelezen { net, handles: Vec::new(), put_handles: vec![None; puts], leiding_handles: vec![None; pipes], changes: Vec::new(), returned: Vec::new(), erased_pipes: 0, referentie, verhang_auto, laid: Net::default(), choose_anew: true }
+        Gelezen { net, handles: Vec::new(), put_handles: vec![None; puts], leiding_handles: vec![None; pipes], changes: Vec::new(), doubles: Vec::new(), returned: Vec::new(), erased_pipes: 0, existing_by_layer: 0, referentie, verhang_auto, laid: Net::default(), choose_anew: true }
     }
 
     fn is_surveyed(&self) -> bool {
         !self.net.leidingen.is_empty() && self.net.leidingen.iter().all(|l| l.bestaand) && self.net.putten.iter().all(|p| p.bestaand)
     }
 
+    fn drawn_as_existing(&self) -> bool {
+        self.net.leidingen.iter().any(Leiding::drawn_as_existing)
+    }
+
+    fn give_status(&mut self, status: nlcs::Status) -> Option<String> {
+        let net = &mut self.net;
+        match status {
+            nlcs::Status::B => {
+                let (pipes, manholes) = (net.leidingen.iter().filter(|l| !l.bestaand).count(), net.putten.iter().filter(|p| !p.bestaand).count());
+                let given: Vec<bool> = (0..net.leidingen.len()).map(|i| net.start_was_given(i)).collect();
+                for (l, given) in net.leidingen.iter_mut().zip(given).filter(|(l, _)| !l.bestaand) {
+                    l.count_as_existing(given);
+                }
+                net.putten.iter_mut().filter(|p| !p.bestaand).for_each(Put::count_as_existing);
+                (pipes + manholes > 0).then(|| t!("{} leiding(en) en {} put(ten) tellen nu als bestaand, met berekende hoogten als schatting", "{} pipe(s) and {} manhole(s) now count as existing, with the calculated levels as estimates", pipes, manholes))
+            }
+            nlcs::Status::N => {
+                let again: Vec<usize> = (0..net.leidingen.len()).filter(|i| net.leidingen[*i].drawn_as_existing()).collect();
+                for &i in &again {
+                    (net.leidingen[i].bestaand, net.leidingen[i].bob_geschat) = (false, [false; 2]);
+                }
+                let beside_existing: HashSet<usize> = net.leidingen.iter().filter(|l| l.bestaand).flat_map(|l| [l.van, l.naar]).collect();
+                let mut manholes = 0;
+                for (_, p) in net.putten.iter_mut().enumerate().filter(|(i, p)| p.bestaand && p.existing_by_status && !beside_existing.contains(i)) {
+                    p.bestaand = false;
+                    manholes += 1;
+                }
+                let left = net.leidingen.iter().filter(|l| l.bestaand).count();
+                let turned = (again.len() + manholes > 0).then(|| t!("{} leiding(en) en {} put(ten) zijn weer ontwerp", "{} pipe(s) and {} manhole(s) are design again", again.len(), manholes));
+                let kept = (left > 0).then(|| t!("{} bestaande leiding(en) uit een bron of met een gemeten BOB blijven bestaand", "{} existing pipe(s) from a source or with a measured invert stay existing", left));
+                Some(turned.into_iter().chain(kept).collect::<Vec<_>>().join(", ")).filter(|said| !said.is_empty())
+            }
+            _ => None,
+        }
+    }
+
     fn changes(&self) -> Vec<String> {
-        self.changes.iter().cloned().chain(self.returned.iter().map(|back| self.told(back))).collect()
+        self.changes.iter().chain(&self.doubles).cloned().chain(self.returned.iter().map(|back| self.told(back))).collect()
+    }
+
+    fn without_doubles(&self) -> Result<(), String> {
+        if self.doubles.is_empty() {
+            return Ok(());
+        }
+        Err(t!("{}. Wis de kopie en teken een nieuwe streng met CIV_SEWER", "{}. Erase the copy and draw a new run with CIV_SEWER", first_few(&self.doubles)))
     }
 
     fn changes_left_in_the_drawing(&self) -> Vec<String> {
@@ -1750,8 +1839,11 @@ impl Gelezen {
         if put.maat.is_none() {
             told.push(gwsw::told(gwsw::SIZE_NOT_GIVEN).into());
         }
-        if put.maaiveld_vervangen {
+        if put.ground_was_not_measured() {
             told.push(tr("maaiveld uit het terrein", "ground level from the terrain").into());
+        }
+        if put.bestaand && put.identity.is_none() {
+            told.push(tr("krijgt een nieuw GWSW-id, het oude staat niet in de tekening", "gets a new GWSW id, the old one is not in the drawing").into());
         }
         told.join(", ")
     }
@@ -1881,10 +1973,21 @@ fn joined_names(names: &BTreeSet<String>) -> String {
     names.iter().cloned().collect::<Vec<_>>().join("+")
 }
 
-fn status_on_label(es: &[&EntityType], manhole: &str) -> Option<nlcs::Status> {
-    es.iter()
-        .filter(|e| e.common().layer.contains("PUTNUMMER") && matches!(e, EntityType::Text(text) if text.value == manhole))
-        .find_map(|e| nlcs::Status::from_code(e.common().layer.split('-').next()?).filter(|status| matches!(status, nlcs::Status::B | nlcs::Status::N)))
+fn number_label<'a>(es: &[&'a EntityType], manhole: &str) -> Option<&'a EntityType> {
+    es.iter().copied().find(|e| e.common().layer.contains("PUTNUMMER") && matches!(e, EntityType::Text(text) if text.value == manhole))
+}
+
+fn status_of_layer(e: &EntityType) -> Option<nlcs::Status> {
+    nlcs::Status::from_code(e.common().layer.split('-').next()?).filter(|status| matches!(status, nlcs::Status::B | nlcs::Status::N))
+}
+
+fn identity_of(e: &EntityType) -> Option<ObjectId> {
+    let id = crate::identity::stored_id(e)?;
+    Some((id, crate::identity::source_of(e).filter(|source| crate::identity::from_source(source) == id)))
+}
+
+fn identity_on_label(e: &EntityType) -> Option<ObjectId> {
+    Some((data_value(e, MANHOLE_ID)?.parse().ok()?, data_value(e, MANHOLE_SOURCE)))
 }
 
 fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
@@ -1895,15 +1998,21 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     let mut moved: Vec<bool> = Vec::new();
     let mut changes = Vec::new();
     let mut returned = Vec::new();
+    let mut existing_by_layer = HashSet::new();
+    let mut doubles = Vec::new();
     let mut referentie = Referentie::Auto;
     let rol = |e: &EntityType| data_value(e, "rol").unwrap_or_default();
     for e in es.iter().filter(|e| rol(e) == "put") {
         let Some(c) = centre(e) else { continue };
         let Some(name) = data_value(e, "put") else { continue };
-        if net.putten.iter().any(|p| p.naam == name) {
+        let cur = ctx.metric_at(c);
+        if let Some(first) = net.putten.iter().find(|p| p.naam == name) {
+            let apart = first.xy.distance(cur);
+            if apart > 1e-3 {
+                doubles.push(t!("put {} staat er dubbel, {} m uit elkaar", "manhole {} is there twice, {} m apart", name, dec(apart, 2)));
+            }
             continue;
         }
-        let cur = ctx.metric_at(c);
         let rec = num(e, "x").zip(num(e, "y")).map(|(x, y)| ctx.metric([x, y]));
         if let Some(r) = data_value(e, "referentie").and_then(|r| Referentie::parse(&r)) {
             referentie = r;
@@ -1915,12 +2024,17 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         p.maaiveld = num(e, "maaiveld");
         p.maaiveld_schatting_m = num(e, "maaiveld_schatting_m");
         p.maaiveld_vast = yes(e, "maaiveld_vast");
-        p.maaiveld_vervangen = yes(e, GROUND_REPLACED_RECORD);
+        p.existing_by_status = yes(e, EXISTING_BY_STATUS_RECORD);
         p.maaiveld_referentie = HeightReference::fixed(e);
         p.bob_vast = num(e, "bob_vast");
         p.bestaand = yes(e, "bestaand");
         p.stelsel_iri = data_value(e, "stelsel_uri");
         p.bron_naam = data_value(e, "bron_naam");
+        p.identity = identity_of(e);
+        if !p.bestaand && status_of_layer(e) == Some(nlcs::Status::B) {
+            p.count_as_existing();
+            existing_by_layer.insert(e.common().handle);
+        }
         p.ground_names = recorded_ground_names(e);
         p.ground_area = super::ProjectArea::recorded_on(e);
         let shift = rec.map_or(0.0, |r| r.distance(cur));
@@ -1934,6 +2048,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         moved.push(is_moved);
     }
     let mut leiding_handles = Vec::new();
+    let mut by_layer = Vec::new();
     let mut verhang_auto = Vec::new();
     let index = |net: &Net, n: &str| net.putten.iter().position(|p| p.naam == n);
     let mut missing: Vec<String> = Vec::new();
@@ -1956,10 +2071,18 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         l.opgeslagen_dekking = num(e, "dekking_berekend");
         l.verhang_min = num(e, "verhang_min").unwrap_or_else(|| min_verhang(dn));
         l.bestaand = yes(e, "bestaand");
+        l.existing_by_status = yes(e, EXISTING_BY_STATUS_RECORD);
         l.bob_geschat = ["bob_van_geschat", "bob_naar_geschat"].map(|k| yes(e, k) || yes(e, "bob_geschat"));
+        if let Some(measured) = data_value(e, KEPT_END_IS_MEASURED) {
+            l.keeps_its_end = true;
+            l.bob_geschat[1] |= measured == "nee";
+        }
+        if !l.bestaand && status_of_layer(e) == Some(nlcs::Status::B) {
+            l.count_as_existing(false);
+            existing_by_layer.insert(e.common().handle);
+        }
         l.stelsel_iri = data_value(e, "stelsel_uri");
         l.turned = yes(e, "omgedraaid");
-        l.end_was_measured = yes(e, "bob_naar_gemeten");
         l.bob_referentie = HeightReference::fixed(e);
         l.ground_names = recorded_ground_names(e);
         let when_laid = data_value(e, "dekking_gelegd").and_then(|text| read_cover_when_laid(&text));
@@ -1991,7 +2114,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
             }
             up.2.bob_naar = down.2.bob_naar;
             up.2.bob_geschat[1] = down.2.bob_geschat[1];
-            up.2.end_was_measured = down.2.end_was_measured;
+            up.2.keeps_its_end = down.2.keeps_its_end;
             up.2.ground_names.extend(down.2.ground_names.iter().cloned());
             up.3 = match (up.3, down.3) {
                 (Some(u), Some(d)) => Some((u.0, d.1)),
@@ -2002,37 +2125,77 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         } else {
             let at = raw.iter().find_map(|r| if &r.0 == name { r.3.map(|e| e.0) } else if &r.1 == name { r.3.map(|e| e.1) } else { None });
             if let Some(at) = at {
-                let st = beside_existing.or_else(|| raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel)).unwrap_or(Stelsel::Dwa);
-                let labelled = status_on_label(es, name);
+                let label = number_label(es, name);
+                let own_system = label.and_then(|e| data_value(e, "stelsel")).and_then(|s| Stelsel::parse(&s));
+                let st = own_system.or(beside_existing).or_else(|| raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel)).unwrap_or(Stelsel::Dwa);
+                let labelled = label.and_then(status_of_layer);
                 let bestaand = beside_existing.is_some() && labelled.map_or_else(|| ins.iter().chain(&outs).all(|&i| raw[i].2.bestaand), |status| status == nlcs::Status::B);
                 returned.push(Returned { manhole: net.putten.len(), status_known: beside_existing.is_none() || labelled.is_some() });
-                net.putten.push(Put { bestaand, maaiveld_vervangen: bestaand, ..Put::new(name.clone(), at, st, None) });
+                let measured = label.and_then(|e| num(e, "maaiveld"));
+                net.putten.push(Put {
+                    bestaand,
+                    maaiveld: measured,
+                    maaiveld_vast: measured.is_some(),
+                    existing_by_status: ins.iter().chain(&outs).all(|&i| raw[i].2.drawn_as_existing()),
+                    maaiveld_referentie: label.map(HeightReference::fixed).unwrap_or_default(),
+                    identity: label.and_then(identity_on_label),
+                    bron_naam: label.and_then(|e| data_value(e, "bron_naam")),
+                    stelsel_iri: label.and_then(|e| data_value(e, "stelsel_uri")),
+                    ..Put::new(name.clone(), at, st, label.and_then(|e| data_value(e, "afmeting")).and_then(|size| read_maat(&size)))
+                });
                 put_handles.push(None);
                 recorded.push(Some(at));
                 moved.push(false);
             }
         }
     }
+    let beside_its_manholes = |pipe: &RawPipe| {
+        let ends = [&pipe.0, &pipe.1].map(|name| index(&net, name)).into_iter().zip(pipe.3.map_or([None; 2], |(a, b)| [Some(a), Some(b)]));
+        ends.filter_map(|(put, end)| Some(recorded[put?]?.distance(end?))).fold(0.0, f64::max)
+    };
+    let places: Vec<(String, String, f64)> = raw.iter().map(|pipe| (pipe.0.clone(), pipe.1.clone(), beside_its_manholes(pipe))).collect();
     for (van, naar, mut l, ends, h, auto) in raw {
         let (Some(a), Some(b)) = (index(&net, &van), index(&net, &naar)) else { continue };
         l.van = a;
         l.naar = b;
+        if existing_by_layer.contains(&h) {
+            by_layer.push(net.leidingen.len());
+        }
+        let double = places.iter().any(|(from, to, away)| *from == van && *to == naar && *away <= 1e-3);
         if let Some((e0, e1)) = ends {
             for (p, e) in [(a, e0), (b, e1)] {
-                if !moved[p] {
-                    if let Some(r) = recorded[p] {
-                        if r.distance(e) > 1e-3 && net.putten[p].xy.distance(r) < 1e-3 {
-                            changes.push(t!("put {} verplaatst met de leiding ({} m)", "manhole {} moved with its pipe ({} m)", net.putten[p].naam, dec(r.distance(e), 2)));
-                            net.putten[p].xy = e;
-                            moved[p] = true;
-                        }
-                    }
+                let Some(away) = recorded[p].filter(|_| !moved[p]).map(|r| r.distance(e)).filter(|away| *away > 1e-3) else { continue };
+                let naam = &net.putten[p].naam;
+                if double {
+                    let what = t!("leiding {}-{} staat er dubbel, één ervan {} m naast put {}", "pipe {}-{} is there twice, one of them {} m beside manhole {}", van, naar, dec(away, 2), naam);
+                    doubles.push(what);
+                    break;
+                }
+                if net.putten[p].bestaand && !l.bestaand {
+                    changes.push(t!("bestaande put {} blijft staan: het eind van leiding {}-{} lag er {} m vandaan en ligt er weer op", "existing manhole {} stays: the end of pipe {}-{} lay {} m away and is back on it", naam, van, naar, dec(away, 2)));
+                } else {
+                    changes.push(t!("put {} verplaatst met de leiding ({} m)", "manhole {} moved with its pipe ({} m)", naam, dec(away, 2)));
+                    net.putten[p].xy = e;
+                    moved[p] = true;
                 }
             }
         }
         net.leidingen.push(l);
         leiding_handles.push(Some(h));
         verhang_auto.push(auto);
+    }
+    for i in by_layer {
+        let given = net.start_was_given(i);
+        net.leidingen[i].count_as_existing(given);
+    }
+    let mut by_age: Vec<usize> = (0..net.putten.len()).collect();
+    by_age.sort_by_key(|i| put_handles[*i].map_or(u64::MAX, |h| h.value()));
+    let mut held = HashSet::new();
+    for i in by_age {
+        let taken = |id: &ObjectId| !held.insert(id.0);
+        if net.putten[i].identity.as_ref().is_some_and(taken) {
+            net.putten[i].identity = None;
+        }
     }
     for i in 0..net.leidingen.len() {
         let (bobs, supply) = (net.leidingen[i].bobs(), net.supply(i));
@@ -2044,7 +2207,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
     for (p, was) in laid.putten.iter_mut().zip(&recorded).zip(&moved).filter_map(|((p, was), moved)| moved.then_some((p, *was))) {
         p.xy = was.unwrap_or(p.xy);
     }
-    Gelezen { net, handles, put_handles, leiding_handles, changes, returned, erased_pipes, referentie, verhang_auto, laid, choose_anew: false }
+    Gelezen { net, handles, put_handles, leiding_handles, changes, doubles, returned, erased_pipes, existing_by_layer: existing_by_layer.len(), referentie, verhang_auto, laid, choose_anew: false }
 }
 
 pub fn leiding_object(kind: &str, s: Stelsel, mat: Materiaal, dn: f64, vorm: Option<&Vorm>) -> String {
@@ -2140,9 +2303,10 @@ fn put_record(ctx: &Ctx, net: &Net, i: usize, referentie: Referentie, reference:
         ("maaiveld", p.maaiveld.map(m).unwrap_or_default()),
         ("maaiveld_schatting_m", p.maaiveld_schatting_m.map(m).unwrap_or_default()),
         ("maaiveld_vast", if p.maaiveld_vast { "ja".into() } else { String::new() }),
-        (GROUND_REPLACED_RECORD, if p.maaiveld_vervangen { "ja".into() } else { String::new() }),
+        (GROUND_REPLACED_RECORD, if p.ground_was_not_measured() { "ja".into() } else { String::new() }),
         ("bob_vast", p.bob_vast.map(m).unwrap_or_default()),
         ("bob_laagst", low.map(m).unwrap_or_default()),
+        ("bob_laagst_geschat", if net.bob_laagst_is_estimate(i) { "ja".into() } else { String::new() }),
         ("diepte", p.maaiveld.zip(low).map(|(g, b)| m(g - b)).unwrap_or_default()),
         ("afmeting", p.maat_text()),
         ("vorm", p.maat.map(|[_, length]| if length > 0.0 { "rechthoekig" } else { "rond" }).unwrap_or_default().into()),
@@ -2158,10 +2322,29 @@ fn put_record(ctx: &Ctx, net: &Net, i: usize, referentie: Referentie, reference:
     if let Some(naam) = &p.bron_naam {
         data.push(("bron_naam", naam.clone()));
     }
+    if p.bestaand && p.existing_by_status {
+        data.push((EXISTING_BY_STATUS_RECORD, "ja".into()));
+    }
     if p.maaiveld_vast {
         p.maaiveld_referentie.write_fixed(&mut data);
     }
     reference.write(&mut data);
+    bridge::object_data(data)
+}
+
+fn number_label_record(net: &Net, p: &Put, id: uuid::Uuid, source: Option<String>) -> ExtendedDataRecord {
+    let mut data = vec![("riool", net.naam.clone()), ("rol", "label".into()), (MANHOLE_ID, id.to_string()), ("stelsel", p.stelsel.told().into())];
+    let known = [
+        (MANHOLE_SOURCE, source),
+        ("bron_naam", p.bron_naam.clone()),
+        ("stelsel_uri", p.stelsel_iri.clone()),
+        ("afmeting", p.maat.map(maat_text)),
+        ("maaiveld", p.maaiveld.filter(|_| p.maaiveld_vast).map(m)),
+    ];
+    data.extend(known.into_iter().filter_map(|(key, value)| Some((key, value?))));
+    if p.maaiveld_vast {
+        p.maaiveld_referentie.write_fixed(&mut data);
+    }
     bridge::object_data(data)
 }
 
@@ -2218,8 +2401,8 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
     if l.turned {
         data.push(("omgedraaid", "ja".into()));
     }
-    if l.end_was_measured {
-        data.push(("bob_naar_gemeten", "ja".into()));
+    if l.keeps_its_end && !l.bestaand {
+        data.push((KEPT_END_IS_MEASURED, if l.bob_geschat[1] { "nee" } else { "ja" }.into()));
     }
     if l.bestaand {
         for (k, geschat) in [("bob_van_geschat", l.bob_geschat[0]), ("bob_naar_geschat", l.bob_geschat[1])] {
@@ -2227,6 +2410,9 @@ fn leiding_record(net: &Net, i: usize, auto: bool, reference: &HeightReference) 
                 data.push((k, "ja".into()));
             }
         }
+    }
+    if l.drawn_as_existing() {
+        data.push((EXISTING_BY_STATUS_RECORD, "ja".into()));
     }
     if l.bestaand {
         l.bob_referentie.write_fixed(&mut data);
@@ -2258,14 +2444,21 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
     t
 }
 
+fn drawn_status(ctx: &Ctx, bestaand: bool) -> nlcs::Status {
+    match (bestaand, ctx.opt.nlcs.status) {
+        (true, _) => nlcs::Status::B,
+        (false, nlcs::Status::B) => nlcs::Status::N,
+        (false, status) => status,
+    }
+}
+
 fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> Result<(), String> {
     let reference = net.references.for_calculation()?;
     let (f, k) = (ctx.f, ctx.k);
     let tag = record(&[("riool", net.naam.clone()), ("rol", "label".into())]);
     let tag = Some(&tag);
-    let status = |existing: bool| if existing { nlcs::Status::B } else { ctx.opt.nlcs.status };
     for (i, l) in net.leidingen.iter().enumerate() {
-        let layer = |name: &str, el: Element| ctx.layer_in(status(l.bestaand), "RI", name, el);
+        let layer = |name: &str, el: Element| ctx.layer_in(drawn_status(ctx, l.bestaand), "RI", name, el);
         let label_layer = |what: &str| layer(&label_object(l.stelsel, what), Element::T);
         let spec = layer(&l.nlcs_object(), Element::G)?;
         let (pa, pb) = (&net.putten[l.van], &net.putten[l.naar]);
@@ -2293,16 +2486,17 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         let text = format!("{}  L={} m  i={}", l.label(), dec(net.lengte(i), 2), net.verhang_told(i));
         out.put(&pipe_t, vec![ctx.text(at(len / 2.0, -2.2 * k), &text, 1.8, rot, &pipe_t, tag)], Tag::Overig);
         let bob_t = label_layer("BOB")?;
+        let [level_van, level_naar] = l.told_levels();
         let ra = pa.straal() * f + 8.0 * k;
         let rb = pb.straal() * f + 8.0 * k;
         if len > ra + rb {
-            out.put(&bob_t, vec![ctx.text(at(ra, 1.6 * k), &format!("{} {}", tr("BOB", "IL"), known_level(l.bob_van)), 1.8, rot, &bob_t, tag)], Tag::Overig);
-            out.put(&bob_t, vec![ctx.text(at(len - rb, 1.6 * k), &format!("{} {}", tr("BOB", "IL"), known_level(l.bob_naar)), 1.8, rot, &bob_t, tag)], Tag::Overig);
+            out.put(&bob_t, vec![ctx.text(at(ra, 1.6 * k), &format!("{} {}", tr("BOB", "IL"), level_van), 1.8, rot, &bob_t, tag)], Tag::Overig);
+            out.put(&bob_t, vec![ctx.text(at(len - rb, 1.6 * k), &format!("{} {}", tr("BOB", "IL"), level_naar), 1.8, rot, &bob_t, tag)], Tag::Overig);
         }
     }
     for (i, p) in net.putten.iter().enumerate() {
-        let label_layer = |s: Stelsel, what: &str| ctx.layer_in(status(p.bestaand), "RI", &label_object(s, what), Element::T);
-        let spec = ctx.layer_in(status(p.bestaand), "RI", &put_object(p.stelsel), Element::G)?;
+        let label_layer = |s: Stelsel, what: &str| ctx.layer_in(drawn_status(ctx, p.bestaand), "RI", &label_object(s, what), Element::T);
+        let spec = ctx.layer_in(drawn_status(ctx, p.bestaand), "RI", &put_object(p.stelsel), Element::G)?;
         let c = ctx.drawn_at(p.xy);
         let data = put_record(ctx, net, i, g.referentie, &reference);
         let dir = net
@@ -2316,7 +2510,8 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
             })
             .unwrap_or(0.0);
         let [breadth, length] = p.symbol();
-        let e = if length > 0.0 {
+        let (id, source) = p.identity.clone().unwrap_or_else(|| (uuid::Uuid::new_v4(), None));
+        let mut e = if length > 0.0 {
             let (hw, hl) = (breadth / 2000.0 * f, length / 2000.0 * f);
             let (u, v) = ([dir.cos(), dir.sin()], [-dir.sin(), dir.cos()]);
             let corner = |a: f64, b: f64| [c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b];
@@ -2324,6 +2519,7 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         } else {
             styled(EntityType::Circle(Circle::from_center_radius(Vector3::new(c[0], c[1], 0.0), breadth / 2000.0 * f)), &spec, 1.0, Some(&data))
         };
+        e.common_mut().extended_data.add_record(crate::identity::kept(id, source.as_deref()));
         out.put(&spec, vec![e], Tag::Put(i));
         if !labels {
             continue;
@@ -2336,7 +2532,8 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         };
         let nr_t = label_layer(p.stelsel, "PUTNUMMER")?;
         let w_nr = p.naam.chars().count() as f64 * 2.5 * 0.4 * k;
-        out.put(&nr_t, vec![ctx.text(place(1.0, w_nr, 1.25 * k), &p.naam, 2.5, 0.0, &nr_t, tag)], Tag::Overig);
+        let known = number_label_record(net, p, id, source);
+        out.put(&nr_t, vec![ctx.text(place(1.0, w_nr, 1.25 * k), &p.naam, 2.5, 0.0, &nr_t, Some(&known))], Tag::Overig);
         if let Some(z) = p.maaiveld {
             let mv_t = label_layer(p.stelsel, "PUTDEKSELNIVEAU")?;
             let s = format!("{} {}", tr("mv", "GL"), p.ground_label(z));
@@ -2391,7 +2588,7 @@ fn note_net(ctx: &Ctx, net: &Net, puts: &[Option<Handle>], pipes: &[Option<Handl
             let low = net.bob_laagst(i);
             let [x, y] = ctx.coordinates(p.xy);
             json!({"naam": p.naam, "x": x, "y": y, "maaiveld": p.maaiveld, "maaiveld_schatting_m": p.maaiveld_schatting_m,
-                "bob_laagst": low, "diepte": p.maaiveld.zip(low).map(|(g, b)| g - b), "afmeting": p.maat_text(), "bestaand": p.bestaand, "handle": h(&puts.get(i).copied().flatten())})
+                "bob_laagst": low, "bob_laagst_geschat": net.bob_laagst_is_estimate(i), "diepte": p.maaiveld.zip(low).map(|(g, b)| g - b), "afmeting": p.maat_text(), "bestaand": p.bestaand, "handle": h(&puts.get(i).copied().flatten())})
         })
         .collect();
     let leidingen: Vec<Value> = net
@@ -2407,7 +2604,7 @@ fn note_net(ctx: &Ctx, net: &Net, puts: &[Option<Handle>], pipes: &[Option<Handl
                 "naam": net.naam_leiding(i), "van": net.putten[l.van].naam, "naar": net.putten[l.naar].naam,
                 "stelsel": l.stelsel.told(), "soort": l.gwsw_soort(), "diameter": l.dn, "vorm": l.vorm.as_ref().map(Vorm::told), "hoogte": l.vorm.as_ref().and_then(|v| v.hoogte), "materiaal": l.materiaal.code(), "binnendiameter": l.vorm.is_none().then(|| l.materiaal.binnen(l.dn)),
                 "wanddikte": l.materiaal.wand(l.dn), "lengte": net.lengte(i), "verhang": net.verhang(i), "verhang_tekst": net.verhang_told(i),
-                "bob_van": l.bob_van, "bob_naar": l.bob_naar, "dekking_min": min_cover, "dekking_eis": l.dekking_min, "verhang_eis": l.verhang_min,
+                "bob_van": l.bob_van, "bob_naar": l.bob_naar, "bob_van_geschat": l.estimated()[0], "bob_naar_geschat": l.estimated()[1], "dekking_min": min_cover, "dekking_eis": l.dekking_min, "verhang_eis": l.verhang_min,
                 "bestaand": l.bestaand, "handle": h(&pipes.get(i).copied().flatten()),
             })
         })
@@ -2703,6 +2900,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
             (Gelezen::new(Net { naam, ..Net::default() }, o.referentie, Vec::new()), Vec::new())
         }
     };
+    g.without_doubles()?;
     if joined.is_some() && o.naam.as_ref().is_some_and(|n| *n != g.net.naam) {
         return Err(t!("het riool sluit aan op {}: laat NAAM= weg of kies een begin- en eindpunt los van andere putten", "the sewer joins {}: leave out NAAM= or start and end away from other manholes", g.net.naam));
     }
@@ -2711,6 +2909,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     let mat = o.materiaal.unwrap_or_else(|| standaard_materiaal(dn));
     let maat = o.put.unwrap_or_else(|| standaard_put(dn));
     let first_new = g.net.putten.len();
+    let first_new_pipe = g.net.leidingen.len();
     let start = o.putnr.clone().unwrap_or_else(|| next_putnr(&g.net, &nets, netnr));
     let existing = |p: Metric, g: &Gelezen| g.net.putten.iter().position(|q| q.xy.distance(p) <= q.straal().max(0.5));
     let n_new = pts.iter().filter(|p| joined.is_none() || existing(**p, &g).is_none()).count();
@@ -2729,7 +2928,9 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
             }
         }
     }
-    if let (Some(b), true) = (o.bob, idx[0] >= first_new) {
+    let as_existing = opt.nlcs.status == nlcs::Status::B;
+    let starts_at_a_new_manhole = idx[0] >= first_new;
+    if let (Some(b), true) = (o.bob, starts_at_a_new_manhole) {
         g.net.putten[idx[0]].bob_vast = Some(b);
     }
     for w in idx.windows(2) {
@@ -2742,6 +2943,9 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         }
         if let Some(s) = o.verhang {
             l.verhang_min = s;
+        }
+        if as_existing && g.net.leidingen.len() == first_new_pipe {
+            l.bob_gegeven[0] = o.bob;
         }
         g.net.leidingen.push(l);
         g.leiding_handles.push(None);
@@ -2762,7 +2966,20 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     warnings.extend(ground.other_ground(&g));
     warnings.extend(g.net.bereken()?);
     warnings.extend(ground.design_elsewhere(&g.net).map(|(_, why)| why));
+    if as_existing {
+        for l in &mut g.net.leidingen[first_new_pipe..] {
+            l.count_as_existing(l.bob_gegeven[0].is_some());
+        }
+        g.net.putten[first_new..].iter_mut().for_each(Put::count_as_existing);
+    }
     let label = g.net.naam.clone();
+    if o.bob.is_some() && !as_existing && !starts_at_a_new_manhole {
+        warnings.push(t!(
+            "BOB= is niet gebruikt, want put {0} stond er al: geef die met CIV_SEWER_UPDATE RIOOL={1} PUTNR={0} BOB=<m>",
+            "BOB= was not used, because manhole {0} was already there: give it with CIV_SEWER_UPDATE RIOOL={1} PUTNR={0} BOB=<m>",
+            g.net.putten[idx[0]].naam, api::quoted(&label)
+        ));
+    }
     warnings.extend(ends_too_low(&g.net, &other_sewers(&doc, &ctx, &nets, &label, &HeightReference::nap().into())));
     let originals = original_layers(&doc, old)?;
     let (handles, puts, pipes) = write_net(&ctx, &g, opt.point_labels, joined.map(|_| originals.as_slice()), &label)?;
@@ -2782,6 +2999,13 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         ground.label(),
         handles.len()
     ) + &moved_text(&moved);
+    if as_existing {
+        msg.push_str(&t!(
+            " Getekend als bestaand riool: het wordt niet opnieuw gelegd, en de berekende hoogten gelden als schatting. Geef een gemeten hoogte met CIV_SEWER_UPDATE RIOOL={} PUTNR=<put> BOB=<m>. Is het toch een ontwerp, geef dan CIV_SEWER_UPDATE RIOOL={} STATUS=N.",
+            " Drawn as an existing sewer: it is not laid again, and the calculated levels count as estimates. Give a measured level with CIV_SEWER_UPDATE RIOOL={} PUTNR=<manhole> BOB=<m>. If it is a design after all, give CIV_SEWER_UPDATE RIOOL={} STATUS=N.",
+            api::quoted(&g.net.naam), api::quoted(&g.net.naam)
+        ));
+    }
     if !warnings.is_empty() {
         msg.push_str(&t!(" Let op: {}.", " Note: {}.", warnings.join("; ")));
     }
@@ -2802,6 +3026,7 @@ pub struct Wijziging {
     pub maat: Option<[f64; 2]>,
     pub referentie: Option<Referentie>,
     pub invoegen: Option<XY>,
+    pub status: Option<nlcs::Status>,
 }
 
 pub const BIJWERKEN_ARGS: &[&str] = &["RIOOL", "PUTNR", "LEIDING", "DIAMETER", "MATERIAAL", "STELSEL", "DEKKING", "VERHANG", "BOB", "MAAIVELD", "PUT", "INVOEGEN", "REFERENTIE"];
@@ -2828,11 +3053,16 @@ impl Wijziging {
             maat: a.str("PUT").map(parse_maat).transpose()?,
             referentie: a.str("REFERENTIE").map(|s| Referentie::parse(s).ok_or(tr("REFERENTIE: AUTO, ONTWERP of AHN", "REFERENTIE: AUTO, ONTWERP or AHN"))).transpose()?,
             invoegen: a.points("INVOEGEN")?.and_then(|p| p.first().copied()),
+            status: a.str("STATUS").and_then(|s| nlcs::Status::from_code(&s.to_ascii_uppercase())),
         })
     }
 
+    fn changes_status(&self) -> bool {
+        matches!(self.status, Some(nlcs::Status::B | nlcs::Status::N))
+    }
+
     fn is_empty(&self) -> bool {
-        self.put.is_none() && self.leiding.is_none() && self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
+        !self.changes_status() && self.put.is_none() && self.leiding.is_none() && self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
     }
 }
 
@@ -2841,28 +3071,61 @@ fn keeps_its_levels(net: &Net, i: usize) -> String {
     t!("leiding {} houdt haar BOB ({})", "pipe {} keeps its inverts ({})", net.naam_leiding(i), why)
 }
 
-fn fix_invert(net: &mut Net, put: usize, level: Option<f64>) -> Result<Vec<String>, String> {
+fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usize]>) -> Result<Vec<String>, String> {
     let name = net.putten[put].naam.clone();
-    let (pressed, by_gravity): (Vec<usize>, Vec<usize>) = net.outgoing(put).partition(|i| net.leidingen[*i].stelsel.flows_under_pressure());
-    if level.is_some() && by_gravity.is_empty() {
+    let named_here: Option<Vec<usize>> = named.map(|pipes| pipes.iter().copied().filter(|i| [net.leidingen[*i].van, net.leidingen[*i].naar].contains(&put)).collect());
+    if let Some(elsewhere) = named.filter(|_| named_here.as_ref().is_some_and(Vec::is_empty)) {
+        return Err(t!("leiding {} begint of eindigt niet bij put {}", "pipe {} does not start or end at manhole {}", net.naam_leiding(elsewhere[0]), name));
+    }
+    let design_is_named = named_here.as_ref().is_some_and(|here| here.iter().any(|i| !net.leidingen[*i].bestaand));
+    let is_meant = |i: &usize| named_here.as_ref().is_none_or(|here| here.contains(i) || design_is_named && !net.leidingen[*i].bestaand);
+    let (pressed, by_gravity): (Vec<usize>, Vec<usize>) = net.outgoing(put).filter(is_meant).partition(|i| net.leidingen[*i].stelsel.flows_under_pressure());
+    let open_starts: Vec<usize> = by_gravity.iter().copied().filter(|i| net.leidingen[*i].bestaand && (net.leidingen[*i].estimated()[0] || net.leidingen[*i].bob_van.is_none())).collect();
+    let open_ends: Vec<usize> = net
+        .incoming_by_gravity(put)
+        .filter(is_meant)
+        .filter(|i| net.leidingen[*i].bestaand)
+        .filter(|i| net.leidingen[*i].estimated()[1] || by_gravity.is_empty() && (net.leidingen[*i].bob_naar.is_none() || named_here.is_some()))
+        .collect();
+    if level.is_some() && by_gravity.is_empty() && open_ends.is_empty() {
         return Err(t!(
             "BOB= legt de leiding die onder vrij verval bij een put begint, en bij put {} begint er geen: geef de put waar de leiding begint",
             "BOB= lays the gravity pipe that starts at a manhole, and none starts at manhole {}: give the manhole where the pipe starts",
             name
         ));
     }
-    let was = std::mem::replace(&mut net.putten[put].bob_vast, level);
+    let start_is_certain = by_gravity.len() == 1;
+    let end_is_certain = by_gravity.is_empty() && net.incoming_by_gravity(put).filter(is_meant).filter(|i| net.leidingen[*i].bestaand).count() == 1;
+    let (mut measured, mut estimated) = (Vec::new(), Vec::new());
+    if level.is_some() {
+        for (i, end, certain) in open_starts.iter().map(|i| (*i, 0, start_is_certain)).chain(open_ends.iter().map(|i| (*i, 1, end_is_certain))) {
+            let l = &mut net.leidingen[i];
+            *(if end == 0 { &mut l.bob_van } else { &mut l.bob_naar }) = level;
+            l.bob_geschat[end] = !certain;
+            l.existing_by_status &= !certain;
+            if certain { &mut measured } else { &mut estimated }.push(i);
+        }
+    }
+    let becomes_a_design = |i: &usize| level.is_some() && !open_starts.contains(i) && !same(net.leidingen[*i].bob_van, level, SAME_LEVEL_M);
+    let lays_a_design = by_gravity.iter().any(|i| !net.leidingen[*i].bestaand || becomes_a_design(i));
+    let was = net.putten[put].bob_vast;
+    if named_here.is_none() || lays_a_design {
+        net.putten[put].bob_vast = level;
+    }
     let mut kept = pressed;
     for i in by_gravity {
+        if level.is_some() && open_starts.contains(&i) {
+            continue;
+        }
         let meets_an_existing_pipe = net.outgoing(net.leidingen[i].naar).map(|k| &net.leidingen[k]).any(|onward| onward.bestaand && onward.bob_van.is_some() && same(onward.bob_van, net.leidingen[i].bob_naar, SAME_LEVEL_M));
         let l = &mut net.leidingen[i];
         match level {
             Some(z) if l.bestaand && !same(l.bob_van, level, SAME_LEVEL_M) => {
                 l.bestaand = false;
-                l.end_was_measured = l.bob_naar.is_some_and(|end| end < z);
+                l.keeps_its_end = l.bob_naar.is_some_and(|end| end < z);
             }
-            Some(z) if l.end_was_measured => l.end_was_measured = l.bob_naar.is_some_and(|end| end < z),
-            None if l.end_was_measured => l.end_was_measured = false,
+            Some(z) if l.keeps_its_end => l.keeps_its_end = l.bob_naar.is_some_and(|end| end < z),
+            None if l.keeps_its_end => l.keeps_its_end = false,
             Some(z) if !l.bestaand && meets_an_existing_pipe => l.bob_gegeven = [level, l.bob_naar.filter(|end| *end < z)],
             None if l.bestaand => kept.push(i),
             _ if was.is_none_or(|z| level.map(m) == Some(m(z))) => continue,
@@ -2873,6 +3136,17 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>) -> Result<Vec<Strin
         }
     }
     let mut done = vec![t!("put {}: BOB {}", "manhole {}: invert {}", name, level.map(|v| nap(v, 2)).unwrap_or_else(|| tr("automatisch", "automatic").into()))];
+    let names = |pipes: Vec<usize>| pipes.into_iter().map(|i| net.naam_leiding(i)).collect::<Vec<_>>().join(", ");
+    if !measured.is_empty() {
+        done.push(t!("als gemeten bij bestaande leiding {}", "as measured at existing pipe {}", names(measured)));
+    }
+    if !estimated.is_empty() {
+        done.push(t!(
+            "als schatting bij bestaande leiding(en) {}: is hij daar gemeten, geef dan ook LEIDING=<leiding>",
+            "as an estimate at existing pipe(s) {}: if it was measured there, give LEIDING=<pipe> too",
+            names(estimated)
+        ));
+    }
     done.extend(kept.into_iter().map(|i| keeps_its_levels(net, i)));
     Ok(done)
 }
@@ -2913,16 +3187,26 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let new = net.putten.len() - 1;
         let len = a.distance(b);
         let between = l.bob_at(t * len, len);
-        let part = |van, naar, bob_van, bob_naar, length, supply| {
+        let whole = net.naam_leiding(i);
+        let part = |van, naar, bob_van, bob_naar, bob_geschat, length, supply| {
             let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, ..Drawn::new(bobs, length) });
-            Leiding { van, naar, bob_van, bob_naar, bestaand: false, end_was_measured: false, drawn, ..l.clone() }
+            Leiding { van, naar, bob_van, bob_naar, bob_geschat, keeps_its_end: false, drawn, ..l.clone() }
         };
-        net.leidingen[i] = part(l.van, new, l.bob_van, between, t * len, net.supply(i));
-        net.leidingen.push(Leiding { end_was_measured: l.end_was_measured, ..part(new, l.naar, between, l.bob_naar, (1.0 - t) * len, between) });
+        let [start_estimated, end_estimated] = l.bob_geschat;
+        net.leidingen[i] = part(l.van, new, l.bob_van, between, [start_estimated, true], t * len, net.supply(i));
+        net.leidingen.push(Leiding { keeps_its_end: l.keeps_its_end, ..part(new, l.naar, between, l.bob_naar, [true, end_estimated], (1.0 - t) * len, between) });
         g.leiding_handles.push(None);
         let auto = g.verhang_auto.get(i).copied().unwrap_or(true);
         g.verhang_auto.push(auto);
-        done.push(t!("put {} ingevoegd", "manhole {} inserted", name));
+        done.push(if l.bestaand {
+            t!(
+                "nieuwe put {} ingevoegd in bestaande leiding {}: beide delen blijven bestaand, met BOB {} en {} aan de einden; de BOB bij {} ({}) is daartussen geschat",
+                "new manhole {} inserted in existing pipe {}: both parts stay existing, with inverts {} and {} at the ends; the invert at {} ({}) is estimated in between",
+                name, whole, known_level(l.bob_van), known_level(l.bob_naar), name, known_level(between)
+            )
+        } else {
+            t!("put {} ingevoegd", "manhole {} inserted", name)
+        });
     }
     let put = match &w.put {
         Some(n) if w.invoegen.is_none() => Some(net.putten.iter().position(|p| p.naam == *n).ok_or_else(|| t!("PUTNR: geen put {} in {}", "PUTNR: no manhole {} in {}", n, net.naam))?),
@@ -2985,7 +3269,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             l.bestaand = false;
         }
         let changed = laid_by(l) != before;
-        l.end_was_measured &= !changed;
+        l.keeps_its_end &= !changed;
         if let Some(drawn) = &mut l.drawn {
             (drawn.named, drawn.lay_again) = (w.leiding.is_some(), changed);
         }
@@ -3006,12 +3290,11 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
     match put {
         Some(p) => {
             if let Some(b) = w.bob {
-                done.extend(fix_invert(net, p, b)?);
+                done.extend(fix_invert(net, p, b, w.leiding.is_some().then_some(&pipes))?);
             }
             let pt = &mut net.putten[p];
             if let Some(z) = w.maaiveld {
                 pt.maaiveld_vast = z.is_some();
-                pt.maaiveld_vervangen &= z.is_none();
                 pt.maaiveld_referentie = HeightReference::default();
                 if z.is_some() {
                     pt.maaiveld = z;
@@ -3100,13 +3383,18 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let (existing, nets): (Vec<Gelezen>, Vec<Gelezen>) = standing.iter().cloned().partition(|g| everything && g.is_surveyed());
     let (untouched, changed): (Vec<Gelezen>, Vec<Gelezen>) = existing.into_iter().partition(|g| g.changes_left_in_the_drawing().is_empty());
     let changed: Vec<String> = changed.iter().map(|g| t!("{} (in de tekening gewijzigd: {})", "{} (changed in the drawing: {})", g.net.naam, g.changes_left_in_the_drawing().join("; "))).collect();
+    let drawn: Vec<String> = standing.iter().filter(|g| everything && g.is_surveyed() && g.drawn_as_existing()).map(|g| g.net.naam.clone()).collect();
     let untouched: Vec<String> = untouched.into_iter().map(|g| g.net.naam).collect();
     let named: Vec<String> = changed.iter().cloned().chain((!untouched.is_empty()).then(|| first_few(&untouched))).collect();
     let left_alone = (!named.is_empty()).then(|| t!(
         "Bestaand riool is niet bijgewerkt: {}. Wil je het toch bijwerken, selecteer het of geef RIOOL=<naam>.",
         "An existing sewer is not updated: {}. To update it all the same, select it or give RIOOL=<name>.",
         named.join("; ")
-    ));
+    ) + &(!drawn.is_empty()).then(|| t!(
+        " Getekend met STATUS=B, telt dus als bestaand en wordt niet opnieuw gelegd: {}. Is het een ontwerp, geef dan RIOOL=<naam> STATUS=N.",
+        " Drawn with STATUS=B, so it counts as existing and is not laid again: {}. If it is a design, give RIOOL=<name> STATUS=N.",
+        first_few(&drawn)
+    )).unwrap_or_default());
     api::note("bestaand_niet_bijgewerkt", changed.into_iter().chain(untouched).collect::<Vec<_>>());
     if let (true, Some(left_alone)) = (nets.is_empty(), &left_alone) {
         return Ok(left_alone.clone());
@@ -3124,8 +3412,19 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     let terrains = Terrains::of(&doc);
     for mut g in chosen {
         progress(t!("{} bijwerken …", "Updating {} …", g.net.naam));
+        if let Err(why) = g.without_doubles() {
+            skipped.push(not_updated(&g.net.naam, &why));
+            continue;
+        }
+        let by_layer = (g.existing_by_layer > 0 && w.status != Some(nlcs::Status::N)).then(|| t!(
+            "{} object(en) op een B-laag tellen als bestaand en worden niet opnieuw gelegd (weer ontwerp: STATUS=N)",
+            "{} object(s) on a B layer count as existing and are not laid again (design again: STATUS=N)",
+            g.existing_by_layer
+        ));
+        let changed = g.changes();
+        let given = w.status.and_then(|status| g.give_status(status));
         let applied = apply(&ctx, &mut g, &w)?;
-        let changes: Vec<String> = g.changes().into_iter().chain(applied).collect();
+        let changes: Vec<String> = changed.into_iter().chain(by_layer).chain(given).chain(applied).collect();
         g.changes.clear();
         g.returned.clear();
         let mut ground = Grond::new(&ctx, &terrains, &g)?;
@@ -3339,19 +3638,22 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         if let Some(g) = put.maaiveld {
             out.put(&frame_t, [ctx.text([x - 1.0 * k, mid(1)], &put.ground_label(g), 1.8, rot, &frame_t, tag)]);
         }
-        let bob_in = (j > 0).then(|| net.leidingen[path[j - 1]].bob_naar).flatten();
-        let bob_out = (j < path.len()).then(|| net.leidingen[path[j]].bob_van).flatten();
+        let arriving = (j > 0).then(|| &net.leidingen[path[j - 1]]);
+        let leaving = (j < path.len()).then(|| &net.leidingen[path[j]]);
+        let (bob_in, bob_out) = (arriving.and_then(|l| l.bob_naar), leaving.and_then(|l| l.bob_van));
+        let level_in = arriving.filter(|_| bob_in.is_some()).map(|l| l.told_levels()[1].clone());
+        let level_out = leaving.filter(|_| bob_out.is_some()).map(|l| l.told_levels()[0].clone());
         match (bob_in, bob_out) {
-            (Some(a), Some(b)) if (a - b).abs() > 0.005 => {
-                out.put(&frame_t, [ctx.text([x - 1.6 * k, mid(2)], &nap(a, 2), 1.8, rot, &frame_t, tag)]);
-                out.put(&frame_t, [ctx.text([x + 2.4 * k, mid(2)], &nap(b, 2), 1.8, rot, &frame_t, tag)]);
+            (Some(a), Some(b)) if (a - b).abs() > 0.005 || arriving.map(|l| l.estimated()[1]) != leaving.map(|l| l.estimated()[0]) => {
+                out.put(&frame_t, [ctx.text([x - 1.6 * k, mid(2)], &level_in.unwrap_or_else(unknown), 1.8, rot, &frame_t, tag)]);
+                out.put(&frame_t, [ctx.text([x + 2.4 * k, mid(2)], &level_out.unwrap_or_else(unknown), 1.8, rot, &frame_t, tag)]);
             }
-            (a, b) => out.put(&frame_t, [ctx.text([x - 1.0 * k, mid(2)], &known_level(a.or(b)), 1.8, rot, &frame_t, tag)]),
+            _ => out.put(&frame_t, [ctx.text([x - 1.0 * k, mid(2)], &level_in.or(level_out).unwrap_or_else(unknown), 1.8, rot, &frame_t, tag)]),
         }
         out.put(&frame_t, [ctx.text([x - 1.0 * k, mid(3)], &dec(st[j], 2), 1.8, rot, &frame_t, tag)]);
         let low = [bob_in, bob_out].into_iter().flatten().reduce(f64::min).or(net.bob_laagst(p));
         if let (Some(low), Some(g)) = (low, put.maaiveld) {
-            let spec = ctx.layer("RI", &put_object(put.stelsel), Element::G)?;
+            let spec = ctx.layer_in(drawn_status(ctx, put.bestaand), "RI", &put_object(put.stelsel), Element::G)?;
             let r = put.straal() * f;
             out.put(&spec, [pl(vec![[x - r, gy(low) - 0.15 * v * f], [x + r, gy(low) - 0.15 * v * f], [x + r, gy(g)], [x - r, gy(g)]], true, &spec)]);
         }
@@ -3361,7 +3663,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         let pl_len = net.lengte(i);
         let (ra, rb) = (net.putten[l.van].straal(), net.putten[l.naar].straal());
         let (sa, sb) = (ra.min(pl_len / 2.0), (pl_len - rb).max(pl_len / 2.0));
-        let spec = ctx.layer("RI", &l.nlcs_object(), Element::G)?;
+        let spec = ctx.layer_in(drawn_status(ctx, l.bestaand), "RI", &l.nlcs_object(), Element::G)?;
         let d = l.d();
         if let (Some(za), Some(zb)) = (l.bob_at(sa, pl_len), l.bob_at(sb, pl_len)) {
             out.put(&spec, [pl(vec![[gx(st[j] + sa), gy(za)], [gx(st[j] + sb), gy(zb)]], false, &spec), pl(vec![[gx(st[j] + sa), gy(za + d)], [gx(st[j] + sb), gy(zb + d)]], false, &spec)]);
@@ -4121,6 +4423,8 @@ impl Subjects {
 }
 
 const MANHOLE: &str = "Inspectieput";
+const MANHOLE_ID: &str = "put_id";
+const MANHOLE_SOURCE: &str = "put_bron";
 
 pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result<XY, String>) -> Result<gwsw::Orox, String> {
     let mut o = gwsw::Orox { app: format!("Open Infra {}", env!("CARGO_PKG_VERSION")), datum: chrono::Local::now().format("%Y-%m-%d").to_string(), stelsels: Vec::new(), putten: Vec::new(), leidingen: Vec::new() };
@@ -4165,7 +4469,7 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
         for (i, p) in net.putten.iter().enumerate() {
             let network = network_with(net, p.stelsel, &p.stelsel_iri).filter(|key| says_its_system(key, MANHOLE, p.stelsel));
             let st = stelsel_of(net, p.stelsel, network, &mut o.stelsels);
-            let depth = p.delivered_ground().zip(net.bob_laagst(i)).map(|(g, b)| ((g - b) * 1000.0).round()).filter(|h| (500.0..=4000.0).contains(h));
+            let depth = p.delivered_ground().zip(net.bob_laagst(i).filter(|_| !net.bob_laagst_is_estimate(i))).map(|(g, b)| ((g - b) * 1000.0).round()).filter(|h| (500.0..=4000.0).contains(h));
             o.putten.push(gwsw::OroxPut {
                 subject: subjects.putten[n][i].clone(),
                 naam: p.gwsw_naam().into(),
@@ -4199,7 +4503,7 @@ pub fn orox_of(nets: &[&Net], subjects: &Subjects, rd: &dyn Fn(Metric) -> Result
                 bob_van: l.bob_van,
                 bob_naar: l.bob_naar,
                 ontwerp: !l.bestaand,
-                geschat: l.bob_geschat.map(|g| l.bestaand && g),
+                geschat: l.estimated(),
             });
         }
     }
@@ -4235,13 +4539,14 @@ fn csv_field(s: &str) -> String {
 
 pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, String>) -> Result<(String, String), String> {
     let mut puts = t!(
-        "Riool;Putnummer;Stelsel;X ({plane});Y ({plane});Maaiveld (m);Afmeting (mm);BOB laagst (m);Diepte (m);Bestaand;Hoogtereferentie;Afstand bij geschat maaiveld (m)\n",
-        "Sewer;Manhole;System;X ({plane});Y ({plane});Ground level (m);Size (mm);Lowest invert (m);Depth (m);Existing;Height reference;Ground estimate distance (m)\n"
+        "Riool;Putnummer;Stelsel;X ({plane});Y ({plane});Maaiveld (m);Afmeting (mm);BOB laagst (m);Diepte (m);Bestaand;Hoogtereferentie;Afstand bij geschat maaiveld (m);Maaiveld uit terrein;BOB laagst geschat\n",
+        "Sewer;Manhole;System;X ({plane});Y ({plane});Ground level (m);Size (mm);Lowest invert (m);Depth (m);Existing;Height reference;Ground estimate distance (m);Ground level from terrain;Lowest invert estimated\n"
     );
     let mut pipes = String::from(tr(
-        "Riool;Leiding;Van;Naar;Stelsel;Materiaal;Diameter (mm);Binnendiameter (mm);Wanddikte (mm);Lengte (m);BOB van (m);BOB naar (m);Verhang;Verhang (1:n);Dekking min (m);Eis dekking (m);Eis verhang;Bestaand;Hoogtereferentie;Vorm;Breedte (mm);Hoogte (mm)\n",
-        "Sewer;Pipe;From;To;System;Material;Diameter (mm);Inner diameter (mm);Wall (mm);Length (m);Invert from (m);Invert to (m);Slope;Slope (1:n);Smallest cover (m);Required cover (m);Required slope;Existing;Height reference;Shape;Width (mm);Height (mm)\n",
+        "Riool;Leiding;Van;Naar;Stelsel;Materiaal;Diameter (mm);Binnendiameter (mm);Wanddikte (mm);Lengte (m);BOB van (m);BOB naar (m);Verhang;Verhang (1:n);Dekking min (m);Eis dekking (m);Eis verhang;Bestaand;Hoogtereferentie;Vorm;Breedte (mm);Hoogte (mm);BOB van geschat;BOB naar geschat\n",
+        "Sewer;Pipe;From;To;System;Material;Diameter (mm);Inner diameter (mm);Wall (mm);Length (m);Invert from (m);Invert to (m);Slope;Slope (1:n);Smallest cover (m);Required cover (m);Required slope;Existing;Height reference;Shape;Width (mm);Height (mm);Invert from estimated;Invert to estimated\n",
     ));
+    let yes_no = |value: bool| if value { tr("ja", "yes") } else { tr("nee", "no") };
     let opt_dec = |v: Option<f64>, n: usize| v.map(|v| dec(v, n)).unwrap_or_default();
     for net in nets {
         let reference = net.references.common().ok().filter(HeightReference::known).map(|r| csv_field(&r.label())).unwrap_or_default();
@@ -4249,7 +4554,7 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
             let q = place(p.xy)?;
             let low = net.bob_laagst(i);
             puts.push_str(&format!(
-                "{};{};{};{};{};{};{};{};{};{};{};{}\n",
+                "{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
                 csv_field(&net.naam),
                 csv_field(&p.naam),
                 p.stelsel.told(),
@@ -4259,15 +4564,17 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
                 p.maat_text(),
                 opt_dec(low, 3),
                 opt_dec(p.maaiveld.zip(low).map(|(g, b)| g - b), 3),
-                if p.bestaand { tr("ja", "yes") } else { tr("nee", "no") },
+                yes_no(p.bestaand),
                 reference,
-                opt_dec(p.maaiveld_schatting_m, 3)
+                opt_dec(p.maaiveld_schatting_m, 3),
+                yes_no(p.maaiveld.is_some() && !p.maaiveld_vast),
+                yes_no(net.bob_laagst_is_estimate(i))
             ));
         }
         for (i, l) in net.leidingen.iter().enumerate() {
             let cover = net.dekking(i).iter().map(|c| c.1).reduce(f64::min).or(l.opgeslagen_dekking);
             pipes.push_str(&format!(
-                "{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
+                "{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
                 csv_field(&net.naam),
                 csv_field(&net.naam_leiding(i)),
                 csv_field(&net.putten[l.van].naam),
@@ -4285,9 +4592,11 @@ pub fn csv_of(nets: &[&Net], plane: &str, place: &dyn Fn(Metric) -> Result<XY, S
                 opt_dec(cover, 3),
                 dec(l.dekking_min, 2),
                 verhang_text(l.verhang_min),
-                if l.bestaand { tr("ja", "yes") } else { tr("nee", "no") },
+                yes_no(l.bestaand),
                 reference,
-                l.vorm.as_ref().map_or(tr("rond;;", "round;;").into(), |v| format!("{};{:.0};{}", csv_field(v.told()), l.dn, v.hoogte.map(|h| format!("{h:.0}")).unwrap_or_default()))
+                l.vorm.as_ref().map_or(tr("rond;;", "round;;").into(), |v| format!("{};{:.0};{}", csv_field(v.told()), l.dn, v.hoogte.map(|h| format!("{h:.0}")).unwrap_or_default())),
+                yes_no(l.estimated()[0]),
+                yes_no(l.estimated()[1])
             ));
         }
     }
@@ -4353,11 +4662,11 @@ pub fn export(opt: &super::CivielOptions, naam: Option<String>, formaat: Option<
             if estimates > 0 {
                 warnings.push(t!("{} — geschat maaiveld weggelaten bij {} put(ten)", "{} — estimated ground omitted for {} manhole(s)", net.naam, estimates));
             }
-            let not_measured: Vec<String> = net.putten.iter().filter(|p| p.maaiveld_vervangen && p.direct_ground().is_some()).map(|p| p.naam.clone()).collect();
+            let not_measured: Vec<String> = net.putten.iter().filter(|p| p.ground_was_not_measured() && p.direct_ground().is_some()).map(|p| p.naam.clone()).collect();
             if !not_measured.is_empty() {
                 warnings.push(t!(
-                    "{} — maaiveld weggelaten bij bestaande put {}: die was gewist, en het maaiveld komt nu uit het terrein; geef het gemeten maaiveld met PUTNR= en MAAIVELD=",
-                    "{} — ground level omitted for existing manhole {}: it was deleted, and its level now comes from the terrain; give the measured one with PUTNR= and MAAIVELD=",
+                    "{} — maaiveld weggelaten bij bestaande put {}: het komt uit het terrein en is daar niet gemeten; geef het gemeten maaiveld met PUTNR= en MAAIVELD=",
+                    "{} — ground level omitted for existing manhole {}: it comes from the terrain and was not measured there; give the measured one with PUTNR= and MAAIVELD=",
                     net.naam,
                     first_few(&not_measured)
                 ));
@@ -5304,17 +5613,19 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             replaced.extend(view.profiles);
         }
         let design = net.putten.iter().filter(|p| !p.bestaand).count() + net.leidingen.iter().filter(|l| !l.bestaand).count();
-        let g = Gelezen::new(net, referentie, auto);
+        let mut g = Gelezen::new(net, referentie, auto);
         let state = if design > 0 { t!(", {} objecten ontwerp", ", {} objects design", design) } else { String::new() };
         let from = if labels.is_empty() { String::new() } else { format!(", {}", labels.join(" + ")) };
         msgs.push(format!("{} ({}{from}{}): {}{}", g.net.naam, s.label(), state, summary(&g.net), if warnings.is_empty() { String::new() } else { t!(" — let op: {}", " — note: {}", warnings.join("; ")) }));
+        for (p, who) in g.net.putten.iter_mut().zip(puts) {
+            p.identity = who;
+        }
         let mut plan = Uit::default();
         draw_plan(&ctx_n, &g.net, &g, opt.point_labels, &mut plan)?;
         plan.mark(|tag| {
             let who = match tag {
-                Tag::Put(i) => puts.get(i),
                 Tag::Leiding(i) => pipes.get(i),
-                Tag::Overig => None,
+                Tag::Put(_) | Tag::Overig => None,
             };
             who.cloned().flatten().map(|(id, source)| crate::identity::kept(id, source.as_deref()))
         });
@@ -5560,6 +5871,55 @@ mod tests {
             assert!(said.contains(&format!("P102-P103 {} / {} → {} / {}", nap(2.352, 3), nap(2.152, 3), nap(deeper[1].0, 3), nap(deeper[1].1, 3))), "{said}");
             let (said, _) = update(Wijziging { put: Some("P103".into()), bob: Some(Some(-4.0)), ..Default::default() });
             assert!(said.contains(&format!("P103-P104 {} / {} → {} / ", nap(deeper[2].0, 3), nap(deeper[2].1, 3), nap(-4.0, 3))), "{said}");
+        });
+    }
+
+    #[test]
+    fn new_work_leaves_an_existing_sewer_where_it_was_measured() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use std::sync::Arc;
+
+        let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 13651, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        bridge::with_command_context(target, None, None, || {
+            let opt = super::super::CivielOptions::default();
+            let ctx = Ctx::new(&opt).unwrap();
+            let mut net = run(3, 50.0, 315.0, Materiaal::Pvc, |_| 5.0);
+            for put in &mut net.putten {
+                put.maaiveld_vast = true;
+            }
+            for put in &mut net.putten[..2] {
+                put.bestaand = true;
+            }
+            net.leidingen[0].bestaand = true;
+            (net.leidingen[0].bob_van, net.leidingen[0].bob_naar) = (Some(3.6), Some(3.41));
+            net.bereken().unwrap();
+            let g = Gelezen::new(net, Referentie::Auto, vec![true; 2]);
+            let mut plan = Uit::default();
+            draw_plan(&ctx, &g.net, &g, true, &mut plan).unwrap();
+            for (spec, entities) in plan.out.layers {
+                let mut doc = drawing.doc.lock().unwrap();
+                doc.layers.add(ocs_plugin_api::host::codec::tables::Layer::new(&spec.name)).unwrap();
+                for mut e in entities {
+                    if let EntityType::LwPolyline(line) = &mut e {
+                        if super::super::data_value(&EntityType::LwPolyline(line.clone()), "leiding").as_deref() == Some("P102-P103") {
+                            line.vertices[0].location.y += 3.0;
+                        }
+                    }
+                    doc.add_entity(e).unwrap();
+                }
+            }
+            let update = |w: Wijziging| {
+                bijwerken(&opt, Some("Riool 1".into()), w, None, &|_| {}).unwrap();
+                lees(&drawing.doc.lock().unwrap(), &ctx).remove(0).net
+            };
+            let joined = update(Wijziging::default());
+            let junction = joined.putten.iter().find(|p| p.naam == "P102").unwrap().xy;
+            assert!(junction.distance(Metric::from_metres([50.0, 0.0])) < 1e-6);
+            let split = update(Wijziging { invoegen: Some([25.0, 0.0]), ..Default::default() });
+            let mut existing: Vec<_> = split.leidingen.iter().filter(|l| l.bestaand).filter_map(Leiding::bobs).collect();
+            existing.sort_by(|a, b| b.0.total_cmp(&a.0));
+            assert_eq!(existing, [(3.6, 3.505), (3.505, 3.41)]);
         });
     }
 

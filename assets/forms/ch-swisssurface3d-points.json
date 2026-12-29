@@ -1,0 +1,165 @@
+{
+  "attribution": "©swisstopo",
+  "check": {
+    "by": "tester-461",
+    "checked": "2026-12-29T09:53:06.585515700+01:00",
+    "digest": "44678c0e7444ad3c",
+    "expect": {
+      "values": [
+        {
+          "equals": 679.0,
+          "id": "2745151 1254113",
+          "property": "height",
+          "tolerance": 0.25
+        },
+        {
+          "equals": 679.6,
+          "id": "2745235 1254139",
+          "property": "height",
+          "tolerance": 0.25
+        },
+        {
+          "equals": 683.32,
+          "id": "2745293 1254207",
+          "property": "height",
+          "tolerance": 0.25
+        }
+      ]
+    },
+    "result": "1113303 objects, 3 pieces of evidence found",
+    "sample": {
+      "area": [
+        2745100,
+        1254100,
+        2745300,
+        1254300
+      ],
+      "crs": "EPSG:2056"
+    }
+  },
+  "countries": [
+    "CH"
+  ],
+  "coverage": {
+    "box": [
+      5.9,
+      45.8,
+      10.5,
+      47.85
+    ]
+  },
+  "crs": "EPSG:2056",
+  "delivery": "points",
+  "filled_by": "agent-points",
+  "find": [
+    {
+      "ask": "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swisssurface3d/items?limit=100&bbox={west},{south},{east},{north}",
+      "extent": "bbox",
+      "link": "assets[].href",
+      "newest": "properties.datetime",
+      "next": "links[rel=next].href",
+      "rows": "features"
+    }
+  ],
+  "form": 1,
+  "id": "ch-swisssurface3d-points",
+  "layers": [
+    {
+      "label": {
+        "en": "Points",
+        "nl": "Punten"
+      },
+      "name": "points"
+    }
+  ],
+  "limits": {},
+  "meaning": {
+    "complete": "unknown",
+    "evidence": {
+      "properties.class": {
+        "at": "page https://www.swisstopo.admin.ch/en/height-model-swisssurface3d",
+        "says": "is classified according to a predefined classification that defines the type of measured objects"
+      },
+      "properties.height": {
+        "at": "page https://www.swisstopo.admin.ch/en/height-model-swisssurface3d",
+        "says": "Each measurement has very accurate X, Y, Z coordinates"
+      },
+      "properties.height.datum": {
+        "at": "page https://www.swisstopo.admin.ch/en/height-model-swisssurface3d",
+        "says": "Coordinates system : LV95 – LN02"
+      }
+    },
+    "identity": "unknown",
+    "position": null,
+    "properties": {
+      "class": {
+        "from": "classification",
+        "map": {
+          "1": "unclassified",
+          "14": "power_line",
+          "15": "power_line",
+          "17": "structure",
+          "2": "ground",
+          "26": "building",
+          "27": "structure",
+          "3": "vegetation",
+          "6": "building",
+          "9": "water"
+        }
+      },
+      "height": {
+        "datum": "EPSG:5728",
+        "geometry": "z",
+        "unit": "m"
+      }
+    }
+  },
+  "name": {
+    "de": "swissSURFACE3D Punktwolke (Schweiz)",
+    "en": "swissSURFACE3D point cloud (Switzerland)",
+    "nl": "swissSURFACE3D-puntenwolk (Zwitserland)"
+  },
+  "note": {
+    "en": "Where the newest measurement is from 2024 or later it is read in parts. Elsewhere each km² is one file, often 50 to 360 MB; above 200 MB together the program asks first.",
+    "nl": "Waar de nieuwste meting van 2024 of later is, wordt die in delen gelezen. Elders is elke km² één bestand, vaak 50 tot 360 MB; boven 200 MB samen vraagt het programma eerst of dat mag."
+  },
+  "provider": "Federal Office of Topography swisstopo",
+  "revision": 1,
+  "subject": "height",
+  "technique": "points",
+  "terms": {
+    "applies": [
+      {
+        "at": "page https://www.swisstopo.admin.ch/en/height-model-swisssurface3d",
+        "says": "swissSURFACE3D models all natural and man-made objects of the surface of Switzerland in the form of a classified point cloud"
+      },
+      {
+        "at": "page https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+        "says": "The free geodata and geoservices of swisstopo may be used, distributed and made accessible"
+      }
+    ],
+    "automated": "unclear",
+    "commercial": "yes",
+    "copies": "yes",
+    "evidence": {
+      "commercial": {
+        "at": "page https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+        "says": "Furthermore, they may be enriched and processed and also used commercially"
+      },
+      "copies": {
+        "at": "page https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+        "says": "The free geodata and geoservices of swisstopo may be used, distributed and made accessible"
+      },
+      "public_sample": {
+        "at": "page https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices",
+        "says": "The free geodata and geoservices of swisstopo may be used, distributed and made accessible"
+      }
+    },
+    "public_sample": "yes",
+    "read": [
+      "https://www.swisstopo.admin.ch/en/height-model-swisssurface3d",
+      "https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices"
+    ]
+  },
+  "url": "https://data.geo.admin.ch/api/stac/v1/collections/ch.swisstopo.swisssurface3d"
+}

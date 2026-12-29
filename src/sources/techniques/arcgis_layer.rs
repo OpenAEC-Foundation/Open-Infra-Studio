@@ -251,6 +251,8 @@ impl Technique for Reader {
         fields.extend(domains.fields());
         Ok(Offered {
             objects_in: None,
+            sheet: None,
+            cell: None,
             name: server.layer.name.clone(),
             title: layer["name"].as_str().unwrap_or_default().to_owned(),
             description: layer["description"].as_str().unwrap_or_default().to_owned(),

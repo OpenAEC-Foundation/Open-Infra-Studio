@@ -124,10 +124,11 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
         "GIS_SOURCE" if text.split_whitespace().any(|w| w.eq_ignore_ascii_case("COVERING")) => return crate::sources::image::list_covering(target, site, reply),
         "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::heights::delivers) => return crate::sources::heights::place(target, site, reply, &a),
         "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::image::delivers) => return crate::sources::image::place(target, site, reply, &a),
+        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::points::delivers) => return crate::sources::points::place(target, site, reply, &a),
         "GIS_SOURCE" => return source(target, site, reply, &a),
         "GIS_ISSUE" => return issue::command(host, &a, target, site, reply),
         "GIS_UPDATE" if a.str("FORM").is_some_and(crate::sources::detail::delivers) => return crate::sources::detail::update(target, site, reply, &a),
-        "GIS_UPDATE" if estimate(&a) => return bridge::with_command_context(target, site, reply, || bridge::error(tr("ESTIMATE= werkt bij GIS_UPDATE alleen voor grond en beelden. Objecten worden bij GIS_UPDATE opgehaald om ze te vergelijken; zonder TAKE= verandert er niets in de tekening. Hoeveel objecten er bij de bron zijn, zegt GIS_SOURCE FORM=… ESTIMATE=yes.", "With GIS_UPDATE, ESTIMATE= works for ground and images only. Objects are fetched by GIS_UPDATE to compare them; without TAKE= nothing changes in the drawing. How many objects the source has, GIS_SOURCE FORM=… ESTIMATE=yes tells."))),
+        "GIS_UPDATE" if estimate(&a) => return bridge::with_command_context(target, site, reply, || bridge::error(tr("ESTIMATE= werkt bij GIS_UPDATE alleen voor grond, beelden en puntenwolken. Objecten worden bij GIS_UPDATE opgehaald om ze te vergelijken; zonder TAKE= verandert er niets in de tekening. Hoeveel objecten er bij de bron zijn, zegt GIS_SOURCE FORM=… ESTIMATE=yes.", "With GIS_UPDATE, ESTIMATE= works for ground, images and point clouds only. Objects are fetched by GIS_UPDATE to compare them; without TAKE= nothing changes in the drawing. How many objects the source has, GIS_SOURCE FORM=… ESTIMATE=yes tells."))),
         "GIS_UPDATE" if a.str("TAKE").or(a.str("OVERNEMEN")).is_none() => return look(target, site, reply, a),
         "GIS_UPDATE" => return bridge::with_command_context(target, site, reply, || answer(update::take(&a))),
         "GIS_THINGS_SECTION" if a.str("LINE").is_none() && reply.is_none() => {
