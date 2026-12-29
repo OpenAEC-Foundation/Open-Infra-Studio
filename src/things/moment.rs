@@ -250,7 +250,7 @@ fn listed_moment(text: &str) -> Option<String> {
 pub(crate) fn list_date(text: &str) -> [Option<String>; 2] {
     let date = date_in_list(text);
     if date.is_empty() {
-        return [Some(String::new()), Some(String::new())];
+        return [None, None];
     }
     let read = |day: &str| CLOCKS.iter().find_map(|clock| by_pattern(&date, &format!("{day}{clock}")));
     if let Some(one) = listed_moment(&date).or_else(|| read("%d-%b-%Y")).or_else(|| read("%Y/%m/%d")) {

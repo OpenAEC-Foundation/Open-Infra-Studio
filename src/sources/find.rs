@@ -33,6 +33,8 @@ pub struct Found {
     pub extent: Option<[f64; 4]>,
     pub crs: Option<String>,
     newest: String,
+    #[serde(default)]
+    margin: [f64; 2],
     row: Json,
     #[serde(skip)]
     filed: Option<String>,
@@ -52,10 +54,21 @@ impl Found {
     fn after(&self, before: &Found) -> Found {
         Found {
             extent: self.extent.or(before.extent),
+            margin: if self.extent.is_some() { self.margin } else { before.margin },
             crs: self.crs.clone().or_else(|| before.crs.clone()),
             newest: if self.newest.is_empty() { before.newest.clone() } else { self.newest.clone() },
             ..self.clone()
         }
+    }
+
+    fn overlaps(&self, other: &Found, area: [f64; 4]) -> bool {
+        let a = self.extent.unwrap_or(EVERYWHERE);
+        let b = other.extent.unwrap_or(EVERYWHERE);
+        (0..2).all(|i| {
+            let from = a[i].max(b[i]);
+            let to = a[i + 2].min(b[i + 2]);
+            from.max(area[i]) < to.min(area[i + 2]) && to - from > self.margin[i] + other.margin[i]
+        })
     }
 
     fn touches(&self, b: [f64; 4]) -> bool {
@@ -222,40 +235,68 @@ fn when(item: &Json) -> String {
     text(said, "datetime").or_else(|| text(said, "end_datetime")).unwrap_or_default()
 }
 
-fn order_dates(found: &mut [Found], area: [f64; 4]) -> bool {
-    if found.len() < 2 { return true }
-    let overlaps = |a: &Found, b: &Found| {
-        let (a, b) = (a.extent.unwrap_or(EVERYWHERE), b.extent.unwrap_or(EVERYWHERE));
-        (0..2).all(|i| area[i].max(a[i]).max(b[i]) < area[i + 2].min(a[i + 2]).min(b[i + 2]))
-    };
-    let mut dates: Vec<_> = found.iter().map(|file| crate::things::moment::list_date(file.dated())).collect();
-    let mut possible = [true, true];
-    for (i, file) in found.iter().enumerate() {
-        if dates[i][0].is_some() != dates[i][1].is_some() && found.iter().any(|other| other.url != file.url && overlaps(file, other)) {
-            for (fits, read) in possible.iter_mut().zip(&dates[i]) { *fits &= read.is_some(); }
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SheetOrder {
+    #[default]
+    AsListed,
+    ByDate,
+    UndatedLast,
+}
+
+impl SheetOrder {
+    pub(super) fn note(self) -> Option<String> {
+        match self {
+            Self::AsListed => None,
+            Self::ByDate => Some(tr("De nieuwste bladen liggen bovenaan, met de einddatum voor een periode.", "The newest sheets come first, using the end date for a period.").to_owned()),
+            Self::UndatedLast => Some(tr("Bladen zonder leesbare datum komen na de gedateerde bladen, in de volgorde van de leverancier.", "Sheets without a readable date come after dated sheets, in the supplier’s order.").to_owned()),
         }
     }
-    let month_first = usize::from(possible == [false, true]);
-    let uncertain = possible[0] == possible[1];
-    for date in &mut dates {
-        if let [Some(one), None] | [None, Some(one)] = date {
-            *date = [Some(one.clone()), Some(one.clone())];
+}
+
+fn projected(b: [f64; 4], through: &Transformer) -> Option<([f64; 4], [f64; 2])> {
+    let extent = envelope(b, through).ok()?;
+    let corner = through.probe([b[0], b[1]]).ok()?;
+    let along = [through.probe([b[0], b[3]]).ok()?, through.probe([b[2], b[1]]).ok()?];
+    let margin = [0, 1].map(|i| {
+        let size = extent[i + 2] - extent[i];
+        let skew = (corner[i] - along[i][i]).abs();
+        (skew + size * 1e-5).min(size * 0.25)
+    });
+    Some((extent, margin))
+}
+
+fn order_dates(found: &mut [Found], area: [f64; 4]) -> Option<SheetOrder> {
+    let mut formats = [true, true];
+    let dates: Vec<_> = found.iter().map(|file| {
+        let [day, month] = crate::things::moment::list_date(file.dated());
+        if day.is_some() || month.is_some() {
+            formats[0] &= day.is_some();
+            formats[1] &= month.is_some();
         }
-    }
+        match (day, month) {
+            (Some(day), Some(month)) => [day, month],
+            (Some(one), None) | (None, Some(one)) => [one.clone(), one],
+            _ => Default::default(),
+        }
+    }).collect();
+    let first = usize::from(formats == [false, true]);
+    let mut order = SheetOrder::AsListed;
     for (i, file) in found.iter().enumerate() {
+        if dates[i][first].is_empty() {
+            order = SheetOrder::UndatedLast;
+            continue;
+        }
         for j in 0..i {
-            if !overlaps(file, &found[j]) { continue }
-            let order = |at: usize| Some(dates[i][at].as_ref()?.cmp(dates[j][at].as_ref()?));
-            let both_missing = file.dated().is_empty() && found[j].dated().is_empty();
-            if both_missing || order(month_first).is_none() || uncertain && order(0) != order(1) {
-                return false;
-            }
+            if dates[j][first].is_empty() || !file.overlaps(&found[j], area) { continue }
+            let compare = |at: usize| dates[i][at].cmp(&dates[j][at]);
+            if formats[0] == formats[1] && compare(0) != compare(1) { return None }
+            if compare(first) != file.dated().cmp(found[j].dated()) { order = order.max(SheetOrder::ByDate); }
         }
     }
-    for (file, date) in found.iter_mut().zip(&mut dates) {
-        file.newest = date[month_first].take().unwrap_or_default();
+    for (file, mut date) in found.iter_mut().zip(dates) {
+        file.newest = std::mem::take(&mut date[first]);
     }
-    true
+    Some(order)
 }
 
 fn too_many(count: usize) -> Fault {
@@ -355,7 +396,9 @@ impl Look {
         http::joined(base, written.trim())
     }
 
-    fn found(&self, row: &Json, base: &str, extent: Option<[f64; 4]>, is_one_of_many: bool) -> Result<Option<Found>, Fault> {
+    fn found(&self, row: &Json, base: &str, bounds: Option<([f64; 4], [f64; 2])>, is_one_of_many: bool) -> Result<Option<Found>, Fault> {
+        let (extent, margin) = bounds.unzip();
+        let margin = margin.unwrap_or_default();
         let Some(url) = self.link(row, base) else { return Ok(None) };
         let newest = match &self.item {
             Some(_) => when(row),
@@ -370,7 +413,7 @@ impl Look {
         let filed = http::is_signed(&url).then(|| {
             if is_one_of_many { format!("{}#{}", http::without_the_signature(&url), short(&format!("{extent:?}{}", without_signed_links(row)))) } else { String::new() }
         });
-        Ok(Some(Found { url, extent, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null }, otherwise: Vec::new() }))
+        Ok(Some(Found { url, extent, margin, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null }, otherwise: Vec::new() }))
     }
 
     fn in_answer(&self, json: &Json, base: &str, own: &str, unlinked: &mut Option<Fault>) -> Result<Vec<Found>, Fault> {
@@ -400,9 +443,9 @@ impl Look {
         for row in &passing {
             let extent = match self.step.extent.as_deref().zip(through.as_ref()) {
                 Some((path, through)) => match extent_in(row, path) {
-                    Some(extent) => match envelope(extent, through) {
-                        Ok(extent) => Some(extent),
-                        Err(_) => continue,
+                    Some(extent) => match projected(extent, through) {
+                        Some(sheet) => Some(sheet),
+                        None => continue,
                     },
                     None if self.item.is_some() => continue,
                     None => return Err(self.says("extent", format!("«{path}» · {} {}", tr("geen west, zuid, oost, noord en geen vlak; een rij bevat", "no west, south, east, north and no outline; a row holds"), fields_of(row)))),
@@ -522,7 +565,7 @@ impl Look {
                 let through = Transformer::new(form.crs.as_deref().unwrap_or(session.crs()), own)?;
                 for row in part.features.iter().filter(|row| kept(&form, &layer.name, row)) {
                     let outline = bounds(&row["geometry"]).map(|e| if session.north_first() { [e[1], e[0], e[3], e[2]] } else { e });
-                    let Some(extent) = outline.and_then(|e| envelope(e, &through).ok()) else { continue };
+                    let Some(extent) = outline.and_then(|e| projected(e, &through)) else { continue };
                     match self.found(&row["properties"], address, Some(extent), true)? {
                         Some(sheet) => found.push(sheet),
                         None => unlinked = Some(self.no_link(&row["properties"])),
@@ -660,21 +703,24 @@ impl Finder {
             }
             found = next;
         }
-        if let Some(look) = self.looks.iter().rev().find(|look| look.step.newest.is_some()) {
+        let by_date = self.looks.iter().rev().find(|look| look.step.newest.is_some());
+        if let Some(look) = by_date {
             let mut urls = HashSet::new();
             found.retain(|file| urls.insert(file.url.clone()));
             if found.len() > MOST { return Err(too_many(found.len())) }
-            if !order_dates(&mut found, b) {
-                if let Some(unclear) = &look.step.unclear_in_draft {
-                    let _ = unclear.set(());
-                    for file in &mut found { file.newest.clear(); }
-                } else {
-                    return Err(look.says("newest", tr("De datums van twee overlappende bladen in dit gebied geven geen duidelijke volgorde. Kies een veld met een eenduidige datum of een jaar.", "The dates of two overlapping sheets in this area do not give a clear order. Choose a field with an unambiguous date or year.")));
-                }
+            if let Some(order) = order_dates(&mut found, b) {
+                server.sheet_order.set(server.sheet_order.get().max(order));
+            } else if let Some(unclear) = &look.step.unclear_in_draft {
+                let _ = unclear.set(());
+                for file in &mut found { file.newest.clear(); }
+            } else {
+                return Err(look.says("newest", tr("De datums van twee overlappende bladen in dit gebied geven geen duidelijke volgorde. Kies een veld met een eenduidige datum of een jaar.", "The dates of two overlapping sheets in this area do not give a clear order. Choose a field with an unambiguous date or year.")));
             }
         }
         let elsewhere = |found: &Found| found.crs.as_deref().map(crs::normalize).filter(|its| *its != self.crs);
-        found.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| elsewhere(a).cmp(&elsewhere(b))));
+        found.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| {
+            if by_date.is_some() && a.newest.is_empty() { std::cmp::Ordering::Equal } else { elsewhere(a).cmp(&elsewhere(b)) }
+        }));
         let mut named = HashSet::new();
         found.retain(|found| named.insert(found.url.clone()));
         if found.len() > MOST {
