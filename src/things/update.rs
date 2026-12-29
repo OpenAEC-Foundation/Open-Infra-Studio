@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use serde::Serialize;
@@ -95,6 +95,7 @@ impl Item {
 struct Group {
     form: Form,
     file: Option<crate::gis::http::Place>,
+    file_modified: Option<u128>,
     layer: String,
     crs: String,
     position: String,
@@ -802,6 +803,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
     let (file, unchecked) = file.unzip();
     let mut drawn = copies::Drawn { kinds: std::mem::take(&mut here.kinds), forms: std::mem::take(&mut here.forms), unreadable_forms: here.unreadable_forms.clone() };
     let by_name = if wanted.is_none() { crate::sources::detail::updated_by_name() } else { None };
+    let mut warnings = BTreeSet::new();
     let mut notes: Vec<String> = unchecked.flatten().into_iter().chain(by_name).collect();
     let mut source_notes = Vec::new();
     let mut named = |id: &str, layer: &str| -> Option<Result<Form, String>> {
@@ -874,6 +876,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             }
             let opened = open(&form);
             let file = own_file::selected(&form);
+            let file_modified = file.as_ref().and_then(own_file::modified);
             notes.extend(own_file::said(&form).filter(|said| !notes.contains(said)));
             let mut features: Vec<Json> = Vec::new();
             let mut seen_text: HashSet<String> = HashSet::new();
@@ -1283,8 +1286,13 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 notes.push(format!("{form_id}: {}: {}: {}{}", tr("nieuw bij de bron maar zonder deel binnen het gebied, dus niet geplaatst", "new at the source but with no part inside the area, so not placed"), objects(beyond.len()), names.join("; "), if beyond.len() > names.len() { " …" } else { "" }));
                 items.retain(|it| !(it.what == What::New && it.new.is_some_and(|j| beyond.contains(&j))));
             }
+            if items.iter().any(|it| matches!(it.what, What::New | What::Changed | What::Gone))
+                && file_modified.is_some_and(|time| headers.iter().filter_map(|h| h.file_modified).any(|used| used.saturating_sub(time) > Duration::from_secs(2).as_nanos()))
+            {
+                warnings.insert(format!("{form_id} · {}", tr("Dit bestand heeft een eerdere wijzigingsdatum dan het bestand waarmee deze objecten zijn bijgewerkt. Controleer de versie voordat je wijzigingen overneemt.", "This file has an earlier modification time than the file used for these objects. Check the version before taking changes.")));
+            }
             let features = kept_features.into_iter().map(|feature| form.only_what_is_read(layer, feature)).collect();
-            Ok(Some(Group { form, file, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some() }))
+            Ok(Some(Group { form, file, file_modified, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some() }))
         })();
         if cancelled() {
             return Err(place::cancelled_text());
@@ -1303,7 +1311,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
     if groups.is_empty() {
         return Err(format!("{} · {}", wanted.unwrap_or_default(), tr("geen objecten uit dit formulier in de tekening", "no objects from this form in the drawing")));
     }
-    let (mut json, text) = report(&here, &groups, &notes, started.elapsed().as_millis() as u64);
+    let (mut json, text) = report(&here, &groups, &warnings, &notes, started.elapsed().as_millis() as u64);
     json["timings"] = json!(timings);
     json["says"] = json!(text);
     LOOKED.keep(&target, content, Look { asked, frame: Frame::of(&site, here.unit_factor), groups });
@@ -1546,7 +1554,7 @@ fn item_says(here: &Here, it: &Item) -> String {
     line
 }
 
-fn report(here: &Here, groups: &[Group], notes: &[String], ms: u64) -> (Json, String) {
+fn report(here: &Here, groups: &[Group], warnings: &BTreeSet<String>, notes: &[String], ms: u64) -> (Json, String) {
     let count = |w: What| groups.iter().flat_map(|g| &g.items).filter(|i| i.what == w).count();
     let renewed = groups.iter().flat_map(|g| &g.items).filter(|i| i.renewed).count();
     let (new, changed, gone) = (count(What::New), count(What::Changed) - renewed, count(What::Gone));
@@ -1559,6 +1567,7 @@ fn report(here: &Here, groups: &[Group], notes: &[String], ms: u64) -> (Json, St
         head.push_str(&format!("; {} {}", tr("nieuwe meetwaarden bij", "new measured values at"), objects(renewed)));
     }
     let mut lines = vec![head];
+    lines.extend(warnings.iter().cloned());
     let mut shown = 0;
     for only_readings in [false, true] {
         for it in groups.iter().flat_map(|g| &g.items).filter(|it| it.renewed == only_readings) {
@@ -1602,7 +1611,7 @@ fn report(here: &Here, groups: &[Group], notes: &[String], ms: u64) -> (Json, St
             "delivered": g.things.len(),
             "items": g.items.iter().map(|it| item_json(here, it)).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "notes": notes,
+        "notes": warnings.iter().chain(notes).collect::<Vec<_>>(),
         "ms": ms,
     });
     (json, lines.join("\n"))
@@ -2228,6 +2237,7 @@ fn take_over(first: &FirstLook<Look>, a: &Args) -> Result<(Json, String), String
             updated: g.updated.clone().unwrap_or_default(),
             said: originals::Said::of(g.form.meaning(&g.layer)),
             layer: g.layer.clone(),
+            file_modified: g.file_modified,
             project_area: g.for_the_project.iter().find(|(areas, _)| areas == bounds).map(|(_, project)| project.clone()).unwrap_or_default(),
         };
         puts.push((store.clone(), originals::header(&header)));
@@ -2401,7 +2411,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         }
         let feature = form.only_what_is_read(&layer, feature);
-        let g = Group { form: form.clone(), file: None, layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false };
+        let g = Group { form: form.clone(), file: None, file_modified: header.file_modified, layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
         let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &Borders::new(&site, here.unit_factor), view)?;
