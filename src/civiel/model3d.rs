@@ -1450,7 +1450,11 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     let model = citygml::read_file(
         path,
         &|crs| {
-            let to = drawing(given.as_deref().or(crs).unwrap_or(&site.crs))?;
+            let source = match given.as_deref() {
+                Some(code) => code,
+                None => crs.map_err(|said| said.question(&crate::bridge::file_name(path), opt.typed.as_deref(), &site.crs))?.unwrap_or(&site.crs),
+            };
+            let to = drawing(source)?;
             Ok(Box::new(move |o: &citygml::CityObject| o.surfaces.iter().flat_map(|(_, r)| r.iter().flatten()).any(|p| to([p[0], p[1]]).is_some_and(|q| crate::gis::vector::inside(q, area)))))
         },
         progress,

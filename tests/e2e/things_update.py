@@ -808,6 +808,37 @@ class AllPipes(Arcgis):
         return super().answer(replay, base, path, {**query, "where": "1=1"})
 
 
+def a_row_that_lost_its_position_is_not_gone(root):
+    things_on()
+    settings(root)
+    rows = {str(n): (4.833777 + n / 10_000, 45.751498) for n in range(1, 5)}
+    table = root / "trees.csv"
+
+    def supplied(rows):
+        table.write_text("id,longitude,latitude\n" + "".join(f"{tree},{x},{y}\n" for tree, (x, y) in rows))
+    form = promised({"form": 1, "id": "own-trees", "revision": 1, "name": {"en": "Own trees"}, "attribution": "Invented test data", "subject": "vegetation", "technique": "file", "url": table.name, "own_file": True,
+                     "crs": "EPSG:4326", "layers": [{"name": "trees"}], "delivery": "objects", "meaning": {}}, kind="tree", identifier=["id"], status={"all": "existing"}, identity="stable_across_deliveries", complete="yes")
+    path = root / "own-trees.json"
+    path.write_text(json.dumps(form))
+    supplied(rows.items())
+    with drawing(root) as (send, command):
+        command(AREAS["lyon-trees"]["site"], "site", part=None)
+        place(command, path)
+
+        def updated(name, rows):
+            supplied(rows)
+            looked = command(f"GIS_UPDATE FORM={path}", name, part="things", wait=180)
+            command(f"GIS_UPDATE FORM={path} TAKE=all", f"take-{name}", part="things", wait=180)
+            return {i["source"]: i["what"] for g in looked["forms"] for i in g["items"]}, set(originals_by_source(inspect_things(command, f"after-{name}")))
+        rest = [(tree, at) for tree, at in rows.items() if tree in "34"]
+        found = updated("unplaced", [("1", ("", rows["1"][1])), ("2", rows["2"]), *rest])
+        assert found == ({}, set("1234")), ("a row that is still in the file keeps its object, also without a position", found)
+        found = updated("unnamed", [("", ("", "")), ("2", rows["2"]), *rest])
+        assert found == ({}, set("1234")), ("a row without a position and without an identifier may be any object", found)
+        found = updated("removed", [("1", rows["1"]), *rest])
+        assert found == ({"2": "gone"}, set("134")), ("a row that is taken out of the file is gone", found)
+
+
 def pipe(pid, a, b, up, down):
     return {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [a, b]}, "properties": {
         "WwPipeID": pid, "ServiceStatus": "In Service", "Type": "Gravity", "DiameterDescription": "225", "Construction": "PVC", "UpstreamInvert": 10.0,
@@ -843,7 +874,7 @@ SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pi
              two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, trees_moved_over_the_edge_are_followed, a_failed_question_calls_no_tree_gone,
              a_tree_is_followed_after_its_identifier_field_was_renamed, two_of_three_trees_moved_far, an_identifier_is_asked_for_with_the_values_the_drawing_keeps,
              every_tree_shifted_is_told_from_trees_that_moved, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source,
-             a_drawn_table_counts_a_tree_gone_at_the_source)
+             a_drawn_table_counts_a_tree_gone_at_the_source, a_row_that_lost_its_position_is_not_gone)
 
 
 if __name__ == "__main__":

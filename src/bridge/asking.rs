@@ -86,6 +86,7 @@ fn when_sent_twice(req: &PluginRequest) -> SentTwice {
         | Q::ReadRecord { .. } | Q::ReadXRecord { .. } | Q::ReadXRecords { .. } | Q::ListXRecords { .. } | Q::ListXRecordsWithEntries { .. }
         | Q::GetEntitiesBatch { .. } | Q::QueryEntities { .. } | Q::GetSelection | Q::EntityGrips { .. } | Q::SampleParametric { .. }
         | Q::PluginClassInstanceProperties { .. } | Q::ValidateParametricChain { .. } | Q::PanelSnapshot { .. } | Q::Xrefs | Q::PlotMediaNames { .. } => SentTwice::Reads,
+        Q::OpInvoke { request } if super::operations::writes_nothing(request) => SentTwice::Reads,
         Q::CloseDocumentViewV4 { .. } | Q::BumpGeometry | Q::SetDirty | Q::SetSelection { .. } | Q::SetSystemVariable { .. }
         | Q::RegisterPanel { .. } | Q::UpdatePanel { .. } | Q::UpdatePanelValues { .. } | Q::RefreshPanelTable { .. }
         | Q::SetStatusText { .. } | Q::SetRibbonEnabled { .. } => SentTwice::LeavesTheSame,

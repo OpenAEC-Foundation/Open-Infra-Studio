@@ -880,6 +880,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let mut features: Vec<Json> = Vec::new();
             let mut seen_text: HashSet<String> = HashSet::new();
             let (mut complete, mut crs_new, mut stored, mut at, mut updated) = (true, String::new(), None, String::new(), None);
+            let (mut without_position, mut nameless_without_position) = (BTreeSet::new(), false);
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
@@ -894,6 +895,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     }
                 }
                 complete &= delivery.complete;
+                without_position.extend(delivery.identifiers_without_position().cloned());
+                nameless_without_position |= delivery.has_nameless_rows_without_position();
                 for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
@@ -1029,7 +1032,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             }
             notes.extend(outcome.without_start().into_iter().map(|(why, count)| format!("{form_id}: {}", why.says(count))));
             notes.extend(outcome.left_without_area().into_iter().map(|said| format!("{form_id}: {said}")));
-            let unreadable: HashMap<&str, &str> = outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str()))).collect();
+            let unplaced = without_position.iter().map(|id| (id.as_str(), tr("zonder positie", "without a position")));
+            let unreadable: HashMap<&str, &str> = unplaced.chain(outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str())))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();
             let left_ids: HashSet<String> = left_ids.into_iter().flatten().collect();
@@ -1131,7 +1135,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if !complete {
                 why_not.push(tr("het antwoord van de bron was niet compleet", "the source's answer was not complete"));
             }
-            if unnamed > 0 {
+            if unnamed > 0 || nameless_without_position {
                 why_not.push(tr("de bron leverde objecten die niet te lezen zijn en geen kenmerk hebben", "the source delivered objects that cannot be read and have no identifier"));
             }
             if untraced.is_some() {

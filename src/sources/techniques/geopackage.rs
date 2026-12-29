@@ -40,6 +40,7 @@ impl From<Fault> for Stop {
 pub struct Table {
     pub name: String,
     pub crs: Option<String>,
+    unread: Option<files::Unresolved>,
     geometry: String,
     updated: Option<String>,
     pub extent: Option<[f64; 4]>,
@@ -175,7 +176,7 @@ impl<'a> Book<'a> {
     fn tables(&self) -> Result<Vec<Table>, Fault> {
         let listed = self.once(|db| Ok(files::gpkg_tables(db)))??;
         self.ask(&listed, |db, (name, geometry, srs)| {
-            let crs = files::gpkg_crs(db, *srs);
+            let system = files::gpkg_crs(db, *srs);
             db.query_row("SELECT * FROM gpkg_contents WHERE table_name = ?1", [name], |row| {
                 let text = |column: &str| row.get::<_, Option<String>>(column).ok().flatten().filter(|t| !t.trim().is_empty());
                 let side = |column: &str| row.get::<_, Option<f64>>(column).ok().flatten();
@@ -183,7 +184,8 @@ impl<'a> Book<'a> {
                 Ok(Table {
                     name: name.clone(),
                     geometry: geometry.clone(),
-                    crs,
+                    crs: system.as_ref().ok().cloned().flatten(),
+                    unread: system.err(),
                     updated: text("last_change").and_then(|t| date(&Json::String(t))),
                     extent: sides.and_then(|s| s.try_into().ok()),
                     said: ["identifier", "description"].into_iter().filter_map(text).filter(|t| t != name).collect::<Vec<_>>().join("\n"),
@@ -352,6 +354,9 @@ impl<'a> Package<'a> {
         if indexed.missing > 0 && (indexed.none || self.may_come_whole) {
             return unfit(tr("de ruimtelijke index noemt niet alle objecten van deze laag; daarom moet het hele bestand gelezen worden", "the spatial index does not name all objects of this layer; so the whole file has to be read"));
         }
+        if let (None, Some(said)) = (&self.server.form.crs, &table.unread) {
+            return Err(Fault::Failed(files::unread_warning(&table.name, said)).into());
+        }
         let crs = self.server.form.crs.clone().or_else(|| table.crs.clone()).ok_or_else(|| Fault::Failed(file::names_no_crs(&table.name)))?;
         crate::gis::crs::ensure(&crs).map_err(Fault::Failed)?;
         Ok(RemoteLayer { server: self.server, url: self.url.clone(), book: self.book.clone(), table, crs, not_indexed: indexed.missing, nowhere: Nowhere::default() })
@@ -404,7 +409,7 @@ impl RemoteLayer<'_> {
             for feature in self.book.rows(&self.table, next)? {
                 let around = bounds(&feature["geometry"]);
                 if around.is_none() {
-                    nowhere.see(&feature);
+                    nowhere.see(self.server, &feature);
                 }
                 if meets(around, area) {
                     features.push(feature);
@@ -412,7 +417,7 @@ impl RemoteLayer<'_> {
             }
             read += next.len();
         }
-        nowhere.rows += self.not_indexed;
+        nowhere.unread(self.not_indexed);
         self.nowhere = nowhere;
         let all = read == ids.len();
         Ok(Part { matched: Some(if all { features.len() } else { ids.len() } as u64), end: if all { End::All } else { End::Capped }, features })
@@ -453,7 +458,7 @@ impl Session for RemoteLayer<'_> {
     }
 
     fn notes(&self) -> Vec<Note> {
-        [Note::ReadParts { release: Some(file::file_name(&self.url)), bytes: self.read_bytes() }].into_iter().chain(self.nowhere.note(self.server)).collect()
+        [Note::ReadParts { release: Some(file::file_name(&self.url)), bytes: self.read_bytes() }].into_iter().chain(self.nowhere.note()).collect()
     }
 
     fn updated(&self) -> Option<String> {

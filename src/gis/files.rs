@@ -5,7 +5,7 @@ use serde_json::{value::RawValue, Map, Value};
 
 use crate::lang::tr;
 
-use super::{crs::XY, shapefile_text};
+use super::{crs::{self, XY}, shapefile_text};
 
 type P3 = [f64; 3];
 use super::vector::{self, Feature};
@@ -47,11 +47,25 @@ pub(crate) fn metres_once(crs: Option<String>) -> impl Fn() -> Result<bool, Stri
     }
 }
 
+pub(crate) type Statement = Result<Option<String>, Unresolved>;
+
 impl FileData {
+    fn with_system(mut self, stated: Statement) -> Self {
+        match stated {
+            Ok(code) => self.crs = code,
+            Err(said) => self.unread_crs = Some(said),
+        }
+        self
+    }
+
+    pub(crate) fn needs_system(&self, chosen: Option<&str>) -> Option<&Unresolved> {
+        self.unread_crs.as_ref().filter(|_| chosen.is_none_or(|s| s.trim().is_empty()))
+    }
+
     pub fn system_is_known(&self) -> bool {
         match self.format {
             "CSV" => false,
-            "GeoJSON" => self.crs.is_some() || self.source_crs.is_some(),
+            "GeoJSON" => self.crs.is_some() || self.source_crs.as_deref() == Some("EPSG:4326"),
             _ => self.crs.is_some(),
         }
     }
@@ -83,6 +97,32 @@ pub(crate) fn report(message: String, warnings: &[String]) -> String {
 
 pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
     read_in(path, layer, Source::default())
+}
+
+pub(crate) fn geojson_default(bounds: Option<[f64; 4]>, project: Option<(&str, [f64; 4])>) -> Statement {
+    let Some([x0, y0, x1, y1]) = bounds else { return Ok(Some("EPSG:4326".into())) };
+    let fits = |area| vector::inside([x0, y0], area) && vector::inside([x1, y1], area);
+    if fits([-180.0, -90.0, 180.0, 90.0]) {
+        return Ok(Some("EPSG:4326".into()));
+    }
+    if let Some((code, _)) = project.filter(|(code, area)| !crs::is_geographic(code) && fits(*area)) {
+        return Ok(Some(code.to_owned()));
+    }
+    Err(Unresolved { outside_degrees: true, ..Default::default() })
+}
+
+pub(crate) fn read_for_project(path: &Path, layer: Option<&str>, chosen: Option<&str>, site: &super::site::Site) -> Result<FileData, String> {
+    let mut data = read_in(path, layer, Source { chosen, fallback: Some(&site.crs) })?;
+    if data.format == "GeoJSON" && data.source_crs.is_some() {
+        match geojson_default(data.bounds(), Some((&site.crs, site.bbox()))) {
+            Ok(code) => data.source_crs = code,
+            Err(said) => {
+                data.source_crs = None;
+                data.unread_crs = Some(said);
+            }
+        }
+    }
+    Ok(data)
 }
 
 pub fn read_in(path: &Path, layer: Option<&str>, source: Source) -> Result<FileData, String> {
@@ -139,16 +179,29 @@ fn wfs_1_1(root: roxmltree::Node) -> bool {
     root.has_attribute("numberOfFeatures") || root.has_attribute("timeStamp")
 }
 
-fn names_axis_order(srs_name: &str, wfs_1_1: bool) -> bool {
-    let name = srs_name.trim().to_ascii_lowercase();
-    name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/") || (wfs_1_1 && name.starts_with("epsg:"))
+fn north_first(srs_name: &str, wfs_1_1: bool) -> bool {
+    let name = srs_name.trim().trim_end_matches('/').to_ascii_uppercase();
+    let stated = crate::sources::techniques::wfs::names_axis_order(&name) || (wfs_1_1 && name.starts_with("EPSG:"));
+    stated && horizontal_name(&name).is_some_and(crs::northing_first)
+}
+
+fn horizontal_name(name: &str) -> Option<&str> {
+    if let Some(pair) = name.strip_prefix("URN:OGC:DEF:CRS,CRS:") {
+        let Some((plan, height)) = pair.split_once(",CRS:") else { return (!pair.contains(',')).then_some(pair) };
+        return crs::is_vertical(&epsg_from_name(height)?).then_some(plan);
+    }
+    Some(name.split_once('+').filter(|(_, height)| height.bytes().all(|c| c.is_ascii_digit())).map_or(name, |(plan, _)| plan))
 }
 
 pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
-    let name = name.trim().to_ascii_uppercase();
+    let name = name.trim().trim_end_matches('/').to_ascii_uppercase();
+    let name = horizontal_name(&name)?;
     let last = name.rsplit([':', '/', '#']).next()?;
-    if last == "CRS84" || name == "CRS:84" {
+    if matches!(last, "CRS84" | "CRS84H") || name == "CRS:84" {
         return Some("EPSG:4326".into());
+    }
+    if name.split([':', '/']).any(|s| s == "ESRI") && !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(format!("ESRI:{last}"));
     }
     let legacy = name.rsplit_once('#').is_some_and(|(head, _)| head.rsplit('/').next() == Some("EPSG.XML"));
     (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) && (legacy || name.split([':', '/', '#']).any(|s| s == "EPSG")))
@@ -173,12 +226,24 @@ fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
 pub struct Unresolved {
     pub name: String,
     pub metres_per_unit: Option<f64>,
+    outside_degrees: bool,
 }
 
 impl Unresolved {
     pub(crate) fn named(name: Option<String>, metres_per_unit: Option<f64>) -> Unresolved {
-        let name = name.unwrap_or_else(|| tr("een eigen stelsel zonder naam", "an own system without a name").to_owned());
-        Unresolved { name, metres_per_unit }
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| tr("een eigen stelsel zonder naam", "an own system without a name").to_owned());
+        Unresolved { name, metres_per_unit, outside_degrees: false }
+    }
+
+    pub(crate) fn reason(&self, file: &str) -> String {
+        if self.outside_degrees {
+            return format!("{file}: {}", tr("de coördinaten kunnen geen lengte- en breedtegraden zijn en passen niet in het projectgebied.", "the coordinates cannot be longitude and latitude and do not fit the project area."));
+        }
+        crate::lang::tr_format!("{}: het coördinatenstelsel «{}» is niet herkend.", "{}: the coordinate system «{}» is not recognised.", file, self.name)
+    }
+
+    pub(crate) fn question(&self, file: &str, typed: Option<&str>, project: &str) -> String {
+        format!("{} {}.{}", unread_warning(file, self), tr("of zet de code achter het bestand: EPSG:code", "or put its code behind the file: EPSG:code"), self.if_it_is_the_project(typed, project))
     }
 
     pub(crate) fn if_it_is_the_project(&self, typed: Option<&str>, project: &str) -> String {
@@ -216,8 +281,27 @@ pub(crate) fn system_said(wkt: &str) -> Option<Unresolved> {
     Some(Unresolved::named(name, super::wkt::metres_per_unit(wkt)))
 }
 
-pub(crate) fn unread_warning(format: &str, said: &Unresolved) -> String {
-    format!("{format}: .prj «{}» {}", said.name, tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
+pub(crate) fn unread_warning(file: &str, said: &Unresolved) -> String {
+    format!("{} {}", said.reason(file), tr("Kies het bronstelsel", "Choose the source system"))
+}
+
+pub(crate) fn named_system(name: &str) -> Statement {
+    let name = name.trim();
+    let code = match name.to_ascii_uppercase().as_str() {
+        "RD" | "RIJKSDRIEHOEK" | "RIJKSDRIEHOEKSSTELSEL" | "NETHERLANDS-RDNEW" => Some("EPSG:28992".into()),
+        "RD/NAP" => Some("EPSG:7415".into()),
+        "URN:ADV:CRS:DE_DHHN2016_NH" => Some("EPSG:7837".into()),
+        _ if name.contains('[') => crs_from_wkt(name),
+        _ => epsg_from_name(name)
+            .or_else(|| crs::code_for_name(name))
+            .or_else(|| super::geodata::epsg_from_definition(name))
+            .or_else(|| super::citygml::adv_system(name)),
+    };
+    match code.as_deref() {
+        Some(code) if crs::known(code).is_some() => Ok(Some(code.to_owned())),
+        _ if name.contains('[') => system_said(name).map_or(Ok(None), Err),
+        _ => Err(Unresolved::named(Some(name.to_owned()), None)),
+    }
 }
 
 pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
@@ -259,10 +343,25 @@ pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
     found.or(stated)
 }
 
-pub(crate) fn geojson_crs(v: &Value) -> (Option<String>, Option<String>) {
-    match v.get("crs") {
-        None => (None, Some("EPSG:4326".into())),
-        Some(c) => (c["properties"]["name"].as_str().and_then(epsg_from_name), None),
+pub(crate) fn geojson_system(member: &Value) -> Statement {
+    let properties = &member["properties"];
+    if let Some(name) = member.as_str().or_else(|| properties["name"].as_str()).or_else(|| properties["href"].as_str()) {
+        return named_system(name);
+    }
+    if member["type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("EPSG")) {
+        let code = &properties["code"];
+        if let Some(number) = code.as_u64().map(|n| n.to_string()).or_else(|| code.as_str().map(str::to_owned)) {
+            return named_system(&format!("EPSG:{number}"));
+        }
+    }
+    Err(Unresolved::named(None, None))
+}
+
+pub(crate) fn geojson_crs(v: &Value) -> FileData {
+    let data = FileData { format: "GeoJSON", ..Default::default() };
+    match v.get("crs").filter(|c| !c.is_null()) {
+        None => FileData { source_crs: Some("EPSG:4326".into()), ..data },
+        Some(member) => data.with_system(geojson_system(member)),
     }
 }
 
@@ -324,12 +423,11 @@ pub fn geojson(bytes: &[u8]) -> Result<FileData, String> {
             without_restore_fields(&mut f.props, &Map::new());
         }
     }
-    let (crs, source_crs) = geojson_crs(&head);
     let mut warnings = Vec::new();
     if vector::more_results(&head, features.len()) {
         warnings.push(tr("Dit bestand bevat een deel van de resultaten.", "This file contains part of the results.").to_owned());
     }
-    Ok(FileData { format: "GeoJSON", features, crs, source_crs, warnings, ..Default::default() })
+    Ok(FileData { features, warnings, ..geojson_crs(&head) })
 }
 
 fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, Value>) {
@@ -348,10 +446,6 @@ fn without_restore_fields(props: &mut Map<String, Value>, renamed: &Map<String, 
 pub fn shapefile(path: &Path) -> Result<FileData, String> {
     use shapefile::{PolygonRing, Shape};
     let mut reader = shapefile_text::open(path).map_err(|e| format!("Shapefile {}: {e}", path.display()))?;
-    let (crs, unread_crs) = match prj_beside(path) {
-        Ok(crs) => (crs, None),
-        Err(name) => (None, Some(name)),
-    };
     let text = shapefile_text::Text::of(path);
     let warnings = text.assumed.clone().into_iter().collect();
     let mut features = Vec::new();
@@ -377,7 +471,7 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
         }
         features.push(f);
     }
-    Ok(FileData { format: "Shapefile", features, crs, warnings, unread_crs, ..Default::default() })
+    Ok(FileData { format: "Shapefile", features, warnings, ..Default::default() }.with_system(prj_beside(path)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -539,12 +633,30 @@ pub fn gpkg_tables(db: &rusqlite::Connection) -> Result<Vec<(String, String, i64
     rows.filter(readable).collect::<rusqlite::Result<_>>().map_err(err)
 }
 
-pub fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Option<String> {
-    gpkg_epsg(db, srs)
-        .or_else(|| {
-            db.query_row("SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |r| r.get::<_, String>(0)).ok().and_then(|w| crs_from_wkt(&w))
-        })
-        .or_else(|| (srs > 0).then(|| format!("EPSG:{srs}")))
+pub(crate) fn gpkg_crs(db: &rusqlite::Connection, srs: i64) -> Statement {
+    if matches!(srs, -1 | 0) {
+        return Ok(None);
+    }
+    let authority = gpkg_epsg(db, srs);
+    if authority.as_deref().is_some_and(|code| crs::known(code).is_some()) {
+        return Ok(authority);
+    }
+    let (name, definitions) = db.query_row("SELECT * FROM gpkg_spatial_ref_sys WHERE srs_id = ?1", [srs], |row| {
+        let text = |column: &str| row.get::<_, String>(column).ok().filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("undefined"));
+        Ok((text("srs_name"), [text("definition_12_063"), text("definition")]))
+    }).unwrap_or_default();
+    for wkt in definitions.iter().flatten() {
+        if let Some(code) = crs_from_wkt(wkt).filter(|code| crs::known(code).is_some()) {
+            return Ok(Some(code));
+        }
+    }
+    let wkt = definitions.iter().flatten().next();
+    let unit = wkt.and_then(|w| super::wkt::metres_per_unit(w));
+    if let Some(code) = name.as_deref().and_then(crs::code_for_name).filter(|code| unit.is_none_or(|m| crs::counts_in(code, m))) {
+        return Ok(Some(code));
+    }
+    let label = name.or_else(|| wkt.and_then(|w| super::wkt::identity(w)?.into_iter().next()?.name)).or(authority).unwrap_or_else(|| format!("srs_id {srs}"));
+    Err(Unresolved::named(Some(label), unit))
 }
 
 pub fn gpkg_epsg(db: &rusqlite::Connection, srs: i64) -> Option<String> {
@@ -568,7 +680,7 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
         None if tables.is_empty() => return Err("GeoPackage: no feature layers".into()),
         None => tables.clone(),
     };
-    let crs = gpkg_crs(&db, chosen[0].2);
+    let system = gpkg_crs(&db, chosen[0].2);
     let marker: Option<Value> = db
         .query_row("SELECT metadata FROM gpkg_metadata WHERE md_standard_uri = ?1 ORDER BY id LIMIT 1", [crate::geoexport::MARKER_URI], |r| r.get::<_, String>(0))
         .ok()
@@ -578,14 +690,14 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
     let mut warnings = Vec::new();
     let mut skipped = 0;
     for (table, geom_col, srs) in &chosen {
-        let table_crs = gpkg_crs(&db, *srs);
-        if table_crs != crs {
+        let table_crs = if *srs == chosen[0].2 { system.clone() } else { gpkg_crs(&db, *srs) };
+        if *srs != chosen[0].2 && (system.is_err() || table_crs != system) {
             warnings.push(format!(
                 "GeoPackage: {} {table} {}: {} ({}); {}",
                 tr("laag", "layer"),
                 tr("overgeslagen", "skipped"),
                 tr("ander coördinatenstelsel", "another coordinate system"),
-                table_crs.as_deref().unwrap_or("?"),
+                table_crs.as_ref().map_or_else(|said| said.name.as_str(), |c| c.as_deref().unwrap_or("?")),
                 tr("kies die laag apart", "choose that layer on its own")
             ));
             continue;
@@ -633,7 +745,7 @@ pub fn geopackage(path: &Path, layer: Option<&str>) -> Result<FileData, String> 
             features.push(f);
         }
     }
-    Ok(FileData { format: "GeoPackage", features, crs, layers, warnings, skipped, ..Default::default() })
+    Ok(FileData { format: "GeoPackage", features, layers, warnings, skipped, ..Default::default() }.with_system(system))
 }
 
 fn shapefile_areas(f: &mut Feature, rings: impl Iterator<Item = (bool, Vec<XY>)>) {
@@ -817,7 +929,7 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
     super::gml_curve::curve(root, &|n| gml_coords(n, doc.wfs_1_1), &resolve, doc.metres)
 }
 
-fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> bool {
+pub(super) fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> Option<bool> {
     let order = |n: roxmltree::Node| {
         if let Some(labels) = n.attribute("axisLabels") {
             let labels = labels.to_ascii_lowercase();
@@ -828,18 +940,18 @@ fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> bool {
                 _ => {}
             }
         }
-        n.attribute("srsName").map(|name| names_axis_order(name, wfs_1_1) && super::crs::northing_first(name))
+        n.attribute("srsName").map(|name| north_first(name, wfs_1_1))
     };
     node.ancestors().find_map(|n| {
         order(n).or_else(|| {
             let bounds = n.children().find(|c| c.is_element() && c.tag_name().name() == "boundedBy")?;
             bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope").and_then(order)
         })
-    }).unwrap_or(false)
+    })
 }
 
 fn gml_east_north(node: roxmltree::Node, wfs_1_1: bool, points: Vec<XY>) -> Vec<XY> {
-    if gml_northing_first(node, wfs_1_1) {
+    if gml_northing_first(node, wfs_1_1).unwrap_or(false) {
         points.into_iter().map(|p| [p[1], p[0]]).collect()
     } else {
         points
@@ -896,6 +1008,54 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
     Ok(recognized)
 }
 
+pub(crate) fn xml_system(xml: &str) -> Result<(Option<String>, bool), Unresolved> {
+    use quick_xml::{events::Event, Reader};
+    let mut reader = Reader::from_str(xml);
+    let mut names = Vec::new();
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if let Some(attr) = tag.attributes().flatten().find(|a| a.key.as_ref() == b"srsName") {
+                    let name = attr.decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder()).map_err(|_| Unresolved::named(None, None))?;
+                    if names.last().map(String::as_str) != Some(name.as_ref()) {
+                        names.push(name.into_owned());
+                    }
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    gml_system(names.iter().map(String::as_str))
+}
+
+fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Result<(Option<String>, bool), Unresolved> {
+    let mut seen = std::collections::HashSet::new();
+    let mut system: Option<String> = None;
+    let mut vertical = None;
+    let mut north = false;
+    for name in names.filter(|name| seen.insert(*name)) {
+        let Some(code) = named_system(name)? else { continue };
+        if crs::is_vertical(&code) {
+            vertical = Some(name);
+            continue;
+        }
+        if let Some(first) = &system {
+            if crs::without_height(first) != crs::without_height(&code) {
+                let unit = crs::metres_per_unit(first).map(|m| if crs::counts_in(&code, m) { m } else { f64::NAN });
+                return Err(Unresolved::named(Some(format!("{first}, {code}")), unit));
+            }
+        } else {
+            north = north_first(name, false);
+            system = Some(code);
+        }
+    }
+    if let (None, Some(name)) = (&system, vertical) {
+        return Err(Unresolved::named(Some(name.to_owned()), None));
+    }
+    Ok((system, north))
+}
+
 pub fn gml(text: &str) -> Result<FileData, String> {
     gml_in(text, Source::default())
 }
@@ -904,15 +1064,18 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     if super::planning::gml::is_imro(text) { return Ok(super::planning::gml::parse_in(text, source)?.file_data()); }
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
-    let srs_name = doc.descendants().find_map(|n| n.attribute("srsName"));
-    let crs = srs_name.and_then(epsg_from_name);
+    let names = doc.descendants().filter_map(|n| n.attribute("srsName"));
+    let system = gml_system(names).map(|(code, _)| code);
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
             ids.entry(id.value()).and_modify(|e| *e = None).or_insert(Some(n));
         }
     }
-    let source_crs = source.resolve(crs.as_deref());
+    let source_crs = match &system {
+        Ok(code) => source.resolve(code.as_deref()),
+        Err(_) => source.chosen.map(crs::normalize),
+    };
     let metres = metres_once(source_crs.clone());
     let curves = GmlDoc { wfs_1_1: wfs_1_1(root), ids, metres: &metres };
     let members: Vec<roxmltree::Node> = root
@@ -959,7 +1122,7 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
         }
     }
     let skipped = warnings.len();
-    Ok(FileData { format: "GML", features, crs, warnings, skipped, source_crs, ..Default::default() })
+    Ok(FileData { format: "GML", features, warnings, skipped, source_crs, ..Default::default() }.with_system(system))
 }
 
 struct CsvRecord {
@@ -1851,6 +2014,7 @@ mod tests {
     fn gpkg_layer_in_another_crs_is_left_out_of_all_layers_with_a_warning() {
         let path = mixed_layer_gpkg("other-crs", &WKB_POINT);
         let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("INSERT INTO gpkg_spatial_ref_sys VALUES (4326,'EPSG',4326)", []).unwrap();
         db.execute("UPDATE gpkg_geometry_columns SET srs_id = 4326 WHERE table_name = 'b_good'", []).unwrap();
         drop(db);
         let data = read(&path, None).unwrap();

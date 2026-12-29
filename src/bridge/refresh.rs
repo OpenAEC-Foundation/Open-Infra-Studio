@@ -2,6 +2,7 @@ use super::*;
 use crate::gis::vector::{clip_area, clip_line};
 use crate::object_data::{BUILDING_APP, PART_APP};
 use crate::things::views::beneath;
+use ocs_plugin_api::host::codec::entities::RasterImage;
 use std::mem::Discriminant;
 
 #[derive(Clone, Debug, Default)]
@@ -375,6 +376,10 @@ impl Earlier {
             old.mine = old.reshaped() || old.relayered();
             Some(old)
         }).collect())
+    }
+
+    fn is_a_picture_where_it_was_placed(&self) -> bool {
+        self.drawn_on.is_some() && matches!(self.now, EntityType::RasterImage(_)) && print_as_placed(&self.now) == self.print
     }
 
     fn reshaped(&self) -> bool {
@@ -891,7 +896,8 @@ impl<'a> Rule<'a> {
     }
 
     fn settle(&mut self, at: usize, new: usize) {
-        (self.old[at], self.new[new]) = match self.earlier[at].mine {
+        let old = &self.earlier[at];
+        (self.old[at], self.new[new]) = match old.mine && !old.is_a_picture_where_it_was_placed() {
             true => (Old::Yours, New::Stands),
             false => (Old::Replaced, New::Drawn),
         };
@@ -1070,6 +1076,17 @@ impl<'a> Rule<'a> {
     }
 }
 
+pub(super) fn print_as_placed(entity: &EntityType) -> u64 {
+    let EntityType::RasterImage(picture) = entity else { return geometry_print(entity) };
+    let mut picture = picture.clone();
+    as_bright_as(&RasterImage::default(), &mut picture);
+    geometry_print(&EntityType::RasterImage(picture))
+}
+
+fn as_bright_as(former: &RasterImage, picture: &mut RasterImage) {
+    (picture.brightness, picture.contrast) = (former.brightness, former.contrast);
+}
+
 fn brought_up_to_date(now: &EntityType, arriving: &EntityType) -> Option<EntityType> {
     let mut arriving = arriving.clone();
     crate::civiel::heights::keep_declared(now, &mut arriving);
@@ -1107,6 +1124,7 @@ pub(crate) struct Refreshed {
     pub(crate) uncertain: BTreeMap<String, usize>,
     pub(crate) incomplete: bool,
     pub(crate) older_maps: usize,
+    pub(crate) pictures_moved_to: BTreeSet<String>,
     pub(crate) unrecorded: BTreeMap<String, usize>,
     pub(crate) beside: Option<f64>,
     pub(crate) changed_beside_yours: Vec<String>,
@@ -1147,6 +1165,7 @@ impl Refreshed {
         self.without_contact_details += other.without_contact_details;
         self.incomplete |= other.incomplete;
         self.older_maps += other.older_maps;
+        self.pictures_moved_to.extend(other.pictures_moved_to);
         for (removal, count) in other.unrecorded {
             *self.unrecorded.entry(removal).or_default() += count;
         }
@@ -1231,6 +1250,11 @@ impl Refreshed {
                 "Ze staan allemaal {apart} naast dezelfde objecten van nu; waarschijnlijk zijn ze eerder met een andere omzetting geplaatst. Haal de oude import weg met GIS_IMPORT_REMOVE.",
                 "They all stand {apart} beside the same objects of now; they were probably placed earlier by another conversion. Take the old import out with GIS_IMPORT_REMOVE."
             ));
+        }
+        if !self.pictures_moved_to.is_empty() {
+            let layers = self.pictures_moved_to.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+            told.push(' ');
+            told.push_str(&tr_format!("Het beeld ligt weer op uw laag {layers}.", "The image is on your layer {layers} again."));
         }
         if self.older_maps > 0 {
             told.push(' ');
@@ -1440,6 +1464,16 @@ impl ImportLayers {
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 
+    fn move_to(&mut self, own_layers: &HashMap<Handle, String>) -> Result<(), String> {
+        self.unlock(own_layers.values().cloned())?;
+        let pictures = entities(&own_layers.keys().copied().collect::<Vec<_>>())?.into_iter().flatten().map(|mut picture| {
+            let common = picture.common_mut();
+            common.layer.clone_from(&own_layers[&common.handle]);
+            picture
+        });
+        update_entities(&self.label, pictures.collect()).map(drop)
+    }
+
     fn refresh_entities(&mut self, mut entities: Vec<EntityType>, delivery: &Delivery, rollback_label: Option<&str>) -> Result<Refreshed, String> {
         let source = self.group.as_deref().unwrap_or_default().trim().to_owned();
         let judged = Judged::of(&source, &entities, delivery)?;
@@ -1452,6 +1486,18 @@ impl ImportLayers {
             if let Some(now) = stands.and_then(|handle| now.get(&handle)) {
                 crate::civiel::heights::keep_declared(now, entity);
             }
+        }
+        let mut own_layers = Vec::new();
+        for ((entity, _), stands) in entities.iter_mut().zip(&judged.decision.new).zip(&judged.decision.stands).filter(|((_, new), _)| **new != New::Stands) {
+            let mut own_layer = None;
+            if let EntityType::RasterImage(picture) = entity {
+                let former = stands.and_then(|handle| judged.earlier.iter().find(|old| old.handle() == handle));
+                own_layer = former.filter(|old| old.is_a_picture_where_it_was_placed() && old.relayered()).map(|old| old.now.common().layer.clone());
+                if let Some(EntityType::RasterImage(former)) = former.map(|old| &old.now) {
+                    as_bright_as(former, picture);
+                }
+            }
+            own_layers.push(own_layer);
         }
         let standing: Vec<Option<&EntityType>> = judged.decision.new.iter().zip(&judged.decision.stands).map(|(new, stands)| now.get(&(*stands).filter(|_| *new == New::Stands)?).copied()).collect();
         crate::identity::join_standing(&mut entities, &standing, now.values().copied());
@@ -1468,8 +1514,14 @@ impl ImportLayers {
         if !new.is_empty() || !originals.is_empty() {
             refreshed.drawn = self.replace_originals(&originals, |layers| layers.write_entities_inner(new, rollback_label))?;
         }
+        let own_layers: HashMap<Handle, String> = refreshed.drawn.iter().copied().zip(own_layers).filter_map(|(drawn, layer)| Some((drawn, layer?))).collect();
+        if !own_layers.is_empty() {
+            self.move_to(&own_layers)?;
+            refreshed.pictures_moved_to = own_layers.into_values().collect();
+        }
         let mut drawn = refreshed.drawn.iter().copied();
         refreshed.placed = decision.new.iter().zip(&decision.stands).filter_map(|(new, stands)| if *new == New::Stands { *stands } else { drawn.next() }).collect();
+        crate::read_back::stands(&refreshed.placed);
         refreshed.updated = updates.len();
         let looks: HashMap<Handle, String> = updates.iter().map(|entity| (entity.common().handle, Look::of(entity).written())).collect();
         if !updates.is_empty() {

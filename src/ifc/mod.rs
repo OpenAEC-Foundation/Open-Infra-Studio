@@ -493,6 +493,11 @@ fn sewer_props(layer: &str, d: &Data) -> Data {
             out.push((name.to_string(), v));
         }
     }
+    for (name, key) in [("InvertLevelStartEstimated", "bob_van_geschat"), ("InvertLevelEndEstimated", "bob_naar_geschat"), ("BottomLevelEstimated", "bob_laagst_geschat")] {
+        if get(d, key) == Some("ja") {
+            out.push((name.to_string(), "TRUE".into()));
+        }
+    }
     if out.iter().any(|(k, _)| k.starts_with("InvertLevel") || k == "BottomLevel" || (k == "GroundLevel" && get(d, "rol") == Some("put"))) { out } else { Data::new() }
 }
 

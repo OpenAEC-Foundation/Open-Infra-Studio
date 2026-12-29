@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::citygml::{corners, epsg, theme_of, CityModel, CityObject, Part, Rings, Whole, Wholes};
+use super::citygml::{corners, theme_of, CityModel, CityObject, Part, Rings, Whole, Wholes};
 
 #[derive(Deserialize, Default)]
 struct Transform {
@@ -25,16 +25,28 @@ struct Doc<'a> {
     vertices: Vec<[f64; 3]>,
 }
 
-pub fn crs_of(text: &str) -> Option<String> {
-    if let Some(i) = text.find("\"referenceSystem\"") {
-        let rest = &text[i + 17..];
-        let a = rest.find('"')? + 1;
-        let b = rest[a..].find('"')?;
-        return epsg(&rest[a..a + b]);
+pub(crate) fn crs_of(text: &str) -> super::files::Statement {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Header {
+        metadata: Value,
+        #[serde(rename = "referenceSystem")]
+        reference: Option<String>,
+        epsg: Value,
     }
-    let i = text.find("\"epsg\"")?;
-    let digits: String = text[i + 6..].chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
-    epsg(&format!("EPSG:{digits}"))
+    let mut reader = serde_json::Deserializer::from_str(text);
+    let header = Header::deserialize(&mut reader).map_err(|_| super::files::Unresolved::named(None, None))?;
+    let code = if let Some(reference) = header.metadata.get("referenceSystem") {
+        super::files::named_system(reference.as_str().unwrap_or_default())?
+    } else if let Some(reference) = header.reference {
+        super::files::named_system(&reference)?
+    } else if let Some(epsg) = header.metadata.get("epsg").or_else(|| (!header.epsg.is_null()).then_some(&header.epsg)) {
+        let number = epsg.as_str().map(str::to_owned).unwrap_or_else(|| epsg.to_string());
+        super::files::named_system(&format!("EPSG:{number}"))?
+    } else {
+        None
+    };
+    Ok(code.map(|c| super::crs::without_height(&c)))
 }
 
 fn part_of(t: &str) -> Part {
@@ -215,12 +227,12 @@ pub fn wholes(text: &str) -> Result<Wholes, String> {
     let header: Value = lines.next().and_then(|first| serde_json::from_str(first).ok()).unwrap_or_default();
     if header["type"] == "CityJSON" && lines.clone().next().is_some() {
         let features: Vec<Value> = lines.map(|line| serde_json::from_str(line).unwrap_or_default()).collect();
-        return Ok(Wholes { crs: crs_of(text), ..wholes_of_a_page(&serde_json::json!({"features": features}), &header)? });
+        return wholes_of_a_page(&serde_json::json!({"features": features}), &header);
     }
     let mut doc: Doc = serde_json::from_str(text).map_err(|e| format!("CityJSON: {e}"))?;
     let transform = doc.transform.take();
     apply(&transform, &mut doc.vertices);
-    let mut out = Wholes { crs: crs_of(text), ..Wholes::default() };
+    let mut out = Wholes::default();
     read_wholes(&doc, &mut out);
     Ok(out)
 }
@@ -247,7 +259,12 @@ fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dy
 }
 
 pub fn parse_with(text: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    let mut model = CityModel { crs: crs_of(text), ..Default::default() };
+    let crs = crs_of(text).map_err(|said| super::files::unread_warning("CityJSON", &said))?;
+    parse_in(text, crs, keep, progress)
+}
+
+pub(super) fn parse_in(text: &str, crs: Option<String>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+    let mut model = CityModel { crs, ..Default::default() };
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
     let (header_line, first) = lines.next().ok_or(crate::lang::tr("CityJSON: leeg bestand", "CityJSON: empty file"))?;
     let seq = serde_json::from_str::<Value>(first).is_ok_and(|v| v["type"] == "CityJSON") && lines.clone().next().is_some();
@@ -315,7 +332,7 @@ mod tests {
         }
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cityjson/building.city.jsonl");
         let model = super::super::citygml::read_file(&path, &|crs| {
-            assert_eq!(crs, Some("EPSG:2056"));
+            assert_eq!(crs, Ok(Some("EPSG:2056")));
             Ok(Box::new(|_| true))
         }, &|_| {}).unwrap();
         assert_eq!(model.objects.len(), 1);

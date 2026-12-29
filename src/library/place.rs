@@ -5,7 +5,6 @@ use ocs_plugin_api::host::codec::{
     Circle, Color, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3,
 };
 use ocs_plugin_api::host::{CommandStep, InteractiveCommand, PreviewWire, TableOperation};
-use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
 use super::draw::{self, Shape, View};
 use super::Vehicle;
@@ -16,23 +15,6 @@ use crate::pointing;
 
 pub fn layer() -> &'static str {
     tr("OI-VOERTUIGEN", "OI-VEHICLES")
-}
-
-fn request(req: PluginRequest) -> Result<PluginResponse, String> {
-    let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
-    match t.sender.request(req) {
-        Ok(PluginResponse::Error(e)) => Err(e),
-        Ok(r) => Ok(r),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-fn table(op: TableOperation) -> Result<(), String> {
-    match request(PluginRequest::TableOperation { operation: op })? {
-        PluginResponse::TableResult(Ok(_)) => Ok(()),
-        PluginResponse::TableResult(Err(e)) => Err(e),
-        other => Err(format!("{other:?}")),
-    }
 }
 
 fn entities(shapes: &[Shape], scale: f64) -> Vec<EntityType> {
@@ -78,7 +60,7 @@ fn define(v: &Vehicle, name: String, shapes: impl FnOnce() -> Vec<Shape>) -> Res
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
     let description = format!("{} — {} ({})", v.name_en, v.dimensions(), if v.standard.is_empty() { "Open Infra" } else { &v.standard });
     let handles = bridge::add_entities_handles(&format!("Open Infra: {name}"), entities(&shapes(), t.unit_factor))?;
-    table(TableOperation::BlockCreate { name: name.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
+    bridge::change_table(TableOperation::BlockCreate { name: name.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
     Ok(name)
 }
 

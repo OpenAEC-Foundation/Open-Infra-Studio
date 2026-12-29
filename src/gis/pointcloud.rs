@@ -569,10 +569,11 @@ fn e57_system(path: &Path) -> Result<Option<String>, Unresolved> {
     }
 }
 
-pub fn stated_height_unit(path: &Path) -> Option<Stated> {
+pub(crate) fn height_unit(path: &Path, site: &super::site::Site, crs: &str) -> super::crs::HeightUnit {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "e57" { return super::crs::HeightUnit::e57(crs); }
     let own = matches!(ext.as_str(), "las" | "laz").then(|| open_las(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
-    super::units::known_first(own, || super::files::prj_height_unit(path))
+    site.height_unit(super::units::known_first(own, || super::files::prj_height_unit(path)), crs)
 }
 
 fn las_sample(p: las::Point, height_unit: f64) -> Sample {
@@ -669,7 +670,7 @@ pub(crate) fn las_height_unit(header: &las::Header) -> Option<Stated> {
     super::rasterbestand::stated_height_unit(&geokeys(header))
 }
 
-pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_unit: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
+pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, crs: &str, height_unit: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut pass = Pass::default();
@@ -711,10 +712,11 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_uni
     if !known.contains(&ext.as_str()) {
         return Err(format!("{name}: {}", crate::lang::tr("geen puntenwolkformaat (LAS, LAZ, E57, PLY, PTS, XYZ)", "not a point cloud format (LAS, LAZ, E57, PLY, PTS, XYZ)")));
     }
+    let plan_unit = if ext == "e57" { super::crs::plane_unit_in_metres(crs) } else { 1.0 };
     let mut stop = false;
     let r = pointcloud_core::visit_points(path, &mut |p: pointcloud_core::Point| {
         pass.read += 1;
-        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0), withheld: false };
+        let s = Sample { xyz: [p.xyz[0] / plan_unit, p.xyz[1] / plan_unit, p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0), withheld: false };
         if !visit(&s) {
             stop = true;
             return Err(pointcloud_core::LoadError::Cancelled);
@@ -1239,7 +1241,7 @@ mod tests {
 
     fn collect(path: &Path) -> Vec<Sample> {
         let mut v = Vec::new();
-        stream_file(path, None, 0.0, 1.0, &|_| {}, &mut |s| {
+        stream_file(path, None, 0.0, "", 1.0, &|_| {}, &mut |s| {
             v.push(*s);
             true
         })
@@ -1272,7 +1274,7 @@ mod tests {
         assert!(is_point_file(&xyz) && is_point_file(&ply) && is_point_file(&txt) && !is_point_file(&csv));
         assert_eq!(collect(&txt).len(), 2);
         let mut n = 0;
-        let pass = stream_file(&ply, None, 0.0, 1.0, &|_| {}, &mut |_| {
+        let pass = stream_file(&ply, None, 0.0, "", 1.0, &|_| {}, &mut |_| {
             n += 1;
             n < 2
         })
@@ -1309,7 +1311,7 @@ mod tests {
         assert!(is_copc(&copc));
         let read = |area: Option<[f64; 4]>, spacing: f64| {
             let mut found = Vec::new();
-            stream_file(&copc, area, spacing, 1.0, &|_| {}, &mut |s| {
+            stream_file(&copc, area, spacing, "", 1.0, &|_| {}, &mut |s| {
                 found.push(s.xyz);
                 true
             })
