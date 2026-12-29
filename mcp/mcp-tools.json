@@ -868,7 +868,7 @@
   "name": "infra_civ_length_profile"
  },
  {
-  "description": "Design profile from either PVIs [station, height] or a line drawn in a long section. The line must lie in the specified alignment’s long section.",
+  "description": "Give exactly one of pvis (station and height pairs) or line (a drawing handle). The line must lie in the specified alignment’s long section.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -878,7 +878,8 @@
     },
     "line": {
      "type": "string",
-     "description": "Handle of a line, polyline or feature line (hex); empty = the selection or points"
+     "minLength": 1,
+     "description": "Hex handle of a straight line or a lightweight 2D polyline with straight segments in the long section. Omit when giving pvis."
     },
     "pvis": {
      "type": "array",

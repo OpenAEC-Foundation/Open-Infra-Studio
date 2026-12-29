@@ -733,8 +733,8 @@ def t_length_profile(a):
     return OCS.run(f"CIV_LONG_PROFILE {_kv(AS=a.get('axis'), PLAATS=a.get('at') and _pt(a['at']), STAP=a.get('step'), OVERHOGING=a.get('exaggeration'))}")
 
 
-@tool("civ_design_profile", "Design profile from either PVIs [station, height] or a line drawn in a long section. The line must lie in the specified alignment’s long section.",
-      {"axis": AXIS, "line": LINE, "pvis": {"type": "array", "items": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2}}, "curve_length": NUM})
+@tool("civ_design_profile", "Give exactly one of pvis (station and height pairs) or line (a drawing handle). The line must lie in the specified alignment’s long section.",
+      {"axis": AXIS, "line": {"type": "string", "minLength": 1, "description": "Hex handle of a straight line or a lightweight 2D polyline with straight segments in the long section. Omit when giving pvis."}, "pvis": {"type": "array", "items": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2}}, "curve_length": NUM})
 def t_design(a):
     if bool(a.get("line")) == bool(a.get("pvis")):
         raise ValueError("Give either line or pvis.")

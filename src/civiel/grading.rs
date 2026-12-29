@@ -1005,6 +1005,7 @@ pub fn feature_line(opt: &super::CivielOptions, mut input: LineInput, req: Featu
     let n = line.pts.len();
     let name = input.name.clone();
     let (mut laid_on, mut other_ground) = (UNRECORDED_GROUND, None);
+    let mut fixed = Vec::new();
     let (pts, source): (Vec<P3>, String) = match &req.heights {
         Heights::Surface(c) => {
             progress(tr("Hoogtes van het oppervlak…", "Heights from the surface…").into());
@@ -1029,7 +1030,13 @@ pub fn feature_line(opt: &super::CivielOptions, mut input: LineInput, req: Featu
             (line.pts.iter().zip(z).map(|(p, z)| [p[0], p[1], z]).collect(), tf!("beginpeil {} m, hellingen {} %", "start level {} m, grades {} %", lvl(*start), g.iter().map(|v| pct(*v)).collect::<Vec<_>>().join("; ")))
         }
         Heights::Levels(raw) => {
-            let lv: Vec<Option<f64>> = parse_levels(raw, n)?.into_iter().map(|z| z.map(|z| z * f)).collect();
+            let mut lv = parse_levels(raw, n)?;
+            for (i, z) in lv.iter_mut().enumerate() {
+                if let Some(level) = z {
+                    fixed.push(("vast_peil", format!("{}:{level}", i + 1)));
+                    *level *= f;
+                }
+            }
             let z = by_levels(&line.pts, &lv)?;
             (line.pts.iter().zip(z).map(|(p, z)| [p[0], p[1], z]).collect(), tr("vaste peilen", "fixed levels").into())
         }
@@ -1049,12 +1056,13 @@ pub fn feature_line(opt: &super::CivielOptions, mut input: LineInput, req: Featu
         Heights::Levels(_) => "PEILEN".into(),
         Heights::Own => "EIGEN".into(),
     };
-    data.values.extend(input.data(&ctx, req.step, &[("hoogte", mode)]).values);
+    fixed.push(("hoogte", mode));
+    data.values.extend(input.data(&ctx, req.step, &fixed).values);
     let mut out = Out::default();
     out.put(&spec, [poly3(&pts, line.closed, &spec, ctx.k, Some(&data))]);
     let labels = feature_labels(&ctx, &pts, line.closed, &spec_t);
     out.put(&spec_t, labels);
-    let run = super::rerun::key("kantlijn", &format!("{}:{name}", opt.nlcs.status.code()));
+    let run = super::rerun::key("kantlijn-status", &format!("{}:{name}", opt.nlcs.status.code()));
     let earlier = |mut earlier: Vec<Handle>| {
         if let Some(h) = input.previous.filter(|_| earlier.is_empty()) {
             let key = api::handle_text(h);
@@ -1643,6 +1651,9 @@ fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, 
     if args.str("HELLING").is_some() || args.str("START").is_some() || mode.as_deref() == Some("HELLING") {
         kept.insert("START".into(), (old.pts[0][2] / f).to_string());
         kept.insert("HELLING".into(), grades(&old.pts, false).iter().map(f64::to_string).collect::<Vec<_>>().join(";"));
+    } else if mode.as_deref() == Some("PEILEN") && crate::object_data::value(e, "vast_peil").is_some() {
+        let levels = crate::object_data::fields(e).filter_map(|(k, v)| (k == "vast_peil").then_some(v)).collect::<Vec<_>>();
+        kept.insert("PEILEN".into(), levels.join(";"));
     } else if mode.as_deref() == Some("EIGEN") {
         kept.insert("HOOGTE".into(), "EIGEN".into());
     } else if let Some(surface @ ("N" | "B")) = mode.as_deref() {
@@ -2089,9 +2100,10 @@ pub fn slope(opt: &super::CivielOptions, input: LineInput, req: SlopeRequest, pr
     let terrains = super::levering::Terrains::of(&doc);
     let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
     let mut edge = line.pts.clone();
-    let how = if line.has_z && !(input.own_edge && req.level.is_some()) {
+    let edge_level = req.level.filter(|_| !line.has_z || input.own_edge);
+    let how = if line.has_z && edge_level.is_none() {
         tr("hoogtes van de lijn", "heights of the line").to_string()
-    } else if let Some(z) = req.level {
+    } else if let Some(z) = edge_level {
         for p in edge.iter_mut() {
             p[2] = z * f;
         }
@@ -2118,7 +2130,7 @@ pub fn slope(opt: &super::CivielOptions, input: LineInput, req: SlopeRequest, pr
         ("grading", name.clone()),
         ("samenvoegen", req.join.to_string()),
         ("soort", "talud".into()),
-        ("randpeil", req.level.map(|z| z.to_string()).unwrap_or_default()),
+        ("randpeil", edge_level.map(|z| z.to_string()).unwrap_or_default()),
         ("zijde", if req.side > 0.0 { "rechts" } else { "links" }.into()),
         ("naar", what.clone()),
         ground_source,

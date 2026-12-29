@@ -2879,7 +2879,7 @@ fn route_update(ctx: &Ctx, net: &Net, system: Stelsel, manholes: &[usize]) -> St
     format!("CIV_SEWER_UPDATE RIOOL={sewer} TRAJECT={route} {changes}").trim_end().to_owned()
 }
 
-fn route_pipes(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], system: Stelsel, manholes: &[usize]) -> Result<Option<Vec<usize>>, String> {
+fn route_pipes(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], system: Stelsel, manholes: &[usize]) -> Result<Vec<Option<usize>>, String> {
     let mut pipes = Vec::new();
     let mut doubles = Vec::new();
     for pair in manholes.windows(2) {
@@ -2887,12 +2887,11 @@ fn route_pipes(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], system: Stelsel
             ctx.same_status(if l.bestaand { nlcs::Status::B } else { nlcs::Status::N })
                 && l.stelsel == system && (pair == [l.van, l.naar] || pair == [l.naar, l.van])
         }).map(|(i, _)| i).collect();
-        let Some(&i) = found.first() else { return Ok(None) };
+        pipes.push(found.first().copied());
         if found.len() > 1 {
             let ids = found.iter().filter_map(|&j| handles[j].map(api::handle_text)).collect::<Vec<_>>().join(", ");
-            doubles.push(format!("{} ({ids})", net.naam_leiding(i)));
+            doubles.push(format!("{} ({ids})", net.naam_leiding(found[0])));
         }
-        pipes.push(i);
     }
     if !doubles.is_empty() {
         let mut msg = t!(
@@ -2900,12 +2899,12 @@ fn route_pipes(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], system: Stelsel
             "In {} several {} pipes connect each manhole pair listed here: {}. Erase only the extra pipes, leaving one per pair.",
             net.naam, system.code(), doubles.join("; ")
         );
-        if ctx.same_status(nlcs::Status::N) {
+        if ctx.same_status(nlcs::Status::N) && pipes.iter().all(Option::is_some) {
             msg.push_str(&t!(" Werk daarna dit traject bij met:\n{}", " Then update this route with:\n{}", route_update(ctx, net, system, manholes)));
         }
         return Err(msg);
     }
-    Ok(Some(pipes))
+    Ok(pipes)
 }
 
 fn design_route(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], route: &str) -> Result<Vec<usize>, String> {
@@ -2920,13 +2919,43 @@ fn design_route(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], route: &str) -
         let name = s.replace("%3B", ";").replace("%25", "%");
         net.putten.iter().position(|p| p.naam == name)
     }).collect::<Option<Vec<_>>>().filter(|v| v.len() >= 2).ok_or_else(invalid)?;
-    route_pipes(ctx, net, handles, system, &manholes)?.ok_or_else(invalid)
+    route_pipes(ctx, net, handles, system, &manholes)?.into_iter().collect::<Option<_>>().ok_or_else(invalid)
 }
 
 fn existing_run(ctx: &Ctx, doc: &CadDocument, g: &Gelezen, manholes: &[usize], system: Stelsel) -> Result<(), String> {
     let net = &g.net;
-    if route_pipes(ctx, net, &g.leiding_handles, system, manholes)?.is_none() {
+    let spans = route_pipes(ctx, net, &g.leiding_handles, system, manholes)?;
+    if spans.iter().all(Option::is_none) {
         return Ok(());
+    }
+    let args = api::Args::of_a_line(ctx.opt.typed.as_deref().unwrap_or_default());
+    if spans.iter().any(Option::is_none) {
+        let mut msg = t!(
+            "Een deel van deze lijn ligt al in ‘{}’ ({}). Niets getekend. Teken alleen de ontbrekende delen met:",
+            "Part of this line already belongs to ‘{}’ ({}). Nothing drawn. Draw only the missing connections with:",
+            net.naam, system.code()
+        );
+        let mut i = 0;
+        while i < spans.len() {
+            if spans[i].is_some() {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < spans.len() && spans[i].is_none() {
+                i += 1;
+            }
+            let points = manholes[start..=i].iter().map(|&j| {
+                let [x, y] = ctx.coordinates(net.putten[j].xy);
+                format!("{x},{y}")
+            }).collect::<Vec<_>>().join(";");
+            let mut settings = args.only(&["DIAMETER", "MATERIAAL", "DEKKING", "VERHANG", "PUT", "PUTNR", "MAAIVELD", "STATUS", "SCHAAL", "STAP", "LABELS"]);
+            if start == 0 {
+                settings.extend(args.only(&["BOB"]));
+            }
+            msg.push_str(format!("\nCIV_SEWER PUNTEN={points} STELSEL={} {}", system.code(), api::spelled(&settings)).trim_end());
+        }
+        return Err(msg);
     }
     let mut msg = t!(
         "Op deze lijn ligt al ‘{}’ ({}). Niets getekend.",
@@ -2936,7 +2965,6 @@ fn existing_run(ctx: &Ctx, doc: &CadDocument, g: &Gelezen, manholes: &[usize], s
     if !ctx.same_status(nlcs::Status::N) {
         return Err(msg + tr(" De bestaande leidingen en gemeten hoogten blijven behouden.", " The existing pipes and measured levels are preserved."));
     }
-    let args = api::Args::of_a_line(ctx.opt.typed.as_deref().unwrap_or_default());
     let omitted = args.only(&["BOB", "PUT", "PUTNR", "OMKEREN", "NAAM", "MAAIVELD"]);
     if !omitted.is_empty() {
         msg.push_str(&t!(" Niet overgenomen: {}.", " Not included in the update: {}.", api::spelled(&omitted)));
@@ -3007,7 +3035,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
             }
         }
     }
-    if from_line && joined.is_some() && n_new == 0 {
+    if from_line && joined.is_some() {
         existing_run(&ctx, &doc, &g, &idx, o.stelsel)?;
     }
     if joined.is_some() && o.naam.as_ref().is_some_and(|n| *n != g.net.naam) {
@@ -3494,8 +3522,8 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         return Ok(left_alone.clone());
     }
     let chosen = choose(nets, &names, !targeted)?;
-    if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some()) {
-        return Err(tr("PUTNR= en LEIDING= gelden voor één riool: geef RIOOL=<naam>", "PUTNR= and LEIDING= apply to one sewer: give RIOOL=<name>").into());
+    if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some() || w.traject.is_some()) {
+        return Err(tr("PUTNR=, LEIDING= en TRAJECT= vereisen één riool. Geef een unieke RIOOL=naam (hoofdletters tellen niet mee).", "PUTNR=, LEIDING= and TRAJECT= require one sewer. Give a unique RIOOL= name (case is ignored).").into());
     }
     let mut msgs = Vec::new();
     let mut all_warnings = Vec::new();
