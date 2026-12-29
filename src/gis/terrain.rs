@@ -480,7 +480,7 @@ pub(crate) fn likely_empty(z: &[f32]) -> Vec<(f32, usize)> {
         if !value.is_finite() {
             continue;
         }
-        if matches!(value.abs(), 999.0 | 9999.0 | 32767.0 | 32768.0 | 65535.0 | 99999.0 | 999999.0 | 3.4e38 | 3.402823e38 | f32::MAX) {
+        if value.abs() >= 1e30 || matches!(value.abs(), 999.0 | 9999.0 | 32767.0 | 32768.0 | 65535.0 | 99999.0 | 999999.0) {
             if let Some((_, count)) = markers.iter_mut().find(|(marker, _)| *marker == value) {
                 *count += 1;
             } else {
