@@ -10,7 +10,7 @@ use super::riool::{gwsw_entity, num, vertices, yes, Materiaal, Stelsel};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::lang::{tr, tr_format};
-use crate::sources::{forms, meaning, store};
+use crate::sources::{meaning, store};
 use crate::things::kinds::Bore;
 use crate::things::record::{carried_by, Value};
 use crate::things::views::section::{runs, straightened, Cut, Run, Strip, Trace};
@@ -286,7 +286,7 @@ fn without_levels_that_mean_unknown(read: &mut [(&EntityType, Sewer)]) -> Result
     for n in &from_a_register {
         read[*n].1.inverts = [None, None];
     }
-    for thing in meaning::objects(form, &form.layers[0].name, forms::kinds(), &features)?.things {
+    for thing in meaning::objects(form, &form.layers[0].name, &form.kinds, &features)?.things {
         read[from_a_register[thing.row]].1.inverts = ["invert_start", "invert_end"].map(|end| match thing.properties.get(end) {
             Some(Value::Elevation(level)) => Some(level.metres()),
             _ => None,

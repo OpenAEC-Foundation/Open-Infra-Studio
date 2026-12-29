@@ -309,6 +309,18 @@ pub(crate) fn update(target: bridge::Target, site: Option<Site>, reply: Option<c
     });
 }
 
+pub enum StandsThere {
+    Terrain,
+    Objects,
+}
+
+pub fn another_reference(source: &str, now: &dyn std::fmt::Display, before: &dyn std::fmt::Display, there: StandsThere, anyway: &str) -> String {
+    match there {
+        StandsThere::Terrain => tr_format!("{source} geeft nu hoogtes ten opzichte van {now}, en het terrein in de tekening staat ten opzichte van {before}. Het blijft zoals het is. Toch vervangen: {anyway}.", "{source} now gives heights relative to {now}, and the terrain in the drawing is relative to {before}. It stays as it is. To replace it anyway: {anyway}."),
+        StandsThere::Objects => tr_format!("{source} geeft nu hoogtes ten opzichte van {now}, en de objecten in de tekening staan ten opzichte van {before}. Ze blijven zoals ze zijn. Toch vervangen: {anyway}.", "{source} now gives heights relative to {now}, and the objects in the drawing are relative to {before}. They stay as they are. To replace them anyway: {anyway}."),
+    }
+}
+
 struct Again {
     resolution: Option<f64>,
     large: bool,
@@ -340,8 +352,8 @@ impl Wish {
                 crate::gis::terrain::forget_heights(&wish.form);
                 let arriving = crate::gis::terrain::Source::of_form(&wish.form, wish.layer.as_deref(), site)?;
                 if !reference.datum.is_empty() && arriving.datum.is_some() && reference.datum != arriving.datum() {
-                    return Err(tr_format!("{} geeft nu hoogtes ten opzichte van {}, en het terrein in de tekening staat ten opzichte van {}. Het blijft zoals het is. Toch vervangen: GIS_SOURCE FORM={} REPLACES={}.", "{} now gives heights relative to {}, and the terrain in the drawing is relative to {}. It stays as it is. To replace it anyway: GIS_SOURCE FORM={} REPLACES={}.",
-                        heights::form_name(&wish.form), arriving.datum(), reference.datum, wish.form.id, replaces.first().copied().map(crate::civiel::api::handle_text).unwrap_or_default()));
+                    let anyway = format!("GIS_SOURCE FORM={} REPLACES={}", wish.form.id, replaces.first().copied().map(crate::civiel::api::handle_text).unwrap_or_default());
+                    return Err(another_reference(&heights::form_name(&wish.form), &arriving.datum(), &reference.datum, StandsThere::Terrain, &anyway));
                 }
                 let pieces: Vec<String> = replaces.into_iter().map(crate::civiel::api::handle_text).collect();
                 heights::lay(site, wish, &crate::civiel::levering::Choice::Replaces(pieces.join(";")))

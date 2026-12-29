@@ -6,8 +6,9 @@ use uuid::Uuid;
 use super::{spots, status_word, Looks, Standard, View};
 use crate::gis::crs::XY;
 use crate::nlcs::LayerSpec;
+use crate::sources::draft;
 use crate::sources::form::pieces;
-use crate::things::kinds::{placeholders, Footprint, Kind, Plan, Shape, Unit, DATUM};
+use crate::things::kinds::{with_unit, placeholders, Footprint, Kind, Plan, Shape, Unit, DATUM};
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
@@ -50,8 +51,11 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
         let across = |metres: f64| super::number(metres / unit.map_or(1.0, Unit::to_si), language);
         let opening = kind.sizes_by(name).then(|| kind.bore(value).ok()).flatten().filter(|b| matches!(found, Value::Unknown(_)) || !b.is_round());
         known += usize::from(opening.is_some() || !matches!(found, Value::Table(_) | Value::Unknown(_)));
+        let size = |of: &dyn Fn(f64) -> String| opening.as_ref().map(|b| if b.is_round() { of(b.width) } else { format!("{}×{}", of(b.width), of(b.height)) });
         out.push_str(&match found {
-            _ if opening.is_some() => opening.map(|b| if b.is_round() { across(b.width) } else { format!("{}×{}", across(b.width), across(b.height)) }).unwrap_or_default(),
+            _ if opening.is_some() && unit.is_none() => size(&draft::number).map(|size| with_unit(&size, "m")).unwrap_or_default(),
+            _ if opening.is_some() => size(&across).unwrap_or_default(),
+            Value::Number(_) | Value::Elevation(_) if unit.is_none() => draft::says(&found, kind.property(name)),
             Value::Number(n) => across(n),
             Value::Elevation(e) => super::level(e.metres() / unit.map_or(1.0, Unit::to_si), language),
             Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),

@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::record::{Layer, Value};
 use crate::datum::Datum;
+use crate::lang::tr;
 
 pub const PATH: &[&str] = &["OPENINFRA", "JOURNAL"];
 const ROW: usize = 21;
@@ -105,8 +106,14 @@ pub fn bucket_names() -> impl Iterator<Item = String> {
     (0..16).map(bucket_name)
 }
 
+const READER_NEEDED: i32 = 1;
+
+fn too_new(head: &[XRecordEntry]) -> bool {
+    head.get(1).and_then(|needed| needed.value.as_i32()).is_some_and(|needed| needed > READER_NEEDED)
+}
+
 pub fn head(next: u32) -> Named {
-    ("HEAD".into(), vec![XRecordEntry::new(90, XRecordValue::Int32(next as i32))])
+    ("HEAD".into(), vec![XRecordEntry::new(90, XRecordValue::Int32(next as i32)), XRecordEntry::new(90, XRecordValue::Int32(READER_NEEDED))])
 }
 
 pub fn kinds(cp: &Checkpoint) -> Named {
@@ -345,6 +352,9 @@ pub fn read(records: &[Named]) -> Result<Journal, String> {
     let mut j = Journal::default();
     for (name, entries) in records {
         if name == "HEAD" {
+            if too_new(entries) {
+                return Err(tr("Deze tekening is bewaard door een nieuwere Open Infra Studio, die objecten anders bijhoudt. Werk het programma bij; er is niets veranderd.", "This drawing was saved by a newer Open Infra Studio, which keeps objects in another way. Update the program; nothing was changed.").into());
+            }
             j.next = entries.first().and_then(|e| e.value.as_i32()).unwrap_or(0) as u32;
         } else if name == "KINDS" {
             j.checkpoint.kinds = entries.iter().filter_map(|e| e.value.as_string().map(str::to_string)).collect();

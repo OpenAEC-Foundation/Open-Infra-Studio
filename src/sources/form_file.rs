@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 
 use crate::lang::tr;
-use crate::sources::form::{self, Problem, Problems};
+use crate::sources::form::{self, Problem, Problems, Revisions};
 use crate::things::kinds::Kinds;
 
 #[derive(Clone, Copy)]
@@ -279,17 +279,32 @@ fn short(value: &Value) -> String {
     if text.chars().count() > 60 { format!("{}…", text.chars().take(60).collect::<String>()) } else { text }
 }
 
-fn written(value: Value, kinds: &Kinds) -> serde_json::Result<form::Form> {
-    let mut form: form::Form = serde_json::from_value(value)?;
-    form.subject = form.subject_of_its_kinds(kinds).or(form.subject);
-    Ok(form)
+fn written(value: Value, kinds: &Kinds, revisions: Revisions) -> serde_json::Result<form::Form> {
+    serde_json::from_value::<form::Form>(value).map(|form| form.with_its_kinds(kinds, revisions))
+}
+
+fn revisions_of(value: &Value) -> Revisions {
+    if value["check"]["digest"] == json!(digest_of(value)) { Revisions::Checked } else { Revisions::Newest }
 }
 
 pub fn accepted_before(text: &str, kinds: &Kinds) -> Option<form::Form> {
-    written(serde_json::from_str(text).ok()?, kinds).ok()
+    written(serde_json::from_str(text).ok()?, kinds, Revisions::Drawn).ok()
 }
 
-pub fn problems(text: &str, kinds: &Kinds) -> (Option<form::Form>, Vec<Problem>) {
+pub fn kinds_named_in(text: &str) -> Vec<String> {
+    let form: Value = serde_json::from_str(text).unwrap_or_default();
+    let layers = form["layers"].as_array().into_iter().flatten().map(|layer| &layer["meaning"]);
+    let named = std::iter::once(&form["meaning"]).chain(layers).flat_map(|meaning| std::iter::once(&meaning["kind"]).chain(meaning["kind_from"]["map"].as_object().into_iter().flat_map(|map| map.values())));
+    named.filter_map(|kind| kind.as_str().map(str::to_owned)).collect()
+}
+
+pub fn stored(text: &str, kinds: &Kinds) -> serde_json::Result<form::Form> {
+    let value: Value = serde_json::from_str(text)?;
+    let revisions = revisions_of(&value);
+    written(value, kinds, revisions)
+}
+
+pub fn problems(text: &str, kinds: &Kinds, revisions: Option<Revisions>) -> (Option<form::Form>, Vec<Problem>) {
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
         Err(e) => {
@@ -302,17 +317,18 @@ pub fn problems(text: &str, kinds: &Kinds) -> (Option<form::Form>, Vec<Problem>)
         p.add("", short(&value), tr("een object { \"form\": 1, … }", "an object { \"form\": 1, … }"));
         return (None, p.list());
     }
+    let revisions = revisions.unwrap_or_else(|| revisions_of(&value));
     let (clean, pruned) = walk(Node::Form, &value, "", &mut p);
     if !clean {
         let mut found = p.list();
-        if let Ok(form) = serde_json::from_value::<form::Form>(pruned) {
+        if let Ok(form) = written(pruned, kinds, revisions) {
             let reported: Vec<String> = found.iter().map(|f| f.at.clone()).collect();
             let claimed = |at: &str| at.replacen("meaning.evidence.", "meaning.", 1).replacen("].meaning.evidence.", "].meaning.", 1);
             found.extend(form.problems(kinds).into_iter().filter(|q| !reported.iter().any(|r| overlaps(&q.at, r) || overlaps(&claimed(&q.at), r))));
         }
         return (None, found);
     }
-    match written(value, kinds) {
+    match written(value, kinds, revisions) {
         Ok(form) => {
             let problems = form.problems(kinds);
             (Some(form), problems)
@@ -329,8 +345,12 @@ pub fn digest(text: &str) -> Option<String> {
 }
 
 pub fn digest_of(form: &Value) -> String {
+    digest_as_written(&without_stamp(form))
+}
+
+pub fn digest_as_written(value: &Value) -> String {
     let mut said = String::new();
-    canonical(&without_stamp(form), &mut said);
+    canonical(value, &mut said);
     let hash = said.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{hash:016x}")
 }
@@ -407,7 +427,11 @@ fn canonical(value: &Value, out: &mut String) {
 }
 
 pub fn read(text: &str, kinds: &Kinds) -> Result<form::Form, Vec<Problem>> {
-    match problems(text, kinds) {
+    read_with(text, kinds, None)
+}
+
+pub fn read_with(text: &str, kinds: &Kinds, revisions: Option<Revisions>) -> Result<form::Form, Vec<Problem>> {
+    match problems(text, kinds, revisions) {
         (Some(form), problems) if problems.is_empty() => Ok(form),
         (_, problems) => Err(problems),
     }

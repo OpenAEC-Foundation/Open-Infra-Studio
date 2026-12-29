@@ -147,7 +147,7 @@ pub fn deliveries_in(store: &dyn Store, kinds: &Kinds) -> Result<BTreeMap<Uuid, 
         let path = originals::path(&id);
         let parts: Vec<&str> = path.iter().map(String::as_str).collect();
         let Some(header) = store.read(&parts, &["HEADER"])?.into_iter().next().and_then(|(_, e)| originals::read_header(&e)) else { continue };
-        let terms = forms.iter().find(|f| format!("{}@{}", f.id, f.revision) == header.form).and_then(|f| f.terms.as_ref()).map(|t| t.said()).unwrap_or_default();
+        let terms = forms.iter().find(|f| f.key() == header.form).and_then(|f| f.terms.as_ref()).map(|t| t.said()).unwrap_or_default();
         let attribution = header.credit();
         out.insert(id, Delivery { form: header.form, time: header.time, licence: header.licence, attribution, terms, quality: header.quality });
     }

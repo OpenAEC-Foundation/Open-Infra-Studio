@@ -61,7 +61,7 @@ pub struct Panel {
     asking: Option<home::Asking>,
     outcome: Vec<(TextStyle, String)>,
     writing: bool,
-    drawing: Option<(u64, Option<std::path::PathBuf>)>,
+    drawing: Option<crate::bridge::OpenedDrawing>,
 }
 
 static PANEL: LazyLock<Mutex<Panel>> = LazyLock::new(|| Mutex::new(Panel::default()));
@@ -107,11 +107,13 @@ pub fn load(host: &mut dyn HostApi) {
 }
 
 fn look_around(panel: &mut Panel) {
-    let drawing = crate::bridge::target().map(|t| (t.tab_id, t.doc_path));
+    let drawing = crate::bridge::target().map(|t| t.opened());
     if drawing != panel.drawing {
-        if panel.drawing.is_some() && panel.busy.is_none() {
-            panel.outcome.clear();
-            panel.message = None;
+        if panel.drawing.is_some() {
+            if panel.busy.is_none() {
+                panel.outcome.clear();
+                panel.message = None;
+            }
             panel.asking = None;
             panel.counted = None;
             panel.review = None;
@@ -536,7 +538,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             Next::Redraw
         }
         ("remove", "click") if panel.present_picked > 0 && !busy => {
-            panel.asking = Some(home::Asking::Remove);
+            home::ask_to_remove(panel);
             Next::Redraw
         }
         ("remove_yes", "click") if panel.asking == Some(home::Asking::Remove) => {

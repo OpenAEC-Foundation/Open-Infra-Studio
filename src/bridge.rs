@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use ocs_plugin_api::host::{
     codec::{Color, EntityType, Handle, LineWeight},
@@ -31,6 +31,27 @@ pub struct Target {
     pub unit_factor: f64,
     pub doc_path: Option<PathBuf>,
     pub writes: Writes,
+}
+
+#[derive(Clone)]
+pub struct OpenedDrawing(Weak<dyn PluginRequestSender>);
+
+impl PartialEq for OpenedDrawing {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self.0.as_ptr(), other.0.as_ptr())
+    }
+}
+
+impl OpenedDrawing {
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
+impl Target {
+    pub fn opened(&self) -> OpenedDrawing {
+        OpenedDrawing(Arc::downgrade(&self.sender))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1457,7 +1478,7 @@ pub(crate) fn is_recorded(label: &str) -> bool {
     ImportRecord::all().iter().any(|import| import.service().is_some_and(|service| service == label))
 }
 
-fn print(bytes: &[u8]) -> u64 {
+pub(crate) fn print(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| (h ^ u64::from(*x)).wrapping_mul(0x0100_0000_01b3))
 }
 
