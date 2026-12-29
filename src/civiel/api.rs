@@ -178,10 +178,6 @@ impl Args {
         self.words.iter().filter(|w| w.contains(',')).map(|w| point(w)).collect()
     }
 
-    pub fn source_crs(&self) -> Option<String> {
-        self.words.iter().rfind(|w| crs::is_code(w)).map(|code| crs::normalize(code))
-    }
-
     pub fn loose_path(&self) -> Option<String> {
         let path = self.words.iter().filter(|w| !crs::is_code(w)).map(String::as_str).collect::<Vec<_>>().join(" ");
         (!path.trim().is_empty()).then_some(path)
@@ -191,8 +187,36 @@ impl Args {
         self.str("ID").filter(|v| !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).map(str::to_string)
     }
 
+    pub fn file_options(&self, base: &CivielOptions, file: &str, own: &[&str]) -> Result<CivielOptions, String> {
+        let mut args = self.without(&["CRS"]);
+        let joined = self.loose_path().as_deref() == Some(file);
+        let tail = args.words.iter().map(String::as_str)
+            .filter(|w| if joined { crs::is_code(w) } else { *w != file }).collect::<Vec<_>>().join(" ");
+        args.words.clear();
+        let mut o = args.apply(base, own)?;
+        for value in self.str("CRS").into_iter().chain([tail.as_str()]).filter(|v| !v.is_empty()) {
+            let name = value.split_once([':', '=']).filter(|(k, _)| k.trim().eq_ignore_ascii_case("CRS"))
+                .map_or(value, |(_, v)| v).trim();
+            let code = crs::explicit_code(name).or_else(|| crs::code_for_name(name))
+                .ok_or_else(|| crate::lang::tr_format!("Onbekend bronstelsel «{value}».", "Unknown source system «{value}»."))?;
+            if o.source_crs.as_ref().is_some_and(|other| other != &code) {
+                return Err(crate::lang::tr("Geef één bronstelsel op.", "Give one source system.").into());
+            }
+            o.source_crs = Some(code);
+        }
+        if o.source_crs.is_none() && self.str("CRS").is_some() {
+            return Err(crate::lang::tr("CRS: geef een bronstelsel op", "CRS: give a source system").into());
+        }
+        Ok(o)
+    }
+
     pub fn apply(&self, base: &CivielOptions, own: &[&str]) -> Result<CivielOptions, String> {
-        let mut o = CivielOptions { source_crs: self.source_crs(), typed: self.typed.clone(), ..base.clone() };
+        if let Some(code) = self.str("CRS").or_else(|| self.words.iter().map(String::as_str).find(|w| {
+            crs::is_code(w) || w.split_once(':').is_some_and(|(key, _)| key.eq_ignore_ascii_case("CRS"))
+        })) {
+            return Err(crate::lang::tr_format!("Deze opdracht accepteert geen bronstelsel («{code}»).", "This command does not accept a source system («{code}»)."));
+        }
+        let mut o = CivielOptions { source_crs: None, typed: self.typed.clone(), ..base.clone() };
         for (k, v) in &self.kv {
             let k = k.as_str();
             let f = || num(v).map_err(|e| format!("{k}: {e}"));

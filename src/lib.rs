@@ -921,6 +921,12 @@ fn server_command(host: &mut dyn HostApi, cmd: &str) {
 fn split_crs(rest: &str) -> (&str, Option<String>) {
     let rest = rest.trim();
     match rest.rsplit_once(char::is_whitespace) {
+        Some((path, code)) if code.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("CRS=")) => {
+            match gis::crs::explicit_code(&code[4..]) {
+                Some(code) => (path.trim_end(), Some(code)),
+                None => (rest, None),
+            }
+        }
         Some((path, code)) if gis::crs::is_code(code) => (path.trim_end(), Some(code.to_string())),
         _ => (rest, None),
     }

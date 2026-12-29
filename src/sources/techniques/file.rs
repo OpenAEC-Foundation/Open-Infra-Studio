@@ -716,23 +716,23 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area
                 Some(member) => files::geojson_system(&member),
                 None if form_crs.is_some() => Ok(None),
                 None => {
-                    let mut extent = None;
+                    let mut range = files::GeoJsonRange::default();
+                    let mut number = 0;
                     stream(&layer.path, &mut |feature| {
-                        if let Some(b) = bounds(&feature["geometry"]) {
-                            extent = Some(extent.map_or(b, |a| around_both(a, b)));
-                        }
+                        number += 1;
+                        each_point(&feature["geometry"], &mut |point| range.point(number, point));
                         true
                     })?;
-                    files::geojson_default(extent, area.map(|a| (a.crs.as_str(), a.bbox)))
+                    range.system(area.map(|a| (a.crs.as_str(), a.bbox)))
                 }
             };
             plain(Source::Stream { path: layer.path.clone() }, system(stated)?)
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
-            let stated = files::xml_system(&text);
-            let north_first = stated.as_ref().is_ok_and(|(_, north)| *north);
-            let code = system(stated.map(|(code, _)| code))?;
+            let stated = files::xml_system(&text, false);
+            let north_first = stated.as_ref().is_ok_and(|reference| reference.north);
+            let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read(&text, &metres, wanted)?;
             Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first })
