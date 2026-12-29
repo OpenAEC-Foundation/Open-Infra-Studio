@@ -465,7 +465,11 @@ fn here(panel: &Panel, out: &mut Out) {
     let placed = p.when.as_deref().map(when).map_or_else(String::new, |w| format!(" · {} {w}", tr("geleverd", "delivered")));
     out.controls.push(said(TextStyle::Normal, format!("{} {}{placed}", p.count, tr("objecten", "objects"))));
     if !p.attribution.is_empty() {
-        out.controls.push(said(TextStyle::Muted, format!("{} {}", tr("Bron:", "Source:"), p.attribution)));
+        let whose = if p.reads_from.is_empty() { tr("Bron:", "Source:") } else { tr("Het formulier hoort niet bij het programma en noemt als bron:", "The form does not come with the program and names as its source:") };
+        out.controls.push(said(TextStyle::Muted, format!("{whose} {}", p.attribution)));
+    }
+    if !p.reads_from.is_empty() {
+        out.controls.push(said(TextStyle::Warning, format!("{} {}", tr("Het leest van:", "It reads from:"), p.reads_from.join(", "))));
     }
     if p.incomplete > 0 {
         out.controls.push(said(TextStyle::Warning, format!("{} ({} {} {})", tr("Onvolledig geleverd", "Delivered incomplete"), p.incomplete, tr("van", "of"), p.deliveries.len())));

@@ -184,7 +184,7 @@ fn step(from: &Json, name: &str) -> Option<String> {
     if let Some((list, condition)) = name.strip_suffix(']').and_then(|name| name.split_once('[')) {
         let (items, before) = if list.is_empty() { (from, String::new()) } else { (from.get(list)?, step(from, list)?) };
         let (key, value) = condition.split_once('=')?;
-        let fits = |item: &Json| at(item, key).and_then(meaning::text).is_some_and(|said| said == value);
+        let fits = |item: &Json| at(item, key).and_then(meaning::text).is_some_and(|said| said == value || is_the_media_type(&said, value));
         return Some(match items {
             Json::Object(named) => format!("{before}/{}", in_a_pointer(named.iter().find(|(_, item)| fits(item))?.0)),
             _ => format!("{before}/{}", items.as_array()?.iter().position(fits)?),
@@ -195,6 +195,22 @@ fn step(from: &Json, name: &str) -> Option<String> {
         _ => from.get(name).is_some(),
     };
     known.then(|| format!("/{}", in_a_pointer(name)))
+}
+
+fn is_the_media_type(said: &str, wanted: &str) -> bool {
+    wanted.contains('/') && said.split_once(';').is_some_and(|(media, _)| media.trim().eq_ignore_ascii_case(wanted))
+}
+
+pub(crate) fn choices(json: &Json, path: &str) -> Option<(String, String)> {
+    let (before, rest) = path.split_once('[')?;
+    let key = rest.split_once('=')?.0;
+    let there = if before.is_empty() { json } else { at(json, before)? };
+    let items: Vec<&Json> = match there {
+        Json::Object(named) => named.values().collect(),
+        items => items.as_array()?.iter().collect(),
+    };
+    let said: BTreeSet<String> = items.into_iter().filter_map(|item| meaning::text(at(item, key)?)).collect();
+    Some((format!("{before}[].{key}"), said.into_iter().take(20).collect::<Vec<_>>().join(", ")))
 }
 
 fn in_a_pointer(name: &str) -> String {

@@ -107,14 +107,28 @@ pub(super) fn agent_that_reaches(up_to: Nearness, config: Config) -> Agent {
 }
 
 pub(super) fn checked_before_a_proxy(url: &str, up_to: Nearness) -> Result<(), ureq::Error> {
-    static PROXY: OnceLock<Option<Proxy>> = OnceLock::new();
     let looks_names_up_itself = |proxy: &&Proxy| !proxy.resolve_target() && url.parse().is_ok_and(|uri| !proxy.is_no_proxy(&uri));
     let is_asked_for_itself = |proxy: &&Proxy| url.parse().is_ok_and(|uri| is_named_by(proxy, &uri));
-    let unseen = PROXY.get_or_init(Proxy::try_from_env).as_ref().filter(|proxy| looks_names_up_itself(proxy) || is_asked_for_itself(proxy)).and_then(|_| Nearness::of_the_host_in(url));
+    let unseen = of_this_computer().filter(|proxy| looks_names_up_itself(proxy) || is_asked_for_itself(proxy)).and_then(|_| Nearness::of_the_host_in(url));
     match unseen.filter(|found| *found > up_to) {
         Some(found) => Err(ureq::Error::Other(Box::new(TooNear(found)))),
         None => Ok(()),
     }
+}
+
+fn of_this_computer() -> Option<&'static Proxy> {
+    static PROXY: OnceLock<Option<Proxy>> = OnceLock::new();
+    PROXY.get_or_init(Proxy::try_from_env).as_ref()
+}
+
+pub(super) fn silent_proxy(url: &str, error: &ureq::Error) -> Option<String> {
+    let proxy = of_this_computer().filter(|proxy| url.parse().is_ok_and(|uri| !proxy.is_no_proxy(&uri)))?;
+    let reached_nobody = match error {
+        ureq::Error::Io(why) if matches!(why.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::TimedOut) => true,
+        ureq::Error::Timeout(ureq::Timeout::Connect) | ureq::Error::ConnectionFailed => true,
+        _ => (proxy.host(), proxy.port()).to_socket_addrs().is_err(),
+    };
+    reached_nobody.then(|| format!("{}:{}", proxy.host(), proxy.port()))
 }
 
 fn is_named_by(proxy: &Proxy, uri: &Uri) -> bool {

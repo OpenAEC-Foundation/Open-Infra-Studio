@@ -386,6 +386,13 @@ pub struct Offered {
 }
 
 impl Delivery {
+    pub fn waits_for_a_yes(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::UpdatedUnread { error: Fault::Asks(says) } => Some(format!("{} {says}", tr("De dag van de laatste wijziging ontbreekt.", "The day of the last change is missing."))),
+            _ => None,
+        })
+    }
+
     pub fn served(&self) -> crs::Served<'_> {
         crs::Served { crs: &self.crs, stored: self.stored.as_deref() }
     }
@@ -585,6 +592,7 @@ pub enum Fault {
     Locked(String),
     Refused(String),
     Withheld(String),
+    Asks(String),
     Page(String),
     Answered { status: u16, says: String, wait: Option<u64> },
     Unreachable(String),
@@ -601,7 +609,7 @@ impl Fault {
             Fault::Large { .. } => format!("{} {} LARGE=yes.", self.how_large().unwrap_or_default(), tr("Toch ophalen:", "To fetch it anyway:")),
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
-            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Asks(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
         }
     }
 
@@ -623,7 +631,7 @@ impl Fault {
     }
 
     pub(crate) fn ends_the_asking(&self) -> bool {
-        matches!(self, Fault::Locked(_) | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
+        matches!(self, Fault::Locked(_) | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Asks(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
     }
 
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
@@ -632,6 +640,7 @@ impl Fault {
             Fault::Locked(says) => Fault::Locked(change(&says)),
             Fault::Answered { status, says, wait } => Fault::Answered { status, says: change(&says), wait },
             Fault::Withheld(says) => Fault::Withheld(change(&says)),
+            Fault::Asks(says) => Fault::Asks(change(&says)),
             Fault::Page(says) => Fault::Page(change(&says)),
             Fault::Refused(says) => Fault::Refused(change(&says)),
             Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
@@ -677,6 +686,7 @@ impl From<http::Error> for Fault {
     fn from(error: http::Error) -> Fault {
         match error.status {
             _ if error.withheld => Fault::Withheld(error.in_plain_words()),
+            _ if error.asks => Fault::Asks(error.in_plain_words()),
             _ if error.firewall => Fault::Page(error.in_plain_words()),
             Some(_) if error.is_locked() => Fault::Locked(error.in_plain_words()),
             Some(status) => Fault::Answered { status, wait: error.retry_after, says: error.in_plain_words() },
@@ -2184,10 +2194,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             break;
         }
     }
-    if !session.divisible() {
-        if let Some(Short::Failed { error }) = run.short.iter().find(|s| matches!(s, Short::Failed { .. })) {
-            return Err(error.clone());
-        }
+    let failed = run.short.iter().find_map(|short| if let Short::Failed { error } = short { Some(error) } else { None });
+    if let Some(error) = failed.filter(|error| !session.divisible() || matches!(error, Fault::Asks(_))) {
+        return Err(error.clone());
     }
     run.join_what_was_renumbered();
     run.short.extend(session.left_out().into_iter().map(|short| short.told(&server)));

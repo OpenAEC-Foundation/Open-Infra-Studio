@@ -1,9 +1,11 @@
 use std::borrow::Cow;
 
-use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
+use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue, TextStyle};
 use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand};
 
-use crate::{bridge, civiel::api::CHOSEN_FILE, lang::tr};
+use crate::gis::routes::Waiting;
+use crate::lang::{tr, tr_format};
+use crate::{bridge, civiel::api::CHOSEN_FILE};
 
 pub struct FileKind<'a> {
     pub title: &'a str,
@@ -56,6 +58,39 @@ impl InteractiveCommand for FileQuestion {
             return CommandStep::Done;
         }
         CommandStep::Dispatch(format!("{} {CHOSEN_FILE}{file}", self.line_before_the_file))
+    }
+}
+
+struct MayRead {
+    asked: Waiting,
+}
+
+pub fn ask_whether_it_may_read(host: &mut dyn HostApi, asked: Waiting) {
+    bridge::start_interactive(host, Box::new(MayRead { asked }));
+}
+
+impl InteractiveCommand for MayRead {
+    fn prompt(&self) -> String {
+        self.asked.says()
+    }
+
+    fn on_point(&mut self, _: [f64; 3]) -> CommandStep {
+        CommandStep::Done
+    }
+
+    fn modal_dialog(&self) -> Option<DialogDef> {
+        let question = DialogControl::StyledText { text: self.asked.says(), style: TextStyle::Warning, align_h: None };
+        Some(DialogDef::new(tr_format!("Lezen van {}?", "Read from {}?", self.asked.host)).width(560.0).with_control(question).submit_label(tr_format!("Toestaan: {}", "Allow: {}", self.asked.host)).cancel_label(tr("Niet toestaan", "Do not allow")))
+    }
+
+    fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(_) = response else { return CommandStep::Done };
+        match self.asked.allowed() {
+            Ok(says) => bridge::push_info(&says),
+            Err(why) => bridge::push_error(&why),
+        }
+        crate::panel::asks();
+        CommandStep::Done
     }
 }
 
