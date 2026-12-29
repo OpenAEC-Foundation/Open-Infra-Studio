@@ -214,6 +214,37 @@ fn known_patterns() -> impl Iterator<Item = String> {
     DAYS.iter().flat_map(|day| CLOCKS.iter().map(move |clock| format!("{day}{clock}")))
 }
 
+fn date_in_list(text: &str) -> String {
+    let mut parts = text.split_whitespace();
+    let mut date = parts.next().unwrap_or_default().to_owned();
+    if let Some(time) = parts.next().filter(|s| s.contains(':')) {
+        date.push(' ');
+        date.push_str(time);
+        if let Some(half) = parts.next().filter(|s| s.eq_ignore_ascii_case("am") || s.eq_ignore_ascii_case("pm")) {
+            date.push(' ');
+            date.push_str(half);
+        }
+    }
+    date
+}
+
+pub(crate) fn list_dates<'a>(dates: impl Iterator<Item = &'a str>) -> Option<Vec<String>> {
+    let dates: Vec<String> = dates.map(date_in_list).collect();
+    let absolute = |text: &String| match moment(text)? {
+        Moment::Placed(at) => Some(written(Moment::Clock(at.naive_utc()))),
+        local => Some(written(local)),
+    };
+    if let Some(iso) = dates.iter().map(absolute).collect::<Option<Vec<_>>>() {
+        return Some(iso);
+    }
+    let more = ["%d-%b-%Y", "%m.%d.%Y"].into_iter().flat_map(|day| CLOCKS.iter().map(move |clock| format!("{day}{clock}")));
+    let mut readings = known_patterns().chain(more).filter_map(|pattern| {
+        dates.iter().map(|text| by_pattern(text, &pattern)).collect::<Option<Vec<_>>>()
+    });
+    let first = readings.next()?;
+    readings.all(|other| other == first).then_some(first)
+}
+
 fn only_pattern(seen: &[&str]) -> Option<DateFrom> {
     let mut fitting = known_patterns().filter(|pattern| seen.iter().all(|text| by_pattern(text, pattern).is_some()));
     let first = fitting.next()?;
