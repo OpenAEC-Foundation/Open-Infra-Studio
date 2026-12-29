@@ -1782,9 +1782,9 @@ impl Gelezen {
         self.net.leidingen.iter().any(Leiding::drawn_as_existing)
     }
 
-    fn give_status(&mut self, status: nlcs::Status) -> Option<String> {
+    fn give_status(&mut self, status: nlcs::Status) -> Result<Option<String>, String> {
         let net = &mut self.net;
-        match status {
+        let notice = match status {
             nlcs::Status::B => {
                 let (pipes, manholes) = (net.leidingen.iter().filter(|l| !l.bestaand).count(), net.putten.iter().filter(|p| !p.bestaand).count());
                 let given: Vec<bool> = (0..net.leidingen.len()).map(|i| net.start_was_given(i)).collect();
@@ -1810,8 +1810,33 @@ impl Gelezen {
                 let kept = (left > 0).then(|| t!("{} bestaande leiding(en) uit een bron of met een gemeten BOB blijven bestaand", "{} existing pipe(s) from a source or with a measured invert stay existing", left));
                 Some(turned.into_iter().chain(kept).collect::<Vec<_>>().join(", ")).filter(|said| !said.is_empty())
             }
+            _ if net.leidingen.iter().all(|l| l.bestaand) => return Err(t!(
+                "Alle leidingen in {} zijn bestaand en blijven op de B-laag.",
+                "All pipes in {} are existing and stay on the B layer.", net.naam
+            )),
             _ => None,
+        };
+        let mut routes = HashMap::new();
+        for (i, l) in net.leidingen.iter().enumerate() {
+            if l.bestaand && status != nlcs::Status::B {
+                continue;
+            }
+            let route = (l.stelsel, l.van.min(l.naar), l.van.max(l.naar));
+            if routes.insert(route, l.layer_status).is_some_and(|old| old != l.layer_status) {
+                return Err(t!(
+                    "Met STATUS={} zouden in {} meerdere {}-leidingen tussen dezelfde putten {} dezelfde status krijgen. Niets gewijzigd.",
+                    "STATUS={} would leave {} with multiple {} pipes of the same status between manholes {}. Nothing changed.",
+                    status.code(), net.naam, l.stelsel.code(), net.naam_leiding(i)
+                ));
+            }
         }
+        for pipe in net.leidingen.iter_mut().filter(|l| !l.bestaand) {
+            pipe.layer_status = Some(status);
+        }
+        for manhole in net.putten.iter_mut().filter(|p| !p.bestaand) {
+            manhole.layer_status = Some(status);
+        }
+        Ok(notice)
     }
 
     fn changes(&self) -> Vec<String> {
@@ -3195,12 +3220,8 @@ impl Wijziging {
         })
     }
 
-    fn changes_status(&self) -> bool {
-        matches!(self.status, Some(nlcs::Status::B | nlcs::Status::N))
-    }
-
     fn is_empty(&self) -> bool {
-        !self.changes_status() && self.put.is_none() && self.leiding.is_none() && self.traject.is_none() && self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
+        self.status.is_none() && self.put.is_none() && self.leiding.is_none() && self.traject.is_none() && self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
     }
 }
 
@@ -3561,7 +3582,10 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
             g.existing_by_layer
         ));
         let changed = g.changes();
-        let given = w.status.and_then(|status| g.give_status(status));
+        let given = match w.status {
+            Some(status) if w.traject.is_none() => g.give_status(status)?,
+            _ => None,
+        };
         let applied = apply(&ctx, &mut g, &w)?;
         let changes: Vec<String> = changed.into_iter().chain(by_layer).chain(given).chain(applied).collect();
         g.changes.clear();
