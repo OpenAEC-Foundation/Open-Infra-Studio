@@ -18,7 +18,7 @@ use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::rounded::{self, Rounded};
 use crate::sources::strict::Judged;
-use crate::sources::{apart, beyond, draft, form_file, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
+use crate::sources::{apart, beyond, catalogue, draft, form_file, ground_draft, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
 use crate::things::kinds::{Kind, Kinds, ValueType};
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
@@ -67,6 +67,9 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
     }
     if form.delivery == form::Delivery::Image {
         return crate::sources::image::verdict(form, &area.crs, key, cancelled);
+    }
+    if form.delivery == form::Delivery::Points {
+        return crate::sources::points::verdict(form, &area, apart, cancelled);
     }
     if form.layers.is_empty() {
         return red(tr("Kies een laag.", "Choose a layer.").into());
@@ -276,12 +279,12 @@ fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, rounded: f64, p
     }
 }
 
-struct Failed {
+pub(super) struct Failed {
     message: String,
     data: Json,
 }
 
-fn failed(message: impl Into<String>) -> Failed {
+pub(super) fn failed(message: impl Into<String>) -> Failed {
     Failed { message: message.into(), data: Json::Null }
 }
 
@@ -355,18 +358,18 @@ pub fn why_not_finished(form: &Form, text: &str, saved: bool) -> Option<String> 
     why_not_checked(form, text).or_else(|| (!saved).then(|| format!("{} GIS_FORM_SAVE FORM={}", tr("Gecontroleerd, maar nog niet opgeslagen:", "Checked, but not saved yet:"), form.id)))
 }
 
-fn around(objects: Option<[f64; 4]>) -> Option<Area> {
+pub(super) fn around(objects: Option<[f64; 4]>) -> Option<Area> {
     let [w, s, e, n] = objects?;
     Some(Area { crs: "EPSG:4326".into(), bbox: [w - 0.002, s - 0.0015, e + 0.002, n + 0.0015] })
 }
 
-fn middle_of(extent: Option<[f64; 4]>) -> Option<Area> {
+pub(super) fn middle_of(extent: Option<[f64; 4]>) -> Option<Area> {
     let [w, s, e, n] = extent?;
     let (x, y) = ((w + e) / 2.0, (s + n) / 2.0);
     around(Some([x, y, x, y]))
 }
 
-fn as_given(area: &Area) -> String {
+pub(super) fn as_given(area: &Area) -> String {
     let bbox = if crs::is_geographic(&area.crs) { globe::rolled(area.bbox) } else { area.bbox };
     let sides: Vec<String> = bbox.iter().map(|side| format!("{side:.4}")).collect();
     format!("AREA={},{}", sides.join(","), area.crs)
@@ -1203,15 +1206,42 @@ fn unknown_because(reason: Reason) -> &'static str {
 
 fn files_help() -> Json {
     json!({
-        "name_with_the_corner": "heights in one GeoTIFF per map sheet: technique cog, url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:4} is padded to 4 digits), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
-        "find": "a source where the file has to be asked for first: an index that says which file covers which area, a service that hands out a link, a file named in an answer. url = where the search starts, technique = how the file itself is read (cog for heights, file for objects), and \"find\": [steps]. The link of a step is the address of the next one; the link of the last step is the file. Examples: {\"find\": [{\"technique\": \"file\", \"link\": \"url\", \"newest\": \"year\"}]} for an index of outlines; {\"find\": [{\"rows\": \"result.resources\", \"where\": [{\"field\": \"name\", \"op\": \"=\", \"value\": \"trees.gpkg\"}], \"link\": \"url\"}]} for one file named in an answer; {\"find\": [{\"link\": \"data.url\", \"wait\": true}]} for a file the supplier first prepares; {\"find\": [{\"ask\": \"https://…/items?bbox={west},{south},{east},{north}\", \"rows\": \"features\", \"link\": \"assets[type=image/tiff].href\", \"extent\": \"bbox\", \"next\": \"links[rel=next].href\"}]} for a catalogue asked per area",
+        "start_here": "GIS_FORM_DRAFT ADDRESS=<a file, one sheet of many, or a catalogue> BY=<you> writes the form, with url, find, tiles and crs filled in from what it reads there, and asks what it cannot read. Heights and point clouds need no KIND. For a catalogue it proposes find; from the address of one sheet with its corner in the name it proposes the address of every sheet",
+        "heights": {
+            "what": "a grid of heights. Three things differ from a form for objects: delivery is heights, meaning holds only properties.height with a band (and model: ground or surface), and there is no kind, identifier or status",
+            "example": {
+                "technique": "cog", "url": "https://files.example/dtm_{west:/1000}_{south:/1000}.tif", "delivery": "heights", "crs": "EPSG:25832", "tiles": {"span": 1000}, "layers": [{"name": "file"}], "subject": "height",
+                "meaning": {"properties": {"height": {"band": 1, "unit": "m", "datum": "EPSG:7837"}}, "model": "ground", "evidence": {
+                    "properties.height": {"says": "<its words for what was measured>", "at": "page https://…"}, "properties.height.unit": {"says": "…", "at": "page https://…"}, "properties.height.datum": {"says": "…", "at": "page https://…"}, "model": {"says": "…", "at": "page https://…"}}},
+                "check": {"sample": {"area": [561200, 5929100, 561600, 5929500], "crs": "EPSG:25832"}, "expect": {"values": [{"id": "561300,5929200", "property": "height", "equals": 7.42, "tolerance": 0.05}]}},
+            },
+            "encoding": "only when the numbers in the file are not the heights themselves: {\"band\": {\"index\": 1, \"scale\": 0.01, \"offset\": 0, \"nodata\": -9999}}. nodata only where the file names no marker for empty itself",
+        },
+        "points": {
+            "what": "a point cloud in .laz, .las or COPC files, or a zip of them. technique and delivery are both points; meaning holds properties.height with geometry z and, where the supplier sorts its points, properties.class. The user chooses the area, the spacing, the classes and the colours; the form does not",
+            "example": {
+                "technique": "points", "url": "https://files.example/AHN5_C_{west:06}_{south:06}.COPC.LAZ", "delivery": "points", "crs": "EPSG:28992", "tiles": {"span": 1000, "edition": "AHN5", "otherwise": [{"name": "AHN4", "url": "https://files.example/AHN4_C_{west:06}_{south:06}.COPC.LAZ"}]}, "layers": [{"name": "points"}], "subject": "height",
+                "meaning": {"properties": {"height": {"geometry": "z", "unit": "m", "datum": "EPSG:5709"}, "class": {"from": "classification", "map": {"2": "ground", "6": "building", "9": "water"}}}, "evidence": {
+                    "properties.height": {"says": "…", "at": "page https://…"}, "properties.height.datum": {"says": "…", "at": "page https://…"}, "properties.class": {"says": "<its list of class numbers>", "at": "page https://…"}}},
+                "check": {"sample": {"area": [155200, 463200, 155300, 463300], "crs": "EPSG:28992"}, "expect": {"values": [{"id": "155250,463250", "property": "height", "equals": 3.16, "tolerance": 0.15}]}},
+            },
+            "unit": "the evidence of properties.height covers the unit too. A file that names its own unit is read in that unit; GIS_FORM_CHECK says when the files name none",
+            "class_terms": crate::sources::points::CLASSES.iter().map(|class| (class.term, class.explained().unwrap_or(class.name()))).collect::<BTreeMap<_, _>>(),
+            "tiles.edition": "the name of the edition url gives, such as AHN5; the drawing says it",
+            "tiles.otherwise": "older editions for a place where url has no file, the newest first. The drawing says which edition each part came from",
+            "check.expect": "choose places in open, hard ground, such as a road or a square: under trees and on slopes the lowest points of a cloud lie apart, and a value that just holds today fails after the next delivery",
+            "sizes": "COPC is read in parts: only what the area and the spacing need. A plain .laz comes in whole, is kept and is used again for a neighbouring area. Above 200 MB the user is asked first",
+            "crs": "the system the files name goes before crs in the form; crs is needed for {west} and {south}, for find, and for files that name none",
+        },
+        "name_with_the_corner": "one file per map sheet, for heights (cog) and points: url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:06} is padded with zeros to 6 digits, {west:04/100} does both), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
+        "find": "a source where the file has to be asked for first: an index that says which file covers which area, a service that hands out a link, a file named in an answer. url = where the search starts, technique = how the file itself is read (cog for heights, points for point clouds, file for objects), and \"find\": [steps]. The link of a step is the address of the next one; the link of the last step is the file. Examples: {\"find\": [{\"technique\": \"file\", \"link\": \"url\", \"newest\": \"year\"}]} for an index of outlines; {\"find\": [{\"rows\": \"result.resources\", \"where\": [{\"field\": \"name\", \"op\": \"=\", \"value\": \"trees.gpkg\"}], \"link\": \"url\"}]} for one file named in an answer; {\"find\": [{\"link\": \"data.url\", \"wait\": true}]} for a file the supplier first prepares; {\"find\": [{\"ask\": \"https://…/items?bbox={west},{south},{east},{north}\", \"rows\": \"features\", \"link\": \"assets[type=image/tiff].href\", \"extent\": \"bbox\", \"next\": \"links[rel=next].href\"}]} for a catalogue asked per area",
         "find_step": {
             "ask": "the address to ask; without it: url for the first step, the link of the step before for a later one. It may hold the area ({west} {south} {east} {north}, or {x} {y} {radius}, or {polygon}, in degrees unless crs says otherwise) and, from the second step on, {field} of the row before",
             "technique": "only for an index that is a layer of objects, one per file, each lying where its file lies: how that layer is read (file, wfs, arcgis_layer, ogcapi_features …). Without it the answer is read as JSON",
             "layers": ["with technique: the layers of the index, such as one per year; not needed for a file with one layer"],
             "rows": "where the list of rows is in the answer, such as features or result.resources; without it the answer itself is the row or the list",
             "where": ["which rows count, written as filter elsewhere: to choose a name, a resolution, a system or an edition"],
-            "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff",
+            "link": "the field of a row with the address, or an address with {field} in it. A path goes through objects and lists: assets[type=image/tiff].href takes the first one whose type is image/tiff, and assets[type=image/tiff][gsd=0.5].href the one for which both hold, and assets[].href the first there is",
             "extent": "where the file lies: a field with west, south, east, north or with an outline, or four fields with commas between them in that order. Only files that touch the area are read",
             "crs": "the system of the area in ask and of extent when that is not degrees; with technique only where the index does not say it",
             "newest": "a field with a date or a year; the newest file goes on top",
@@ -1357,7 +1387,7 @@ fn kinds_answer() -> Json {
         "steps": [
             "GIS_FORM_FIND ADDRESS=<data portal> SEARCH=<words>: its datasets and the addresses that can be read",
             "GIS_FORM_FIND ADDRESS=<address>: what the address is, its layers and counts",
-            "GIS_FORM_DRAFT ADDRESS=<address> LAYER=<layer> KIND=<kind> BY=<you>: writes the form with proposals, evidence and questions, and shows rows and the owner's terms",
+            "GIS_FORM_DRAFT ADDRESS=<address> LAYER=<layer> KIND=<kind> BY=<you>: writes the form with proposals, evidence and questions, and shows rows and the owner's terms. Without KIND for heights and point clouds: see files",
             "fill in terms (read, commercial, automated, copies, public_sample, evidence, limits); they are shown with the source and block nothing; GIS_FORM_TERMS FORM=<id> shows the terms of an existing form",
             "GIS_FORM_PAGE URL=<supplier page>: the words on a page, for evidence",
             "edit the file: answer and remove every question, give evidence for every claim, check.expect.values from outside the form",
@@ -1398,7 +1428,7 @@ fn needs_key(spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
     }
 }
 
-fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
+pub(super) fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
     let saved = store::key_at(&spot.url);
     let answer = ask(form, saved.as_deref());
     if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked(_))) {
@@ -1419,7 +1449,7 @@ fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
     locked.map_or(Ok(delivery), Err)
 }
 
-fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
+pub(super) fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
     let Fault::Locked(says) = fault else { return failed(fault) };
     store::ask_for_key(&spot.url);
     needs_key(Some(spot.clone()), Some(says))
@@ -1443,12 +1473,19 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
             };
         }
     };
-    let mut form = draft::start(&spot, up_to);
+    let (spot, mut form) = started(spot, up_to, &|| false)?;
+    let here = here.or_else(|| middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)));
+    if spot.catalogue.is_some() && ground_draft::is_for(&form) {
+        return Ok(json!({
+            "found": "recognised", "technique": spot.technique, "url": spot.url, "find": form.find, "delivers": form.delivery,
+            "next": "GIS_FORM_DRAFT ADDRESS=<this address> BY=<who fills it in> AREA=<west,south,east,north,EPSG:code>; heights and point clouds need no KIND",
+        }));
+    }
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
     form.layers = vec![layer.clone()];
     let technique = techniques::find(spot.technique).map_err(failed)?;
     form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &layer, key, &|| false), address)).map_err(|fault| refused_at(&spot, fault))?;
-    let offered = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &layer, key, &|| false).offer(here.as_ref())).map_err(|fault| refused_at(&spot, fault))?;
+    let offered = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &layer, key, &|| false).within(here.clone()).offer(here.as_ref())).map_err(|fault| refused_at(&spot, fault))?;
     let words = words_of(search);
     let all = offered.len();
     let offered: Vec<Offered> = offered.into_iter().filter(|o| {
@@ -1479,12 +1516,25 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
         "layers": layers,
         "layers_offered": all,
         "counted_in": here.as_ref().map(|h| json!(h)),
-        "next": "GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS> BY=<who fills it in>",
+        "next": "GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS> BY=<who fills it in>; leave KIND out when each object of the layer names a file with heights or points",
     });
     if matched > LISTED || (here.is_some() && uncounted) {
         answer["narrow"] = json!(format!("{matched} {} {COUNTED} {} {LISTED}. {}", tr("lagen passen. Geteld wordt alleen bij", "layers match. Counted is only at"), tr("of minder, getoond worden er hoogstens", "or fewer, listed are at most"), tr("SEARCH=<woorden uit naam of titel> maakt de lijst korter; de laag waarop het adres eindigt, wordt altijd geteld.", "SEARCH=<words from name or title> makes the list shorter; the layer the address ends at is always counted.")));
     }
     Ok(answer)
+}
+
+fn started(spot: recognise::Spot, up_to: Nearness, cancelled: &dyn Fn() -> bool) -> Result<(recognise::Spot, Form), Failed> {
+    let form = draft::start(&spot, up_to);
+    if spot.technique != "file" || !form.find.is_empty() || spot.own.is_some() {
+        return Ok((spot, form));
+    }
+    let unnamed = form::Layer::default();
+    let reader = techniques::file::reader_of_the_zip(&Server::new(&form, &unnamed, None, cancelled), &spot.url).ok().flatten().filter(|reader| *reader != spot.technique);
+    let Some(technique) = reader else { return Ok((spot, form)) };
+    let spot = recognise::Spot { technique, layer: Some("file".into()), ..spot };
+    let form = draft::start(&spot, up_to);
+    Ok((spot, form))
 }
 
 fn words_of(search: Option<&str>) -> Vec<String> {
@@ -1504,7 +1554,7 @@ fn listed(listing: &Listing, search: Option<&str>) -> Json {
     })
 }
 
-fn question(claim: impl Into<String>, ask: impl Into<String>, seen: Vec<Evidence>) -> Question {
+pub(super) fn question(claim: impl Into<String>, ask: impl Into<String>, seen: Vec<Evidence>) -> Question {
     Question { claim: claim.into(), ask: ask.into(), seen }
 }
 
@@ -1512,9 +1562,9 @@ const LISTED: usize = 40;
 const COUNTED: usize = 8;
 const COUNT_UP_TO: u64 = 1000;
 
-const DATUM_WORDS: &[&str] = &["datum", "navd", "ngvd", "ahd", "nap", "msl", "sea level", "ngf", "ign69", "evrf", "dhhn", "odn", "cgvd", "egm", "geoid", "altitude", "elevation", "peil", "höhe", "hauteur", "nivel"];
+pub(super) const DATUM_WORDS: &[&str] = &["datum", "navd", "ngvd", "ahd", "nap", "msl", "sea level", "ngf", "ign69", "evrf", "dhhn", "odn", "cgvd", "egm", "geoid", "altitude", "elevation", "peil", "höhe", "hauteur", "nivel"];
 
-fn sentences(text: &str, words: &[&str]) -> Vec<String> {
+pub(super) fn sentences(text: &str, words: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
     for line in text.lines().flat_map(|l| l.split(". ")) {
         let lower = line.to_lowercase();
@@ -1727,7 +1777,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
 
 const LICENCE_WORDS: &[&str] = &["licen", "terms", "conditions", "copyright", "©", "open data", "creative commons", "cc-by", "cc by", "public domain", "etalab", "odbl", "ogl", "gebruik", "nutzung", "artificial intelligence", "commercial", "rights reserved"];
 
-fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option<&Listing>) -> Json {
+pub(super) fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option<&Listing>) -> Json {
     let mut said = std::iter::once(&described.said).chain(&owner.words).cloned().collect::<Vec<_>>().join("\n");
     let about = dataset.and_then(|d| d.about.as_ref());
     for term in about.and_then(|a| a["terms"].as_array()).into_iter().flatten().filter_map(|t| t["says"].as_str()) {
@@ -1765,13 +1815,13 @@ fn terms_of(reference: &str, cancelled: &dyn Fn() -> bool) -> Result<Json, Faile
     Ok(json!({"form": form.id, "file": path, "terms": form.terms, "note": form.terms_note(), "terms_first": terms_seen(&described, &owner, None)}))
 }
 
-fn terms_question() -> Question {
+pub(super) fn terms_question() -> Question {
     question("terms", tr(
         "Lees de voorwaarden van de eigenaar: het licentieveld van de portal en elk licentiedocument dat de datasetpagina noemt, ook een PDF. Een portal die alleen «other» of «custom» zegt is het gevaarlijkst: lees het document erachter. Vul terms in: read (de adressen die je las), applies (een lijst stappen, elk {says, at}: de eerste bij de dienst zelf, zijn metadata of de datasetpagina of het catalogusrecord van de eigenaar, elke volgende op een pagina waarnaar de vorige verwijst, de laatste die deze licentie voor deze dataset of voor alle data daar noemt), commercial, automated, copies, public_sample (yes, no of unclear) met evidence per yes of no.",
         "Read the owner's terms: the portal's licence field and every licence document the dataset page links, a PDF too. A portal that says only «other» or «custom» is the most dangerous: read the document behind it. Fill in terms: read (the addresses you read), applies (a list of steps, each {says, at}: the first at the service itself, its metadata or the owner's dataset page or catalogue record, naming this dataset, each next one on a page the step before links to, the last naming this licence for this dataset or for all data there), commercial, automated, copies, public_sample (yes, no or unclear) with evidence for every yes or no."), Vec::new())
 }
 
-fn own_file_question() -> Question {
+pub(super) fn own_file_question() -> Question {
     question("own_file", tr(
         "Heb je dit bestand zelf gemaakt, of mag je ermee doen wat je wilt? Zet dan \"own_file\": true in het formulier; terms en attribution hoeven dan niet, en een bewijs mag at: owner zijn met jouw eigen woorden. Komt het van een ander, vul dan terms en attribution in zoals bij een dienst. Het formulier noemt alleen de naam van het bestand: geef je het door, geef het bestand er dan naast mee.",
         "Did you make this file yourself, or may you do with it as you like? Then put \"own_file\": true in the form; terms and attribution are not needed then, and evidence may be at: owner with your own words. Is it somebody else's, then fill in terms and attribution as for a service. The form names only the name of the file: if you pass the form on, pass the file on beside it."), Vec::new())
@@ -1823,20 +1873,25 @@ fn point_at_file(args: &Args) -> Result<Json, Failed> {
     Ok(json!({"form": forms[0].id, "reads_own_file": name, "for": whose}))
 }
 
+fn kind_asked(args: &Args) -> Result<(Kind, String), Failed> {
+    let kinds = store::kinds();
+    let one_of = || format!("{} {}", tr("één van", "one of"), kinds.ids().join(", "));
+    let name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {}. {}", one_of(), tr("Zonder KIND kan alleen een laag waarvan elk object een bestand met hoogtes of punten noemt", "Without KIND only a layer of which each object names a file with heights or points"))))?;
+    if Path::new(name).is_file() {
+        let kind = store::read_kind(Path::new(name)).map_err(|e| failed(format!("{name}: {e}")))?;
+        let id = kind.id();
+        return Ok((kind, id));
+    }
+    let kind = kinds.get(name).cloned().ok_or_else(|| failed(format!("KIND={name} · {}, {}", one_of(), tr("of het bestand van een eigen soort", "or the file of a kind of your own"))))?;
+    Ok((kind, name.to_owned()))
+}
+
 fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let address = args.str("ADDRESS").ok_or_else(|| failed("ADDRESS=…"))?;
     let up_to = typed(address, by_a_person)?;
     let asking = |address: &str| typed(address, by_a_person).map(|up_to| Caller::no_nearer_than(up_to).guessing());
     let caller = asking(address)?;
     let by = args.str("BY").filter(|b| !b.trim().is_empty()).ok_or_else(|| failed(tr("BY=… : wie het formulier invult", "BY=… : who fills in the form")))?;
-    let kinds = store::kinds();
-    let kind_name = args.str("KIND").ok_or_else(|| failed(format!("KIND=… {} {}", tr("één van", "one of"), kinds.ids().join(", "))))?;
-    let kind = if Path::new(kind_name).is_file() {
-        store::read_kind(Path::new(kind_name)).map_err(|e| failed(format!("{kind_name}: {e}")))?
-    } else {
-        kinds.get(kind_name).cloned().ok_or_else(|| failed(format!("KIND={kind_name} · {} {}, {}", tr("één van", "one of"), kinds.ids().join(", "), tr("of het bestand van een eigen soort", "or the file of a kind of your own"))))?
-    };
-    let named = if Path::new(kind_name).is_file() { kind.id() } else { kind_name.to_owned() };
     let recognised = |address: &str| recognise::recognise(&caller, address);
     let mut dataset = match args.str("DATASET") {
         Some(page) => Some(match (portals::holding(&asking(page)?, page), asking(page)?) {
@@ -1857,20 +1912,46 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         found = recognised(only);
         dataset = Some(listing);
     }
-    let spot = match found {
-        Found::Recognised(spot) => spot,
-        other => return Err(failed(other.says())),
+    let chosen_from_a_catalogue = |spot: recognise::Spot, layer: &str| match recognised(&format!("{}/collections/{layer}", spot.url)) {
+        Found::Recognised(found) if found.catalogue.is_some() => found,
+        _ => spot,
+    };
+    let spot = match (found, args.str("LAYER")) {
+        (Found::Recognised(spot), Some(layer)) if spot.lists_collections() => chosen_from_a_catalogue(spot, layer),
+        (Found::Recognised(spot), _) => spot,
+        (other, _) => return Err(failed(other.says())),
     };
     let dataset = dataset.or_else(|| portals::holding(&caller, address));
-    let mut form = draft::start(&spot, up_to);
+    let (spot, mut form) = started(spot, up_to, cancelled)?;
     form.crs = args.str("CRS").map(str::to_owned);
+    form.filled_by = Some(by.trim().to_owned());
+    let given = args.str("AREA").map(|text| Area::given(text, here.as_ref())).transpose().map_err(failed)?;
+    if ground_draft::is_for(&form) {
+        let layer = match (&spot.layer, args.str("LAYER")) {
+            (Some(layer), None) => layer.clone(),
+            (_, Some(layer)) if spot.catalogue.is_none() => layer.to_owned(),
+            (Some(layer), _) => layer.clone(),
+            (None, None) => only_layer(&spot, &mut form, here.as_ref(), cancelled)?,
+            (None, Some(layer)) => layer.to_owned(),
+        };
+        form.layers = vec![form::Layer { name: layer, ..form::Layer::default() }];
+        return ground_draft::draft(ground_draft::Started { args, spot: &spot, form, dataset: dataset.as_ref(), here, given, cancelled });
+    }
+    let (kind, named) = match kind_asked(args) {
+        Err(no_kind) if args.str("KIND").is_none() => {
+            let index = Index { args, spot: &spot, up_to, dataset: dataset.as_ref(), here, given, cancelled };
+            return index.drafted(form).and_then(|drafted| drafted.ok_or(no_kind));
+        }
+        asked => asked?,
+    };
+    let here = here.or_else(|| middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)));
     let technique = techniques::find(spot.technique).map_err(failed)?;
     let layer_name = match args.str("LAYER").map(str::to_owned).or(spot.layer.clone()) {
         Some(name) => name,
         None => only_layer(&spot, &mut form, here.as_ref(), cancelled)?,
     };
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
-    let given = args.str("AREA").map(|text| Area::given(text, here.as_ref())).transpose().map_err(failed)?;
+    form.questions.extend(ground_draft::may_hold_more(&spot));
     form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &form.layers[0], key, cancelled), address)).map_err(|fault| refused_at(&spot, fault))?;
     let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(given.clone().or(here.clone())).describe()).map_err(|fault| refused_at(&spot, fault))?;
     draft::choose_layer(&mut form, &described, here.as_ref());
@@ -1964,9 +2045,52 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     }))
 }
 
+struct Index<'a> {
+    args: &'a Args,
+    spot: &'a recognise::Spot,
+    up_to: Nearness,
+    dataset: Option<&'a Listing>,
+    here: Option<Area>,
+    given: Option<Area>,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl Index<'_> {
+    fn drafted(self, mut form: Form) -> Result<Option<Json>, Failed> {
+        const LOOKED_AT: u64 = 10;
+        let Index { args, spot, up_to, dataset, here, given, cancelled } = self;
+        let layer = match args.str("LAYER").map(str::to_owned).or_else(|| spot.layer.clone()) {
+            Some(name) => name,
+            None => only_layer(spot, &mut form, here.as_ref(), cancelled)?,
+        };
+        form.layers = vec![form::Layer { name: layer.clone(), ..form::Layer::default() }];
+        let looked_in = given.clone().or_else(|| here.clone());
+        let described = with_a_key_once_refused(spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(looked_in.clone()).describe()).map_err(|fault| refused_at(spot, fault))?;
+        let somewhere = [around(described.objects_in), middle_of(described.extent)].into_iter().flatten().filter(|_| given.is_none());
+        for area in looked_in.into_iter().chain(somewhere) {
+            let sample = with_a_key_once_refused(spot, &mut form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(LOOKED_AT), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(spot, fault))?;
+            let rows: Vec<&Json> = sample.features.iter().map(|feature| &feature["properties"]).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            let Some(catalogue) = catalogue::of_a_layer(&spot.url, spot.technique, &layer, &rows) else { return Ok(None) };
+            let title = [&described.title, &layer].into_iter().find(|title| !title.is_empty()).cloned();
+            let catalogue = catalogue::Catalogue { title, covers: described.extent, ..catalogue };
+            let spot = recognise::Spot { technique: catalogue.technique, layer: Some("file".into()), catalogue: Some(catalogue), ..spot.clone() };
+            let started = Form { crs: form.crs.clone(), filled_by: form.filled_by.clone(), layers: vec![form::Layer { name: "file".into(), ..form::Layer::default() }], ..draft::start(&spot, up_to) };
+            if !ground_draft::is_for(&started) {
+                let link = started.find[0].link.clone();
+                return Err(failed(format!("{layer} · {} {link}. {}", tr("elk object van deze laag wijst een bestand aan, in", "every object of this layer names a file, in"), tr("Voor die bestanden vul je find in, met deze laag als index; GIS_FORM_KINDS zegt hoe. Voor de omtrekken zelf geef je KIND.", "For those files fill in find, with this layer as the index; GIS_FORM_KINDS says how. For the outlines themselves give KIND."))));
+            }
+            return ground_draft::draft(ground_draft::Started { args, spot: &spot, form: started, dataset, here: None, given: Some(area), cancelled }).map(Some);
+        }
+        Ok(None)
+    }
+}
+
 fn only_layer(spot: &recognise::Spot, form: &mut Form, here: Option<&Area>, cancelled: &dyn Fn() -> bool) -> Result<String, Failed> {
     let unnamed = form::Layer::default();
-    let offered = with_a_key_once_refused(spot, form, |form, key| Server::new(form, &unnamed, key, cancelled).offer(here)).map_err(|fault| refused_at(spot, fault))?;
+    let offered = with_a_key_once_refused(spot, form, |form, key| Server::new(form, &unnamed, key, cancelled).within(here.cloned()).offer(here)).map_err(|fault| refused_at(spot, fault))?;
     match offered.as_slice() {
         [only] => Ok(only.name.clone()),
         several => Err(Failed {

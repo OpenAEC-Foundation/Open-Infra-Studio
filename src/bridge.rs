@@ -5282,7 +5282,21 @@ impl From<ImportError> for String {
     }
 }
 
+pub(crate) struct ImportedCloud<'a> {
+    pub path: &'a str,
+    pub layer: &'a str,
+    pub group: &'a str,
+    pub credit: Option<String>,
+    pub position: Position,
+    pub data: Vec<(&'static str, String)>,
+    pub replaces: Option<Handle>,
+}
+
 pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>, position: Position) -> Result<Refreshed, ImportError> {
+    attach_cloud(ImportedCloud { path, layer, group, credit, position, data: Vec::new(), replaces: None })
+}
+
+pub(crate) fn attach_cloud(ImportedCloud { path, layer, group, credit, position, data, replaces }: ImportedCloud) -> Result<Refreshed, ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
@@ -5292,7 +5306,8 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
     let label = tr("Puntenwolk importeren", "Import point cloud");
     with_writes_held(|| {
         let before: HashSet<Handle> = point_clouds(layer)?.iter().map(|e| e.common().handle).collect();
-        with_import_layers(label, Some(group), |layers| crediting(credit, || {
+        let originals: Vec<(Handle, String)> = entities(&replaces.into_iter().collect::<Vec<_>>())?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+        with_import_layers(label, Some(group), |layers| crediting(credit, || layers.replace_originals(&originals, |layers| {
             ensure_layer(layer, Color::from_index(7));
             layers.unlock([layer.to_owned()])?;
             let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
@@ -5339,7 +5354,11 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             let Some(mut cloud) = attached? else {
                 return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
             };
-            if !at_world_origin(&mut cloud) {
+            let stands = at_world_origin(&mut cloud);
+            if !data.is_empty() {
+                cloud.common_mut().extended_data.add_record(object_data(data));
+            }
+            if !stands || cloud.common().extended_data.get_record(XDATA_APP).is_some() {
                 if let Err(error) = update_entities(label, vec![cloud.clone()]) {
                     let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
                     if removed {
@@ -5354,7 +5373,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             }
             layers.drew(&cloud, cloud.common().handle);
             Ok(Refreshed { drawn: vec![cloud.common().handle], position, ..Refreshed::default() })
-        }))
+        })))
         .map_err(|message| {
             let left_output = point_clouds(layer).map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
             ImportError { message, left_output }

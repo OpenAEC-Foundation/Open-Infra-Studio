@@ -1058,6 +1058,8 @@ impl Technique for Reader {
         });
         Ok(Offered {
             objects_in: None,
+            sheet: None,
+            cell: None,
             name: server.layer.name.clone(),
             title: collection["title"].as_str().unwrap_or_else(|| called(first)).to_owned(),
             description: collection["description"].as_str().unwrap_or_default().to_owned(),

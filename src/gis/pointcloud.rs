@@ -128,7 +128,8 @@ pub struct Cloud {
     pub missing_tiles: usize,
 }
 
-struct RangeReader {
+pub(crate) struct RangeReader {
+    caller: http::Caller,
     url: String,
     len: u64,
     pos: u64,
@@ -143,7 +144,11 @@ const KEEP_BLOCKS: usize = 48;
 impl RangeReader {
     fn open(url: &str, fetched: Arc<std::sync::atomic::AtomicU64>) -> Result<Self, http::Error> {
         let len = http::content_length(url)?;
-        Ok(Self { url: url.to_string(), len, pos: 0, blocks: HashMap::new(), order: Vec::new(), fetched })
+        Ok(RangeReader::of(http::Caller::ANONYMOUS, url, len, fetched))
+    }
+
+    pub(crate) fn of(caller: http::Caller, url: &str, len: u64, fetched: Arc<std::sync::atomic::AtomicU64>) -> Self {
+        Self { caller, url: url.to_string(), len, pos: 0, blocks: HashMap::new(), order: Vec::new(), fetched }
     }
 
     fn block(&mut self, index: u64) -> std::io::Result<Arc<Vec<u8>>> {
@@ -152,7 +157,7 @@ impl RangeReader {
         }
         let start = index * BLOCK;
         let end = (start + BLOCK).min(self.len) - 1;
-        let bytes = http::get_range(&self.url, start, end).map_err(std::io::Error::other)?;
+        let bytes = self.caller.get_range(&self.url, start, end).map_err(std::io::Error::other)?;
         self.fetched.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
         let b = Arc::new(bytes);
         self.blocks.insert(index, b.clone());
@@ -216,6 +221,7 @@ pub struct Sample {
     pub class: Option<u8>,
     pub rgb: Option<[u8; 3]>,
     pub intensity: u16,
+    pub withheld: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -289,7 +295,7 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
     let detail = if spacing > 0.0 { spacing.max(0.05) } else { 0.0 };
     let nodes = tile.index.nodes(levels_for(tile.index.spacing, detail), Some(&area));
     let fetch = || |from: u64, bytes: u64| -> Result<Vec<u8>, String> {
-        let part = http::get_range(&tile.url, from, from + bytes - 1).map_err(|e| e.to_string())?;
+        let part = http::Caller::ANONYMOUS.get_range(&tile.url, from, from + bytes - 1).map_err(|e| e.to_string())?;
         fetched.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(part)
     };
@@ -316,7 +322,7 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
     Ok(())
 }
 
-fn read_nodes<Fetch: FnMut(u64, u64) -> Result<Vec<u8>, String>>(
+pub(crate) fn read_nodes<Fetch: FnMut(u64, u64) -> Result<Vec<u8>, String>>(
     index: &copc::Index,
     nodes: &[copc::Node],
     area: Option<&las::Bounds>,
@@ -570,7 +576,7 @@ pub fn stated_height_unit(path: &Path) -> Option<Stated> {
 }
 
 fn las_sample(p: las::Point, height_unit: f64) -> Sample {
-    Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity }
+    Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity, withheld: p.is_withheld }
 }
 
 const BLOCK_POINTS: u64 = 50_000;
@@ -581,7 +587,7 @@ fn unpacked<T>(read: impl FnOnce() -> las::Result<T>) -> Result<T, String> {
     read.map_err(|_| crate::lang::tr("onleesbare punten", "unreadable points"))?.map_err(|e| e.to_string())
 }
 
-fn open_las(path: &Path) -> Result<las::Reader, String> {
+pub(crate) fn open_las(path: &Path) -> Result<las::Reader, String> {
     unpacked(|| las::Reader::from_path(path))
 }
 
@@ -643,7 +649,7 @@ fn geokeys(header: &las::Header) -> Vec<u64> {
     projection_record(header, geotiff::GEO_KEYS).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default()
 }
 
-fn stated_system(header: &las::Header) -> Result<Option<String>, Unresolved> {
+pub(crate) fn stated_system(header: &las::Header) -> Result<Option<String>, Unresolved> {
     let wkt = stated_wkt(header);
     let known = |code: String| super::crs::known(&code).map(|_| super::crs::without_height(&code));
     if let Some(code) = wkt.as_deref().and_then(super::files::crs_from_wkt).and_then(known) {
@@ -656,7 +662,7 @@ fn stated_system(header: &las::Header) -> Result<Option<String>, Unresolved> {
     }
 }
 
-fn las_height_unit(header: &las::Header) -> Option<Stated> {
+pub(crate) fn las_height_unit(header: &las::Header) -> Option<Stated> {
     if let Some(wkt) = stated_wkt(header) {
         return super::wkt::height_unit(&wkt);
     }
@@ -708,7 +714,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_uni
     let mut stop = false;
     let r = pointcloud_core::visit_points(path, &mut |p: pointcloud_core::Point| {
         pass.read += 1;
-        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
+        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0), withheld: false };
         if !visit(&s) {
             stop = true;
             return Err(pointcloud_core::LoadError::Cancelled);
@@ -730,15 +736,17 @@ pub fn colours(cloud: &Cloud, scheme: Colouring) -> Vec<[u8; 3]> {
     let by_class = |c: u8| CLASSES.iter().find(|k| k.0 == c).map(|k| k.2).unwrap_or([160, 160, 160]);
     match scheme {
         Colouring::Rgb if cloud.rgb.is_some() => cloud.rgb.clone().unwrap_or_default(),
-        Colouring::Height => {
-            let mut z: Vec<f64> = cloud.xyz.iter().map(|p| p[2]).collect();
-            z.sort_by(f64::total_cmp);
-            let lo = z[z.len() * 2 / 100];
-            let hi = z[(z.len() * 98 / 100).min(z.len() - 1)].max(lo + 0.1);
-            cloud.xyz.iter().map(|p| ramp(((p[2] - lo) / (hi - lo)).clamp(0.0, 1.0))).collect()
-        }
+        Colouring::Height => by_height(&cloud.xyz),
         _ => cloud.class.iter().map(|c| by_class(*c)).collect(),
     }
+}
+
+pub fn by_height(xyz: &[[f64; 3]]) -> Vec<[u8; 3]> {
+    let mut z: Vec<f64> = xyz.iter().map(|p| p[2]).collect();
+    z.sort_unstable_by(f64::total_cmp);
+    let lo = z[z.len() * 2 / 100];
+    let hi = z[(z.len() * 98 / 100).min(z.len() - 1)].max(lo + 0.1);
+    xyz.iter().map(|p| ramp(((p[2] - lo) / (hi - lo)).clamp(0.0, 1.0))).collect()
 }
 
 fn ramp(t: f64) -> [u8; 3] {
@@ -1058,13 +1066,13 @@ mod tests {
             let mut pass = Pass::default();
             for i in 0..10 {
                 pass.read += 1;
-                let s = Sample { xyz: [i as f64 * 100.0, 0.0, 1.0], class: Some(if i % 2 == 0 { 2 } else { 6 }), rgb: None, intensity: 0 };
+                let s = Sample { xyz: [i as f64 * 100.0, 0.0, 1.0], class: Some(if i % 2 == 0 { 2 } else { 6 }), rgb: None, intensity: 0, withheld: false };
                 if !visit(Edition::Ahn5, &s) {
                     pass.stopped = true;
                     break;
                 }
             }
-            let other = Sample { xyz: [0.0, 0.0, 0.0], class: Some(1), rgb: None, intensity: 0 };
+            let other = Sample { xyz: [0.0, 0.0, 0.0], class: Some(1), rgb: None, intensity: 0, withheld: false };
             assert!(visit(Edition::Ahn4, &other), "a skipped class must not stop the stream");
             Ok(pass)
         })

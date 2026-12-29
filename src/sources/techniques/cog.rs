@@ -12,17 +12,13 @@ use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::find::{Finder, Found, Patience};
+use crate::sources::techniques::located::{patterned, Locator};
 
 pub struct Reader;
 
 const OPEN: usize = 24;
-const ITEMS: usize = 400;
 
-enum Locator {
-    File(String),
-    Pattern { template: String, span: f64, origin: [f64; 2], index: Option<Index> },
-    Found(Finder),
-}
+const ALONE: &str = "file";
 
 const ASC_HEADER_LINES: usize = 6;
 
@@ -138,79 +134,8 @@ fn is_grid(url: &str) -> bool {
     is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
 }
 
-struct Index {
-    url: String,
-    names: Option<Vec<String>>,
-}
-
-impl Index {
-    fn find(&mut self, server: &Server, pattern: &str) -> Result<Vec<String>, Fault> {
-        let names = match &mut self.names {
-            Some(names) => names,
-            unread => {
-                let text = http::decode_text(server.get(&self.url)?.body);
-                let mut names: Vec<String> = text.split(|c: char| c.is_whitespace() || "\"'<>/=,;".contains(c)).filter(|n| is_grid(n)).map(str::to_owned).collect();
-                names.sort_unstable();
-                names.dedup();
-                unread.insert(names)
-            }
-        };
-        let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-        let (start, end) = name.split_once('*').unwrap_or((name, ""));
-        let from = names.partition_point(|n| n.as_str() < start);
-        let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
-            .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
-            .map(|n| format!("{folder}/{n}")).collect();
-        found.reverse();
-        Ok(found)
-    }
-}
-
-fn edge(spec: &str, value: f64) -> String {
-    let (spec, divisor) = spec.split_once('/').map_or((spec, 1.0), |(s, d)| (s, d.parse().unwrap_or(1.0)));
-    let value = value / divisor;
-    let letters: String = spec.chars().take_while(char::is_ascii_alphabetic).collect();
-    let width: usize = spec[letters.len()..].parse().unwrap_or(0);
-    let hemisphere = match letters.as_str() {
-        "ns" | "NS" | "ew" | "EW" => {
-            let mut l = letters.chars();
-            let (positive, negative) = (l.next().unwrap_or('n'), l.next().unwrap_or('s'));
-            Some(if value >= 0.0 { positive } else { negative })
-        }
-        _ => None,
-    };
-    let magnitude = if hemisphere.is_some() { value.abs() } else { value };
-    let number = if (magnitude - magnitude.round()).abs() < 1e-9 { format!("{:0width$}", magnitude.round() as i64, width = width) } else { format!("{magnitude}") };
-    format!("{}{number}", hemisphere.map(String::from).unwrap_or_default())
-}
-
-pub fn fill(template: &str, west: f64, south: f64, span: f64) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else { break };
-        let inner = &rest[open + 1..open + close];
-        let (name, spec) = inner.split_once(':').unwrap_or((inner, ""));
-        let value = match name {
-            "west" => Some(west),
-            "south" => Some(south),
-            "east" => Some(west + span),
-            "north" => Some(south + span),
-            _ => None,
-        };
-        match value {
-            Some(v) => out.push_str(&edge(spec, v)),
-            None => out.push_str(&rest[open..=open + close]),
-        }
-        rest = &rest[open + close + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn patterned(url: &str) -> bool {
-    ["{west", "{south", "{east", "{north"].iter().any(|p| url.contains(p))
+fn is_alone(url: &str, answer: Option<&Answer>) -> bool {
+    file::names_a_grid(url) || answer.is_some_and(|a| file::grid_in_words(a.text.as_bytes()) == Some("asc"))
 }
 
 fn catalogue(url: &str) -> bool {
@@ -237,34 +162,11 @@ struct Files {
 
 impl Files {
     fn urls(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<String>, Fault> {
-        match &mut self.locator {
-            Locator::File(url) => Ok(vec![url.clone()]),
-            Locator::Found(finder) => {
-                let found = finder.touching(server, b)?;
-                self.found.extend(found.iter().map(|one| (one.url.clone(), one.clone())));
-                Ok(found.into_iter().map(|one| one.url).collect())
-            }
-            Locator::Pattern { template, span, origin, index } => {
-                let (span, [x0, y0]) = (*span, *origin);
-                let b = [b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0];
-                let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
-                let (j0, j1) = ((b[1] / span).floor() as i64, ((b[3] / span).ceil() as i64 - 1).max((b[1] / span).floor() as i64));
-                if (i1 - i0 + 1) * (j1 - j0 + 1) > ITEMS as i64 {
-                    return Err(Fault::Failed(format!("{} {}", (i1 - i0 + 1) * (j1 - j0 + 1), tr("bestanden is te veel voor één keer", "files is too many at once"))));
-                }
-                let mut urls = Vec::new();
-                for j in j0..=j1 {
-                    for i in i0..=i1 {
-                        let url = fill(template, x0 + i as f64 * span, y0 + j as f64 * span, span);
-                        match index {
-                            Some(index) => urls.extend(index.find(server, &url)?),
-                            None => urls.push(url),
-                        }
-                    }
-                }
-                Ok(urls)
-            }
+        let places = self.locator.places(server, b)?;
+        if matches!(self.locator, Locator::Found(_)) {
+            self.found.extend(places.iter().map(|one| (one.url.clone(), one.clone())));
         }
+        Ok(places.into_iter().map(|one| one.url).collect())
     }
 
     fn grids(&mut self, server: &Server, url: &str) -> Result<Option<&mut Vec<Grid>>, Fault> {
@@ -364,11 +266,20 @@ impl Files {
         let mut elsewhere: Option<Turned> = None;
         let (band, nodata, own) = (self.band, self.nodata.clone(), crs::normalize(&self.crs));
         let metres_per_height = heights::metres_per_height(server.form, server.layer).unwrap_or(1.0);
-        for url in self.urls(server, b)? {
+        let urls = self.urls(server, b)?;
+        for (n, url) in urls.iter().enumerate() {
+            let url = url.clone();
             if server.cancelled() {
                 return Err(Fault::Cancelled);
             }
             let found = self.found.get(&url).cloned();
+            let lies = found.as_ref().and_then(|found| found.extent).and_then(|extent| file::overlap(extent, b));
+            if lies.is_some_and(|lies| is_filled(lies, cell, &pieces, elsewhere.as_ref())) {
+                continue;
+            }
+            if urls.len() > 1 && !is_file(&url) && !self.open.contains_key(&url) {
+                server.tell(crate::lang::tr_format!("{}: bestand {}/{}, {}…", "{}: file {}/{}, {}…", server.form.called(crate::sources::draft::language()), n + 1, urls.len(), file::file_name(&url)));
+            }
             for grid in self.grids(server, &url)?.into_iter().flatten() {
                 let its = found.as_ref().and_then(|found| found.crs.as_ref().or(grid.crs())).map(|c| crs::normalize(c)).filter(|c| *c != own);
                 if its.is_none() && found.as_ref().and_then(|found| found.extent).is_some_and(|extent| !file::meets(Some(extent), grid.extent())) {
@@ -412,6 +323,16 @@ fn beside_each_other(files: &[file::GridFile], grids: &[Grid]) -> Result<(), Fau
         }
     }
     Ok(())
+}
+
+fn is_filled(b: [f64; 4], cell: f64, pieces: &[Raw], elsewhere: Option<&Turned>) -> bool {
+    let along = |from: f64, to: f64| {
+        let steps = ((to - from) / cell).ceil().max(1.0) as usize;
+        (0..steps).map(move |n| from + (n as f64 + 0.5) * (to - from) / steps as f64)
+    };
+    let has_height = |x: f64, y: f64| pieces.iter().any(|raw| raw.nearest(x, y).is_some())
+        || elsewhere.is_some_and(|turned| turned.to_sheet.apply([x, y]).is_ok_and(|[x, y]| turned.raws.iter().any(|raw| raw.nearest(x, y).is_some())));
+    b[0] < b[2] && b[1] < b[3] && along(b[1], b[3]).all(|y| along(b[0], b[2]).all(|x| has_height(x, y)))
 }
 
 struct Turned {
@@ -459,22 +380,8 @@ fn files(server: &Server) -> Result<Files, Fault> {
     let asset = server.layer.asset.clone();
     let mut metres_per_cell = None;
     let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), found: HashMap::new(), said: String::new() };
-    if !form.find.is_empty() {
-        if files.crs.is_empty() {
-            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel van de bestanden", "the CRS of the files"))));
-        }
-        files.locator = Locator::Found(Finder::stated(form, &files.crs));
-    } else if patterned(&url) {
-        let span = form.tiles.as_ref().and_then(|t| t.span).filter(|s| *s > 0.0).ok_or_else(|| Fault::Failed(format!("tiles.span · {}", tr("de breedte van één bestand in het stelsel van crs, bij een adres met {west}/{south}", "the width of one file in the CRS of crs, with an address holding {west}/{south}"))))?;
-        if form.crs.is_none() {
-            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel waarin {west} en {south} staan", "the CRS {west} and {south} are given in"))));
-        }
-        if let Some((_, unknown)) = fill(&url, 0.0, 0.0, span).split_once('{') {
-            return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
-        }
-        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None });
-        let origin = form.tiles.as_ref().and_then(|t| t.origin).unwrap_or_default();
-        files.locator = Locator::Pattern { template: url, span, origin, index };
+    if let Some(locator) = Locator::stated(form, &files.crs, is_grid)? {
+        files.locator = locator;
     } else if catalogue(&url) {
         let collection = server.json(&url)?;
         if files.crs.is_empty() {
@@ -485,7 +392,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
         files.said = crate::sources::fetch::said(&collection);
         files.locator = Locator::Found(Finder::of_a_catalogue(&asset, &files.crs));
-    } else if !is_grid(&url) {
+    } else if !is_grid(&url) && server.layer.name != ALONE {
         let root = url.trim_end_matches('/');
         let collection = server.json(&format!("{root}/collections/{}", server.layer.name))?;
         if files.crs.is_empty() {
@@ -512,7 +419,7 @@ fn files(server: &Server) -> Result<Files, Fault> {
         }
     }
     if files.crs.is_empty() {
-        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel; vul crs in", "the file names no CRS; fill in crs"))));
+        return Err(Fault::Failed(format!("crs · {}", tr("het bestand noemt geen stelsel. Zoek het bij de leverancier en vul crs in, of geef bij GIS_FORM_DRAFT CRS=EPSG:<code>", "the file names no system. Look it up at the supplier and fill in crs, or give CRS=EPSG:<code> with GIS_FORM_DRAFT"))));
     }
     let per_unit = crs::metres_per_unit(&files.crs).unwrap_or(1.0);
     files.cell = heights::stated_cell(form, &files.crs).or(metres_per_cell.map(|cell: f64| cell / per_unit)).or(files.cell);
@@ -531,8 +438,8 @@ impl Technique for Reader {
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
-        if is_file(address) || patterned(address) {
-            return Some((address.to_owned(), Some("file".to_owned())));
+        if is_alone(address, answer) || patterned(address) {
+            return Some((address.to_owned(), Some(ALONE.to_owned())));
         }
         if answer.is_some_and(|a| a.text.starts_with("II*\0") || a.text.starts_with("MM\0*")) {
             return Some((address.to_owned(), Some("file".to_owned())));
@@ -547,7 +454,7 @@ impl Technique for Reader {
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
         let url = &server.form.url;
-        if is_file(url) || patterned(url) {
+        if is_alone(url, None) || patterned(url) {
             return Ok(vec![Offered { name: "file".into(), title: url.clone(), ..Offered::default() }]);
         }
         let root = url.trim_end_matches('/');
@@ -566,8 +473,16 @@ impl Technique for Reader {
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        let files = files(server)?;
-        Ok(Offered { name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
+        let mut files = files(server)?;
+        let sheet = match &files.locator {
+            Locator::File(url) => {
+                let url = url.clone();
+                files.grids(server, &url)?.and_then(|grids| grids.iter().map(Grid::extent).reduce(file::around_both))
+            }
+            _ => None,
+        };
+        let extent = sheet.and_then(|sheet| envelope(sheet, &Transformer::new(&files.crs, "EPSG:4326").ok()?).ok());
+        Ok(Offered { sheet, extent, cell: files.cell, title: if sheet.is_some() { file::file_name(&server.form.url) } else { String::new() }, name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
     }
 
     fn grids(&self) -> Option<&dyn Grids> {

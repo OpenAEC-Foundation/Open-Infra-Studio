@@ -19,6 +19,7 @@ use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
 
 pub const ID: &str = "openaec.open-infra.sources";
+const CLASS: &str = "class:";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Part {
@@ -58,6 +59,8 @@ pub struct Panel {
     detail: Option<crate::sources::detail::Detail>,
     seen: Option<home::Seen>,
     legend: bool,
+    classes: std::collections::BTreeMap<&'static str, bool>,
+    colour: usize,
     resolution: String,
     asking: Option<home::Asking>,
     outcome: Vec<(TextStyle, String)>,
@@ -431,6 +434,8 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             panel.detail = None;
             panel.resolution.clear();
             panel.legend = false;
+            panel.classes.clear();
+            panel.colour = 0;
             panel.asking = None;
             panel.outcome.clear();
             panel.message = None;
@@ -454,6 +459,20 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
                 panel.resolution = home::typed_as(kept, size);
             }
             Next::Count
+        }
+        ("resolution_all", "click") => {
+            panel.resolution = "0".to_owned();
+            Next::Count
+        }
+        ("colour", "change") => {
+            panel.colour = index.unwrap_or(0);
+            Next::Nothing
+        }
+        (other, "change") if other.starts_with(CLASS) => {
+            let ticked = on(value);
+            let term = kept.and_then(|kept| kept.classes.into_iter().find(|term| *term == &other[CLASS.len()..]));
+            panel.classes.extend(term.map(|term| (term, ticked)));
+            if panel.detail.is_some_and(|detail| detail.most_here.is_some()) { Next::Redraw } else { Next::Nothing }
         }
         ("resolution_to_suit", "click") => {
             panel.resolution.clear();

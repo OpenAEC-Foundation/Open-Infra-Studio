@@ -42,3 +42,22 @@ pub(crate) fn in_order<T: Send, Work: FnMut(usize) -> T>(jobs: usize, workers: u
         }
     });
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) fn free_memory() -> Option<u64> {
+    let told = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = told.lines().find_map(|line| line.strip_prefix("MemAvailable:"))?;
+    Some(line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
+}
+
+#[cfg(windows)]
+pub(crate) fn free_memory() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut told = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    (unsafe { GlobalMemoryStatusEx(&mut told) } != 0).then_some(told.ullAvailPhys)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(crate) fn free_memory() -> Option<u64> {
+    None
+}

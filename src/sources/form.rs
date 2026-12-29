@@ -293,6 +293,17 @@ pub struct Tiles {
     pub index: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub areas: BTreeMap<String, [f64; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub otherwise: Vec<OtherEdition>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OtherEdition {
+    pub name: String,
+    pub url: String,
 }
 
 pub const NEWEST: &str = "{newest}";
@@ -1562,7 +1573,8 @@ impl Form {
         let key = self.key.iter().flat_map(|key| &key.origins);
         let asked = self.find.iter().filter_map(|step| step.ask.as_ref());
         let updated = self.updated.iter().map(|updated| &updated.at);
-        std::iter::once(&self.url).chain(asked).chain(editions).chain(index).chain(series).chain(key).chain(updated).cloned().collect()
+        let otherwise = self.tiles.iter().flat_map(|tiles| &tiles.otherwise).map(|other| &other.url);
+        std::iter::once(&self.url).chain(asked).chain(editions).chain(index).chain(series).chain(key).chain(updated).chain(otherwise).cloned().collect()
     }
 
     fn may_follow(&self, start: &str) -> bool {
@@ -2013,6 +2025,9 @@ impl Form {
         } else if self.answer.is_some() {
             p.add("answer", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), format!("{} {}", tr("alleen bij techniek", "only with technique"), crate::sources::techniques::AREA_IN_ADDRESS));
         }
+        if (self.delivery == Delivery::Points) != (self.technique == crate::sources::techniques::POINTS) {
+            p.add("delivery", format!("«{}» {} «{}»", words(&[self.delivery]), tr("bij techniek", "with technique"), self.technique), tr("delivery points hoort bij techniek points, en andersom", "delivery points belongs with technique points, and the other way round"));
+        }
         if !self.find.is_empty() {
             p.0.extend(crate::sources::find::faults(self));
         }
@@ -2031,8 +2046,15 @@ impl Form {
             if !tiles.areas.is_empty() && (self.technique != "file" || !self.url.contains('*') || !tiles.areas.values().all(boxes)) {
                 p.add("tiles.areas", format!("{:?}", tiles.areas), tr("bij techniek file: per tekst die op de plek van * in url staat, het gebied van dat bestand als [west, zuid, oost, noord] in graden", "with technique file: for each text that stands at the * in url, the area of that file as [west, south, east, north] in degrees"));
             }
-            if tiles.origin.is_some_and(|o| self.technique != "cog" || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
-                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog and {west} and {south} in url"));
+            let is_one_of_many = |url: &str| crate::sources::techniques::located::patterned(url);
+            if !tiles.otherwise.is_empty() && (self.technique != "points" || !is_one_of_many(&self.url) || tiles.otherwise.iter().any(|other| !named(&other.name) || !is_one_of_many(&other.url))) {
+                p.add("tiles.otherwise", format!("{:?}", tiles.otherwise), tr("bij techniek points met {west} en {south} in url: [{\"name\": <de naam van een oudere uitgave>, \"url\": <haar adres, met dezelfde {west} en {south}>}], voor een plek waar url geen bestand heeft", "with technique points and {west} and {south} in url: [{\"name\": <the name of an older edition>, \"url\": <its address, with the same {west} and {south}>}], for a place where url has no file"));
+            }
+            if tiles.edition.as_ref().is_some_and(|edition| self.technique != "points" || !named(edition)) {
+                p.add("tiles.edition", format!("{:?}", tiles.edition), tr("bij techniek points: de naam van de uitgave die url geeft", "with technique points: the name of the edition url gives"));
+            }
+            if tiles.origin.is_some_and(|o| !["cog", "points"].contains(&self.technique.as_str()) || !["{west", "{south", "{east", "{north"].iter().any(|edge| self.url.contains(edge)) || !o.iter().all(|v| v.is_finite())) {
+                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog of points met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog or points and {west} and {south} in url"));
             }
             if tiles.min_zoom.zip(tiles.max_zoom).is_some_and(|(lo, hi)| lo > hi) || tiles.size == Some(0) {
                 p.add("tiles", tr("min_zoom boven max_zoom of tegelgrootte 0", "min_zoom above max_zoom or tile size 0"), tr("min_zoom tot max_zoom en een tegelgrootte boven 0", "min_zoom up to max_zoom and a tile size above 0"));
@@ -2074,7 +2096,8 @@ impl Form {
             match (self.delivery, self.meaning(&layer.name)) {
                 (Delivery::Objects, Some(meaning)) => check_objects(&at, meaning, &self.kinds, known, &mut p),
                 (Delivery::Heights, Some(meaning)) => check_heights(&at, meaning, &mut p),
-                (Delivery::Image, None) | (Delivery::Points, _) => {}
+                (Delivery::Points, Some(meaning)) => check_points(&at, meaning, &mut p),
+                (Delivery::Image, None) => {}
                 (Delivery::Image, Some(meaning)) if meaning.position.is_some() && *meaning == (Meaning { position: meaning.position.clone(), evidence: meaning.evidence.clone(), ..Meaning::default() }) => check_claims(&at, meaning, &mut p),
                 (Delivery::Image, Some(_)) => p.add(at, tr("een betekenis bij een beeld", "a meaning with an image"), tr("alleen meaning.position met zijn bewijs: een beeld heeft geen velden", "only meaning.position with its evidence: an image has no fields")),
                 (_, None) => p.add(at, tr("ontbreekt", "missing"), tr("de betekenis: kind, identifier, status en properties", "the meaning: kind, identifier, status and properties")),
@@ -2412,6 +2435,24 @@ fn check_heights(at: &str, meaning: &Meaning, p: &mut Problems) {
     }
     let height = Property { quantity: Some(Quantity::Elevation), ..Property::default() };
     check_source(&format!("{at}.properties.height"), &height, &meaning.properties["height"], None, p);
+}
+
+fn check_points(at: &str, meaning: &Meaning, p: &mut Problems) {
+    let asked = tr("properties.height {\"geometry\": \"z\", \"unit\": …, \"datum\": …}, en als de leverancier zijn punten indeelt properties.class {\"from\": \"classification\", \"map\": {\"2\": \"ground\", …}}; niets anders", "properties.height {\"geometry\": \"z\", \"unit\": …, \"datum\": …}, and where the supplier sorts its points properties.class {\"from\": \"classification\", \"map\": {\"2\": \"ground\", …}}; nothing else");
+    let class = meaning.properties.get("class");
+    let height = meaning.properties.get("height").filter(|height| height.geometry.is_some());
+    let numbers = |class: &PropertySource| class.map.keys().all(|number| number.parse::<u8>().is_ok()) && !class.map.is_empty();
+    let is_more = meaning.properties.keys().any(|name| !["height", "class"].contains(&name.as_str())) || class.is_some_and(|class| class.from.as_deref() != Some("classification") || !numbers(class));
+    let Some(height) = height.filter(|_| !is_more && meaning.kind.is_none() && meaning.kind_from.is_none()) else {
+        return p.add(at, tr("geen betekenis van een puntenwolk", "not the meaning of a point cloud"), asked);
+    };
+    let elevation = Property { quantity: Some(Quantity::Elevation), ..Property::default() };
+    check_source(&format!("{at}.properties.height"), &elevation, height, Some(Shape::Point), p);
+    if let Some(class) = class {
+        let terms = crate::sources::points::CLASSES.iter().map(|class| class.term.to_owned()).collect();
+        check_source(&format!("{at}.properties.class"), &Property { value_type: Some(ValueType::Term), terms, ..Property::default() }, class, Some(Shape::Point), p);
+    }
+    check_claims(at, meaning, p);
 }
 
 fn check_measured(at: &str, measured: &Measured, p: &mut Problems) {
