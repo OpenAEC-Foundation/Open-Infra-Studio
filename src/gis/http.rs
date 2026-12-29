@@ -173,12 +173,10 @@ impl Error {
             "" => crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)),
             detail => crate::lang::tr_format!("HTTP {status} van {} — {detail}", "HTTP {status} from {} — {detail}", host_of(url)),
         };
-        let markup = is_web_page(body);
-        let detail = if markup {
-            page_sentence(body)
-        } else {
-            service_error(body).unwrap_or_else(|| body.chars().take(160).collect())
-        };
+        let body = body.trim_start_matches('\u{feff}').trim_start();
+        let explained = service_error(body);
+        let markup = explained.is_none() && body.starts_with('<');
+        let detail = explained.unwrap_or_else(|| if markup { page_sentence(body) } else { body.chars().take(160).collect() });
         Error {
             status: Some(status),
             withheld: false,
@@ -1284,13 +1282,13 @@ fn without_tags(html: &str) -> String {
 }
 
 fn page_sentence(text: &str) -> String {
-    let plain = without_tags(text.trim_start_matches('\u{feff}'));
+    let plain = without_tags(text);
     let mut rest = plain.as_str();
     while let Some((i, _)) = rest.match_indices(['.', '!', '?']).find(|(i, _)| rest[i + 1..].starts_with(char::is_whitespace)) {
-        let sentence = &rest[..=i];
         let heading = rest[..i].trim().to_ascii_lowercase();
+        if heading.ends_with("not found") { break }
         if !matches!(heading.as_str(), "sorry" | "oops" | "error" | "forbidden" | "access denied") {
-            return sentence.chars().take(160).collect();
+            return rest[..=i].chars().take(160).collect();
         }
         rest = rest[i + 1..].trim_start();
     }
@@ -1303,7 +1301,7 @@ pub fn service_error(text: &str) -> Option<String> {
         let Some(open) = text.find(tag) else { continue };
         let Some(start) = text[open..].find('>').map(|i| open + i + 1) else { continue };
         let Some(end) = text[start..].find("</").map(|i| start + i) else { continue };
-        let content = &text[start..];
+        let content = text[start..].trim_start();
         let msg = content.strip_prefix("<![CDATA[").and_then(|s| s.split_once("]]>")).map_or(&text[start..end], |(text, _)| text);
         let msg = msg.trim();
         if !msg.is_empty() {

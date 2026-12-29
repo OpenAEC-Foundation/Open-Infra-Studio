@@ -119,13 +119,19 @@ struct Layer<'a> {
     updated: Option<String>,
 }
 
+pub(crate) fn fault(json: &Json) -> Option<Fault> {
+    let error = json.get("error")?;
+    let says = format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default());
+    Some(match error["code"].as_i64() {
+        Some(401 | 403 | 498 | 499) => Fault::Locked(says),
+        Some(429) => Fault::Answered { status: 429, wait: None, says },
+        _ => Fault::Refused(says),
+    })
+}
+
 fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
     let json = server.json_at_any_length(url)?;
-    match json.get("error") {
-        Some(error) if matches!(error["code"].as_i64(), Some(401 | 403 | 498 | 499)) => Err(Fault::Locked(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
-        Some(error) => Err(Fault::Refused(format!("ArcGIS {} · {}", error["code"], error["message"].as_str().unwrap_or_default()))),
-        None => Ok(json),
-    }
+    fault(&json).map_or(Ok(json), Err)
 }
 
 fn exceeded(page: &Json) -> bool {

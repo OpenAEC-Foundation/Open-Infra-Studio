@@ -164,19 +164,18 @@ impl Probe {
                 let request = agent_that_reaches(up_to, config.clone()).get(at);
                 if mode == "file" { request.header("Range", "bytes=0-4095").call() } else { request.call() }
             }).and_then(|response| caller.read(response, Some(if mode == "file" { 4096 } else { LIMIT as u64 + 1 })));
-            match answer {
+            let verdict = match answer {
                 Ok(answer) if answer.body.len() > LIMIT => ("skipped", format!("Only the first 2 MiB of {mode} received")),
                 Ok(answer) => self.check(mode, answer),
                 Err(_) if blocked.get() => ("skipped", "Redirect outside supplier".into()),
-                Err(e) if e.is_refused() => {
-                    batch.refused.insert(destination.into_inner());
-                    ("refused", format!("Access refused (HTTP {})", e.status.unwrap_or_default()))
-                }
+                Err(e) if e.is_refused() => ("refused", format!("Access refused (HTTP {})", e.status.unwrap_or_default())),
                 Err(e) if e.status == Some(400) && missing_layer(&e.to_string()) => ("failed", "Unknown layer".into()),
                 Err(e) if e.status.is_none() && e.to_string().to_lowercase().contains("connection refused") => ("failed", "Connection refused".into()),
                 Err(e) if matches!(e.status, Some(400..=499)) && !matches!(e.status, Some(404 | 408 | 410)) => ("skipped", format!("Check request (HTTP {})", e.status.unwrap())),
                 Err(e) => ("failed", e.status.map_or("No answer".into(), |n| format!("HTTP {n}"))),
-            }
+            };
+            if verdict.0 == "refused" { batch.refused.insert(destination.into_inner()); }
+            verdict
         } else { ("skipped", "No safe sample request".into()) }
     }
 
@@ -188,7 +187,8 @@ impl Probe {
             return if body.starts_with(b"LASF") { ok } else { unreadable };
         }
         if mode == "image" {
-            return if image::ImageReader::new(std::io::Cursor::new(body)).with_guessed_format().is_ok_and(|r| r.into_dimensions().is_ok()) { ok } else { unreadable };
+            if image::ImageReader::new(std::io::Cursor::new(body)).with_guessed_format().is_ok_and(|r| r.into_dimensions().is_ok()) { return ok }
+            if self.kind != "arcgis_image" { return unreadable }
         }
         let text = decode_text(answer.body);
         let text = text.trim_start_matches('\u{feff}').trim();
@@ -221,6 +221,10 @@ impl Probe {
             page.features
         } else {
             let Ok(mut json) = serde_json::from_str::<Value>(text) else { return unreadable };
+            if (self.kind.starts_with("arcgis_") || mode == "tile grid") && arcgis_layer::fault(&json).is_some_and(|fault| fault.ends_the_asking()) {
+                return ("refused", format!("Access refused (ArcGIS {})", json["error"]["code"]));
+            }
+            if mode == "image" { return unreadable }
             if mode == "tile grid" { return if arcgis::grid_of(&self.url, &json).is_ok() { ok } else { unreadable } }
             if mode == "collection" && json["links"].is_array() { return ok }
             if self.kind == "arcgis_layer" {
