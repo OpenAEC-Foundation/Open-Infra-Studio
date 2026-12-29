@@ -286,15 +286,18 @@ pub(super) struct Failed {
 }
 
 pub(super) fn failed(message: impl Into<String>) -> Failed {
-    Failed { message: message.into(), data: Json::Null }
+    let mut message = message.into();
+    if message.contains("HTTP 404 from") {
+        message.push_str(tr(". Controleer de downloadlink, het gebied en bij tegels het zoomniveau. Gebruik een link die de leverancier nu aanbiedt.", ". Check the download link, coverage and tile zoom level. Use a current link from the supplier."));
+    } else if message.to_lowercase().contains("certificate") {
+        message.push_str(tr(". De beveiligde verbinding is niet bevestigd. Controleer het adres en vraag de leverancier om een geldig certificaat of een andere beveiligde download.", ". The secure connection could not be verified. Check the address and ask the supplier for a valid certificate or another secure download."));
+    }
+    Failed { message, data: Json::Null }
 }
 
 fn wrong(problems: Vec<Problem>) -> Failed {
     Failed {
-        message: match problems.len() {
-            1 => tr("1 fout in het formulier; hij staat in problems", "1 fault in the form; it is in problems").to_owned(),
-            n => format!("{n} {}", tr("fouten in het formulier; alle staan in problems", "faults in the form; all of them are in problems")),
-        },
+        message: form::said(&problems),
         data: json!({"problems": problems}),
     }
 }
@@ -1495,7 +1498,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
         other => {
             return match portals::search(&caller, address, &words_of(search)) {
                 Some(listing) => Ok(listed(&listing, search)),
-                None => Err(Failed { message: other.says(), data: json!({"found": "not_usable"}) }),
+                None => Err(Failed { data: json!({"found": "not_usable"}), ..failed(other.says()) }),
             };
         }
     };
@@ -1955,7 +1958,15 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     if let Found::Dataset(listing) = found {
         let readable: Vec<&str> = listing.entries.iter().filter(|e| e["technique"].is_string()).filter_map(|e| e["url"].as_str()).collect();
         let [only] = readable[..] else {
-            return Err(Failed { message: tr("Deze dataset biedt niet precies één leesbaar adres; kies er een: ADDRESS=<url> DATASET=<deze pagina>.", "This dataset does not offer exactly one readable address; choose one: ADDRESS=<url> DATASET=<this page>.").into(), data: listed(&listing, None) });
+            let mut message = if readable.is_empty() {
+                tr("Geen leesbare download. Geef een directe link naar een kaartdienst of bestand.", "No readable download. Give a direct link to a map service or file.").to_owned()
+            } else {
+                tr("Kies een bestand en voeg zo nodig KIND=… toe.", "Choose a file and add KIND=… if needed.").to_owned()
+            };
+            for url in readable {
+                message.push_str(&format!("\n>GIS_FORM_DRAFT ADDRESS={} DATASET={}", crate::civiel::api::quoted(url), crate::civiel::api::quoted(address)));
+            }
+            return Err(Failed { message, data: listed(&listing, None) });
         };
         found = recognised(only);
         dataset = Some(listing);
@@ -2156,10 +2167,11 @@ fn only_layer(spot: &recognise::Spot, form: &mut Form, here: Option<&Area>, canc
     let unnamed = form::Layer::default();
     let offered = with_a_key_once_refused(spot, form, |form, key| Server::new(form, &unnamed, key, cancelled).within(here.cloned()).offer(here)).map_err(|fault| refused_at(spot, fault))?;
     match offered.as_slice() {
+        [] => Err(failed(tr("Geen lagen gevonden. Controleer het gebied of geef het adres van een laag met GIS_FORM_DRAFT ADDRESS=…", "No layers found. Check the area or give the address of a layer using GIS_FORM_DRAFT ADDRESS=…"))),
         [only] => Ok(only.name.clone()),
         [whole, _] if form.technique == "arcgis_map" && whole.name == "map" => Ok(whole.name.clone()),
         several => {
-            let names = several.iter().take(12).map(|l| format!("{} (LAYER={})", l.title, l.name)).collect::<Vec<_>>().join(", ");
+            let names = several.iter().take(12).map(|l| format!("{} (LAYER={})", l.title, crate::civiel::api::quoted(&l.name))).collect::<Vec<_>>().join(", ");
             let more = if several.len() > 12 { " … >GIS_FORM_FIND ADDRESS=… SEARCH=…" } else { "" };
             let map = if spot.url.to_ascii_lowercase().ends_with("/mapserver") && form.technique == "arcgis_layer" {
                 tr(" Voor het hele beeld geef je LAYER=map en KIND=map of KIND=aerial.", " For the whole picture use LAYER=map and KIND=map or KIND=aerial.")
