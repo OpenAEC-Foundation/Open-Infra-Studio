@@ -74,7 +74,7 @@ e57 = "0.11"
 
 # Workbench window (runs in the plugin process, beside the host).
 # `clipboard`: copy and paste in text fields; `links`: hyperlinks open in the browser.
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "clipboard", "links"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "x11", "wayland", "clipboard", "links"] }
 # "Browse…" next to path fields: native file dialog (xdg-desktop-portal on
 # Linux, no GTK), the same crate the host uses.
 rfd = "0.18"
@@ -86,8 +86,13 @@ psl = "2.1.279"
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow"] }
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+eframe = { version = "0.37", default-features = false, features = ["wgpu"] }
+sys-locale = "0.3"
+windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev]
 # Keep file/line backtraces without generating full type and variable debug

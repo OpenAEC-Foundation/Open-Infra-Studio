@@ -221,7 +221,7 @@ impl Workbench {
 }
 
 const WORKBENCH: [f32; 2] = [1280.0, 1000.0];
-const WORKBENCH_AT_LEAST: [f32; 2] = [760.0, 560.0];
+const WORKBENCH_AT_LEAST: [f32; 2] = [760.0, 400.0];
 
 fn run_workbench(rx: Receiver<Message>) {
     let mut workbench = Workbench::default();
@@ -258,15 +258,18 @@ fn run_workbench(rx: Receiver<Message>) {
             Box::new(|cc| {
                 app::App::configure_window(&cc.egui_ctx);
                 HANDLE.lock().unwrap().ctx = Some(cc.egui_ctx.clone());
-                Ok(Box::new(Window { workbench: &mut workbench, rx: &rx, question: &mut question, is_small: false }))
+                Ok(Box::new(Window { workbench: &mut workbench, rx: &rx, question: &mut question, is_small: false, opening: true }))
             }),
         );
         HANDLE.lock().unwrap().ctx = None;
         for app in workbench.drawings.values_mut() {
             app.reset_window();
         }
-        if let Err(e) = result {
-            crate::bridge::error(&crate::lang::tr_format!("GIS-venster kon niet starten: {e}", "the GIS panel could not start: {e}"));
+        if result.is_err() {
+            crate::bridge::error(crate::lang::tr(
+                "Het venster van Open Infra kan niet starten. Werk het grafische stuurprogramma bij of probeer het op de lokale computer zonder extern bureaublad.",
+                "Open Infra could not open its window. Update the graphics driver or try the local computer without remote desktop.",
+            ));
         }
         if let Some(fallback) = question.and_then(|q| q.fallback) {
             fallback();
@@ -279,6 +282,48 @@ struct Window<'a> {
     rx: &'a Receiver<Message>,
     question: &'a mut Option<Message>,
     is_small: bool,
+    opening: bool,
+}
+
+#[cfg(windows)]
+fn place_window(frame: &eframe::Frame, activate: bool) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, IsIconic, IsZoomed, SetForegroundWindow, SetWindowPos, ShowWindow,
+        HWND_NOTOPMOST, HWND_TOPMOST, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = frame.window_handle() else { return };
+    let RawWindowHandle::Win32(window) = handle.as_raw() else { return };
+    let hwnd = window.hwnd.get() as _;
+    let mut bounds = RECT::default();
+    let mut monitor = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        if activate {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            if SetForegroundWindow(hwnd) == 0 {
+                for level in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                    SetWindowPos(hwnd, level, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                }
+            }
+        }
+        if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 || GetWindowRect(hwnd, &mut bounds) == 0
+            || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) == 0 {
+            return;
+        }
+        let work = monitor.rcWork;
+        let width = (bounds.right - bounds.left).min(work.right - work.left);
+        let height = (bounds.bottom - bounds.top).min(work.bottom - work.top);
+        let x = bounds.left.clamp(work.left, work.right - width);
+        let y = bounds.top.clamp(work.top, work.bottom - height);
+        if (x, y, x + width, y + height) != (bounds.left, bounds.top, bounds.right, bounds.bottom) {
+            SetWindowPos(hwnd, std::ptr::null_mut(), x, y, width, height, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
 }
 
 impl eframe::App for Window<'_> {
@@ -291,9 +336,21 @@ impl eframe::App for Window<'_> {
         for mut msg in opening.into_iter().chain(self.rx.try_iter()) {
             msg.fallback = None;
             if self.workbench.handle_message(msg) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.opening = true;
             }
+        }
+        let activate = self.opening && ctx.cumulative_frame_nr() > 0;
+        #[cfg(windows)]
+        place_window(_frame, activate);
+        #[cfg(not(windows))]
+        if activate {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if activate {
+            self.opening = false;
+        } else if self.opening {
+            ctx.request_repaint();
         }
     }
 
