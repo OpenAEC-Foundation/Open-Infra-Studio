@@ -10,12 +10,14 @@ use super::{copies, journal, originals, place};
 use crate::bridge;
 use crate::first_look::content_of;
 use crate::lang::tr;
+use crate::sources::near;
 
 #[derive(Clone, Debug, Default)]
 pub struct Present {
     pub form: String,
     pub name: String,
     pub attribution: String,
+    pub reads_from: Vec<String>,
     pub count: usize,
     pub when: Option<String>,
     pub incomplete: usize,
@@ -128,8 +130,9 @@ pub fn named(mut found: BTreeMap<String, Present>, kinds: &Kinds) -> Result<Vec<
     let mut out: Vec<Present> = found.into_values().collect();
     for present in &mut out {
         present.count = present.things.len();
-        present.name = copies::form_here(&present.form, kinds)?
-            .map_or_else(|| present.form.clone(), |f| f.called(language()).to_owned());
+        let form = copies::form_here(&present.form, kinds)?;
+        present.name = form.as_ref().map_or_else(|| present.form.clone(), |f| f.called(language()).to_owned());
+        present.reads_from = form.filter(near::is_from_somebody_else).map(|form| near::hosts(&form).into_iter().collect()).unwrap_or_default();
     }
     out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
     Ok(out)

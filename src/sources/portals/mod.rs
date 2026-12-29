@@ -1,6 +1,6 @@
 use serde_json::{json, Value as Json};
 
-use crate::gis::http;
+use crate::gis::http::{self, Caller};
 use crate::sources::fetch::Answer;
 use crate::sources::forms::readable;
 use crate::sources::{recognise, techniques};
@@ -17,10 +17,10 @@ portals!(arcgis_directory, arcgis_hub, ckan, opendatasoft, piveau, socrata, csw,
 mod xml;
 
 pub trait Portal: Sync {
-    fn search(&self, _address: &str, _words: &[String]) -> Option<Listing> {
+    fn search(&self, _caller: &Caller, _address: &str, _words: &[String]) -> Option<Listing> {
         None
     }
-    fn dataset(&self, _address: &str, _answer: &Answer) -> Option<Listing> {
+    fn dataset(&self, _caller: &Caller, _address: &str, _answer: &Answer) -> Option<Listing> {
         None
     }
     fn next(&self) -> &'static str {
@@ -39,12 +39,12 @@ pub struct Listing {
     pub about: Option<Json>,
 }
 
-pub fn search(address: &str, words: &[String]) -> Option<Listing> {
-    ALL.iter().find_map(|(name, portal)| portal.search(address, words).map(|found| Listing { portal: name, ..found }))
+pub fn search(caller: &Caller, address: &str, words: &[String]) -> Option<Listing> {
+    ALL.iter().find_map(|(name, portal)| portal.search(caller, address, words).map(|found| Listing { portal: name, ..found }))
 }
 
-pub fn dataset(address: &str, answer: &Answer) -> Option<Listing> {
-    let (name, found) = ALL.iter().find_map(|(name, portal)| portal.dataset(address, answer).map(|found| (*name, found)))?;
+pub fn dataset(caller: &Caller, address: &str, answer: &Answer) -> Option<Listing> {
+    let (name, found) = ALL.iter().find_map(|(name, portal)| portal.dataset(caller, address, answer).map(|found| (*name, found)))?;
     let mut entries: Vec<Json> = Vec::new();
     for entry in found.entries {
         if !entries.iter().any(|e| e["url"] == entry["url"]) {
@@ -54,8 +54,8 @@ pub fn dataset(address: &str, answer: &Answer) -> Option<Listing> {
     Some(Listing { portal: name, entries, ..found })
 }
 
-pub fn holding(address: &str) -> Option<Listing> {
-    dataset(address, &Answer { json: &Json::Null, text: "" })
+pub fn holding(caller: &Caller, address: &str) -> Option<Listing> {
+    dataset(caller, address, &Answer { json: &Json::Null, text: "" })
 }
 
 pub fn next(name: &str) -> &'static str {

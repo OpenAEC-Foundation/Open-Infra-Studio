@@ -4,6 +4,7 @@ use ocs_plugin_api::dialog::{ButtonStyle, DialogControl, PanelDef, TableColumnKi
 
 use super::review::{self, Group};
 use super::{chosen, home, Panel, Part, ID};
+use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::detail::size;
 use crate::sources::draft;
@@ -340,6 +341,11 @@ fn home(panel: &Panel, out: &mut Out) {
         out.controls.push(DialogControl::Password { id: format!("key:{supplier}"), label: tr("Sleutel", "Key").into(), default: String::new() });
         out.controls.push(button(&format!("key_save:{supplier}"), tr("Sleutel bewaren", "Keep the key"), true));
     }
+    for asked in routes::waiting_for_a_yes() {
+        out.controls.push(said(TextStyle::Warning, asked.says()));
+        out.controls.push(button(&asked.button(routes::ALLOWS), &format!("{} {}", tr("Lezen toestaan van", "Allow reading from"), asked.host), true));
+        out.controls.push(button(&asked.button(routes::REFUSES), tr("Niet toestaan", "Do not allow"), true));
+    }
     if mine.len() > 1 {
         filters(panel, out);
     }
@@ -353,6 +359,9 @@ fn home(panel: &Panel, out: &mut Out) {
         let about: Vec<String> = [kept.subject.map(|s| subject_name(s).to_owned()), (!kept.provider.is_empty()).then(|| kept.provider.clone())].into_iter().flatten().collect();
         if !about.is_empty() {
             out.controls.push(said(TextStyle::Muted, about.join(" · ")));
+        }
+        if !kept.reads_from.is_empty() {
+            out.controls.push(said(TextStyle::Muted, format!("{} {}", tr("Leest van:", "Reads from:"), kept.reads_from.join(", "))));
         }
         if let Some(note) = &kept.note {
             out.controls.push(said(TextStyle::Warning, note.clone()));
@@ -457,7 +466,11 @@ fn here(panel: &Panel, out: &mut Out) {
     let placed = p.when.as_deref().map(when).map_or_else(String::new, |w| format!(" · {} {w}", tr("geleverd", "delivered")));
     out.controls.push(said(TextStyle::Normal, format!("{} {}{placed}", p.count, tr("objecten", "objects"))));
     if !p.attribution.is_empty() {
-        out.controls.push(said(TextStyle::Muted, format!("{} {}", tr("Bron:", "Source:"), p.attribution)));
+        let whose = if p.reads_from.is_empty() { tr("Bron:", "Source:") } else { tr("Het formulier hoort niet bij het programma en noemt als bron:", "The form does not come with the program and names as its source:") };
+        out.controls.push(said(TextStyle::Muted, format!("{whose} {}", p.attribution)));
+    }
+    if !p.reads_from.is_empty() {
+        out.controls.push(said(TextStyle::Warning, format!("{} {}", tr("Het leest van:", "It reads from:"), p.reads_from.join(", "))));
     }
     if p.incomplete > 0 {
         out.controls.push(said(TextStyle::Warning, format!("{} ({} {} {})", tr("Onvolledig geleverd", "Delivered incomplete"), p.incomplete, tr("van", "of"), p.deliveries.len())));

@@ -2,9 +2,9 @@
   "attribution": "Contains OS data © Crown copyright and database right 2026",
   "axis_order": "auto",
   "check": {
-    "by": "checker-ceuk-nine",
-    "checked": "2026-12-22T21:20:30.364342602+01:00",
-    "digest": "9f4596f6ef1a99c0",
+    "by": "tester-461",
+    "checked": "2026-12-29T07:15:38.151308825+01:00",
+    "digest": "0979d3b21b243059",
     "expect": {
       "values": [
         {
@@ -39,6 +39,9 @@
         }
       ]
     },
+    "kinds": {
+      "water_course@1": "c255b3c76c77ab11"
+    },
     "result": "68 objects, 4 pieces of evidence found",
     "sample": {
       "area": [
@@ -64,6 +67,9 @@
   "crs": "EPSG:27700",
   "delivery": "objects",
   "filled_by": "agent-ceuk",
+  "follows": [
+    "https://omseprd1stdstordownload.blob.core.windows.net/"
+  ],
   "form": 1,
   "id": "gb-os-open-rivers",
   "label": {

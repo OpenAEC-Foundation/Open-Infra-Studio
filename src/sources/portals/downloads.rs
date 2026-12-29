@@ -1,3 +1,4 @@
+use crate::gis::http::Caller;
 use serde_json::Value as Json;
 
 use super::{resource, Listing, Portal};
@@ -6,7 +7,7 @@ use crate::sources::fetch::Answer;
 pub struct Reader;
 
 impl Portal for Reader {
-    fn dataset(&self, _: &str, answer: &Answer) -> Option<Listing> {
+    fn dataset(&self, _: &Caller, _: &str, answer: &Answer) -> Option<Listing> {
         download_list(answer.json)
     }
 }

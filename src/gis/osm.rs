@@ -341,8 +341,9 @@ impl Fetched {
 
 pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(String)) -> Result<Fetched, String> {
     let lang = crate::lang::current();
+    let runs_over_the_line = super::globe::halves(site.bbox_lonlat()?).len() > 1;
     let mut out = Fetched { per_theme: themes.iter().map(|_| Vec::new()).collect(), from_tiles: false, from_overpass: false };
-    let (tiled, mut rest): (Vec<usize>, Vec<usize>) = (0..themes.len()).partition(|&i| super::openfreemap::covers(themes[i].id));
+    let (tiled, mut rest): (Vec<usize>, Vec<usize>) = (0..themes.len()).partition(|&i| !runs_over_the_line && super::openfreemap::covers(themes[i].id));
     let mut tiles_error = None;
     if !tiled.is_empty() {
         progress(match lang {
@@ -399,9 +400,8 @@ pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(Stri
 }
 
 fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Result<Vec<Vec<Feature>>, String> {
-    let [w, s, e, n] = site.bbox_lonlat()?;
-    let bbox = format!("{s:.7},{w:.7},{n:.7},{e:.7}");
-    let statements: String = themes.iter().map(|t| t.query.replace("{bbox}", &bbox)).collect();
+    let boxes = super::globe::halves(site.bbox_lonlat()?).into_iter().map(|[w, s, e, n]| format!("{s:.7},{w:.7},{n:.7},{e:.7}"));
+    let statements: String = boxes.flat_map(|bbox| themes.iter().map(move |t| t.query.replace("{bbox}", &bbox))).collect();
     let query = format!("[out:json][timeout:{QUERY_TIMEOUT_S}];({statements});out geom;");
     let lang = crate::lang::current();
     let start = Instant::now();
