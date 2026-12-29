@@ -1208,10 +1208,10 @@ fn files_help() -> Json {
     json!({
         "start_here": "GIS_FORM_DRAFT ADDRESS=<a file, one sheet of many, or a catalogue> BY=<you> writes the form, with url, find, tiles and crs filled in from what it reads there, and asks what it cannot read. Heights and point clouds need no KIND. For a catalogue it proposes find; from the address of one sheet with its corner in the name it proposes the address of every sheet",
         "heights": {
-            "what": "a grid of heights. Three things differ from a form for objects: delivery is heights, meaning holds only properties.height with a band (and model: terrain or surface), and there is no kind, identifier or status",
+            "what": "a grid of heights. Three things differ from a form for objects: delivery is heights, meaning holds only properties.height with a band (and model: ground or surface), and there is no kind, identifier or status",
             "example": {
                 "technique": "cog", "url": "https://files.example/dtm_{west:/1000}_{south:/1000}.tif", "delivery": "heights", "crs": "EPSG:25832", "tiles": {"span": 1000}, "layers": [{"name": "file"}], "subject": "height",
-                "meaning": {"properties": {"height": {"band": 1, "unit": "m", "datum": "EPSG:7837"}}, "model": "terrain", "evidence": {
+                "meaning": {"properties": {"height": {"band": 1, "unit": "m", "datum": "EPSG:7837"}}, "model": "ground", "evidence": {
                     "properties.height": {"says": "<its words for what was measured>", "at": "page https://…"}, "properties.height.unit": {"says": "…", "at": "page https://…"}, "properties.height.datum": {"says": "…", "at": "page https://…"}, "model": {"says": "…", "at": "page https://…"}}},
                 "check": {"sample": {"area": [561200, 5929100, 561600, 5929500], "crs": "EPSG:25832"}, "expect": {"values": [{"id": "561300,5929200", "property": "height", "equals": 7.42, "tolerance": 0.05}]}},
             },
@@ -1223,9 +1223,10 @@ fn files_help() -> Json {
                 "technique": "points", "url": "https://files.example/AHN5_C_{west:06}_{south:06}.COPC.LAZ", "delivery": "points", "crs": "EPSG:28992", "tiles": {"span": 1000, "otherwise": [{"name": "AHN4", "url": "https://files.example/AHN4_C_{west:06}_{south:06}.COPC.LAZ"}]}, "layers": [{"name": "points"}], "subject": "height",
                 "meaning": {"properties": {"height": {"geometry": "z", "unit": "m", "datum": "EPSG:5709"}, "class": {"from": "classification", "map": {"2": "ground", "6": "building", "9": "water"}}}, "evidence": {
                     "properties.height": {"says": "…", "at": "page https://…"}, "properties.height.datum": {"says": "…", "at": "page https://…"}, "properties.class": {"says": "<its list of class numbers>", "at": "page https://…"}}},
+                "check": {"sample": {"area": [155200, 463200, 155300, 463300], "crs": "EPSG:28992"}, "expect": {"values": [{"id": "155250,463250", "property": "height", "equals": 3.16, "tolerance": 0.15}]}},
             },
             "unit": "the evidence of properties.height covers the unit too. A file that names its own unit is read in that unit; GIS_FORM_CHECK says when the files name none",
-            "class_terms": crate::sources::points::CLASSES.iter().map(|class| (class.term, class.name())).collect::<BTreeMap<_, _>>(),
+            "class_terms": crate::sources::points::CLASSES.iter().map(|class| (class.term, class.explained().unwrap_or(class.name()))).collect::<BTreeMap<_, _>>(),
             "tiles.otherwise": "older editions for a place where url has no file, the newest first. The drawing says which edition each part came from",
             "sizes": "COPC is read in parts: only what the area and the spacing need. A plain .laz comes in whole, is kept and is used again for a neighbouring area. Above 200 MB the user is asked first",
             "crs": "the system the files name goes before crs in the form; crs is needed for {west} and {south}, for find, and for files that name none",
