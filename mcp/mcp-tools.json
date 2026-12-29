@@ -752,7 +752,7 @@
   "name": "infra_civ_volume"
  },
  {
-  "description": "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii (by layout), or from a line by handle.",
+  "description": "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection (pis) with curve radii, or from a drawn line by its handle. With the handle of an existing axis it changes that axis: pis, radii, name and start_station replace what is given, the rest stays.",
   "inputSchema": {
    "type": "object",
    "properties": {

@@ -1,3 +1,5 @@
+pub(crate) mod front;
+
 use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::tables::{Layer, Table};

@@ -1,4 +1,5 @@
 use crate::lang::tr;
+use crate::read_back;
 use std::sync::{Arc, Mutex};
 
 type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
@@ -35,6 +36,12 @@ impl<T: Send + 'static> Job<T> {
 
     pub fn take(&self) -> Option<Result<T, String>> {
         self.result.lock().unwrap().take()
+    }
+}
+
+impl Job<String> {
+    pub fn drawing(label: &str, f: impl FnOnce(&dyn Fn(String)) -> Result<String, String> + Send + 'static) -> Self {
+        Self::spawn(label, |progress| f(progress).and_then(|message| read_back::said(&message)))
     }
 }
 

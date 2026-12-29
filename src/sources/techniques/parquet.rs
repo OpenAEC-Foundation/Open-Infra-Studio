@@ -1132,7 +1132,7 @@ impl Session for Extract<'_> {
         }
         let nowhere = self.nowhere.borrow().len() as u64;
         if nowhere > 0 {
-            notes.push(Note::WithoutPosition { rows: nowhere, called: Vec::new() });
+            notes.push(Note::WithoutPosition { rows: nowhere, called: Vec::new(), identifiers: BTreeSet::new(), nameless: nowhere });
         }
         notes
     }

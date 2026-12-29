@@ -114,9 +114,9 @@ impl FilesPage {
         self.opt = None;
         self.message = None;
         self.loaded = Some((p.clone(), layer.clone()));
-        let fallback = bridge::site().unwrap_or_default().crs;
+        let site = bridge::site().unwrap_or_default();
         self.read = Some(Job::spawn(tr("Bestand lezen…", "Reading the file…"), move |_| {
-            let data = files::read_in(&p, layer.as_deref(), files::Source { chosen: chosen.as_deref(), fallback: Some(&fallback) })?;
+            let data = files::read_for_project(&p, layer.as_deref(), chosen.as_deref(), &site)?;
             let restore = Restore::check(&p, crs);
             Ok(Read { bounds: data.bounds(), fields: data.fields(), data, restore })
         }));
@@ -232,9 +232,6 @@ impl FilesPage {
     fn take_restore(&mut self, r: Restore, keep_mode: bool) {
         let Some(d) = &self.data else { return };
         let mut report = d.report(format!("{}: {} {}", d.format, d.features.len(), tr("objecten gelezen", "features read")));
-        if let (Some(said), None) = (&d.unread_crs, &self.chosen_crs) {
-            report.push_str(&format!("\n{}", crate::gis::files::unread_warning(d.format, said)));
-        }
         if let Some(e) = &r.unrestorable {
             report.push_str(&format!("\n{} {e}", tr("Niet terug te zetten als tekening:", "Cannot be restored as a drawing:")));
         }
@@ -389,7 +386,11 @@ impl FilesPage {
                     if self.chosen_crs.is_some() {
                         ui.weak(tr("handmatig ingesteld", "entered manually"));
                     } else if data.format == "GeoJSON" && data.source_crs.is_some() {
-                        ui.weak(tr("GeoJSON-standaard (WGS 84)", "GeoJSON default (WGS 84)"));
+                        if data.system_is_known() {
+                            ui.weak(tr("GeoJSON-standaard (WGS 84)", "GeoJSON default (WGS 84)"));
+                        } else {
+                            ui.weak(tr("Geen graden, gelezen in het projectstelsel", "Outside degree range, read in the project system"));
+                        }
                     } else if data.crs.is_some() {
                         ui.weak(tr("uit het bestand", "from the file"));
                     } else {
@@ -454,8 +455,16 @@ impl FilesPage {
             return;
         }
         ui.add_space(8.0);
+        let unresolved = data.needs_system(self.chosen_crs.as_deref());
+        if let Some(said) = unresolved {
+            let mut warning = format!("{} {}", said.reason(data.format), tr("Vul bij ‘Coördinatenstelsel’ het bronstelsel in.", "Enter the source system in the ‘Coordinate system’ field."));
+            if let (Some((path, None)), Some(site)) = (&self.loaded, bridge::site()) {
+                warning.push_str(&said.if_it_is_the_project(Some(&format!("GIS_FILE \"{}\"", path.display())), &site.crs));
+            }
+            ui.colored_label(Color32::from_rgb(229, 192, 123), crate::typed::keeping_its_spaces(&warning));
+        }
         let current = self.selected.is_none() || self.checked_crs == self.chosen_crs;
-        let can = current && self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
+        let can = unresolved.is_none() && current && self.run.is_none() && self.recheck.is_none() && self.inspecting.is_none() && bridge::site().is_some() && !matches!(&self.survey, Some(Err(_)));
         let action = if self.selected.is_some() || self.survey.is_some() { tr("Meetpunten importeren", "Import survey points") } else { tr("OK en importeren", "OK and import") };
         let b = egui::Button::new(RichText::new(action).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(150.0, 28.0));
         if ui.add_enabled(can, b).clicked() {
@@ -467,18 +476,18 @@ impl FilesPage {
                     if let (Some(description), Some(Ok(_))) = (&self.selected, &self.survey) {
                         let description = description.clone();
                         let chosen = self.chosen_crs.clone();
-                        self.run = Some(Job::spawn(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
+                        self.run = Some(Job::drawing(tr("Meetpunten importeren…", "Importing survey points…"), move |_| {
                             description.place_file(&site, &path, &d, chosen.as_deref())
                         }));
                     }
                 }
                 Some(x) => {
-                    self.run = Some(Job::spawn(tr("Terugzetten…", "Restoring…"), move |p| {
+                    self.run = Some(Job::drawing(tr("Terugzetten…", "Restoring…"), move |p| {
                         bestand::place_export(&site, &x, &o.layer, o.text_m, &name, p)
                     }));
                 }
                 None => {
-                    self.run = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                    self.run = Some(Job::drawing(tr("Importeren…", "Importing…"), move |p| {
                         let reread = bestand::reread_in(&path, layer.as_deref(), &d, &o.crs)?;
                         bestand::place(&site, reread.as_ref().unwrap_or(&d), &o, &name, p)
                     }));
@@ -791,6 +800,17 @@ mod tests {
     }
 
     const GML_POINT: &str = r#"<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2" xmlns:t="urn:t"><wfs:member><t:p gml:id="p"><t:geometry><gml:Point srsName="SRS"><gml:pos>155000 463000</gml:pos></gml:Point></t:geometry></t:p></wfs:member></wfs:FeatureCollection>"#;
+
+    #[test]
+    fn only_a_missing_system_gets_a_default_in_the_files_window() {
+        let json = r#"{"type":"FeatureCollection","features":[]}"#;
+        let named = json.replace(r#""features""#, r#""crs":{"type":"name","properties":{"name":"Site"}}, "features""#);
+        let source = |text: &str, extension| load_page(text, extension).opt.unwrap().crs;
+        assert_eq!(source(json, "geojson"), "EPSG:4326");
+        assert_eq!(source(&named, "geojson"), "");
+        assert_eq!(source(&GML_POINT.replace("SRS", "Site"), "gml"), "");
+        assert_eq!(source(&GML_POINT.replace("SRS", "urn:ogc:def:crs:EPSG::28992"), "gml"), "EPSG:28992");
+    }
 
     #[test]
     fn gpkg_file_page_reports_the_broken_row_and_keeps_layer_choices() {

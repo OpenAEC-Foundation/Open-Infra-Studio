@@ -192,7 +192,14 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize, left_out: Vec<LeftOut>, more: bool },
     EnclosingAreaUnseen,
     ReadParts { release: Option<String>, bytes: u64 },
-    WithoutPosition { rows: u64, called: Vec<String> },
+    WithoutPosition {
+        rows: u64,
+        called: Vec<String>,
+        #[serde(skip)]
+        identifiers: BTreeSet<String>,
+        #[serde(skip)]
+        nameless: u64,
+    },
     TwoShapes { objects: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
@@ -283,10 +290,18 @@ impl Delivery {
         (!kept.is_empty()).then(|| format!("{} {}.", tr("Deze bron toont alleen:", "This source shows only:"), kept.join("; ")))
     }
 
+    pub fn identifiers_without_position(&self) -> impl Iterator<Item = &String> {
+        self.notes.iter().filter_map(|note| if let Note::WithoutPosition { identifiers, .. } = note { Some(identifiers) } else { None }).flatten()
+    }
+
+    pub fn has_nameless_rows_without_position(&self) -> bool {
+        self.notes.iter().any(|note| matches!(note, Note::WithoutPosition { nameless, .. } if *nameless > 0))
+    }
+
     pub fn without_position(&self) -> Option<String> {
         let (mut all, mut named) = (0, Vec::new());
         for note in &self.notes {
-            if let Note::WithoutPosition { rows, called } = note {
+            if let Note::WithoutPosition { rows, called, .. } = note {
                 all += rows;
                 named.extend(called.iter().cloned());
             }

@@ -9,7 +9,8 @@ pub(crate) struct Link {
     pub href: String,
     pub text: String,
     pub after: String,
-    pub beside: String,
+    pub before: String,
+    pub following: String,
 }
 
 #[derive(Default)]
@@ -23,15 +24,19 @@ struct Page {
     in_row: bool,
     inside: bool,
     hidden: bool,
+    unlinked: Option<String>,
 }
 
 impl Page {
     fn finish(&mut self) {
         let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(list) = self.unlinked.as_mut() {
+            list.push_str(&self.after);
+            list.push('\n');
+        }
         if let Some(href) = self.href.take() {
-            let following = self.after.split('\n').next().unwrap_or_default().trim();
-            let beside = if following.is_empty() { self.before.clone() } else { plain(following) };
-            self.links.push(Link { href, text: plain(&self.text), after: plain(&self.after), beside });
+            let following = self.after.split('\n').next().unwrap_or_default();
+            self.links.push(Link { href, text: plain(&self.text), after: plain(&self.after), before: std::mem::take(&mut self.before), following: plain(following) });
         }
         self.before = plain(self.after.rsplit('\n').next().unwrap_or_default());
         self.text.clear();
@@ -83,18 +88,35 @@ impl TokenSink for Anchors {
 }
 
 pub(crate) fn anchors(text: &str, address: &str) -> Vec<Link> {
+    parse(text, address, false).links
+}
+
+pub(crate) fn listing(text: &str, address: &str) -> String {
+    let page = parse(text, address, true);
+    let mut list = page.unlinked.unwrap_or_default();
+    for link in page.links {
+        list.push_str(&link.href);
+        list.push('\n');
+    }
+    list
+}
+
+fn parse(text: &str, address: &str, listing: bool) -> Page {
     let input = BufferQueue::default();
     input.push_back(text.into());
-    let tokenizer = Tokenizer::new(Anchors { page: RefCell::default() }, Default::default());
+    let page = Page { unlinked: listing.then(String::new), ..Default::default() };
+    let tokenizer = Tokenizer::new(Anchors { page: RefCell::new(page) }, Default::default());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let mut page = tokenizer.sink.page.into_inner();
     page.finish();
-    let base = page.base.and_then(|href| http::joined(address, &href));
-    page.links.into_iter().filter_map(|mut link| {
-        link.href = http::joined(base.as_deref().unwrap_or(address), &link.href)?;
-        http::origin(&link.href).map(|_| link)
-    }).collect()
+    let base = page.base.as_deref().and_then(|href| http::joined(address, href));
+    page.links.retain_mut(|link| {
+        let Some(url) = http::joined(base.as_deref().unwrap_or(address), &link.href) else { return false };
+        link.href = url;
+        http::origin(&link.href).is_some()
+    });
+    page
 }
 
 pub(crate) fn is_page(text: &str) -> bool {

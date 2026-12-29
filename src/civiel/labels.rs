@@ -288,7 +288,11 @@ pub fn fingerprint(values: &[f64], texts: &[String]) -> String {
     format!("{h:016x}")
 }
 
-pub fn entity_fingerprint(e: &EntityType) -> String {
+pub fn shape_fingerprint(e: &EntityType) -> String {
+    fingerprint(&shape(e), &[])
+}
+
+fn shape(e: &EntityType) -> Vec<f64> {
     let mut v: Vec<f64> = Vec::new();
     match e {
         EntityType::LwPolyline(l) => {
@@ -309,6 +313,10 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
             }
         }
     }
+    v
+}
+
+pub fn entity_fingerprint(e: &EntityType) -> String {
     let texts: Vec<String> = e
         .common()
         .extended_data
@@ -323,7 +331,7 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
                 .collect()
         })
         .unwrap_or_default();
-    fingerprint(&v, &texts)
+    fingerprint(&shape(e), &texts)
 }
 
 fn surface_of(doc: &CadDocument, status: char, spots: &[XY]) -> Result<Option<super::terrein::Tin>, String> {

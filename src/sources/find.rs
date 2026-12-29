@@ -404,7 +404,6 @@ impl Look {
             Some(_) => when(row),
             None => match self.step.newest.as_deref() {
                 Some("after") if self.step.shape == Some(Shape::Html) => text(row, "date").unwrap_or_default(),
-                Some("properties.datetime" | "properties.end_datetime") => when(row),
                 Some(field) => text(row, field).unwrap_or_default(),
                 None => String::new(),
             },

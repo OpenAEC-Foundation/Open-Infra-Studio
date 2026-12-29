@@ -32,6 +32,7 @@ use crate::hoogte;
 use crate::hoeveelheden::{self, Quantities};
 use crate::things::views::{fixed, quantity::Rule as Counted};
 use crate::nlcs_check::{self, Report, Rule, Severity};
+use crate::read_back;
 use crate::civiel::{self, landmeten::Format, CivielOptions};
 
 const ACI_CHOICES: &[(i16, &str, &str)] = &[
@@ -254,10 +255,11 @@ impl RasterImport {
         let r = &self.request;
         let server = r.server.as_ref().ok_or(tr("geen server", "no server"))?;
         let opt = raster::Options { resolution, format: r.format.clone(), confirmed_large };
-        match server.kind {
+        let placed = match server.kind {
             ServerKind::Xyz => import::xyz(&r.site, server, &opt, self.fade, p),
             _ => import::wms(&r.site, server, self.caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, r.layer.as_ref().ok_or(tr("geen laag", "no layer"))?, &opt, self.fade, p),
-        }
+        };
+        placed.and_then(|message| read_back::said(&message))
     }
 }
 
@@ -2718,7 +2720,7 @@ impl App {
                 let style = VectorStyle { aci: self.wfs.aci, label_field: (!self.wfs.label.is_empty()).then(|| self.wfs.label.clone()), text_m: self.wfs.text_m, clip: self.wfs.clip };
                 let (s, ft, caps, limit, cached) = (site.clone(), self.wfs.ft.clone().unwrap(), self.wfs.caps.clone(), self.wfs.limit, self.wfs.result.take());
                 self.wfs.preview.clear();
-                self.wfs.place = Some(Job::spawn(tr("Importeren…", "Importing…"), move |p| {
+                self.wfs.place = Some(Job::drawing(tr("Importeren…", "Importing…"), move |p| {
                     let res = match cached {
                         Some(r) => r,
                         None => import::wfs_fetch(&s, caps.as_ref().ok_or(tr("geen capabilities", "no capabilities"))?, &ft, limit, p)?,
@@ -2747,7 +2749,7 @@ impl App {
             if ui.add_enabled(!key.0.is_empty() && !busy, primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 let cached = self.osm.fetched.take().filter(|f| f.0 == key).map(|f| f.1);
                 let ((ids, s, clip), labels, h) = (key.clone(), self.osm.labels, self.osm.text_m);
-                self.osm.run = Some(Job::spawn("OpenStreetMap…", move |p| {
+                self.osm.run = Some(Job::drawing("OpenStreetMap…", move |p| {
                     let fetched = match cached {
                         Some(c) => c,
                         None => import::osm_fetch(&s, &ids, clip, p)?,
@@ -2779,7 +2781,7 @@ impl App {
             let chosen: Vec<usize> = (0..PDOK.len()).filter(|i| self.pdok.on[*i]).collect();
             if ui.add_enabled(!chosen.is_empty() && self.pdok.run.is_none(), primary_button(tr("OK en importeren", "OK and import"))).clicked() {
                 let s = site.clone();
-                self.pdok.run = Some(Job::spawn("PDOK…", move |p| {
+                self.pdok.run = Some(Job::drawing("PDOK…", move |p| {
                     let mut done = Vec::new();
                     let mut datasets = Vec::new();
                     for (k, i) in chosen.iter().enumerate() {
@@ -3018,7 +3020,7 @@ impl App {
                 }
                 if place.clicked() {
                     let (site, options) = (site.clone(), self.nlcs.klic_options());
-                    self.nlcs.run = Some(Job::spawn(tr("KLIC tekenen…", "Drawing KLIC features…"), move |_| {
+                    self.nlcs.run = Some(Job::drawing(tr("KLIC tekenen…", "Drawing KLIC features…"), move |_| {
                         let done = basisdata::klic_place(&site, &lev, &options)?;
                         bridge::zoom_extents();
                         Ok(done)
@@ -3043,7 +3045,7 @@ impl App {
                 let cached = self.nlcs.fetched.take().filter(|f| f.0 == collections && f.1 == brk);
                 let (opt, sheet, info) = (self.nlcs.options(), self.nlcs.sheet, self.nlcs.info.clone());
                 let (s, cols) = (site.clone(), collections.clone());
-                self.nlcs.run = Some(Job::spawn(tr("Basisdata…", "Reference data…"), move |p| {
+                self.nlcs.run = Some(Job::drawing(tr("Basisdata…", "Reference data…"), move |p| {
                     let (bgt_data, cad) = match cached {
                         Some(c) => (c.2, c.3),
                         None => {
@@ -3342,10 +3344,13 @@ impl App {
         let count = cloud_count(self.ahn.counted.as_ref(), &cloud_area(&cloud_request(&s, &opt.cloud))).cloned();
         opt.cloud.all_points = all_points;
         self.ahn.run = Some(Job::spawn("AHN…", move |p| {
-            Ok(run_ahn_parts(&parts, &mut |part| match part {
-                AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
-                AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
-                AhnPart::Cloud => cloud_part(count.as_ref(), || hoogte::point_cloud(&s, &opt, p)),
+            Ok(run_ahn_parts(&parts, &mut |part| {
+                let placed = match part {
+                    AhnPart::Contours => hoogte::contour_lines(&s, &opt, p),
+                    AhnPart::Spots => hoogte::spot_heights(&s, &opt, p),
+                    AhnPart::Cloud => cloud_part(count.as_ref(), || hoogte::point_cloud(&s, &opt, p)),
+                };
+                Ok(read_back::said(&placed?)?)
             }))
         }));
     }
@@ -3838,7 +3843,7 @@ impl App {
                 (tr("Hoogtelijnen", "Contours"), |opt, p| terrein::contours(opt, terrein::Surface::Auto, p)),
                 (tr("Hoogteanalyse", "Elevation analysis"), |opt, _| crate::civiel::hoogteanalyse::analysis(opt, terrein::Surface::Auto)),
                 (tr("Grondverzet", "Earthworks"), |opt, p| terrein::volume(opt, terrein::Design::Auto, None, p)),
-                (tr("As maken", "Create alignment"), |opt, _| as_profiel::create(opt, as_profiel::AxisInput::Line(None), None, None, None)),
+                (tr("As maken", "Create alignment"), |opt, _| as_profiel::create(opt, as_profiel::AxisInput::default(), None, None, None)),
                 (tr("As verschuiven", "Offset alignment"), |opt, _| as_profiel::offsets(opt, None)),
                 (tr("Ontwerpprofiel", "Design profile"), |opt, _| as_profiel::design_profile(opt, None, None, None)),
                 (tr("Punten exporteren", "Export points"), |opt, _| landmeten::export(opt, None)),
@@ -3851,7 +3856,7 @@ impl App {
         });
         if let Some((label, f)) = start {
             let settings = civiel::settings();
-            self.civiel_run = Some(Job::spawn(&format!("{label}…"), move |p| civiel::api::run(label, || f(&settings, p)).0));
+            self.civiel_run = Some(Job::drawing(&format!("{label}…"), move |p| civiel::api::run(label, || f(&settings, p)).0));
         }
     }
 

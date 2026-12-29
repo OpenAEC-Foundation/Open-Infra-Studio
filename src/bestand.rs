@@ -12,6 +12,7 @@ use crate::geoexport::{self, LayerStyle};
 use crate::geoimport::{self, Export};
 use crate::gis::files::{self, FileData};
 use crate::gis::site::Site;
+use crate::gis::crs::XY;
 use crate::gis::vector;
 use crate::lang::tr;
 use crate::nlcs::{self, LayerSpec};
@@ -36,7 +37,6 @@ impl FileOptions {
         FileOptions {
             crs: given.map(crate::gis::crs::normalize).or_else(|| data.source_crs.clone()).or_else(|| data.crs.clone()).unwrap_or_else(|| match data.unread_crs {
                 Some(_) => String::new(),
-                None if data.format == "GeoJSON" => "EPSG:4326".into(),
                 None => site.crs.clone(),
             }),
             crs_given: given.is_some(),
@@ -57,6 +57,11 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
 }
 
 pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
+    let typed = format!("GIS_FILE_IMPORT \"{}\"", path.display());
+    import_line(site, path, crs, survey, &typed, progress)
+}
+
+pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, typed: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
     if survey.is_some() || crs.is_none() {
         if let Some(export) = geoimport::read(path, &site.crs)? {
@@ -67,9 +72,9 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
             return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &bridge::file_name(path), progress);
         }
     }
-    let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
-    if let (None, None, Some(said)) = (crs, survey, &data.unread_crs) {
-        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code.{}", files::unread_warning(data.format, said), tr("en geef het mee", "and give it"), path.display(), said.if_it_is_the_project(Some(&format!("GIS_FILE_IMPORT \"{}\"", path.display())), &site.crs)));
+    let data = files::read_for_project(path, None, crs, site)?;
+    if let Some(said) = data.needs_system(crs) {
+        return Err(said.question(data.format, Some(typed), &site.crs));
     }
     let opt = FileOptions::for_file(path, &data, site, crs);
     if let Some(description) = survey {
@@ -228,7 +233,23 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
         tr("elementen op", "entities on"),
         if layers.len() == 1 { layers[0].clone() } else { format!("{} {}", layers.len(), tr("lagen", "layers")) }
     );
+    let outside = data.bounds().filter(|_| !opt.clip).and_then(|there| metres_outside(site, there, &*to_site));
+    let summary = outside.map_or(summary.clone(), |metres| format!("{summary} {}", said_of_the_distance(metres)));
     Ok(data.report(refreshed.tell(summary)))
+}
+
+fn metres_outside(site: &Site, [w, s, e, n]: [f64; 4], to_site: &dyn Fn(XY) -> Option<XY>) -> Option<f64> {
+    let corners = [[w, s], [e, s], [e, n], [w, n]].into_iter().map(to_site).collect::<Option<Vec<_>>>()?;
+    let there = corners.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |[w, s, e, n], [x, y]| [w.min(*x), s.min(*y), e.max(*x), n.max(*y)]);
+    let here = site.bbox();
+    let gap = |low: usize, high: usize| (there[low] - here[high]).max(here[low] - there[high]).max(0.0);
+    Some(gap(0, 2).hypot(gap(1, 3)) * site.crs_unit_in_metres()).filter(|metres| *metres >= 1.0)
+}
+
+fn said_of_the_distance(metres: f64) -> String {
+    const SHOWN_IN_METRES: f64 = 2_000.0;
+    let far = if metres < SHOWN_IN_METRES { format!("{metres:.0} m") } else { format!("{} km", crate::lang::grouped((metres / 1000.0).round(), 0)) };
+    crate::lang::tr_format!("Let op: dit ligt buiten je projectgebied, {far} ervandaan.", "Note: this lies outside your project area, {far} away.")
 }
 
 fn value_of(feat: &vector::Feature, split_by: Option<&str>) -> Option<String> {
@@ -696,6 +717,27 @@ mod tests {
 
     fn group(name: &str, layers: &[&str]) -> (String, Vec<String>) {
         (name.into(), layers.iter().map(|l| l.to_string()).collect())
+    }
+
+    #[test]
+    fn geojson_without_a_system_keeps_project_coordinates_only_inside_the_project() {
+        let path = std::env::temp_dir().join(format!("bgt-{}.geojson", std::process::id()));
+        std::fs::write(&path, r#"{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[121091.705,486995.879]}}"#).unwrap();
+        let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+        let target = bridge::Target { sender: drawing.clone(), tab_id: 143_250, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+        let site = Site { crs: "EPSG:28992".into(), origin_e: 121100.0, origin_n: 487000.0, width: 1000.0, height: 1000.0, absolute: true, ..Site::default() };
+        crate::settings::with_test_file(|| bridge::with_command_context(target, Some(site.clone()), None, || {
+            let away = Site { origin_e: 155000.0, ..site.clone() };
+            assert!(import_path(&away, &path, None, &|_| {}).is_err());
+            import_path(&site, &path, None, &|_| {}).unwrap();
+        }));
+        std::fs::remove_file(path).unwrap();
+        let doc = drawing.doc.lock().unwrap();
+        let centres: Vec<_> = doc.model_space_entities().filter_map(|e| match e {
+            EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+            _ => None,
+        }).collect();
+        assert_eq!(centres, [[121091.705, 486995.879]]);
     }
 
     #[test]

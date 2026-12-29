@@ -240,7 +240,7 @@ fn read_geopackage(path: &Path, crs: &str) -> Result<Option<Export>, String> {
     let mut read = Vec::new();
     let mut survey = SurveyShifts::default();
     for (table, geom_col, srs) in &tables {
-        let from = files::gpkg_crs(&db, *srs);
+        let from = files::gpkg_crs(&db, *srs).map_err(|said| said.question(table, Some(&format!("GIS_FILE_IMPORT \"{}\"", path.display())), crs))?;
         let survey_crs = files::gpkg_epsg(&db, *srs);
         let shift = Shift::new(from.as_deref().unwrap_or(crs), crs)?;
         let renamed = marker.as_ref().and_then(|m| m["kolommen"][table.as_str()].as_object().cloned()).unwrap_or_default();
@@ -463,8 +463,9 @@ fn read_geojson(bytes: &[u8], crs: &str) -> Result<Option<Export>, String> {
         None => None,
     };
     let mut survey = SurveyShifts::default();
-    let (crs_declared, crs_default) = files::geojson_crs(&v);
-    let public_crs = crate::survey::coordinate_crs(&files::FileData { crs: crs_declared, source_crs: crs_default, ..Default::default() }, None, None);
+    let public = files::geojson_crs(&v);
+    if public.unread_crs.is_some() { return Ok(None); }
+    let public_crs = crate::survey::coordinate_crs(&public, None, None);
     let mut read = Vec::with_capacity(list.len());
     for f in list {
         let is_survey = f["properties"][crate::survey::KIND] == "survey";

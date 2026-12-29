@@ -451,6 +451,10 @@ pub fn is_code(word: &str) -> bool {
     word.split_once(':').is_some_and(|(authority, _)| ["EPSG", "ESRI"].iter().any(|known| known.eq_ignore_ascii_case(authority)))
 }
 
+pub(crate) fn is_vertical(code: &str) -> bool {
+    find(code).is_some_and(|(_, crs)| crs.kind == Kind::Vertical)
+}
+
 pub fn without_height(code: &str) -> String {
     match find(code) {
         Some((_, crs)) if matches!(crs.kind, Kind::Compound) => crs.horizontal.to_owned(),
@@ -747,6 +751,7 @@ pub struct HeightUnit {
 
 #[derive(Clone)]
 enum Guess {
+    E57InFeet,
     NothingStated,
     NotKnown(String),
     MeasuredHeightNotKnown(String),
@@ -754,6 +759,11 @@ enum Guess {
 
 impl HeightUnit {
     pub const METRE: HeightUnit = HeightUnit { metres: 1.0, guess: None };
+
+    pub(crate) fn e57(crs: &str) -> HeightUnit {
+        let feet = (plane_unit_in_metres(crs) - 0.3048).abs() < 1e-4;
+        HeightUnit { metres: 1.0, guess: feet.then_some(Guess::E57InFeet) }
+    }
 
     pub fn in_file(stated: Option<Stated>, crs: &str) -> HeightUnit {
         const AS_GOOD_AS_A_METRE: f64 = 1e-4;
@@ -779,6 +789,7 @@ impl HeightUnit {
             format!("{} {} m", tr("eenheden van", "units of"), (self.metres * 1e4).round() / 1e4)
         };
         Some(match self.guess.as_ref()? {
+            Guess::E57InFeet => tr("E57 wordt volgens de norm in meters gelezen, dus exporteer dit bestand opnieuw in meters als het in voet staat.", "E57 is read in metres as the standard specifies, so export this file again in metres if it is in feet.").into(),
             Guess::NothingStated => format!("{} {unit}{}", tr("Het bestand vermeldt geen hoogte-eenheid; gelezen in", "The file does not state its height unit; read in"), tr(", zoals de coördinaten.", ", like its coordinates.")),
             Guess::NotKnown(name) => format!("{} «{name}»{} {unit}.", tr("Onbekende hoogte-eenheid in het bestand:", "Unknown height unit in the file:"), tr("; gelezen in", "; read in")),
             Guess::MeasuredHeightNotKnown(name) => format!("{} «{name}»{} {unit}.", tr("Onbekende eenheid van een gemeten hoogte in het bestand:", "Unknown unit of a measured height in the file:"), tr("; gelezen in", "; read in")),

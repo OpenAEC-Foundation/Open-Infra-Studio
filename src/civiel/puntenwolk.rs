@@ -169,7 +169,7 @@ impl Bron {
                     Some(site) => {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
-                        let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
+                        let height_unit = pointcloud::height_unit(path, site, &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, read: RefCell::default(), used: RefCell::default() })
                     }
                     None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc, read: RefCell::default(), used: RefCell::default() }),
@@ -227,7 +227,7 @@ impl Bron {
             Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut |edition, s| {
                 v(s, Some(edition))
             }),
-            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), self.height_unit.metres, progress, &mut |s| v(s, None)),
+            Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), &self.crs, self.height_unit.metres, progress, &mut |s| v(s, None)),
         }?;
         if read_any {
             api::note_height_unit(&self.height_unit);
@@ -732,7 +732,7 @@ mod tests {
         let k = Klassen::Lijst(Klassen::DEFAULT.to_vec());
         let mut grid = CellGrid::new(0.5, 1_000_000, true);
         let mut class2 = 0;
-        pointcloud::stream_file(&path, None, 0.0, 1.0, &|_| {}, &mut |s| {
+        pointcloud::stream_file(&path, None, 0.0, "", 1.0, &|_| {}, &mut |s| {
             if s.class == Some(2) {
                 class2 += 1;
             }
