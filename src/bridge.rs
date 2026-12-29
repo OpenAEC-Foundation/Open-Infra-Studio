@@ -1510,7 +1510,7 @@ pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     Some(document_of(entities, &layers))
 }
 
-const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 pub(crate) fn view_once_free() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     let since = std::time::Instant::now();
