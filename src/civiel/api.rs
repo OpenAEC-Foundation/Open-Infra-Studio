@@ -193,19 +193,19 @@ impl Args {
 
     pub fn landxml_options(&self, base: &CivielOptions, file: &str) -> Result<CivielOptions, String> {
         let mut args = self.clone();
-        let mut source = None;
-        for value in self.words.iter().map(String::as_str).filter(|w| *w != file).chain(self.str("CRS")) {
-            let name = value.trim();
-            let name = name.get(..4).filter(|s| s.eq_ignore_ascii_case("CRS:")).map_or(name, |_| &name[4..]);
-            let code = crs::explicit_code(name).or_else(|| crs::code_for_name(name))
-                .ok_or_else(|| crate::lang::tr_format!("Onbekend bronstelsel «{value}».", "Unknown source system «{value}»."))?;
-            if source.as_ref().is_some_and(|earlier| earlier != &code) {
-                return Err(crate::lang::tr_format!("Geef één bronstelsel op, controleer «{value}».", "Give one source system. Check «{value}»."));
-            }
-            source = Some(code);
-        }
+        let tail = self.words.iter().map(String::as_str).filter(|w| *w != file).collect::<Vec<_>>().join(" ");
+        let resolve = |value: &str| {
+            let name = value.split_once([':', '=']).filter(|(k, _)| k.trim().eq_ignore_ascii_case("CRS"))
+                .map_or(value, |(_, v)| v).trim();
+            crs::explicit_code(name).or_else(|| crs::code_for_name(name))
+                .ok_or_else(|| crate::lang::tr_format!("Onbekend bronstelsel «{value}».", "Unknown source system «{value}»."))
+        };
         args.words.clear();
-        if let Some(code) = source { args.kv.insert("CRS".into(), code); }
+        if !tail.is_empty() { args.words.push(resolve(&tail)?); }
+        if let Some(value) = self.str("CRS") {
+            if value.is_empty() && !tail.is_empty() { args.kv.remove("CRS"); }
+            else { args.kv.insert("CRS".into(), resolve(value)?); }
+        }
         args.apply(base, &["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])
     }
 
