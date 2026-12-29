@@ -33,8 +33,8 @@ jobs:
         env:
           SOURCES: all
           OIS_THINGS: 1
-      - name: Compare with last week and maintain one issue
-        run: python3 tools/check_map_services.py --publish >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare with the last saved check
+        run: python3 tools/check_map_services.py --compare >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v4
@@ -45,3 +45,7 @@ jobs:
             target/catalogue-health/history.json
           if-no-files-found: error
           retention-days: 90
+      - name: Update the issue after saving the results
+        run: python3 tools/check_map_services.py --publish
+        env:
+          GH_TOKEN: ${{ github.token }}

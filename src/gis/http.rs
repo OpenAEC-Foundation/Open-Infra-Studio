@@ -173,9 +173,12 @@ impl Error {
             "" => crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)),
             detail => crate::lang::tr_format!("HTTP {status} van {} — {detail}", "HTTP {status} from {} — {detail}", host_of(url)),
         };
-        let explained = service_error(body);
-        let markup = explained.is_none() && body.contains('<');
-        let detail = explained.unwrap_or_else(|| if markup { page_sentence(body) } else { body.chars().take(160).collect() });
+        let markup = is_web_page(body);
+        let detail = if markup {
+            page_sentence(body)
+        } else {
+            service_error(body).unwrap_or_else(|| body.chars().take(160).collect())
+        };
         Error {
             status: Some(status),
             withheld: false,
@@ -186,7 +189,7 @@ impl Error {
             nothing_there: false,
             retry_after: None,
             silence: Duration::ZERO,
-            markup,
+            markup: markup && !["api key", "api-key", "apikey"].iter().any(|key| detail.to_ascii_lowercase().contains(key)),
             said: says(detail),
         }
     }
@@ -1276,16 +1279,26 @@ fn without_tags(html: &str) -> String {
         rest = tag.find(end).map_or("", |i| &tag[i + end.len()..]);
     }
     words.push_str(rest);
-    words.split_whitespace().collect::<Vec<_>>().join(" ")
+    let decoded: String = words.split_inclusive(';').map(|piece| quick_xml::escape::unescape(piece).unwrap_or_else(|_| piece.into())).collect();
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn page_sentence(text: &str) -> String {
     let plain = without_tags(text.trim_start_matches('\u{feff}'));
-    let end = plain.match_indices(['.', '!', '?']).find(|(i, _)| plain[i + 1..].starts_with(char::is_whitespace));
-    end.map_or(plain.as_str(), |(i, _)| &plain[..=i]).chars().take(160).collect()
+    let mut rest = plain.as_str();
+    while let Some((i, _)) = rest.match_indices(['.', '!', '?']).find(|(i, _)| rest[i + 1..].starts_with(char::is_whitespace)) {
+        let sentence = &rest[..=i];
+        let heading = rest[..i].trim().to_ascii_lowercase();
+        if !matches!(heading.as_str(), "sorry" | "oops" | "error" | "forbidden" | "access denied") {
+            return sentence.chars().take(160).collect();
+        }
+        rest = rest[i + 1..].trim_start();
+    }
+    rest.chars().take(160).collect()
 }
 
 pub fn service_error(text: &str) -> Option<String> {
+    if text.trim_start().starts_with(['{', '[']) { return None }
     for tag in ["<ServiceException>", "<ServiceException ", ":ServiceException>", ":ServiceException ", ":ExceptionText>", "<ExceptionText>", ":rejectionReason>"] {
         let Some(open) = text.find(tag) else { continue };
         let Some(start) = text[open..].find('>').map(|i| open + i + 1) else { continue };
@@ -1294,7 +1307,7 @@ pub fn service_error(text: &str) -> Option<String> {
         let msg = content.strip_prefix("<![CDATA[").and_then(|s| s.split_once("]]>")).map_or(&text[start..end], |(text, _)| text);
         let msg = msg.trim();
         if !msg.is_empty() {
-            return Some(if msg.contains('<') { page_sentence(msg) } else { msg.to_string() });
+            return Some(if is_web_page(msg) { page_sentence(msg) } else { msg.to_string() });
         }
     }
     None

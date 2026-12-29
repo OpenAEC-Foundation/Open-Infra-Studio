@@ -14,10 +14,11 @@ def jobs(workflow):
 
 class CiDependencyCacheTest(unittest.TestCase):
     def setUp(self):
-        self.workflow = (ROOT / '.github/workflows/test.yml').read_text(encoding='utf-8')
+        self.workflows = [(ROOT / '.github/workflows' / file).read_text(encoding='utf-8')
+                          for file in ('test.yml', 'catalogue-health.yml')]
 
     def rust_jobs(self):
-        return {name: job for name, job in jobs(self.workflow).items()
+        return {name: job for workflow in self.workflows for name, job in jobs(workflow).items()
                 if re.search(r'\bcargo (test|check|build)\b', job)}
 
     def assert_job_restores_dependencies(self, name, job):
@@ -41,7 +42,7 @@ class CiDependencyCacheTest(unittest.TestCase):
 
     def test_rust_jobs_restore_dependencies_after_selecting_the_toolchain(self):
         rust_jobs = self.rust_jobs()
-        self.assertEqual(set(rust_jobs), {'offline', 'online'})
+        self.assertEqual(set(rust_jobs), {'offline', 'sources'})
         for name, job in rust_jobs.items():
             with self.subTest(job=name):
                 self.assert_job_restores_dependencies(name, job)

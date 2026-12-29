@@ -1,11 +1,17 @@
 use super::*;
-use crate::gis::{arcgis, caps, crs, raster, servers, site, wfs};
-use crate::sources::{form::{AxisOrder, Form}, gml, techniques::{cog, wmts}};
+use crate::gis::{arcgis, bag3d, bgt, caps, crs, ogcapi, pointcloud::Edition, raster, servers, site, wfs};
+use crate::sources::{form::{AxisOrder, Form}, gml, techniques::{arcgis_layer, located, ogcapi_features, wmts}};
 use serde_json::{json, Value};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
 const WORLD: &str = "EPSG:4326";
+
+#[derive(Default)]
+struct Batch {
+    since: Cell<Option<Instant>>,
+    refused: BTreeSet<String>,
+}
 
 struct Probe {
     id: String,
@@ -40,6 +46,15 @@ fn probes() -> Vec<Probe> {
         let area = [x - 0.001, y - 0.001, x + 0.001, y + 0.001];
         list.push(Probe { id: format!("map/{}", s.id), name: s.name, kind: kind.into(), url: s.url,
             layer: s.default_layer, area, crs: WORLD.into(), form: None });
+    }
+    let mut builtin = |id: &str, name: &str, kind: &str, url: String, layer: &str| {
+        list.push(Probe { id: format!("builtin/{id}"), name: name.into(), kind: kind.into(), url, layer: layer.into(),
+            area: [104450., 425450., 104550., 425550.], crs: "EPSG:28992".into(), form: None });
+    };
+    builtin("bgt", "BGT", "bgt", bgt::API.into(), "wegdeel");
+    builtin("bag3d", "3D BAG", "bag3d", bag3d::API.into(), "");
+    for edition in Edition::ALL {
+        builtin(&edition.short().to_lowercase(), edition.label(), "copc", edition.tile_url(104000, 425000), "");
     }
     list
 }
@@ -80,6 +95,8 @@ impl Probe {
                 (feature, with_params(url, &[("service", "WFS".into()), ("version", "2.0.0".into()), ("request", "GetFeature".into()),
                     ("typeNames", layer.clone()), ("srsName", code.into()), ("bbox", area), ("count", "1".into())]))
             }
+            "bgt" => (feature, ogcapi::first_page(url, layer, self.area, Some(bgt::CURRENT), 1)),
+            "bag3d" => (feature, with_params(url, &[("bbox", bbox(self.area)), ("offset", "1".into()), ("limit", "1".into())])),
             "ogcapi_features" => {
                 let mut params = vec![("limit", "1".into()), ("bbox", bbox(self.bounds(WORLD)?)), ("f", "json".into())];
                 if code != WORLD { params.push(("crs", format!("http://www.opengis.net/def/crs/EPSG/0/{wkid}"))); }
@@ -102,44 +119,61 @@ impl Probe {
             "wmts" if url.ends_with(".xml") => ("layers", url.into()),
             "wmts" => ("layers", with_params(url, &[("service", "WMTS".into()), ("request", "GetCapabilities".into())])),
             "wcs" => ("coverage", with_params(url, &[("service", "WCS".into()), ("request", "DescribeCoverage".into()), ("version","2.0.1".into()), ("coverageId", layer.clone())])),
-            "cog" if tiles.is_some() => {
+            "cog" | "points" if tiles.is_some() => {
                 if let Some(index) = tiles.and_then(|t| t.index.as_ref()) { return Ok(("index", index.clone())) }
                 let span = tiles.and_then(|t| t.span).ok_or("tile size")?;
                 let [x, y] = centre(self.area).map(|p| (p / span).floor() * span);
-                ("file", cog::fill(url, x, y, span))
+                ("file", located::fill(url, x, y, span))
             }
+            "points" if url.contains("/collections/") => ("items", with_params(&format!("{url}/items"), &[("bbox", bbox(self.bounds(WORLD)?)), ("limit","1".into())])),
             "cog" if url.ends_with(".json") => ("collection", url.into()),
             "cog" if !url.ends_with(".tif") => ("items", with_params(&format!("{url}/collections/{layer}/items"), &[("bbox", bbox(self.bounds(WORLD)?)), ("limit","1".into())])),
-            "file" | "cog" => ("file", self.url.clone()),
+            "file" | "cog" | "copc" => ("file", self.url.clone()),
             _ => return Err(self.kind.clone()),
         })
     }
 
-    fn ask(&self, since: &Cell<Option<Instant>>) -> (&'static str, String) {
+    fn routes(&self) -> Routes {
+        let follows = self.form.as_ref().map(|f| f.follows.clone()).unwrap_or_default();
+        Routes { named: vec![self.url.clone()], follows, ..Routes::default() }
+    }
+
+    fn ask(&self, batch: &mut Batch) -> (&'static str, String) {
         let host = hostname(&self.url);
         if excluded(&host, &self.url) || self.form.as_ref().is_some_and(|f| f.key.is_some()) {
             ("skipped", "Excluded".into())
         } else if let Ok((mode, url)) = self.request() {
-            let caller = Caller::ANONYMOUS;
+            let caller = Caller::no_nearer_than(Nearness::Internet);
             let config = Agent::config_builder().user_agent("GIS client").http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build();
+                .timeout_global(Some(Duration::from_secs(30))).max_redirects(0).build();
+            let routes = self.routes();
+            let hosts = routes.hosts();
+            if !batch.refused.is_disjoint(&hosts) { return ("skipped", "Stopped after refusal".into()) }
+            let destination = RefCell::new(host);
             let blocked = Cell::new(false);
+            const LIMIT: usize = 2 << 20;
             let answer = caller.once(&url, Asking::Service, &|up_to, at, _| {
-                if hostname(at) != host || excluded(&host, at) || (self.url.starts_with("https:") && !at.starts_with("https:")) {
+                let host = hostname(at);
+                if excluded(&host, at) || !hosts.contains(&host) || !routes.way_to(at).is_ok_and(|(checked, _)| checked == at) {
                     blocked.set(true);
                     return Err(ureq::Error::Other("destination not offered".into()));
                 }
-                if let Some(start) = since.get() { std::thread::sleep(Duration::from_secs(1).saturating_sub(start.elapsed())); }
-                since.set(Some(Instant::now()));
+                destination.replace(host);
+                if let Some(start) = batch.since.get() { std::thread::sleep(Duration::from_secs(1).saturating_sub(start.elapsed())); }
+                batch.since.set(Some(Instant::now()));
                 let request = agent_that_reaches(up_to, config.clone()).get(at);
                 if mode == "file" { request.header("Range", "bytes=0-4095").call() } else { request.call() }
-            }).and_then(|response| caller.read(response, Some(if mode == "file" { 4096 } else { 2 << 20 })));
+            }).and_then(|response| caller.read(response, Some(if mode == "file" { 4096 } else { LIMIT as u64 + 1 })));
             match answer {
+                Ok(answer) if answer.body.len() > LIMIT => ("skipped", format!("Only the first 2 MiB of {mode} received")),
                 Ok(answer) => self.check(mode, answer),
                 Err(_) if blocked.get() => ("skipped", "Redirect outside supplier".into()),
-                Err(e) if e.is_refused() || e.to_string().to_lowercase().contains("connection refused") => {
-                    ("refused", e.status.map_or("Connection refused".into(), |n| format!("Access refused (HTTP {n})")))
+                Err(e) if e.is_refused() => {
+                    batch.refused.insert(destination.into_inner());
+                    ("refused", format!("Access refused (HTTP {})", e.status.unwrap_or_default()))
                 }
+                Err(e) if e.status == Some(400) && missing_layer(&e.to_string()) => ("failed", "Unknown layer".into()),
+                Err(e) if e.status.is_none() && e.to_string().to_lowercase().contains("connection refused") => ("failed", "Connection refused".into()),
                 Err(e) if matches!(e.status, Some(400..=499)) && !matches!(e.status, Some(404 | 408 | 410)) => ("skipped", format!("Check request (HTTP {})", e.status.unwrap())),
                 Err(e) => ("failed", e.status.map_or("No answer".into(), |n| format!("HTTP {n}"))),
             }
@@ -150,13 +184,19 @@ impl Probe {
         let ok = ("works", if mode == "file" { "file header" } else { mode }.to_owned());
         let unreadable = ("failed", format!("Unreadable {mode}"));
         let body = &answer.body;
+        if mode == "file" && matches!(self.kind.as_str(), "copc" | "points") {
+            return if body.starts_with(b"LASF") { ok } else { unreadable };
+        }
         if mode == "image" {
             return if image::ImageReader::new(std::io::Cursor::new(body)).with_guessed_format().is_ok_and(|r| r.into_dimensions().is_ok()) { ok } else { unreadable };
         }
         let text = decode_text(answer.body);
         let text = text.trim_start_matches('\u{feff}').trim();
         if mode == "index" && text.contains(".tif") { return ok }
-        if text.is_empty() || is_web_page(text) || service_error(text).is_some() { return unreadable }
+        if text.is_empty() || is_web_page(text) { return unreadable }
+        if let Some(error) = service_error(text) {
+            return if missing_layer(&error) { ("failed", "Unknown layer".into()) } else { unreadable };
+        }
         if mode == "file" {
             return if ["PK", "SQLite format", "II", "MM", "{", "PAR1"].iter().any(|sig| text.starts_with(sig))
                 || text.lines().next().is_some_and(|line| line.contains([',',';','\t'])) { ok } else { unreadable };
@@ -172,17 +212,20 @@ impl Probe {
         if mode == "coverage" {
             return if crate::xmldoc::parse(text, false).is_ok_and(|d| d.descendants().any(|n| n.has_tag_name("Envelope") || n.has_tag_name("EnvelopeWithTimePeriod"))) { ok } else { unreadable };
         }
-        let mut stated = answer.content_crs;
+        let mut stated = match self.kind.as_str() {
+            "ogcapi_features" if self.form.as_ref().is_none_or(|f| f.crs.is_none()) => answer.content_crs.as_deref().and_then(ogcapi_features::code_of),
+            _ => None,
+        };
         let rows = if text.starts_with('<') && text.contains("FeatureCollection") {
-            if let Some((_, rest)) = text.split_once("srsName=\"") { stated = rest.split('"').next().map(str::to_owned); }
             let Ok(page) = gml::read(text, &|| crs::in_metres(self.system()), None) else { return unreadable };
             page.features
         } else {
             let Ok(mut json) = serde_json::from_str::<Value>(text) else { return unreadable };
             if mode == "tile grid" { return if arcgis::grid_of(&self.url, &json).is_ok() { ok } else { unreadable } }
             if mode == "collection" && json["links"].is_array() { return ok }
-            stated = stated.or_else(|| json.pointer("/crs/properties/name")?.as_str().map(str::to_owned))
-                .or_else(|| json.pointer("/spatialReference/wkid")?.as_i64().map(|n| n.to_string()));
+            if self.kind == "arcgis_layer" {
+                stated = arcgis_layer::wkid_of(&json).map(|id| format!("EPSG:{id}"));
+            }
             let Value::Array(rows) = (if json["features"].is_array() { json["features"].take() } else { json["results"].take() }) else { return unreadable };
             rows
         };
@@ -195,10 +238,16 @@ impl Probe {
         if let Some(m) = self.form.as_ref().and_then(|f| f.meaning(&self.layer)) {
             let fields = row.get("properties").or_else(|| row.get("attributes")).unwrap_or(row);
             let missing: Vec<_> = m.fields_read().into_iter().filter(|name| fields.get(name).is_none()).collect();
-            if !missing.is_empty() { return ("different", format!("Sample lacks {}", missing.join(", "))) }
+            if !missing.is_empty() { return ("works", format!("Not seen in the sample: {}", missing.join(", "))) }
         }
         ok
     }
+}
+
+fn missing_layer(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("layernotdefined") || (["layer", "feature type", "featuretype", "typename"].iter().any(|name| lower.contains(name))
+        && ["unknown", "not found", "not defined", "no such", "does not exist", "could not find"].iter().any(|why| lower.contains(why)))
 }
 
 fn hostname(url: &str) -> String {
@@ -208,15 +257,17 @@ fn hostname(url: &str) -> String {
 fn excluded(host: &str, url: &str) -> bool {
     if host.is_empty() { return true }
     ["usgs.gov", "nationalmap.gov", "wa.gov.au", "igac.gov.co", "cali.gov.co", "nb.ca", "gnb.ca", "snb.ca", "geodienste.ch", "big.go.id",
-        "tanahair.indonesia.go.id", "geus.dk", "planning.data.gov.uk"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
+        "tanahair.indonesia.go.id", "geus.dk", "planning.data.gov.uk", "ipi.eprostor.gov.si", "storitve.eprostor.gov.si"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
         || host.contains("overpass") || url.contains("/api/interpreter") || host.contains("geonb") || host.contains("newbrunswick")
         || url.to_lowercase().contains("usa_structures") || url.to_lowercase().contains("fema")
 }
 
 fn run(list: Vec<Probe>, manual: bool) -> Vec<Value> {
     let mut groups = BTreeMap::<String, Vec<Probe>>::new();
+    let linked: BTreeSet<_> = list.iter().filter(|p| p.form.as_ref().is_some_and(|f| !f.follows.is_empty())).flat_map(|p| p.routes().hosts()).collect();
     for probe in list {
-        groups.entry(if manual { String::new() } else { hostname(&probe.url) }).or_default().push(probe);
+        let host = hostname(&probe.url);
+        groups.entry(if manual || linked.contains(&host) { String::new() } else { host }).or_default().push(probe);
     }
     let queue = Mutex::new(groups.into_values());
     let results = Mutex::new(Vec::new());
@@ -224,11 +275,9 @@ fn run(list: Vec<Probe>, manual: bool) -> Vec<Value> {
         for _ in 0..8 {
             scope.spawn(|| loop {
                 let Some(group) = queue.lock().unwrap().next() else { break };
-                let since = Cell::new(None);
-                let mut refused = false;
+                let mut batch = Batch::default();
                 for p in group {
-                    let (status, reason) = if refused { ("skipped", "Stopped after refusal".into()) } else { p.ask(&since) };
-                    refused |= status == "refused";
+                    let (status, reason) = if manual && !batch.refused.is_empty() { ("skipped", "Stopped after refusal".into()) } else { p.ask(&mut batch) };
                     results.lock().unwrap().push(json!({"id": p.id, "name": p.name, "status": status, "reason": reason}));
                 }
             });

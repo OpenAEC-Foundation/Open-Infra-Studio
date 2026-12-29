@@ -24,3 +24,11 @@ class CatalogueHealthTest(unittest.TestCase):
         third = run(date(2027, 1, 13), "different", second)
         self.assertEqual(health.report(third)[1][0]["since"], "2026-12-30")
         self.assertIn(r"One \| map", health.report(second)[0])
+        for gap in (None, "skipped", "empty", "refused"):
+            prior = second
+            if gap:
+                prior = run(date(2027, 1, 13), gap, second)
+                self.assertEqual(health.report(prior)[1][0]["since"], "2026-12-30")
+            later = run(date(2027, 1, 20), "failed", prior)
+            self.assertEqual(health.report(later)[1][0]["since"], "2026-12-30")
+            self.assertFalse(health.report(run(date(2027, 1, 27), "works", later))[1])
