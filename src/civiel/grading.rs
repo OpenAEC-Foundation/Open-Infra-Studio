@@ -1623,7 +1623,7 @@ fn outline_order(line: &Line3, e: &EntityType, tol: f64) -> Option<PathOrder> {
         return None;
     }
     let old = line_of(e)?;
-    path_order((&line.pts, line.closed), (&old.pts, old.closed), tol)
+    path_order((&line.pts, line.closed), (&old.pts, old.closed), tol).map(|(order, _)| order)
 }
 
 fn source_line(e: &EntityType) -> Option<Handle> {
@@ -1663,7 +1663,7 @@ fn earlier_args(e: &EntityType, f: f64) -> std::collections::BTreeMap<String, St
 }
 
 fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, args: &api::Args, line: &mut Line3, e: &EntityType, f: f64) -> Result<(), String> {
-    let Some(old) = line_of(e) else { return Ok(()) };
+    let Some(mut old) = line_of(e) else { return Ok(()) };
     if args.str("GESLOTEN").is_none() {
         line.closed |= old.closed;
     }
@@ -1674,12 +1674,21 @@ fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, 
         return Ok(());
     }
     let mode = super::data_value(e, "hoogte").filter(|_| super::data_value(e, "bewerkt").is_none());
-    if args.str("HELLING").is_none() && args.str("START").is_none() && mode.as_deref() != Some("EIGEN")
-        && path_order((&line.pts, line.closed), (&old.pts, old.closed), SAME_POINT_M * f).is_some()
-    {
-        line.pts.clone_from(&old.pts);
+    let editing_grade = args.str("HELLING").is_some() || args.str("START").is_some();
+    if let Some((order, start)) = path_order((&line.pts, line.closed), (&old.pts, old.closed), SAME_POINT_M * f) {
+        if editing_grade {
+            old.pts.rotate_left(start);
+            if order == PathOrder::Reverse {
+                old.pts.reverse();
+            }
+            if line.pts.len() > old.pts.len() {
+                old.pts.push(old.pts[0]);
+            }
+        } else if mode.as_deref() != Some("EIGEN") {
+            line.pts.clone_from(&old.pts);
+        }
     }
-    if args.str("HELLING").is_some() || args.str("START").is_some() || mode.as_deref() == Some("HELLING") {
+    if editing_grade || mode.as_deref() == Some("HELLING") {
         kept.insert("START".into(), (old.pts[0][2] / f).to_string());
         kept.insert("HELLING".into(), grades(&old.pts, false).iter().map(f64::to_string).collect::<Vec<_>>().join(";"));
     } else if mode.as_deref() == Some("PEILEN") {
@@ -1867,6 +1876,7 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
         LineUse::Slope => None,
     };
     let (mut line, entity) = read_source(&ctx, &source, closed)?;
+    let grading_edge = entity.as_ref().is_some_and(|e| is_edge(e) && crate::object_data::value(e, "grading").is_some());
     let feature = entity.as_ref().filter(|e| super::data_value(e, "kantlijn").is_some()).map(|e| e.common().handle);
     let (key, prefix, kind) = match use_of_line {
         LineUse::Plateau => ("grading", "Plateau", Some("plateau")),
@@ -1880,6 +1890,9 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
     let name = if let Some(e) = previous {
         let name = super::data_value(e, key).unwrap_or_default();
         let mut kept = earlier_args(e, ctx.f);
+        if grading_edge && entity.as_ref().is_some_and(|source| source.common().handle != e.common().handle) {
+            kept.remove("RANDPEIL");
+        }
         if !kept.contains_key("STAP") {
             reply.push_str(tr(" Deze oudere tekening bevat niet alle instellingen. Controleer de overgenomen waarden.", " This older drawing lacks some settings. Check the values used."));
         }
@@ -1913,7 +1926,6 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
     };
     opt.nlcs.scale = args.f64("SCHAAL")?.unwrap_or(opt.nlcs.scale).max(1.0);
     let edge = previous.filter(|e| is_edge(e) && (feature.is_none() || use_of_line == LineUse::Feature)).cloned();
-    let grading_edge = entity.as_ref().is_some_and(|e| is_edge(e) && crate::object_data::value(e, "grading").is_some());
     Ok(LineInput { args, line, feature, original, edge, grading_edge, projected, previous: previous.map(|e| e.common().handle), name, reply })
 }
 
@@ -2196,7 +2208,7 @@ pub fn slope(opt: &super::CivielOptions, input: LineInput, req: SlopeRequest, pr
     let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
     let mut edge = line.pts.clone();
     let edge_level = req.level.filter(|_| !line.has_z || input.grading_edge);
-    let how = if line.has_z && edge_level.is_none() {
+    let how = if (line.has_z || input.grading_edge) && edge_level.is_none() {
         tr("hoogtes van de lijn", "heights of the line").to_string()
     } else if let Some(z) = edge_level {
         for p in edge.iter_mut() {

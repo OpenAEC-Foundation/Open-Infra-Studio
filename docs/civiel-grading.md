@@ -41,7 +41,7 @@ A 3D polyline on `N-…-OG-BREUKLIJN-G` (status N unless `STATUS=` is given), wi
 | `CIV_FEATURE_LINE_POINT KANTLIJN=<h> BIJ=x,y [Z=<m>]` | A height point on the line at the foot of `x,y`, at `Z` or interpolated. On a corner it sets that corner's level. |
 | `CIV_FEATURE_LINE_GRADE KANTLIJN=<h> VAN=<n> TOT=<n> [HELLING=<%>]` | Constant grade between two corners: from the first at the given grade, or straight between the two levels. |
 
-Use the original line or the feature line itself to revise the feature line and its labels in the same status. A design feature line can share a source and name with an existing feature line. It keeps its name, handle and omitted settings. For example, after `CIV_FEATURE_LINE LIJN=97 PEILEN=4;4;4`, `CIV_FEATURE_LINE LIJN=97 PEILEN=5;5;5` raises the same three corners. Use a separate source line for another feature line. Repeating the same points with `PUNTEN=` also revises the feature line. Give its `NAAM=` if the points moved.
+Use the original line or the feature line itself to revise the feature line and its labels in the same status. A design feature line can share a source and name with an existing feature line. It keeps its name, handle and omitted settings. For example, after `CIV_FEATURE_LINE LIJN=97 PEILEN=4;4;4`, `CIV_FEATURE_LINE LIJN=97 PEILEN=5;5;5` raises the same three corners. Use a separate source line for another feature line. Repeating the same points with `PUNTEN=` also revises the feature line. Give its `NAAM=` if the points moved. When you reverse the points and change only `START=`, the grades run in reverse order with opposite signs. If you give only `HELLING=`, the level at the new first point becomes the start level.
 
 The labels are redrawn after each edit, and the object data gets `bewerkt=` with the last change. If the host refuses the change in place, the line is drawn anew and the JSON returns its new handle.
 
@@ -79,7 +79,7 @@ A slope from an open (or closed) line on one side:
 
 | Argument | Meaning |
 |---|---|
-| `LIJN=` / `PUNTEN=` / selection | The edge. A feature line or 3D line keeps its heights. You can set `RANDPEIL=<m>` on a grading edge or a 2D line. A 2D line otherwise follows the ground at its corners. |
+| `LIJN=` / `PUNTEN=` / selection | The edge. A feature line or 3D line keeps its heights. You can set `RANDPEIL=<m>` on a grading edge or a 2D line. On another grading’s edge, the current edge heights take precedence over a remembered level. Give `RANDPEIL=` again to override them. A 2D line otherwise follows the ground at its corners. |
 | `ZIJDE=RECHTS` / `LINKS` | Looking along the line. A new slope defaults to the right. When one slope exists, omitting the side revises it. When both sides have slopes, choose one by side or name. To move a named slope to the free side, give its `NAAM=`, the new `ZIJDE=` and `WISSEL=ja`. |
 | `NAAR=MAAIVELD` (default) | To the ground, with `TALUD_AF` / `TALUD_OP` (or `TALUD`). |
 | `NAAR=AFSTAND BREEDTE=<m> TALUD=1:n [RICHTING=OP]` | Over a fixed width, down (default) or up. |
