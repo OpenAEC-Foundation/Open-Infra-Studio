@@ -1475,7 +1475,7 @@ impl ImportLayers {
         }
         let gone: HashSet<Handle> = originals.into_iter().map(|(handle, _)| handle).collect();
         let before = imports.clone();
-        keep_their_own_values(&mut imports, &renewed);
+        keep_their_own_values(imports.iter_mut().zip(&relations.of_record).filter(|(_, relation)| is_of_another(**relation)).map(|(import, _)| import), &renewed);
         let handed = hand_over(&mut imports, &handed, |at| is_of_another(relations.of_record[at]));
         refreshed.without_contact_details = handed.without_contact_details();
         let label = self.label.clone();
@@ -1489,10 +1489,12 @@ impl ImportLayers {
         let of_this_source: Vec<usize> = (0..imports.len()).filter(|&at| relations.of_record[at] == Relation::Same).collect();
         let has: Vec<HashSet<Handle>> = imports.iter().map(|import| import.handles().into_iter().chain(import.shared_handles()).collect()).collect();
         let has_all = |at: usize| own.iter().chain(&of_another).all(|(handle, ..)| has[at].contains(handle));
-        let latest_of_this_delivery = of_this_source.iter().copied().filter(|&at| !reaches_beyond[at]).max_by_key(|&at| (has_all(at), imports[at].at));
+        let may_be_this_delivery = |at: usize| !reaches_beyond[at] && (!imports[at].notes_what_it_shares || own.iter().all(|(handle, ..)| has[at].contains(handle)));
+        let latest_of_this_delivery = of_this_source.iter().copied().filter(|&at| may_be_this_delivery(at)).max_by_key(|&at| (has_all(at), imports[at].at));
         match latest_of_this_delivery.filter(|_| refreshed.drawn.is_empty()) {
             Some(at) => {
-                let delivered: Vec<_> = own.into_iter().filter(|(handle, ..)| !has[at].contains(handle)).chain(of_another).collect();
+                let drawn_by_it: HashSet<Handle> = imports[at].handles().into_iter().collect();
+                let delivered: Vec<_> = own.into_iter().filter(|(handle, ..)| !drawn_by_it.contains(handle)).chain(of_another).collect();
                 if !imports[at].shares_all(&delivered) {
                     imports[at].share(delivered);
                 }
