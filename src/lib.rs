@@ -1718,21 +1718,6 @@ impl OpenInfra {
                     base_data(host, "GIS_KLIC_IMPORT", arg);
                 }
             }
-            "GIS_RASTER_IMPORT" => {
-                let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
-                let arg = arg.to_string();
-                let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
-                if arg.is_empty() {
-                    bridge::warn(host, &lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
-                    bridge::reply(false, crate::lang::tr("geef een bestand", "give a file"));
-                } else {
-                    bridge::tell(host, "[Open Infra] GIS_RASTER_IMPORT …");
-                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, std::path::Path::new(&arg), chosen.as_deref(), &|_| {}) {
-                        Ok(m) => bridge::info(&m),
-                        Err(e) => bridge::error(&format!("GIS_RASTER_IMPORT: {e}")),
-                    });
-                }
-            }
             "GIS_AREA" | "GIS_POINT_INFO" => {
                 let site = bridge::site().unwrap_or_default();
                 site.register_crs();
@@ -1744,14 +1729,23 @@ impl OpenInfra {
                 }
             }
             "GIS_VEHICLES" | "GIS_LIBRARY" => open(host, ui::Tab::Library),
-            "GIS_FILE" => {
-                let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
+            "GIS_FILE" | "GIS_RASTER_IMPORT" => {
+                let (rest, last) = split_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
+                let (rest, nodata) = rest.rsplit_once(char::is_whitespace).and_then(|(path, option)| {
+                    let (key, value) = option.split_once('=')?;
+                    key.eq_ignore_ascii_case("NODATA").then(|| (path.trim_end(), Some(value.to_owned())))
+                }).unwrap_or((rest, None));
+                let (arg, crs) = path_and_crs(rest);
+                let chosen = last.or(crs);
                 let kind = gis::files::kind(std::path::Path::new(arg));
-                if !arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud) {
+                if verb == "GIS_RASTER_IMPORT" && arg.is_empty() {
+                    bridge::warn(host, &lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] [NODATA=getal|none] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] [NODATA=number|none] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
+                    bridge::reply(false, crate::lang::tr("geef een bestand", "give a file"));
+                } else if verb == "GIS_RASTER_IMPORT" || (!arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud)) {
                     let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                     let path = std::path::PathBuf::from(arg);
                     bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
-                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), &|_| {}) {
+                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), nodata.as_deref(), &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
                     });
@@ -1833,7 +1827,7 @@ impl OpenInfra {
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                      bestanden: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving], \
-                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; GIS_FILE en GIS_RASTER_IMPORT bij hoogten: NODATA=0 voor lege nullen of NODATA=none om alle waarden te behouden, ook als het bestand iets anders zegt; \
                      import verwijderen: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias.",
                         "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
                      quick: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
@@ -1851,7 +1845,7 @@ impl OpenInfra {
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=degrees] [PAD=x,y;x,y] (selected line or points); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                      files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description], \
-                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; for height grids with GIS_FILE or GIS_RASTER_IMPORT use NODATA=0 for empty zeros or NODATA=none to keep every value, overriding the file; \
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
                     ).to_string()];
                 if settings::things() {
