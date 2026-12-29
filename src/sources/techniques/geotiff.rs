@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::ops::Range;
 
 use tiff::decoder::{ifd::Value as TiffValue, ChunkType, Decoder, DecodingResult, Limits};
 use tiff::tags::Tag;
@@ -16,12 +17,14 @@ const TRANSFORMATION: u16 = 34264;
 const GDAL_METADATA: u16 = 42112;
 const MODEL: u64 = 1024;
 const IN_A_PROJECTION: u64 = 1;
+const ON_THE_GLOBE: u64 = 2;
 const RASTER_TYPE: u64 = 1025;
 const PIXEL_IS_POINT: u64 = 2;
 const GEOGRAPHIC: u64 = 2048;
 const PROJECTED: u64 = 3072;
 const PROJECTED_NAME: u64 = 3073;
 const PROJECTED_UNIT: u64 = 3076;
+const UNITS: [u64; 4] = [2052, 2054, 2060, PROJECTED_UNIT];
 const GEOGRAPHIC_NAME: u64 = 2049;
 const NAMES: u64 = 1026;
 const UNNUMBERED: u64 = 32767;
@@ -56,8 +59,13 @@ pub(crate) fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
 pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>, String> {
     let given = keys_of(keys);
     let [model, geographic, projected, unit] = [MODEL, GEOGRAPHIC, PROJECTED, PROJECTED_UNIT].map(|key| given.get(&key).copied().filter(|value| *value > 0));
-    let in_a_projection = projected.is_some() || (geographic.is_some() && [Some(IN_A_PROJECTION), Some(UNNUMBERED)].contains(&model));
-    let Some(code) = (if in_a_projection { projected.or(Some(UNNUMBERED)) } else { geographic }) else { return Ok(None) };
+    let describes = |system: Range<u64>| keys.get(4..).unwrap_or_default().chunks_exact(4).any(|k| system.contains(&k[0]) && !UNITS.contains(&k[0]) && (k[1] != 0 || k[3] > 0));
+    let (of_the_globe, of_a_projection) = (describes(GEOGRAPHIC..PROJECTED), describes(PROJECTED..VERTICAL));
+    let in_a_projection = projected.is_some() || (of_a_projection && model != Some(ON_THE_GLOBE)) || (of_the_globe && [Some(IN_A_PROJECTION), Some(UNNUMBERED)].contains(&model));
+    if !in_a_projection && !of_the_globe {
+        return Ok(None);
+    }
+    let code = if in_a_projection { projected } else { geographic }.unwrap_or(UNNUMBERED);
     if code < UNNUMBERED {
         return Ok(Some(format!("EPSG:{code}")));
     }
@@ -71,7 +79,7 @@ pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>,
     match found.filter(|code| crs::is_geographic(code) != in_a_projection) {
         Some(code) if counts_as_stated(&code) => Ok(Some(code)),
         Some(code) => Err(files::in_another_unit(&crs::known(&code).map_or(code, |known| known.name))),
-        None => Err(names.first().map_or_else(|| tr("een eigen stelsel zonder naam", "an own system without a name").to_owned(), |name| readable(name))),
+        None => Err(names.first().map_or_else(files::a_system_without_a_name, |name| readable(name))),
     }
 }
 

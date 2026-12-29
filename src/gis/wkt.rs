@@ -276,19 +276,21 @@ pub fn identity(wkt: &str) -> Option<Vec<Identity>> {
 }
 
 pub fn datum_identity(wkt: &str) -> Option<(Identity, Option<Identity>)> {
-    let root = parse(wkt)?;
-    let geogcs = if root.keyword.eq_ignore_ascii_case("GEOGCS") { &root } else { root.child("GEOGCS")? };
+    let whole = parse(wkt)?;
+    let root = horizontal(&whole)?;
+    let geogcs = if root.keyword.eq_ignore_ascii_case("GEOGCS") { root } else { root.child("GEOGCS")? };
     let datum = geogcs.child("DATUM").map(identity_of).map(|Identity { name, code }| Identity { name: name.map(|n| n.strip_prefix("D_").unwrap_or(&n).to_string()), code });
     Some((identity_of(geogcs), datum))
 }
 
 pub fn to_proj4(wkt: &str) -> Option<(String, String)> {
-    let root = parse(wkt.trim())?;
+    let whole = parse(wkt.trim())?;
+    let root = horizontal(&whole)?;
     let terms = match root.keyword.to_ascii_uppercase().as_str() {
-        "PROJCS" => projected_terms(&root)?,
-        "GEOGCS" if (degrees_per_unit(&root) - 1.0).abs() < 1e-12 => {
+        "PROJCS" => projected_terms(root)?,
+        "GEOGCS" if (degrees_per_unit(root) - 1.0).abs() < 1e-12 => {
             let mut terms = vec!["+proj=longlat".to_string()];
-            terms.extend(geographic_terms(&root)?);
+            terms.extend(geographic_terms(root)?);
             terms
         }
         _ => return None,

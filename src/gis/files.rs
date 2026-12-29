@@ -168,8 +168,8 @@ fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
     }
 }
 
-fn wkt_name(wkt: &str) -> String {
-    super::wkt::identity(wkt).and_then(|ids| ids.first()?.name.clone()).map_or_else(|| ".prj".into(), |name| told_apart(wkt, name))
+pub(crate) fn a_system_without_a_name() -> String {
+    tr("een eigen stelsel zonder naam", "an own system without a name").to_owned()
 }
 
 fn told_apart(wkt: &str, name: String) -> String {
@@ -185,16 +185,17 @@ pub(crate) fn in_another_unit(name: &str) -> String {
 
 pub(crate) fn system_said(wkt: &str) -> Option<String> {
     const NONE: &str = "EPSG:0";
-    const LIE_NOWHERE: [&str; 3] = ["LOCAL_CS", "ENGCRS", "ENGINEERINGCRS"];
-    if LIE_NOWHERE.iter().any(|kind| wkt.to_ascii_uppercase().starts_with(kind)) {
+    let Some(said) = super::wkt::identity(wkt).and_then(|said| said.into_iter().next()) else {
+        return Some(tr("een tekst die geen stelsel beschrijft", "a text that describes no system").to_owned());
+    };
+    if said.code.as_deref() == Some(NONE) {
         return None;
     }
-    let said = super::wkt::identity(wkt)?.into_iter().next()?;
-    said.name.filter(|name| !name.trim().is_empty() && said.code.as_deref() != Some(NONE)).map(|name| told_apart(wkt, name))
+    Some(said.name.filter(|name| !name.trim().is_empty()).map_or_else(a_system_without_a_name, |name| told_apart(wkt, name)))
 }
 
 pub(crate) fn unread_warning(format: &str, name: &str) -> String {
-    format!("{format}: .prj {name} {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
+    format!("{format}: .prj «{name}» {}", tr("niet herkend; kies het bronstelsel", "not recognised; choose the source system"))
 }
 
 pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
@@ -219,7 +220,7 @@ pub(crate) fn prj_beside(path: &Path) -> Result<Option<String>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(beside(path, "prj").file_name().map_or_else(|| ".prj".into(), |n| n.to_string_lossy().into_owned())),
     };
-    crs_from_wkt(&wkt).map(Some).ok_or_else(|| wkt_name(&wkt))
+    crs_from_wkt(&wkt).map(Some).ok_or_else(|| system_said(&wkt).unwrap_or_else(a_system_without_a_name))
 }
 
 pub(crate) fn prj_height_unit(path: &Path) -> Option<super::units::Stated> {
