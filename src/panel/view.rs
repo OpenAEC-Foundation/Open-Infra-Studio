@@ -343,7 +343,8 @@ fn home(panel: &Panel, out: &mut Out) {
     }
     for asked in routes::waiting_for_a_yes() {
         out.controls.push(said(TextStyle::Warning, asked.says()));
-        out.controls.push(button(&asked.button(), &format!("{} {}", tr("Lezen toestaan van", "Allow reading from"), asked.host), true));
+        out.controls.push(button(&asked.button(routes::ALLOWS), &format!("{} {}", tr("Lezen toestaan van", "Allow reading from"), asked.host), true));
+        out.controls.push(button(&asked.button(routes::REFUSES), tr("Niet toestaan", "Do not allow"), true));
     }
     if mine.len() > 1 {
         filters(panel, out);
