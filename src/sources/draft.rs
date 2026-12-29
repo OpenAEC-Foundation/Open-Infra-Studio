@@ -89,7 +89,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         encoding: None,
         crs: None,
         cell: None,
-        delivery: Delivery::Objects,
+        delivery: if spot.technique == techniques::POINTS { Delivery::Points } else { Delivery::Objects },
         meaning: None,
         filled_by: None,
         questions: Vec::new(),

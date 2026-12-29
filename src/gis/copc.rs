@@ -51,6 +51,10 @@ impl Index {
         Ok(Index { spacing, header, chunks, lowest_corner, side, nodes })
     }
 
+    pub fn header(&self) -> &las::Header {
+        &self.header
+    }
+
     pub fn nodes(&self, levels: usize, within: Option<&las::Bounds>) -> Vec<Node> {
         let mut found = Vec::new();
         let mut open: Vec<Voxel> = vec![(0, [0; 3])];

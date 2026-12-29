@@ -7,7 +7,7 @@ use crate::gis::site::Site;
 use crate::lang::{tr, tr_format};
 use crate::sources::fetch::Area;
 use crate::sources::form::{Form, Subject};
-use crate::sources::{heights, image};
+use crate::sources::{heights, image, points};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -27,6 +27,7 @@ pub enum Why {
 pub enum Unit {
     Heights,
     Pixels,
+    Points,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -43,6 +44,8 @@ pub struct Detail {
     pub megabytes_kept: f64,
     pub lighter: Option<f64>,
     pub finest_up_to: Option<f64>,
+    pub fetches_much: bool,
+    pub most_here: Option<u64>,
 }
 
 pub fn resolutions_named(name: &str) -> Vec<f64> {
@@ -69,7 +72,11 @@ pub fn size(metres: f64) -> String {
     format!("{} m", crate::sources::draft::number(metres))
 }
 
-fn thousands(n: u64) -> String {
+pub fn spacing(metres: f64) -> String {
+    if metres > 0.0 { tr_format!("één punt per {}", "one point per {}", size(metres)) } else { tr("alle punten", "all points").to_owned() }
+}
+
+pub fn thousands(n: u64) -> String {
     let digits = n.to_string();
     let first = digits.len() % 3;
     let groups = digits.as_bytes()[first..].chunks(3).map(|c| String::from_utf8_lossy(c).into_owned());
@@ -79,24 +86,39 @@ fn thousands(n: u64) -> String {
 
 impl Detail {
     pub fn needs_a_word(&self) -> bool {
-        matches!(self.why, Why::SourceHasNoFiner | Why::FinerIsMissing) || self.lighter.is_some()
+        matches!(self.why, Why::SourceHasNoFiner | Why::FinerIsMissing) || self.lighter.is_some() || self.fetches_much || self.most_here.is_some()
+    }
+
+    pub fn called(&self, metres: f64) -> String {
+        if self.unit == Unit::Points { spacing(metres) } else { size(metres) }
+    }
+
+    pub fn too_many_here(&self) -> Option<String> {
+        let most = self.most_here?;
+        let fits = self.lighter.map(|lighter| tr_format!("Wat wel past: {}, met RESOLUTION={}.", "What does fit: {}, with RESOLUTION={}.", spacing(lighter), crate::sources::draft::number(lighter)));
+        Some(crate::gis::pointcloud::too_many_here(self.count, most, &fits.unwrap_or_default()))
     }
 
     pub fn confirmed(self, large: bool) -> Result<Detail, String> {
+        if let Some(too_many) = self.too_many_here() {
+            return Err(too_many);
+        }
         match self.lighter.filter(|_| !large) {
+            None if self.fetches_much && !large => Err(tr_format!("{} Dat is veel om op te halen, en het is nog niet gebeurd. Toch ophalen: LARGE=yes.", "{} That is a lot to fetch, and it has not been done yet. To fetch it anyway: LARGE=yes.", self.says())),
             None => Ok(self),
-            Some(lighter) => Err(tr_format!("{} Dat is veel, en het is nog niet opgehaald. Alles op {} ophalen: LARGE=yes. Lichter: RESOLUTION={} ({}).", "{} That is a lot, and it has not been fetched yet. To fetch all of it at {}: LARGE=yes. Lighter: RESOLUTION={} ({}).", self.says(), size(self.used), lighter, size(lighter))),
+            Some(lighter) => Err(tr_format!("{} Dat is veel, en het is nog niet opgehaald. Alles op {} ophalen: LARGE=yes. Lichter: RESOLUTION={} ({}).", "{} That is a lot, and it has not been fetched yet. To fetch all of it at {}: LARGE=yes. Lighter: RESOLUTION={} ({}).", self.says(), self.called(self.used), lighter, self.called(lighter))),
         }
     }
 
     pub fn reason(&self) -> String {
-        let used = size(self.used);
+        let used = self.called(self.used);
         let asked = self.asked.map(size).unwrap_or_default();
         match self.why {
             Why::FinestOfSource => tr_format!("Dit gebied komt op {}, het fijnste dat de bron heeft.", "This area comes at {}, the finest the source has.", used),
             Why::AsDelivered => tr_format!("Dit gebied komt op {}, zoals de dienst het levert.", "This area comes at {}, as the service delivers it.", used),
             Why::AsNamed if self.asked.is_some() => tr_format!("Gekozen is {}, maar de naam van de bron noemt niets fijners dan {}.", "{} was chosen, but the name of the source mentions nothing finer than {}.", asked, used),
             Why::AsNamed => tr_format!("Dit gebied komt op {}, het fijnste dat de naam van de bron noemt.", "This area comes at {}, the finest the name of the source mentions.", used),
+            Why::OurChoice if self.unit == Unit::Points => tr_format!("Dit gebied komt op {}. Dat kiezen wij. Kies zelf een andere afstand, of 0 voor alle punten.", "This area comes at {}. That is our choice. Choose another distance yourself, or 0 for all points.", used),
             Why::OurChoice => tr_format!("Dit gebied komt op {}. Die maat kiezen wij, want de bron zegt niet hoe fijn hij is. Kies zelf een andere als die beter past.", "This area comes at {}. That size is our choice, as the source does not say how fine it is. Choose another yourself if it suits better.", used),
             Why::Asked => tr_format!("Dit gebied komt op {}, zoals gekozen.", "This area comes at {}, as chosen.", used),
             Why::SourceHasNoFiner => tr_format!("Gekozen is {}, maar fijner dan {} levert de bron niet.", "{} was chosen, but the source delivers nothing finer than {}.", asked, used),
@@ -106,20 +128,29 @@ impl Detail {
     }
 
     fn volume(&self) -> String {
+        if self.unit == Unit::Points {
+            let files = if self.parts == 1 { tr("1 bestand", "1 file").to_owned() } else { tr_format!("{} bestanden", "{} files", self.parts) };
+            let fetched = match self.megabytes {
+                0.0 => tr("dat al op deze computer staat", "already on this computer").to_owned(),
+                megabytes => tr_format!("{} MB om op te halen", "{} MB to fetch", megabytes.ceil()),
+            };
+            return tr_format!("Ongeveer {} punten uit {files}, {fetched}.", "About {} points from {files}, {fetched}.", thousands(self.count));
+        }
         let what = match self.unit {
             Unit::Heights => tr("hoogtes", "heights"),
+            Unit::Points => tr("punten", "points"),
             Unit::Pixels => tr("beeldpunten", "pixels"),
         };
         let about = |megabytes: f64| if megabytes < 1.0 { tr("minder dan 1 MB", "less than 1 MB").to_owned() } else { tr_format!("ongeveer {} MB", "about {} MB", megabytes.round()) };
         let megabytes = match self.unit {
-            Unit::Heights => about(self.megabytes),
+            Unit::Heights | Unit::Points => about(self.megabytes),
             Unit::Pixels => tr_format!("{} om op te halen en {} naast de tekening", "{} to fetch and {} beside the drawing", about(self.megabytes), about(self.megabytes_kept)),
         };
         let requests = if self.requests == 1 { tr("1 verzoek", "1 request").to_owned() } else { tr_format!("{} verzoeken", "{} requests", thousands(self.requests)) };
         let parts = match (self.unit, self.parts) {
             (_, 0 | 1) => String::new(),
             (Unit::Pixels, n) => tr_format!(" in {} aansluitende beelden", " in {} adjoining images", n),
-            (Unit::Heights, n) => tr_format!(" in {} aansluitende stukken grond", " in {} adjoining pieces of ground", n),
+            (Unit::Heights | Unit::Points, n) => tr_format!(" in {} aansluitende stukken grond", " in {} adjoining pieces of ground", n),
         };
         format!("{} {what}{parts}, {requests}, {megabytes}.", thousands(self.count))
     }
@@ -129,6 +160,9 @@ impl Detail {
     }
 
     pub fn says(&self) -> String {
+        if self.unit == Unit::Points {
+            return format!("{} {}", self.reason(), self.volume());
+        }
         let finest = self.finer_than_named().unwrap_or_else(|| match self.finest {
             Some(finest) => tr_format!("De bron is op zijn fijnst {}.", "The source is at its finest {}.", size(finest)),
             None => tr("Hoe fijn de bron is, is niet bekend.", "How fine the source is, is not known.").to_owned(),
@@ -145,8 +179,18 @@ const RESOLUTION: &str = "oi.source.v1.resolution";
 const USED: &str = "oi.source.v1.used";
 const FADE: &str = "oi.source.v1.fade";
 const LEGEND: &str = "oi.source.v1.legend";
+const CLASSES: &str = "oi.source.v1.classes";
+const COLOUR: &str = "oi.source.v1.colour";
+const FILES: &str = "oi.source.v1.files";
 
 const TO_SUIT: &str = "auto";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OfPoints {
+    pub classes: Option<String>,
+    pub colour: Option<String>,
+    pub files: String,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
@@ -158,6 +202,7 @@ pub struct Placed {
     pub used: f64,
     pub fade: u8,
     pub legend: bool,
+    pub points: Option<OfPoints>,
 }
 
 impl Placed {
@@ -177,6 +222,11 @@ impl Placed {
         if self.legend {
             pairs.push((LEGEND, "yes".to_owned()));
         }
+        if let Some(of) = self.points.clone() {
+            pairs.push((FILES, of.files));
+            pairs.extend(of.classes.map(|classes| (CLASSES, classes)));
+            pairs.extend(of.colour.map(|colour| (COLOUR, colour)));
+        }
         pairs
     }
 
@@ -195,6 +245,7 @@ impl Placed {
             used: value(USED)?.parse().ok()?,
             fade: value(FADE).and_then(|f| f.parse().ok()).unwrap_or(0),
             legend: value(LEGEND).is_some(),
+            points: value(FILES).map(|files| OfPoints { files, classes: value(CLASSES), colour: value(COLOUR) }),
         })
     }
 
@@ -207,11 +258,19 @@ impl Placed {
     }
 }
 
-fn placed_maps() -> Result<Vec<Placed>, String> {
-    let mut found = Vec::new();
+#[derive(Default)]
+struct PlacedWhole {
+    maps: Vec<Placed>,
+    clouds: Vec<points::Standing>,
+}
+
+fn placed_whole() -> Result<PlacedWhole, String> {
+    let mut found = PlacedWhole::default();
     bridge::visit_query_pages(serde_json::json!({"layer": "GIS-*"}), 500, |e| {
-        if let Some(placed) = Placed::read(&e).filter(|placed| !found.contains(placed)) {
-            found.push(placed);
+        match Placed::read(&e) {
+            Some(placed) if placed.points.is_some() => found.clouds.push(points::Standing { cloud: e.common().handle, placed }),
+            Some(placed) if !found.maps.contains(&placed) => found.maps.push(placed),
+            _ => {}
         }
         Ok(())
     })?;
@@ -222,8 +281,8 @@ pub(super) fn image_stands(form: &crate::sources::form::Form, alternative: Optio
     const ROUNDED: f64 = 0.01;
     let [w, s, e, n] = area.bbox;
     let near = ROUNDED * (e - w).max(n - s);
-    placed_maps().is_ok_and(|placed| {
-        placed.iter().any(|p| {
+    placed_whole().is_ok_and(|placed| {
+        placed.maps.iter().any(|p| {
             let [west, south, east, north] = p.area.bbox;
             p.id() == form.id && p.alternative.as_deref() == alternative && p.area.crs == area.crs && west <= w + near && south <= s + near && east >= e - near && north >= n - near
         })
@@ -239,6 +298,7 @@ struct Ground {
 struct Standing {
     ground: Vec<Ground>,
     images: Vec<Placed>,
+    clouds: Vec<points::Standing>,
 }
 
 impl Standing {
@@ -257,11 +317,12 @@ impl Standing {
                 None => ground.push(Ground { pieces: vec![e.common().handle], placed, reference: HeightReference::from_object(e) }),
             }
         }
-        Ok(Standing { ground, images: placed_maps()? })
+        let PlacedWhole { maps: images, clouds } = placed_whole()?;
+        Ok(Standing { ground, images, clouds })
     }
 
     fn forms(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.ground.iter().map(|of| &of.placed).chain(&self.images).map(|p| p.id().to_owned()).collect();
+        let mut ids: Vec<String> = self.ground.iter().map(|of| &of.placed).chain(&self.images).chain(self.clouds.iter().map(|of| &of.placed)).map(|p| p.id().to_owned()).collect();
         ids.sort();
         ids.dedup();
         ids
@@ -270,7 +331,7 @@ impl Standing {
 
 pub fn updated_by_name() -> Option<String> {
     let forms = Standing::read().ok()?.forms();
-    (!forms.is_empty()).then(|| tr_format!("Grond en beelden haal je opnieuw op met hun naam: {}.", "Ground and images are fetched again by name: {}.", forms.iter().map(|id| format!("GIS_UPDATE FORM={id}")).collect::<Vec<_>>().join(", ")))
+    (!forms.is_empty()).then(|| tr_format!("Grond, beelden en puntenwolken haal je opnieuw op met hun naam: {}.", "Ground, images and point clouds are fetched again by name: {}.", forms.iter().map(|id| format!("GIS_UPDATE FORM={id}")).collect::<Vec<_>>().join(", ")))
 }
 
 pub fn strips(from: f64, to: f64, most: f64) -> Vec<[f64; 2]> {
@@ -279,7 +340,7 @@ pub fn strips(from: f64, to: f64, most: f64) -> Vec<[f64; 2]> {
 }
 
 pub fn delivers(name: &str) -> bool {
-    heights::delivers(name) || image::delivers(name)
+    heights::delivers(name) || image::delivers(name) || points::delivers(name)
 }
 
 pub(crate) fn update(target: bridge::Target, site: Option<Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args) {
@@ -287,14 +348,14 @@ pub(crate) fn update(target: bridge::Target, site: Option<Site>, reply: Option<c
     let Some(here) = site.clone() else {
         return refuse(tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE)."));
     };
-    let resolution = match image::resolution(a) {
+    let name = a.str("FORM").unwrap_or_default().to_owned();
+    let resolution = match if points::delivers(&name) { points::spacing(a) } else { image::resolution(a) } {
         Ok(resolution) => resolution,
         Err(why) => return refuse(&why),
     };
     let Some(placing) = crate::things::placing() else {
         return refuse(tr("Er wordt al een bron geplaatst; GIS_SOURCE STOP breekt die af.", "A source is already being placed; GIS_SOURCE STOP cancels it."));
     };
-    let name = a.str("FORM").unwrap_or_default().to_owned();
     let asked = Again { resolution, large: image::large(a), estimate: crate::things::estimate(a) };
     let target = target.clone();
     std::thread::spawn(move || {
@@ -336,6 +397,7 @@ impl Again {
 enum Wish {
     Ground { replaces: Vec<Handle>, reference: HeightReference, wish: heights::Wish },
     Image(image::Wish),
+    Cloud(points::Standing, points::Wish),
 }
 
 impl Wish {
@@ -343,6 +405,7 @@ impl Wish {
         match self {
             Wish::Ground { wish, .. } => wish.detail(site),
             Wish::Image(wish) => wish.detail(site),
+            Wish::Cloud(_, wish) => wish.detail(),
         }
     }
 
@@ -359,6 +422,7 @@ impl Wish {
                 heights::lay(site, wish, &crate::civiel::levering::Choice::Replaces(pieces.join(";")))
             }
             Wish::Image(wish) => image::lay(site, wish, &|m| bridge::post_info(&m)),
+            Wish::Cloud(standing, wish) => points::lay(site, &wish, Some(&standing), &|m| bridge::post_info(&m)),
         }
     }
 }
@@ -377,6 +441,11 @@ fn again(site: &Site, name: &str, asked: &Again) -> Result<String, String> {
             let resolution = asked.resolution.or(placed.resolution).or(Some(placed.used));
             (agreed, Wish::Image(image::Wish { form: form.clone(), alternative: placed.alternative, area: placed.area, resolution, fade: placed.fade, legend: placed.legend, large: true, whole: true }))
         }));
+    } else if let Some(form) = points::named(name)? {
+        for standing in standing.clouds.into_iter().filter(|of| of.placed.id() == form.id) {
+            let wish = points::Wish::again(form.clone(), &standing.placed, asked.resolution)?;
+            wishes.push((asked.agreed(&standing.placed), Wish::Cloud(standing, wish)));
+        }
     }
     if wishes.is_empty() {
         return Err(tr_format!("{} staat niet in deze tekening, of is geplaatst toen het gebied nog niet werd bewaard. Plaats hem met GIS_SOURCE FORM={}.", "{} is not in this drawing, or was placed when the area was not kept yet. Place it with GIS_SOURCE FORM={}.", name, name));

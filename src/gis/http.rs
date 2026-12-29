@@ -1096,10 +1096,6 @@ pub(super) fn get_image(url: &str) -> Result<Vec<u8>, Error> {
     Caller::ANONYMOUS.get_image(url)
 }
 
-pub(super) fn get_range(url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
-    Caller::ANONYMOUS.get_range(url, start, end)
-}
-
 pub(super) fn content_length(url: &str) -> Result<u64, Error> {
     Caller::ANONYMOUS.content_length(url)
 }

@@ -787,6 +787,8 @@ impl Ground {
             parts: if split { ((needed / wished).ceil() as u64).pow(2) } else { 1 },
             lighter: (split && w * h > MANY_CELLS).then_some(native * needed),
             finest_up_to: None,
+            fetches_much: false,
+            most_here: None,
         };
         (reading, detail)
     }

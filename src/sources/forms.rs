@@ -67,6 +67,9 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
     if form.delivery == form::Delivery::Image {
         return crate::sources::image::verdict(form, &area.crs, key, cancelled);
     }
+    if form.delivery == form::Delivery::Points {
+        return crate::sources::points::verdict(form, &area, apart, cancelled);
+    }
     if form.layers.is_empty() {
         return red(tr("Kies een laag.", "Choose a layer.").into());
     }

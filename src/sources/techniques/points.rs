@@ -1,0 +1,287 @@
+use std::collections::BTreeMap;
+use std::io::{Read, Seek};
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::file;
+use super::located::{patterned, Locator};
+use crate::gis::crs::{self, Transformer};
+use crate::gis::http::Standing;
+use crate::gis::pointcloud::{self, RangeReader, Sample, TileLevels};
+use crate::gis::site::envelope;
+use crate::gis::units::Stated;
+use crate::gis::{copc, downloads};
+use crate::lang::{tr, tr_format};
+use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
+use crate::sources::find::Found;
+use crate::sources::heights;
+
+pub struct Reader;
+
+const MOST_FILES: usize = 100;
+const EVERY_HEIGHT: f64 = 1e6;
+
+pub struct Sheet {
+    pub url: String,
+    pub edition: Option<String>,
+    pub dated: String,
+    pub crs: String,
+    pub version: String,
+    pub within: [f64; 4],
+    pub fetched_whole: u64,
+    metres_per_height: f64,
+    metres_per_unit: f64,
+    held: Held,
+}
+
+enum Held {
+    InLevels { index: Box<copc::Index>, levels: TileLevels },
+    Whole { extent: [f64; 4], points: Option<u64> },
+}
+
+pub struct Clouds {
+    pub sheets: Vec<Sheet>,
+    pub missing: usize,
+    pub touched: usize,
+}
+
+fn is_wanted(name: &str) -> bool {
+    file::is_cloud(name) || name.to_ascii_lowercase().ends_with(".zip")
+}
+
+fn bounds(b: [f64; 4]) -> las::Bounds {
+    las::Bounds { min: las::Vector { x: b[0], y: b[1], z: -EVERY_HEIGHT }, max: las::Vector { x: b[2], y: b[3], z: EVERY_HEIGHT } }
+}
+
+fn extent(header: &las::Header) -> [f64; 4] {
+    let b = header.bounds();
+    [b.min.x, b.min.y, b.max.x, b.max.y]
+}
+
+fn surface(b: [f64; 4]) -> f64 {
+    (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
+}
+
+fn on_no_ground() -> &'static str {
+    tr("deze puntenwolk zegt niet in welk stelsel hij staat, en crs in het formulier past er niet bij: zet daar het stelsel van de punten", "this point cloud does not say which system it is in, and crs in the form does not suit it: put the system of the points there")
+}
+
+impl Sheet {
+    fn laid(server: &Server, place: &Found, url: String, edition: Option<String>, standing: &Standing, area: &Area) -> Result<Option<Sheet>, Fault> {
+        let faulty = |why: String| Fault::Failed(format!("{} · {why}", file::file_name(&url)));
+        let version = [Some(server.caller().filed_under(&url)), standing.etag.clone(), standing.modified.clone(), standing.size.map(|size| size.to_string())].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let size = standing.size.unwrap_or_default();
+        let mut read = RangeReader::of(server.caller().clone(), &url, size, Arc::new(AtomicU64::new(0)));
+        let mut mark = [0u8; 2];
+        read.read_exact(&mut mark).and_then(|()| read.rewind()).map_err(|e| faulty(e.to_string()))?;
+        let is_zip = mark == *b"PK";
+        let header = if is_zip { None } else { Some(las::Header::new(&mut read).map_err(|e| faulty(e.to_string()))?) };
+        let its = header.as_ref().and_then(pointcloud::stated_system).or_else(|| place.crs.clone()).or_else(|| server.form.crs.clone()).ok_or_else(|| faulty(on_no_ground().into()))?;
+        crs::ensure(&its)?;
+        let form_unit = heights::metres_per_height(server.form, server.layer).unwrap_or(1.0);
+        let metres_per_height = match header.as_ref().and_then(pointcloud::las_height_unit) {
+            Some(Stated::Metres(metres)) => metres,
+            _ => form_unit,
+        };
+        let within = area.within(&its)?;
+        let has_levels = header.as_ref().is_some_and(|header| header.all_vlrs().any(|v| v.user_id.eq_ignore_ascii_case("copc") && v.record_id == 1));
+        let held = match header {
+            Some(header) if crs::is_geographic(&its) && extent(&header).iter().any(|side| side.abs() > 360.0) => return Err(faulty(on_no_ground().into())),
+            Some(_) if has_levels => {
+                let index = copc::Index::read(&mut read).map_err(faulty)?;
+                let levels = pointcloud::levels_within(&index, &bounds(within));
+                Held::InLevels { index: Box::new(index), levels }
+            }
+            Some(header) => Held::Whole { extent: extent(&header), points: Some(header.number_of_points()) },
+            None => Held::Whole { extent: place.extent.and_then(|extent| in_its_own(server, extent, &its)).unwrap_or(within), points: None },
+        };
+        let empty = match &held {
+            Held::InLevels { levels, .. } => levels.per_level.is_empty(),
+            Held::Whole { extent, .. } => file::overlap(*extent, within).is_none(),
+        };
+        let fetched_whole = if matches!(held, Held::InLevels { .. }) || file::is_kept(server, &url, standing) { 0 } else { size };
+        let metres_per_unit = crs::metres_per_unit(&its).unwrap_or(1.0);
+        Ok((!empty).then(|| Sheet { url: url.clone(), edition, dated: place.dated().to_owned(), crs: its, version, within, fetched_whole, metres_per_height, metres_per_unit, held }))
+    }
+
+    pub fn is_whole(&self) -> bool {
+        matches!(self.held, Held::Whole { .. })
+    }
+
+    pub fn ground(&self) -> [f64; 4] {
+        match &self.held {
+            Held::Whole { extent, .. } => file::overlap(*extent, self.within).unwrap_or(self.within),
+            Held::InLevels { index, .. } => file::overlap(extent(index.header()), self.within).unwrap_or(self.within),
+        }
+    }
+
+    fn levels(&self, index: &copc::Index, spacing: f64) -> usize {
+        pointcloud::levels_for(index.spacing, spacing / self.metres_per_unit)
+    }
+
+    fn count(&self, spacing: f64) -> u64 {
+        match &self.held {
+            Held::InLevels { levels, .. } => pointcloud::count_at(std::slice::from_ref(levels), spacing / self.metres_per_unit),
+            Held::Whole { extent, points } => {
+                let ground = surface(self.ground());
+                let there = points.map(|points| points as f64 * (ground / surface(*extent).max(f64::MIN_POSITIVE)).min(1.0));
+                let cells = (spacing > 0.0).then(|| ground * self.metres_per_unit.powi(2) / (spacing * spacing));
+                there.into_iter().chain(cells).reduce(f64::min).unwrap_or_default() as u64
+            }
+        }
+    }
+
+    fn bytes(&self, spacing: f64) -> u64 {
+        match &self.held {
+            Held::InLevels { index, .. } => index.nodes(self.levels(index, spacing), Some(&bounds(self.within))).iter().map(|node| node.bytes).sum(),
+            Held::Whole { .. } => self.fetched_whole,
+        }
+    }
+
+    pub fn read(&self, server: &Server, spacing: f64, progress: &dyn Fn(String), each: &mut dyn FnMut(&Sample) -> bool) -> Result<bool, Fault> {
+        let faulty = |why: String| Fault::Failed(format!("{} · {why}", file::file_name(&self.url)));
+        match &self.held {
+            Held::InLevels { index, .. } => {
+                let within = bounds(self.within);
+                let nodes = index.nodes(self.levels(index, spacing), Some(&within));
+                let connections = if server.gap().is_zero() { downloads::CONNECTIONS } else { 1 };
+                let (caller, url, gap) = (server.caller(), self.url.as_str(), server.gap());
+                let source = || {
+                    let mut asked: Option<Instant> = None;
+                    move |from: u64, bytes: u64| {
+                        std::thread::sleep(asked.map_or(Duration::ZERO, |last| gap.saturating_sub(last.elapsed())));
+                        asked = Some(Instant::now());
+                        caller.get_range(url, from, from + bytes - 1).map_err(|e| e.to_string())
+                    }
+                };
+                pointcloud::read_nodes(index, &nodes, Some(&within), self.metres_per_height, connections, source, |sample| each(&sample)).map_err(faulty)
+            }
+            Held::Whole { .. } => {
+                let [w, s, e, n] = self.within;
+                let files = file::clouds(server, &self.url)?;
+                for path in &files.paths {
+                    let within = &mut |sample: &Sample| {
+                        let [x, y, _] = sample.xyz;
+                        !(w..=e).contains(&x) || !(s..=n).contains(&y) || each(sample)
+                    };
+                    if pointcloud::stream_file(path, None, 0.0, self.metres_per_height, progress, within)?.stopped {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+}
+
+fn in_its_own(server: &Server, extent: [f64; 4], its: &str) -> Option<[f64; 4]> {
+    let from = server.form.crs.as_deref()?;
+    crs::ensure(from).ok()?;
+    envelope(extent, &Transformer::new(from, its).ok()?).ok()
+}
+
+fn standing(server: &Server, url: &str, a_missing_one_may_be_refused: bool) -> Result<Option<Standing>, Fault> {
+    match server.standing(url) {
+        Ok(standing) => Ok(Some(standing)),
+        Err(Fault::Answered { status: 404 | 410, .. }) => Ok(None),
+        Err(Fault::Locked(_) | Fault::Answered { status: 403, .. }) if a_missing_one_may_be_refused => Ok(None),
+        Err(fault) => Err(fault),
+    }
+}
+
+impl Clouds {
+    pub fn open(server: &Server, area: &Area) -> Result<Clouds, Fault> {
+        let form = server.form;
+        let own = form.crs.clone().unwrap_or_default();
+        let mut locator = Locator::stated(form, &own, is_wanted)?.unwrap_or_else(|| Locator::File(form.url.clone()));
+        let asked = if own.is_empty() { area.bbox } else { crs::ensure(&own).map_err(Fault::from).and_then(|_| Ok(area.within(&own)?))? };
+        let places = locator.places(server, asked)?;
+        if places.len() > MOST_FILES {
+            return Err(tr_format!("dit gebied raakt {} bestanden met punten, meer dan {MOST_FILES}; kies een kleiner gebied", "this area touches {} files of points, more than {MOST_FILES}; choose a smaller area", places.len()).into());
+        }
+        let is_tiled = matches!(locator, Locator::Pattern { .. });
+        let mut clouds = Clouds { sheets: Vec::new(), missing: 0, touched: places.len() };
+        for (n, place) in places.iter().enumerate() {
+            if server.cancelled() {
+                return Err(Fault::Cancelled);
+            }
+            if places.len() > 1 {
+                server.tell(tr_format!("{}: bestand {}/{} bekijken…", "{}: looking at file {}/{}…", form.called(crate::sources::draft::language()), n + 1, places.len()));
+            }
+            let editions = std::iter::once((None, place.url.clone())).chain(place.otherwise.iter().map(|(name, url)| (Some(name.clone()), url.clone())));
+            let mut there = None;
+            for (edition, url) in editions {
+                if let Some(standing) = standing(server, &url, is_tiled)? {
+                    there = Some((edition, url, standing));
+                    break;
+                }
+            }
+            match there {
+                Some((edition, url, standing)) => clouds.sheets.extend(Sheet::laid(server, place, url, edition, &standing, area)?),
+                None => clouds.missing += 1,
+            }
+        }
+        Ok(clouds)
+    }
+
+    pub fn count(&self, spacing: f64) -> u64 {
+        self.sheets.iter().map(|sheet| sheet.count(spacing)).sum()
+    }
+
+    pub fn bytes(&self, spacing: f64) -> u64 {
+        self.sheets.iter().map(|sheet| sheet.bytes(spacing)).sum()
+    }
+
+    pub fn fetched_whole(&self) -> u64 {
+        self.sheets.iter().map(|sheet| sheet.fetched_whole).sum()
+    }
+
+    pub fn versions(&self) -> String {
+        let mut all: Vec<&str> = self.sheets.iter().map(|sheet| sheet.version.as_str()).collect();
+        all.sort_unstable();
+        file::short(&all.join("\n"))
+    }
+
+    pub fn editions(&self) -> BTreeMap<&str, usize> {
+        self.sheets.iter().filter_map(|sheet| sheet.edition.as_deref()).fold(BTreeMap::new(), |mut seen, edition| {
+            *seen.entry(edition).or_default() += 1;
+            seen
+        })
+    }
+}
+
+impl Technique for Reader {
+    fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
+        Err(format!("points · {}", tr("levert een puntenwolk, geen objecten; zet delivery op points", "delivers a point cloud, not objects; set delivery to points")).into())
+    }
+
+    fn formats(&self) -> &'static [&'static str] {
+        &["laz", "las", "copc"]
+    }
+
+    fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
+        let named = file::is_cloud(address.split(['?', '#']).next().unwrap_or(address));
+        (named || answer.is_some_and(|a| a.text.starts_with("LASF"))).then(|| (address.to_owned(), Some("file".to_owned())))
+    }
+
+    fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
+        Ok(vec![self.describe(server)?])
+    }
+
+    fn describe(&self, server: &Server) -> Result<Offered, Fault> {
+        let url = &server.form.url;
+        let mut offered = Offered { name: "file".into(), title: file::file_name(url), crs: server.form.crs.iter().cloned().collect(), storage: server.form.crs.clone(), ..Offered::default() };
+        if !patterned(url) && server.form.find.is_empty() && file::is_cloud(url) {
+            let size = server.standing(url)?.size.unwrap_or_default();
+            let header = las::Header::new(RangeReader::of(server.caller().clone(), url, size, Arc::new(AtomicU64::new(0)))).map_err(|e| Fault::Failed(e.to_string()))?;
+            if let Some(its) = pointcloud::stated_system(&header) {
+                crs::ensure(&its)?;
+                offered.extent = Transformer::new(&its, "EPSG:4326").and_then(|t| envelope(extent(&header), &t)).ok();
+                (offered.crs, offered.storage) = (vec![its.clone()], Some(its));
+            }
+        }
+        Ok(offered)
+    }
+}
+

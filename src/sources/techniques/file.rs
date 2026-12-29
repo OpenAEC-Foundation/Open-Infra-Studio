@@ -29,6 +29,7 @@ const SUFFIXES: &[&str] = &["geojson", "gpkg", "zip", "kmz", "kml", "gml", "csv"
 const READABLE: &[&str] = &["geojson", "json", "gpkg", "shp", "kml", "kmz", "gml", "csv", "gpx"];
 const HEAD: usize = 4096;
 const GRIDS: &[&str] = &["tif", "tiff", "asc", "xyz"];
+const CLOUDS: &[&str] = &["laz", "las"];
 const SAID: &[&str] = &["txt", "xml", "md", "html", "htm"];
 const READ_WHOLE: u64 = 256 * 1024 * 1024;
 pub(super) const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
@@ -159,6 +160,10 @@ fn sniffed(head: &[u8]) -> Option<&'static str> {
     }
     if super::geotiff::is_tiff(head) {
         return Some("tif");
+    }
+    if head.starts_with(b"LASF") {
+        const PACKED: u8 = 0x80;
+        return Some(if head.get(104).is_some_and(|format| format & PACKED != 0) { "laz" } else { "las" });
     }
     if head.starts_with(b"SQLite format 3") {
         return Some("gpkg");
@@ -300,7 +305,7 @@ fn ending_named(from: &str, url: &str, packed: bool) -> Option<String> {
         let path = path_of(address);
         suffix(path.strip_suffix(".gz").filter(|_| packed).unwrap_or(&path))
     };
-    [inner(from), inner(url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || e == "json")
+    [inner(from), inner(url)].into_iter().flatten().find(|e| SUFFIXES.contains(&e.as_str()) || GRIDS.contains(&e.as_str()) || CLOUDS.contains(&e.as_str()) || e == "json")
 }
 
 pub(super) fn is_kmz(from: &str, url: &str) -> bool {
@@ -1024,6 +1029,44 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
         let opened = open_layer(&layer, form_crs, server.shape())?;
         Ok(Opening { copy: copy.clone(), layer, opened, said: said.clone(), form_crs })
     }).collect()
+}
+
+pub(super) fn is_cloud(name: &str) -> bool {
+    suffix(name).is_some_and(|ending| CLOUDS.contains(&ending.as_str()))
+}
+
+pub(super) struct CloudFiles {
+    pub paths: Vec<PathBuf>,
+    unpacked: Option<PathBuf>,
+}
+
+impl Drop for CloudFiles {
+    fn drop(&mut self) {
+        if let Some(folder) = &self.unpacked {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
+pub(super) fn clouds(server: &Server, url: &str) -> Result<CloudFiles, Fault> {
+    let copy = copy(server, url)?;
+    if !copy.is_zip() {
+        return Ok(CloudFiles { paths: vec![copy.data()], unpacked: None });
+    }
+    let root = unpacked(server, &copy)?;
+    let mut members = Vec::new();
+    walk(&root, &root, &mut members);
+    let names: Vec<String> = members.iter().map(|m| m.to_string_lossy().replace('\\', "/")).collect();
+    let paths: Vec<PathBuf> = names.iter().zip(&members).filter(|(name, _)| is_cloud(name)).map(|(_, member)| root.join(member)).collect();
+    if paths.is_empty() {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        return Err(format!("{} · {}: {}", file_name(url), tr("bevat geen puntenwolk (.laz of .las); erin zit", "holds no point cloud (.laz or .las); in it is"), zipped::listed(&names)).into());
+    }
+    Ok(CloudFiles { paths, unpacked: Some(root) })
+}
+
+pub(super) fn is_kept(server: &Server, url: &str, standing: &Standing) -> bool {
+    server.has_file(url) || has_this_copy(server, url, standing)
 }
 
 fn is_package(url: &str) -> bool {

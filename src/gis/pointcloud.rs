@@ -126,7 +126,8 @@ pub struct Cloud {
     pub missing_tiles: usize,
 }
 
-struct RangeReader {
+pub(crate) struct RangeReader {
+    caller: http::Caller,
     url: String,
     len: u64,
     pos: u64,
@@ -141,7 +142,11 @@ const KEEP_BLOCKS: usize = 48;
 impl RangeReader {
     fn open(url: &str, fetched: Arc<std::sync::atomic::AtomicU64>) -> Result<Self, http::Error> {
         let len = http::content_length(url)?;
-        Ok(Self { url: url.to_string(), len, pos: 0, blocks: HashMap::new(), order: Vec::new(), fetched })
+        Ok(RangeReader::of(http::Caller::ANONYMOUS, url, len, fetched))
+    }
+
+    pub(crate) fn of(caller: http::Caller, url: &str, len: u64, fetched: Arc<std::sync::atomic::AtomicU64>) -> Self {
+        Self { caller, url: url.to_string(), len, pos: 0, blocks: HashMap::new(), order: Vec::new(), fetched }
     }
 
     fn block(&mut self, index: u64) -> std::io::Result<Arc<Vec<u8>>> {
@@ -150,7 +155,7 @@ impl RangeReader {
         }
         let start = index * BLOCK;
         let end = (start + BLOCK).min(self.len) - 1;
-        let bytes = http::get_range(&self.url, start, end).map_err(std::io::Error::other)?;
+        let bytes = self.caller.get_range(&self.url, start, end).map_err(std::io::Error::other)?;
         self.fetched.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
         let b = Arc::new(bytes);
         self.blocks.insert(index, b.clone());
@@ -214,6 +219,7 @@ pub struct Sample {
     pub class: Option<u8>,
     pub rgb: Option<[u8; 3]>,
     pub intensity: u16,
+    pub withheld: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -287,7 +293,7 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
     let detail = if spacing > 0.0 { spacing.max(0.05) } else { 0.0 };
     let nodes = tile.index.nodes(levels_for(tile.index.spacing, detail), Some(&area));
     let fetch = || |from: u64, bytes: u64| -> Result<Vec<u8>, String> {
-        let part = http::get_range(&tile.url, from, from + bytes - 1).map_err(|e| e.to_string())?;
+        let part = http::Caller::ANONYMOUS.get_range(&tile.url, from, from + bytes - 1).map_err(|e| e.to_string())?;
         fetched.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(part)
     };
@@ -314,7 +320,7 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
     Ok(())
 }
 
-fn read_nodes<Fetch: FnMut(u64, u64) -> Result<Vec<u8>, String>>(
+pub(crate) fn read_nodes<Fetch: FnMut(u64, u64) -> Result<Vec<u8>, String>>(
     index: &copc::Index,
     nodes: &[copc::Node],
     area: Option<&las::Bounds>,
@@ -409,7 +415,11 @@ pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) 
 }
 
 fn levels_of(index: &copc::Index, bbox: [f64; 4]) -> TileLevels {
-    let nodes = index.nodes(usize::MAX, Some(&ahn_bounds(bbox)));
+    levels_within(index, &ahn_bounds(bbox))
+}
+
+pub(crate) fn levels_within(index: &copc::Index, area: &las::Bounds) -> TileLevels {
+    let nodes = index.nodes(usize::MAX, Some(area));
     let mut per_level = vec![0; nodes.iter().map(|node| node.level + 1).max().unwrap_or(0)];
     for node in nodes {
         per_level[node.level] += node.points;
@@ -455,6 +465,21 @@ pub fn plan(tiles: &[TileLevels], requested: f64, limit: u64, all_points: bool) 
     p
 }
 
+const BYTES_PER_POINT_OF_THE_AHN_ROUTE: u64 = 100;
+
+pub fn most_points_here(bytes_per_point: u64) -> Option<u64> {
+    cores::free_memory().map(|bytes| bytes / bytes_per_point)
+}
+
+pub fn too_many_here(points: u64, most: u64, fits: &str) -> String {
+    crate::lang::tr_format!(
+        "Dit gebied heeft zo ongeveer {} miljoen punten. In het vrije geheugen van deze computer passen er nu ongeveer {} miljoen. {fits} Of kies een kleiner gebied. Er is niets opgehaald.",
+        "This area holds about {} million points this way. The free memory of this computer now has room for about {} million. {fits} Or choose a smaller area. Nothing was fetched.",
+        crate::hoogte::millions(points),
+        crate::hoogte::millions(most),
+    )
+}
+
 pub fn ask_first(can_ask: bool, spacing: f64, count: impl FnOnce() -> Result<AhnIndex, String>) -> Option<Plan> {
     if !can_ask {
         return None;
@@ -473,6 +498,10 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
     let (tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
     let index = ahn_index(tiles.iter().map(|t| levels_of(&t.index, bbox)).collect(), missing)?;
     let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
+    if let Some(most) = most_points_here(BYTES_PER_POINT_OF_THE_AHN_ROUTE).filter(|most| opt.all_points && p.points > *most) {
+        let fits = plan(&index.tiles, p.spacing, most, false);
+        return Err(too_many_here(p.points, most, &crate::lang::tr_format!("Puntafstand {} m past wel.", "A point spacing of {} m does fit.", crate::hoogte::decimal(fits.spacing))));
+    }
     let read = Editions(tiles.iter().map(|tile| tile.edition).collect());
     let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, p.spacing, &fetched, progress, visit))?;
     if cloud.xyz.is_empty() {
@@ -540,7 +569,7 @@ pub fn file_crs(path: &Path) -> Option<String> {
     match ext.as_str() {
         "las" | "laz" => {
             let reader = open_las(path).ok()?;
-            las_crs::parse_las_crs(reader.header()).ok().map(|c| format!("EPSG:{}", c.horizontal))
+            stated_system(reader.header())
         }
         "e57" => {
             let reader = e57::E57Reader::from_file(path).ok()?;
@@ -565,7 +594,7 @@ pub fn stated_height_unit(path: &Path) -> Option<Stated> {
 }
 
 fn las_sample(p: las::Point, height_unit: f64) -> Sample {
-    Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity }
+    Sample { xyz: [p.x, p.y, p.z * height_unit], class: Some(u8::from(p.classification)), rgb: p.color.map(|c| [(c.red >> 8) as u8, (c.green >> 8) as u8, (c.blue >> 8) as u8]), intensity: p.intensity, withheld: p.is_withheld }
 }
 
 const BLOCK_POINTS: u64 = 50_000;
@@ -576,7 +605,7 @@ fn unpacked<T>(read: impl FnOnce() -> las::Result<T>) -> Result<T, String> {
     read.map_err(|_| crate::lang::tr("onleesbare punten", "unreadable points"))?.map_err(|e| e.to_string())
 }
 
-fn open_las(path: &Path) -> Result<las::Reader, String> {
+pub(crate) fn open_las(path: &Path) -> Result<las::Reader, String> {
     unpacked(|| las::Reader::from_path(path))
 }
 
@@ -625,7 +654,11 @@ fn part_of_file(path: &Path) -> impl FnMut(u64, u64) -> Result<Vec<u8>, String> 
     }
 }
 
-fn las_height_unit(header: &las::Header) -> Option<Stated> {
+pub(crate) fn stated_system(header: &las::Header) -> Option<String> {
+    las_crs::parse_las_crs(header).ok().map(|c| format!("EPSG:{}", c.horizontal))
+}
+
+pub(crate) fn las_height_unit(header: &las::Header) -> Option<Stated> {
     let record = |id: u16| header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data);
     if let Some(wkt) = record(2112) {
         return super::wkt::height_unit(&String::from_utf8_lossy(wkt));
@@ -679,7 +712,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, height_uni
     let mut stop = false;
     let r = pointcloud_core::visit_points(path, &mut |p: pointcloud_core::Point| {
         pass.read += 1;
-        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0) };
+        let s = Sample { xyz: [p.xyz[0], p.xyz[1], p.xyz[2] * height_unit], class: p.classification, rgb: p.rgb, intensity: p.intensity.unwrap_or(0), withheld: false };
         if !visit(&s) {
             stop = true;
             return Err(pointcloud_core::LoadError::Cancelled);
@@ -701,15 +734,17 @@ pub fn colours(cloud: &Cloud, scheme: Colouring) -> Vec<[u8; 3]> {
     let by_class = |c: u8| CLASSES.iter().find(|k| k.0 == c).map(|k| k.2).unwrap_or([160, 160, 160]);
     match scheme {
         Colouring::Rgb if cloud.rgb.is_some() => cloud.rgb.clone().unwrap_or_default(),
-        Colouring::Height => {
-            let mut z: Vec<f64> = cloud.xyz.iter().map(|p| p[2]).collect();
-            z.sort_by(f64::total_cmp);
-            let lo = z[z.len() * 2 / 100];
-            let hi = z[(z.len() * 98 / 100).min(z.len() - 1)].max(lo + 0.1);
-            cloud.xyz.iter().map(|p| ramp(((p[2] - lo) / (hi - lo)).clamp(0.0, 1.0))).collect()
-        }
+        Colouring::Height => by_height(&cloud.xyz),
         _ => cloud.class.iter().map(|c| by_class(*c)).collect(),
     }
+}
+
+pub fn by_height(xyz: &[[f64; 3]]) -> Vec<[u8; 3]> {
+    let mut z: Vec<f64> = xyz.iter().map(|p| p[2]).collect();
+    z.sort_unstable_by(f64::total_cmp);
+    let lo = z[z.len() * 2 / 100];
+    let hi = z[(z.len() * 98 / 100).min(z.len() - 1)].max(lo + 0.1);
+    xyz.iter().map(|p| ramp(((p[2] - lo) / (hi - lo)).clamp(0.0, 1.0))).collect()
 }
 
 fn ramp(t: f64) -> [u8; 3] {
@@ -1001,13 +1036,13 @@ mod tests {
             let mut pass = Pass::default();
             for i in 0..10 {
                 pass.read += 1;
-                let s = Sample { xyz: [i as f64 * 100.0, 0.0, 1.0], class: Some(if i % 2 == 0 { 2 } else { 6 }), rgb: None, intensity: 0 };
+                let s = Sample { xyz: [i as f64 * 100.0, 0.0, 1.0], class: Some(if i % 2 == 0 { 2 } else { 6 }), rgb: None, intensity: 0, withheld: false };
                 if !visit(Edition::Ahn5, &s) {
                     pass.stopped = true;
                     break;
                 }
             }
-            let other = Sample { xyz: [0.0, 0.0, 0.0], class: Some(1), rgb: None, intensity: 0 };
+            let other = Sample { xyz: [0.0, 0.0, 0.0], class: Some(1), rgb: None, intensity: 0, withheld: false };
             assert!(visit(Edition::Ahn4, &other), "a skipped class must not stop the stream");
             Ok(pass)
         })

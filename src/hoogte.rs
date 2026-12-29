@@ -187,7 +187,7 @@ fn height_text(z: f64, decimals: usize, src: &Source) -> String {
     }
 }
 
-fn target_factor() -> Result<f64, String> {
+pub(crate) fn target_factor() -> Result<f64, String> {
     bridge::target().map(|t| t.unit_factor).ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
 }
 

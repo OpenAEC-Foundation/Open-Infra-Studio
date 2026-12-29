@@ -12,17 +12,11 @@ use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
 use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::find::{Finder, Found, Patience};
+use crate::sources::techniques::located::{patterned, Locator};
 
 pub struct Reader;
 
 const OPEN: usize = 24;
-const ITEMS: usize = 400;
-
-enum Locator {
-    File(String),
-    Pattern { template: String, span: f64, origin: [f64; 2], index: Option<Index> },
-    Found(Finder),
-}
 
 const ASC_HEADER_LINES: usize = 6;
 
@@ -138,81 +132,6 @@ fn is_grid(url: &str) -> bool {
     is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
 }
 
-struct Index {
-    url: String,
-    names: Option<Vec<String>>,
-}
-
-impl Index {
-    fn find(&mut self, server: &Server, pattern: &str) -> Result<Vec<String>, Fault> {
-        let names = match &mut self.names {
-            Some(names) => names,
-            unread => {
-                let text = http::decode_text(server.get(&self.url)?.body);
-                let mut names: Vec<String> = text.split(|c: char| c.is_whitespace() || "\"'<>/=,;".contains(c)).filter(|n| is_grid(n)).map(str::to_owned).collect();
-                names.sort_unstable();
-                names.dedup();
-                unread.insert(names)
-            }
-        };
-        let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-        let (start, end) = name.split_once('*').unwrap_or((name, ""));
-        let from = names.partition_point(|n| n.as_str() < start);
-        let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
-            .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
-            .map(|n| format!("{folder}/{n}")).collect();
-        found.reverse();
-        Ok(found)
-    }
-}
-
-fn edge(spec: &str, value: f64) -> String {
-    let (spec, divisor) = spec.split_once('/').map_or((spec, 1.0), |(s, d)| (s, d.parse().unwrap_or(1.0)));
-    let value = value / divisor;
-    let letters: String = spec.chars().take_while(char::is_ascii_alphabetic).collect();
-    let width: usize = spec[letters.len()..].parse().unwrap_or(0);
-    let hemisphere = match letters.as_str() {
-        "ns" | "NS" | "ew" | "EW" => {
-            let mut l = letters.chars();
-            let (positive, negative) = (l.next().unwrap_or('n'), l.next().unwrap_or('s'));
-            Some(if value >= 0.0 { positive } else { negative })
-        }
-        _ => None,
-    };
-    let magnitude = if hemisphere.is_some() { value.abs() } else { value };
-    let number = if (magnitude - magnitude.round()).abs() < 1e-9 { format!("{:0width$}", magnitude.round() as i64, width = width) } else { format!("{magnitude}") };
-    format!("{}{number}", hemisphere.map(String::from).unwrap_or_default())
-}
-
-pub fn fill(template: &str, west: f64, south: f64, span: f64) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let Some(close) = rest[open..].find('}') else { break };
-        let inner = &rest[open + 1..open + close];
-        let (name, spec) = inner.split_once(':').unwrap_or((inner, ""));
-        let value = match name {
-            "west" => Some(west),
-            "south" => Some(south),
-            "east" => Some(west + span),
-            "north" => Some(south + span),
-            _ => None,
-        };
-        match value {
-            Some(v) => out.push_str(&edge(spec, v)),
-            None => out.push_str(&rest[open..=open + close]),
-        }
-        rest = &rest[open + close + 1..];
-    }
-    out.push_str(rest);
-    out
-}
-
-fn patterned(url: &str) -> bool {
-    ["{west", "{south", "{east", "{north"].iter().any(|p| url.contains(p))
-}
-
 fn catalogue(url: &str) -> bool {
     url.split('?').next().unwrap_or(url).to_ascii_lowercase().ends_with(".json")
 }
@@ -237,34 +156,11 @@ struct Files {
 
 impl Files {
     fn urls(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<String>, Fault> {
-        match &mut self.locator {
-            Locator::File(url) => Ok(vec![url.clone()]),
-            Locator::Found(finder) => {
-                let found = finder.touching(server, b)?;
-                self.found.extend(found.iter().map(|one| (one.url.clone(), one.clone())));
-                Ok(found.into_iter().map(|one| one.url).collect())
-            }
-            Locator::Pattern { template, span, origin, index } => {
-                let (span, [x0, y0]) = (*span, *origin);
-                let b = [b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0];
-                let (i0, i1) = ((b[0] / span).floor() as i64, ((b[2] / span).ceil() as i64 - 1).max((b[0] / span).floor() as i64));
-                let (j0, j1) = ((b[1] / span).floor() as i64, ((b[3] / span).ceil() as i64 - 1).max((b[1] / span).floor() as i64));
-                if (i1 - i0 + 1) * (j1 - j0 + 1) > ITEMS as i64 {
-                    return Err(Fault::Failed(format!("{} {}", (i1 - i0 + 1) * (j1 - j0 + 1), tr("bestanden is te veel voor één keer", "files is too many at once"))));
-                }
-                let mut urls = Vec::new();
-                for j in j0..=j1 {
-                    for i in i0..=i1 {
-                        let url = fill(template, x0 + i as f64 * span, y0 + j as f64 * span, span);
-                        match index {
-                            Some(index) => urls.extend(index.find(server, &url)?),
-                            None => urls.push(url),
-                        }
-                    }
-                }
-                Ok(urls)
-            }
+        let places = self.locator.places(server, b)?;
+        if matches!(self.locator, Locator::Found(_)) {
+            self.found.extend(places.iter().map(|one| (one.url.clone(), one.clone())));
         }
+        Ok(places.into_iter().map(|one| one.url).collect())
     }
 
     fn grids(&mut self, server: &Server, url: &str) -> Result<Option<&mut Vec<Grid>>, Fault> {
@@ -459,22 +355,8 @@ fn files(server: &Server) -> Result<Files, Fault> {
     let asset = server.layer.asset.clone();
     let mut metres_per_cell = None;
     let mut files = Files { locator: Locator::File(url.clone()), crs: form.crs.clone().unwrap_or_default(), cell: form.cell, band: heights::band(form, server.layer), nodata: heights::nodata(form), open: HashMap::new(), order: Vec::new(), absent: BTreeSet::new(), found: HashMap::new(), said: String::new() };
-    if !form.find.is_empty() {
-        if files.crs.is_empty() {
-            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel van de bestanden", "the CRS of the files"))));
-        }
-        files.locator = Locator::Found(Finder::stated(form, &files.crs));
-    } else if patterned(&url) {
-        let span = form.tiles.as_ref().and_then(|t| t.span).filter(|s| *s > 0.0).ok_or_else(|| Fault::Failed(format!("tiles.span · {}", tr("de breedte van één bestand in het stelsel van crs, bij een adres met {west}/{south}", "the width of one file in the CRS of crs, with an address holding {west}/{south}"))))?;
-        if form.crs.is_none() {
-            return Err(Fault::Failed(format!("crs · {}", tr("het stelsel waarin {west} en {south} staan", "the CRS {west} and {south} are given in"))));
-        }
-        if let Some((_, unknown)) = fill(&url, 0.0, 0.0, span).split_once('{') {
-            return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
-        }
-        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None });
-        let origin = form.tiles.as_ref().and_then(|t| t.origin).unwrap_or_default();
-        files.locator = Locator::Pattern { template: url, span, origin, index };
+    if let Some(locator) = Locator::stated(form, &files.crs, is_grid)? {
+        files.locator = locator;
     } else if catalogue(&url) {
         let collection = server.json(&url)?;
         if files.crs.is_empty() {
