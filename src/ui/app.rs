@@ -1638,11 +1638,11 @@ impl App {
         }
     }
 
-    pub(super) fn store_site(&mut self, site: Site, stored: &'static str) {
+    fn store_site(&mut self, site: Site, stored: &'static str) {
         self.hold_until_stored(move || bridge::save_site(&site).map(|_| stored.into()));
     }
 
-    fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    pub(super) fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
         self.storing_site = Some(Job::spawn(tr("Projectlocatie opslaan…", "Storing the project location…"), move |_| stored()));
     }
 
