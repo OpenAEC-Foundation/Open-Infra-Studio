@@ -1277,17 +1277,15 @@ fn criteria_choice(args: &Args) -> Result<Option<civiel::ontwerpcriteria::Choice
 }
 
 fn layout_input(args: &Args, unit: f64) -> Result<as_profiel::AxisInput, String> {
-    let Some(pis) = args.points("PI")? else {
-        return Ok(as_profiel::AxisInput::Line(args.handle("AS")?));
-    };
-    let pis: Vec<[f64; 2]> = pis.into_iter().map(to_drawing).collect::<Result<_, _>>()?;
+    let corners = args.points("PI")?.map(|pis| pis.into_iter().map(to_drawing).collect::<Result<Vec<[f64; 2]>, _>>()).transpose()?;
     let radii: Vec<f64> = args.list("R")?.unwrap_or_default().into_iter().map(|r| r * unit).collect();
-    Ok(match (args.list("LS")?, args.list("A")?) {
-        (None, None) => as_profiel::AxisInput::Pis(pis, radii),
+    let transitions = match (args.list("LS")?, args.list("A")?) {
+        (None, None) => Vec::new(),
         (Some(_), Some(_)) => return Err(tr("geef per boog LS= (lengte overgangsboog) óf A= (clothoïdeparameter), niet beide", "give LS= (transition length) or A= (clothoid parameter) per curve, not both").into()),
-        (Some(ls), None) => as_profiel::AxisInput::Layout(pis, radii, ls.into_iter().map(|l| as_profiel::Transition::Length(l * unit)).collect()),
-        (None, Some(a)) => as_profiel::AxisInput::Layout(pis, radii, a.into_iter().map(|a| as_profiel::Transition::Parameter(a * unit)).collect()),
-    })
+        (Some(ls), None) => ls.into_iter().map(|l| as_profiel::Transition::Length(l * unit)).collect(),
+        (None, Some(a)) => a.into_iter().map(|a| as_profiel::Transition::Parameter(a * unit)).collect(),
+    };
+    Ok(as_profiel::AxisInput { line: args.handle("AS")?, corners, radii, transitions })
 }
 
 struct TurnoutCmd {
@@ -2227,12 +2225,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_TRACK" => {
             let o = opt(&["AS", "PI", "R", "LS", "A", "NAAM", "BEGIN", "V", "VMIN", "VERKANTING", "SPOREN", "SPOORAFSTAND", "PLAATS"])?;
             let input = layout_input(args, unit)?;
-            let v = args.f64("V")?.unwrap_or(100.0);
             let req = civiel::spoor::RailRequest {
                 input,
                 name: args.str("NAAM").map(str::to_string),
                 start: args.f64("BEGIN")?,
-                v,
+                v: args.f64("V")?,
                 vmin: args.f64("VMIN")?,
                 cant: args.list("VERKANTING")?.unwrap_or_default(),
                 tracks: args.f64("SPOREN")?.map(|n| n.clamp(1.0, 8.0) as usize),
@@ -2275,7 +2272,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             bridge::tell(host, tr("[Open Infra — Civiel] Lint: selectie en klikken; scripts: argumenten SLEUTEL=waarde, coördinaten x,y in het projectstelsel, ID=<naam> schrijft <config>/api/<naam>.json. \
              CIV_POINTS_IMPORT <pad> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <pad> [EPSG:code] [VERVANGT=<terrein>[;…]|GEEN | BOVEN=<terrein> | ONDER=<terrein>] [ONTWERP=<oppervlak>[;…]]; \
              CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [ROLLEN=AUTO|GRD:punt;FL:breuklijn;TREE:weg] [CODETABEL=] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=] [VERVANGT=<terrein>[;…]|GEEN | BOVEN=<terrein> | ONDER=<terrein>]; CIV_TERRAIN_ORDER [TERREIN=<terrein> BOVEN=|ONDER=|VERVANGT=<terrein>] | HERSTEL=<terrein>; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
-             CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
+             CIV_ALIGNMENT [AS=<handle>] [PI=x,y;x,y;…] [R=r;…] [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y] [BRON=TIN|AHN|AUTO]; CIV_DESIGN_PROFILE AS= PVI=station:hoogte;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [BRON=TIN|AHN|AUTO] [OM=] [LINKS=] [RECHTS=]; \
              3D: CIV_BAG3D [LOD=1.2|1.3|2.2] [MAX=] [STIJL=mooi|maquette|realistisch|nlcs] [RAMEN=nee], CIV_AERIAL_TERRAIN [CEL=2|10] [FOTO=auto|pdok|usgs|sentinel2|sentinel2-<jaar>] (wereldwijd: AHN of Terrain Tiles met luchtfoto), CIV_BGT3D [GROEPEN=wegen;terrein;water;gebouwen;kunstwerken;scheidingen;spoor;inrichting;vegetatie] [PANDEN=nee], CIV_3DMODEL (alles), CIV_WATER_LEVEL PEIL=<m NAP>, CIV_CITYGML <pad> [EPSG:code] [STIJL=], CIV_KLIC3D [<levering>] [VERGROOT=], CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT], CIV_CPT3D [BRON=sonderingen|boringen|alles] [MAX=100] [STRAAL=0.4] [MINLAAG=0.2] [QC=nee] [LABELS=nee] (BRO: kolommen met grondsoorten); \
              CIV_CORRIDOR AS= [PROFIELTYPE=<naam>|<pad.json>] [NIVEAU=|BOVEN=] [VAN=] [TOT=] [DOELEN=naam:handle;…] [RIJSTROOK=] [BERM=] [HELLING=] [TALUD=] [INGRAVING=] [KRUIN=] [VERKANTING=] [FREQUENTIE=] [DWARSPROFIELEN=ja|x,y] [KLEUR=nlcs]; \
@@ -2288,7 +2285,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
              CIV_TRACK AS=|PI= R= [LS=|A=] V= [VMIN=] [VERKANTING=mm;…] [SPOREN=] [SPOORAFSTAND=] [NAAM=] [PLAATS=]; CIV_TURNOUT AS= STATION= [TYPE=1:9|1:12|1:15|…] [ZIJDE=links|rechts] [RICHTING=op|af] [LENGTE=]. Oudere Nederlandse opdrachtnamen werken nog als alias.", "[Open Infra — Civil] Ribbon: selection and clicks; scripts: arguments KEY=value, coordinates x,y in the project system, ID=<name> writes <config>/api/<name>.json. \
              CIV_POINTS_IMPORT <path> [FORMAAT=] [DATUM=], CIV_HEIGHT_REFERENCE DATUM= [VAN=] [ONTGRENDEL=ja], CIV_POINT x,y[,z] [NR=] [CODE=], CIV_POINTS_EXPORT [PAD=], CIV_LANDXML <path> [EPSG:code] [VERVANGT=<terrain>[;…]|GEEN | BOVEN=<terrain> | ONDER=<terrain>] [ONTWERP=<surface>[;…]]; \
              CIV_TIN [BRON=AHN|PUNTEN|SELECTIE] [ROLLEN=AUTO|GRD:point;FL:breakline;TREE:omit] [CODETABEL=] [LAAG=] [STATUS=B|N] [AFSTAND=] [MAXRIBBE=] [VERVANGT=<terrain>[;…]|GEEN | BOVEN=<terrain> | ONDER=<terrain>]; CIV_TERRAIN_ORDER [TERREIN=<terrain> BOVEN=|ONDER=|VERVANGT=<terrain>] | HERSTEL=<terrain>; CIV_CONTOURS / CIV_ELEVATION_ANALYSIS [OPPERVLAK=B|N]; CIV_VOLUME [ONTWERP=PEIL] [PEIL=] [CEL=]; \
-             CIV_ALIGNMENT AS=<handle> | PI=x,y;x,y;… R=r;… [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
+             CIV_ALIGNMENT [AS=<handle>] [PI=x,y;x,y;…] [R=r;…] [LS=l;…|A=a;…] [NAAM=] [BEGIN=]; CIV_ALIGNMENT_OFFSET AS= VERSCHUIVING=-3.5;3.5; CIV_STATION AS= x,y; \
              CIV_LONG_PROFILE AS= [PLAATS=x,y] [BRON=TIN|AHN|AUTO]; CIV_DESIGN_PROFILE AS= PVI=station:height;… [BOOG=]; CIV_CROSS_SECTIONS AS= [PLAATS=] [BRON=TIN|AHN|AUTO] [OM=] [LINKS=] [RECHTS=]; \
              3D: CIV_BAG3D [LOD=1.2|1.3|2.2] [MAX=] [STIJL=mooi|maquette|realistisch|nlcs] [RAMEN=nee], CIV_AERIAL_TERRAIN [CEL=2|10] [FOTO=auto|pdok|usgs|sentinel2|sentinel2-<year>] (worldwide: AHN or Terrain Tiles with aerial photo), CIV_BGT3D [GROEPEN=wegen;terrein;water;gebouwen;kunstwerken;scheidingen;spoor;inrichting;vegetatie] [PANDEN=nee], CIV_3DMODEL (everything), CIV_WATER_LEVEL PEIL=<m NAP>, CIV_CITYGML <path> [EPSG:code] [STIJL=], CIV_KLIC3D [<delivery>] [VERGROOT=], CIV_SEE_THROUGH [PCT=70] [ALLES] [UIT], CIV_CPT3D [BRON=sonderingen|boringen|alles] [MAX=100] [STRAAL=0.4] [MINLAAG=0.2] [QC=nee] [LABELS=nee] (BRO: columns with soil types); \
              CIV_CORRIDOR AS= [PROFIELTYPE=<name>|<path.json>] [NIVEAU=|BOVEN=] [VAN=] [TOT=] [DOELEN=name:handle;…] [RIJSTROOK=] [BERM=] [HELLING=] [TALUD=] [INGRAVING=] [KRUIN=] [VERKANTING=] [FREQUENTIE=] [DWARSPROFIELEN=ja|x,y] [KLEUR=nlcs]; \

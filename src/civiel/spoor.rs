@@ -3,10 +3,9 @@ use std::f64::consts::PI;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
-use ocs_plugin_api::host::ExtendedDataRecord;
 use serde::Deserialize;
 
-use super::as_profiel::{self, Alignment, AxisInput, Seg};
+use super::as_profiel::{self, Along, Alignment, AxisInput, Kind, Seg};
 use super::ontwerpcriteria::Value;
 use super::{record, station, Ctx, Out};
 use crate::lang::DecimalMark;
@@ -308,7 +307,7 @@ pub struct RailRequest {
     pub input: AxisInput,
     pub name: Option<String>,
     pub start: Option<f64>,
-    pub v: f64,
+    pub v: Option<f64>,
     pub vmin: Option<f64>,
     pub cant: Vec<f64>,
     pub tracks: Option<usize>,
@@ -319,36 +318,30 @@ pub struct RailRequest {
 pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let table = RailTable::load();
-    let extra: Vec<Handle> = match &req.input {
-        AxisInput::Line(Some(h)) => vec![*h],
-        _ => Vec::new(),
-    };
-    let doc = super::document(&["as"], &extra)?;
-    let (mut al, line, along) = match req.input {
-        AxisInput::Line(h) => {
-            let (al, h, layer) = as_profiel::axis(&doc, h)?;
-            (al, Some(h), layer.contains("-AM-AS_SPOOR").then_some(h))
-        }
-        AxisInput::Pis(pis, radii) => (Alignment::from_pis(&pis, &radii)?, None, None),
-        AxisInput::Layout(pis, radii, tr) => (Alignment::from_layout(&pis, &radii, &tr)?, None, None),
-    };
+    let doc = super::document(&["as"], &req.input.line.into_iter().collect::<Vec<_>>())?;
+    let (mut al, from) = req.input.read(&doc, Kind::Track)?;
+    let line = from.drawn_line().map(|line| line.common().handle);
+    let along = from.kept_as_drawn().map(|track| track.common().handle);
     let name_given = req.name.is_some();
     if let Some(n) = req.name {
         al.name = n;
     }
-    if let Some(s) = req.start {
-        al.start = s;
-    }
     let (f, k) = (ctx.f, ctx.k);
-    let plan = cant_plan(&al, f, req.v, req.vmin, &req.cant, &table);
     let axis = ctx.layer("AM", "AS_SPOOR_TREIN", Element::G)?;
     let axis_t = ctx.layer("AM", "AS_SPOOR_TREIN", Element::T)?;
     let track_name = |e: &EntityType| super::data_value(e, "spoor").filter(|_| super::data_value(e, "verschuiving_m").is_none());
     let numbers = |e: &EntityType| track_name(e).and_then(|name| ["Spoor ", "Track "].iter().find_map(|word| name.strip_prefix(word)?.parse::<usize>().ok()));
     let mut tracks = rail_axes(&doc, &axis);
     let next = tracks.iter().filter_map(|(_, e)| numbers(e)).max().unwrap_or(0) + 1;
-    let earlier = match along {
-        Some(h) => doc.get_entity(h).and_then(|e| Some(((h, Alignment::from_entity(e)?), e.clone()))),
+    let earlier = match from.existing() {
+        Some(track) => {
+            let h = track.common().handle;
+            let taken = tracks.iter().find(|((other, _), e)| name_given && *other != h && track_name(track).as_ref() != Some(&al.name) && track_name(e).as_ref() == Some(&al.name));
+            if let Some(((other, _), _)) = taken {
+                return Err(as_profiel::name_taken(&al.name, *other));
+            }
+            Alignment::from_entity(track).map(|before| ((h, before), track.clone()))
+        }
         None => {
             let numbered = |(_, e): &Drawn| numbers(e).is_some();
             let may_be = |track: &Drawn| if al.name.is_empty() { numbered(track) } else { track_name(&track.1).as_ref() == Some(&al.name) };
@@ -365,6 +358,10 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     if al.name.is_empty() {
         al.name = earlier.as_ref().and_then(|(_, e)| track_name(e)).unwrap_or_else(|| format!("{} {next}", crate::lang::tr("Spoor", "Track")));
     }
+    al.start = as_profiel::start_station(req.start, &al, earlier.as_ref().map(|((_, before), _)| before));
+    let speed_before = earlier.as_ref().and_then(|(_, e)| super::data_value(e, "snelheid_kmh")?.parse::<f64>().ok());
+    let speed = req.v.or(speed_before).unwrap_or(100.0);
+    let plan = cant_plan(&al, f, speed, req.vmin, &req.cant, &table);
     let beside: Vec<EntityType> = match &earlier {
         Some(((h, _), _)) => crate::bridge::entities(&super::rerun::drawn(&as_profiel::axis_run(*h)))?.into_iter().flatten().filter(|e| super::data_value(e, "verschuiving_m").is_some()).collect(),
         None => Vec::new(),
@@ -376,7 +373,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
     let data = vec![
         ("spoor".to_string(), al.name.clone()),
-        ("snelheid_kmh".to_string(), format!("{}", req.v)),
+        ("snelheid_kmh".to_string(), format!("{speed}")),
         ("verkanting_mm".to_string(), cant_text),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];
@@ -411,11 +408,11 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         parallel += 1;
     }
-    let named = earlier.as_ref().filter(|_| along.is_some()).and_then(|(_, line)| named_track(line, &al, &data));
+    let named = earlier.as_ref().filter(|_| along.is_some()).and_then(|(_, line)| as_profiel::with_name_and_start(line, &al, &data));
     let diagram_run = |axis: Option<Handle>| super::rerun::key("verkantingsdiagram", &axis.map(super::api::handle_text).unwrap_or_default());
     let diagram = |run: &str, at: Option<XY>| {
         let mut band = Out::default();
-        let at = cant_diagram(&ctx, &al, &plan, req.v, &table, at, run, &mut band)?;
+        let at = cant_diagram(&ctx, &al, &plan, speed, &table, at, run, &mut band)?;
         Ok::<_, String>((at, band))
     };
     let (laid, at, band_handles) = crate::bridge::with_import_undo(&al.name, || {
@@ -427,9 +424,10 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         crate::bridge::refuse_locked(&al.name, &drawn_on.chain(changed).collect::<Vec<_>>())?;
         let was_track = |((h, _), line): &Drawn| along.is_none() || !super::rerun::drawn(&as_profiel::axis_run(*h)).is_empty() || line.common().layer == axis.name && track_name(line).is_some();
         let (revised, old) = earlier.filter(was_track).map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
-        let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
-        if let (Some(line), Some(h), None) = (line, laid.axis, along) {
-            super::rerun::keep(&made_from("spoor", line, &al.name), &[h]);
+        let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along.map(|line| Along { line, changed: None }), out)?;
+        if let (Some(line), Some(h)) = (from.drawn_line(), laid.axis) {
+            super::rerun::keep(&made_from("spoor", line.common().handle, &al.name), &[h]);
+            as_profiel::remember_line(line, h);
         }
         let run = diagram_run(laid.axis);
         let (at, band) = diagram(&run, req.diagram)?;
@@ -446,7 +444,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let len = al.length() / f;
     super::api::note("naam", al.name.clone());
     super::api::note("lengte_m", len);
-    super::api::note("snelheid_kmh", req.v);
+    super::api::note("snelheid_kmh", speed);
     super::api::note("spoorafstand_m", distance);
     super::api::note("sporen", 1 + parallel);
     super::api::note("diagram_plaats", serde_json::json!([at[0], at[1]]));
@@ -478,12 +476,12 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     };
     let n = laid.handles.len() + band_handles.len();
     let after = match laid.axis.filter(|_| laid.changed) {
-        Some(h) => as_profiel::revised_note(h, &al.name, true, None, laid.unmatched),
+        Some(h) => as_profiel::revised_note(h, &al.name, None, true, None, laid.unmatched),
         None => String::new(),
     };
     Ok(tx(
-        format!("{}: {} m, V = {} km/h, {} bogen ({problems}), {} spo(o)r(en) — {n} elementen.{after}", al.name, comma(len, 2), req.v, plan.curves.len(), 1 + parallel),
-        format!("{}: {} m, V = {} km/h, {} curves ({problems}), {} track(s) — {n} entities.{after}", al.name, comma(len, 2), req.v, plan.curves.len(), 1 + parallel),
+        format!("{}: {} m, V = {} km/h, {} bogen ({problems}), {} spo(o)r(en) — {n} elementen.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),
+        format!("{}: {} m, V = {} km/h, {} curves ({problems}), {} track(s) — {n} entities.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),
     ))
 }
 
@@ -496,19 +494,6 @@ fn rail_axes(doc: &CadDocument, axis: &LayerSpec) -> Vec<Drawn> {
         .filter(|e| e.common().layer == axis.name)
         .filter_map(|e| Some(((e.common().handle, Alignment::from_entity(e)?), e.clone())))
         .collect()
-}
-
-fn named_track(line: &EntityType, al: &Alignment, data: &[(String, String)]) -> Option<EntityType> {
-    let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
-    pairs.extend(data.iter().cloned());
-    if pairs.iter().all(|(key, value)| super::data_value(line, key).unwrap_or_default() == *value) {
-        return None;
-    }
-    let before = super::grading::data_pairs(line);
-    pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
-    let mut named = line.clone();
-    named.common_mut().extended_data.upsert_record(record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
-    Some(named)
 }
 
 fn made_from(tool: &str, line: Handle, name: &str) -> String {

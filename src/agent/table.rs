@@ -707,8 +707,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_ALIGNMENT",
-        doc: "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii, or from a line by handle. Under the name of an existing axis it revises that axis in the status it has (the design one, N, when both B and N have the name; STATUS= chooses); a new axis is N.",
-        args: &[k("pis", "PI", Ty::Points, "Points of intersection"), k("radii", "R", Ty::Nums, "Curve radius per inner PI (m)"), k("line", "AS", Ty::Handle, "A line or polyline to make an axis of"), NAME, k("start_station", "BEGIN", Ty::Num, "Station at the start (m)")],
+        doc: "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii, or from a line by handle. Under the name of an existing axis it revises that axis in the status it has (the design one, N, when both B and N have the name; STATUS= chooses); a new axis is N. With line set to an existing axis it changes that axis (points, name or begin station) and keeps what is not given, or refuses.",
+        args: &[k("pis", "PI", Ty::Points, "Points of intersection"), k("radii", "R", Ty::Nums, "Curve radius per inner PI (m)"), k("line", "AS", Ty::Handle, "An existing axis to change, or a line or polyline to make an axis of"), NAME, k("start_station", "BEGIN", Ty::Num, "Station at the start (m)")],
     },
     Cmd { name: "CIV_ALIGNMENT_OFFSET", doc: "Offset lines beside an axis (m; left < 0).", args: &[AXIS, req(k("offsets", "VERSCHUIVING", Ty::Nums, "Offsets (m), left < 0"))] },
     Cmd { name: "CIV_STATION", doc: "Station and offset of points relative to an axis.", args: &[AXIS, req(w("points", Ty::Coords, "Points"))] },

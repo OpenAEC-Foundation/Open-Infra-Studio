@@ -404,7 +404,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let need = req
         .need
         .or_else(|| crit.as_ref().and_then(|(_, _, l)| l.stopzicht.as_ref().map(|v| v.v)))
-        .ok_or_else(|| crate::lang::tr("geen stopzicht: kies ontwerpcriteria (CIV_DESIGN_CRITERIA of RICHTLIJN= CATEGORIE= V=) of geef NODIG=<m>", "no stopping sight distance: choose design criteria (CIV_DESIGN_CRITERIA or RICHTLIJN= CATEGORIE= V=) or give NODIG=<m>").to_string())?;
+        .ok_or_else(|| crate::lang::tr("geen stopzicht: leg een richtlijn vast op de as (CIV_DESIGN_CRITERIA), geef hier RICHTLIJN= CATEGORIE= V=, of geef NODIG=<m>", "no stopping sight distance: store a guideline on the alignment (CIV_DESIGN_CRITERIA), give RICHTLIJN= CATEGORIE= V= here, or give NODIG=<m>").to_string())?;
     let max = search_limit(need, req.max)?;
     let pick = |given: Option<f64>, from: fn(&ontwerpcriteria::Guideline) -> &Option<ontwerpcriteria::Value>, default: f64| -> (f64, String) {
         match (given, crit.as_ref().and_then(|(g, _, _)| from(g).as_ref().map(|v| (v.v, g.cite(v))))) {
