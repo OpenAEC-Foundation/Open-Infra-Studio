@@ -13,7 +13,7 @@ use ocs_plugin_api::ipc::protocol::PluginRequest;
 
 use crate::gis::routes;
 use crate::lang::tr;
-use crate::sources::{near, store};
+use crate::sources::store;
 use crate::things::change::Question;
 use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
@@ -91,6 +91,12 @@ pub fn made(host: Option<&mut dyn HostApi>, style: TextStyle, text: String) {
         panel.message = Some((style, text));
     }
     redraw(host);
+}
+
+pub fn asks() {
+    if SHOWN.load(Ordering::SeqCst) {
+        redraw(None);
+    }
 }
 
 fn redraw(host: Option<&mut dyn HostApi>) {
@@ -400,8 +406,8 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         }
         (other, "click") if other.starts_with(routes::ALLOWS) => {
             let asked = routes::waiting_for_a_yes().into_iter().find(|asked| asked.button() == other);
-            panel.message = asked.map(|asked| match near::permit(&asked.asker, &asked.host, asked.found) {
-                Ok(()) => (TextStyle::Success, format!("{} {} {}. {}", asked.form, tr("mag lezen van", "may read from"), asked.host, tr("Doe het nu opnieuw.", "Now do it again."))),
+            panel.message = asked.map(|asked| match asked.allowed() {
+                Ok(says) => (TextStyle::Success, says),
                 Err(e) => (TextStyle::Danger, e),
             });
             Next::Redraw

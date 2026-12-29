@@ -10,6 +10,7 @@ use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::globe;
 use crate::gis::http::{self, Caller};
 use crate::gis::reach::Nearness;
+use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Fault, Field, Offered, OwnerSays, Request, Server, Together};
 use crate::sources::form::{self, Revisions, Check, Evidence, Expect, Form, Place, Problem, PropertySource, Question, Sample, StatusSource};
@@ -1378,7 +1379,7 @@ fn kinds_answer() -> Json {
     answer["series"] = series_help();
     answer["heights_in_files_by_place"] = json!("technique cog with an address that holds {west} and {south} (or {east}, {north}; {west:/1000} divides, {south:04} pads with zeros): one file per square, tiles.span is its side in the units of crs. Squares count from 0,0; where they do not, such as 2 km squares on odd kilometres, give tiles.origin: [x, y], a corner of any one of them. Several grids beside each other in one zip are read together");
     answer["credit_with_a_year"] = json!("write {year} in attribution where the supplier wants the year the data was fetched, such as © Supplier {year}. The drawing shows the year of the delivery; the form keeps {year}");
-    answer["follows"] = json!("a source that hands its files out from another owner's server, such as a storage service, needs that address in follows: [\"https://storage.example/data/\"]. Every address beneath it may then be read; nothing else outside the addresses the form names. GIS_FORM_DRAFT fills it in where it sees it happen. A server on the user's own network needs the user's yes on this computer: the user types GIS_FORM_ALLOW FORM=<id> HOST=<full name>, or presses the button on the Sources panel");
+    answer["follows"] = json!("a source that hands its files out from another owner's server, such as a storage service, needs that address in follows: [\"https://storage.example/data/\"]. Every address beneath it may then be read; nothing else outside the addresses the form names. GIS_FORM_DRAFT fills it in where it sees it happen. A server on the user's own network needs the user's yes on this computer: after a refusal the user types GIS_FORM_ALLOW and answers the window, or presses the button on the Objects panel. A script the user runs may give it with GIS_FORM_ALLOW FORM=<id or form file> HOST=<full name>; the tools of an assistant may not");
     answer["values_file"] = json!(apart::SHAPE);
     answer["limits_on_use"] = json!("terms.limits: [{\"name\": {\"en\": \"Only for own use\", \"nl\": \"Alleen voor eigen gebruik\"}, \"evidence\": {\"says\": …, \"at\": \"page https://…\"}}]: what the owner limits, other than commercial use, which commercial: no already says. A person reads it before placing; it blocks nothing");
     answer["values_apart"] = json!("when no words of the owner allow copies: leave equals out of every expected value and keep id, property, layer, tolerance and datum. The checker finds the values apart from the form, writes them in a file outside the git folder (shape in values_file; rows of a measurement go there too, never in the form) and gives GIS_FORM_CHECK VALUES=<file>; the program then writes check.expect.digest and measured.<round>.rows_digest. Without the file the check says whether the values are still the same as the checker saw. Images keep equals: that is an address, not a value");
@@ -1786,10 +1787,10 @@ fn typed(address: &str, by_a_person: bool) -> Result<Nearness, Failed> {
 
 fn allow_host(args: &Args, by_a_person: bool) -> Result<Json, Failed> {
     if !by_a_person {
-        return Err(failed(tr("GIS_FORM_ALLOW · dit ja geeft alleen de gebruiker zelf: door deze opdracht op de opdrachtregel te typen, of met de knop in het paneel; vraag dat.", "GIS_FORM_ALLOW · only the user gives this yes: by typing this command on the command line, or with the button in the panel; ask for that.")));
+        return Err(failed(tr("GIS_FORM_ALLOW · dit ja geeft alleen de gebruiker zelf: door GIS_FORM_ALLOW op de opdrachtregel te typen, met de knop in het paneel, of in een script van zichzelf. Via het gereedschap van een assistent kan het niet; vraag het de gebruiker.", "GIS_FORM_ALLOW · only the user gives this yes: by typing GIS_FORM_ALLOW on the command line, with the button in the panel, or in a script of their own. The tools of an assistant cannot give it; ask the user.")));
     }
     let (Some(reference), Some(host)) = (args.str("FORM"), args.str("HOST")) else {
-        return Err(failed(tr("FORM=<id of formulierbestand> HOST=<de hele naam van de host>", "FORM=<id or form file> HOST=<the full name of the host>")));
+        return Err(failed(tr("Er wacht nu geen formulier op een ja. In een script: FORM=<id of formulierbestand> HOST=<de hele naam van de host>", "No form is waiting for a yes now. In a script: FORM=<id or form file> HOST=<the full name of the host>")));
     };
     let own = load(reference).map(|loaded| loaded.form).or_else(|why| store::in_this_program(reference).cloned().ok_or(why));
     let drawn = drawn_with_the_id(reference);
@@ -2082,7 +2083,10 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
     match verb.as_str() {
         "GIS_FORM_KINDS" => answer(args.str("KIND").map_or_else(|| Ok(kinds_answer()), about_kind), tr("Soorten en woorden van het formulier", "Kinds and words of the form")),
         "GIS_FORM_FILE" => answer(point_at_file(&args), &verb),
-        "GIS_FORM_ALLOW" => answer(allow_host(&args, by_a_person), &verb),
+        "GIS_FORM_ALLOW" => match routes::waiting_for_a_yes().pop().filter(|_| by_a_person && rest.trim().is_empty()) {
+            Some(asked) => crate::typed::ask_whether_it_may_read(host, asked),
+            None => answer(allow_host(&args, by_a_person), &verb),
+        },
         "GIS_FORM_LIST" => answer(Ok(list()), &verb),
         "GIS_FORM_FIND" | "GIS_FORM_DRAFT" | "GIS_FORM_TERMS" | "GIS_FORM_CHECK" | "GIS_FORM_SAVE" | "GIS_FORM_PAGE" => {
             crate::bridge::spawn_command(move || {

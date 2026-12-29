@@ -11,7 +11,7 @@ use crate::lang::tr;
 use crate::sources::fetch::{kept, passes, Area, End, Fault, Server};
 use crate::sources::form::{AxisOrder, Delivery, FieldMap, Filter, Form, Layer, Limits, Op, Problem, Step};
 use crate::sources::meaning;
-use crate::sources::techniques::area_in_address::{at, complaint, filled, holds, is_of_the_area, names_an_area, unreadable_area, Written, LONLAT};
+use crate::sources::techniques::area_in_address::{at, choices, complaint, filled, holds, is_of_the_area, names_an_area, unreadable_area, Written, LONLAT};
 use crate::sources::techniques::file::{bounds, short};
 
 const MOST: usize = 400;
@@ -310,7 +310,7 @@ impl Look {
         Ok(Some(Found { url, extent, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null } }))
     }
 
-    fn in_answer(&self, json: &Json, base: &str, own: &str) -> Result<Vec<Found>, Fault> {
+    fn in_answer(&self, json: &Json, base: &str, own: &str, unlinked: &mut Option<Fault>) -> Result<Vec<Found>, Fault> {
         let objects = match self.step.rows.as_deref().map(|path| (path, at(json, path))) {
             None => json,
             Some((_, Some(rows))) => rows,
@@ -346,16 +346,26 @@ impl Look {
                 },
                 None => None,
             };
-            found.extend(self.found(row, base, extent, is_a_list)?);
+            match self.found(row, base, extent, is_a_list)? {
+                Some(sheet) => found.push(sheet),
+                None if self.item.is_none() => {
+                    unlinked.get_or_insert_with(|| self.no_link(row));
+                }
+                None => {}
+            }
         }
-        match passing.first() {
-            Some(row) if found.is_empty() && self.item.is_none() && !self.step.wait && self.step.extent.is_none() => Err(self.no_link(&fields_of(row))),
-            _ => Ok(found),
+        match unlinked.take_if(|_| found.is_empty() && !self.step.wait && self.step.extent.is_none()) {
+            Some(no_link) => Err(no_link),
+            None => Ok(found),
         }
     }
 
-    fn no_link(&self, fields: &str) -> Fault {
-        self.says("link", format!("«{}» · {} {fields}", self.step.link, tr("geen enkele rij noemt zo een adres; de velden zijn", "no row names an address that way; the fields are")))
+    fn no_link(&self, row: &Json) -> Fault {
+        let says = match choices(row, &self.step.link).filter(|(_, said)| !said.is_empty()) {
+            Some((key, said)) => format!("{} {key}: {said}", tr("geen enkele rij noemt zo een adres; er staat bij", "no row names an address that way; it says at")),
+            None => format!("{} {}", tr("geen enkele rij noemt zo een adres; de velden zijn", "no row names an address that way; the fields are"), fields_of(row)),
+        };
+        self.says("link", format!("«{}» · {says}", self.step.link))
     }
 
     fn pages(&self, server: &Server, address: &str, own: &str) -> Result<(Vec<Found>, Option<String>), Fault> {
@@ -364,6 +374,7 @@ impl Look {
         let mut asked = HashSet::new();
         let mut edition = None;
         let mut patience = Patience::new();
+        let mut unlinked = None;
         loop {
             let (json, come_back) = match server.get(&url) {
                 Ok(fetched) => {
@@ -381,7 +392,7 @@ impl Look {
             if json["stac_version"].is_string() && asked.is_empty() {
                 edition = Some(format!("{url}|{}|{}", json["updated"].as_str().unwrap_or_default(), json["links"].as_array().map_or(0, Vec::len)));
             }
-            let here = self.in_answer(&json, &url, own)?;
+            let here = self.in_answer(&json, &url, own, &mut unlinked)?;
             if self.step.wait && here.is_empty() && found.is_empty() {
                 if !patience.waits(server, come_back)? {
                     return Err(self.not_ready(&json, come_back));
@@ -397,7 +408,7 @@ impl Look {
                 Some(_) if found.len() > MOST && self.step.depends_on_the_area() => return Err(too_many(found.len())),
                 Some(_) if asked.len() == MOST_PAGES => return Err(self.says("next", format!("{MOST_PAGES} {}", tr("pagina's, en er komen er nog meer; kies een kleiner gebied", "pages, and more are to come; choose a smaller area")))),
                 Some(next) => next,
-                None => return Ok((found, edition)),
+                None => return unlinked.filter(|_| found.is_empty()).map_or(Ok((found, edition)), Err),
             };
         }
     }
@@ -412,7 +423,7 @@ impl Look {
     fn sheets(&self, server: &Server, address: &str, own: &str, wide: [f64; 4]) -> Result<Vec<Found>, Fault> {
         let form = self.step.index(server.form, address);
         let mut found = Vec::new();
-        let mut fields = None;
+        let mut unlinked = None;
         for layer in &form.layers {
             let index = server.beside(&form, layer, Area { crs: own.to_owned(), bbox: wide });
             let mut session = index.open()?;
@@ -430,16 +441,13 @@ impl Look {
                     let Some(extent) = outline.and_then(|e| envelope(e, &through).ok()) else { continue };
                     match self.found(&row["properties"], address, Some(extent), true)? {
                         Some(sheet) => found.push(sheet),
-                        None => fields = Some(fields_of(&row["properties"])),
+                        None => unlinked = Some(self.no_link(&row["properties"])),
                     }
                 }
             }
             server.heard_from(&index);
         }
-        match fields {
-            Some(fields) if found.is_empty() => Err(self.no_link(&fields)),
-            _ => Ok(found),
-        }
+        unlinked.filter(|_| found.is_empty()).map_or(Ok(found), Err)
     }
 }
 
@@ -525,7 +533,7 @@ impl Finder {
         } else {
             server.get_each(unseen, String::clone, |address, answer| {
                 let json = answer.and_then(|fetched| server.readable(&address, fetched)).map_err(|fault| fault.told(|says| format!("{} · {says}", server.clean(&address))))?;
-                read.push((address.clone(), look.in_answer(&json, &address, &self.crs)?));
+                read.push((address.clone(), look.in_answer(&json, &address, &self.crs, &mut None)?));
                 Ok(())
             })?;
         }

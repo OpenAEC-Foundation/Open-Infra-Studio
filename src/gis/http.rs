@@ -142,6 +142,7 @@ pub struct Error {
     pub firewall: bool,
     pub unanswered: bool,
     pub unasked: bool,
+    pub asks: bool,
     pub nothing_there: bool,
     pub retry_after: Option<u64>,
     pub silence: Duration,
@@ -154,8 +155,17 @@ impl Error {
         Error { nothing_there: true, ..says.into() }
     }
 
+    pub(super) fn asks_for_a_yes(says: String) -> Error {
+        Error { asks: true, ..says.into() }
+    }
+
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, asks: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+    }
+
+    fn unanswered_by_the_proxy(proxy: String) -> Error {
+        let says = crate::lang::tr_format!("De proxy {proxy} van deze computer geeft geen antwoord; de leverancier is niet bereikt. Klopt het adres in HTTPS_PROXY of HTTP_PROXY nog?", "The proxy {proxy} of this computer does not answer; the supplier was not reached. Is the address in HTTPS_PROXY or HTTP_PROXY still right?");
+        Error { unanswered: true, ..says.into() }
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
@@ -172,6 +182,7 @@ impl Error {
             firewall: status != 429 && is_firewall_page(body),
             unanswered: false,
             unasked: false,
+            asks: false,
             nothing_there: false,
             retry_after: None,
             silence: Duration::ZERO,
@@ -228,7 +239,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, asks: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -600,10 +611,10 @@ impl Way {
         }
     }
 
-    fn too_near(&self, at: &str, found: Nearness) -> String {
+    fn too_near(&self, at: &str, found: Nearness) -> Error {
         match self {
             Way::Of(routes) => routes.too_near(at, found),
-            _ => super::routes::led_too_near(at, found),
+            _ => super::routes::led_too_near(at, found).into(),
         }
     }
 }
@@ -800,8 +811,8 @@ impl Caller {
                 }
             });
             let mut response = sent.map_err(|(e, silence)| self.cleaned(match reach::too_near(&e) {
-                Some(found) => self.way.too_near(&at, found).into(),
-                None => Error { silence, ..Error::unanswered(&at, e) },
+                Some(found) => self.way.too_near(&at, found),
+                None => Error { silence, ..reach::silent_proxy(&at, &e).map_or_else(|| Error::unanswered(&at, e), Error::unanswered_by_the_proxy) },
             }))?;
             self.way.answered_from(&at);
             response.extensions_mut().insert(Asked { url: at.clone(), asking });

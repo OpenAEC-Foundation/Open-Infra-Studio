@@ -898,6 +898,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 stored = delivery.stored.clone();
                 at = delivery.at.clone();
                 updated = delivery.updated.clone().or(updated);
+                notes.extend(delivery.waits_for_a_yes().map(|asks| format!("{form_id}: {asks}")).filter(|asks| !notes.contains(asks)));
                 for f in delivery.features {
                     if seen_text.insert(f.to_string()) {
                         features.push(f);

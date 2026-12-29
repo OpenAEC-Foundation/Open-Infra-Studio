@@ -104,16 +104,20 @@ pub fn routes(form: &Form) -> Routes {
     }
 }
 
+pub fn is_from_somebody_else(form: &Form) -> bool {
+    matches!(form.read_from, ReadFrom::FormFile(_) | ReadFrom::Drawing(_)) && !Permitted::of(form).is_made_here(form) && !is_supplied(form)
+}
+
 pub fn hosts(form: &Form) -> BTreeSet<String> {
     routes(form).hosts()
 }
 
 pub fn show_where_it_reads(form: &Form) {
-    if !matches!(form.read_from, ReadFrom::FormFile(_) | ReadFrom::Drawing(_)) {
+    if !is_from_somebody_else(form) {
         return;
     }
     let (Some(reader), mut permitted, hosts) = (Reader::of(form), Permitted::of(form), hosts(form)) else { return };
-    if permitted.is_made_here(form) || hosts.is_subset(&permitted.shown) || is_supplied(form) {
+    if hosts.is_subset(&permitted.shown) {
         return;
     }
     let listed = hosts.iter().cloned().collect::<Vec<_>>().join(", ");
