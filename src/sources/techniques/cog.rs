@@ -6,7 +6,8 @@ use super::file;
 use super::geotiff::Cog;
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
-use crate::gis::rasterbestand;
+use crate::gis::{raster, rasterbestand};
+use crate::sources::image::{Asked, Note, Pictured, Pictures};
 use crate::gis::site::envelope;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
@@ -426,6 +427,44 @@ fn files(server: &Server) -> Result<Files, Fault> {
     Ok(files)
 }
 
+impl Pictures for Reader {
+    fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
+        let mut files = files(server)?;
+        let site = asked.site;
+        let bbox = site.bbox();
+        let [w, h] = raster::raster_size([site.width, site.height], asked.resolution);
+        let mut canvas = image::RgbaImage::new(w, h);
+        let within = envelope(bbox, &asked.placement.transformer(&site.crs, &files.crs)?)?;
+        let own = files.crs.clone();
+        for url in files.urls(server, within)?.into_iter().rev() {
+            if server.cancelled() {
+                return Err(Fault::Cancelled);
+            }
+            let found = files.found.get(&url).cloned();
+            for grid in files.grids(server, &url)?.into_iter().flatten() {
+                let Grid::Cog(cog) = grid else { return Err("GeoTIFF".into()) };
+                let crs = found.as_ref().and_then(|f| f.crs.as_ref()).or(cog.georef.crs.as_ref()).unwrap_or(&own);
+                let transform = asked.placement.transformer(&site.crs, crs)?;
+                let b = envelope(bbox, &transform)?;
+                let cell = ((b[2] - b[0]) / f64::from(w)).min((b[3] - b[1]) / f64::from(h));
+                let (at, pixels) = cog.picture(b, cell)?;
+                if at.w == 0 || at.h == 0 {
+                    continue;
+                }
+                let laid = raster::warp(&pixels, &transform, at.bbox(), bbox, w, h)?;
+                image::imageops::overlay(&mut canvas, &laid, 0, 0);
+            }
+        }
+        let missing = canvas.pixels().filter(|p| p[3] == 0).count();
+        if missing == (w * h) as usize {
+            return Ok(Pictured::default());
+        }
+        let path = raster::save_unless_there(&canvas, asked.out_dir, "geotiff", false)?;
+        let notes = (missing > 0).then(|| Note::Gaps { share: missing as f64 / f64::from(w * h) }).into_iter().collect();
+        Ok(Pictured { images: vec![raster::PlacedImage::of(&canvas, path, bbox)], notes, ..Pictured::default() })
+    }
+}
+
 impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
         Ok(Box::new(files(server)?))
@@ -434,7 +473,7 @@ impl Grids for Reader {
 
 impl Technique for Reader {
     fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
-        Err(format!("cog · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")).into())
+        Err(format!("cog · {}", tr("levert hoogtes of beelden, geen objecten; zet delivery op heights of image", "delivers heights or images, not objects; set delivery to heights or image")).into())
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -474,15 +513,25 @@ impl Technique for Reader {
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let mut files = files(server)?;
+        let mut pixels = None;
         let sheet = match &files.locator {
             Locator::File(url) => {
                 let url = url.clone();
-                files.grids(server, &url)?.and_then(|grids| grids.iter().map(Grid::extent).reduce(file::around_both))
+                files.grids(server, &url)?.and_then(|grids| {
+                    if let Some(Grid::Cog(cog)) = grids.first() {
+                        pixels = Some(cog.georef.pixels.clone());
+                    }
+                    grids.iter().map(Grid::extent).reduce(file::around_both)
+                })
             }
             _ => None,
         };
         let extent = sheet.and_then(|sheet| envelope(sheet, &Transformer::new(&files.crs, "EPSG:4326").ok()?).ok());
-        Ok(Offered { sheet, extent, cell: files.cell, title: if sheet.is_some() { file::file_name(&server.form.url) } else { String::new() }, name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
+        Ok(Offered { sheet, pixels, extent, cell: files.cell, title: if sheet.is_some() { file::file_name(&server.form.url) } else { String::new() }, name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
+    }
+
+    fn pictures(&self) -> Option<&dyn Pictures> {
+        Some(self)
     }
 
     fn grids(&self) -> Option<&dyn Grids> {

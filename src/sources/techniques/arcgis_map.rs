@@ -48,6 +48,33 @@ fn epsg(code: &str) -> Result<String, String> {
     if digits.is_empty() { Err(format!("{code} · {}", tr("geen EPSG-code", "no EPSG code"))) } else { Ok(digits) }
 }
 
+pub(crate) fn format(json: &Json) -> String {
+    let offered = json["supportedImageFormatTypes"].as_str().unwrap_or_default();
+    ["png32", "png", "jpg", "jpeg"].into_iter().find(|f| offered.split(',').any(|s| s.trim().eq_ignore_ascii_case(f))).unwrap_or("png32").into()
+}
+
+pub(crate) fn export_url(base: &str, wkid: &str, part: [f64; 4], [w, h]: [u32; 2], shown: &str, json: &Json) -> String {
+    let mut params = vec![
+        ("bbox", format!("{},{},{},{}", part[0], part[1], part[2], part[3])),
+        ("bboxSR", wkid.into()), ("imageSR", wkid.into()), ("size", format!("{w},{h}")),
+        ("format", format(json)), ("f", "image".into()),
+    ];
+    let operation = if base.to_ascii_lowercase().ends_with("/imageserver") {
+        "exportImage"
+    } else {
+        params.extend([("dpi", "96".into()), ("transparent", "true".into())]);
+        if !shown.is_empty() {
+            params.push(("layers", format!("show:{shown}")));
+        }
+        "export"
+    };
+    http::with_params(&format!("{base}/{operation}"), &params)
+}
+
+pub(crate) fn limits(json: &Json) -> [u32; 2] {
+    ["maxImageWidth", "maxImageHeight"].map(|k| json[k].as_u64().filter(|n| *n > 0).map_or(PART, |n| n.min(u64::from(PART)) as u32))
+}
+
 pub(crate) fn place(caller: &Caller, asked: &Asked, base: &str, json: &Json, layers: &[String]) -> Result<Pictured, Fault> {
     let &Asked { placement, site, resolution: res, out_dir, progress } = asked;
     if layers.iter().all(|l| l == WHOLE) && cached(json) {
@@ -61,7 +88,7 @@ pub(crate) fn place(caller: &Caller, asked: &Asked, base: &str, json: &Json, lay
         return Err(tr("Het beeld is te groot voor deze resolutie. Kies grovere pixels of een kleiner gebied.", "The image is too large for this resolution. Choose coarser pixels or a smaller area.").into());
     }
     let placed = [bbox[0], bbox[3] - f64::from(px[1]) * res, bbox[0] + f64::from(px[0]) * res, bbox[3]];
-    let most = [json["maxImageWidth"].as_u64(), json["maxImageHeight"].as_u64()].map(|n| n.map_or(PART, |n| (n as u32).min(PART)));
+    let most = limits(json);
     let shown = layers.iter().filter(|l| *l != WHOLE).cloned().collect::<Vec<_>>().join(",");
     let mut canvas = RgbaImage::new(px[0], px[1]);
     let columns = px[0].div_ceil(most[0]);
@@ -72,20 +99,7 @@ pub(crate) fn place(caller: &Caller, asked: &Asked, base: &str, json: &Json, lay
             let (w, h) = (most[0].min(px[0] - x0), most[1].min(px[1] - y0));
             let part = [placed[0] + f64::from(x0) * res, placed[3] - f64::from(y0 + h) * res, placed[0] + f64::from(x0 + w) * res, placed[3] - f64::from(y0) * res];
             progress(format!("{} {}/{}…", tr("Kaartdeel ophalen", "Fetching map part"), row * columns + column + 1, rows * columns));
-            let mut params = vec![
-                ("bbox", format!("{},{},{},{}", part[0], part[1], part[2], part[3])),
-                ("bboxSR", wkid.clone()),
-                ("imageSR", wkid.clone()),
-                ("size", format!("{w},{h}")),
-                ("dpi", "96".into()),
-                ("format", "png32".into()),
-                ("transparent", "true".into()),
-                ("f", "image".into()),
-            ];
-            if !shown.is_empty() {
-                params.push(("layers", format!("show:{shown}")));
-            }
-            let bytes = caller.get_image(&http::with_params(&format!("{base}/export"), &params))?;
+            let bytes = caller.get_image(&export_url(base, &wkid, part, [w, h], &shown, json))?;
             let img = image::load_from_memory(&bytes).map_err(|e| format!("ArcGIS export: {e}"))?.to_rgba8();
             if img.dimensions() != (w, h) {
                 return Err(format!("ArcGIS export {}×{} · {} {w}×{h}", img.width(), img.height(), tr("gevraagd was", "asked was")).into());
@@ -102,6 +116,11 @@ pub(crate) fn place(caller: &Caller, asked: &Asked, base: &str, json: &Json, lay
 }
 
 impl Pictures for Reader {
+    fn request_side(&self, server: &Server) -> Result<u32, Fault> {
+        let [w, h] = limits(&service(server)?.1);
+        Ok(w.min(h))
+    }
+
     fn grids(&self, server: &Server, _: &Site) -> Result<Vec<TileGrid>, Fault> {
         let (base, json) = service(server)?;
         let whole = server.form.layers.iter().all(|l| l.name == WHOLE) && cached(&json);
@@ -139,22 +158,26 @@ impl Technique for Reader {
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let (_, json) = service(server)?;
-        let layer = json["layers"].as_array().into_iter().flatten().find(|l| l["id"].as_u64().map(|i| i.to_string()).as_deref() == Some(server.layer.name.as_str()));
-        if server.layer.name != WHOLE && layer.is_none() {
-            return Err(format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")).into());
-        }
-        let title = layer.and_then(|l| l["name"].as_str()).or(json["mapName"].as_str()).unwrap_or_default().to_owned();
-        Ok(Offered {
-            name: server.layer.name.clone(),
-            title,
-            extent: arcgis_layer::lonlat_extent(&json, "fullExtent"),
-            description: json["serviceDescription"].as_str().or(json["description"].as_str()).unwrap_or_default().to_owned(),
-            said: [json["copyrightText"].as_str(), json["documentInfo"]["Title"].as_str()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
-            ..Offered::default()
-        })
+        described(server, &json)
     }
 
     fn pictures(&self) -> Option<&dyn Pictures> {
         Some(self)
     }
+}
+
+pub(crate) fn described(server: &Server, json: &Json) -> Result<Offered, Fault> {
+    let layer = json["layers"].as_array().into_iter().flatten().find(|l| l["id"].as_u64().map(|i| i.to_string()).as_deref() == Some(server.layer.name.as_str()));
+    if server.layer.name != WHOLE && layer.is_none() {
+        return Err(format!("{} · {}", server.layer.name, tr("deze laag staat niet in de dienst", "the service has no such layer")).into());
+    }
+    let title = layer.and_then(|l| l["name"].as_str()).or(json["mapName"].as_str()).unwrap_or_default().to_owned();
+    Ok(Offered {
+        name: server.layer.name.clone(),
+        title,
+        extent: arcgis_layer::lonlat_extent(json, "fullExtent"),
+        description: json["serviceDescription"].as_str().or(json["description"].as_str()).unwrap_or_default().to_owned(),
+        said: [json["copyrightText"].as_str(), json["documentInfo"]["Title"].as_str()].into_iter().flatten().collect::<Vec<_>>().join("\n"),
+        ..Offered::default()
+    })
 }

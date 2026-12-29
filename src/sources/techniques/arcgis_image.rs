@@ -1,6 +1,7 @@
 use serde_json::Value as Json;
 
-use super::geotiff;
+use super::{arcgis_map, geotiff};
+use crate::sources::image::{Asked, Pictured, Pictures};
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
@@ -127,6 +128,29 @@ fn describe(server: &Server) -> Result<(Image, Json), Fault> {
     Ok((image, json))
 }
 
+impl Pictures for Reader {
+    fn grids(&self, server: &Server, _: &crate::gis::site::Site) -> Result<Vec<crate::gis::tilegrid::TileGrid>, Fault> {
+        let (image, json) = describe(server)?;
+        if arcgis_map::cached(&json) { Ok(vec![crate::gis::arcgis::grid_of(&image.url, &json)?]) } else { Ok(Vec::new()) }
+    }
+
+    fn request_side(&self, server: &Server) -> Result<u32, Fault> {
+        let [w, h] = arcgis_map::limits(&describe(server)?.1);
+        Ok(w.min(h))
+    }
+
+    fn pictures(&self, server: &Server, asked: &Asked) -> Result<Pictured, Fault> {
+        let (image, json) = describe(server)?;
+        arcgis_map::place(server.caller(), asked, &image.url, &json, &[])
+    }
+}
+
+pub(crate) fn described(server: &Server) -> Result<(Offered, Json), Fault> {
+    let (image, json) = describe(server)?;
+    let offered = Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), cell: image.cell, extent: image.extent.and_then(|bbox| Area { crs: image.crs(), bbox }.lonlat()), said: image.said, ..Offered::default() };
+    Ok((offered, json))
+}
+
 impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
         Ok(Box::new(describe(server)?.0))
@@ -135,7 +159,7 @@ impl Grids for Reader {
 
 impl Technique for Reader {
     fn open<'a>(&self, _: &'a Server<'a>) -> Result<Box<dyn Session + 'a>, Fault> {
-        Err(format!("arcgis_image · {}", tr("levert hoogtes, geen objecten; zet delivery op heights", "delivers heights, not objects; set delivery to heights")).into())
+        Err(format!("arcgis_image · {}", tr("levert hoogtes of beelden, geen objecten; zet delivery op heights of image", "delivers heights or images, not objects; set delivery to heights or image")).into())
     }
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
@@ -160,8 +184,11 @@ impl Technique for Reader {
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        let (image, json) = describe(server)?;
-        Ok(Offered { name: server.layer.name.clone(), title: json["name"].as_str().unwrap_or_default().to_owned(), crs: vec![image.crs()], storage: Some(image.crs()), extent: image.extent.and_then(|bbox| Area { crs: image.crs(), bbox }.lonlat()), said: image.said, ..Offered::default() })
+        Ok(described(server)?.0)
+    }
+
+    fn pictures(&self) -> Option<&dyn Pictures> {
+        Some(self)
     }
 
     fn grids(&self) -> Option<&dyn Grids> {

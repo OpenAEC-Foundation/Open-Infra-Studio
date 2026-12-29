@@ -279,6 +279,8 @@ pub struct Tiles {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_set: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_zoom: Option<u8>,

@@ -1206,7 +1206,7 @@ fn unknown_because(reason: Reason) -> &'static str {
 
 fn files_help() -> Json {
     json!({
-        "start_here": "GIS_FORM_DRAFT ADDRESS=<a file, one sheet of many, or a catalogue> BY=<you> writes the form, with url, find, tiles and crs filled in from what it reads there, and asks what it cannot read. Heights and point clouds need no KIND. For a catalogue it proposes find; from the address of one sheet with its corner in the name it proposes the address of every sheet",
+        "start_here": "GIS_FORM_DRAFT ADDRESS=<a file, one sheet of many, or a catalogue> BY=<you> writes the form, with url, find, tiles and crs filled in from what it reads there, and asks what it cannot read. Photos, heights and point clouds need no KIND. See GIS_FORM_KINDS KIND=image for a photo. For a catalogue it proposes find; from the address of one sheet with its corner in the name it proposes the address of every sheet",
         "heights": {
             "what": "a grid of heights. Three things differ from a form for objects: delivery is heights, meaning holds only properties.height with a band (and model: ground or surface), and there is no kind, identifier or status",
             "example": {
@@ -1233,7 +1233,7 @@ fn files_help() -> Json {
             "sizes": "COPC is read in parts: only what the area and the spacing need. A plain .laz comes in whole, is kept and is used again for a neighbouring area. Above 200 MB the user is asked first",
             "crs": "the system the files name goes before crs in the form; crs is needed for {west} and {south}, for find, and for files that name none",
         },
-        "name_with_the_corner": "one file per map sheet, for heights (cog) and points: url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:06} is padded with zeros to 6 digits, {west:04/100} does both), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
+        "name_with_the_corner": "one file per map sheet, for heights or photos (cog) and points: url with the sheet's corner in it, such as https://…/dgm_{west:/1000}_{south:/1000}.tif ({west:/1000} is the west side divided by 1000, {west:06} is padded with zeros to 6 digits, {west:04/100} does both), tiles.span = the width of a sheet, and crs. Where a name holds something no corner gives, such as a year, put a * there and give tiles.index: the address of the supplier's list of file names",
         "find": "a source where the file has to be asked for first: an index that says which file covers which area, a service that hands out a link, a file named in an answer. url = where the search starts, technique = how the file itself is read (cog for heights, points for point clouds, file for objects), and \"find\": [steps]. The link of a step is the address of the next one; the link of the last step is the file. Examples: {\"find\": [{\"technique\": \"file\", \"link\": \"url\", \"newest\": \"year\"}]} for an index of outlines; {\"find\": [{\"rows\": \"result.resources\", \"where\": [{\"field\": \"name\", \"op\": \"=\", \"value\": \"trees.gpkg\"}], \"link\": \"url\"}]} for one file named in an answer; {\"find\": [{\"link\": \"data.url\", \"wait\": true}]} for a file the supplier first prepares; {\"find\": [{\"ask\": \"https://…/items?bbox={west},{south},{east},{north}\", \"rows\": \"features\", \"link\": \"assets[type=image/tiff].href\", \"extent\": \"bbox\", \"next\": \"links[rel=next].href\"}]} for a catalogue asked per area",
         "index_example": {
             "form": 1, "id": "tree-index", "revision": 1, "name": {"en": "Trees by district"}, "attribution": "Example municipal tree register",
@@ -1259,7 +1259,7 @@ fn files_help() -> Json {
             "wait": "true where the supplier first has to prepare the file: as long as the answer holds no link, it is asked again, 2 minutes at most",
             "link_crs": "only for .asc and .xyz grids in more than one system: {\"field\": \"<field of the row>\", \"map\": {\"<its word>\": \"EPSG:<code>\"}}"
         },
-        "files_found": "heights need crs, the system the heights are given in; a file in another one is turned into it. A GeoTIFF names its own system. A file may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the files of tiles.span. When a file is on a server of another owner, name that address in follows",
+        "files_found": "GeoTIFF photos use technique cog, delivery image and subject aerial. Give a folder listing or catalogue with a link to each file, or the address of one sheet. For a list without coordinates, check the selected file. Heights need crs, the system the heights are given in; a file in another one is turned into it. A GeoTIFF names its own system. A file may be a GeoTIFF, an .asc or .xyz grid, or a zip of them; the same holds for the files of tiles.span. When a file is on a server of another owner, name that address in follows",
         "files_from_a_list": "objects in many files of one supplier, one per state or region, or in one file with a date or a version in its name: technique file, url with a * in the file name for the text that differs per file and {newest} for the date or the version, such as https://…/roads_*_{newest}.gpkg, and tiles.index = the address where the names are listed: the folder itself, a page or a feed. Of each file the newest is read. tiles.areas says where each file lies: {\"<the text at the *>\": [west, south, east, north] in degrees}; without it every file is looked into, at most 40. An object with the same identifier and the same shape in two files is drawn once. A file that cannot be read is named, and the delivery is then incomplete",
         "many_files_in_one": "objects: a layer name with # stands for every file whose name differs only in its numbers (sheet_#.shp reads sheet_1.shp, sheet_2.shp …), in one zip or over the files a find names",
         "one_file_in_a_zip": "layers[].name says which file of the zip is read, for objects and for heights: its whole name, or a name with * for any text, such as *_Building.shp, *_dtm.tif or Data/*.gpkg/<layer>. Capitals make no difference. A name with * must fit exactly one file; if it fits none or more, the answer lists the names. The .dbf, .shx, .prj and .cpg beside a .shp come along. Heights from every grid in the zip together: any name that is no file name, such as file. From a large zip on a server that sends parts, only the chosen file is fetched",
@@ -1344,7 +1344,27 @@ fn levels_and_numbers() -> Json {
     })
 }
 
+fn pictures_help() -> Json {
+    let mut example: Json = serde_json::from_str(include_str!("../../assets/forms/pdok-luchtfoto-rd.json")).unwrap();
+    example["id"] = json!("my-aerial-photo");
+    example["revision"] = json!(1);
+    example["check"] = json!({"sample": example["check"]["sample"], "expect": example["check"]["expect"]});
+    json!({
+        "start": "GIS_FORM_DRAFT ADDRESS=<service address> BY=<your name> writes a file. If it lists layers, run it again with LAYER=<name>, copying name from beside the title you want. Supply AREA=west,south,east,north,EPSG:code for a particular place, or set GIS_SITE first.",
+        "choose": "Use KIND=aerial for a photo, KIND=map for a drawn map and KIND=heights for measured heights. A TIFF can contain any of these. For an ArcGIS MapServer use KIND=map LAYER=map for the whole map, or a layer number. For objects, give their kind instead.",
+        "services": "For WMS and WMTS give the service or GetCapabilities address. STYLE selects a named style and MATRIX_SET selects a WMTS grid. The program reads the axis order and request size limits. Write boxes in the form as west, south, east, north even when the service asks for north first.",
+        "tiles": "For XYZ use the supplier's template with {z}, {x}, {y}. For TMS use {-y} instead of {y}. Give MAX_ZOOM=<highest level> and a sample AREA. For GeoTIFF photos give the file or a catalogue of files, as in files.find.",
+        "detail": "The drawing uses the finest available level that fits the area. For a photo without levels, finest is the original metres per pixel if the supplier gives it. Leave it out if unknown. GIS_SOURCE FORM=<path to your file> RESOLUTION=0.5 asks for half a metre per pixel.",
+        "finish": "Read the credit and licence, fill in unanswered fields and remove the questions. For check.expect.values choose a box with recognisable lines. Give its four coordinates in check.sample.crs as id and the direct address of an independent image covering exactly that box as equals. Tolerance is the mean colour difference on a scale of 0 to 255. Ask another person to run GIS_FORM_CHECK, then use GIS_FORM_SAVE.",
+        "try": "Copy example to a JSON file, run GIS_SITE 4.359632 52.010923 20 20 EPSG:28992, then GIS_SOURCE FORM=<full path to the file>. Replace the example's addresses, name, credit, licence, area and check for your own source.",
+        "example": example,
+    })
+}
+
 fn about_kind(named: &str) -> Result<Json, Failed> {
+    if matches!(named.to_ascii_lowercase().as_str(), "image" | "aerial" | "map") {
+        return Ok(pictures_help());
+    }
     let kinds = store::kinds();
     match kinds.get(named) {
         _ if named.eq_ignore_ascii_case("new") || named.eq_ignore_ascii_case("nieuw") => kind_help::written_as().map_err(failed),
@@ -1397,7 +1417,7 @@ fn kinds_answer() -> Json {
         "steps": [
             "GIS_FORM_FIND ADDRESS=<data portal> SEARCH=<words>: its datasets and the addresses that can be read",
             "GIS_FORM_FIND ADDRESS=<address>: what the address is, its layers and counts",
-            "GIS_FORM_DRAFT ADDRESS=<address> LAYER=<layer> KIND=<kind> BY=<you>: writes the form with proposals, evidence and questions, and shows rows and the owner's terms. Without KIND for heights and point clouds: see files",
+            "GIS_FORM_DRAFT ADDRESS=<address> LAYER=<layer> KIND=<kind> BY=<you>: writes the form with proposals, evidence and questions, and shows rows and the owner's terms. For pictures see pictures or GIS_FORM_KINDS KIND=image. For heights and point clouds see files",
             "fill in terms (read, commercial, automated, copies, public_sample, evidence, limits); they are shown with the source and block nothing; GIS_FORM_TERMS FORM=<id> shows the terms of an existing form",
             "GIS_FORM_PAGE URL=<supplier page>: the words on a page, for evidence",
             "edit the file: answer and remove every question, give evidence for every claim, check.expect.values from outside the form",
@@ -1405,6 +1425,7 @@ fn kinds_answer() -> Json {
             "GIS_FORM_SAVE FORM=<id or file>: only a checked form, unchanged since",
         ],
     });
+    answer["pictures"] = pictures_help();
     answer["own_file"] = json!("a file on this computer: GIS_FORM_DRAFT ADDRESS=<its whole path>. The form then holds only the file's name as url; it lies beside the form, or GIS_FORM_FILE FORM=<id or form file> FILE=<path> says where it is: for that one form, and that stays on this computer. A form with the same name from somebody else does not read it. own_file: true says you may do with it as you like: terms and attribution are not needed and evidence may be at: owner. GIS_UPDATE sees when the file changed");
     answer["units"] = json!("of a number: \"unit\" beside from, as the supplier writes it. The program knows many units and converts them to that of the property. A unit it does not know is read when the kind names the same one, and shown as it stands");
     answer["own_kinds"] = json!("a kind that is not in this list is a file of your own; GIS_FORM_KINDS KIND=new gives a filled-in example with every key explained, KIND=<kind> shows how a kind in this list is written. It stands at kinds/<kind>@1.json beside the form file, or KIND=<that file> with GIS_FORM_DRAFT. GIS_FORM_SAVE puts it with your own sources; to give somebody the form, give the kinds folder along. A revision never changes: an improvement is the next revision. A checked form stays with the revision it was checked with until it is checked again");
@@ -1486,9 +1507,10 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
     let (spot, mut form) = started(spot, up_to, &|| false)?;
     let here = here.or_else(|| middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)));
     if spot.catalogue.is_some() && ground_draft::is_for(&form) {
+        let delivers = if spot.technique == "cog" { json!(["image", "heights"]) } else { json!(form.delivery) };
         return Ok(json!({
-            "found": "recognised", "technique": spot.technique, "url": spot.url, "find": form.find, "delivers": form.delivery,
-            "next": "GIS_FORM_DRAFT ADDRESS=<this address> BY=<who fills it in> AREA=<west,south,east,north,EPSG:code>; heights and point clouds need no KIND",
+            "found": "recognised", "technique": spot.technique, "url": spot.url, "find": form.find, "delivers": delivers,
+            "next": "GIS_FORM_DRAFT ADDRESS=<this address> BY=<who fills it in> AREA=<west,south,east,north,EPSG:code>; pictures, heights and point clouds need no KIND",
         }));
     }
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
@@ -1504,6 +1526,9 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
     }).collect();
     let matched = offered.len();
     let count_here = |o: &Offered| -> Json {
+        if form.delivery != form::Delivery::Objects {
+            return Json::Null;
+        }
         if let Some(n) = o.count {
             return json!(n);
         }
@@ -1526,9 +1551,9 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
         "layers": layers,
         "layers_offered": all,
         "counted_in": here.as_ref().map(|h| json!(h)),
-        "next": "GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS> BY=<who fills it in>; leave KIND out when each object of the layer names a file with heights or points",
+        "next": "GIS_FORM_DRAFT ADDRESS=<url> LAYER=<layer> KIND=<kind from GIS_FORM_KINDS> BY=<who fills it in>; for pictures use KIND=aerial or KIND=map, or leave KIND out for files with photos, heights or points",
     });
-    if matched > LISTED || (here.is_some() && uncounted) {
+    if matched > LISTED || (form.delivery == form::Delivery::Objects && here.is_some() && uncounted) {
         answer["narrow"] = json!(format!("{matched} {} {COUNTED} {} {LISTED}. {}", tr("lagen passen. Geteld wordt alleen bij", "layers match. Counted is only at"), tr("of minder, getoond worden er hoogstens", "or fewer, listed are at most"), tr("SEARCH=<woorden uit naam of titel> maakt de lijst korter; de laag waarop het adres eindigt, wordt altijd geteld.", "SEARCH=<words from name or title> makes the list shorter; the layer the address ends at is always counted.")));
     }
     Ok(answer)
@@ -1926,11 +1951,20 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         Found::Recognised(found) if found.catalogue.is_some() => found,
         _ => spot,
     };
-    let spot = match (found, args.str("LAYER")) {
+    let mut spot = match (found, args.str("LAYER")) {
         (Found::Recognised(spot), Some(layer)) if spot.lists_collections() => chosen_from_a_catalogue(spot, layer),
         (Found::Recognised(spot), _) => spot,
         (other, _) => return Err(failed(other.says())),
     };
+    super::image_draft::select(args, &mut spot);
+    if spot.technique == "arcgis_layer" && spot.url.to_ascii_lowercase().ends_with("/mapserver") && spot.layer.is_none() && args.str("KIND").is_none() && args.str("LAYER").is_none() {
+        let mut candidate = draft::start(&spot, up_to);
+        let unnamed = form::Layer::default();
+        let layers = with_a_key_once_refused(&spot, &mut candidate, |form, key| Server::new(form, &unnamed, key, cancelled).offer(None)).map_err(|fault| refused_at(&spot, fault))?;
+        if layers.is_empty() {
+            spot.technique = "arcgis_map";
+        }
+    }
     let dataset = dataset.or_else(|| portals::holding(&caller, address));
     let (spot, mut form) = started(spot, up_to, cancelled)?;
     form.crs = args.str("CRS").map(str::to_owned);
@@ -1961,7 +1995,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         None => only_layer(&spot, &mut form, here.as_ref(), cancelled)?,
     };
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
-    form.questions.extend(ground_draft::may_hold_more(&spot));
+    ground_draft::ask_about_files(&mut form, &spot);
     form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &form.layers[0], key, cancelled), address)).map_err(|fault| refused_at(&spot, fault))?;
     let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(given.clone().or(here.clone())).describe()).map_err(|fault| refused_at(&spot, fault))?;
     draft::choose_layer(&mut form, &described, here.as_ref());
@@ -2103,10 +2137,18 @@ fn only_layer(spot: &recognise::Spot, form: &mut Form, here: Option<&Area>, canc
     let offered = with_a_key_once_refused(spot, form, |form, key| Server::new(form, &unnamed, key, cancelled).within(here.cloned()).offer(here)).map_err(|fault| refused_at(spot, fault))?;
     match offered.as_slice() {
         [only] => Ok(only.name.clone()),
-        several => Err(Failed {
-            message: tr("LAYER=… : dit adres heeft niet precies één laag; ze staan in layers", "LAYER=… : this address does not hold exactly one layer; they are in layers").into(),
-            data: json!({"layers": several.iter().take(LISTED).map(|l| json!({"name": l.name, "title": l.title})).collect::<Vec<_>>()}),
-        }),
+        [whole, _] if form.technique == "arcgis_map" && whole.name == "map" => Ok(whole.name.clone()),
+        several => {
+            let names = several.iter().take(12).map(|l| format!("{} (LAYER={})", l.title, l.name)).collect::<Vec<_>>().join(", ");
+            let more = if several.len() > 12 { " … GIS_FORM_FIND ADDRESS=… SEARCH=…" } else { "" };
+            let map = if spot.url.to_ascii_lowercase().ends_with("/mapserver") && form.technique == "arcgis_layer" {
+                tr(" Voor de kaart zelf geef je KIND=map LAYER=map.", " For the map itself use KIND=map LAYER=map.")
+            } else { "" };
+            Err(Failed {
+                message: format!("{} {names}{more}{map}", tr("Kies een laag met LAYER=…", "Choose a layer with LAYER=…")),
+                data: json!({"layers": several.iter().take(LISTED).map(|l| json!({"name": l.name, "title": l.title})).collect::<Vec<_>>()}),
+            })
+        }
     }
 }
 

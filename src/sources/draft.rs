@@ -92,6 +92,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         delivery: match techniques::find(spot.technique) {
             _ if spot.technique == techniques::POINTS => Delivery::Points,
             Ok(technique) if technique.grids().is_some() => Delivery::Heights,
+            Ok(technique) if technique.pictures().is_some() => Delivery::Image,
             _ => Delivery::Objects,
         },
         meaning: None,

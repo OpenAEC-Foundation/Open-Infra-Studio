@@ -39,14 +39,50 @@ const LERC: u32 = 34887;
 const LERC_PARAMETERS: u16 = 50674;
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pixels {
+    pub bands: u16,
+    pub bits: u16,
+    pub vertical: bool,
+}
+
+impl Pixels {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let mut decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        let keys = keys_of(&decoder.get_tag_u64_vec(Tag::Unknown(GEO_KEYS)).unwrap_or_default());
+        let metadata = decoder.find_tag(Tag::Unknown(GDAL_METADATA)).ok().flatten().and_then(ascii).unwrap_or_default();
+        Ok(Self::read(&mut decoder, &keys, &metadata))
+    }
+
+    fn read<R: Read + Seek>(decoder: &mut Decoder<R>, keys: &BTreeMap<u64, u64>, metadata: &str) -> Self {
+        let bands = decoder.find_tag_unsigned::<u16>(Tag::SamplesPerPixel).ok().flatten().unwrap_or(1);
+        let bits = decoder.get_tag_u16_vec(Tag::BitsPerSample).unwrap_or_default().into_iter().max().unwrap_or(1);
+        let unit = metadata_item(metadata, "UNITTYPE").unwrap_or_default().to_ascii_lowercase();
+        let length = matches!(unit.as_str(), "m" | "metre" | "meter" | "meters" | "metres" | "cm" | "mm" | "ft" | "foot" | "feet" | "us survey foot");
+        Self { bands, bits, vertical: keys.contains_key(&VERTICAL) || keys.contains_key(&4099) || length }
+    }
+
+    pub fn require_picture(&self) -> Result<(), String> {
+        if self.colour() || (self.bands == 1 && self.bits == 8) {
+            Ok(())
+        } else {
+            Err(tr("Voor een foto zijn 8-bits grijswaarden, RGB of RGBA nodig.", "A photo needs 8-bit grey, RGB or RGBA.").into())
+        }
+    }
+
+    pub fn colour(&self) -> bool {
+        matches!(self.bands, 3 | 4) && self.bits == 8
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Georef {
+    pub pixels: Pixels,
     pub lattice: Lattice,
     pub crs: Option<String>,
     pub vertical: Option<u32>,
     pub nodata: Option<f64>,
     pub scale: f64,
     pub offset: f64,
-    pub bands: u16,
 }
 
 pub(crate) fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
@@ -114,11 +150,11 @@ pub(crate) fn texts_of<R: Read + Seek>(dec: &mut Decoder<R>) -> String {
     dec.find_tag(Tag::Unknown(GEO_TEXTS)).ok().flatten().and_then(ascii).unwrap_or_default()
 }
 
-fn metadata_item(xml: &str, name: &str) -> Option<f64> {
+fn metadata_item<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let at = xml.find(&format!("name=\"{name}\""))?;
     let rest = &xml[at..];
     let value = &rest[rest.find('>')? + 1..];
-    value[..value.find('<')?].trim().parse().ok()
+    Some(value[..value.find('<')?].trim())
 }
 
 fn ascii(value: TiffValue) -> Option<String> {
@@ -168,15 +204,15 @@ fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Resul
     let vertical = keys.get(&VERTICAL).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| *c as u32);
     let nodata = dec.find_tag(Tag::GdalNodata).ok().flatten().and_then(ascii).and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let metadata = dec.find_tag(Tag::Unknown(GDAL_METADATA)).ok().flatten().and_then(ascii).unwrap_or_default();
-    let bands = dec.find_tag_unsigned::<u16>(Tag::SamplesPerPixel).ok().flatten().unwrap_or(1);
+    let number = |name| metadata_item(&metadata, name).and_then(|v| v.parse().ok());
     Ok(Georef {
         lattice: Lattice { x0, y1, dx, dy, w: w as usize, h: h as usize },
         crs,
         vertical,
         nodata,
-        scale: metadata_item(&metadata, "SCALE").unwrap_or(1.0),
-        offset: metadata_item(&metadata, "OFFSET").unwrap_or(0.0),
-        bands,
+        scale: number("SCALE").unwrap_or(1.0),
+        offset: number("OFFSET").unwrap_or(0.0),
+        pixels: Pixels::read(dec, &keys, &metadata),
     })
 }
 
@@ -203,7 +239,7 @@ impl Georef {
     }
 
     fn band(&self, band: u32) -> Result<usize, String> {
-        let n = usize::from(self.bands.max(1));
+        let n = usize::from(self.pixels.bands.max(1));
         let band = band.max(1) as usize;
         if band > n {
             return Err(format!("{} {band}, {} {n}", tr("band", "band"), tr("het bestand heeft er", "the file has")));
@@ -213,7 +249,7 @@ impl Georef {
 
     fn band_of(&self, samples: Vec<f64>, band: u32, nodata: &[f64]) -> Result<Vec<f32>, String> {
         let band = self.band(band)?;
-        Ok(samples.into_iter().skip(band - 1).step_by(usize::from(self.bands.max(1))).map(|v| self.height(v, nodata)).collect())
+        Ok(samples.into_iter().skip(band - 1).step_by(usize::from(self.pixels.bands.max(1))).map(|v| self.height(v, nodata)).collect())
     }
 }
 
@@ -431,7 +467,7 @@ impl Cog {
                     ChunkType::Strip => (across, down.min(h)),
                 };
                 let bands_apart = decoder.find_tag_unsigned::<u32>(Tag::PlanarConfiguration).ok().flatten() == Some(SEPARATE_BANDS);
-                let samples = if bands_apart { 1 } else { usize::from(georef.bands.max(1)) };
+                let samples = if bands_apart { 1 } else { usize::from(georef.pixels.bands.max(1)) };
                 let bits = decoder.get_tag_u64_vec(Tag::BitsPerSample).ok().and_then(|b| b.first().copied()).unwrap_or(1);
                 let unpacked = u64::from(tile.0) * u64::from(tile.1) * samples as u64 * bits / 8;
                 if decoder.get_chunk_type() == ChunkType::Strip && unpacked > LARGEST_STRIP {
@@ -553,6 +589,32 @@ impl Cog {
     }
 
     pub fn read(&mut self, bbox: [f64; 4], cell: f64, band: u32, nodata: &[f64]) -> Result<Raw, String> {
+        let (at, z) = self.window(bbox, cell, band, f32::NAN, |geo, samples, band| geo.band_of(samples, band, nodata))?;
+        Ok(Raw { at, z, names_empty: self.georef.nodata.is_some() })
+    }
+
+    pub fn picture(&mut self, bbox: [f64; 4], cell: f64) -> Result<(Lattice, image::RgbaImage), String> {
+        let channels = usize::from(self.georef.pixels.bands);
+        self.georef.pixels.require_picture()?;
+        let (at, colours) = self.window(bbox, cell, 1, [0; 4], |geo, samples, _| {
+            if usize::from(geo.pixels.bands) != channels {
+                return Err(tr("De kleurbanden staan apart.", "The colour bands are stored separately.").into());
+            }
+            Ok(samples.chunks_exact(channels).map(|p| {
+                if p.iter().all(|v| Some(*v) == geo.nodata) {
+                    [0; 4]
+                } else if channels == 1 {
+                    [p[0] as u8, p[0] as u8, p[0] as u8, 255]
+                } else {
+                    [p[0] as u8, p[1] as u8, p[2] as u8, p.get(3).copied().unwrap_or(255.0) as u8]
+                }
+            }).collect())
+        })?;
+        let image = image::RgbaImage::from_raw(at.w as u32, at.h as u32, colours.into_flattened()).ok_or("GeoTIFF")?;
+        Ok((at, image))
+    }
+
+    fn window<T: Copy>(&mut self, bbox: [f64; 4], cell: f64, band: u32, empty: T, unpack: impl Fn(&Georef, Vec<f64>, u32) -> Result<Vec<T>, String>) -> Result<(Lattice, Vec<T>), String> {
         let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
         let chosen = self.levels.iter().enumerate().filter(|(_, l)| l.lattice.dx <= cell * 1.0001).max_by(|a, b| a.1.lattice.dx.total_cmp(&b.1.lattice.dx)).map_or(0, |(i, _)| i);
         let level = &self.levels[chosen];
@@ -562,12 +624,14 @@ impl Cog {
         let (c0, c1) = (col(bbox[0]).max(0.0) as usize, (col(bbox[2]).min(l.w as f64 - 1.0)).max(-1.0));
         let (r0, r1) = (row(bbox[3]).max(0.0) as usize, (row(bbox[1]).min(l.h as f64 - 1.0)).max(-1.0));
         if c1 < c0 as f64 || r1 < r0 as f64 {
-            return Ok(Raw { at: Lattice { w: 0, h: 0, ..l }, z: Vec::new(), names_empty: true });
+            return Ok((Lattice { w: 0, h: 0, ..l }, Vec::new()));
         }
         let (c1, r1) = (c1 as usize, r1 as usize);
         let (w, h) = (c1 - c0 + 1, r1 - r0 + 1);
         let at = Lattice { x0: l.x0 + c0 as f64 * l.dx, y1: l.y1 - r0 as f64 * l.dy, dx: l.dx, dy: l.dy, w, h };
-        let mut z = vec![f32::NAN; w * h];
+        let count = w.checked_mul(h).filter(|n| *n <= crate::gis::raster::MAX_TOTAL_PX as usize)
+            .ok_or_else(|| tr("Te veel pixels in het bronbestand. Kies een kleiner gebied.", "Too many source pixels. Choose a smaller area."))?;
+        let mut values_out = vec![empty; count];
         if self.current != level.image {
             self.decoder.seek_to_image(level.image).map_err(fault)?;
             self.current = level.image;
@@ -577,10 +641,10 @@ impl Cog {
         let mut georef = self.georef.clone();
         let mut band = band;
         let mut first = 0;
-        if usize::from(georef.bands) > samples_in_chunk {
+        if usize::from(georef.pixels.bands) > samples_in_chunk {
             georef.band(band)?;
             first = (band.max(1) as usize - 1) * across * l.h.div_ceil(th);
-            (georef.bands, band) = (1, 1);
+            (georef.pixels.bands, band) = (1, 1);
         }
         let places = self.places()?;
         let place = |index: usize| places.get(index).copied().ok_or_else(|| format!("GeoTIFF · {} {index}", tr("geen plaats voor tegel of strook", "no place for tile or strip")));
@@ -601,8 +665,11 @@ impl Cog {
                     },
                 };
                 let (cw, ch) = self.decoder.chunk_data_dimensions(index);
-                let heights = georef.band_of(samples, band, nodata)?;
-                let stride = if heights.len() == tw * th { tw } else { heights.len() / (ch as usize).max(1) };
+                let pixels = unpack(&georef, samples, band)?;
+                let stride = if pixels.len() == tw * th { tw } else { pixels.len() / (ch as usize).max(1) };
+                if stride < cw as usize {
+                    return Err(tr("GeoTIFF: onvolledige tegel", "GeoTIFF: incomplete tile").into());
+                }
                 for r in 0..ch as usize {
                     let gr = ty * th + r;
                     if gr < r0 || gr > r1 {
@@ -611,13 +678,13 @@ impl Cog {
                     for c in 0..cw as usize {
                         let gc = tx * tw + c;
                         if gc >= c0 && gc <= c1 {
-                            z[(gr - r0) * w + (gc - c0)] = heights[r * stride + c];
+                            values_out[(gr - r0) * w + (gc - c0)] = pixels[r * stride + c];
                         }
                     }
                 }
             }
         }
-        Ok(Raw { at, z, names_empty: georef.nodata.is_some() })
+        Ok((at, values_out))
     }
 }
 
