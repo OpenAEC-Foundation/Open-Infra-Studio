@@ -624,6 +624,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(earlier) = delivery.earlier_companion() {
             report["earlier_companion"] = json!(earlier);
         }
+        if let Some(order) = delivery.sheet_order() {
+            report["sheet_order"] = json!(order);
+        }
         if let Some(assumed) = delivery.code_page_assumed() {
             report["code_page_assumed"] = json!(assumed);
         }
@@ -1256,7 +1259,7 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     let without_area = || layers().flat_map(|l| l["without_area"].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
+    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {

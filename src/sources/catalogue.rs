@@ -220,6 +220,35 @@ fn asking_per_area(address: &str) -> String {
     format!("{path}?{kept}limit={ASKED_AT_ONCE}&bbox={{west}},{{south}},{{east}},{{north}}")
 }
 
+fn edition_of(name: &str) -> Option<(&str, &str)> {
+    let (stem, _) = name.rsplit_once('.')?;
+    let separator = |c: char| matches!(c, '_' | '-' | '.' | ' ');
+    let edition = |word: &str| {
+        let version = ["v", "V", "edition", "version"].iter().any(|prefix| word.strip_prefix(prefix).is_some_and(|n| n.parse::<u32>().is_ok()));
+        version || word.get(..4).and_then(|year| year.parse::<u16>().ok()).is_some_and(|year| (1900..=2100).contains(&year))
+            && crate::things::moment::iso(word).is_some()
+    };
+    for (start, _) in stem.char_indices().filter(|(at, _)| *at == 0 || stem[..*at].ends_with(separator)) {
+        for len in (2..=10).rev() {
+            let Some(word) = stem.get(start..start + len) else { continue };
+            let rest = &stem[start + len..];
+            if (rest.is_empty() || rest.starts_with(separator)) && edition(word) {
+                return Some((&name[..start], &name[start + len..]));
+            }
+        }
+    }
+    None
+}
+
+fn editions(rows: &[&Json], link: &Link) -> Option<Filter> {
+    if link.technique != "cog" || rows.len() == SAMPLED { return None }
+    let names = rows.iter().filter(|row| link.leads_somewhere(row)).map(|row| row["name"].as_str()).collect::<Option<Vec<_>>>()?;
+    let product = edition_of(names.first()?)?;
+    (names.len() > 1 && names.iter().all(|name| edition_of(name) == Some(product))).then(|| Filter {
+        field: "name".into(), op: Op::In, value: Some(serde_json::json!(names)),
+    })
+}
+
 fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<String>, json: &Json) -> Option<Catalogue> {
     let sampled: Vec<&Json> = rows.iter().filter(|row| {
         row["after"].is_null() || row["href"].as_str().is_none_or(|url| technique_of(url, row).is_some())
@@ -231,11 +260,10 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
     let next = area_in_address::next_in(json).or_else(|| is_stac(json).then(|| "links[rel=next].href".to_owned()));
     let may_hold_more = (next.is_none() && (area_in_address::holds_more(json, rows.len()) || may_be_cut_off(rows.len() as u64, u64::MAX))).then_some(rows.len());
     let newest = sampled.iter().filter(|row| link.leads_somewhere(row)).find_map(|row| newest_of(row));
-    let dated_grids = holding["after"].is_string() && link.technique == "cog" && newest.is_some() && sampled.len() < SAMPLED;
-    let is_chosen_by_name = extent.is_none() && ask.is_none() && rows.len() > 1 && !dated_grids;
-    let only = if dated_grids {
-        let (_, ending) = holding["name"].as_str()?.rsplit_once('.')?;
-        vec![Filter { field: "name".into(), op: Op::EndsWith, value: Some(format!(".{ending}").into()) }]
+    let editions = newest.as_ref().filter(|_| holding["after"].is_string()).and_then(|_| editions(&sampled, &link));
+    let is_chosen_by_name = extent.is_none() && ask.is_none() && rows.len() > 1 && editions.is_none();
+    let only = if let Some(editions) = editions {
+        vec![editions]
     } else if is_chosen_by_name {
         match named_alone(rows, holding) {
             Some(filter) => vec![filter],
@@ -260,6 +288,9 @@ pub fn of_a_layer(address: &str, technique: &str, layer: &str, rows: &[&Json]) -
 
 fn named_alone(rows: &[Json], one: &Json) -> Option<Filter> {
     let rank = |key: &str| ["name", "title", "id"].iter().position(|name| key.eq_ignore_ascii_case(name)).unwrap_or(3);
+    if one["after"].is_string() && one["name"].is_string() && rows.iter().filter(|row| row["name"] == one["name"]).count() == 1 {
+        return Some(Filter { field: "name".into(), op: Op::Equal, value: Some(one["name"].clone()) });
+    }
     let mut words = words_of(one);
     words.sort_by_key(|(key, _)| rank(key));
     let (field, word) = words.into_iter().find(|(key, word)| rows.iter().filter(|row| row.get(key.as_str()).and_then(meaning::text).as_ref() == Some(word)).count() == 1)?;
