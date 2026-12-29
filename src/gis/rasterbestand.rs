@@ -66,6 +66,7 @@ fn turn_bits_stored_lowest_first(bytes: &mut [u8]) -> tiff::TiffResult<()> {
 struct EmptyCells {
     replace: bool,
     values: Vec<f64>,
+    file_marker: Option<f64>,
     counts: BTreeMap<u64, usize>,
     range: Option<(f64, f64, usize)>,
 }
@@ -87,6 +88,7 @@ impl EmptyCells {
 
     fn use_file_marker(&mut self, value: Option<f64>) {
         if !self.replace {
+            self.file_marker = value;
             self.values.extend(value);
         }
     }
@@ -127,7 +129,7 @@ impl EmptyCells {
         };
         if let Some((low, high, total)) = self.range.filter(|_| self.counts.len() > Self::LISTED) {
             let (lo, hi) = (printed(low), printed(high));
-            notes.push(crate::lang::tr_format!("{total} cellen met waarden van {lo} tot {hi} als leeg gelezen.", "Treated {total} cells with values from {lo} to {hi} as empty."));
+            notes.push(crate::lang::tr_format!("{total} cellen als leeg gelezen. Laagste weggelaten waarde {lo}, hoogste {hi}.", "Treated {total} cells as empty. Lowest excluded value {lo}, highest {hi}."));
         } else {
             for (&bits, count) in &self.counts {
                 let value = printed(f64::from_bits(bits));
@@ -138,7 +140,12 @@ impl EmptyCells {
         if let Some(code) = chosen {
             line.push_str(&format!(" {code}"));
         }
-        if self.counts.keys().any(|&bits| f64::from_bits(bits).is_finite()) {
+        let excluded: Vec<_> = self.counts.keys().map(|&bits| f64::from_bits(bits)).filter(|v| v.is_finite()).collect();
+        if let Some(marker) = self.file_marker.filter(|m| excluded.contains(m) && excluded.len() > 1 && self.counts.len() <= Self::LISTED) {
+            let other = excluded.iter().filter(|&&v| v != marker).map(|&v| printed(v)).collect::<Vec<_>>().join(";");
+            let value = printed(marker);
+            notes.push(crate::lang::tr_format!("Is {value} toch een echte hoogte? Behoud die en laat de andere lege waarden weg met {line} NODATA=none;{other}", "If the file wrongly marks {value} as empty, keep it and exclude the other empty values with {line} NODATA=none;{other}"));
+        } else if !excluded.is_empty() {
             notes.push(crate::lang::tr_format!("Zijn dit echte hoogten? Lees alle waarden in met {line} NODATA=none", "Are these real heights? Keep all values with {line} NODATA=none"));
         }
         if zeros > 0 {
@@ -184,6 +191,9 @@ fn read_geotiff(mut bytes: Vec<u8>, empty: &mut EmptyCells, placed_beside: impl 
     let kept_as_half = matches!(data, DecodingResult::F16(_));
     let kept_as_single = matches!(data, DecodingResult::F32(_));
     empty.use_file_marker(nodata);
+    if kept_as_single {
+        empty.file_marker = empty.file_marker.map(|v| f64::from(v as f32));
+    }
     let v = geotiff::values(data)?;
     let [x0, y0, x1, y1] = bbox;
     let (cell, tall) = ((x1 - x0) / w as f64, (y1 - y0) / h as f64);
@@ -409,13 +419,29 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, nodata: Optio
             if !note.is_empty() {
                 result.push_str(&format!("\n{note}"));
             }
-            let has_terrain = || bridge::view_reader().and_then(|view| bridge::view_printed(&view))
-                .is_some_and(|entities| entities.iter().any(|(e, _)| crate::things::follow::terrain_input(e)));
-            if (nodata.is_some() || !empty.counts.is_empty()) && has_terrain() {
-                result.push_str(tr("\nEen bestaand terrein in deze tekening verandert niet vanzelf. Maak het opnieuw met de nieuwe hoogten.", "\nAn existing terrain in this drawing does not update automatically. Rebuild it with the new heights."));
+            if nodata.is_some() || !empty.counts.is_empty() {
+                replacement_advice(&mut result);
             }
             Ok(result)
         }
+    }
+}
+
+fn replacement_advice(result: &mut String) {
+    use crate::civiel::terrein::{terrain_status, TerrainGroups};
+    use ocs_plugin_api::host::codec::EntityType;
+    let Some(entities) = bridge::view_reader().and_then(|view| bridge::view_printed(&view)) else { return };
+    let faces: Vec<_> = entities.into_iter().map(|(e, _)| e).filter(|e| matches!(e, EntityType::Mesh(_) | EntityType::Face3D(_)) && terrain_status(e) == Some('B')).collect();
+    if faces.is_empty() {
+        return;
+    }
+    let doc = bridge::document_of(faces, &[]);
+    let groups = TerrainGroups::new(&doc);
+    let mut seen = BTreeSet::new();
+    for e in doc.model_space_entities().filter(|e| seen.insert(groups.delivery(e))) {
+        let handle = crate::civiel::api::handle_text(e.common().handle);
+        let name = crate::object_data::value(e, "terrein").unwrap_or(tr("Terrein", "Terrain"));
+        result.push_str(&crate::lang::tr_format!("\nKomt '{name}' ({handle}) uit dit bestand? Selecteer de nieuwe hoogtelijnen en vervang het oude terrein met >CIV_TIN BRON=SELECTIE VERVANGT={handle}", "\nIf '{name}' ({handle}) came from this file, select the new contours and replace the old terrain with >CIV_TIN BRON=SELECTIE VERVANGT={handle}"));
     }
 }
 
