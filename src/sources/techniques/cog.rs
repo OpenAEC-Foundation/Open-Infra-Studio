@@ -517,12 +517,17 @@ impl Technique for Reader {
         let sheet = match &files.locator {
             Locator::File(url) => {
                 let url = url.clone();
-                files.grids(server, &url)?.and_then(|grids| {
-                    if let Some(Grid::Cog(cog)) = grids.first() {
-                        pixels = Some(cog.georef.pixels.clone());
+                let mut grids = files.grids(server, &url)?;
+                if let Some(Grid::Cog(cog)) = grids.as_deref_mut().and_then(|grids| grids.first_mut()) {
+                    if cog.georef.pixels.colour() {
+                        let at = cog.georef.lattice;
+                        let x = at.x0 + at.w as f64 * at.dx / 2.0;
+                        let y = at.y1 - at.h as f64 * at.dy / 2.0;
+                        cog.picture([x - 16.0 * at.dx, y - 16.0 * at.dy, x + 16.0 * at.dx, y + 16.0 * at.dy], at.dx)?;
                     }
-                    grids.iter().map(Grid::extent).reduce(file::around_both)
-                })
+                    pixels = Some(cog.georef.pixels.clone());
+                }
+                grids.and_then(|grids| grids.iter().map(Grid::extent).reduce(file::around_both))
             }
             _ => None,
         };

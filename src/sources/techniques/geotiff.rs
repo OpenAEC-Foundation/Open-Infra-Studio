@@ -618,7 +618,7 @@ impl Cog {
         } else {
             (0, band)
         };
-        let (at, z) = self.window(bbox, level, first, f32::NAN, |cog, index, at| {
+        let (at, z) = self.window(bbox, level, first, None, f32::NAN, |cog, index, at| {
             let samples = match cog.unsigned(Tag::Compression) {
                 Some(LERC) => cog.own(index, at, level.samples).unwrap_or_else(|| Err("LERC".into()))?,
                 _ => match cog.decoder.read_chunk(index) {
@@ -635,14 +635,14 @@ impl Cog {
         self.georef.pixels.require_picture()?;
         let level = self.level(cell)?;
         let colours = colour::Colours::of(&mut self.decoder, level.image, self.georef.nodata)?;
-        let (at, pixels) = self.window(bbox, level, 0, [0; 4], |cog, index, at| {
+        let (at, pixels) = self.window(bbox, level, 0, Some(cell), [0; 4], |cog, index, at| {
             colours.tile(&mut cog.decoder, index, at)
         })?;
         let image = image::RgbaImage::from_raw(at.w as u32, at.h as u32, pixels.into_flattened()).ok_or("GeoTIFF")?;
         Ok((at, colours.checked(image)?))
     }
 
-    fn window<T: Copy>(&mut self, bbox: [f64; 4], level: Level, first: usize, empty: T, unpack: impl Fn(&mut Self, u32, (u64, u64)) -> Result<Vec<T>, String>) -> Result<(Lattice, Vec<T>), String> {
+    fn window<T: Copy>(&mut self, bbox: [f64; 4], level: Level, first: usize, picture_cell: Option<f64>, empty: T, unpack: impl Fn(&mut Self, u32, (u64, u64)) -> Result<Vec<T>, String>) -> Result<(Lattice, Vec<T>), String> {
         let l = level.lattice;
         let col = |x: f64| ((x - l.x0) / l.dx).floor();
         let row = |y: f64| ((l.y1 - y) / l.dy).floor();
@@ -652,19 +652,45 @@ impl Cog {
             return Ok((Lattice { w: 0, h: 0, ..l }, Vec::new()));
         }
         let (c1, r1) = (c1 as usize, r1 as usize);
-        let (w, h) = (c1 - c0 + 1, r1 - r0 + 1);
-        let at = Lattice { x0: l.x0 + c0 as f64 * l.dx, y1: l.y1 - r0 as f64 * l.dy, dx: l.dx, dy: l.dy, w, h };
-        let count = w.checked_mul(h).filter(|n| *n <= crate::gis::raster::MAX_TOTAL_PX as usize)
+        let (width, height) = (c1 - c0 + 1, r1 - r0 + 1);
+        let budget = crate::gis::raster::MAX_TOTAL_PX as usize;
+        let large = width.saturating_mul(height) > budget;
+        let samples = |n: usize, step: f64| match picture_cell {
+            Some(cell) if large && cell > step => ((n as f64 * step / cell).ceil() as usize).clamp(1, n),
+            _ => n,
+        };
+        let (w, h) = (samples(width, l.dx), samples(height, l.dy));
+        let at = Lattice { x0: l.x0 + c0 as f64 * l.dx, y1: l.y1 - r0 as f64 * l.dy, dx: l.dx * (width as f64 / w as f64), dy: l.dy * (height as f64 / h as f64), w, h };
+        let count = w.checked_mul(h).filter(|n| *n <= budget)
             .ok_or_else(|| tr("Te veel pixels in het bronbestand. Kies een kleiner gebied.", "Too many source pixels. Choose a smaller area."))?;
         let mut values_out = vec![empty; count];
         let (tw, th) = (level.tile.0 as usize, level.tile.1 as usize);
         let across = level.across as usize;
         let places = places(&mut self.decoder)?;
         let place = |index: usize| places.get(index).copied().ok_or_else(|| format!("GeoTIFF · {} {index}", tr("geen plaats voor tegel of strook", "no place for tile or strip")));
-        let needed = (r0 / th..=r1 / th).flat_map(|ty| (c0 / tw..=c1 / tw).map(move |tx| first + ty * across + tx)).map(place).collect::<Result<Vec<_>, _>>()?;
-        self.decoder.inner().load_all(needed).map_err(|e| e.to_string())?;
-        for ty in r0 / th..=r1 / th {
-            for tx in c0 / tw..=c1 / tw {
+        let output = |tile: usize, size: usize, start: usize, span: usize, n: usize| {
+            let edge = |i: usize| {
+                let offset = (i * size).saturating_sub(start).min(span);
+                (2 * n * offset).saturating_sub(span).div_ceil(2 * span)
+            };
+            edge(tile)..edge(tile + 1)
+        };
+        let sample = |i: usize, span: usize, n: usize| ((2 * i + 1) * span) / (2 * n);
+        let columns = (c0 / tw..=c1 / tw).map(|tx| (tx, output(tx, tw, c0, width, w))).filter(|(_, cols)| !cols.is_empty()).collect::<Vec<_>>();
+        let rows = (r0 / th..=r1 / th).map(|ty| (ty, output(ty, th, r0, height, h))).filter(|(_, rows)| !rows.is_empty());
+        let needed = |ty: usize| columns.iter().map(move |(tx, _)| place(first + ty * across + tx));
+        if !large {
+            self.decoder.inner().load_all(rows.clone().flat_map(|(ty, _)| needed(ty)).collect::<Result<_, _>>()?).map_err(|e| e.to_string())?;
+        }
+        for (ty, rows) in rows {
+            if large {
+                let bytes = self.decoder.inner();
+                if bytes.blocks.len() as u64 * BLOCK > 4 * ONE_REQUEST && bytes.blocks.len() as u64 * BLOCK < bytes.length {
+                    bytes.blocks.retain(|&block, _| block == 0);
+                }
+                bytes.load_all(needed(ty).collect::<Result<_, _>>()?).map_err(|e| e.to_string())?;
+            }
+            for &(tx, ref cols) in &columns {
                 let at = place(first + ty * across + tx)?;
                 if at.1 == 0 {
                     continue;
@@ -676,15 +702,15 @@ impl Cog {
                 if stride < cw as usize {
                     return Err(tr("GeoTIFF: onvolledige tegel", "GeoTIFF: incomplete tile").into());
                 }
-                for r in 0..ch as usize {
-                    let gr = ty * th + r;
-                    if gr < r0 || gr > r1 {
-                        continue;
-                    }
-                    for c in 0..cw as usize {
-                        let gc = tx * tw + c;
-                        if gc >= c0 && gc <= c1 {
-                            values_out[(gr - r0) * w + (gc - c0)] = pixels[r * stride + c];
+                for y in rows.clone() {
+                    let r = r0 + sample(y, height, h) - ty * th;
+                    if width == w {
+                        let from = r * stride + c0 + cols.start - tx * tw;
+                        values_out[y * w + cols.start..y * w + cols.end].copy_from_slice(&pixels[from..from + cols.len()]);
+                    } else {
+                        for x in cols.clone() {
+                            let c = c0 + sample(x, width, w) - tx * tw;
+                            values_out[y * w + x] = pixels[r * stride + c];
                         }
                     }
                 }
