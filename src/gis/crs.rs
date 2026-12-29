@@ -64,6 +64,7 @@ struct Crs {
     areas: &'static str,
     proj: &'static str,
     horizontal: &'static str,
+    vertical: Option<&'static str>,
     axes: &'static str,
     degrees_per_unit: f64,
     metres_per_height_unit: Option<f64>,
@@ -238,11 +239,11 @@ impl Table {
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
                     let three = *letter == "g3";
                     let metres_per_height_unit = if kind == Kind::Vertical { optional(unit) } else { three.then_some(1.0) };
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", vertical: None, axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
                 ["K", key, name, horizontal, vertical, areas, flag] => {
                     let metres_per_height_unit = table.crs.get(vertical).and_then(|v| v.metres_per_height_unit);
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, vertical: Some(vertical), axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -460,6 +461,22 @@ pub fn without_height(code: &str) -> String {
         Some((_, crs)) if matches!(crs.kind, Kind::Compound) => crs.horizontal.to_owned(),
         _ => normalize(code),
     }
+}
+
+pub(crate) fn vertical_part(code: &str) -> Option<&'static str> {
+    find(code)?.1.vertical
+}
+
+pub fn is_above_the_ellipsoid(code: &str) -> bool {
+    find(code).is_some_and(|(_, crs)| crs.three)
+}
+
+pub fn above_the_ellipsoid(code: &str) -> Option<String> {
+    let name = known(code).filter(|_| is_above_the_ellipsoid(code))?.name;
+    Some(crate::lang::tr_format!(
+        "De hoogten in {name} tellen vanaf de ellipsoïde, niet vanaf zeeniveau. Ze zijn overgenomen zoals ze in het bestand staan en kunnen tientallen meters schelen met NAP of een ander landelijk hoogtestelsel.",
+        "The heights in {name} count from the ellipsoid, not from sea level. They were taken as they stand in the file and can be tens of metres off from a national height system."
+    ))
 }
 
 pub fn builtin_list() -> Vec<CrsInfo> {

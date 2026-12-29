@@ -897,7 +897,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 complete &= delivery.complete;
                 without_position.extend(delivery.identifiers_without_position().cloned());
                 nameless_without_position |= delivery.has_nameless_rows_without_position();
-                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
+                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.heights_disagree()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
                     }

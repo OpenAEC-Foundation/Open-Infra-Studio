@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use ocs_plugin_api::host::codec::EntityType;
 use uuid::Uuid;
 
+use super::body;
+use super::follow;
 use super::kinds::Kinds;
 use super::place;
 use super::record::{self, Read, Record};
@@ -52,7 +54,7 @@ impl Placement<'_> {
             return false;
         }
         let own = self.own();
-        let Some(placed) = plan::placed_of(&own) else { return own.is_empty() };
+        let Some(placed) = plan::placed_of(&own) else { return own.is_empty() && !self.views.iter().all(|v| body::is_body(v)) };
         let reshaped = || own.iter().find_map(|(_, _, e)| match record::of(e)? {
             Read::Thing(r) => Some(r.fp),
             _ => None,
@@ -74,7 +76,29 @@ pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSe
             }
         }
     }
-    placements.into_iter().filter(|(_, p)| p.left_behind()).map(|(thing, _)| thing).collect()
+    let inherited = lent_to_copies(&mut placements);
+    placements.into_iter().filter(|(_, p)| p.left_behind()).map(|(thing, _)| thing).chain(inherited).collect()
+}
+
+fn lent_to_copies(placements: &mut HashMap<Uuid, Placement>) -> BTreeSet<Uuid> {
+    let shapeless: HashSet<Uuid> = placements.iter().filter(|(_, p)| p.parts.is_empty()).map(|(thing, _)| *thing).collect();
+    let as_copy = |thing: Uuid, e: &EntityType| Some(identity::copy_of(thing, e.common().handle)).filter(|copy| shapeless.contains(copy));
+    let lent: Vec<Uuid> = placements.iter().filter(|_| !shapeless.is_empty()).filter(|(thing, p)| p.parts.iter().any(|(.., e)| as_copy(**thing, e).is_some())).map(|(thing, _)| *thing).collect();
+    let mut inherited = BTreeSet::new();
+    for thing in lent {
+        let shapes = placements.get_mut(&thing).map(|p| p.parts.iter().map(|(.., e)| *e).collect()).unwrap_or_default();
+        let (own, copies) = follow::instances(thing, shapes);
+        for copy in own.iter().filter_map(|e| as_copy(thing, e)) {
+            placements.remove(&copy);
+            inherited.insert(thing);
+        }
+        for (copy, parts) in copies {
+            if let Some(placement) = placements.get_mut(&copy) {
+                placement.parts = parts;
+            }
+        }
+    }
+    inherited
 }
 
 pub struct Dotted {

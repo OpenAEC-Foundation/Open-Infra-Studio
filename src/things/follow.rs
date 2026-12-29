@@ -444,6 +444,11 @@ impl Index {
     fn shapes(&self, thing: &Uuid) -> impl Iterator<Item = Handle> + '_ {
         self.by.get(thing).into_iter().flatten().copied().filter(|h| self.of.get(h).is_some_and(|(_, view)| !view))
     }
+
+    fn views_of_copies(&self, thing: &Uuid) -> impl Iterator<Item = Handle> + '_ {
+        let thing = *thing;
+        self.shapes(&thing).filter_map(move |h| self.by.get(&crate::identity::copy_of(thing, h))).flatten().copied().collect::<Vec<_>>().into_iter()
+    }
 }
 
 static TABS: LazyLock<Mutex<HashMap<u64, Tab>>> = LazyLock::new(Default::default);
@@ -1027,7 +1032,9 @@ pub fn reindex(entities: &[EntityType]) {
     }
 }
 
-fn instances(thing: Uuid, shapes: Vec<&EntityType>) -> (Vec<&EntityType>, Vec<(Uuid, Vec<(u32, Option<Ring>, EntityType)>)>) {
+type Parts<'a> = Vec<(u32, Option<Ring>, &'a EntityType)>;
+
+pub(super) fn instances(thing: Uuid, shapes: Vec<&EntityType>) -> (Vec<&EntityType>, Vec<(Uuid, Parts<'_>)>) {
     let mut seen = HashSet::new();
     if shapes.iter().all(|e| crate::identity::part_of(e).is_none_or(|(_, part)| seen.insert(part))) {
         return (shapes, Vec::new());
@@ -1038,13 +1045,13 @@ fn instances(thing: Uuid, shapes: Vec<&EntityType>) -> (Vec<&EntityType>, Vec<(U
     }
     let ids = crate::identity::Identities::read(&doc, Uuid::nil());
     let mut own = Vec::new();
-    let mut copies: BTreeMap<Uuid, Vec<(u32, Option<Ring>, EntityType)>> = BTreeMap::new();
+    let mut copies: BTreeMap<Uuid, Parts> = BTreeMap::new();
     for e in shapes {
         let id = ids.get(e.common().handle);
         if id.object == thing {
             own.push(e);
         } else {
-            copies.entry(id.object).or_default().push((id.part, crate::identity::ring_of(e), e.clone()));
+            copies.entry(id.object).or_default().push((id.part, crate::identity::ring_of(e), e));
         }
     }
     for parts in copies.values_mut() {
@@ -1057,7 +1064,7 @@ fn originals_of(index: &Index, copies: &HashSet<Uuid>) -> Vec<Uuid> {
     if copies.is_empty() {
         return Vec::new();
     }
-    let lends = |thing: &Uuid| index.shapes(thing).any(|h| copies.contains(&crate::identity::derive(*thing, &format!("{:X}", h.value()))));
+    let lends = |thing: &Uuid| index.shapes(thing).any(|h| copies.contains(&crate::identity::copy_of(*thing, h)));
     index.by.keys().filter(|thing| lends(thing)).copied().collect()
 }
 
@@ -1620,6 +1627,11 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         let mut tabs = TABS.lock().unwrap();
         let Some(t) = tabs.get_mut(&tab) else { return Ok(None) };
         let Some(index) = t.index.as_mut() else { return Ok(None) };
+        let shapeless = behind.things.iter().filter(|thing| index.shapes(thing).next().is_none()).copied().collect();
+        for original in originals_of(index, &shapeless) {
+            index.shapes(&original).for_each(|h| drop(due.remove(&crate::identity::copy_of(original, h))));
+            due.insert(original);
+        }
         for h in &deleted {
             if let Some(id) = index.in_view.get(h).copied().filter(|id| setup.views.iter().any(|v| !v.frozen && v.id == *id)) {
                 t.removed.detached.insert(*h, id);
@@ -1670,7 +1682,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             }
         }
         for thing in &due {
-            wanted.extend(index.by.get(thing).into_iter().flatten().filter(|h| !drawn.contains_key(h)).copied());
+            wanted.extend(index.by.get(thing).into_iter().flatten().copied().chain(index.views_of_copies(thing)).filter(|h| !drawn.contains_key(h)));
         }
         for thing in labelled.difference(&due) {
             wanted.extend(index.shapes(thing).filter(|h| !drawn.contains_key(h)));
@@ -1714,12 +1726,12 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         }
     }
     let views_changed: HashSet<Handle> = changed.iter().filter(|h| drawn.get(h).is_some_and(|e| crate::identity::view_of(e).is_some())).copied().collect();
-    let mut handles: BTreeMap<Uuid, Vec<Handle>> = BTreeMap::new();
+    let mut handles: BTreeMap<Uuid, (Vec<Handle>, Vec<Handle>)> = BTreeMap::new();
     {
         let tabs = TABS.lock().unwrap();
         let Some(index) = tabs.get(&tab).and_then(|t| t.index.as_ref()) else { return Ok(None) };
         for thing in &due {
-            handles.insert(*thing, index.by.get(thing).into_iter().flatten().copied().collect());
+            handles.insert(*thing, (index.by.get(thing).into_iter().flatten().copied().collect(), index.views_of_copies(thing).collect()));
         }
     }
     let read_ms = started.elapsed().as_millis() as u64;
@@ -1732,11 +1744,20 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     let mut followed = 0usize;
     let mut handed = Vec::new();
     let mut kind_unknown = false;
-    for (thing, hs) in &handles {
+    for (thing, (hs, of_copies)) in &handles {
         let entities: Vec<&EntityType> = hs.iter().filter_map(|h| drawn.get(h)).filter(|e| thing_of(e).is_some_and(|(t, _)| t == *thing)).collect();
         let (own, copies) = instances(*thing, entities.iter().filter(|e| crate::identity::view_of(e).is_none()).copied().collect());
         let mut shown: Vec<EntityType> = entities.iter().filter(|e| plan_view(e)).map(|e| (*e).clone()).collect();
+        let shown_as = |copy: Uuid| of_copies.iter().filter_map(|h| drawn.get(h)).filter(|e| plan_view(e) && thing_of(e).is_some_and(|(of, _)| of == copy)).cloned().collect::<Vec<EntityType>>();
         for (copy, parts) in copies.iter().filter(|_| !setup.frozen) {
+            let theirs = shown_as(*copy);
+            if let Some((r, kind)) = parts.iter().find_map(|(.., e)| if let Some(Read::Thing(r)) = record::of(e) { Some(r) } else { None }).filter(|_| !theirs.is_empty()).and_then(|r| setup.kinds.get(&r.kind).map(|kind| (r, kind))) {
+                let f = views::plan::follow(kind, &looks, *copy, place::status_of(&r), &|n| r.value(kind, n), parts, &theirs, &|h| catching_up || views_changed.contains(&h));
+                update.extend(f.update);
+                add.extend(f.add);
+                remove.extend(f.remove);
+                layers.extend(f.layers);
+            }
             let Some(placed) = views::plan::placed_of(parts) else { continue };
             let all = shown.clone();
             shown.retain(|v| {
@@ -1746,6 +1767,12 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
                 }
                 !gone
             });
+        }
+        let mut inherited: Vec<EntityType> = own.iter().filter(|_| !setup.frozen).flat_map(|e| shown_as(crate::identity::copy_of(*thing, e.common().handle))).collect();
+        if !inherited.is_empty() {
+            inherited.iter_mut().for_each(|v| crate::identity::renamed(v, *thing));
+            remove.extend(shown.iter().map(|v| v.common().handle));
+            shown.clone_from(&inherited);
         }
         let mut parts: BTreeMap<u32, &EntityType> = BTreeMap::new();
         let mut fragments = false;
@@ -1764,7 +1791,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         if parts.is_empty() {
             kind_unknown = true;
             if !setup.frozen {
-                remove.extend(shown.iter().map(|v| v.common().handle));
+                remove.extend(shown.iter().filter(|v| !(catching_up && super::body::is_body(v))).map(|v| v.common().handle));
             }
             continue;
         }
@@ -1780,7 +1807,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             for (_, pieces) in &copies {
                 if pieces.len() == parts.len() && pieces.iter().all(|(.., e)| crate::identity::copied_from(e).is_none()) {
                     update.extend(pieces.iter().map(|(.., e)| {
-                        let mut e = e.clone();
+                        let mut e = (*e).clone();
                         crate::identity::mark_copied(&mut e, *thing);
                         e
                     }));
@@ -1813,6 +1840,8 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         if !f.is_empty() {
             followed += 1;
         }
+        inherited.retain(|v| !f.remove.contains(&v.common().handle) && f.update.iter().all(|e| e.common().handle != v.common().handle));
+        update.extend(inherited);
         if restoring {
             let mut replaced: HashSet<_> = f.remove.into_iter().collect();
             replaced.extend(f.update.iter().map(|e| e.common().handle));

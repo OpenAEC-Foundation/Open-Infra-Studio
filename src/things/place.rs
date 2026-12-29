@@ -622,6 +622,15 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(both) = delivery.two_shapes() {
             report["two_shapes"] = json!(both);
         }
+        if let Some(twice) = delivery.told_twice() {
+            report["told_twice"] = json!(twice);
+        }
+        if let Some(disagree) = delivery.heights_disagree() {
+            report["heights_disagree"] = json!(disagree);
+        }
+        if let Some(missing) = delivery.not_listed() {
+            report["not_listed"] = json!(missing);
+        }
         if let Some(filed) = delivery.filed_in_one_square() {
             report["filed_in_one_square"] = json!(filed);
         }
@@ -1260,7 +1269,7 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     let without_area = || layers().flat_map(|l| l["without_area"].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["earlier_companion", "code_page_assumed", "without_position", "two_shapes", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
+    distinct(["earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {

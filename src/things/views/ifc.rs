@@ -49,7 +49,7 @@ pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, models: &Model
         shapes.sort_by_key(|(part, e)| (*part, e.common().handle.value()));
         let stored = shapes.first().and_then(|(_, e)| crate::identity::stored_id(e)).unwrap_or(id);
         let outline: Vec<_> = shapes.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), *e)).collect();
-        let model = models.standing_on(&stored, super::plan::placed_of(&outline).as_ref());
+        let model = models.standing_on(&id, &stored, super::plan::placed_of(&outline).as_ref());
         things.push(Thing { id, record, shapes: shapes.into_iter().map(|(_, e)| e).collect(), model });
     }
     (things, unread)

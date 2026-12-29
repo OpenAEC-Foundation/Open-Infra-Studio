@@ -91,7 +91,11 @@ impl Body {
     pub fn gone_along(&self, stood: &[Placed], stands: &Placed) -> Option<Body> {
         let now = Pose::of_outline(stands)?;
         let motion = stood.iter().find_map(|placed| Pose::of_outline(placed)?.motion(now))?;
-        self.placed(&|x, y| Ok(motion.of([x, y])), 1.0).ok()
+        let mut body = self.placed(&|x, y| Ok(motion.of([x, y])), 1.0).ok()?;
+        if motion.mirror.is_some() {
+            body.faces.iter_mut().flat_map(|(_, rings)| rings).for_each(|ring| ring.reverse());
+        }
+        Some(body)
     }
 
     pub fn stands_as(&self, shown: &[EntityType]) -> bool {
@@ -260,10 +264,10 @@ impl<'a> Models<'a> {
         Models(found)
     }
 
-    pub fn standing_on(&self, stored: &Uuid, placed: Option<&Placed>) -> Option<Model> {
-        let bodies = self.0.get(stored)?;
+    pub fn standing_on(&self, own: &Uuid, stored: &Uuid, placed: Option<&Placed>) -> Option<Model> {
+        let bodies = |thing: &Uuid| self.0.get(thing).into_iter().flatten().copied();
         let placed = placed?;
-        let mut here = bodies.iter().copied().filter(|e| !left_behind(e, placed)).peekable();
+        let mut here = bodies(own).chain(bodies(stored).filter(|_| own != stored)).filter(|e| !left_behind(e, placed)).peekable();
         let drawn_as = identity::view_record_of(here.peek()?);
         Model::of(here.filter(|e| identity::view_record_of(e) == drawn_as))
     }
@@ -300,7 +304,10 @@ impl Pose {
 
     fn of_mesh(e: &EntityType) -> Option<Pose> {
         let EntityType::Mesh(mesh) = e else { return None };
-        Pose::of(&mesh.vertices.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>(), 0.0)
+        let points: Vec<XY> = mesh.vertices.iter().map(|v| [v.x, v.y]).collect();
+        let flat = Pose::of(&points, 0.0)?;
+        let aside = |p: &XY| turned(&[flat.from, flat.to, *p]) / apart(flat.from, flat.to);
+        Some(Pose { size: points.iter().map(aside).find(|off| off.abs() > HARDLY).map_or(0.0, f64::signum), ..flat })
     }
 
     fn told(self) -> String {
@@ -316,15 +323,17 @@ impl Pose {
 
     fn motion(self, now: Pose) -> Option<Motion> {
         let same_length = (apart(self.from, self.to) - apart(now.from, now.to)).abs() <= HARDLY;
-        let same_size = (self.size - now.size).abs() <= HARDLY.max(self.size.abs() * 1e-6);
+        let same_size = self.size * now.size == 0.0 || (self.size.abs() - now.size.abs()).abs() <= HARDLY.max(self.size.abs() * 1e-6);
         let heading = |p: Pose| (p.to[1] - p.from[1]).atan2(p.to[0] - p.from[0]);
-        (same_length && same_size).then(|| Motion { from: self.from, turn: heading(now) - heading(self), to: now.from })
+        let mirror = (self.size * now.size < 0.0).then(|| heading(self));
+        (same_length && same_size).then(|| Motion { from: self.from, mirror, turn: heading(now) - heading(self), to: now.from })
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Motion {
     from: XY,
+    mirror: Option<f64>,
     turn: f64,
     to: XY,
 }
@@ -332,12 +341,16 @@ struct Motion {
 impl Motion {
     fn of(self, p: XY) -> XY {
         let (sin, cos) = self.turn.sin_cos();
-        let (dx, dy) = (p[0] - self.from[0], p[1] - self.from[1]);
+        let [dx, dy] = self.mirror.map_or([p[0] - self.from[0], p[1] - self.from[1]], |axis| {
+            let (sin, cos) = (2.0 * axis).sin_cos();
+            let (dx, dy) = (p[0] - self.from[0], p[1] - self.from[1]);
+            [dx * cos + dy * sin, dx * sin - dy * cos]
+        });
         [self.to[0] + dx * cos - dy * sin, self.to[1] + dx * sin + dy * cos]
     }
 
     fn back(self) -> Motion {
-        Motion { from: self.to, turn: -self.turn, to: self.from }
+        Motion { from: self.to, mirror: self.mirror.map(|axis| axis + self.turn), turn: -self.turn, to: self.from }
     }
 }
 
@@ -354,11 +367,12 @@ fn travelled(e: &EntityType, placed: &Placed) -> Option<Travelled> {
 
 fn end_at_the_same(t: &Travelled) -> Option<bool> {
     let (mesh, outline) = t.mesh.zip(t.outline)?;
-    Some([t.stood.from, t.stood.to].into_iter().all(|p| apart(mesh.of(p), outline.of(p)) <= HARDLY))
+    let faces_alike = t.stood.size == 0.0 || mesh.mirror.is_some() == outline.mirror.is_some();
+    Some(faces_alike && [t.stood.from, t.stood.to].into_iter().all(|p| apart(mesh.of(p), outline.of(p)) <= HARDLY))
 }
 
 fn at_rest(t: &Travelled) -> bool {
-    let stays = |motion: Motion| [t.stood.from, t.stood.to].into_iter().all(|p| apart(motion.of(p), p) <= HARDLY);
+    let stays = |motion: Motion| motion.mirror.is_none() && [t.stood.from, t.stood.to].into_iter().all(|p| apart(motion.of(p), p) <= HARDLY);
     t.outline.is_some_and(stays) && t.mesh.is_some_and(stays)
 }
 
@@ -389,6 +403,9 @@ pub fn follow(e: &EntityType, placed: &Placed) -> Follow {
         for v in &mut m.vertices {
             let [x, y] = outline.of(mesh.back().of([v.x, v.y]));
             (v.x, v.y) = (x, y);
+        }
+        if outline.mirror.is_some() != mesh.mirror.is_some() {
+            m.faces.iter_mut().for_each(|face| face.vertices.reverse());
         }
     }
     for (key, pose) in [(POSE, Pose::of_mesh(&moved)), (STANDS_ON, Pose::of_outline(placed))] {
@@ -431,6 +448,11 @@ mod tests {
         cut[0].sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
         assert_eq!(cut, [[[5.0, 1.0], [5.0, 8.0], [10.0, 8.0]]]);
         assert!(matches!(follow(roof, &outline(&|[x, y]| [x * 1.5, y])), Follow::NoLongerFits));
-        assert!(matches!(follow(roof, &outline(&|[x, y]| [-x, y])), Follow::NoLongerFits));
+        let across = |[x, y]: XY| [-x, y];
+        let Follow::Moves(mirrored) = follow(roof, &outline(&across)) else { panic!("does not follow a mirrored outline") };
+        assert_eq!(corners(&mirrored), std::collections::BTreeSet::from([[0, 0, 8000], [-10_000, 0, 8000], [-10_000, 5000, 8000], [0, 5000, 8000]]));
+        let looks_up = |e: &EntityType| triangles(e).into_iter().all(|[a, b, c]| (b[0] - a[0]) * (c[1] - a[1]) > (b[1] - a[1]) * (c[0] - a[0]));
+        assert!(looks_up(roof) && looks_up(&mirrored));
+        assert!(matches!(follow(&mirrored, &outline(&across)), Follow::Stays));
     }
 }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
+use crate::datum::Datum;
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::secret::Secret;
 use crate::gis::{downloads, globe, http, vector};
@@ -201,9 +202,18 @@ pub enum Note {
         nameless: u64,
     },
     TwoShapes { objects: Vec<String> },
+    ToldTwice { objects: Vec<ToldTwice> },
+    NotListed { files: Vec<String> },
+    HeightsDisagree { form: String, file: String },
     FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ToldTwice {
+    pub number: String,
+    pub taken_from: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -323,6 +333,34 @@ impl Delivery {
                 objects.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})")))),
             _ => None,
         })
+    }
+
+    pub fn told_twice(&self) -> Option<String> {
+        let objects = self.notes.iter().find_map(|note| if let Note::ToldTwice { objects } = note { Some(objects) } else { None })?;
+        let named: Vec<String> = objects.iter().map(|told| format!("{} ({})", told.number.replace('\u{1f}', "/"), told.taken_from)).collect();
+        Some(format!("{} {}.",
+            tr("De leverancier levert hetzelfde object in twee bestanden, niet precies gelijk. Geplaatst is dat uit het bestand dat op naam het eerst komt:", "The supplier delivers the same object in two files, not quite alike. Placed is the one from the file that comes first by name:"),
+            meaning::some_of(&named, named.len())))
+    }
+
+    pub fn heights_disagree(&self) -> Option<String> {
+        let (form, file) = self.notes.iter().find_map(|note| if let Note::HeightsDisagree { form, file } = note { Some((form, file)) } else { None })?;
+        let called = |code: &str| {
+            let name = crs::known(code).map_or_else(|| code.to_owned(), |known| format!("{} ({})", known.name, known.code));
+            if crs::is_above_the_ellipsoid(code) { format!("{name}, {}", tr("boven de ellipsoïde", "above the ellipsoid")) } else { name }
+        };
+        Some(tr_format!(
+            "Volgens het formulier staan de hoogten in {}, volgens het bestand in {}. Een van de twee klopt niet. De hoogten zijn niet omgerekend en staan in de tekening zoals het formulier ze noemt.",
+            "The form says the heights are in {}, the file says {}. One of the two is wrong. The heights were not converted and stand in the drawing as the form names them.",
+            called(form), called(file)
+        ))
+    }
+
+    pub fn not_listed(&self) -> Option<String> {
+        let files = self.notes.iter().find_map(|note| if let Note::NotListed { files } = note { Some(files) } else { None })?;
+        Some(format!("{} {}.",
+            tr("Een deel van dit gebied ligt in een vierkant dat niet in de index van de leverancier staat; wat daar staat, ontbreekt:", "Part of this area lies in a square that the supplier's index does not list; what stands there is missing:"),
+            meaning::some_of(files, files.len())))
     }
 
     pub fn filed_in_one_square(&self) -> Option<String> {
@@ -1046,8 +1084,18 @@ impl<'a> Server<'a> {
     }
 
     pub fn number_of(&self, feature: &Json) -> Option<String> {
-        let parts: Option<Vec<String>> = self.numbered_by().iter().map(|f| meaning::text(&feature["properties"][f])).collect();
+        let value = |field: &String| meaning::text(if field == form::OWN_ID { &feature["id"] } else { &feature["properties"][field] });
+        let parts: Option<Vec<String>> = self.numbered_by().iter().map(value).collect();
         parts.filter(|parts| !parts.is_empty()).map(|parts| parts.join("\u{1f}"))
+    }
+
+    pub fn height_systems(&self) -> BTreeSet<String> {
+        let stated = self.form.meaning(&self.layer.name).into_iter().flat_map(|meaning| meaning.properties.values()).filter_map(|property| property.datum.as_deref());
+        stated.filter_map(|datum| Datum::written(datum)?.code()).map(|code| format!("EPSG:{code}")).collect()
+    }
+
+    pub fn numbers_by_own_id(&self) -> bool {
+        self.numbered_by().iter().any(|field| field == form::OWN_ID)
     }
 
     fn known_as(&self, feature: &Json) -> String {

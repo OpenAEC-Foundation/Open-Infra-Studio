@@ -452,7 +452,7 @@ pub fn handed_over(view: &EntityType, to: Uuid, placed: &Placed) -> EntityType {
     n
 }
 
-pub fn follow(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value: &dyn Fn(&str) -> Value, shapes: &[(u32, Option<Ring>, EntityType)], shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
+pub fn follow<E: std::borrow::Borrow<EntityType>>(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value: &dyn Fn(&str) -> Value, shapes: &[(u32, Option<Ring>, E)], shown: &[EntityType], together: &dyn Fn(Handle) -> bool) -> Followed {
     follow_placed(kind, looks, id, status, value, placed_of(shapes).as_ref(), shown, together)
 }
 

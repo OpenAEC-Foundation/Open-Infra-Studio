@@ -356,7 +356,7 @@ impl Identities {
             }
             for (n, run) in split.into_iter().enumerate() {
                 let first = n == 0;
-                let object = if first { id } else { derive(id, &handle_text(run[0].0)) };
+                let object = if first { id } else { copy_of(id, run[0].0) };
                 let at = instances.len();
                 for &(h, part, own) in &run {
                     let state = match (first, own) {
@@ -464,6 +464,10 @@ fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 fn derived(drawing: Uuid, h: Handle) -> Identity {
     Identity { object: derive(drawing, &handle_text(h)), part: 0, state: State::Derived }
+}
+
+pub(crate) fn copy_of(object: Uuid, first: Handle) -> Uuid {
+    derive(object, &handle_text(first))
 }
 
 fn handle_text(h: Handle) -> String {

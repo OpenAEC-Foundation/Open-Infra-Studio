@@ -477,7 +477,7 @@ pub fn with_their_models(doc: &CadDocument) -> Vec<Shown> {
     let mut shown = things(doc);
     for s in &mut shown {
         if let Geometry::Areas(polygons) = &s.geometry {
-            s.model = models.standing_on(&s.stored, Some(&plan::Placed::Areas(polygons.clone()))).map(Arc::new);
+            s.model = models.standing_on(&s.id, &s.stored, Some(&plan::Placed::Areas(polygons.clone()))).map(Arc::new);
         }
     }
     shown

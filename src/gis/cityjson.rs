@@ -26,6 +26,10 @@ struct Doc<'a> {
 }
 
 pub(crate) fn crs_of(text: &str) -> super::files::Statement {
+    Ok(system_of(text)?.map(|c| super::crs::without_height(&c)))
+}
+
+pub(crate) fn system_of(text: &str) -> super::files::Statement {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Header {
@@ -36,17 +40,16 @@ pub(crate) fn crs_of(text: &str) -> super::files::Statement {
     }
     let mut reader = serde_json::Deserializer::from_str(text);
     let header = Header::deserialize(&mut reader).map_err(|_| super::files::Unresolved::named(None, None))?;
-    let code = if let Some(reference) = header.metadata.get("referenceSystem") {
-        super::files::named_system(reference.as_str().unwrap_or_default())?
+    if let Some(reference) = header.metadata.get("referenceSystem") {
+        super::files::named_system(reference.as_str().unwrap_or_default())
     } else if let Some(reference) = header.reference {
-        super::files::named_system(&reference)?
+        super::files::named_system(&reference)
     } else if let Some(epsg) = header.metadata.get("epsg").or_else(|| (!header.epsg.is_null()).then_some(&header.epsg)) {
         let number = epsg.as_str().map(str::to_owned).unwrap_or_else(|| epsg.to_string());
-        super::files::named_system(&format!("EPSG:{number}"))?
+        super::files::named_system(&format!("EPSG:{number}"))
     } else {
-        None
-    };
-    Ok(code.map(|c| super::crs::without_height(&c)))
+        Ok(None)
+    }
 }
 
 fn part_of(t: &str) -> Part {

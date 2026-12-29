@@ -17,7 +17,7 @@ use crate::gis::http::{self, Standing};
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::tr;
-use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, flat};
+use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, ToldTwice, flat};
 use crate::sources::form::{AxisOrder, Filter};
 use crate::sources::find::{is_not_there_yet, Finder, Found, Patience};
 use crate::sources::techniques::listing;
@@ -696,6 +696,7 @@ struct Opened {
     source: Source,
     crs: Option<String>,
     north_first: bool,
+    heights: Option<String>,
 }
 
 fn whole(path: &Path, size: u64) -> Result<String, String> {
@@ -706,6 +707,10 @@ fn whole(path: &Path, size: u64) -> Result<String, String> {
     Ok(http::decode_text(std::fs::read(path).map_err(fault)?))
 }
 
+fn height_system(code: &str) -> Option<String> {
+    crs::vertical_part(code).or_else(|| crs::is_above_the_ellipsoid(code).then_some(code)).map(str::to_owned)
+}
+
 fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
     let form_crs = server.form.crs.as_deref();
     let ext = kind_of(&layer.path);
@@ -714,7 +719,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         Some(code) => Ok(Some(code.to_owned())),
         None => statement.map_err(|said| files::unread_warning(&layer.name, &said)),
     };
-    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false });
+    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false, heights: None });
     match (ext.as_str(), &layer.table) {
         ("gpkg", Some(table)) => {
             let db = rusqlite::Connection::open_with_flags(&layer.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("GeoPackage: {e}"))?;
@@ -751,18 +756,19 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         (CITYGML | CITYJSON, _) => {
             let text = whole(&layer.path, size)?;
             let (read, stated) = if ext == CITYGML {
-                let stated = citygml::crs_of(&text);
+                let stated = files::xml_system(&text);
                 let as_the_file_says = stated.as_ref().ok().filter(|_| server.form.axis_order == AxisOrder::Auto);
                 let latitude_first = as_the_file_says.and_then(|(code, north)| citygml::latitude_first(code.as_deref(), *north));
                 (citygml::wholes(&text, latitude_first)?, stated.map(|(code, _)| code))
             } else {
-                (cityjson::wholes(&text)?, cityjson::crs_of(&text))
+                (cityjson::wholes(&text)?, cityjson::system_of(&text))
             };
             let unread = read.unread as u64;
             let north_first = server.north_first(false);
-            let crs = system(stated)?;
+            let heights = stated.as_ref().ok().and_then(|code| height_system(code.as_deref()?));
+            let crs = system(stated.map(|code| code.map(|code| crs::without_height(&code))))?;
             let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
-            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first })
+            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -771,7 +777,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let code = system(stated.map(|(code, _)| code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read(&text, &metres, server.shape())?;
-            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first })
+            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None })
         }
         _ => {
             let data = match ext.as_str() {
@@ -1544,6 +1550,17 @@ impl<'a> Delivered<'a> {
     }
 }
 
+struct Told {
+    file: usize,
+    shape: u64,
+    stands: Option<[f64; 4]>,
+}
+
+fn mostly_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
+    let size = |e: [f64; 4]| (e[2] - e[0]).max(0.0) * (e[3] - e[1]).max(0.0);
+    size([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]) > size(a).min(size(b)) / 2.0
+}
+
 pub(super) struct Several<'a> {
     parts: Vec<Delivered<'a>>,
     crs: String,
@@ -1551,10 +1568,12 @@ pub(super) struct Several<'a> {
     server: &'a Server<'a>,
     listed: bool,
     left_out: Vec<Short>,
-    told: HashMap<String, Vec<(usize, u64)>>,
+    told: HashMap<String, Vec<Told>>,
     two_shapes: BTreeSet<String>,
+    told_twice: BTreeMap<String, String>,
     dropped: usize,
     beside: Option<Note>,
+    not_listed: Vec<String>,
 }
 
 #[derive(Default)]
@@ -1590,7 +1609,7 @@ fn together<'a>(server: &'a Server<'a>, parts: Vec<Delivered<'a>>) -> Result<Sev
     if parts.iter().any(|p| p.session().north_first() != parts[0].session().north_first()) {
         return Err(tr("de bestanden in dit gebied hebben hun assen niet allemaal in dezelfde volgorde", "the files in this area do not all have their axes in the same order").into());
     }
-    Ok(Several { parts, crs, whole: false, server, listed: false, left_out: Vec::new(), told: HashMap::new(), two_shapes: BTreeSet::new(), dropped: 0, beside: None })
+    Ok(Several { parts, crs, whole: false, server, listed: false, left_out: Vec::new(), told: HashMap::new(), two_shapes: BTreeSet::new(), told_twice: BTreeMap::new(), dropped: 0, beside: None, not_listed: Vec::new() })
 }
 
 impl<'a> Gathered<'a> {
@@ -1610,7 +1629,8 @@ impl<'a> Gathered<'a> {
         }
     }
 
-    fn together(self, server: &'a Server<'a>) -> Result<Several<'a>, Fault> {
+    fn together(mut self, server: &'a Server<'a>) -> Result<Several<'a>, Fault> {
+        self.parts.sort_by_key(Delivered::called);
         if self.parts.is_empty() {
             return Err(self.left_out.into_iter().next().map_or_else(names_no_file, |short| match short {
                 Short::Without { file, error } => error.told(|says| if says.contains(&file) { says.to_owned() } else { format!("{file} · {says}") }),
@@ -1639,6 +1659,7 @@ impl<'a> Several<'a> {
         let mut asked: BTreeSet<String> = BTreeSet::new();
         let mut absent = Vec::new();
         let mut files = std::mem::take(&mut grid.here);
+        let not_listed = grid.files.not_listed();
         loop {
             let is_here = asked.is_empty();
             for Found { url, square, .. } in files.into_iter().filter(|file| asked.insert(file.url.clone())).collect::<Vec<_>>() {
@@ -1655,32 +1676,39 @@ impl<'a> Several<'a> {
                 }
             }
             if read.parts.is_empty() || filed.is_cut_at_the_edge() {
-                return read.together(server);
+                return Ok(Several { not_listed, ..read.together(server)? });
             }
             let reach = filed.reach(LONGER_IS_RARE_METRES / metres);
             files = grid.files.places(server, filed.around(grid.area, reach))?.into_iter().filter(|file| !asked.contains(&file.url)).collect();
             let too_many = asked.len() + files.len() > MOST_FILES;
             if files.is_empty() || too_many {
                 let beside = Some(Note::FiledInOneSquare { looked_metres: reach[0].max(reach[1]) * metres, absent, too_many });
-                return Ok(Several { beside, ..read.together(server)? });
+                return Ok(Several { beside, not_listed, ..read.together(server)? });
             }
         }
     }
 
     fn is_told_elsewhere(&mut self, file: usize, feature: &Json) -> bool {
         let Some(number) = self.server.number_of(feature) else { return false };
+        let body = &feature[city::BODY];
         let mut shape = DefaultHasher::new();
         feature["geometry"].to_string().hash(&mut shape);
-        let shape = shape.finish();
+        body.to_string().hash(&mut shape);
+        let now = Told { file, shape: shape.finish(), stands: bounds(&feature["geometry"]).filter(|_| !body.is_null()) };
         let told = self.told.entry(number.clone()).or_default();
-        if told.iter().any(|(other, same)| *other != file && *same == shape) {
+        let elsewhere = || told.iter().filter(|other| other.file != file);
+        if elsewhere().any(|other| other.shape == now.shape) {
             self.dropped += 1;
             return true;
         }
-        if told.iter().any(|(other, _)| *other != file) {
+        if let Some(other) = elsewhere().find(|other| other.stands.zip(now.stands).is_some_and(|(a, b)| mostly_overlap(a, b))) {
+            self.told_twice.insert(number, self.parts[other.file].called());
+            return true;
+        }
+        if elsewhere().next().is_some() && !self.server.numbers_by_own_id() {
             self.two_shapes.insert(number);
         }
-        told.push((file, shape));
+        told.push(now);
         false
     }
 
@@ -1790,6 +1818,12 @@ impl Session for Several<'_> {
         }
         if !self.two_shapes.is_empty() {
             notes.push(Note::TwoShapes { objects: self.two_shapes.iter().cloned().collect() });
+        }
+        if !self.told_twice.is_empty() {
+            notes.push(Note::ToldTwice { objects: self.told_twice.iter().map(|(number, file)| ToldTwice { number: number.clone(), taken_from: file.clone() }).collect() });
+        }
+        if !self.not_listed.is_empty() {
+            notes.push(Note::NotListed { files: self.not_listed.clone() });
         }
         let mut read: Option<(Vec<String>, u64)> = None;
         for note in self.parts.iter().flat_map(|part| part.session().notes()) {
@@ -1919,6 +1953,10 @@ impl Session for Download<'_> {
             _ => None,
         };
         let nowhere = self.nowhere.note();
-        std::iter::once(copy.note()).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
+        let disagree = self.opening.opened.heights.as_ref().and_then(|file| {
+            let form = self.server.height_systems().into_iter().find(|form| crs::known_frame(form).zip(crs::known_frame(file)).is_some_and(|(form, file)| form != file))?;
+            Some(Note::HeightsDisagree { form, file: file.clone() })
+        });
+        std::iter::once(copy.note()).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }
