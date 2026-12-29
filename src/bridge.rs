@@ -19,7 +19,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{are_around_each_other, cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
@@ -2556,6 +2556,7 @@ fn finish_step() -> Result<(), String> {
     }
     if IMPORTED.take() {
         crate::quantity_table::follow();
+        crate::by_property::follow();
     }
     let due = CREDITS_DUE.take();
     if !due.is_empty() {
@@ -3101,6 +3102,16 @@ pub(crate) fn with_import_layers<R>(
     })
 }
 
+pub(crate) fn update_on_imported_layers(label: &str, entities: Vec<EntityType>) -> Result<(), String> {
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(entities.iter().map(|e| e.common().layer.clone()).collect::<BTreeSet<_>>())?;
+        if !layers.kept_locked.is_empty() {
+            return Err(layers.locked_by_hand());
+        }
+        entity_batches(entities, |some| update_entities(label, some).map(|_| ()))
+    })
+}
+
 fn with_layer_writes<R>(
     label: &str,
     auto_lock: bool,
@@ -3390,6 +3401,12 @@ impl ImportRecord {
             });
             (handle, print)
         }).collect()
+    }
+
+    pub(crate) fn without(&self, staying: &HashSet<Handle>) -> ImportRecord {
+        let mut rest = self.clone();
+        rest.set_elements(&self.elements().into_iter().filter(|(handle, _)| !staying.contains(handle)).collect::<Vec<_>>());
+        rest
     }
 
     fn set_elements(&mut self, elements: &[(Handle, Option<(u64, usize)>)]) {
@@ -3856,7 +3873,9 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
 }
 
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
-    let mut import = import.clone();
+    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
+    let yours = crate::by_property::labels_of_yours(import, &label)?;
+    let mut import = import.without(&yours);
     import.drop_folders();
     let (mut imports, mut unreadable) = (Vec::new(), Vec::new());
     for id in ImportRecord::ids()?.into_iter().filter(|id| *id != import.id) {
@@ -3871,7 +3890,6 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let before = imports.clone();
     let handed = hand_over(&mut imports, &import.handles().into_iter().collect(), |at| at < others);
     let elements = imports[others].elements();
-    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
         IMPORTED.set(true);
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| {
@@ -3884,7 +3902,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         }
         let mut removal = Removal {
             removed: erased.removed.len(),
-            changed: erased.changed,
+            changed: erased.changed.into_iter().chain(yours).collect(),
             linked: erased.linked.iter().map(|(handle, _)| *handle).collect(),
             refused: erased.refused.iter().map(|(handle, _)| *handle).collect(),
             handed_over: handed.to.iter().map(|(heir, handles)| (format!("{} ({})", imports[*heir].name(), imports[*heir].id), handles.len())).collect(),
@@ -4373,7 +4391,7 @@ pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
     };
     let within = |inner: [f64; 4], outer: [f64; 4]| inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
     let frames = |layer: &str| all.iter().filter(|part| part.common().layer.contains(layer)).map(boxed).collect::<Vec<_>>();
-    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| refresh::are_around_each_other(*map, area)).collect();
+    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| are_around_each_other(*map, area)).collect();
     let sheets: Vec<_> = frames("TEKENBLAD_KADER").into_iter().filter(|sheet| maps.iter().any(|map| within(*map, *sheet))).collect();
     all.iter().filter(|part| sheets.iter().any(|sheet| within(boxed(part), *sheet))).cloned().collect()
 }

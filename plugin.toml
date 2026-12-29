@@ -17,4 +17,4 @@ acadrust_source = "__ACADRUST_SOURCE__"
 wire_schema = "da732df122af90b6"
 ribbon_order = 60
 command_prefixes = ["GIS_"]
-xdata_apps = ["OPENINFRA"]
+xdata_apps = ["OPENINFRA", "OPENINFRA-BUILDING", "OPENINFRA-COLOUR"]
