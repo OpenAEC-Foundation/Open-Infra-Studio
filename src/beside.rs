@@ -98,7 +98,7 @@ pub(crate) fn placed(sheet: Sheet) -> Result<(), String> {
     remember(&all)
 }
 
-fn covered(e: &EntityType) -> Option<Rect> {
+pub(crate) fn covered(e: &EntityType) -> Option<Rect> {
     if matches!(e, EntityType::Viewport(_) | EntityType::Ray(_) | EntityType::XLine(_)) {
         return None;
     }

@@ -41,6 +41,7 @@ mod pointing;
 mod project;
 mod quantity_table;
 mod quick_hash;
+mod read_back;
 pub mod nlcs;
 mod object_data;
 pub mod nlcs_check;
