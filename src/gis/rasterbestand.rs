@@ -711,6 +711,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(geotiff::stated_system(&[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 28992], ""), Ok(Some("EPSG:28992".into())));
         assert_eq!(geotiff::stated_system(&[1, 1, 0, 4, 1024, 0, 1, 1, 2048, 0, 1, 4289, 3072, 0, 1, 32767, 3073, 34737, 17, 0], "Bouwplaats Noord|"), Err("Bouwplaats Noord".into()));
+        const IN_FEET: &str = r#"PROJCS["NAD_1983_UTM_Zone_17N",GEOGCS["GCS_North_American_1983",DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",1640416.666666667],PARAMETER["False_Northing",0],PARAMETER["Central_Meridian",-81],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0],UNIT["Foot_US",0.3048006096012192]]"#;
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("foto.prj"), IN_FEET).unwrap();
+        let in_feet = prj_crs(&img).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(super::super::crs::counts_in(&in_feet, 0.304_800_609_601_219_2), "{in_feet} has the name of a system in metres");
         let mut z = Vec::new();
         for r in 0..5 {
             for c in 0..5 {

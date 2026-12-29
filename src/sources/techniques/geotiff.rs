@@ -4,7 +4,8 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use tiff::decoder::{ifd::Value as TiffValue, ChunkType, Decoder, DecodingResult, Limits};
 use tiff::tags::Tag;
 
-use crate::gis::crs;
+use crate::gis::units::{self, Stated};
+use crate::gis::{crs, files};
 use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::heights::{Lattice, Raw};
@@ -20,6 +21,8 @@ const PIXEL_IS_POINT: u64 = 2;
 const GEOGRAPHIC: u64 = 2048;
 const PROJECTED: u64 = 3072;
 const PROJECTED_NAME: u64 = 3073;
+const PROJECTED_UNIT: u64 = 3076;
+const GEOGRAPHIC_NAME: u64 = 2049;
 const NAMES: u64 = 1026;
 const UNNUMBERED: u64 = 32767;
 const VERTICAL: u64 = 4096;
@@ -52,35 +55,45 @@ pub(crate) fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
 
 pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>, String> {
     let given = keys_of(keys);
-    let [model, geographic, projected] = [MODEL, GEOGRAPHIC, PROJECTED].map(|key| given.get(&key).copied().filter(|value| *value > 0));
+    let [model, geographic, projected, unit] = [MODEL, GEOGRAPHIC, PROJECTED, PROJECTED_UNIT].map(|key| given.get(&key).copied().filter(|value| *value > 0));
     let in_a_projection = projected.is_some() || (geographic.is_some() && [Some(IN_A_PROJECTION), Some(UNNUMBERED)].contains(&model));
     let Some(code) = (if in_a_projection { projected.or(Some(UNNUMBERED)) } else { geographic }) else { return Ok(None) };
     if code < UNNUMBERED {
         return Ok(Some(format!("EPSG:{code}")));
     }
-    let names = names_of(keys, texts);
-    let found = names.iter().find_map(|name| match name.strip_prefix("ESRI PE String = ") {
-        Some(wkt) => crate::gis::files::crs_from_wkt(wkt),
-        None => crs::code_for_name(name),
-    });
+    let names = names_of(keys, texts, if in_a_projection { PROJECTED_NAME } else { GEOGRAPHIC_NAME });
+    let counts_as_stated = |code: &String| match unit.filter(|_| in_a_projection).and_then(|unit| units::stated(&format!("EPSG:{unit}"))) {
+        Some(Stated::Metres(metres)) => crs::counts_in(code, metres),
+        Some(Stated::Unknown(_)) => false,
+        None => true,
+    };
+    let found = names.iter().find_map(|name| if is_wkt(name) { files::crs_from_wkt(name) } else { crs::code_for_name(name) });
     match found.filter(|code| crs::is_geographic(code) != in_a_projection) {
-        Some(code) => Ok(Some(code)),
-        None => match (names.into_iter().next(), geographic.filter(|code| *code < UNNUMBERED)) {
-            (Some(name), _) => Err(name),
-            (None, Some(_)) => Err(tr("een eigen stelsel zonder naam", "an own system without a name").to_owned()),
-            (None, None) => Ok(None),
-        },
+        Some(code) if counts_as_stated(&code) => Ok(Some(code)),
+        Some(code) => Err(files::in_another_unit(&crs::known(&code).map_or(code, |known| known.name))),
+        None => Err(names.first().map_or_else(|| tr("een eigen stelsel zonder naam", "an own system without a name").to_owned(), |name| readable(name))),
     }
 }
 
-fn names_of(keys: &[u64], texts: &str) -> Vec<String> {
+fn is_wkt(name: &str) -> bool {
+    name.contains("CS[\"")
+}
+
+fn readable(name: &str) -> String {
+    const LONGEST: usize = 60;
+    let whole = if is_wkt(name) { files::system_said(name) } else { None }.unwrap_or_else(|| name.to_owned());
+    whole.lines().next().unwrap_or_default().chars().take(LONGEST).collect()
+}
+
+fn names_of(keys: &[u64], texts: &str, own: u64) -> Vec<String> {
     let text = |key: u64| {
         let k = keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == u64::from(GEO_TEXTS))?;
         let first = texts.get(usize::try_from(k[3]).ok()?..usize::try_from(k[3].checked_add(k[2])?).ok()?)?.split('|').next()?;
-        let name = first.strip_prefix("PCS Name = ").unwrap_or(first).trim_matches(|c: char| c == '\0' || c.is_whitespace());
+        let name = ["PCS Name = ", "GCS Name = ", "ESRI PE String = "].iter().find_map(|label| first.strip_prefix(label)).unwrap_or(first);
+        let name = name.lines().find_map(|line| line.strip_prefix("Projection Name = ")).unwrap_or(name).trim_matches(|c: char| c == '\0' || c.is_whitespace());
         (!name.is_empty()).then(|| name.to_owned())
     };
-    [PROJECTED_NAME, NAMES].into_iter().filter_map(text).collect()
+    [own, NAMES].into_iter().filter_map(text).collect()
 }
 
 pub(crate) fn texts_of<R: Read + Seek>(dec: &mut Decoder<R>) -> String {

@@ -786,6 +786,11 @@ impl HeightUnit {
     }
 }
 
+pub(crate) fn counts_in(code: &str, metres: f64) -> bool {
+    const LESS_THAN_BETWEEN_THE_TWO_KINDS_OF_FOOT: f64 = 1.0e-7;
+    metres_per_unit(code).is_some_and(|its| (its / metres - 1.0).abs() < LESS_THAN_BETWEEN_THE_TWO_KINDS_OF_FOOT)
+}
+
 pub fn metres_per_unit(code: &str) -> Option<f64> {
     let info = known(code)?;
     if info.proj4.contains("+proj=longlat") || info.proj4.contains("+proj=latlong") {
