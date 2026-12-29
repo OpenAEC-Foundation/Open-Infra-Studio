@@ -119,9 +119,15 @@ pub(super) fn height_range(form: &mut Form, raws: &[super::heights::Raw], cell: 
             tr(" Nul telt als hoogte. Is nul leeg, zet dan ook 0 in de lijst.", " Zero counts as a height. If zero means empty, add 0 to the list.")
         } else { "" };
         form.encoding = Some(form::Encoding::Band(form::BandEncoding { index: 1, scale: 1.0, offset: 0.0, nodata: Some(form::Empty::Several(empty)) }));
-        form.questions.push(question("encoding.band.nodata", format!("{} {values}. {}{zero}",
-            tr("Welke waarden betekenen dat er niets is gemeten?", "Which values mean nothing was measured?"),
-            tr("Controleer de lijst encoding.band.nodata. Haal echte hoogtes eruit.", "Check the list in encoding.band.nodata. Remove any real heights from it.")), Vec::new()));
+        if form.personal {
+            for (value, count) in markers {
+                form.questions.push(super::personal::empty_question(&format!("encoding.band.nodata.{value}"), tr("hoogte", "height"), value, count));
+            }
+        } else {
+            form.questions.push(question("encoding.band.nodata", format!("{} {values}. {}{zero}",
+                tr("Welke waarden betekenen dat er niets is gemeten?", "Which values mean nothing was measured?"),
+                tr("Controleer de lijst encoding.band.nodata. Haal echte hoogtes eruit.", "Check the list in encoding.band.nodata. Remove any real heights from it.")), Vec::new()));
+        }
     }
     let range = known.iter().copied().reduce(f32::min).zip(known.iter().copied().reduce(f32::max));
     range.map(|(lowest, highest)| format!("{} {}, {} {cell} {own}, {} {lowest:.2} … {highest:.2} ({})", known.len(), tr("hoogtes", "heights"), tr("cel", "cell"), tr("van", "from"), tr("in de eenheid van de leverancier", "in the supplier's unit")))
@@ -243,7 +249,12 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         let seen = if is_there { tr("Het blad ernaast bestaat:", "The sheet beside it exists:") } else { tr("Het blad ernaast is er niet; dit kan de rand zijn, of het patroon klopt niet:", "The sheet beside it is not there; this may be the edge, or the pattern does not hold:") };
         let single = std::mem::replace(&mut form.url, template);
         form.tiles = Some(form::Tiles { span: Some(span), ..Default::default() });
-        form.questions.push(question("tiles", format!("{} {span}. {seen} {beside}. {} {single}", tr("De naam van het bestand noemt zijn hoek, dus url leest nu elk blad: {west} en {south} zijn de hoek, tiles.span de breedte", "The name of the file gives its corner, so url now reads every sheet: {west} and {south} are the corner, tiles.span is the width"), tr("Klopt dat? Anders terug naar dit ene bestand, zonder tiles:", "Is that so? If not, back to this one file, without tiles:")), Vec::new()));
+        if form.personal {
+            form.questions.push(super::personal::ask("tiles", format!("{seen} {beside} · {}", tr("Welke bladen wil je gebruiken?", "Which sheets should be used?")), vec![
+                super::personal::choice("all", tr("Alle bladen", "All sheets")), super::personal::choice(&single, &single)]));
+        } else {
+            form.questions.push(question("tiles", format!("{} {span}. {seen} {beside}. {} {single}", tr("De naam van het bestand noemt zijn hoek, dus url leest nu elk blad: {west} en {south} zijn de hoek, tiles.span de breedte", "The name of the file gives its corner, so url now reads every sheet: {west} and {south} are the corner, tiles.span is the width"), tr("Klopt dat? Anders terug naar dit ene bestand, zonder tiles:", "Is that so? If not, back to this one file, without tiles:")), Vec::new()));
+        }
     } else {
         let catalogue = spot.catalogue.as_ref();
         let title = catalogue.and_then(|catalogue| catalogue.title.clone()).unwrap_or_else(|| described.title.clone());
@@ -349,6 +360,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         "tiles": form.tiles,
         "crs": own,
         "questions": form.questions,
+        "summary": super::personal::summary(&form),
         "meaning": form.meaning,
         "terms_first": terms_seen(&described, &owner, dataset),
         "personal": form.personal, "notice": form.terms_note(),

@@ -9,19 +9,19 @@ use crate::sources::meaning;
 use crate::things::kinds::{tokens, Kind, Property};
 use crate::things::units::{self, Unit};
 
-struct Said {
+pub(super) struct Said {
     parts: Vec<String>,
     joined: String,
 }
 
 impl Said {
-    fn of(field: &Field, shared: &[String]) -> Said {
+    pub(super) fn of(field: &Field, shared: &[String]) -> Said {
         let parts: Vec<String> = tokens(&format!("{} {}", field.name, field.alias.clone().unwrap_or_default())).into_iter().filter(|t| !shared.contains(t)).collect();
         let joined = parts.join("");
         Said { parts, joined }
     }
 
-    fn meets(&self, group: &[String]) -> Vec<(String, u32)> {
+    pub(super) fn meets(&self, group: &[String]) -> Vec<(String, u32)> {
         let found: Vec<(String, u32)> = group.iter().filter_map(|s| {
             if self.parts.iter().any(|p| p == s) {
                 Some((s.clone(), 2))
@@ -68,17 +68,6 @@ fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, 
 
 fn property_score(kind: &Kind, name: &str, field: &Field, fields: &[Field], shared: &[String]) -> (u32, Vec<String>) {
     let Some(property) = kind.property(name) else { return (0, Vec::new()) };
-    let word = field.name.to_lowercase();
-    let label = match (crate::things::kinds::without_revision(&kind.kind), name, word.as_str()) {
-        ("parcel", "number", "canu" | "erf_no" | "erf_number" | "parcel_number") => 10,
-        ("parcel", "number", "capakey") => 5,
-        ("parcel", "number", "tag_value") if fields.iter().any(|f| f.name.eq_ignore_ascii_case("prcl_key")) => 10,
-        ("survey_mark", "number", "gcp" | "point_id" | "point_name" | "point_number") => 10,
-        _ => 0,
-    };
-    if label > 0 {
-        return (label, tokens(&word));
-    }
     let own = property.groups(name);
     let said = Said::of(field, shared);
     if property.quantity.is_some() && ["source", "quelle", "bron", "code", "herkunft", "origine"].iter().any(|key| said.joined.contains(key)) {
@@ -262,7 +251,7 @@ pub fn term(value: &str, property: &Property) -> Option<String> {
     }
 }
 
-const STATUS_FIELDS: &[&str] = &["status", "state", "condition", "etat", "statut", "toestand", "staat", "zustand", "estado", "stato", "lifecycle", "levensfase"];
+pub(super) const STATUS_FIELDS: &[&str] = &["status", "state", "condition", "etat", "statut", "toestand", "staat", "zustand", "estado", "stato", "lifecycle", "levensfase"];
 
 const STATUS_WORDS: &[(Status, &[&str])] = &[
     (Status::Existing, &["actual", "existing", "exists", "current", "active", "operational", "built", "constructed", "service", "bestaand", "bestaande", "aanwezig", "existant", "existante", "vorhanden", "bestand", "betrieb", "existente", "esistente"]),
@@ -277,7 +266,7 @@ const OUT_OF_USE: &[&[&str]] = &[
     &["buiten", "gebruik"], &["buitengebruik"], &["buiten", "dienst"], &["stillgelegt"], &["ausser", "betrieb"], &["hors", "service"], &["abandonne"], &["fuera", "de", "servicio"],
 ];
 
-fn says_gone(value: &str) -> bool {
+pub(super) fn says_gone(value: &str) -> bool {
     let parts = tokens(value);
     super::form::gone_words().flat_map(tokens).any(|gone| parts.contains(&gone))
 }

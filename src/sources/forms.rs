@@ -1656,6 +1656,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
                 }
             }
         }
+        fields.retain(|field| !super::columns::private(field));
         fields
     };
     let centre = crate::gis::crs::Transformer::new(&d.area.crs, "EPSG:4326").and_then(|t| {
@@ -1669,9 +1670,12 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
     meaning.kind = Some(kind.kind.clone());
     meaning.evidence.insert("kind".into(), Evidence::words(d.described.title.clone(), "layer"));
     let mut taken: Vec<String> = Vec::new();
-    let supplied = kind.properties.iter().filter(|(name, p)| personal && !p.sum_of.is_empty() && fields.iter().any(|f|
-        f.name.eq_ignore_ascii_case(name) || f.name.rsplit_once('_').is_some_and(|(stem, _)| stem.eq_ignore_ascii_case(name) && propose::unit(f, p).is_some())));
-    for name in draft::shown_properties(kind).into_iter().chain(supplied.map(|(name, _)| name.clone())) {
+    if personal {
+        super::columns::propose(kind, &fields, &d.sample, meaning, &mut questions);
+        taken.extend(meaning.fields_read());
+    }
+    let to_document = if personal { Vec::new() } else { draft::shown_properties(kind) };
+    for name in to_document {
         let property = kind.property(&name).expect("shown");
         let number = property.value_type() == ValueType::Number;
         let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
@@ -1745,10 +1749,6 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
                 questions.push(question(format!("properties.{name}.map"), format!("{}: {}. {} {}", tr("Waarden zonder term", "Values without a term"), open.join(" | "), tr("Terms:", "Terms:"), property.terms.join(", ")), Vec::new()));
             }
         }
-        if personal && (property.value_type() == ValueType::Term && source.map.is_empty() || property.value_type() == ValueType::Date && (source.date.is_none() || source.day_in.is_some())) {
-            meaning.evidence.remove(&format!("properties.{name}"));
-            continue;
-        }
         taken.push(field.name.clone());
         meaning.properties.insert(name, source);
     }
@@ -1762,21 +1762,23 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             meaning.relations.insert(role.clone(), form::Relation::Field(found.field));
         }
     }
-    match propose::status_field(&fields, &d.sample) {
-        Some(found) => {
-            let offered = fields.iter().find(|f| f.name == found.field).map(|f| f.values.clone()).unwrap_or_default();
-            let counted = draft::counted(&d.sample, &found.field, &offered);
-            let map: BTreeMap<String, Status> = counted.iter().filter_map(|(v, _)| propose::status(v).map(|s| (v.clone(), s))).collect();
-            let open: Vec<String> = counted.iter().filter(|(v, _)| !map.contains_key(v)).map(|(v, n)| format!("«{v}» ×{n}")).collect();
-            if !open.is_empty() {
-                questions.push(question("status", format!("{}: {}", tr("Welke status hebben", "Which status do these have"), open.join(", ")), Vec::new()));
+    if !personal {
+        match propose::status_field(&fields, &d.sample) {
+            Some(found) => {
+                let offered = fields.iter().find(|f| f.name == found.field).map(|f| f.values.clone()).unwrap_or_default();
+                let counted = draft::counted(&d.sample, &found.field, &offered);
+                let map: BTreeMap<String, Status> = counted.iter().filter_map(|(v, _)| propose::status(v).map(|s| (v.clone(), s))).collect();
+                let open: Vec<String> = counted.iter().filter(|(v, _)| !map.contains_key(v)).map(|(v, n)| format!("«{v}» ×{n}")).collect();
+                if !open.is_empty() {
+                    questions.push(question("status", format!("{}: {}", tr("Welke status hebben", "Which status do these have"), open.join(", ")), Vec::new()));
+                }
+                if let Some(field) = fields.iter().find(|f| f.name == found.field) {
+                    meaning.evidence.insert("status".into(), field_evidence(field));
+                }
+                meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
             }
-            if let Some(field) = fields.iter().find(|f| f.name == found.field) {
-                meaning.evidence.insert("status".into(), field_evidence(field));
-            }
-            meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
+            None => questions.push(question("status", tr("Bestaan de objecten? Schrijf dan \"status\": {\"all\": \"existing\"} in meaning, met de woorden van de leverancier in evidence.status. Of zegt een veld het? Dan \"status\": {\"field\": \"<veld>\", \"map\": {\"<woord van de leverancier>\": \"existing\"}}. Zegt niemand het, laat status dan weg: de objecten komen dan binnen als niet vermeld. Geen veld heet status of toestand.", "Do the objects exist? Then write \"status\": {\"all\": \"existing\"} in meaning, with the supplier's words in evidence.status. Or does a field say so? Then \"status\": {\"field\": \"<field>\", \"map\": {\"<the supplier's word>\": \"existing\"}}. If nobody says it, leave status out: the objects then come in as not stated. No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
         }
-        None => questions.push(question("status", tr("Bestaan de objecten? Schrijf dan \"status\": {\"all\": \"existing\"} in meaning, met de woorden van de leverancier in evidence.status. Of zegt een veld het? Dan \"status\": {\"field\": \"<veld>\", \"map\": {\"<woord van de leverancier>\": \"existing\"}}. Zegt niemand het, laat status dan weg: de objecten komen dan binnen als niet vermeld. Geen veld heet status of toestand.", "Do the objects exist? Then write \"status\": {\"all\": \"existing\"} in meaning, with the supplier's words in evidence.status. Or does a field say so? Then \"status\": {\"field\": \"<field>\", \"map\": {\"<the supplier's word>\": \"existing\"}}. If nobody says it, leave status out: the objects then come in as not stated. No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
     }
     if let Some(defined) = kind.geometry_defined.get("en") {
         questions.push(question("geometry", format!("{} «{defined}». {}", tr("De soort tekent", "The kind draws"), tr("Zegt de leverancier dat zijn geometrie precies dat is? Zet zijn woorden in evidence.geometry, of kies een andere soort.", "Does the supplier say its geometry is exactly that? Put its words in evidence.geometry, or choose another kind.")), Vec::new()));
@@ -2117,24 +2119,24 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
     draft::finish_search(&mut form);
-    let omitted = super::personal::prepare(&mut form, &sample, here.as_ref().unwrap_or(&area));
+    super::personal::prepare(&mut form, &sample, here.as_ref().unwrap_or(&area));
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
-        let seen = draft::distinct(&sample, &f.name, &[]);
-        json!({"name": f.name, "alias": f.alias, "description": f.description, "number": f.number, "values": f.values.iter().take(30).collect::<Vec<_>>(), "sample": seen.iter().take(8).collect::<Vec<_>>()})
+        let seen = if form.personal { Vec::new() } else { draft::distinct(&sample, &f.name, &[]) };
+        json!({"name": f.name, "alias": f.alias, "description": f.description, "number": f.number, "values": f.values.iter().take(if form.personal { 0 } else { 30 }).collect::<Vec<_>>(), "sample": seen.iter().take(8).collect::<Vec<_>>()})
     }).collect();
     Ok(json!({
         "form": form.id,
         "file": path.display().to_string(),
         "questions": form.questions,
         "kinds_said": kinds_said,
-        "omitted": omitted,
+        "summary": super::personal::summary(&form),
         "personal": form.personal, "notice": form.terms_note(),
         "meaning": form.meaning,
         "layer": {"name": described.name, "title": described.title, "description": described.description, "crs": described.crs, "extent": described.extent.map(globe::rolled), "links": pages_of(&said)},
         "terms_first": terms_seen(&described, &owner, dataset.as_ref()),
         "fields": fields,
-        "sample": {"area": area, "count_at_supplier": count, "fetched": n, "rows": sample.iter().take(5).map(|f| f["properties"].clone()).collect::<Vec<_>>()},
+        "sample": {"area": area, "count_at_supplier": count, "fetched": n, "rows": sample.iter().take(if form.personal { 0 } else { 5 }).map(|f| f["properties"].clone()).collect::<Vec<_>>()},
         "next": super::personal::next(&form, &path),
     }))
 }
@@ -2251,16 +2253,20 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
     match verb {
         "GIS_FORM_FIND" if data["portal"].is_string() => format!("{} {} · {} {}, {} {}", tr("Een portaal:", "A portal:"), text("portal"), data["matched"].as_u64().map_or("?".to_owned(), |n| n.to_string()), tr("gevonden", "found"), count("entries"), tr("getoond", "listed")),
         "GIS_FORM_FIND" => format!("{} · {} {}, {} {}", text("technique"), data["layers_offered"], tr("lagen", "layers"), count("layers"), tr("getoond", "listed")),
-        "GIS_FORM_DRAFT" if data["personal"] == true => {
+        "GIS_FORM_DRAFT" | "GIS_FORM_SAVE" if data["personal"] == true && data["questions"].is_array() => {
             let mut lines = vec![text("file"), text("notice")];
+            lines.extend(data["summary"].as_array().into_iter().flatten().filter_map(|line| line.as_str().map(str::to_owned)));
             for q in data["questions"].as_array().into_iter().flatten() {
-                lines.extend(q["ask"].as_str().map(str::to_owned));
-                lines.extend(q["seen"].as_array().into_iter().flatten().filter_map(|e| e["says"].as_str().map(str::to_owned)));
+                let Some(ask) = q["ask"].as_str() else { continue };
+                lines.push(format!("{} · {ask}", q["claim"].as_str().unwrap_or_default()));
+                for choice in q["choices"].as_array().into_iter().flatten() {
+                    let value = choice["value"].as_str().unwrap_or_default();
+                    let name = choice["label"].as_str().filter(|s| *s != value).map(|name| format!(" · {name}")).unwrap_or_default();
+                    let samples = choice["samples"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ");
+                    lines.push(format!("  ANSWER={}{name}  {samples}", crate::civiel::api::quoted(value)).trim_end().to_owned());
+                }
             }
-            if let Some(field) = data["meaning"]["properties"]["number"]["from"].as_str() {
-                lines.push(format!("{} «{field}».", tr("Het nummer komt uit", "The number comes from")));
-            }
-            lines.extend([text("omitted"), text("next")]);
+            lines.push(text("next"));
             lines.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
         }
         "GIS_FORM_DRAFT" => format!("{} {} · {} {}", tr("Formulier geschreven:", "Form written:"), text("file"), count("questions"), tr("vragen open", "questions open")),
