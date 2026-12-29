@@ -13,6 +13,7 @@ use crate::sources::techniques::area_in_address::{self, at, names_an_area};
 use crate::sources::techniques::file;
 
 const SAMPLED: usize = 10;
+const FILE_CHOICES: usize = 21;
 const ITEMS_SAMPLED: usize = 3;
 const DEEPEST: usize = 4;
 const ASKED_AT_ONCE: &str = "100";
@@ -242,21 +243,22 @@ fn edition_of(name: &str, common: usize) -> Option<(&str, &str, String)> {
     None
 }
 
-fn latest_edition<'a>(rows: &[&'a Json], link: &Link) -> Option<&'a Json> {
-    if rows.len() == SAMPLED { return None }
-    let mut files = rows.iter().copied().filter(|row| link.leads_somewhere(row));
-    let first = files.next()?;
-    let name = first["name"].as_str()?;
+fn by_edition<'a>(rows: &'a [Json], link: &Link) -> Option<Vec<&'a Json>> {
+    let files = rows.iter().filter(|row| link.leads_somewhere(row));
+    let name = files.clone().next()?["name"].as_str()?;
     let shared = |other: &str| name.bytes().zip(other.bytes()).take_while(|(a, b)| a == b).count();
     let common = files.clone().filter_map(|row| row["name"].as_str()).map(shared).min()?;
-    let (before, after, edition) = edition_of(name, common)?;
-    let mut latest = (edition, first);
+    let (before, after, _) = edition_of(name, common)?;
+    let mut one_product = true;
+    let mut ranked = Vec::new();
     for row in files {
         let (prefix, suffix, edition) = edition_of(row["name"].as_str()?, common)?;
-        if (prefix, suffix) != (before, after) { return None }
-        if edition > latest.0 { latest = (edition, row) }
+        one_product &= (prefix, suffix) == (before, after);
+        ranked.push((edition, row));
     }
-    Some(latest.1)
+    let keep_first = usize::from(!one_product);
+    ranked[keep_first..].sort_by(|a, b| b.0.cmp(&a.0));
+    Some(ranked.into_iter().take(FILE_CHOICES).map(|(_, row)| row).collect())
 }
 
 fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<String>, json: &Json) -> Option<Catalogue> {
@@ -271,18 +273,20 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
     let may_hold_more = (next.is_none() && (area_in_address::holds_more(json, rows.len()) || may_be_cut_off(rows.len() as u64, u64::MAX))).then_some(rows.len());
     let folder = link.technique == "cog" && holding["after"].is_string();
     let is_chosen_by_name = extent.is_none() && ask.is_none() && (rows.len() > 1 || folder);
-    let holding = if folder && is_chosen_by_name { latest_edition(&sampled, &link).unwrap_or(holding) } else { holding };
-    let only = if is_chosen_by_name {
-        match named_alone(rows, holding) {
+    let (only, other_rows) = if is_chosen_by_name {
+        let ordered = if folder { by_edition(rows, &link) } else { None };
+        let choices = ordered.unwrap_or_else(|| rows.iter().filter(|row| link.leads_somewhere(row)).take(FILE_CHOICES).collect());
+        let (selected, others) = choices.split_first()?;
+        let only = match named_alone(rows, selected) {
             Some(filter) => vec![filter],
-            None if holding["line"].is_string() || holding["Key"].is_string() => Vec::new(),
+            None if selected["line"].is_string() || selected["Key"].is_string() => Vec::new(),
             None => return None,
-        }
-    } else { Vec::new() };
-    let other_rows = if only.is_empty() { Vec::new() } else {
-        rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).take(20)
-            .filter_map(|row| serde_json::to_string(&named_alone(rows, row)?).ok()).collect()
-    };
+        };
+        let alternatives = if only.is_empty() { Vec::new() } else {
+            others.iter().filter_map(|row| serde_json::to_string(&named_alone(rows, row)?).ok()).collect()
+        };
+        (only, alternatives)
+    } else { (Vec::new(), Vec::new()) };
     let newest = if is_chosen_by_name { None } else { sampled.iter().filter(|row| link.leads_somewhere(row)).find_map(|row| newest_of(row)) };
     let step = Step { ask, rows: path, only, newest, link: link.path, extent, next, ..Step::default() };
     Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name), ..Catalogue::default() })
