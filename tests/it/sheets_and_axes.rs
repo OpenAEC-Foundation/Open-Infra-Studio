@@ -184,8 +184,7 @@ fn an_atom_draft_keeps_every_file_when_entries_have_no_outlines() {
 
 #[test]
 fn the_latest_height_wins_only_when_the_dates_tell_which_is_later() {
-    let heights = |old, new| {
-        let page = format!("<pre><a href='old.asc'>old</a> {old} 10:11 200\n<a href='new.asc'>new</a> {new} 10:11 200</pre>");
+    let height = |page: String| {
         let host = serve(move |_, path| match path {
             "/index" => (200, page.clone()),
             _ => {
@@ -201,6 +200,9 @@ fn the_latest_height_wins_only_when_the_dates_tell_which_is_later() {
         }));
         Ground::open(&form, None, None).and_then(|mut ground| ground.grid([500050.0, 5600050.0, 500150.0, 5600150.0], 5.0, &|| false, &|_| {})).map(|grid| grid.z[5])
     };
+    let heights = |old: &str, new: &str| height(format!("<pre><a href='old.asc'>old</a> {old} 10:11 200\n<a href='new.asc'>new</a> {new} 10:11 200</pre>"));
+    let iis = "<pre>12/31/2022 10:11 AM 200 <a href='old.asc'>old</a><br>1/25/2024 10:11 AM 200 <a href='new.asc'>new</a><br>6/30/2020 10:11 AM 200 <a href='extra.asc'>extra</a></pre>";
+    assert_eq!(height(iis.into()).unwrap(), 2.0);
     assert_eq!(heights("31-Dec-2022", "04-Jan-2024").unwrap(), 2.0);
     assert_eq!(heights("12/31/2022", "1/4/2024").unwrap(), 2.0);
     assert!(heights("1/4/2024", "4/1/2024").is_err());

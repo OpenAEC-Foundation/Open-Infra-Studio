@@ -10,7 +10,7 @@ use crate::sources::forms::{around, as_given, failed, middle_of, own_file_questi
 use crate::sources::portals::Listing;
 use crate::sources::recognise::Spot;
 use crate::sources::techniques::{self, located::{patterned, Locator}};
-use crate::sources::{draft, image_draft, near, points, store};
+use crate::sources::{draft, image_draft, points, store};
 
 const CELLS: f64 = 100.0;
 const SPANS: [f64; 13] = [100.0, 200.0, 250.0, 500.0, 1000.0, 1250.0, 2000.0, 2500.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0];
@@ -318,7 +318,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         form.questions.push(question("check.expect.values", tr("Zoek voor drie plekken in check.sample de hoogte op langs een andere weg dan dit programma, zoals de kaart van de leverancier, en zet ze in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <hoogte in meters>, \"tolerance\": 0.05}. De plek staat in het stelsel van check.sample.", "Look up the height at three places within check.sample by another way than this program, such as the supplier's own viewer, and put them in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <height in metres>, \"tolerance\": 0.05}. The place is in the system of check.sample."), Vec::new()));
     }
     form.check = Some(Check { sample: Some(lays_out(&area, &own).map_err(failed)?), ..Check::default() });
-    form.follows = near::followed(&form);
+    draft::finish_search(&mut form);
     let store::Saved { form, path, .. } = store::keep(&form).map_err(failed)?;
     Ok(json!({
         "form": form.id,

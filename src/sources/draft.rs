@@ -50,6 +50,10 @@ pub fn slug(text: &str) -> String {
 
 pub fn start(spot: &Spot, up_to: Nearness) -> Form {
     let listed = spot.technique == "file" && ["*", form::NEWEST].iter().any(|mark| form::folder_and_file(&spot.url).1.contains(mark));
+    let mut find = spot.catalogue.as_ref().map(|catalogue| catalogue.find.clone()).unwrap_or_default();
+    for step in find.iter_mut().filter(|step| step.newest.is_some()) {
+        step.unclear_in_draft = Some(Default::default());
+    }
     Form {
         kind_names: Default::default(),
         kinds: Default::default(),
@@ -84,7 +88,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         limits: Default::default(),
         tiles: listed.then(|| form::Tiles { index: Some(techniques::folder_of(&spot.url)), ..Default::default() }),
         catalogue: None,
-        find: spot.catalogue.as_ref().map(|catalogue| catalogue.find.clone()).unwrap_or_default(),
+        find,
         answer: None,
         encoding: None,
         crs: None,
@@ -100,6 +104,19 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         questions: Vec::new(),
         check: None,
     }
+}
+
+pub(super) fn finish_search(form: &mut Form) {
+    for (n, step) in form.find.iter_mut().enumerate() {
+        if step.unclear_in_draft.take().is_some_and(|unclear| unclear.get().is_some()) {
+            let field = step.newest.take().unwrap_or_default();
+            form.questions.push(super::forms::question(format!("find[{n}].newest"), format!("«{field}» · {}", tr(
+                "De datums van overlappende bladen geven geen duidelijke volgorde. Daarom is newest weggelaten. Welk veld geeft aan welk blad het nieuwste is?",
+                "The dates on overlapping sheets do not give a clear order, so newest was left out. Which field identifies the newest sheet?"
+            )), Vec::new()));
+        }
+    }
+    form.follows = super::near::followed(form);
 }
 
 pub fn choose_layer(form: &mut Form, offered: &Offered, here: Option<&Area>) {

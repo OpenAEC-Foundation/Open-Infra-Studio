@@ -214,7 +214,7 @@ fn known_patterns() -> impl Iterator<Item = String> {
     DAYS.iter().flat_map(|day| CLOCKS.iter().map(move |clock| format!("{day}{clock}")))
 }
 
-fn date_in_list(text: &str) -> String {
+pub(crate) fn date_in_list(text: &str) -> String {
     let mut parts = text.split_whitespace();
     let mut date = parts.next().unwrap_or_default().to_owned();
     if let Some(time) = parts.next().filter(|s| s.contains(':')) {
@@ -228,21 +228,36 @@ fn date_in_list(text: &str) -> String {
     date
 }
 
-pub(crate) fn list_dates<'a>(dates: impl Iterator<Item = &'a str>) -> Option<Vec<String>> {
-    let dates: Vec<String> = dates.map(date_in_list).collect();
-    let absolute = |text: &String| match moment(text)? {
-        Moment::Placed(at) => Some(written(Moment::Clock(at.naive_utc()))),
-        local => Some(written(local)),
-    };
-    if let Some(iso) = dates.iter().map(absolute).collect::<Option<Vec<_>>>() {
-        return Some(iso);
+fn listed_moment(text: &str) -> Option<String> {
+    let end = text.rsplit_once('/').filter(|(start, end)| iso(start).is_some() && iso(end).is_some())
+        .or_else(|| text.split_once('-').filter(|(start, end)| start.len() == 4 && end.len() == 4 && day(start).is_some()));
+    let text = end.map_or(text, |(_, end)| end);
+    if let Some(at) = moment(text) {
+        return Some(written(match at {
+            Moment::Placed(at) => Moment::Clock(at.naive_utc()),
+            local => local,
+        }));
     }
-    let more = ["%d-%b-%Y", "%m.%d.%Y"].into_iter().flat_map(|day| CLOCKS.iter().map(move |clock| format!("{day}{clock}")));
-    let mut readings = known_patterns().chain(more).filter_map(|pattern| {
-        dates.iter().map(|text| by_pattern(text, &pattern)).collect::<Option<Vec<_>>>()
-    });
-    let first = readings.next()?;
-    readings.all(|other| other == first).then_some(first)
+    let count = text.parse::<f64>().ok()?;
+    let unit = match count.abs() {
+        1e8..1e10 => DateFrom::EpochS,
+        1e11..1e13 => DateFrom::EpochMs,
+        _ => return None,
+    };
+    since_1970(count, &unit, false).map(|s| s.trim_end_matches('Z').to_owned())
+}
+
+pub(crate) fn list_date(text: &str) -> [Option<String>; 2] {
+    let date = date_in_list(text);
+    if date.is_empty() {
+        return [Some(String::new()), Some(String::new())];
+    }
+    let read = |day: &str| CLOCKS.iter().find_map(|clock| by_pattern(&date, &format!("{day}{clock}")));
+    if let Some(one) = listed_moment(&date).or_else(|| read("%d-%b-%Y")).or_else(|| read("%Y/%m/%d")) {
+        return [Some(one.clone()), Some(one)];
+    }
+    let Some(separator) = date.chars().find(|c| matches!(c, '/' | '-' | '.')) else { return [None, None] };
+    [read(&format!("%d{separator}%m{separator}%Y")), read(&format!("%m{separator}%d{separator}%Y"))]
 }
 
 fn only_pattern(seen: &[&str]) -> Option<DateFrom> {
