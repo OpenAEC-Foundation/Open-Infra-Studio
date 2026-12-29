@@ -1031,6 +1031,24 @@ fn openings<'a>(server: &'a Server, url: &str) -> Result<Vec<Opening<'a>>, Fault
     }).collect()
 }
 
+pub(in crate::sources) fn reader_of(name: &str) -> Option<&'static str> {
+    let ending = suffix(name.strip_suffix(".gz").unwrap_or(name))?;
+    let is_one_of = |known: &[&str]| known.contains(&ending.as_str());
+    match () {
+        () if is_one_of(CLOUDS) => Some(super::POINTS),
+        () if is_one_of(GRIDS) => Some("cog"),
+        () if is_one_of(SUFFIXES) => Some("file"),
+        () => None,
+    }
+}
+
+pub(in crate::sources) fn reader_of_the_zip(server: &Server, url: &str) -> Result<Option<&'static str>, Fault> {
+    let is_zip = suffix(&path_of(url)).as_deref() == Some("zip");
+    let names = if is_zip { zipped::names_fetching_a_small_one(server, url, FETCHED_UNASKED)? } else { None };
+    let readers: Vec<&str> = names.iter().flatten().filter_map(|name| reader_of(name)).collect();
+    Ok(["points", "cog", "file"].into_iter().find(|reader| readers.contains(reader)))
+}
+
 pub(super) fn is_cloud(name: &str) -> bool {
     suffix(name).is_some_and(|ending| CLOUDS.contains(&ending.as_str()))
 }
@@ -1184,10 +1202,11 @@ impl Technique for Reader {
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {
-        let alone = !server.form.find.is_empty() && !Finder::stated(server.form, "").depends_on_the_area();
+        let is_one_of_many = !server.form.find.is_empty() && Finder::stated(server.form, "").depends_on_the_area();
+        let alone = !server.form.find.is_empty() && !is_one_of_many;
         let first = match listed_here(server, None)? {
             Some(listed) => Some(first_of(listed)?),
-            None if alone => found_here(server)?.and_then(|found| found.into_iter().next()),
+            None if alone || is_one_of_many && server.area.is_some() => found_here(server)?.and_then(|found| found.into_iter().next()),
             None => None,
         };
         let url = first.as_ref().unwrap_or(&server.form.url);
@@ -1207,7 +1226,7 @@ impl Technique for Reader {
                 ..Offered::default()
             }]);
         }
-        offered(server, url, |name| name.to_owned())
+        offered(server, url, |name| if is_one_of_many { pattern(name) } else { name.to_owned() })
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {

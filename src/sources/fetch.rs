@@ -378,6 +378,10 @@ pub struct Offered {
     pub extent: Option<[f64; 4]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub objects_in: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub sheet: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub cell: Option<f64>,
     pub fields: Vec<Field>,
     pub identifier: Option<String>,
     pub count: Option<u64>,

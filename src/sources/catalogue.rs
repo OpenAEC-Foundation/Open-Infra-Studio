@@ -1,0 +1,246 @@
+use std::cmp::Reverse;
+
+use serde_json::Value as Json;
+
+use crate::gis::http::{self, Caller};
+use crate::sources::fetch::may_be_cut_off;
+use crate::sources::find::{extent_in, text};
+use crate::sources::form::{Filter, Op, Step};
+use crate::sources::meaning;
+use crate::sources::recognise::decoded;
+use crate::sources::techniques::area_in_address::{self, at, names_an_area};
+use crate::sources::techniques::file;
+
+const SAMPLED: usize = 10;
+const ITEMS_SAMPLED: usize = 3;
+const DEEPEST: usize = 4;
+const ASKED_AT_ONCE: &str = "100";
+const LONGEST_WORD: usize = 80;
+const DOCUMENTS: [&str; 10] = ["xml", "html", "htm", "pdf", "json", "txt", "png", "jpg", "jpeg", "gif"];
+const DATES: [&str; 12] = ["datetime", "end_datetime", "publicationdate", "publication_date", "date", "acquisition_date", "year", "published", "modified", "lastupdated", "updated", "created"];
+const SIDES: [&[&str]; 4] = [
+    &["west", "minx", "xmin", "minlon", "lonmin", "westbound", "westboundlongitude", "left"],
+    &["south", "miny", "ymin", "minlat", "latmin", "southbound", "southboundlatitude", "bottom"],
+    &["east", "maxx", "xmax", "maxlon", "lonmax", "eastbound", "eastboundlongitude", "right"],
+    &["north", "maxy", "ymax", "maxlat", "latmax", "northbound", "northboundlatitude", "top"],
+];
+const OUTLINES: [&str; 6] = ["bbox", "geometry", "extent", "bounds", "boundingBox", "footprint"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Catalogue {
+    pub url: String,
+    pub technique: &'static str,
+    pub find: Vec<Step>,
+    pub lies: Option<[f64; 4]>,
+    pub other_files: Vec<String>,
+    pub other_rows: Vec<String>,
+    pub may_hold_more: Option<usize>,
+}
+
+impl Catalogue {
+    pub fn says_where_files_lie(&self) -> bool {
+        self.find.iter().any(|step| step.extent.is_some() || step.ask.as_deref().is_some_and(names_an_area))
+    }
+}
+
+struct Link {
+    path: String,
+    technique: &'static str,
+    is_the_data: bool,
+    is_named_after_the_file: bool,
+}
+
+impl Link {
+    fn leads_somewhere(&self, row: &Json) -> bool {
+        let beside = self.path.rsplit_once('.').map_or(".", |(before, _)| before);
+        text(row, &self.path).is_some_and(|url| technique_of(&url, at(row, beside).unwrap_or(&Json::Null)) == Some(self.technique))
+    }
+}
+
+fn technique_of(url: &str, beside: &Json) -> Option<&'static str> {
+    let name = decoded(url.split(['?', '#']).next().unwrap_or(url)).to_ascii_lowercase();
+    let media = ["type", "format", "mediaType", "mimetype", "mimeType"].iter().filter_map(|key| beside[*key].as_str()).collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+    let says = |words: &[&str]| media.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| words.contains(&word));
+    match file::reader_of(&name) {
+        _ if name.rsplit_once('.').is_some_and(|(_, ending)| DOCUMENTS.contains(&ending)) => None,
+        _ if says(&["las", "laz", "laszip", "copc"]) => Some("points"),
+        _ if says(&["tiff", "geotiff"]) => Some("cog"),
+        None if says(&["gpkg", "geopackage", "shapefile", "shp"]) => Some("file"),
+        named => named,
+    }
+}
+
+fn is_an_address(key: &str, text: &str) -> bool {
+    text.contains("://") || ["href", "url", "link"].iter().any(|word| key.to_ascii_lowercase().ends_with(word))
+}
+
+fn beneath(path: &str, name: &str) -> String {
+    if path.is_empty() { name.to_owned() } else { format!("{path}.{name}") }
+}
+
+fn words_of(item: &Json) -> Vec<(&String, String)> {
+    let is_plain = |word: &str| word.len() <= LONGEST_WORD && !word.contains(['[', ']', '=']) && !word.contains("://");
+    let mut words: Vec<(&String, String)> = item.as_object().into_iter().flatten().filter(|(key, _)| !key.contains(['[', ']', '='])).filter_map(|(key, value)| Some((key, meaning::text(value).filter(|word| is_plain(word))?))).collect();
+    words.sort_by_key(|(key, _)| key.as_str() != "type");
+    words
+}
+
+fn selectors(items: &[&Json], one: &Json) -> Vec<String> {
+    let words = words_of(one);
+    let is = |item: &Json, (key, word): &(&String, String)| item.get(key.as_str()).and_then(meaning::text).as_ref() == Some(word);
+    let written = |(key, word): &(&String, String)| format!("[{key}={word}]");
+    let first = words.first().filter(|(key, _)| key.as_str() == "type");
+    let alone = words.iter().map(|word| vec![word]);
+    let together = first.into_iter().flat_map(|first| words[1..].iter().map(move |word| vec![first, word]));
+    let mut found: Vec<String> = alone.chain(together).filter(|chosen| items.iter().filter(|item| chosen.iter().all(|word| is(item, word))).count() == 1)
+        .map(|chosen| chosen.into_iter().map(written).collect()).collect();
+    found.extend(first.map(written));
+    found
+}
+
+fn links_in(value: &Json, path: &str, deepest: usize, found: &mut Vec<Link>) {
+    let Some(fields) = value.as_object() else { return };
+    let is_the_data = value["roles"].as_array().is_none_or(|roles| roles.iter().any(|role| role == "data"));
+    for (key, field) in fields.iter().filter(|(key, _)| !key.contains(['[', ']', '='])) {
+        let here = beneath(path, key);
+        let items: Vec<&Json> = match field {
+            Json::String(text) => {
+                if let Some(technique) = technique_of(text, value).filter(|_| is_an_address(key, text)) {
+                    found.push(Link { is_named_after_the_file: path.rsplit_once('/').map_or(path, |(_, last)| last).to_ascii_lowercase().split('.').skip(1).any(|part| file::reader_of(&format!("_.{part}")).is_some()), path: here, technique, is_the_data });
+                }
+                continue;
+            }
+            _ if deepest == 0 => continue,
+            Json::Array(items) => items.iter().collect(),
+            Json::Object(named) => {
+                named.iter().filter(|(_, item)| item.is_object()).for_each(|(name, item)| links_in(item, &beneath(&here, name), deepest - 1, found));
+                links_in(&Json::Object(named.iter().filter(|(_, field)| !field.is_object()).map(|(name, field)| (name.clone(), field.clone())).collect()), &here, deepest - 1, found);
+                named.values().collect()
+            }
+            _ => continue,
+        };
+        for item in items.iter().filter(|item| item.is_object()) {
+            for selector in selectors(&items, item) {
+                links_in(item, &format!("{here}{selector}"), deepest - 1, found);
+            }
+        }
+    }
+}
+
+fn chosen(rows: &[&Json]) -> Option<(Link, Vec<String>)> {
+    let first = rows.iter().find_map(|row| {
+        let mut links = Vec::new();
+        links_in(row, "", DEEPEST, &mut links);
+        (!links.is_empty()).then_some((*row, links))
+    });
+    let (row, links) = first?;
+    let fits = |link: &Link| rows.iter().filter(|row| link.leads_somewhere(row)).count();
+    let mut ranked: Vec<(usize, Link)> = links.into_iter().map(|link| (fits(&link), link)).collect();
+    ranked.sort_by_key(|(fits, link)| (!link.is_the_data, link.is_named_after_the_file, Reverse(*fits)));
+    let mut seen = Vec::new();
+    ranked.retain(|(_, link)| {
+        let url = text(row, &link.path);
+        let is_new = !seen.contains(&url);
+        if is_new {
+            seen.push(url);
+        }
+        is_new
+    });
+    let mut each = ranked.into_iter().map(|(_, link)| link);
+    let best = each.next()?;
+    Some((best, each.map(|link| link.path).take(20).collect()))
+}
+
+fn sides_in(row: &Json, path: &str, deepest: usize) -> Option<String> {
+    let fields = if path.is_empty() { row.as_object()? } else { at(row, path)?.as_object()? };
+    let plain = |name: &str| name.to_ascii_lowercase().replace(['_', '-', ' '], "");
+    let sides: Option<Vec<String>> = SIDES.iter().map(|names| fields.keys().find(|key| names.contains(&plain(key).as_str())).map(|key| beneath(path, key))).collect();
+    sides.map(|sides| sides.join(",")).filter(|sides| extent_in(row, sides).is_some())
+        .or_else(|| fields.iter().filter(|(_, field)| deepest > 0 && field.is_object()).find_map(|(name, _)| sides_in(row, &beneath(path, name), deepest - 1)))
+}
+
+fn extent_of(row: &Json) -> Option<String> {
+    let outline = OUTLINES.iter().flat_map(|name| [(*name).to_owned(), format!("properties.{name}")]).find(|path| extent_in(row, path).is_some());
+    outline.or_else(|| sides_in(row, "", 2))
+}
+
+fn newest_of(row: &Json) -> Option<String> {
+    let starts_with_a_year = |path: &String| text(row, path).is_some_and(|said| said.get(..4).is_some_and(|year| year.parse::<u16>().is_ok_and(|year| (1900..2200).contains(&year))));
+    let named = |of: &Json, path: &str| DATES.iter().find_map(|date| of.as_object()?.keys().find(|key| key.eq_ignore_ascii_case(date)).map(|key| beneath(path, key)).filter(starts_with_a_year));
+    named(&row["properties"], "properties").or_else(|| named(row, ""))
+}
+
+fn lists_in<'j>(json: &'j Json, path: &str, deepest: usize, found: &mut Vec<(String, &'j Vec<Json>)>) {
+    match json {
+        Json::Array(rows) if rows.iter().any(Json::is_object) => found.push((path.to_owned(), rows)),
+        Json::Object(fields) if deepest > 0 => fields.iter().filter(|(name, _)| name.as_str() != "links").for_each(|(name, field)| lists_in(field, &beneath(path, name), deepest - 1, found)),
+        _ => {}
+    }
+}
+
+fn is_stac(json: &Json) -> bool {
+    json["stac_version"].is_string() || json["features"][0]["stac_version"].is_string()
+}
+
+fn links_to<'j>(json: &'j Json, rel: &'j str, address: &'j str) -> impl Iterator<Item = String> + 'j {
+    json["links"].as_array().into_iter().flatten().filter(move |link| link["rel"] == rel).filter_map(move |link| http::joined(address, link["href"].as_str()?))
+}
+
+fn asking_per_area(address: &str) -> String {
+    let (path, query) = address.split_once('?').unwrap_or((address, ""));
+    let is_set_here = |pair: &str| ["limit", "bbox"].iter().any(|name| pair.split('=').next().is_some_and(|key| key.eq_ignore_ascii_case(name)));
+    let kept = query.split('&').filter(|pair| !pair.is_empty() && !is_set_here(pair)).map(|pair| format!("{pair}&")).collect::<String>();
+    format!("{path}?{kept}limit={ASKED_AT_ONCE}&bbox={{west}},{{south}},{{east}},{{north}}")
+}
+
+fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<String>, json: &Json) -> Option<Catalogue> {
+    let sampled: Vec<&Json> = rows.iter().take(SAMPLED).collect();
+    let (link, other_files) = chosen(&sampled)?;
+    let holding = rows.iter().find(|row| link.leads_somewhere(row))?;
+    let extent = extent_of(holding);
+    let lies = extent.as_ref().and_then(|path| extent_in(holding, path)).filter(|b| b.iter().all(|side| side.abs() <= 360.0));
+    let next = area_in_address::next_in(json).or_else(|| is_stac(json).then(|| "links[rel=next].href".to_owned()));
+    let may_hold_more = (next.is_none() && (area_in_address::holds_more(json, rows.len()) || may_be_cut_off(rows.len() as u64, u64::MAX))).then_some(rows.len());
+    let is_chosen_by_name = extent.is_none() && ask.is_none() && rows.len() > 1;
+    let only = if is_chosen_by_name { vec![named_alone(rows, holding)?] } else { Vec::new() };
+    let other_rows = only.iter().flat_map(|filter| rows.iter().filter(|row| !std::ptr::eq(*row, holding) && link.leads_somewhere(row)).filter_map(|row| text(row, &filter.field))).take(20).collect();
+    let step = Step { ask, rows: path, only, newest: newest_of(holding).filter(|_| !is_chosen_by_name), link: link.path, extent, next, ..Step::default() };
+    Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name) })
+}
+
+fn named_alone(rows: &[Json], one: &Json) -> Option<Filter> {
+    let rank = |key: &str| ["name", "title", "id"].iter().position(|name| key.eq_ignore_ascii_case(name)).unwrap_or(3);
+    let mut words = words_of(one);
+    words.sort_by_key(|(key, _)| rank(key));
+    let (field, word) = words.into_iter().find(|(key, word)| rows.iter().filter(|row| row.get(key.as_str()).and_then(meaning::text).as_ref() == Some(word)).count() == 1)?;
+    Some(Filter { field: field.clone(), op: Op::Equal, value: Some(word.into()) })
+}
+
+fn in_answer(address: &str, json: &Json) -> Option<Catalogue> {
+    let opened = area_in_address::with_only_the_area_open(address);
+    let ask = opened.or_else(|| is_stac(json).then(|| asking_per_area(address)));
+    let mut lists = Vec::new();
+    lists_in(json, "", DEEPEST - 1, &mut lists);
+    let in_a_list = lists.into_iter().find_map(|(path, rows)| in_rows(address, ask.clone(), rows, Some(path).filter(|path| !path.is_empty()), json));
+    in_a_list.or_else(|| in_rows(address, ask.clone(), std::slice::from_ref(json), None, json))
+}
+
+fn each_item(address: &str, items: &[Json]) -> Option<Catalogue> {
+    let found = in_rows(address, None, items, None, &Json::Null)?;
+    let items = Step { rows: Some("links".into()), only: vec![Filter { field: "rel".into(), op: Op::Equal, value: Some("item".into()) }], link: "href".into(), ..Step::default() };
+    let [file] = <[Step; 1]>::try_from(found.find).ok()?;
+    Some(Catalogue { find: vec![items, Step { next: None, ..file }], may_hold_more: None, ..found })
+}
+
+pub fn read(caller: &Caller, address: &str, json: &Json) -> Option<Catalogue> {
+    let asked = |url: &str| caller.get(url, &[("Accept", "application/geo+json, application/json;q=0.9")]).ok().and_then(|fetched| serde_json::from_slice::<Json>(&fetched.body).ok());
+    if is_stac(json) && json["features"].is_null() && json["assets"].is_null() {
+        if let Some(items) = links_to(json, "items", address).next() {
+            let few = http::with_params(&items, &[("limit", SAMPLED.to_string())]);
+            return in_answer(&items, &asked(&few)?).map(|found| Catalogue { url: address.to_owned(), may_hold_more: None, ..found });
+        }
+        let items: Vec<Json> = links_to(json, "item", address).take(ITEMS_SAMPLED).filter_map(|item| asked(&item)).collect();
+        return each_item(address, &items);
+    }
+    in_answer(address, json)
+}

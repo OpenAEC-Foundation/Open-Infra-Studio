@@ -448,8 +448,16 @@ impl Technique for Reader {
     }
 
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
-        let files = files(server)?;
-        Ok(Offered { name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
+        let mut files = files(server)?;
+        let sheet = match &files.locator {
+            Locator::File(url) => {
+                let url = url.clone();
+                files.grids(server, &url)?.and_then(|grids| grids.iter().map(Grid::extent).reduce(file::around_both))
+            }
+            _ => None,
+        };
+        let extent = sheet.and_then(|sheet| envelope(sheet, &Transformer::new(&files.crs, "EPSG:4326").ok()?).ok());
+        Ok(Offered { sheet, extent, cell: files.cell, title: if sheet.is_some() { file::file_name(&server.form.url) } else { String::new() }, name: server.layer.name.clone(), crs: vec![files.crs.clone()], storage: Some(files.crs.clone()), said: files.said, ..Offered::default() })
     }
 
     fn grids(&self) -> Option<&dyn Grids> {

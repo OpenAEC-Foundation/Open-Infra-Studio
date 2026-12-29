@@ -50,6 +50,7 @@ pub const CLASSES: &[Class] = &[
 
 const FIRST_SPACING: f64 = 0.25;
 const CLOSEST_SPACING: f64 = 0.05;
+const SAMPLED_SPACING: f64 = 1.0;
 const BYTES_PER_POINT: u64 = 60;
 const FETCHED_UNASKED: u64 = 200 * 1024 * 1024;
 
@@ -542,59 +543,107 @@ pub fn verdict(form: &Form, area: &Area, apart: bool, cancelled: &dyn Fn() -> bo
     verdict
 }
 
+#[derive(Default)]
+pub struct Sampled {
+    pub points: u64,
+    pub classes: BTreeMap<u8, u64>,
+    files: usize,
+    systems: BTreeSet<String>,
+    range: Option<(f64, f64)>,
+}
+
+impl Sampled {
+    fn note(&mut self, sample: &Sample) {
+        let z = sample.xyz[2];
+        self.points += 1;
+        *self.classes.entry(sample.class.unwrap_or(0)).or_default() += 1;
+        self.range = Some(self.range.map_or((z, z), |(lowest, highest)| (lowest.min(z), highest.max(z))));
+    }
+
+    fn listed(&self, is_wanted: impl Fn(&u8) -> bool) -> String {
+        self.classes.iter().filter(|(number, _)| is_wanted(number)).map(|(number, points)| format!("{number} ({})", crate::sources::detail::thousands(*points))).collect::<Vec<_>>().join(", ")
+    }
+
+    fn read(&self) -> String {
+        format!("{} {} {}, {}", crate::sources::detail::thousands(self.points), tr("punten gelezen uit", "points read from"), self.files, self.systems.iter().map(String::as_str).collect::<Vec<_>>().join(", "))
+    }
+
+    fn heights(&self) -> Option<String> {
+        self.range.map(|(lowest, highest)| format!("{} {lowest:.2} … {highest:.2} m", tr("Hoogtes", "Heights")))
+    }
+
+    pub fn says(&self) -> Vec<String> {
+        [self.read()].into_iter().chain(self.heights()).chain([format!("{} {}", tr("Klassen in dit gebied:", "Classes in this area:"), self.listed(|_| true))]).collect()
+    }
+}
+
+pub fn sampled(form: &Form, area: &Area, cancelled: &dyn Fn() -> bool) -> Result<Sampled, Fault> {
+    let server = server(form, cancelled, &|_| {})?;
+    let clouds = Clouds::open(&server, area)?;
+    if let Some(why) = nothing_here(&clouds) {
+        return Err(why.into());
+    }
+    read_through(&server, &clouds, SAMPLED_SPACING, cancelled, &mut |_, _| {})
+}
+
+fn read_through(server: &Server, clouds: &Clouds, closest: f64, cancelled: &dyn Fn() -> bool, each: &mut dyn FnMut(&Sheet, &Sample)) -> Result<Sampled, Fault> {
+    if clouds.fetched_whole() > FETCHED_UNASKED {
+        return Err(format!("check.sample · {}: {}", megabytes(clouds.fetched_whole()), tr("kies een gebied dat minder bestanden raakt", "choose an area that touches fewer files")).into());
+    }
+    let spacing = closest_within(clouds, closest, POINT_LIMIT);
+    let mut seen = Sampled { files: clouds.sheets.len(), systems: clouds.sheets.iter().map(|sheet| sheet.crs.clone()).collect(), ..Sampled::default() };
+    for sheet in &clouds.sheets {
+        let went_on = sheet.read(server, spacing, &|_| {}, &mut |sample| {
+            seen.note(sample);
+            each(sheet, sample);
+            !cancelled()
+        })?;
+        if !went_on {
+            return Err(Fault::Cancelled);
+        }
+    }
+    Ok(seen)
+}
+
 fn looked_at(form: &Form, area: &Area, apart: bool, cancelled: &dyn Fn() -> bool, verdict: &mut Verdict) -> Result<(), String> {
     let server = server(form, cancelled, &|_| {})?;
     let clouds = Clouds::open(&server, area)?;
     nothing_here(&clouds).map_or(Ok(()), Err)?;
-    if clouds.fetched_whole() > FETCHED_UNASKED {
-        return Err(format!("check.sample · {}: {}", megabytes(clouds.fetched_whole()), tr("kies een gebied dat minder bestanden raakt", "choose an area that touches fewer files")));
-    }
-    let spacing = closest_within(&clouds, CLOSEST_SPACING, POINT_LIMIT);
     let sorting = Sorting::of(form);
     let expected: Vec<(&Expected, Option<[f64; 2]>)> = form.check.iter().flat_map(|check| &check.expect.values).map(|e| (e, point_of(&e.id))).collect();
     let mut around: Vec<Seen> = expected.iter().map(|_| Seen { heights: Vec::new(), ground: Vec::new() }).collect();
-    let mut numbers: BTreeMap<u8, u64> = BTreeMap::new();
-    let mut range: Option<(f64, f64)> = None;
     let reach = AROUND / crs::metres_per_unit(&area.crs).unwrap_or(1.0);
-    for sheet in &clouds.sheets {
-        let to_area = Transformer::new(&sheet.crs, &area.crs)?;
-        let went_on = sheet.read(&server, spacing, &|_| {}, &mut |sample| {
-            let [x, y, z] = sample.xyz;
-            *numbers.entry(sample.class.unwrap_or(0)).or_default() += 1;
-            range = Some(range.map_or((z, z), |(lowest, highest)| (lowest.min(z), highest.max(z))));
-            if !expected.is_empty() && !sample.withheld {
-                let Ok([x, y]) = to_area.apply([x, y]) else { return true };
-                for ((_, at), seen) in expected.iter().zip(&mut around).filter(|((_, at), _)| at.is_some_and(|at| (at[0] - x).hypot(at[1] - y) <= reach)) {
-                    debug_assert!(at.is_some());
-                    seen.heights.push(z);
-                    if sorting.as_ref().is_some_and(|sorting| sorting.class(sample).term == "ground") {
-                        seen.ground.push(z);
-                    }
-                }
-            }
-            !cancelled()
-        })?;
-        if !went_on {
-            return Err(Fault::Cancelled.message());
+    let to_area: BTreeMap<String, Transformer> = clouds.sheets.iter().map(|sheet| Ok((sheet.crs.clone(), Transformer::new(&sheet.crs, &area.crs)?))).collect::<Result<_, String>>()?;
+    let sampled = read_through(&server, &clouds, CLOSEST_SPACING, cancelled, &mut |sheet, sample| {
+        let [x, y, z] = sample.xyz;
+        if expected.is_empty() || sample.withheld {
+            return;
         }
-    }
-    verdict.count = numbers.values().sum::<u64>() as usize;
+        let Ok([x, y]) = to_area[&sheet.crs].apply([x, y]) else { return };
+        for (_, seen) in expected.iter().zip(&mut around).filter(|((_, at), _)| at.is_some_and(|at| (at[0] - x).hypot(at[1] - y) <= reach)) {
+            seen.heights.push(z);
+            if sorting.as_ref().is_some_and(|sorting| sorting.class(sample).term == "ground") {
+                seen.ground.push(z);
+            }
+        }
+    })?;
+    verdict.count = sampled.points as usize;
     verdict.known = BTreeMap::from([("height".to_owned(), verdict.count)]);
-    verdict.lines.push((TextStyle::Success, format!("✓ {} {} {}, {}", crate::sources::detail::thousands(verdict.count as u64), tr("punten gelezen uit", "points read from"), clouds.sheets.len(), clouds.sheets.iter().map(|sheet| sheet.crs.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "))));
-    if let Some((lowest, highest)) = range {
-        verdict.lines.push((TextStyle::Muted, format!("{} {lowest:.2} … {highest:.2} m", tr("Hoogtes", "Heights"))));
+    verdict.lines.push((TextStyle::Success, format!("✓ {}", sampled.read())));
+    if clouds.sheets.iter().any(|sheet| !sheet.names_its_unit) {
+        verdict.lines.push((TextStyle::Warning, format!("properties.height.unit · {}", tr("de bestanden noemen de eenheid van hun hoogtes niet; ze worden gelezen in de eenheid van het formulier", "the files do not name the unit of their heights; they are read in the unit of the form"))));
     }
+    verdict.lines.extend(sampled.heights().map(|says| (TextStyle::Muted, says)));
     let named = form.layers.iter().filter_map(|layer| form.meaning(&layer.name)?.properties.get("class")).map(|class| &class.map).next();
-    let list = |numbers: Vec<(&u8, &u64)>| numbers.iter().map(|(number, points)| format!("{number} ({})", crate::sources::detail::thousands(**points))).collect::<Vec<_>>().join(", ");
     if let Some(named) = named {
         let is_named = |number: &u8| named.contains_key(&number.to_string());
-        verdict.lines.push((TextStyle::Muted, format!("{} {}", tr("Klassen in dit gebied:", "Classes in this area:"), list(numbers.iter().filter(|(n, _)| is_named(n)).collect()))));
-        let unnamed: Vec<(&u8, &u64)> = numbers.iter().filter(|(number, _)| !is_named(number)).collect();
+        verdict.lines.push((TextStyle::Muted, format!("{} {}", tr("Klassen in dit gebied:", "Classes in this area:"), sampled.listed(is_named))));
+        let unnamed = sampled.listed(|number| !is_named(number));
         if !unnamed.is_empty() {
-            verdict.lines.push((TextStyle::Warning, format!("properties.class.map · {} {}", tr("niet benoemd; zoek bij de leverancier wat het is:", "not named; look up at the supplier what it is:"), list(unnamed))));
+            verdict.lines.push((TextStyle::Warning, format!("properties.class.map · {} {unnamed}", tr("niet benoemd; zoek bij de leverancier wat het is:", "not named; look up at the supplier what it is:"))));
         }
-    } else if numbers.keys().any(|number| ![0, 1].contains(number)) {
-        verdict.lines.push((TextStyle::Warning, format!("properties.class · {} {}", tr("de leverancier deelt zijn punten in, en het formulier zegt het niet:", "the supplier sorts its points, and the form does not say so:"), list(numbers.iter().collect()))));
+    } else if sampled.classes.keys().any(|number| ![0, 1].contains(number)) {
+        verdict.lines.push((TextStyle::Warning, format!("properties.class · {} {}", tr("de leverancier deelt zijn punten in, en het formulier zegt het niet:", "the supplier sorts its points, and the form does not say so:"), sampled.listed(|_| true))));
     }
     for ((expected, at), mut seen) in expected.into_iter().zip(around) {
         if at.is_none() {

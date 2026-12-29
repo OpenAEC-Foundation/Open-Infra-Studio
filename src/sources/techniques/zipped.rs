@@ -427,6 +427,20 @@ pub fn names(server: &Server, url: &str) -> Result<Option<Vec<String>>, Fault> {
     Ok(Zip::remote(server, url)?.map(|zip| zip.names()))
 }
 
+pub fn names_fetching_a_small_one(server: &Server, url: &str, most: u64) -> Result<Option<Vec<String>>, Fault> {
+    if let Some(names) = names(server, url)? {
+        return Ok(Some(names));
+    }
+    if server.caller().content_length(url).is_ok_and(|size| size > most) {
+        return Ok(None);
+    }
+    let copy = file::copy(server, url)?;
+    if !copy.is_zip() {
+        return Ok(None);
+    }
+    Ok(Some(Zip::on_disk(&copy.data(), file::file_name(url), copy.origin())?.names()))
+}
+
 pub fn unpack(server: &Server, zip: &Path, name: &str, to: &Path) -> Result<(), Fault> {
     let mut zip = Zip::on_disk(zip, name.to_owned(), Origin::default())?;
     let names = zip.names();

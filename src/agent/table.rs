@@ -421,13 +421,13 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_DRAFT",
-        doc: "Write a new form for one layer: technique, layer, proposed meaning with the supplier's own words as evidence, a sample, and open questions. Answers the file to edit, the fields with their descriptions and sample values, and the layer's links.",
+        doc: "Write a new form for one layer, one file or one catalogue of files: technique, layer, how the files are found, proposed meaning with the supplier's own words as evidence, a sample, and open questions. Answers the file to edit, the fields with their descriptions and sample values, and the layer's links.",
         args: &[
             req(k("address", "ADDRESS", Ty::Text, "Address, as GIS_FORM_FIND recognised it, or the whole path of a file of your own")),
             k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it; not needed when the address has only one"),
             k("dataset", "DATASET", Ty::Text, "Page of the dataset at its portal, for its title, owner and terms; not needed when the address itself lies on the portal"),
             k("crs", "CRS", Ty::Text, "EPSG:code of a file that does not say which coordinate system it is in"),
-            req(k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS, or the path of the file of a kind of your own")),
+            k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS, or the path of the file of a kind of your own; not for heights and point clouds, which have none"),
             req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
             k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),

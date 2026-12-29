@@ -37,6 +37,10 @@ pub fn reading(format: &str) -> Option<&'static str> {
     ALL.iter().find(|(_, technique)| technique.formats().contains(&said.as_str())).map(|(name, _)| *name)
 }
 
+pub fn may_list_files(technique: &str) -> bool {
+    [AREA_IN_ADDRESS, "ogcapi_features"].contains(&technique)
+}
+
 pub fn takes_the_whole_address(address: &str) -> bool {
     recognisers().into_iter().find(|(_, technique)| technique.recognise(address, None).is_some()).is_some_and(|(name, _)| name == AREA_IN_ADDRESS)
 }

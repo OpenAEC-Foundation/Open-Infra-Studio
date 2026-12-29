@@ -136,7 +136,7 @@ fn value<'j>(row: &'j Json, path: &str) -> Option<&'j Json> {
     row.get(path).or_else(|| at(row, path))
 }
 
-fn text(row: &Json, path: &str) -> Option<String> {
+pub(super) fn text(row: &Json, path: &str) -> Option<String> {
     value(row, path).and_then(meaning::text).filter(|text| !text.trim().is_empty())
 }
 
@@ -162,7 +162,7 @@ fn fields_of(row: &Json) -> String {
     }
 }
 
-fn extent_in(row: &Json, path: &str) -> Option<[f64; 4]> {
+pub(super) fn extent_in(row: &Json, path: &str) -> Option<[f64; 4]> {
     if path.contains(',') {
         let sides: Vec<f64> = path.split(',').map(|side| value(row, side.trim()).and_then(meaning::number)).collect::<Option<_>>()?;
         return sides.try_into().ok();

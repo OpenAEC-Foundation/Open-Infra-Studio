@@ -32,6 +32,7 @@ pub struct Sheet {
     pub fetched_whole: u64,
     metres_per_height: f64,
     metres_per_unit: f64,
+    pub names_its_unit: bool,
     held: Held,
 }
 
@@ -79,11 +80,8 @@ impl Sheet {
         let header = if is_zip { None } else { Some(las::Header::new(&mut read).map_err(|e| faulty(e.to_string()))?) };
         let its = header.as_ref().and_then(pointcloud::stated_system).or_else(|| place.crs.clone()).or_else(|| server.form.crs.clone()).ok_or_else(|| faulty(on_no_ground().into()))?;
         crs::ensure(&its)?;
-        let form_unit = heights::metres_per_height(server.form, server.layer).unwrap_or(1.0);
-        let metres_per_height = match header.as_ref().and_then(pointcloud::las_height_unit) {
-            Some(Stated::Metres(metres)) => metres,
-            _ => form_unit,
-        };
+        let stated = header.as_ref().and_then(pointcloud::las_height_unit).and_then(|stated| if let Stated::Metres(metres) = stated { Some(metres) } else { None });
+        let metres_per_height = stated.or_else(|| heights::metres_per_height(server.form, server.layer)).unwrap_or(1.0);
         let within = area.within(&its)?;
         let has_levels = header.as_ref().is_some_and(|header| header.all_vlrs().any(|v| v.user_id.eq_ignore_ascii_case("copc") && v.record_id == 1));
         let held = match header {
@@ -103,7 +101,7 @@ impl Sheet {
         };
         let fetched_whole = if matches!(held, Held::InLevels { .. }) || file::is_kept(server, &url, standing) { 0 } else { size };
         let metres_per_unit = crs::metres_per_unit(&its).unwrap_or(1.0);
-        Ok((!empty).then(|| Sheet { url: url.clone(), edition, dated: place.dated().to_owned(), crs: its, version, within, fetched_whole, metres_per_height, metres_per_unit, held }))
+        Ok((!empty).then(|| Sheet { url: url.clone(), edition, dated: place.dated().to_owned(), crs: its, version, within, fetched_whole, metres_per_height, metres_per_unit, names_its_unit: stated.is_some(), held }))
     }
 
     pub fn is_whole(&self) -> bool {
@@ -276,8 +274,9 @@ impl Technique for Reader {
         if !patterned(url) && server.form.find.is_empty() && file::is_cloud(url) {
             let size = server.standing(url)?.size.unwrap_or_default();
             let header = las::Header::new(RangeReader::of(server.caller().clone(), url, size, Arc::new(AtomicU64::new(0)))).map_err(|e| Fault::Failed(e.to_string()))?;
-            if let Some(its) = pointcloud::stated_system(&header) {
+            if let Some(its) = pointcloud::stated_system(&header).or_else(|| server.form.crs.clone()) {
                 crs::ensure(&its)?;
+                offered.sheet = Some(extent(&header));
                 offered.extent = Transformer::new(&its, "EPSG:4326").and_then(|t| envelope(extent(&header), &t)).ok();
                 (offered.crs, offered.storage) = (vec![its.clone()], Some(its));
             }
