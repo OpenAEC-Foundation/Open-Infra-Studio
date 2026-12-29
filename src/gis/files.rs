@@ -101,34 +101,41 @@ pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
 
 #[derive(Default)]
 pub(crate) struct GeoJsonRange {
-    degrees: bool,
+    degrees: Option<(usize, XY)>,
     outside: Option<(usize, XY)>,
+    counts: [usize; 2],
     bounds: Option<[f64; 4]>,
 }
 
 impl GeoJsonRange {
     pub(crate) fn point(&mut self, feature: usize, [x, y]: XY) {
         if x.abs() <= 180.0 && y.abs() <= 90.0 {
-            self.degrees = true;
-        } else {
-            self.outside.get_or_insert((feature, [x, y]));
+            self.degrees.get_or_insert((feature, [x, y]));
+            self.counts[0] += 1;
+            return;
         }
+        self.outside.get_or_insert((feature, [x, y]));
+        self.counts[1] += 1;
         let b = self.bounds.get_or_insert([x, y, x, y]);
         *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
     }
 
     pub(crate) fn system(&self, project: Option<(&str, [f64; 4])>) -> Result<Statement, String> {
         let Some((feature, [x, y])) = self.outside else { return Ok(Ok(Some("EPSG:4326".into()))) };
-        if self.degrees {
+        let fits = project.zip(self.bounds).filter(|((code, area), [x0, y0, x1, y1])| {
+            !crs::is_geographic(code) && vector::inside([*x0, *y0], *area) && vector::inside([*x1, *y1], *area)
+        });
+        if let Some(point) = self.degrees {
+            if self.counts[0] == 1 && self.counts[1] > 1 {
+                return Ok(Err(Unresolved { stray: Some(point), outside_project_system: fits.is_none(), ..Default::default() }));
+            }
             return Err(crate::lang::tr_format!(
                 "GeoJSON: object {feature} bevat ({x}, {y}), buiten het bereik van lengte- en breedtegraden. Andere punten passen wel. Controleer de coördinaten in het bestand.",
                 "GeoJSON: feature {feature} contains ({x}, {y}), outside the range of longitude and latitude. Other points fit. Check the coordinates in the file."
             ));
         }
-        if let (Some((code, area)), Some([x0, y0, x1, y1])) = (project, self.bounds) {
-            if !crs::is_geographic(code) && vector::inside([x0, y0], area) && vector::inside([x1, y1], area) {
-                return Ok(Ok(Some(code.to_owned())));
-            }
+        if let Some(((code, _), _)) = fits {
+            return Ok(Ok(Some(code.to_owned())));
         }
         Ok(Err(Unresolved { outside_degrees: true, ..Default::default() }))
     }
@@ -256,6 +263,7 @@ pub struct Unresolved {
     pub name: String,
     pub metres_per_unit: Option<f64>,
     outside_degrees: bool,
+    stray: Option<(usize, XY)>,
     candidates: Vec<&'static str>,
     pub(crate) outside_project_system: bool,
 }
@@ -273,9 +281,21 @@ impl Unresolved {
     }
 
     pub(crate) fn reason(&self, file: &str) -> String {
+        if let Some((feature, [x, y])) = self.stray {
+            return crate::lang::tr_format!(
+                "{file}: controleer object {feature} op ({x}, {y}). Alleen dit punt past binnen het bereik van lengte- en breedtegraden.",
+                "{file}: check feature {feature} at ({x}, {y}). Only this point fits the range of longitude and latitude."
+            );
+        }
+        if let [one] = self.candidates.as_slice() {
+            return crate::lang::tr_format!("{}: «{}» bepaalt het stelsel niet. De coördinaten passen bij {}.", "{}: «{}» does not identify a system. The coordinates fit {}.", file, self.name, one);
+        }
         if !self.candidates.is_empty() {
-            let choices = self.candidates.iter().filter_map(|code| crs::known(code))
+            let mut choices = self.candidates.iter().take(5).filter_map(|code| crs::known(code))
                 .map(|c| format!("{} ({})", c.name, c.code)).collect::<Vec<_>>().join(", ");
+            if self.candidates.len() > 5 {
+                choices.push_str(&crate::lang::tr_format!(", en nog {}", ", and {} more", self.candidates.len() - 5));
+            }
             return crate::lang::tr_format!("{}: bij «{}» passen meerdere stelsels: {}.", "{}: «{}» matches several systems: {}.", file, self.name, choices);
         }
         if self.outside_degrees {
@@ -285,6 +305,9 @@ impl Unresolved {
     }
 
     pub(crate) fn question(&self, file: &str, typed: Option<&str>, project: &str) -> String {
+        if let (Some(line), [one]) = (typed, self.candidates.as_slice()) {
+            return format!("{} {} {line} {one}", self.reason(file), tr("Klopt dit? Dan:", "If correct, run:"));
+        }
         format!("{} {}.{}", unread_warning(file, self), tr("of zet de code achter het bestand: EPSG:code", "or put its code behind the file: EPSG:code"), self.if_it_is_the_project(typed, project))
     }
 
@@ -1096,7 +1119,7 @@ fn named_height(name: &str) -> Option<String> {
     Some(height_code(height).unwrap_or_else(|| height.to_owned()))
 }
 
-pub(crate) fn xml_system(xml: &str) -> Result<Reference, Unresolved> {
+pub(crate) fn xml_system(xml: &str, keep_heights: bool) -> Result<Reference, Unresolved> {
     use quick_xml::{events::Event, Reader};
     let mut reader = Reader::from_str(xml);
     let mut names = Vec::new();
@@ -1114,10 +1137,10 @@ pub(crate) fn xml_system(xml: &str) -> Result<Reference, Unresolved> {
             _ => {}
         }
     }
-    gml_system(names.iter().map(String::as_str))
+    gml_system(names.iter().map(String::as_str), keep_heights)
 }
 
-fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Result<Reference, Unresolved> {
+fn gml_system<'a>(names: impl Iterator<Item = &'a str>, keep_heights: bool) -> Result<Reference, Unresolved> {
     let mut seen = std::collections::HashSet::new();
     let mut system = Reference::default();
     for name in names.filter(|name| seen.insert(*name)) {
@@ -1127,12 +1150,12 @@ fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Result<Reference, Unr
             crs::vertical_part(&code).map(str::to_owned).or_else(|| named_height(name))
         };
         if let Some(height) = height {
-            if let Some(first) = &system.height {
-                if *first != height {
-                    return Err(Unresolved::named(Some(format!("{first}, {height}")), None));
-                }
+            match &mut system.height {
+                Some(first) if *first != height && keep_heights => return Err(Unresolved::named(Some(format!("{first}, {height}")), None)),
+                Some(first) if !first.split(", ").any(|s| s == height) => first.push_str(&format!(", {height}")),
+                None => system.height = Some(height),
+                _ => {}
             }
-            system.height = Some(height);
         }
         if vertical { continue; }
         if let Some(first) = &system.code {
@@ -1152,7 +1175,7 @@ fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Result<Reference, Unr
 }
 
 pub(crate) fn city_reference(name: &str) -> Result<Reference, Unresolved> {
-    gml_system(std::iter::once(name)).map(Reference::for_city)
+    gml_system(std::iter::once(name), true).map(Reference::for_city)
 }
 
 pub fn gml(text: &str) -> Result<FileData, String> {
@@ -1164,7 +1187,7 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     let names = doc.descendants().filter_map(|n| n.attribute("srsName"));
-    let reference = gml_system(names);
+    let reference = gml_system(names, false);
     let height = reference.as_ref().ok().and_then(|r| r.height.clone());
     let system = reference.map(|reference| reference.code);
     let mut ids = std::collections::HashMap::new();

@@ -256,7 +256,7 @@ fn first_attribute(xml: &str, name: &str) -> Option<String> {
 }
 
 fn crs_of(xml: &str) -> Result<super::files::Reference, super::files::Unresolved> {
-    super::files::xml_system(xml).map(super::files::Reference::for_city)
+    super::files::xml_system(xml, true).map(super::files::Reference::for_city)
 }
 
 fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {

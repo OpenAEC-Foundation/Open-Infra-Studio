@@ -178,33 +178,26 @@ impl LandXml {
 
     fn source_plane(&self, site: &Site) -> files::Statement {
         let Some(name) = self.stated_systems.first() else { return Ok(None) };
-        let mut known = None;
-        for said in &self.stated_systems {
-            let Some(code) = plane_system(said, site) else { continue };
-            if let Some(first) = &known {
-                if first != &code {
-                    return Err(files::Unresolved::named(Some(format!("{first}, {code}")), Some(self.unit)));
-                }
+        let mut planes = self.stated_systems.iter().filter_map(|said| plane_system(said, site));
+        if let Some(first) = planes.next() {
+            if let Some(other) = planes.find(|code| !crs::same_plane(&first, code)) {
+                let mut conflict = files::Unresolved::named(Some(format!("{first}, {other}")), Some(self.unit));
+                conflict.outside_project_system = true;
+                return Err(conflict);
             }
-            known = Some(code);
+            return Ok(Some(first));
         }
-        if let Some(code) = known {
-            let mismatched_foot = crate::gis::units::foot_name(self.unit).zip(crate::gis::units::foot_name(crs::plane_unit_in_metres(&code)));
-            if let Some((file, system)) = mismatched_foot.filter(|(a, b)| a != b) {
-                return Err(files::Unresolved::named(Some(format!("{name} ({system}), LandXML: {file}")), Some(self.unit)));
-            }
-            return Ok(Some(code));
-        }
-        let mut candidates = if name.eq_ignore_ascii_case("RDNAPTRANS2018") {
-            vec!["EPSG:28992"]
-        } else if let Some(code) = crs::code_for_name(name) {
-            crs::planes_on(&code)
-        } else {
-            crs::codes_for_name(name).into_iter().filter(|c| plane_code(c).is_some()).collect()
+        let (names_plane, mut candidates) = match crs::code_for_name(name) {
+            Some(code) if crs::is_geographic(&code) => (false, crs::planes_on(&code)),
+            _ if name.eq_ignore_ascii_case("RDNAPTRANS2018") => (false, vec!["EPSG:28992"]),
+            _ => (true, crs::codes_for_name(name).into_iter().filter(|c| plane_code(c).is_some()).collect()),
         };
         candidates.retain(|c| crs::covers_metres(c, self.locations()));
+        let project = crs::without_height(&site.crs);
+        let area = |code: &str| crs::area_at(code, site.lon, site.lat);
+        candidates.sort_by(|a, b| area(a).total_cmp(&area(b)));
         match candidates.as_slice() {
-            [one] if self.locations().next().is_some() && crs::supported(one) => Ok(Some(one.to_string())),
+            [one] if (names_plane || crs::same_plane(one, &project)) && self.locations().next().is_some() && crs::supported(one) => Ok(Some(one.to_string())),
             [] => {
                 let mut said = files::Unresolved::named(Some(name.to_string()), Some(self.unit));
                 said.outside_project_system = !crs::covers_metres(&site.crs, self.locations());
@@ -239,34 +232,67 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
 const COMMAND: &str = "CIV_LANDXML ";
 
 fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: Option<&str>, x: &mut LandXml) -> Result<crs::Position, String> {
-    let given = given.map(|code| plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))).transpose()?;
-    let system = match &given {
-        Some(code) => Some(code.clone()),
+    let system = match given {
+        Some(code) => Some(plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))?),
         None => x.source_plane(site).map_err(|said| said.question(&crate::bridge::file_name(path), typed, &site.crs))?,
     };
-    if let Some(code) = system.as_deref().filter(|_| given.is_none()) {
-        let label = x.vertical.name();
-        if crate::datum::Datum::resembles_code(label) && files::height_code(label).is_none() {
-            let retry = typed.map(|line| format!("{line} {code}")).unwrap_or_else(|| format!("{} {code}", crate::import::with_file(COMMAND)));
-            let unit = crate::gis::units::foot_name(x.unit).map(|name| format!(" ({name})")).unwrap_or_default();
-            return Err(trf!(
-                "Horizontaal {code}{unit}. Hoogtestelsel «{label}» is niet herkend. Controleer het peil. Hoogten ongewijzigd overnemen: {retry}",
-                "Horizontal system {code}{unit}. Height system «{label}» is not recognised. Check the datum. To keep the supplied heights: {retry}"
-            ));
-        }
-    }
     let Some(system) = system else {
         let said = trf!("Het bestand noemt geen coördinatenstelsel; gelezen als het projectstelsel {}.", "The file states no coordinate system; read as the project's own, {}.", site.crs);
         return Ok(crs::Position::said(format!("{said} {}", trf!("Is het een ander stelsel, geef het dan mee: {} EPSG:code.", "If it is another system, give it: {} EPSG:code.", crate::import::with_file(COMMAND)))));
     };
-    if system == crs::without_height(&site.crs) {
+    let retry = || format!("{} {system}", typed.map(str::to_owned).unwrap_or_else(|| crate::import::with_file(COMMAND)));
+    let chosen_height = given.and_then(crs::vertical_part);
+    let height = chosen_height.or_else(|| x.stated_systems.iter().filter_map(|name| files::named_system(name).ok().flatten()).find_map(|code| crs::vertical_part(&code)));
+    let label = x.vertical.name();
+    let stated = files::height_code(label);
+    if given.is_none() {
+        use crate::datum::Datum;
+        if let (Some(a), Some(b)) = (stated.as_deref(), height) {
+            if Datum::coded(a).zip(Datum::coded(b)).is_some_and(|(x, y)| x != y) {
+                return Err(trf!("Twee hoogtestelsels: {label} en {b}.", "Two height systems: {label} and {b}."));
+            }
+        }
+        if Datum::resembles_code(label) && stated.is_none() {
+            let unit = crate::gis::units::foot_name(x.unit).map(|name| format!(" ({name})")).unwrap_or_default();
+            return Err(trf!(
+                "Horizontaal {system}{unit}. Hoogtestelsel «{label}» is niet herkend. Controleer het peil. Hoogten ongewijzigd overnemen: {}",
+                "Horizontal system {system}{unit}. Height system «{label}» is not recognised. Check the datum. To keep the supplied heights: {}", retry()
+            ));
+        }
+    }
+    if let Some(height) = height.filter(|_| !x.vertical.known() || chosen_height.is_some()) {
+        x.vertical = if height == "EPSG:5709" {
+            super::heights::HeightReference::nap()
+        } else {
+            super::heights::HeightReference::new(&crs::known_frame(height).unwrap_or_default(), height)?
+        };
+    }
+    let unit = crs::plane_unit_in_metres(&system);
+    let feet = crate::gis::units::foot_name(x.unit).zip(crate::gis::units::foot_name(unit));
+    if let Some((file, plane)) = feet.filter(|(a, b)| a != b) {
+        if given.is_none() {
+            return Err(trf!(
+                "De lengte-eenheden verschillen. LandXML gebruikt {file}, {system} gebruikt {plane}. Controleer de eenheid. Voor {plane}: {}",
+                "Length units disagree. LandXML uses {file}, {system} uses {plane}. Check the unit. To use {plane}: {}", retry()
+            ));
+        }
+        let scale = x.unit;
+        x.elevation_unit.get_or_insert(scale);
+        x.unit = unit;
+        for axis in &mut x.alignments { axis.start *= unit / scale; }
+        return converted(site, &system, x, scale).map(|p| p.followed_by(&trf!(
+            "Ligging gelezen in {plane} in plaats van {file}, zoals opgegeven",
+            "Plan read in {plane} instead of {file}, as requested"
+        )));
+    }
+    if crs::same_plane(&system, &crs::without_height(&site.crs)) {
         return Ok(match given {
-            Some(given) => crs::Position::said(trf!("Gelezen als {}, zoals opgegeven.", "Read as {}, as given.", given)),
-            None => crs::position(&system, &site.crs),
+            Some(_) => crs::Position::said(trf!("Gelezen als {system}, zoals opgegeven.", "Read as {system}, as given.")),
+            None => crs::position(&site.crs, &site.crs),
         });
     }
     let way_out = if given.is_some() { String::new() } else { crate::import::way_out(COMMAND, &system, site) };
-    converted(site, &system, x).map(|position| position.followed_by(&way_out)).map_err(|e| crate::import::followed_by(e, &way_out))
+    converted(site, &system, x, unit).map(|position| position.followed_by(&way_out)).map_err(|e| crate::import::followed_by(e, &way_out))
 }
 
 fn position_without_a_project(x: &LandXml) -> crs::Position {
@@ -280,10 +306,9 @@ fn position_without_a_project(x: &LandXml) -> crs::Position {
     }
 }
 
-fn converted(site: &Site, system: &str, x: &mut LandXml) -> Result<crs::Position, String> {
+fn converted(site: &Site, system: &str, x: &mut LandXml, unit: f64) -> Result<crs::Position, String> {
     let placement = crs::Placement::start();
     let to_site = placement.transformer(system, &site.crs)?;
-    let unit = crs::plane_unit_in_metres(system);
     let place = |p: XY| to_site.apply(p.map(|v| v / unit)).map(|q| site.metric(q).metres());
     for p in &mut x.points {
         [p.e, p.n] = place([p.e, p.n])?;
@@ -801,19 +826,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 crs.attribute("verticalDatum").unwrap_or_default(),
                 crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
             )?;
-            let height = out.stated_systems.iter().filter_map(|name| files::named_system(name).ok().flatten()).find_map(|code| crs::vertical_part(&code));
-            if let Some(height) = height {
-                if out.vertical.known() && files::height_code(out.vertical.name()).as_deref() != Some(height) {
-                    return Err(trf!("Twee hoogtestelsels: {} en {}.", "Two height systems: {} and {}.", out.vertical.name(), height));
-                }
-                if !out.vertical.known() {
-                    out.vertical = if height == "EPSG:5709" {
-                        super::heights::HeightReference::nap()
-                    } else {
-                        super::heights::HeightReference::new(&crs::known_frame(height).unwrap_or_default(), height)?
-                    };
-                }
-            }
         }
     }
     Ok(out)
@@ -1478,6 +1490,24 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_datum_alone_does_not_move_local_points_to_rd_old() {
+        let mut x = parse("<LandXML><CoordinateSystem horizontalDatum='Amersfoort'/><CgPoints><CgPoint name='A'>1000 1000 3</CgPoint></CgPoints></LandXML>").unwrap();
+        let site = Site { crs: "EPSG:28992".into(), ..Site::default() };
+        let question = convert_to(&site, None, "local.xml".as_ref(), Some("CIV_LANDXML local.xml"), &mut x).err().unwrap();
+        assert!(question.contains("CIV_LANDXML local.xml EPSG:28991"), "{question}");
+        assert_eq!((x.points[0].e, x.points[0].n), (1000.0, 1000.0));
+    }
+
+    #[test]
+    fn maryland_survey_feet_with_a_plain_navd88_label_keep_the_supplied_heights() {
+        let mut x = parse("<LandXML><Units><Imperial linearUnit='USSurveyFoot'/></Units><CoordinateSystem epsgCode='8747' verticalDatum='NAVD88'/><CgPoints><CgPoint name='A'>500000 1400000 10</CgPoint></CgPoints></LandXML>").unwrap();
+        let site = Site { crs: "EPSG:2248".into(), ..Site::default() };
+        convert_to(&site, None, "survey.xml".as_ref(), None, &mut x).unwrap();
+        assert!((x.points[0].e - 426720.853442).abs() < 0.000001);
+        assert!((x.points[0].z.unwrap() - 3.048006096).abs() < 0.000001);
+    }
 
     #[test]
     fn a_landxml_import_is_one_undo_step_with_its_index_and_layer_group() {

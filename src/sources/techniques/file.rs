@@ -730,7 +730,7 @@ fn open_layer(layer: &Layer, form_crs: Option<&str>, wanted: Option<Shape>, area
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
-            let stated = files::xml_system(&text);
+            let stated = files::xml_system(&text, false);
             let north_first = stated.as_ref().is_ok_and(|reference| reference.north);
             let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };

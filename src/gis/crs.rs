@@ -583,10 +583,18 @@ pub fn comes_near(code: &str, lon: f64, lat: f64) -> bool {
     any_area(code, |a| a.within_one_width(lon, lat))
 }
 
-fn any_area(code: &str, holds: impl Fn(&Area) -> bool) -> bool {
-    let Some((_, crs)) = find(code) else { return true };
+fn areas_of(code: &str) -> impl Iterator<Item = &'static Area> {
     let t = table();
-    let mut areas = t.horizontal(crs).areas.split(',').filter_map(|a| a.parse::<usize>().ok()).filter_map(|a| t.areas.get(a)).peekable();
+    let ids = find(code).map_or("", |(_, crs)| t.horizontal(crs).areas);
+    ids.split(',').filter_map(|a| a.parse::<usize>().ok()).filter_map(|a| t.areas.get(a))
+}
+
+pub(crate) fn area_at(code: &str, lon: f64, lat: f64) -> f64 {
+    areas_of(code).filter(|a| a.contains(lon, lat)).map(Area::size).fold(f64::INFINITY, f64::min)
+}
+
+fn any_area(code: &str, holds: impl Fn(&Area) -> bool) -> bool {
+    let mut areas = areas_of(code).peekable();
     areas.peek().is_none() || areas.any(holds)
 }
 
@@ -640,13 +648,31 @@ fn state_plane_name(name: &str) -> Option<String> {
     Some(format!("NAD83 {} State Plane {unit}", zone.replace('_', " ")))
 }
 
+pub(super) const FILE_NAMES: &[(&str, &str)] = &[
+    ("LL84", "EPSG:4326"),
+    ("WGS84.PseudoMercator", "EPSG:3857"),
+    ("Amersfoort.RD-New", RD_NEW),
+    ("Belge72.Lambert72", "EPSG:31370"),
+    ("BritishNatGrid", "EPSG:27700"),
+    ("CH1903Plus.LV95", "EPSG:2056"),
+    ("RGF93.Lambert-93", "EPSG:2154"),
+    ("BELGE-LAMBERT-72", "EPSG:31370"),
+    ("RD-NEW", RD_NEW),
+    ("RD", RD_NEW),
+    ("Rijksdriehoek", RD_NEW),
+    ("Rijksdriehoeksstelsel", RD_NEW),
+    ("Netherlands-RDNew", RD_NEW),
+    ("RD/NAP", "EPSG:7415"),
+    ("RD+NAP", "EPSG:7415"),
+    ("RDNew+NAP", "EPSG:7415"),
+    ("RDNew/NAP", "EPSG:7415"),
+];
+
 pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
     let name = name.trim();
-    let upper = name.to_ascii_uppercase();
-    match upper.as_str() {
-        "RD" | "RIJKSDRIEHOEK" | "RIJKSDRIEHOEKSSTELSEL" | "NETHERLANDS-RDNEW" => return vec![RD_NEW],
-        _ if matches!(upper.split_whitespace().collect::<String>().as_str(), "RD/NAP" | "RD+NAP" | "RDNEW+NAP" | "RDNEW/NAP") => return vec!["EPSG:7415"],
-        _ => {}
+    let compact = name.split_whitespace().collect::<String>();
+    if let Some((_, code)) = FILE_NAMES.iter().find(|(alias, _)| alias.eq_ignore_ascii_case(&compact)) {
+        return vec![*code];
     }
     type Entry = (&'static str, &'static str);
     static INDEX: OnceLock<HashMap<String, Vec<Entry>>> = OnceLock::new();
@@ -671,20 +697,40 @@ pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
     let Some(entries) = entries else { return Vec::new() };
     let rank = |&(spelling, code): &Entry| {
         let c = &t.crs[code];
-        (!spelling.eq_ignore_ascii_case(name), c.deprecated, c.three || c.kind == Kind::Geocentric, !c.name.eq_ignore_ascii_case(name))
+        (c.kind == Kind::Vertical, !spelling.eq_ignore_ascii_case(name), c.deprecated, c.three || c.kind == Kind::Geocentric, !c.name.eq_ignore_ascii_case(name))
     };
     let best = entries.iter().map(rank).min().unwrap();
     let mut codes: Vec<_> = entries.iter().filter(|e| rank(e) == best).map(|e| e.1).collect();
+    let first = &t.crs[codes[0]];
+    if first.deprecated && first.kind == Kind::Projected {
+        codes.extend(entries.iter().filter_map(|&(_, code)| {
+            let other = &t.crs[code];
+            (!other.deprecated && other.kind == first.kind && other.datum == first.datum && other.proj != first.proj).then_some(code)
+        }));
+    }
     codes.sort_unstable();
     codes.dedup();
     codes
 }
 
 pub fn code_for_name(name: &str) -> Option<String> {
+    let upper = name.trim().to_ascii_uppercase();
+    for (prefix, base) in [("UTM84-", 32600), ("ETRS89.UTM-", 25800)] {
+        if let Some(rest) = upper.strip_prefix(prefix) {
+            let zone = rest.trim_end_matches(['N', 'S']).parse::<u32>().ok()?;
+            return (1..=60).contains(&zone).then(|| format!("EPSG:{}", base + zone + if rest.ends_with('S') { 100 } else { 0 }));
+        }
+    }
     match codes_for_name(name).as_slice() {
         [one] => Some(one.to_string()),
         _ => None,
     }
+}
+
+pub(crate) fn same_plane(a: &str, b: &str) -> bool {
+    a == b || find(a).zip(find(b)).is_some_and(|((_, a), (_, b))| {
+        a.kind == Kind::Projected && b.kind == Kind::Projected && a.datum == b.datum && !a.proj.is_empty() && a.proj == b.proj
+    })
 }
 
 pub(crate) fn covers_metres(code: &str, mut points: impl Iterator<Item = XY>) -> bool {
