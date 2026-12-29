@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::units::Stated;
 use super::{copc, downloads, http};
 use crate::cores;
+use crate::sources::techniques::geotiff;
 
 const BASE: &str = "https://fsn1.your-objectstorage.com/hwh-ahn";
 
@@ -637,16 +638,19 @@ fn stated_wkt(header: &las::Header) -> Option<String> {
 }
 
 fn geokeys(header: &las::Header) -> Vec<u64> {
-    projection_record(header, 34735).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default()
+    projection_record(header, geotiff::GEO_KEYS).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default()
 }
 
 fn stated_system(header: &las::Header) -> Result<Option<String>, String> {
     let wkt = stated_wkt(header);
     let known = |code: String| super::crs::known(&code).map(|_| super::crs::without_height(&code));
-    let named = wkt.as_deref().and_then(super::files::crs_from_wkt).and_then(known).or_else(|| super::rasterbestand::geokey_epsg(&geokeys(header)));
-    match wkt.as_deref().filter(|_| named.is_none()).and_then(super::files::system_said) {
-        Some(unknown) => Err(unknown),
-        None => Ok(named),
+    if let Some(code) = wkt.as_deref().and_then(super::files::crs_from_wkt).and_then(known) {
+        return Ok(Some(code));
+    }
+    let texts = projection_record(header, geotiff::GEO_TEXTS).map(|data| String::from_utf8_lossy(data)).unwrap_or_default();
+    match (geotiff::stated_system(&geokeys(header), &texts), wkt.as_deref().and_then(super::files::system_said)) {
+        (Ok(None) | Err(_), Some(unknown)) => Err(unknown),
+        (by_its_keys, _) => by_its_keys,
     }
 }
 

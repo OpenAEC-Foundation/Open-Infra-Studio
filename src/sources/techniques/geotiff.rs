@@ -9,10 +9,12 @@ use crate::gis::http::{self, Caller};
 use crate::lang::tr;
 use crate::sources::heights::{Lattice, Raw};
 
-const GEO_KEYS: u16 = 34735;
-const GEO_TEXTS: u16 = 34737;
+pub(crate) const GEO_KEYS: u16 = 34735;
+pub(crate) const GEO_TEXTS: u16 = 34737;
 const TRANSFORMATION: u16 = 34264;
 const GDAL_METADATA: u16 = 42112;
+const MODEL: u64 = 1024;
+const IN_A_PROJECTION: u64 = 1;
 const RASTER_TYPE: u64 = 1025;
 const PIXEL_IS_POINT: u64 = 2;
 const GEOGRAPHIC: u64 = 2048;
@@ -48,15 +50,41 @@ pub(crate) fn keys_of(keys: &[u64]) -> BTreeMap<u64, u64> {
     }).collect()
 }
 
-fn system_named(keys: &[u64], texts: &str) -> Option<String> {
+pub(crate) fn stated_system(keys: &[u64], texts: &str) -> Result<Option<String>, String> {
+    let given = keys_of(keys);
+    let [model, geographic, projected] = [MODEL, GEOGRAPHIC, PROJECTED].map(|key| given.get(&key).copied().filter(|value| *value > 0));
+    let in_a_projection = projected.is_some() || (geographic.is_some() && [Some(IN_A_PROJECTION), Some(UNNUMBERED)].contains(&model));
+    let Some(code) = (if in_a_projection { projected.or(Some(UNNUMBERED)) } else { geographic }) else { return Ok(None) };
+    if code < UNNUMBERED {
+        return Ok(Some(format!("EPSG:{code}")));
+    }
+    let names = names_of(keys, texts);
+    let found = names.iter().find_map(|name| match name.strip_prefix("ESRI PE String = ") {
+        Some(wkt) => crate::gis::files::crs_from_wkt(wkt),
+        None => crs::code_for_name(name),
+    });
+    match found.filter(|code| crs::is_geographic(code) != in_a_projection) {
+        Some(code) => Ok(Some(code)),
+        None => match (names.into_iter().next(), geographic.filter(|code| *code < UNNUMBERED)) {
+            (Some(name), _) => Err(name),
+            (None, Some(_)) => Err(tr("een eigen stelsel zonder naam", "an own system without a name").to_owned()),
+            (None, None) => Ok(None),
+        },
+    }
+}
+
+fn names_of(keys: &[u64], texts: &str) -> Vec<String> {
     let text = |key: u64| {
         let k = keys.get(4..)?.chunks_exact(4).find(|k| k[0] == key && k[1] == u64::from(GEO_TEXTS))?;
-        texts.get(k[3] as usize..(k[3] + k[2]) as usize)
+        let first = texts.get(usize::try_from(k[3]).ok()?..usize::try_from(k[3].checked_add(k[2])?).ok()?)?.split('|').next()?;
+        let name = first.strip_prefix("PCS Name = ").unwrap_or(first).trim_matches(|c: char| c == '\0' || c.is_whitespace());
+        (!name.is_empty()).then(|| name.to_owned())
     };
-    [PROJECTED_NAME, NAMES].into_iter().filter_map(text).find_map(|text| {
-        let first = text.split('|').next()?;
-        crs::code_for_name(first.strip_prefix("PCS Name = ").unwrap_or(first)).filter(|code| !crs::is_geographic(code))
-    })
+    [PROJECTED_NAME, NAMES].into_iter().filter_map(text).collect()
+}
+
+pub(crate) fn texts_of<R: Read + Seek>(dec: &mut Decoder<R>) -> String {
+    dec.find_tag(Tag::Unknown(GEO_TEXTS)).ok().flatten().and_then(ascii).unwrap_or_default()
 }
 
 fn metadata_item(xml: &str, name: &str) -> Option<f64> {
@@ -109,10 +137,7 @@ fn georef<R: Read + Seek>(dec: &mut Decoder<R>, asked: Option<Lattice>) -> Resul
         (None, Some(Placed { steps: [dx, 0.0, 0.0, down], corner: [x0, y1] })) => (x0, y1, dx, -down),
         _ => return Err(tr("GeoTIFF zonder georeferentie: geen tiepoint en geen rechte transformatie", "GeoTIFF without georeference: no tiepoint and no straight transformation").into()),
     };
-    let crs = keys.get(&PROJECTED).or(keys.get(&GEOGRAPHIC)).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| format!("EPSG:{c}")).or_else(|| {
-        let texts = dec.find_tag(Tag::Unknown(GEO_TEXTS)).ok().flatten().and_then(ascii)?;
-        system_named(&written, &texts).filter(|_| keys.get(&PROJECTED) == Some(&UNNUMBERED))
-    });
+    let crs = stated_system(&written, &texts_of(dec)).ok().flatten();
     let vertical = keys.get(&VERTICAL).filter(|c| (1..UNNUMBERED).contains(*c)).map(|c| *c as u32);
     let nodata = dec.find_tag(Tag::GdalNodata).ok().flatten().and_then(ascii).and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let metadata = dec.find_tag(Tag::Unknown(GDAL_METADATA)).ok().flatten().and_then(ascii).unwrap_or_default();
