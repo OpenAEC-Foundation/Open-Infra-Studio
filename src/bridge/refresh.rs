@@ -377,10 +377,6 @@ impl Earlier {
         self.piece.print != self.print || self.drawn_as.as_ref().is_some_and(|look| !look.matches(&self.piece.look))
     }
 
-    fn moved(&self) -> bool {
-        self.piece.prints().all(|print| print != self.print)
-    }
-
     fn relayered(&self) -> bool {
         self.drawn_on.as_ref().is_some_and(|layer| *layer != self.piece.layer)
     }
@@ -993,7 +989,7 @@ impl<'a> Rule<'a> {
                 objects.entry(key).or_default().push(at);
             }
         }
-        objects.retain(|_, olds| olds.iter().all(|&at| self.earlier[at].moved()));
+        objects.retain(|_, olds| olds.iter().any(|&at| self.earlier[at].mine));
         let mut changed = BTreeSet::new();
         for (new, piece) in self.arriving.iter().enumerate().filter(|(_, piece)| piece.text.is_none()) {
             let Some(key) = piece.key().filter(|key| self.new[new] == New::Open && objects.contains_key(key)) else { continue };
