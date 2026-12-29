@@ -148,11 +148,12 @@ fn surface_dates(surf: roxmltree::Node, file: &super::levering::Dates) -> super:
 }
 
 fn stated_systems(system: roxmltree::Node) -> Vec<String> {
+    let of_plan = system.attribute("datum").is_some_and(|v| v.trim().eq_ignore_ascii_case("OfPlan"));
     ["epsgCode", "ogcWktCode", "horizontalCoordinateSystemName", "projectedCoordinateSystemName", "name", "horizontalDatum", "datum", "desc"]
         .into_iter()
         .filter_map(|key| Some((key, system.attribute(key)?.trim())))
         .filter(|(_, said)| !said.is_empty())
-        .filter(|(key, said)| *key != "datum" || !said.eq_ignore_ascii_case("OfPlan"))
+        .filter(|(key, said)| *key != "desc" || !of_plan || matches!(files::named_system(said), Ok(Some(_))))
         .map(|(key, said)| if key == "epsgCode" && said.bytes().all(|b| b.is_ascii_digit()) { format!("EPSG:{said}") } else { said.to_owned() })
         .collect()
 }
@@ -168,7 +169,15 @@ fn plane_system(said: &str, site: &Site) -> Option<String> {
     plane_code(&files::named_system(said).ok()??)
 }
 
+fn local_name(name: &str) -> bool {
+    ["Local", "Assumed", "Arbitrary", "Site", "OfPlan"].iter().any(|label| name.eq_ignore_ascii_case(label))
+}
+
 impl LandXml {
+    fn local_system(&self) -> Option<&str> {
+        self.stated_systems.iter().rev().map(String::as_str).find(|name| local_name(name))
+    }
+
     fn locations(&self) -> impl Iterator<Item = XY> + '_ {
         let points = self.points.iter().map(|p| [p.e, p.n]);
         let surfaces = self.surfaces.iter().flat_map(|(_, triangles)| triangles.iter().flatten().map(|p| [p[0], p[1]]));
@@ -232,6 +241,21 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
 const COMMAND: &str = "CIV_LANDXML ";
 
 fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: Option<&str>, x: &mut LandXml) -> Result<crs::Position, String> {
+    if let Some(local) = x.local_system() {
+        if given.is_none() {
+            let other = x.stated_systems.iter().find_map(|name| plane_system(name, site))
+                .or_else(|| x.stated_systems.first().filter(|name| !local_name(name)).cloned());
+            let stated = match other {
+                Some(code) => trf!("Het bestand noemt zowel lokale coördinaten («{local}») als {code}.", "The file names both local coordinates («{local}») and {code}."),
+                None => trf!("Het bestand gebruikt lokale coördinaten («{local}»), zonder plaats op de kaart.", "The file uses local site coordinates («{local}») with no position on the map."),
+            };
+            let command = typed.map(str::to_owned).unwrap_or_else(|| format!("{COMMAND}\"{}\"", path.display()));
+            return Err(trf!("{stated} Neem de getallen ongewijzigd over met: {command} {}", "{stated} To place the numbers as supplied: {command} {}", site.crs));
+        }
+        if given.is_some_and(|code| crs::without_height(code) == crs::without_height(&site.crs)) {
+            return Ok(local_position(local));
+        }
+    }
     let system = match given {
         Some(code) => Some(plane_code(code).or_else(|| plane_system(code, site)).ok_or_else(|| trf!("{} is geen bekend vlak coördinatenstelsel", "{} is not a known plane coordinate system", code))?),
         None => x.source_plane(site).map_err(|said| said.question(&crate::bridge::file_name(path), typed, &site.crs))?,
@@ -295,7 +319,15 @@ fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: O
     converted(site, &system, x, unit).map(|position| position.followed_by(&way_out)).map_err(|e| crate::import::followed_by(e, &way_out))
 }
 
+fn local_position(local: &str) -> crs::Position {
+    crs::Position::said(trf!(
+        "Lokale coördinaten («{local}») ongewijzigd overgenomen. Het plan ligt nog niet op zijn plaats op de kaart. Verplaats het met bekende punten.",
+        "Local coordinates («{local}») placed as supplied. The plan is not yet in its map position. Move it using known points."
+    ))
+}
+
 fn position_without_a_project(x: &LandXml) -> crs::Position {
+    if let Some(local) = x.local_system() { return local_position(local); }
     match x.stated_systems.first() {
         Some(said) => crs::Position::said(trf!(
             "Het bestand noemt '{}'; zonder projectlocatie is er niet omgerekend.",
@@ -827,6 +859,9 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 crs.attribute("verticalCoordinateSystemName").unwrap_or_default(),
             )?;
         }
+    }
+    for header in root.descendants().filter(|n| n.is_element() && local(n) == "SurveyHeader") {
+        out.stated_systems.extend(children(header, "CoordinateSystem").flat_map(stated_systems));
     }
     Ok(out)
 }

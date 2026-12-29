@@ -717,8 +717,10 @@ pub fn code_for_name(name: &str) -> Option<String> {
     let upper = name.trim().to_ascii_uppercase();
     for (prefix, base) in [("UTM84-", 32600), ("ETRS89.UTM-", 25800)] {
         if let Some(rest) = upper.strip_prefix(prefix) {
-            let zone = rest.trim_end_matches(['N', 'S']).parse::<u32>().ok()?;
-            return (1..=60).contains(&zone).then(|| format!("EPSG:{}", base + zone + if rest.ends_with('S') { 100 } else { 0 }));
+            let south = rest.ends_with('S');
+            let zone = rest.strip_suffix(['N', 'S']).unwrap_or(rest).parse::<u32>().ok()?;
+            if base == 25800 && (south || !(28..=37).contains(&zone)) { return None; }
+            return (1..=60).contains(&zone).then(|| format!("EPSG:{}", base + zone + if south { 100 } else { 0 }));
         }
     }
     match codes_for_name(name).as_slice() {
@@ -728,9 +730,23 @@ pub fn code_for_name(name: &str) -> Option<String> {
 }
 
 pub(crate) fn same_plane(a: &str, b: &str) -> bool {
-    a == b || find(a).zip(find(b)).is_some_and(|((_, a), (_, b))| {
-        a.kind == Kind::Projected && b.kind == Kind::Projected && a.datum == b.datum && !a.proj.is_empty() && a.proj == b.proj
-    })
+    if a == b { return true; }
+    if let (Some((_, a)), Some((_, b))) = (find(a), find(b)) {
+        return a.kind == Kind::Projected && b.kind == Kind::Projected && a.datum == b.datum && !a.proj.is_empty() && a.proj == b.proj;
+    }
+    if !known_frame(a).zip(known_frame(b)).is_some_and(|(x, y)| x == y) { return false; }
+    let (Ok(Projection::Proj { proj: x, .. }), Ok(Projection::Proj { proj: y, .. })) = (Projection::of(a), Projection::of(b)) else { return false };
+    let (ax, bx) = x.ellipse_parameters();
+    let (ay, by) = y.ellipse_parameters();
+    x.projname() == y.projname() && matches!(x.projname(), "tmerc" | "etmerc")
+        && (x.to_meter() - y.to_meter()).abs() < 1e-12
+        && (x.from_greenwich() - y.from_greenwich()).abs() < 1e-12
+        && (x.longitude_of_origin() - y.longitude_of_origin()).abs() < 1e-12
+        && (x.latitude_of_origin() - y.latitude_of_origin()).abs() < 1e-12
+        && (x.scaling_factor() - y.scaling_factor()).abs() < 1e-12
+        && (x.false_easting() - y.false_easting()).abs() < 0.001
+        && (x.false_northing() - y.false_northing()).abs() < 0.001
+        && (ax - ay).abs() < 0.001 && (bx - by).abs() < 0.001
 }
 
 pub(crate) fn covers_metres(code: &str, mut points: impl Iterator<Item = XY>) -> bool {
