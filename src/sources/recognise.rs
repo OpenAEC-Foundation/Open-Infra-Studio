@@ -324,7 +324,11 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
         if linked.iter().any(|spot| !matches!(spot.technique, "file" | "cog" | "points")) {
             return choose(linked);
         }
-        let rows = Shape::Html.rows(&whole, &fetched.url);
+        let mut rows = Shape::Html.rows(&whole, &fetched.url);
+        if let Ok(Json::Array(files)) = &mut rows {
+            let mut seen = std::collections::HashSet::new();
+            files.retain(|row| seen.insert(row["href"].clone()));
+        }
         if let Some(found) = rows.as_ref().ok().and_then(|rows| catalogue::index(address, Shape::Html, rows)) {
             return Found::Recognised(found.into());
         }
