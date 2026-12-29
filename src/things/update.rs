@@ -2252,7 +2252,9 @@ fn take_over(first: &FirstLook<Look>, a: &Args) -> Result<(Json, String), String
     let reader_needed = copies::reader_needed(&form_records);
     puts.extend(form_records.into_iter().map(|named| (path(copies::FORM_PATH), named)));
     for form in taken_from.iter().map(|at| &look.groups[*at].form) {
-        copies::remember_own_file(form, here.form(&form.key()))?;
+        if let Some((at, name, entries)) = copies::remember_own_file(form, here.form(&form.key()))? {
+            puts.push((at, (name, entries)));
+        }
     }
     let brought = brought_by(&mut taken_from.iter().map(|at| &look.groups[*at]));
     let mut referenced: HashSet<Uuid> = HashSet::new();

@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
+use ocs_plugin_api::host::XRecordEntry;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::bridge;
-use crate::gis::http::{OwnFile, Place};
-use crate::identity::DrawingId;
+use crate::gis::http::{FileId, OwnFile, Place};
 use crate::lang::tr;
 use crate::sources::form::Form;
 use crate::sources::reader::{ReadFrom, Reader, Remembered};
@@ -29,22 +29,25 @@ pub fn selected(form: &Form) -> Option<Place> {
 
 pub fn said(form: &Form) -> Option<String> {
     let place = selected(form)?;
-    Some(format!("{} · {} {}", form.id, tr("gelezen uit jouw bestand", "read from your file"), place.name()))
+    Some(format!("{} · {} {}", form.id, tr("gelezen uit jouw bestand", "read from your file"), place.path().display()))
 }
 
 fn located(form: &Form) -> Result<Place, String> {
-    let known = Reader::of(form).and_then(|reader| chosen(&reader, &form.url));
+    let known = Reader::of(form).and_then(|reader| chosen(&reader, &form.url)).transpose().map_err(|why| format!("{} · {why} {}", form.id, how_to_pick(form)))?;
     let place = match (&form.read_from, known) {
         (ReadFrom::Picked(path), _) => Some(Place::picked(path)),
         (_, Some(known)) => Some(known),
         (ReadFrom::FormFile(path), None) => path.parent().and_then(|folder| Place::beside(folder, &form.url).ok()),
         (ReadFrom::Drawing { .. } | ReadFrom::Program | ReadFrom::Typed { .. }, None) => None,
     };
-    match place.map(|place| place.open().map(|_| place)) {
-        Some(Ok(place)) => Ok(place),
-        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{} · {e}. {}", form.id, how_to_pick(form))),
-        _ => Err(format!("{} · {} {}. {}", form.id, form.url, tr("is een eigen bestand en staat niet op deze computer, of is hier niet aangewezen voor dit formulier", "is somebody's own file and is not on this computer, or was not pointed at here for this form"), how_to_pick(form))),
+    if let Some(place) = place {
+        let file = place.open().map_err(|e| format!("{} · {} · {e}. {}", form.id, place.path().display(), how_to_pick(form)))?;
+        if file.metadata().is_ok_and(|about| about.len() == 0) {
+            return Err(format!("{} · {} {}", form.id, place.path().display(), tr("is leeg", "is empty")));
+        }
+        return Ok(place);
     }
+    Err(format!("{} · {} {}. {}", form.id, form.url, tr("is hier nog niet aangewezen voor dit formulier", "has not been pointed at here for this form"), how_to_pick(form)))
 }
 
 fn how_to_pick(form: &Form) -> String {
@@ -77,40 +80,132 @@ struct Choice {
     name: String,
     #[serde(flatten)]
     place: Place,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relative: Option<Relative>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_id: Option<FileId>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Relative {
+    up: usize,
+    down: PathBuf,
+}
+
+impl Relative {
+    fn to(file: &Path) -> Option<Relative> {
+        let source = file.parent()?.canonicalize().ok()?;
+        let drawing = drawing_folder()?;
+        let (up, common) = drawing.ancestors().enumerate().find(|(_, parent)| source.starts_with(parent))?;
+        Some(Relative { up, down: source.strip_prefix(common).ok()?.to_owned() })
+    }
 }
 
 pub(super) const CHOICES: Remembered = Remembered("files.json");
 
-fn chosen(reader: &Reader, name: &str) -> Option<Place> {
-    let choice: Choice = serde_json::from_value(CHOICES.of(&key_in(reader, DrawingId::read().stored())?)?).ok()?;
-    (choice.name == name).then_some(choice.place)
+fn marks() -> Vec<String> {
+    vec!["OPENINFRA".into(), "FILE".into()]
 }
 
-fn key_in(reader: &Reader, drawing: Option<Uuid>) -> Option<String> {
-    match reader {
-        Reader::Drawing(_) => {
-            let path = bridge::target()?.doc_path.unwrap_or_default();
-            Some(format!("{}:{}:{}", reader.key(), drawing?, path.to_str()?))
+fn drawing_folder() -> Option<PathBuf> {
+    bridge::target()?.doc_path?.parent()?.canonicalize().ok()
+}
+
+fn chosen(reader: &Reader, name: &str) -> Option<Result<Place, String>> {
+    let key = match reader {
+        Reader::Drawing(digest) => {
+            let records = bridge::xrecords_read(&marks(), &[digest]).ok()?;
+            let mark = Uuid::parse_str(records.first()?.1.first()?.value.as_string()?).ok()?;
+            format!("{}:file:{mark}", reader.key())
         }
-        _ => Some(reader.key()),
+        _ => reader.key(),
+    };
+    let choice: Choice = serde_json::from_value(CHOICES.of(&key)?).ok()?;
+    if choice.name != name {
+        return None;
+    }
+    Some(match reader {
+        Reader::Drawing(_) => choice.in_drawing(),
+        _ => Ok(choice.place),
+    })
+}
+
+impl Choice {
+    fn in_drawing(self) -> Result<Place, String> {
+        let Some(other) = drawing_folder().and_then(|folder| self.other_file(&folder)) else {
+            return Ok(self.place);
+        };
+        let remembered = self.place.path();
+        if self.place.is_the_file_of(&other) {
+            return Ok(self.place);
+        }
+        let missing = matches!(remembered.try_exists(), Ok(false));
+        if missing && self.file_id.is_some_and(|id| Some(id) == other.id()) {
+            return Ok(other);
+        }
+        let status = if missing { tr("Niet meer gevonden:", "No longer found:") } else { tr("Aangewezen:", "Pointed at:") };
+        Err(format!("{status} {} · {} {}. {}", remembered.display(), tr("Bij deze tekening:", "Beside this drawing:"), other.path().display(), tr("Welk bestand wil je gebruiken?", "Which file do you want to use?")))
+    }
+
+    fn other_file(&self, here: &Path) -> Option<Place> {
+        let file = self.place.path();
+        let beside = |folder: &Path| {
+            let path = folder.join(file.file_name()?);
+            if path == file || !path.is_file() {
+                return None;
+            }
+            Place::beside(folder, file.file_name()?.to_str()?).ok()
+        };
+        if let Some(relative) = &self.relative {
+            return beside(&here.ancestors().nth(relative.up)?.join(&relative.down));
+        }
+        let parent = file.parent()?;
+        let source = parent.canonicalize().unwrap_or_else(|_| parent.to_owned());
+        for parent in here.ancestors().take_while(|p| !source.starts_with(p)) {
+            for root in source.ancestors() {
+                if let Some(other) = beside(&parent.join(source.strip_prefix(root).ok()?)) {
+                    return Some(other);
+                }
+                if here.starts_with(root) {
+                    break;
+                }
+            }
+        }
+        None
     }
 }
 
-fn choose(reader: &Reader, name: &str, place: Place) -> Result<(), String> {
-    let drawing = DrawingId::read();
-    if matches!(reader, Reader::Drawing(_)) {
-        drawing.keep()?;
+fn choose(reader: &Reader, name: &str, place: Place) -> Result<Option<bridge::Put>, String> {
+    let mut key = reader.key();
+    let mut choice = Choice { name: name.to_owned(), place, relative: None, file_id: None };
+    let mut record = None;
+    if let Reader::Drawing(digest) = reader {
+        let mark = Uuid::new_v4();
+        key = format!("{key}:file:{mark}");
+        choice.relative = Relative::to(choice.place.path());
+        choice.file_id = choice.place.id();
+        record = Some((marks(), digest.clone(), vec![XRecordEntry::string(1, mark.to_string())]));
     }
-    let key = key_in(reader, Some(drawing.id)).ok_or_else(|| tr("de naam van de tekening is niet te lezen", "the drawing name cannot be read"))?;
-    let written = serde_json::to_value(Choice { name: name.to_owned(), place }).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
-    CHOICES.put(&key, written)
+    let written = serde_json::to_value(choice).map_err(|_| format!("{name} · {}", tr("deze naam is niet te bewaren", "this name cannot be kept")))?;
+    CHOICES.put(&key, written)?;
+    Ok(record)
 }
 
-pub(super) fn hand_over(form: &Form, to: &Reader) -> Result<(), String> {
-    match of(form) {
-        Some(OwnFile { name, place: Ok(place) }) => choose(to, &name, place),
-        _ => key_in(to, DrawingId::read().stored()).map_or(Ok(()), |key| CHOICES.forget(&key)),
+pub(super) fn hand_over(form: &Form, to: &Reader) -> Result<Option<bridge::Put>, String> {
+    if !matches!(to, Reader::Drawing(_)) {
+        return match selected(form) {
+            Some(place) => choose(to, &form.url, place),
+            None => CHOICES.forget(&to.key()).map(|()| None),
+        };
     }
+    let Some(file) = of(form) else {
+        return Ok(None);
+    };
+    let place = file.place?;
+    if chosen(to, &form.url).and_then(Result::ok).is_some_and(|old| old.is_the_file_of(&place)) {
+        return Ok(None);
+    }
+    choose(to, &form.url, place)
 }
 
 pub fn point(forms: &[&Form], text: &str) -> Result<String, String> {
@@ -125,9 +220,17 @@ pub fn point(forms: &[&Form], text: &str) -> Result<String, String> {
             [form, ..] => format!("{id} · {} {}; {}", tr("dit formulier leest", "this form reads"), form.url, tr("wijs een bestand met dezelfde uitgang aan", "point at a file with the same ending")),
         });
     }
+    let mut records = Vec::new();
     for form in fitting {
         let reader = Reader::of(form).ok_or_else(|| format!("{id} · {}", tr("dit formulier staat niet in een bestand en niet in de tekening", "this form is in no file and not in the drawing")))?;
-        choose(&reader, &form.url, Place::picked(&path))?;
+        let place = Place::picked(&path);
+        if matches!(reader, Reader::Drawing(_)) && selected(form).is_some_and(|known| known.path() == path) {
+            continue;
+        }
+        records.extend(choose(&reader, &form.url, place)?);
+    }
+    if !records.is_empty() {
+        bridge::with_import_undo("GIS_FORM_FILE", || bridge::xrecords_put(records))?;
     }
     Ok(Place::picked(&path).name())
 }

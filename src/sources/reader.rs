@@ -91,17 +91,16 @@ impl Remembered {
     }
 }
 
-fn hand_over(form: &Form, to: &Reader) -> Result<(), String> {
-    own_file::hand_over(form, to)?;
-    near::hand_over(form, to)
-}
-
 pub fn installed_as(id: &str, form: &Form) -> Result<(), String> {
-    hand_over(form, &Reader::Installed(id.to_owned()))
+    let to = Reader::Installed(id.to_owned());
+    own_file::hand_over(form, &to)?;
+    near::hand_over(form, &to)
 }
 
-pub fn drawn_as(digest: String, form: &Form) -> Result<(), String> {
-    hand_over(form, &Reader::Drawing(digest))
+pub fn drawn_as(digest: String, form: &Form) -> Result<Option<crate::bridge::Put>, String> {
+    let to = Reader::Drawing(digest);
+    near::hand_over(form, &to)?;
+    own_file::hand_over(form, &to)
 }
 
 pub fn forget(id: &str) -> Result<(), String> {

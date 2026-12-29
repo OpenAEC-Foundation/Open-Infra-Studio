@@ -84,7 +84,7 @@ fn digest(form: &str) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, form.as_bytes()))
 }
 
-pub fn remember_own_file(taken: &Form, drawn: Option<&Form>) -> Result<(), String> {
+pub fn remember_own_file(taken: &Form, drawn: Option<&Form>) -> Result<Option<bridge::Put>, String> {
     let digest = match drawn.map(|drawn| &drawn.read_from) {
         Some(ReadFrom::Drawing { digest, .. }) => digest.clone(),
         _ => digest(&text(&form(taken)?.1)),
