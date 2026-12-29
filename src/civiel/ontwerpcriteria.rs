@@ -141,15 +141,6 @@ impl Choice {
     }
 }
 
-pub fn session() -> Option<Choice> {
-    store().lock().unwrap().clone()
-}
-
-fn store() -> &'static std::sync::Mutex<Option<Choice>> {
-    static S: std::sync::OnceLock<std::sync::Mutex<Option<Choice>>> = std::sync::OnceLock::new();
-    S.get_or_init(|| std::sync::Mutex::new(None))
-}
-
 static CHOSEN_ON: std::sync::Mutex<Vec<(u64, Handle)>> = std::sync::Mutex::new(Vec::new());
 
 fn chosen(on: Handle) {
@@ -169,7 +160,7 @@ pub(super) fn chosen_later(one: Handle, other: Handle) -> bool {
 pub const KEY: &str = "ontwerpcriteria";
 
 pub fn choice_for(arg: Option<Choice>, axis: Option<&EntityType>) -> Option<Choice> {
-    arg.or_else(|| axis.and_then(|e| super::data_value(e, KEY)).and_then(|s| Choice::parse(&s))).or_else(session)
+    arg.or_else(|| axis.and_then(|e| super::data_value(e, KEY)).and_then(|s| Choice::parse(&s)))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -343,33 +334,24 @@ pub fn limits_text(l: &Limits) -> String {
     parts.join(" · ")
 }
 
-fn store_on(given: Handle, choice: &Choice) -> Result<String, String> {
-    let doc = super::document_without_selection(&[], &[given])?;
-    let (_, h, _) = as_profiel::axis(&doc, Some(given))?;
-    let ht = super::api::handle_text(h);
-    let e = doc.get_entity(h).ok_or_else(|| crate::lang::tr_format!("geen element met handle {ht}", "no entity with handle {ht}"))?;
-    let mut pairs: Vec<(String, String)> = e
-        .common()
-        .extended_data
-        .get_record(crate::bridge::XDATA_APP)
-        .map(|r| {
-            r.values
-                .iter()
-                .filter_map(|v| match v {
-                    ocs_plugin_api::host::XDataValue::String(s) => s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    pairs.retain(|(k, _)| k != KEY);
-    pairs.push((KEY.to_string(), choice.text()));
-    let refs: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    let mut with_choice = e.clone();
-    with_choice.common_mut().extended_data.upsert_record(record(&refs));
-    crate::bridge::update_drawn(crate::lang::tr("Ontwerpcriteria", "Design criteria"), vec![with_choice])?;
-    chosen(h);
-    Ok(super::data_value(e, "as").unwrap_or(ht))
+fn store(given: Option<Handle>, choice: &Choice) -> Result<String, String> {
+    let doc = super::document(&["as"], &given.into_iter().collect::<Vec<_>>())?;
+    let axes = match given {
+        Some(_) => as_profiel::standing(&doc, as_profiel::axis(&doc, given)?.1)?.into_iter().collect(),
+        None => as_profiel::alignments_chosen(&doc)?,
+    };
+    let with_choice = axes.iter().map(|axis| {
+        let mut pairs = super::grading::data_pairs(axis);
+        pairs.retain(|(k, _)| k != KEY);
+        pairs.push((KEY.to_string(), choice.text()));
+        let mut axis = axis.clone();
+        axis.common_mut().extended_data.upsert_record(record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
+        axis
+    });
+    crate::bridge::update_drawn(crate::lang::tr("Ontwerpcriteria", "Design criteria"), with_choice.collect())?;
+    axes.iter().for_each(|axis| chosen(axis.common().handle));
+    let name = |axis: &EntityType| super::data_value(axis, "as").filter(|name| !name.is_empty()).unwrap_or_else(|| super::api::handle_text(axis.common().handle));
+    Ok(axes.iter().map(name).collect::<Vec<_>>().join(", "))
 }
 
 pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String, String> {
@@ -391,16 +373,12 @@ pub fn criteria(choice: Option<Choice>, axis_h: Option<Handle>) -> Result<String
             .map(|g| format!("{} ({}): {}", g.id, g.naam, g.categorieen.iter().map(|c| format!("{} {}", c.id, c.snelheden.iter().map(|l| format!("{}", l.v)).collect::<Vec<_>>().join("/"))).collect::<Vec<_>>().join(", ")))
             .collect();
         let text = text.join(" | ");
-        return Ok(crate::lang::tr_format!("Ontwerpcriteria — kies RICHTLIJN= CATEGORIE= V=: {text}", "Design criteria — choose RICHTLIJN= CATEGORIE= V=: {text}"));
+        return Ok(crate::lang::tr_format!("Ontwerpcriteria — selecteer de as of geef AS=, en kies RICHTLIJN= CATEGORIE= V=: {text}", "Design criteria — select the alignment or give AS=, and choose RICHTLIJN= CATEGORIE= V=: {text}"));
     };
     let (g, c, l) = choice.resolve(&all)?;
-    *store().lock().unwrap() = Some(choice.clone());
+    let stored_on = crate::bridge::with_writes_held(|| store(axis_h, &choice))?;
     super::api::note("criteria", limits_json(&g, &c, &l));
-    let mut on_axis = String::new();
-    if let Some(given) = axis_h {
-        let axis_name = crate::bridge::with_writes_held(|| store_on(given, &choice))?;
-        on_axis = crate::lang::tr_format!(" Vastgelegd op {axis_name}.", " Stored on {axis_name}.");
-    }
+    let on_axis = crate::lang::tr_format!(" Vastgelegd op {stored_on}.", " Stored on {stored_on}.");
     Ok(format!("{} — {} {} km/h: {}.{on_axis}", g.naam, c.naam, l.v, limits_text(&l)))
 }
 
@@ -418,7 +396,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     let doc = super::document(&["as", "ontwerpprofiel", "lengteprofiel"], &axis_h.into_iter().collect::<Vec<_>>())?;
     let (al, h, _) = as_profiel::axis(&doc, axis_h)?;
     let axis_e = doc.get_entity(h);
-    let choice = choice_for(choice, axis_e).ok_or_else(|| crate::lang::tr("kies eerst de ontwerpcriteria: CIV_DESIGN_CRITERIA RICHTLIJN= CATEGORIE= V= (of geef ze hier mee)", "choose the design criteria first: CIV_DESIGN_CRITERIA RICHTLIJN= CATEGORIE= V= (or give them here)").to_string())?;
+    let choice = choice_for(choice, axis_e).ok_or_else(|| crate::lang::tr("deze as heeft nog geen richtlijn: leg er een vast met CIV_DESIGN_CRITERIA (as selecteren of AS=, en RICHTLIJN= CATEGORIE= V=), of geef RICHTLIJN= CATEGORIE= V= hier mee", "this alignment has no guideline yet: store one with CIV_DESIGN_CRITERIA (select the alignment or give AS=, and RICHTLIJN= CATEGORIE= V=), or give RICHTLIJN= CATEGORIE= V= here").to_string())?;
     let (g, c, l) = choice.resolve(&guidelines())?;
     let f = ctx.f;
     let len_m = al.length() / f;
