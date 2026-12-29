@@ -1372,8 +1372,7 @@ fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::ag
     }
     ui::set_product(ui::Product::Civiel);
     bridge::attach(host);
-    let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
-    let args = Args::parse(rest);
+    let args = Args::of_a_line(&cmd);
     let id = match call {
         Some(c) => Some(api::Reply::Job(c.job.clone())),
         None => args.id().map(api::Reply::Script),

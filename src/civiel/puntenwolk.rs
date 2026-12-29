@@ -152,7 +152,7 @@ pub struct Bron {
 }
 
 impl Bron {
-    pub fn open(ctx: &Ctx, invoer: &Invoer, command: Option<&str>) -> Result<Bron, String> {
+    pub fn open(ctx: &Ctx, invoer: &Invoer) -> Result<Bron, String> {
         match invoer {
             Invoer::Ahn(_) => {
                 let site = ctx.site.clone().ok_or(tr("stel eerst de projectlocatie in (GIS → Locatie): de AHN-puntenwolk hangt eraan", "set the project location first (GIS → Location): the AHN point cloud depends on it"))?;
@@ -167,7 +167,7 @@ impl Bron {
                 let given = ctx.given_system()?;
                 match &ctx.site {
                     Some(site) => {
-                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, command)?;
+                        let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = site.height_unit(pointcloud::stated_height_unit(path), &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, read: RefCell::default(), used: RefCell::default() })
@@ -443,7 +443,7 @@ const COMMAND: &str = "CIV_TIN BESTAND=";
 pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
-    let bron = Bron::open(&ctx, &v.invoer, Some(COMMAND))?;
+    let bron = Bron::open(&ctx, &v.invoer)?;
     let polygon = area(&ctx, &v.gebied)?;
     let rect = match (&polygon, &v.invoer) {
         (Some(p), _) => Some(bounds(p)),
@@ -600,7 +600,7 @@ pub struct Strook {
 
 impl Strook {
     pub fn new(ctx: &Ctx, g: &Grondbron) -> Result<Strook, String> {
-        let bron = Bron::open(ctx, &g.invoer, None)?;
+        let bron = Bron::open(ctx, &g.invoer)?;
         Ok(Strook { bron, g: g.clone(), f: ctx.f, bins: HashMap::new(), bin: g.strook * ctx.f, blocks: HashSet::new(), whole: false, err: None, filtered: false, points: 0 })
     }
 

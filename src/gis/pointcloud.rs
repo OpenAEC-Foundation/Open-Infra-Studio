@@ -973,7 +973,7 @@ mod tests {
         for unresolved in [r#"PROJCS[""]"#, r#"GEOGCRS[" "]"#, r#"LOCAL_CS["Site"]"#, "ask the surveyor"] {
             assert!(system_of_a_cloud_that_says(unresolved).is_err(), "{unresolved}");
         }
-        let line_for = |wkt: &str| system_of_a_cloud_that_says(wkt).unwrap_err().if_it_is_the_project(Some("GIS_RASTER_IMPORT "), Path::new("a site.laz"), "EPSG:28992");
+        let line_for = |wkt: &str| system_of_a_cloud_that_says(wkt).unwrap_err().if_it_is_the_project(Some("GIS_RASTER_IMPORT \"a site.laz\""), "EPSG:28992");
         assert!(line_for(r#"LOCAL_CS["Site",UNIT["metre",1]]"#).ends_with(r#" GIS_RASTER_IMPORT "a site.laz" EPSG:28992"#));
         assert_eq!(line_for(r#"LOCAL_CS["Site",UNIT["foot",0.3048]]"#), "");
         assert_eq!(line_for(r#"GEOGCS[""]"#), "");

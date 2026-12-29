@@ -181,13 +181,13 @@ impl Unresolved {
         Unresolved { name, metres_per_unit }
     }
 
-    pub(crate) fn if_it_is_the_project(&self, command: Option<&str>, path: &Path, project: &str) -> String {
+    pub(crate) fn if_it_is_the_project(&self, typed: Option<&str>, project: &str) -> String {
         let counts_alike = self.metres_per_unit.is_none_or(|metres| super::crs::counts_in(project, metres));
         if !counts_alike || !super::crs::is_code(project) {
             return String::new();
         }
-        match command {
-            Some(command) => format!(" {} {command}\"{}\" {project}", tr("Staat het in het stelsel van dit project? Dan:", "Is it in the system of this project? Then:"), path.display()),
+        match typed {
+            Some(typed) => format!(" {} {typed} {project}", tr("Staat het in het stelsel van dit project? Dan:", "Is it in the system of this project? Then:")),
             None => format!(" {} {project}", tr("Staat het in het stelsel van dit project? Zet dan dit achter de opdracht:", "Is it in the system of this project? Then put this behind the command:")),
         }
     }
@@ -353,7 +353,7 @@ pub fn shapefile(path: &Path) -> Result<FileData, String> {
         Err(name) => (None, Some(name)),
     };
     let text = shapefile_text::Text::of(path);
-    let warnings = unread_crs.iter().map(|name| unread_warning("Shapefile", name)).chain(text.assumed.clone()).collect();
+    let warnings = text.assumed.clone().into_iter().collect();
     let mut features = Vec::new();
     for item in reader.iter_shapes_and_records() {
         let (shape, record) = item.map_err(|e| format!("Shapefile: {e}"))?;
