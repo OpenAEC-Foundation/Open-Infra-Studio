@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use ocs_plugin_api::host::XRecordEntry;
+use ocs_plugin_api::host::{XRecordEntry, XRecordValue};
 use serde_json::Value as Json;
 
 use super::journal::Named;
@@ -73,16 +73,20 @@ pub fn form(form: &Form) -> Result<Named, String> {
     if let Some(check) = &mut drawn.check {
         check.kinds.clear();
     }
-    Ok(named(form.key(), &serde_json::to_string(&drawn).map_err(|e| e.to_string())?))
+    let mut record = named(form.key(), &serde_json::to_string(&drawn).map_err(|e| e.to_string())?);
+    if matches!(form.read_from, ReadFrom::Program | ReadFrom::Drawing { shipped: true, .. }) {
+        record.1.push(XRecordEntry::new(290, XRecordValue::Bool(true)));
+    }
+    Ok(record)
 }
 
 fn digest(form: &str) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, form.as_bytes()))
 }
 
-pub fn remember_own_file(taken: &Form, drawn: Option<&Form>) -> Result<(), String> {
+pub fn remember_own_file(taken: &Form, drawn: Option<&Form>) -> Result<Option<bridge::Put>, String> {
     let digest = match drawn.map(|drawn| &drawn.read_from) {
-        Some(ReadFrom::Drawing(digest)) => digest.clone(),
+        Some(ReadFrom::Drawing { digest, .. }) => digest.clone(),
         _ => digest(&text(&form(taken)?.1)),
     };
     reader::drawn_as(digest, taken)
@@ -118,7 +122,9 @@ fn reading_in(key: &str) -> u32 {
 pub fn forms_of(records: Vec<Named>, kinds: &Kinds) -> Vec<Form> {
     records.into_iter().filter_map(|(key, e)| {
         let written = text(&e);
-        Some(Form { reading: reading_in(key.rsplit('@').next()?), read_from: ReadFrom::Drawing(digest(&written)), ..accepted_before(&written, kinds)? })
+        let shipped = e.iter().any(|entry| entry.code == 290 && entry.value.as_bool() == Some(true));
+        let read_from = ReadFrom::Drawing { digest: digest(&written), shipped };
+        Some(Form { reading: reading_in(key.rsplit('@').next()?), read_from, ..accepted_before(&written, kinds)? })
     }).collect()
 }
 
@@ -129,8 +135,10 @@ fn revision_and_reading(key: &str) -> Option<(&str, u32, u32)> {
 
 fn another_dataset(own: &Form, drawn: &Form) -> String {
     let asks = |form: &Form| format!("{} ({})", form.url, form.layers.iter().map(|layer| layer.name.as_str()).collect::<Vec<_>>().join(", "));
-    format!("{} · {} {}, {} {}. {}", own.id, tr("onder deze naam vraagt het formulier van deze computer een andere bron:", "under this name the form on this computer asks for another source:"), asks(own), tr("de tekening houdt haar eigen:", "the drawing keeps its own:"), asks(drawn),
-        tr("Is het dezelfde bron op een nieuw adres, wijs dan het bestand aan: GIS_UPDATE FORM=<bestand>.", "If it is the same source at a new address, point at the file: GIS_UPDATE FORM=<file>."))
+    format!("{} · {} {}. {} {}. {} GIS_UPDATE FORM={}", own.id,
+        tr("het formulier op deze computer vraagt een andere bron, die niet is opgevraagd:", "the form on this computer names another source, which was not requested:"), asks(own),
+        tr("De tekening gebruikt haar eigen bron:", "The drawing uses its own source:"), asks(drawn),
+        tr("Gebruik voor deze bron", "For this source use"), drawn.key())
 }
 
 #[derive(Clone)]
@@ -166,9 +174,13 @@ impl Drawn {
         let drawn = self.latest(id)?;
         let unlike_the_drawn = |own: &Form| self.clone().settle(own).map_or(true, |(settled, _)| self.form(&settled.key()).is_none());
         let another_file = |own: &Form| own_file::is_name(&drawn.url) && !own_file::read_the_same(own, drawn);
-        let of_the_program = |own: &Form| store::in_this_program(id).is_some_and(|shipped| shipped == own);
+        let moved = |own: &Form| matches!(own.read_from, ReadFrom::Program) && (
+            (own.revision > drawn.revision && matches!(drawn.read_from, ReadFrom::Drawing { shipped: true, .. }))
+            || crate::gis::routes::follows(&drawn.follows, &own.url)
+            || crate::gis::routes::follows(&own.follows, &drawn.url)
+        );
         Some(match store::open(id) {
-            Ok((own, _)) if !of_the_program(&own) && !own.same_dataset(drawn) => (drawn.clone(), Some(another_dataset(&own, drawn))),
+            Ok((own, _)) if !own.same_dataset(drawn) && !moved(&own) => (drawn.clone(), Some(another_dataset(&own, drawn))),
             Ok((own, _)) if another_file(&own) => (drawn.clone(), None),
             Ok((own, None)) if own.revision >= drawn.revision && unlike_the_drawn(&own) => (own, None),
             Ok((own, Some(why))) if unlike_the_drawn(&own) => (drawn.clone(), Some(format!("{id} · {} {why}", tr("gebruikt is het formulier uit deze tekening, niet dat van deze computer:", "the form in this drawing was used, not the one on this computer:")))),

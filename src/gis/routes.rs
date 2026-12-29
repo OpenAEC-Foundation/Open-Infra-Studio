@@ -153,6 +153,12 @@ fn is_beneath(address: &Url, start: &Url) -> bool {
         && rest.is_some_and(|rest| rest.is_empty() || start_path.ends_with('/') || rest.starts_with('/'))
 }
 
+pub(crate) fn follows(starts: &[String], address: &str) -> bool {
+    parsed(address).is_some_and(|url| starts.iter().filter_map(|s| parsed(s)).any(|start| {
+        (start.scheme() == "http" || url.scheme() == "https") && is_beneath(&url, &start)
+    }))
+}
+
 fn is_of_the_same_supplier(address: &Url, named: &Url) -> bool {
     if address.host() == named.host() {
         let port = address.port().is_none() || address.port() == named.port();

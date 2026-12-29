@@ -70,7 +70,7 @@ fn what_it_asks(form: &Form) -> BTreeSet<String> {
 fn whence(form: &Form) -> String {
     match &form.read_from {
         ReadFrom::Program => tr("hoort bij het programma", "comes with the program").into(),
-        ReadFrom::Drawing(_) => tr("kwam mee met deze tekening", "came with this drawing").into(),
+        ReadFrom::Drawing { .. } => tr("kwam mee met deze tekening", "came with this drawing").into(),
         ReadFrom::FormFile(path) | ReadFrom::Picked(path) => path.display().to_string(),
         ReadFrom::Typed { .. } => tr("getypt adres", "typed address").into(),
     }
@@ -105,7 +105,7 @@ pub fn routes(form: &Form) -> Routes {
 }
 
 pub fn is_from_somebody_else(form: &Form) -> bool {
-    matches!(form.read_from, ReadFrom::FormFile(_) | ReadFrom::Drawing(_)) && !Permitted::of(form).is_made_here(form) && !is_supplied(form)
+    matches!(form.read_from, ReadFrom::FormFile(_) | ReadFrom::Drawing { .. }) && !Permitted::of(form).is_made_here(form) && !is_supplied(form)
 }
 
 pub fn hosts(form: &Form) -> BTreeSet<String> {

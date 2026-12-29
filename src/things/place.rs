@@ -1097,7 +1097,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let reader_needed = copies::reader_needed(kinds.iter().chain([&form]));
     puts.extend(kinds.into_iter().map(|(name, entries)| (path(copies::KIND_PATH), name, entries)));
     puts.push((path(copies::FORM_PATH), form.0, form.1));
-    copies::remember_own_file(&p.form, None)?;
+    puts.extend(copies::remember_own_file(&p.form, None)?);
     if !p.plan_view.1 {
         let (name, entries) = view_record(p.plan_view.0, &p.looks);
         puts.push((path(VIEW_PATH), name, entries));
