@@ -47,6 +47,8 @@ pub struct Detail {
     pub fetches_much: bool,
     pub most_here: Option<u64>,
     pub lacks_colours: bool,
+    #[serde(skip)]
+    pub square_metres: Option<f64>,
 }
 
 pub fn resolutions_named(name: &str) -> Vec<f64> {
@@ -171,13 +173,19 @@ impl Detail {
         format!("{} {what}{parts}, {requests}, {megabytes}.", thousands(self.count))
     }
 
+    pub fn denser_than_told(&self) -> Option<String> {
+        const PLAINLY_MORE: f64 = 2.0;
+        let per_square_metre = self.count as f64 / self.square_metres.filter(|ground| *ground > 0.0)?;
+        (per_square_metre * self.used * self.used > PLAINLY_MORE).then(|| tr_format!("Dat zijn er ongeveer {} per m², meer dan die afstand zegt.", "That is about {} per m², more than that distance suggests.", crate::sources::draft::number(if per_square_metre < 1.0 { per_square_metre } else { per_square_metre.round() })))
+    }
+
     pub fn finer_than_named(&self) -> Option<String> {
         self.finest.filter(|finest| self.used < finest * 0.999).map(|finest| tr_format!("De leverancier noemt {} als het fijnste.", "The supplier names {} as the finest.", size(finest)))
     }
 
     pub fn says(&self) -> String {
         if self.unit == Unit::Points {
-            return format!("{} {}", self.reason(), self.volume());
+            return [Some(self.reason()), Some(self.volume()), self.denser_than_told()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         }
         let finest = self.finer_than_named().unwrap_or_else(|| match self.finest {
             Some(finest) => tr_format!("De bron is op zijn fijnst {}.", "The source is at its finest {}.", size(finest)),
