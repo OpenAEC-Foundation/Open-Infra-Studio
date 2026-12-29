@@ -179,20 +179,23 @@ fn wfs_1_1(root: roxmltree::Node) -> bool {
     root.has_attribute("numberOfFeatures") || root.has_attribute("timeStamp")
 }
 
-fn names_axis_order(srs_name: &str, wfs_1_1: bool) -> bool {
-    let name = srs_name.trim().to_ascii_lowercase();
-    name.starts_with("urn:ogc:def:crs") || name.contains("opengis.net/def/crs/") || (wfs_1_1 && name.starts_with("epsg:"))
+fn north_first(srs_name: &str, wfs_1_1: bool) -> bool {
+    let name = srs_name.trim().trim_end_matches('/').to_ascii_uppercase();
+    let stated = crate::sources::techniques::wfs::names_axis_order(&name) || (wfs_1_1 && name.starts_with("EPSG:"));
+    stated && horizontal_name(&name).is_some_and(crs::northing_first)
+}
+
+fn horizontal_name(name: &str) -> Option<&str> {
+    if let Some(pair) = name.strip_prefix("URN:OGC:DEF:CRS,CRS:") {
+        let (plan, height) = pair.split_once(",CRS:")?;
+        return crs::is_vertical(&epsg_from_name(height)?).then_some(plan);
+    }
+    Some(name.split_once('+').filter(|(_, height)| height.bytes().all(|c| c.is_ascii_digit())).map_or(name, |(plan, _)| plan))
 }
 
 pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().trim_end_matches('/').to_ascii_uppercase();
-    let name = name.as_str();
-    let name = name.split_once('+').filter(|(_, height)| height.bytes().all(|c| c.is_ascii_digit())).map_or(name, |(plan, _)| plan);
-    if let Some(pair) = name.strip_prefix("URN:OGC:DEF:CRS,CRS:") {
-        let (plan, height) = pair.split_once(",CRS:")?;
-        if !crs::is_vertical(&epsg_from_name(height)?) { return None; }
-        return epsg_from_name(plan);
-    }
+    let name = horizontal_name(&name)?;
     let last = name.rsplit([':', '/', '#']).next()?;
     if matches!(last, "CRS84" | "CRS84H") || name == "CRS:84" {
         return Some("EPSG:4326".into());
@@ -926,7 +929,7 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
     super::gml_curve::curve(root, &|n| gml_coords(n, doc.wfs_1_1), &resolve, doc.metres)
 }
 
-fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> bool {
+pub(super) fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> Option<bool> {
     let order = |n: roxmltree::Node| {
         if let Some(labels) = n.attribute("axisLabels") {
             let labels = labels.to_ascii_lowercase();
@@ -937,18 +940,18 @@ fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> bool {
                 _ => {}
             }
         }
-        n.attribute("srsName").map(|name| names_axis_order(name, wfs_1_1) && super::crs::northing_first(name))
+        n.attribute("srsName").map(|name| north_first(name, wfs_1_1))
     };
     node.ancestors().find_map(|n| {
         order(n).or_else(|| {
             let bounds = n.children().find(|c| c.is_element() && c.tag_name().name() == "boundedBy")?;
             bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope").and_then(order)
         })
-    }).unwrap_or(false)
+    })
 }
 
 fn gml_east_north(node: roxmltree::Node, wfs_1_1: bool, points: Vec<XY>) -> Vec<XY> {
-    if gml_northing_first(node, wfs_1_1) {
+    if gml_northing_first(node, wfs_1_1).unwrap_or(false) {
         points.into_iter().map(|p| [p[1], p[0]]).collect()
     } else {
         points
@@ -1023,14 +1026,14 @@ pub(crate) fn xml_system(xml: &str) -> Result<(Option<String>, bool), Unresolved
             _ => {}
         }
     }
-    let north_first = names.first().is_some_and(|n| names_axis_order(n, false) && crs::northing_first(n));
-    Ok((gml_system(names.iter().map(String::as_str))?, north_first))
+    gml_system(names.iter().map(String::as_str))
 }
 
-fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Statement {
+fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Result<(Option<String>, bool), Unresolved> {
     let mut seen = std::collections::HashSet::new();
     let mut system: Option<String> = None;
     let mut vertical = None;
+    let mut north = false;
     for name in names.filter(|name| seen.insert(*name)) {
         let Some(code) = named_system(name)? else { continue };
         if crs::is_vertical(&code) {
@@ -1043,13 +1046,14 @@ fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Statement {
                 return Err(Unresolved::named(Some(format!("{first}, {code}")), unit));
             }
         } else {
+            north = north_first(name, false);
             system = Some(code);
         }
     }
     if let (None, Some(name)) = (&system, vertical) {
         return Err(Unresolved::named(Some(name.to_owned()), None));
     }
-    Ok(system)
+    Ok((system, north))
 }
 
 pub fn gml(text: &str) -> Result<FileData, String> {
@@ -1061,7 +1065,7 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     let names = doc.descendants().filter_map(|n| n.attribute("srsName"));
-    let system = gml_system(names);
+    let system = gml_system(names).map(|(code, _)| code);
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {

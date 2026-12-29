@@ -198,13 +198,16 @@ fn text_of(o: Node, name: &str) -> Option<String> {
     o.descendants().find(|d| local(d) == name).and_then(|d| d.text()).map(|t| t.trim().to_string())
 }
 
-fn object(o: Node, fallback_dim: usize) -> Result<Option<CityObject>, String> {
+fn object(o: Node, fallback_dim: usize, north_first: bool) -> Result<Option<CityObject>, String> {
     let class = local(&o).to_string();
     let polys: Vec<Node> = o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect();
     let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
     let mut surfaces = Vec::new();
     for p in polys.iter().filter(|p| lod_of(**p, o) == top) {
-        let rings = polygon(*p, fallback_dim)?;
+        let mut rings = polygon(*p, fallback_dim)?;
+        if super::files::gml_northing_first(*p, false).unwrap_or(north_first) {
+            for point in rings.iter_mut().flatten() { point.swap(0, 1); }
+        }
         if !rings.is_empty() {
             surfaces.push((part_of(*p, o), rings));
         }
@@ -251,8 +254,9 @@ fn first_attribute(xml: &str, name: &str) -> Option<String> {
     }
 }
 
-fn crs_of(xml: &str) -> super::files::Statement {
-    super::files::xml_system(xml).map(|(code, _)| code.map(|c| super::crs::without_height(&c)))
+fn crs_of(xml: &str) -> Result<(Option<String>, bool), super::files::Unresolved> {
+    let (code, north) = super::files::xml_system(xml)?;
+    Ok((code.map(|c| super::crs::without_height(&c)), north))
 }
 
 fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
@@ -311,11 +315,11 @@ fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
 }
 
 pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    let crs = crs_of(xml).map_err(|said| super::files::unread_warning("CityGML", &said))?;
-    parse_in(xml, crs, keep, progress)
+    let (crs, north) = crs_of(xml).map_err(|said| super::files::unread_warning("CityGML", &said))?;
+    parse_in(xml, crs, north, keep, progress)
 }
 
-fn parse_in(xml: &str, crs: Option<String>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+fn parse_in(xml: &str, crs: Option<String>, north: bool, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
     xml[root_start..].find('>').ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
     let mut model = CityModel { crs, ..Default::default() };
@@ -341,7 +345,7 @@ fn parse_in(xml: &str, crs: Option<String>, keep: &dyn Fn(&CityObject) -> bool, 
         };
         for member in doc.root_element().children().filter(|c| c.is_element()) {
             for o in member.children().filter(|c| c.is_element()) {
-                match object(o, fallback_dim) {
+                match object(o, fallback_dim, north) {
                     Ok(Some(obj)) => {
                         seen += 1;
                         if keep(&obj) { model.objects.push(obj); }
@@ -371,13 +375,13 @@ pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Result<Option<&str>, &sup
     progress(crate::lang::tr_format!("{} lezen ({:.0} MB)…", "Reading {} ({:.0} MB)…", path.display(), size as f64 / 1e6));
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let json = text.trim_start().starts_with('{');
-    let crs = if json { super::cityjson::crs_of(&text) } else { crs_of(&text) };
-    let filter = keep(crs.as_ref().map(|c| c.as_deref()))?;
-    let crs = crs.unwrap_or_default();
+    let system = if json { super::cityjson::crs_of(&text).map(|c| (c, false)) } else { crs_of(&text) };
+    let filter = keep(system.as_ref().map(|(c, _)| c.as_deref()))?;
+    let (crs, north) = system.unwrap_or_default();
     if json {
         super::cityjson::parse_in(&text, crs, &*filter, progress)
     } else {
-        parse_in(&text, crs, &*filter, progress)
+        parse_in(&text, crs, north, &*filter, progress)
     }
 }
 
@@ -398,7 +402,7 @@ mod tests {
         text.replace_range(range, &format!("{bad}{good}"));
         assert_eq!(text.matches("srsName=").count(), 1);
 
-        let scanned_crs = crs_of(&text).unwrap();
+        let (scanned_crs, _) = crs_of(&text).unwrap();
         let parsed = parse(&text).unwrap();
         let path = std::env::temp_dir().join(format!("oi-citygml-crs-{label}-{}.gml", std::process::id()));
         std::fs::write(&path, &text).unwrap();
@@ -705,7 +709,7 @@ mod tests {
     #[test]
     fn citygml_accepts_single_quotes_and_whitespace_around_crs_attributes() {
         let text = BUILDING.replace("srsName=\"urn:ogc:def:crs:EPSG::2056\"", "srsName = 'urn:ogc:def:crs:EPSG::2056'");
-        assert_eq!(crs_of(&text).unwrap().as_deref(), Some("EPSG:2056"));
+        assert_eq!(crs_of(&text).unwrap().0.as_deref(), Some("EPSG:2056"));
         assert_eq!(parse(&text).unwrap().crs.as_deref(), Some("EPSG:2056"));
     }
 
