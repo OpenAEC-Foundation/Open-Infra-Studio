@@ -1104,6 +1104,25 @@ impl Kind {
         self.stands_on(&e.common().layer) && Kind::of(e) == self && super::data_value(e, "verschuiving_m").is_none()
     }
 
+    fn status(self, axis: &EntityType) -> Option<crate::nlcs::Status> {
+        status_on(&axis.common().layer, match self {
+            Kind::Alignment => "AS",
+            Kind::Track => "AS_SPOOR_TREIN",
+        })
+    }
+
+    pub fn status_kept(self, axis: &EntityType, asked: Option<crate::nlcs::Status>) -> Result<Option<crate::nlcs::Status>, String> {
+        match (self.status(axis), asked) {
+            (Some(own), Some(asked)) if own != asked => Err(tr_format!(
+                "De as {} heeft status {}: STATUS= kan die niet veranderen. Laat STATUS= weg.",
+                "The alignment {} has status {}: STATUS= cannot change it. Leave STATUS= out.",
+                super::api::handle_text(axis.common().handle),
+                own.code()
+            )),
+            (own, asked) => Ok(own.or(asked)),
+        }
+    }
+
     pub fn not_its_own(self, e: &EntityType) -> String {
         let h = super::api::handle_text(e.common().handle);
         match self {
@@ -1120,43 +1139,54 @@ impl Kind {
     }
 }
 
-pub(super) enum Origin {
-    Points,
-    DrawnLine(EntityType),
-    Existing { axis: EntityType, reshaped: bool },
+#[derive(Default)]
+pub(super) struct Origin {
+    line: Option<EntityType>,
+    axis: Option<EntityType>,
+    reshaped: bool,
 }
 
 impl Origin {
     pub fn drawn_line(&self) -> Option<&EntityType> {
-        if let Origin::DrawnLine(line) = self { Some(line) } else { None }
+        self.line.as_ref()
     }
 
     pub fn existing(&self) -> Option<&EntityType> {
-        if let Origin::Existing { axis, .. } = self { Some(axis) } else { None }
+        self.axis.as_ref()
     }
 
     pub fn kept_as_drawn(&self) -> Option<&EntityType> {
-        if let Origin::Existing { axis, reshaped: false } = self { Some(axis) } else { None }
+        self.axis.as_ref().filter(|_| !self.reshaped)
+    }
+
+    pub fn how_to_make_a_second(&self, name_given: bool) -> &'static str {
+        if name_given || self.line.is_none() || self.axis.is_none() {
+            return "";
+        }
+        tr(" Met een andere NAAM= maak je een tweede as van deze lijn.", " Another NAAM= makes a second alignment from this line.")
     }
 }
 
 impl AxisInput {
-    pub(super) fn read(self, doc: &CadDocument, kind: Kind) -> Result<(Alignment, Origin), String> {
+    pub(super) fn read(self, doc: &CadDocument, kind: Kind, name: Option<&str>, status: Option<crate::nlcs::Status>) -> Result<(Alignment, Origin), String> {
         let AxisInput { line, corners, radii, transitions } = self;
         if radii.is_empty() && !transitions.is_empty() {
             return Err(tr("LS= en A= horen bij een boog: geef ook de straal met R=", "LS= and A= belong to a curve: give its radius too, with R=").into());
         }
         if let (Some(corners), None) = (&corners, line) {
-            return Ok((Alignment::from_layout(corners, &radii, &transitions)?, Origin::Points));
+            return Ok((Alignment::from_layout(corners, &radii, &transitions)?, Origin::default()));
         }
         let (before, h, layer) = line_given(doc, line, &|e| line_meant(doc, e))?;
         let given = standing(doc, h)?.ok_or_else(|| tr_format!("geen element met handle {}", "no element with handle {}", super::api::handle_text(h)))?;
-        let (existing, reshaped) = (kind.stands_on(&layer), corners.is_some() || !radii.is_empty());
-        if reshaped && !kind.is_own(&given) && (existing || corners.is_some()) {
+        let (existing, new_shape) = (kind.stands_on(&layer), corners.is_some() || !radii.is_empty());
+        if new_shape && !kind.is_own(&given) && (existing || corners.is_some()) {
             return Err(kind.not_its_own(&given));
         }
-        let al = if reshaped {
-            let to_round = corners.is_none();
+        let made = if existing { None } else { made_before(&given, kind, name, status)? };
+        let name_before = made.as_ref().map(|made| line_name(&made.axis));
+        let made = made.filter(|made| status.is_none_or(|status| kind.status(&made.axis) == Some(status)));
+        let mut al = if new_shape {
+            let to_round = corners.is_none() && radii.iter().any(|r| *r > 0.0);
             let points = corners.or_else(|| before.corners()).ok_or_else(|| has_curves(existing))?;
             let laid = Alignment::from_layout(&points, &radii, &transitions)?;
             if to_round && laid.corners().is_some() {
@@ -1164,10 +1194,33 @@ impl AxisInput {
             }
             Alignment { segs: laid.segs, ..before }
         } else {
-            before
+            made.as_ref().filter(|made| made.line_unchanged).and_then(|made| Alignment::from_entity(&made.axis)).unwrap_or(before)
         };
-        Ok((al, if existing { Origin::Existing { axis: given, reshaped } } else { Origin::DrawnLine(given) }))
+        if let (true, Some(name)) = (al.name.is_empty(), name_before) {
+            al.name = name;
+        }
+        let from = match made {
+            _ if existing => Origin { line: None, axis: Some(given), reshaped: new_shape },
+            Some(made) => Origin { line: Some(given), axis: Some(made.axis), reshaped: new_shape || !made.line_unchanged },
+            None => Origin { line: Some(given), ..Origin::default() },
+        };
+        Ok((al, from))
     }
+}
+
+fn made_before(line: &EntityType, kind: Kind, name: Option<&str>, status: Option<crate::nlcs::Status>) -> Result<Option<MadeFromLine>, String> {
+    let mut made = LinesUsed::default().alignments_from(line)?;
+    made.retain(|one| kind.is_own(&one.axis) && name.is_none_or(|name| line_name(&one.axis) == name));
+    let preferred = status.or(name.map(|_| crate::nlcs::Status::N));
+    let on_preferred = |one: &MadeFromLine| kind.status(&one.axis) == preferred;
+    if made.iter().any(on_preferred) {
+        made.retain(on_preferred);
+    }
+    if made.len() > 1 {
+        let list = made.iter().map(|one| by_name(&one.axis)).collect::<Vec<_>>().join(", ");
+        return Err(tr_format!("van deze lijn zijn meer assen gemaakt: {list}. Zeg met NAAM= of STATUS= welke, of geef een nieuwe naam.", "several alignments were made from this line: {list}. Say with NAAM= or STATUS= which one, or give a new name."));
+    }
+    Ok(made.pop())
 }
 
 fn has_curves(existing: bool) -> String {
@@ -1315,26 +1368,11 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
 
 pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>, start: Option<f64>, status: Option<crate::nlcs::Status>) -> Result<String, String> {
     let doc = super::document(&["as"], &input.line.into_iter().collect::<Vec<_>>())?;
-    let (mut al, from) = input.read(&doc, Kind::Alignment)?;
     let _held = crate::bridge::hold_writes();
+    let (mut al, from) = input.read(&doc, Kind::Alignment, name.as_deref(), status)?;
     let renamed = name.is_some();
     if let Some(n) = name {
         al.name = n;
-    }
-    let mut status = status;
-    let mut again_from_line = false;
-    if let (true, Some(line)) = (al.name.is_empty(), from.drawn_line()) {
-        let mut made = LinesUsed::default().alignments_from(line)?;
-        made.retain(|one| Kind::Alignment.is_own(&one.axis));
-        if made.len() > 1 {
-            let list = made.iter().map(|one| by_name(&one.axis)).collect::<Vec<_>>().join(", ");
-            return Err(tr_format!("van deze lijn zijn meer assen gemaakt: {list}. Zeg met NAAM= welke, of geef een nieuwe naam.", "several alignments were made from this line: {list}. Say with NAAM= which one, or give a new name."));
-        }
-        if let Some(one) = made.pop() {
-            al.name = line_name(&one.axis);
-            status = status.or(axis_status(&one.axis.common().layer));
-            again_from_line = true;
-        }
     }
     if al.name.is_empty() {
         al.name = next_name(&doc);
@@ -1345,21 +1383,15 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         if !Kind::Alignment.is_own(axis) {
             return Err(Kind::Alignment.not_its_own(axis));
         }
-        let own = axis_status(&axis.common().layer).or(status).unwrap_or(crate::nlcs::Status::N);
-        if status.is_some_and(|s| s != own) {
-            return Err(crate::lang::tr_format!(
-                "De as {} heeft status {}: STATUS= kan die niet veranderen. Laat STATUS= weg.",
-                "The alignment {} has status {}: STATUS= cannot change it. Leave STATUS= out.",
-                super::api::handle_text(h),
-                own.code()
-            ));
-        }
+        let own = Kind::Alignment.status_kept(axis, status)?.unwrap_or(crate::nlcs::Status::N);
         if renamed && line_name(axis) != al.name {
             if let Some((taken, _, _)) = axes_named(&doc, &al.name).into_iter().find(|(other, layer, _)| *other != h && axis_status(layer) == Some(own)) {
                 return Err(name_taken(&al.name, taken));
             }
         }
-        (Alignment::from_entity(axis).map(|before| (h, before)), own, Vec::new())
+        let mut others: Vec<crate::nlcs::Status> = if from.drawn_line().is_some() && status.is_none() { axes_named(&doc, &al.name).iter().filter_map(|(_, layer, _)| axis_status(layer)).filter(|on| *on != own).collect() } else { Vec::new() };
+        others.dedup();
+        (Alignment::from_entity(axis).map(|before| (h, before)), own, others)
     } else {
         axis_to_revise(&doc, &al.name, status)?
     };
@@ -1381,7 +1413,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let guideline = from.drawn_line().filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, line.common().handle))).and_then(guideline_of);
     let drawing = draw_axis(&ctx, &al.clone().in_the_pieces_of(old.as_ref()), &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().filter(|_| drawn).and_then(|e| super::data_value(e, "bron"));
-    let along = from.kept_as_drawn().map(|axis| Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, &[]) });
+    let along = from.kept_as_drawn().map(|axis| Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, guideline.as_slice()) });
     let data_changed = along.as_ref().is_some_and(|along| along.changed.is_some());
     let Laid { handles, axis: axis_h, changed, unmatched } = crate::bridge::with_import_undo(&al.name, || {
         let laid = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
@@ -1398,10 +1430,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     if let (Some((h, before)), true) = (&revised, drawn || data_changed) {
         after = revised_note(*h, &al.name, Some(before.name.as_str()).filter(|was| !was.is_empty()), changed, from_file.as_deref(), unmatched);
     }
-    if again_from_line {
-        after.push(' ');
-        after.push_str(tr("Met een andere NAAM= maak je een tweede as van deze lijn.", "Another NAAM= makes a second alignment from this line."));
-    }
+    after.push_str(from.how_to_make_a_second(renamed));
     if !others.is_empty() {
         let list = others.iter().map(|s| s.code()).collect::<Vec<_>>().join(", ");
         super::api::note("andere_status", others.iter().map(|s| s.code()).collect::<Vec<_>>());

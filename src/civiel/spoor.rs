@@ -226,7 +226,7 @@ pub fn cant_plan(al: &Alignment, f: f64, v: f64, vmin: Option<f64>, given: &[f64
 }
 
 pub fn cant_segments(al: &Alignment, f: f64, speed_kmh: f64, cant: &str) -> Vec<CantSeg> {
-    let given: Vec<f64> = cant.split(';').filter_map(|t| t.trim().replace(',', ".").parse().ok()).collect();
+    let given = millimetres(cant);
     let segments = cant_plan(al, f, speed_kmh, None, &given, &RailTable::load()).segments;
     if given.is_empty() && segments.iter().all(|s| s.d0 == 0.0 && s.d1 == 0.0) {
         return Vec::new();
@@ -309,17 +309,77 @@ pub struct RailRequest {
     pub start: Option<f64>,
     pub v: Option<f64>,
     pub vmin: Option<f64>,
-    pub cant: Vec<f64>,
+    pub cant: Option<Vec<f64>>,
+    pub status: Option<crate::nlcs::Status>,
     pub tracks: Option<usize>,
     pub distance: Option<f64>,
     pub diagram: Option<XY>,
 }
 
+#[derive(Default)]
+struct CantBefore {
+    applied: String,
+    given: Option<Vec<f64>>,
+    vmin: Option<f64>,
+}
+
+impl CantBefore {
+    fn of(track: &EntityType) -> CantBefore {
+        CantBefore {
+            applied: super::data_value(track, "verkanting_mm").unwrap_or_default(),
+            given: super::data_value(track, "verkanting_invoer").map(|given| millimetres(&given)),
+            vmin: super::data_value(track, "vmin_kmh").and_then(|v| v.parse().ok()),
+        }
+    }
+
+    fn given_for(&self, curves: usize) -> Vec<f64> {
+        let given = self.given.clone().unwrap_or_default();
+        let fits = given.len() == 1 || given.len() == curves || curves == 0 || curves == millimetres(&self.applied).len();
+        if fits { given } else { Vec::new() }
+    }
+
+    fn told(&self, applied: &str, curves: usize) -> String {
+        let shown = |cant: &str| cant.replace(';', "; ").with_decimal_mark();
+        match &self.given {
+            _ if curves == 0 => String::new(),
+            None if self.applied.is_empty() || self.applied == applied => String::new(),
+            None => crate::lang::tr_format!(
+                " De verkanting was {} mm en is nu {} mm, berekend uit snelheid en straal. Had je hem zelf gegeven, geef dan opnieuw VERKANTING={}.",
+                " The cant was {} mm and is now {} mm, calculated from speed and radius. If you had given it yourself, give VERKANTING={} again.",
+                shown(&self.applied), shown(applied), self.applied
+            ),
+            Some(given) if given.is_empty() => String::new(),
+            Some(given) if self.given_for(curves).is_empty() => crate::lang::tr_format!(
+                " De verkanting die je eerder gaf ({} mm) past niet op {curves} bogen en is nu berekend: {} mm. Met VERKANTING= geef je hem per boog.",
+                " The cant you gave earlier ({} mm) does not fit {curves} curves and is now calculated: {} mm. VERKANTING= sets it per curve.",
+                shown(&joined(given)), shown(applied)
+            ),
+            Some(given) => crate::lang::tr_format!(
+                " De verkanting die je eerder gaf ({} mm) blijft; met VERKANTING=AUTO wordt hij berekend.",
+                " The cant you gave earlier ({} mm) is kept; VERKANTING=AUTO calculates it.",
+                shown(&joined(given))
+            ),
+        }
+    }
+}
+
+fn millimetres(cant: &str) -> Vec<f64> {
+    cant.split(';').filter_map(|t| t.trim().replace(',', ".").parse().ok()).collect()
+}
+
+fn joined(cant: &[f64]) -> String {
+    cant.iter().map(f64::to_string).collect::<Vec<_>>().join(";")
+}
+
 pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, String> {
-    let ctx = Ctx::new(opt)?;
     let table = RailTable::load();
     let doc = super::document(&["as"], &req.input.line.into_iter().collect::<Vec<_>>())?;
-    let (mut al, from) = req.input.read(&doc, Kind::Track)?;
+    let (mut al, from) = req.input.read(&doc, Kind::Track, req.name.as_deref(), req.status)?;
+    let mut opt = opt.clone();
+    if let Some(track) = from.existing() {
+        opt.nlcs.status = Kind::Track.status_kept(track, req.status)?.unwrap_or(opt.nlcs.status);
+    }
+    let ctx = Ctx::new(&opt)?;
     let line = from.drawn_line().map(|line| line.common().handle);
     let along = from.kept_as_drawn().map(|track| track.common().handle);
     let name_given = req.name.is_some();
@@ -361,7 +421,12 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     al.start = as_profiel::start_station(req.start, &al, earlier.as_ref().map(|((_, before), _)| before));
     let speed_before = earlier.as_ref().and_then(|(_, e)| super::data_value(e, "snelheid_kmh")?.parse::<f64>().ok());
     let speed = req.v.or(speed_before).unwrap_or(100.0);
-    let plan = cant_plan(&al, f, speed, req.vmin, &req.cant, &table);
+    let cant_before = earlier.as_ref().map(|(_, e)| CantBefore::of(e)).unwrap_or_default();
+    let curves = al.segs.iter().filter(|seg| matches!(seg, Seg::Arc { .. })).count();
+    let calculate_again = req.cant.as_ref().is_some_and(Vec::is_empty);
+    let vmin = req.vmin.or(cant_before.vmin.filter(|_| !calculate_again));
+    let cant_given = req.cant.clone().unwrap_or_else(|| cant_before.given_for(curves));
+    let plan = cant_plan(&al, f, speed, vmin, &cant_given, &table);
     let beside: Vec<EntityType> = match &earlier {
         Some(((h, _), _)) => crate::bridge::entities(&super::rerun::drawn(&as_profiel::axis_run(*h)))?.into_iter().flatten().filter(|e| super::data_value(e, "verschuiving_m").is_some()).collect(),
         None => Vec::new(),
@@ -371,10 +436,13 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let distance = req.distance.or(distance_before).unwrap_or(table.spoorafstand.v);
     let mut out = Out::default();
     let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
+    let about_cant = if req.cant.is_none() { cant_before.told(&cant_text, curves) } else { String::new() };
     let data = vec![
         ("spoor".to_string(), al.name.clone()),
         ("snelheid_kmh".to_string(), format!("{speed}")),
         ("verkanting_mm".to_string(), cant_text),
+        ("verkanting_invoer".to_string(), if cant_given.is_empty() { "berekend".to_string() } else { joined(&cant_given) }),
+        ("vmin_kmh".to_string(), vmin.map(|v| v.to_string()).unwrap_or_default()),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];
     let in_its_pieces = al.clone().in_the_pieces_of(earlier.as_ref().map(|(_, line)| line));
@@ -426,7 +494,6 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         let (revised, old) = earlier.filter(was_track).map(|(revised, old)| (Some(revised), Some(old))).unwrap_or_default();
         let laid = as_profiel::lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along.map(|line| Along { line, changed: None }), out)?;
         if let (Some(line), Some(h)) = (from.drawn_line(), laid.axis) {
-            super::rerun::keep(&made_from("spoor", line.common().handle, &al.name), &[h]);
             as_profiel::remember_line(line, h);
         }
         let run = diagram_run(laid.axis);
@@ -435,7 +502,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         crate::bridge::update_drawn(&al.name, named.into_iter().collect())?;
         Ok((laid, at, handles))
     })?;
-    if let (Some(h), None) = (laid.axis, along) {
+    if let Some(h) = laid.axis {
         super::api::note("as", super::api::handle_text(h));
     }
     if let Some(h) = band_handles.first() {
@@ -475,10 +542,8 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         plan.breaches.iter().take(6).map(|b| format!("{} {}", station(al.start + b.s0), breach_text(b))).collect::<Vec<_>>().join("; ")
     };
     let n = laid.handles.len() + band_handles.len();
-    let after = match laid.axis.filter(|_| laid.changed) {
-        Some(h) => as_profiel::revised_note(h, &al.name, None, true, None, laid.unmatched),
-        None => String::new(),
-    };
+    let revised = laid.axis.filter(|_| laid.changed).map(|h| as_profiel::revised_note(h, &al.name, None, true, None, laid.unmatched)).unwrap_or_default();
+    let after = format!("{revised}{about_cant}{}", from.how_to_make_a_second(name_given));
     Ok(tx(
         format!("{}: {} m, V = {} km/h, {} bogen ({problems}), {} spo(o)r(en) — {n} elementen.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),
         format!("{}: {} m, V = {} km/h, {} curves ({problems}), {} track(s) — {n} entities.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),

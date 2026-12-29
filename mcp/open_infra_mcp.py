@@ -710,12 +710,10 @@ def t_volume(a):
     return OCS.run(f"CIV_VOLUME {_kv(CEL=a.get('cell'), GROND=a.get('ground'))}")
 
 
-@tool("civ_alignment", "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection with curve radii (by layout), or from a line by handle.",
+@tool("civ_alignment", "Create an axis (alignment) with stationing, tangent points and radii: through points of intersection (pis) with curve radii, or from a drawn line by its handle. With the handle of an existing axis it changes that axis: pis, radii, name and start_station replace what is given, the rest stays.",
       {"pis": PTS, "radii": {"type": "array", "items": NUM}, "handle": STR, "name": STR, "start_station": NUM})
 def t_alignment(a):
-    if a.get("pis"):
-        return OCS.run(f"CIV_ALIGNMENT PI={_pts(a['pis'])} {_kv(R=_list(a.get('radii') or []), NAAM=a.get('name'), BEGIN=a.get('start_station'))}")
-    return OCS.run(f"CIV_ALIGNMENT {_kv(AS=a.get('handle'), NAAM=a.get('name'), BEGIN=a.get('start_station'))}")
+    return OCS.run(f"CIV_ALIGNMENT {_kv(AS=a.get('handle'), PI=_pts(a.get('pis') or []), R=_list(a.get('radii') or []), NAAM=a.get('name'), BEGIN=a.get('start_station'))}")
 
 
 @tool("civ_offsets", "Offset lines beside an axis (m; left < 0).", {"axis": AXIS, "offsets": {"type": "array", "items": NUM}}, ["offsets"])
