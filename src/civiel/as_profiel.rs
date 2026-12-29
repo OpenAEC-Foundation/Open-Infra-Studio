@@ -2459,6 +2459,9 @@ fn data_f64(e: &EntityType, key: &str) -> Option<f64> {
 }
 
 pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, axis_h: Option<Handle>, pvi: Option<Vec<(f64, f64)>>) -> Result<String, String> {
+    if drawn_line.is_some() && pvi.is_some() {
+        return Err(tr("geef LIJN= of PVI= voor de ontwerplijn, niet beide", "give LIJN= or PVI= for the design line, not both").into());
+    }
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &axis_h.into_iter().chain(drawn_line).collect::<Vec<_>>())?;
@@ -2485,20 +2488,43 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                 Some(h) => [h].into_iter().collect(),
                 None => crate::bridge::selection()?.into_iter().collect(),
             };
-            let pts: Vec<XY> = doc
+            let (line, pts) = doc
                 .model_space_entities()
                 .filter(|e| sel.contains(&e.common().handle))
-                .find_map(|e| match e {
-                    EntityType::LwPolyline(l) if l.vertices.len() >= 2 && super::data_value(e, "lengteprofiel").is_none() => Some(l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect()),
-                    EntityType::Line(l) => Some(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
-                    _ => None,
+                .find_map(|e| {
+                    let pts: Vec<XY> = match e {
+                        EntityType::LwPolyline(l) if l.vertices.len() >= 2 && super::data_value(e, "lengteprofiel").is_none() => l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
+                        EntityType::Line(l) => vec![[l.start.x, l.start.y], [l.end.x, l.end.y]],
+                        _ => return None,
+                    };
+                    Some((super::api::handle_text(e.common().handle), pts))
                 })
                 .ok_or(tr("selecteer de ontwerplijn: een polylijn getekend in een lengteprofiel (of geef PVI=station:hoogte;…)", "select the design line: a polyline drawn in a long section (or give PVI=station:level;…)"))?;
-            let (frame, _) = frames
-                .iter()
-                .find(|(_, b)| pts.iter().all(|p| p[0] >= b[0] - 1e-6 && p[0] <= b[2] + 1e-6 && p[1] >= b[1] - 1e-6 && p[1] <= b[3] + 1e-6))
-                .ok_or(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line is outside an Open Infra long section (Alignment and profile → Long section)"))?;
-            (*frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
+            let containing: Vec<_> = frames.iter()
+                .filter(|(_, b)| pts.iter().all(|p| p[0] >= b[0] - 1e-6 && p[0] <= b[2] + 1e-6 && p[1] >= b[1] - 1e-6 && p[1] <= b[3] + 1e-6))
+                .map(|(frame, _)| *frame)
+                .collect();
+            if containing.is_empty() {
+                return Err(tr("de lijn ligt niet in een lengteprofiel van Open Infra (Profielen → Lengteprofiel)", "the line is outside an Open Infra long section (Alignment and profile → Long section)").into());
+            }
+            let choices = || containing.iter().map(|frame| {
+                let name = super::data_value(frame, "as").unwrap_or_default();
+                let axis = super::data_value(frame, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
+                format!("{name}: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG={}", opt.vertical_curve)
+            }).collect::<Vec<_>>().join(" | ");
+            let frame = if let Some(h) = axis_h {
+                let (al, h, _) = axis(&doc, Some(h))?;
+                containing.iter().rev().copied().find(|frame| made_for(frame, h, &al.name)).ok_or_else(|| tr_format!(
+                    "lijn {line} ligt niet in het lengteprofiel van {} (AS={}). Voor de as waar de lijn wel ligt: {}",
+                    "line {line} is outside the long section of {} (AS={}). For the alignment containing the line, use {}",
+                    al.name, super::api::handle_text(h), choices()
+                ))?
+            } else if containing.len() == 1 {
+                containing[0]
+            } else {
+                return Err(tr_format!("lijn {line} ligt in meer lengteprofielen. Kies de as met AS=: {}", "line {line} lies in several long sections. Choose the alignment with AS=: {}", choices()));
+            };
+            (frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
         }
     };
     let get = |k: &str| data_f64(frame, k).ok_or_else(|| tr_format!("het lengteprofiel mist '{k}'", "the long section lacks '{k}'"));
