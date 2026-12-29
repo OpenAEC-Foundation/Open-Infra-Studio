@@ -1103,7 +1103,7 @@ fn other_kinds(form: &Form) -> String {
     format!("{unlike} {}", tr("Laat het formulier opnieuw controleren, met VALUES=<bestand> als het zijn waarden niet zelf noemt.", "Have the form checked again, with VALUES=<file> if it does not name its values itself."))
 }
 
-fn save(reference: &str) -> Result<Json, Failed> {
+fn save(reference: &str, confirm_units: bool) -> Result<Json, Failed> {
     let draft = store::personal_draft(reference);
     let Loaded { form, text, .. } = load(draft.as_deref().and_then(Path::to_str).unwrap_or(reference))?;
     if let Some(why) = why_not_finished(&form, &text, true) {
@@ -1111,6 +1111,13 @@ fn save(reference: &str) -> Result<Json, Failed> {
     }
     if let Some(http::OwnFile { place: Err(why), .. }) = own_file::of(&form) {
         return Err(failed(why));
+    }
+    if form.personal && !confirm_units {
+        let conflicts = super::personal::conflicting_units(&form);
+        if !conflicts.is_empty() {
+            return Err(failed(format!("{} {} >GIS_FORM_SAVE FORM=\"{reference}\" CONFIRM_UNITS=yes", conflicts.join(" "),
+                tr("Verbeter de eenheid of bevestig je keuze met", "Correct the unit or confirm your choice with"))));
+        }
     }
     let saved = store::save(&form, &text).map_err(failed)?;
     Ok(json!({
@@ -1616,7 +1623,7 @@ fn field_evidence(field: &Field) -> Evidence {
     Evidence::words(described.or_else(|| field.alias.clone()).unwrap_or_else(|| field.name.clone()), format!("field {}", field.name))
 }
 
-fn sample_z(sample: &[Json]) -> Option<f64> {
+pub(super) fn sample_z(sample: &[Json]) -> Option<f64> {
     fn first_z(coordinates: &Json) -> Option<f64> {
         let items = coordinates.as_array()?;
         match items.first() {
@@ -1659,7 +1666,9 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
     meaning.kind = Some(kind.kind.clone());
     meaning.evidence.insert("kind".into(), Evidence::words(d.described.title.clone(), "layer"));
     let mut taken: Vec<String> = Vec::new();
-    for name in draft::shown_properties(kind) {
+    let supplied = kind.properties.iter().filter(|(name, p)| personal && !p.sum_of.is_empty() && fields.iter().any(|f|
+        f.name.eq_ignore_ascii_case(name) || f.name.rsplit_once('_').is_some_and(|(stem, _)| stem.eq_ignore_ascii_case(name) && propose::unit(f, p).is_some())));
+    for name in draft::shown_properties(kind).into_iter().chain(supplied.map(|(name, _)| name.clone())) {
         let property = kind.property(&name).expect("shown");
         let number = property.value_type() == ValueType::Number;
         let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
@@ -1762,11 +1771,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             if let Some(field) = fields.iter().find(|f| f.name == found.field) {
                 meaning.evidence.insert("status".into(), field_evidence(field));
             }
-            if !personal || !map.is_empty() {
-                meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
-            } else {
-                meaning.evidence.remove("status");
-            }
+            meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
         }
         None => questions.push(question("status", tr("Bestaan de objecten? Schrijf dan \"status\": {\"all\": \"existing\"} in meaning, met de woorden van de leverancier in evidence.status. Of zegt een veld het? Dan \"status\": {\"field\": \"<veld>\", \"map\": {\"<woord van de leverancier>\": \"existing\"}}. Zegt niemand het, laat status dan weg: de objecten komen dan binnen als niet vermeld. Geen veld heet status of toestand.", "Do the objects exist? Then write \"status\": {\"all\": \"existing\"} in meaning, with the supplier's words in evidence.status. Or does a field say so? Then \"status\": {\"field\": \"<field>\", \"map\": {\"<the supplier's word>\": \"existing\"}}. If nobody says it, leave status out: the objects then come in as not stated. No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
     }
@@ -1928,6 +1933,9 @@ fn kind_asked(args: &Args, spot: &recognise::Spot) -> Result<(Kind, String), Fai
 
 fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
     let address = args.str("ADDRESS").ok_or_else(|| failed("ADDRESS=…"))?;
+    if here.is_none() && args.str("AREA").is_none() && args.str("BY").is_none_or(|by| by.trim().is_empty()) {
+        return Err(failed(tr("Je hebt nog geen projectlocatie ingesteld. Gebruik eerst GIS_SITE of geef AREA=… op.", "You have not set a project location. Use GIS_SITE first, or give AREA=…")));
+    }
     let up_to = typed(address, by_a_person)?;
     let asking = |address: &str| typed(address, by_a_person).map(|up_to| Caller::no_nearer_than(up_to).guessing());
     let caller = asking(address)?;
@@ -2074,7 +2082,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     draft::meaning_mut(&mut form).kind = Some(named);
     form.kinds = Kinds::default().with(vec![kind]).map_err(failed)?;
     draft::finish_search(&mut form);
-    let omitted = super::personal::prepare(&mut form, &sample);
+    let omitted = super::personal::prepare(&mut form, &sample, here.as_ref().unwrap_or(&area));
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
     let fields: Vec<Json> = described.fields.iter().map(|f| {
         let seen = draft::distinct(&sample, &f.name, &[]);
@@ -2209,7 +2217,13 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
         "GIS_FORM_FIND" => format!("{} · {} {}, {} {}", text("technique"), data["layers_offered"], tr("lagen", "layers"), count("layers"), tr("getoond", "listed")),
         "GIS_FORM_DRAFT" if data["personal"] == true => {
             let mut lines = vec![text("file"), text("notice")];
-            lines.extend(data["questions"].as_array().into_iter().flatten().filter_map(|q| q["ask"].as_str().map(str::to_owned)));
+            for q in data["questions"].as_array().into_iter().flatten() {
+                lines.extend(q["ask"].as_str().map(str::to_owned));
+                lines.extend(q["seen"].as_array().into_iter().flatten().filter_map(|e| e["says"].as_str().map(str::to_owned)));
+            }
+            if let Some(field) = data["meaning"]["properties"]["number"]["from"].as_str() {
+                lines.push(format!("{} «{field}».", tr("Het nummer komt uit", "The number comes from")));
+            }
             lines.extend([text("omitted"), text("next")]);
             lines.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
         }
@@ -2233,7 +2247,8 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
             + &data["doubts"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|d| format!(". {} {d}", tr("Twijfel:", "Doubt:"))).collect::<String>(),
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved"))
             + &if data["personal"] == true { format!(" · {}", text("notice")) } else { String::new() }
-            + &if count("reads_from") == 0 { String::new() } else { format!(". {} {}", tr("Het leest van:", "It reads from:"), data["reads_from"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")) },
+            + &if count("reads_from") == 0 { String::new() } else { format!(". {} {}", tr("Het leest van:", "It reads from:"), data["reads_from"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")) }
+            + &format!("\n{} >GIS_SOURCE FORM={}", tr("Teken met", "Draw it with"), text("form")),
         "GIS_FORM_FILE" => format!("{} {} {}. {}", text("form"), tr("leest op deze computer", "reads on this computer"), text("reads_own_file"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_ALLOW" => format!("{} {} {}. {}", text("form"), tr("mag op deze computer lezen van", "may read, on this computer, from"), text("may_read"), tr("Dat staat niet in het formulier en niet in de tekening.", "That stands neither in the form nor in the drawing.")),
         "GIS_FORM_TERMS" => format!("{} · {}", text("form"), tr("de voorwaarden van de eigenaar; vul terms in het formulier in", "the owner's terms; fill in terms in the form")),
@@ -2297,7 +2312,7 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
                         None => Err(failed("FORM=<id or file>")),
                     },
                     "GIS_FORM_SAVE" => match args.str("FORM") {
-                        Some(reference) => save(reference),
+                        Some(reference) => save(reference, args.str("CONFIRM_UNITS").is_some_and(|s| s.eq_ignore_ascii_case("yes"))),
                         None => Err(failed("FORM=<id or file>")),
                     },
                     _ => match args.str("URL") {

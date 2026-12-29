@@ -250,12 +250,15 @@ pub fn recognise(caller: &Caller, text: &str) -> Found {
 
 fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogue> {
     let index = spot.url.split('?').next()?.to_ascii_lowercase().ends_with(".csv");
-    if !index && !techniques::may_list_files(spot.technique) {
+    if !index && spot.technique != "atom" && !techniques::may_list_files(spot.technique) {
         return None;
     }
     let address = addresses(text).into_iter().next()?;
     let address = address.split('#').next()?;
     let fetched = caller.get_start(address, &[("Accept", ACCEPTED)], 8 << 20).ok()?;
+    if spot.technique == "atom" {
+        return catalogue::linked_index(caller, &fetched.url, &http::decode_text(fetched.body));
+    }
     if index {
         let text = http::decode_text(fetched.body);
         if text.lines().next().is_some_and(crate::gis::files::csv_with_coordinates) {
@@ -300,6 +303,11 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
         return Found::Recognised(catalogue.clone().into());
     }
     if let Some(spot) = known(address, Some(&Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &head })) {
+        if spot.technique == "atom" {
+            if let Some(found) = catalogue::linked_index(&caller, &fetched.url, &whole) {
+                return Found::Recognised(found.into());
+            }
+        }
         return Found::Recognised(spot);
     }
     if let Some(listing) = portals::dataset(&caller, address, &Answer { json: json.as_ref().unwrap_or(&Json::Null), text: &whole }) {

@@ -1192,8 +1192,8 @@ pub(super) fn grids(server: &Server, url: &str) -> Result<Vec<GridFile>, Fault> 
 }
 
 pub(super) fn names_no_crs(what: &str) -> String {
-    format!("{what} · {}", tr("het bestand zegt niet in welk coördinatenstelsel het staat; zet crs in het formulier met de woorden van de leverancier",
-        "the file does not say which coordinate system it is in; set crs in the form with the supplier's words"))
+    format!("{what} · {}", tr("het bestand noemt geen coördinatenstelsel. Probeer het opnieuw met CRS=EPSG:…",
+        "the file does not name its coordinate system. Run it again with CRS=EPSG:…"))
 }
 
 impl Opening<'_> {
@@ -1658,7 +1658,16 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
         }
         true
     })?;
+    let plane = whole.plane;
     let extent = whole.lonlat();
+    if server.form.personal {
+        if let (Some(b), Some([w, s, e, n])) = (plane, extent) {
+            if !crs::reaches(&code, (w + e) / 2.0, (s + n) / 2.0)
+                && in_degrees(b, &code, !opening.opened.north_first).is_some_and(|[w, s, e, n]| crs::reaches(&code, (w + e) / 2.0, (s + n) / 2.0)) {
+                return Err(tr("Deze punten liggen ver buiten het gebied van dit stelsel. Zijn x en y verwisseld?", "These points lie far outside this system's area. Are x and y swapped?").into());
+            }
+        }
+    }
     let mut near = Extent::of(&code, opening.opened.north_first);
     nearest_to_the_first(&sample).into_iter().for_each(|geometry| near.take(geometry));
     Ok(Offered {

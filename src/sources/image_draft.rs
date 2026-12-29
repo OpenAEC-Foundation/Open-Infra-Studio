@@ -210,7 +210,7 @@ impl Probe<'_> {
         let sample = if form.delivery == Delivery::Heights {
             let asked = wms::lattice(bbox, w as usize, h as usize);
             let raw = geotiff::decode_on(&bytes, 1, &[], asked)?;
-            super::ground_draft::height_range(&[raw], asked.dx, &own)
+            super::ground_draft::height_range(form, &[raw], asked.dx, &own)
                 .ok_or_else(|| tr("Geen hoogtes hier. Kies een ander gebied.", "No heights here. Choose another area."))?
         } else {
             sample

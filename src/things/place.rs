@@ -776,7 +776,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["use_answered_by"] = json!(answered);
         }
         if things.iter().any(|t| status_of(&t.record) == Status::Unknown) {
-            report["status_unstated"] = json!(tr("Waar de leverancier geen status vermeldt, staat bij het object ‘niet vermeld’ en is het getekend als bestaand.", "Where the supplier states no status, the object says ‘not stated’ and is drawn like an existing one."));
+            let words = outcome.unmapped.iter().filter(|(claim, _)| *claim == "status" || claim.starts_with("status."))
+                .flat_map(|(_, counts)| counts.iter().map(|(word, n)| format!("«{word}» ×{n}"))).take(10).collect::<Vec<_>>();
+            report["status_unstated"] = json!(format!("{} {}", tr("Objecten met een onbekende status zijn getekend als bestaand.", "Objects with unknown status are drawn like existing objects."), words.join(", ")).trim_end());
         }
         let accuracy = request.form.accuracy(layer, transform.accuracy());
         if let Some(caution) = request.form.meaning(layer).and_then(|m| m.quality.as_ref()).and_then(|q| q.statements().into_iter().next()).filter(|_| request.form.subject.is_some_and(crate::sources::form::Subject::draws_lines_of_law)) {

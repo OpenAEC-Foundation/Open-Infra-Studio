@@ -2275,7 +2275,7 @@ pub(crate) fn gone_words() -> impl Iterator<Item = &'static str> {
     GONE.into_iter()
 }
 
-fn tells_gone(field: &str, term: &str) -> bool {
+pub(super) fn tells_gone(field: &str, term: &str) -> bool {
     let [field, term] = [field, term].map(|word| word.trim().to_lowercase());
     let gone = |word: &String| GONE.contains(&word.as_str());
     gone(&term) || gone(&field) && YES.contains(&term.as_str())

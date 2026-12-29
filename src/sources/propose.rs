@@ -68,6 +68,17 @@ fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, 
 
 fn property_score(kind: &Kind, name: &str, field: &Field, fields: &[Field], shared: &[String]) -> (u32, Vec<String>) {
     let Some(property) = kind.property(name) else { return (0, Vec::new()) };
+    let word = field.name.to_lowercase();
+    let label = match (crate::things::kinds::without_revision(&kind.kind), name, word.as_str()) {
+        ("parcel", "number", "canu" | "erf_no" | "erf_number" | "parcel_number") => 10,
+        ("parcel", "number", "capakey") => 5,
+        ("parcel", "number", "tag_value") if fields.iter().any(|f| f.name.eq_ignore_ascii_case("prcl_key")) => 10,
+        ("survey_mark", "number", "gcp" | "point_id" | "point_name" | "point_number") => 10,
+        _ => 0,
+    };
+    if label > 0 {
+        return (label, tokens(&word));
+    }
     let own = property.groups(name);
     let said = Said::of(field, shared);
     if property.quantity.is_some() && ["source", "quelle", "bron", "code", "herkunft", "origine"].iter().any(|key| said.joined.contains(key)) {
@@ -290,5 +301,6 @@ pub fn status_field(fields: &[Field], sample: &[Json]) -> Option<Proposal> {
     fields.iter()
         .filter(|f| tokens(&f.name).iter().any(|t| STATUS_FIELDS.contains(&t.as_str())))
         .find(|f| super::draft::distinct(sample, &f.name, &f.values).iter().any(|v| status(v).is_some() || says_gone(v)))
+        .or_else(|| fields.iter().find(|f| f.name.eq_ignore_ascii_case("status") && !super::draft::distinct(sample, &f.name, &f.values).is_empty()))
         .map(|f| Proposal { field: f.name.clone(), why: format!("{} «{}»", tr("de veldnaam is", "the field name is"), f.name) })
 }

@@ -454,7 +454,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "GIS_FORM_SAVE",
         doc: "Save a personal form with its questions answered, or a checked form unchanged since its check, to the own sources. From then on the Sources panel offers it to be placed. The kinds of its own come along.",
-        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), k("confirm_units", "CONFIRM_UNITS", Ty::Text, "yes to keep units that disagree with the supplier’s field names after checking them")],
     },
     Cmd {
         name: "GIS_FORM_FILE",

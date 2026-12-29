@@ -1855,7 +1855,7 @@ impl OpenInfra {
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
                     ).to_string()];
                 if settings::things() {
-                    help.push(lang::tr("[Open Infra] Eigen bronnen: GIS_FORM_KINDS legt uit hoe een formulier werkt en noemt de opdrachten.", "[Open Infra] Own sources: GIS_FORM_KINDS explains how a form works and names its commands.").to_string());
+                    help.insert(0, lang::tr("Ik heb een webadres. >GIS_FORM_DRAFT ADDRESS=… maakt een voorstel voor een eigen bron. GIS_FORM_KINDS legt de opdrachten uit.", "I have a web address. >GIS_FORM_DRAFT ADDRESS=… starts a form for my own source. GIS_FORM_KINDS explains the commands.").to_string());
                     help.push(lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
                 }
                 help.iter().for_each(|line| bridge::tell(host, line));
