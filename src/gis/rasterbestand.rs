@@ -108,7 +108,7 @@ impl EmptyCells {
                 *value = f32::NAN;
             }
             self.values.push(f64::from(marker));
-            let value = if marker.abs() > 1e30 { format!("{marker:e}") } else { marker.to_string() };
+            let value = if marker.abs() >= 1e30 { format!("{marker:e}") } else { marker.to_string() };
             notes.push(crate::lang::tr_format!("{count} cellen met waarde {value} als leeg gelezen.", "Treated {count} cells with value {value} as empty."));
         }
         let mut line = format!(">GIS_FILE \"{}\"", path.display());
