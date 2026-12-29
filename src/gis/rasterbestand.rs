@@ -6,6 +6,7 @@ use image::{Rgba, RgbaImage};
 
 use super::terrain::{self, Grid};
 use super::crs::{HeightUnit, XY};
+use super::files::{prj_beside, Unresolved};
 use super::raster::PlacedImage;
 use super::site::Site;
 use super::units::{self, Stated};
@@ -20,24 +21,6 @@ pub const EXTENSIONS: &[&str] = &["tif", "tiff", "asc", "jpg", "jpeg", "png", "l
 pub enum Raster {
     Image { img: RgbaImage, bbox: [f64; 4], crs: Option<String> },
     Heights { grid: Grid, crs: Option<String>, height_unit: Option<Stated> },
-}
-
-fn geokey_epsg(keys: &[u64]) -> Option<String> {
-    if keys.len() < 4 {
-        return None;
-    }
-    let n = keys[3] as usize;
-    let mut found = None;
-    for i in 0..n {
-        let k = &keys.get(4 + i * 4..8 + i * 4)?;
-        if k[1] == 0 && (k[0] == 3072 || (k[0] == 2048 && found.is_none())) && k[3] > 0 && k[3] < 32767 {
-            found = Some(format!("EPSG:{}", k[3]));
-            if k[0] == 3072 {
-                break;
-            }
-        }
-    }
-    found
 }
 
 pub fn stated_height_unit(keys: &[u64]) -> Option<Stated> {
@@ -145,7 +128,9 @@ fn bands_side_by_side(dec: &mut tiff::decoder::Decoder<Cursor<Vec<u8>>>, bands: 
     Ok(DecodingResult::U8(together))
 }
 
-fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>) -> Result<Raster, String> {
+type Statement = Result<Option<String>, Unresolved>;
+
+fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Result<Option<[f64; 4]>, String>, settled: impl FnOnce(Statement) -> Result<Option<String>, String>) -> Result<Raster, String> {
     use tiff::decoder::{Decoder, DecodingResult};
     use tiff::tags::{PlanarConfiguration, Tag};
     use tiff::ColorType;
@@ -154,8 +139,8 @@ fn read_geotiff(mut bytes: Vec<u8>, placed_beside: impl FnOnce(u32, u32) -> Resu
     let palette = numbers_instead_of_colours(&mut bytes).map_err(err)?;
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(err)?;
     let (w, h) = dec.dimensions().map_err(err)?;
-    let keys = dec.get_tag_u64_vec(Tag::Unknown(34735)).ok();
-    let crs = keys.as_deref().and_then(geokey_epsg);
+    let keys = dec.get_tag_u64_vec(Tag::Unknown(geotiff::GEO_KEYS)).ok();
+    let crs = settled(geotiff::stated_system(keys.as_deref().unwrap_or_default(), &geotiff::texts_of(&mut dec)))?;
     let height_unit = units::known_first(keys.as_deref().and_then(stated_height_unit), || gdal_band_unit(&dec.get_tag_ascii_string(Tag::Unknown(42112)).ok()?));
     let nodata: Option<f64> = dec.get_tag_ascii_string(Tag::GdalNodata).ok().and_then(|s| s.trim().trim_end_matches('\0').parse().ok());
     let bbox = match geotiff::own_place(&mut dec, &geotiff::keys_of(keys.as_deref().unwrap_or_default())) {
@@ -304,36 +289,54 @@ fn world_file(path: &Path, w: u32, h: u32) -> Result<Option<[f64; 4]>, String> {
     north_up([a, d, b, e], [x - a / 2.0, y - e / 2.0], w, h).map(Some).ok_or_else(|| format!("{name}: {}", turned_or_mirrored()))
 }
 
-pub fn prj_crs(path: &Path) -> Result<Option<String>, String> {
-    super::files::prj_beside(path).map_err(|name| {
-        let file = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-        format!("{}: GIS_RASTER_IMPORT \"{}\" EPSG:code", super::files::unread_warning(&file, &name), path.display())
-    })
+fn called(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
-fn read(path: &Path, chosen: Option<&str>) -> Result<Raster, String> {
+fn code_goes_behind_the_file() -> &'static str {
+    tr("of zet de code achter het bestand: EPSG:code", "or put its code behind the file: EPSG:code")
+}
+
+pub struct Asked<'a> {
+    pub typed: Option<&'a str>,
+    pub project: &'a str,
+}
+
+fn stated_in_or_beside(path: &Path, inside: Statement, asked: &Asked) -> Result<Option<(String, &'static str)>, String> {
+    let to_paste = |said: &Unresolved| said.if_it_is_the_project(asked.typed, asked.project);
+    if let Ok(Some(code)) = inside {
+        return Ok(Some((code, "bestand")));
+    }
+    let beside = prj_beside(path).map_err(|said| format!("{} {}.{}", super::files::unread_warning(&called(path), &said), code_goes_behind_the_file(), to_paste(&said)))?;
+    match (beside, inside) {
+        (Some(code), _) => Ok(Some((code, ".prj"))),
+        (None, Ok(_)) => Ok(None),
+        (None, Err(said)) => Err(crate::lang::tr_format!("{}: het coördinatenstelsel in dit bestand, «{}», is niet herkend; kies het bronstelsel {}.{}", "{}: the coordinate system in this file, «{}», is not recognised; choose the source system {}.{}", called(path), said.name, code_goes_behind_the_file(), to_paste(&said))),
+    }
+}
+
+fn read(path: &Path, chosen: Option<&str>, asked: &Asked) -> Result<Raster, String> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let crs_of = |own: Option<String>| match (chosen, own) {
-        (Some(code), _) => Ok(Some(super::crs::normalize(code))),
-        (None, Some(code)) => Ok(Some(code)),
-        (None, None) => prj_crs(path),
+    let crs_of = |inside: Statement| match chosen {
+        Some(code) => Ok(Some(super::crs::normalize(code))),
+        None => Ok(stated_in_or_beside(path, inside, asked)?.map(|(code, _)| code)),
     };
     match ext.as_str() {
         "tif" | "tiff" => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            match read_geotiff(bytes, |w, h| world_file(path, w, h))? {
-                Raster::Image { img, bbox, crs } => Ok(Raster::Image { img, bbox, crs: crs_of(crs)? }),
-                Raster::Heights { grid, crs, height_unit } => Ok(Raster::Heights { grid, crs: crs_of(crs)?, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
+            match read_geotiff(bytes, |w, h| world_file(path, w, h), crs_of)? {
+                image @ Raster::Image { .. } => Ok(image),
+                Raster::Heights { grid, crs, height_unit } => Ok(Raster::Heights { grid, crs, height_unit: units::known_first(height_unit, || super::files::prj_height_unit(path)) }),
             }
         }
         "asc" => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(None)?, height_unit: super::files::prj_height_unit(path) })
+            Ok(Raster::Heights { grid: read_asc(&text)?, crs: crs_of(Ok(None))?, height_unit: super::files::prj_height_unit(path) })
         }
         "jpg" | "jpeg" | "png" => {
             let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
             let bbox = world_file(path, img.width(), img.height())?.ok_or(crate::lang::tr("geen world file (.jgw/.pgw/.wld) naast de afbeelding: zonder kan het niet geplaatst worden", "no world file (.jgw/.pgw/.wld) next to the image: it cannot be placed without one"))?;
-            Ok(Raster::Image { img, bbox, crs: crs_of(None)? })
+            Ok(Raster::Image { img, bbox, crs: crs_of(Ok(None))? })
         }
         _ => Err(crate::lang::tr_format!("{ext}: geen rasterformaat", "{ext}: not a raster format")),
     }
@@ -358,6 +361,10 @@ pub fn hillshade(g: &Grid, cell_in_metres: f64) -> RgbaImage {
     img
 }
 
+fn typed(path: &Path) -> String {
+    format!("GIS_RASTER_IMPORT \"{}\"", path.display())
+}
+
 pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     if super::pointcloud::is_point_file(path) {
         return point_cloud(site, path, chosen, progress);
@@ -366,7 +373,7 @@ pub fn import_path(site: &Site, path: &Path, chosen: Option<&str>, progress: &dy
     let f = t.unit_factor;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("raster").to_string();
     progress(crate::lang::tr_format!("{} lezen…", "Reading {}…", path.display()));
-    let raster = read(path, chosen)?;
+    let raster = read(path, chosen, &Asked { typed: Some(&typed(path)), project: &site.crs })?;
     let dir = bridge::image_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     match raster {
@@ -470,23 +477,17 @@ fn heights(site: &Site, grid: &Grid, (known, crs): (bool, &str), name: &str, gro
 
 const MAX_SCAN_POINTS: usize = 30_000_000;
 
-pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>) -> Result<(String, &'static str), String> {
+pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>, typed: Option<&str>) -> Result<(String, &'static str), String> {
     if let Some(code) = chosen {
         return Ok((super::crs::normalize(code), "opdracht"));
     }
-    Ok(match super::pointcloud::file_crs(path) {
-        Some(c) => (c, "bestand"),
-        None => match prj_crs(path)? {
-            Some(c) => (c, ".prj"),
-            None => (site.crs.clone(), "project"),
-        },
-    })
+    Ok(stated_in_or_beside(path, super::pointcloud::file_crs(path), &Asked { typed, project: &site.crs })?.unwrap_or_else(|| (site.crs.clone(), "project")))
 }
 
 fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
-    let (crs, crs_from) = point_file_crs(site, path, chosen)?;
+    let (crs, crs_from) = point_file_crs(site, path, chosen, Some(&typed(path)))?;
     let height_unit = site.height_unit(super::pointcloud::stated_height_unit(path), &crs);
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
@@ -712,9 +713,16 @@ mod tests {
         std::fs::write(dir.join("foto.pgw"), "0.5\n0\n0\n-0.5\n100000.25\n400099.75\n").unwrap();
         assert_eq!(world_file(&img, 200, 100), Ok(Some([100000.0, 400050.0, 100100.0, 400100.0])));
         std::fs::write(dir.join("foto.prj"), "PROJCS[\"Amersfoort / RD New\",AUTHORITY[\"EPSG\",\"28992\"]]").unwrap();
-        assert_eq!(prj_crs(&img), Ok(Some("EPSG:28992".into())));
+        assert_eq!(prj_beside(&img), Ok(Some("EPSG:28992".into())));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(geokey_epsg(&[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 28992]).as_deref(), Some("EPSG:28992"));
+        assert_eq!(geotiff::stated_system(&[1, 1, 0, 2, 1024, 0, 1, 1, 3072, 0, 1, 28992], ""), Ok(Some("EPSG:28992".into())));
+        assert_eq!(geotiff::stated_system(&[1, 1, 0, 4, 1024, 0, 1, 1, 2048, 0, 1, 4289, 3072, 0, 1, 32767, 3073, 34737, 17, 0], "Bouwplaats Noord|"), Err(Unresolved::named(Some("Bouwplaats Noord".into()), None)));
+        const IN_FEET: &str = r#"PROJCS["NAD_1983_UTM_Zone_17N",GEOGCS["GCS_North_American_1983",DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",1640416.666666667],PARAMETER["False_Northing",0],PARAMETER["Central_Meridian",-81],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0],UNIT["Foot_US",0.3048006096012192]]"#;
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("foto.prj"), IN_FEET).unwrap();
+        let in_feet = prj_beside(&img).unwrap().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(super::super::crs::counts_in(&in_feet, 0.304_800_609_601_219_2), "{in_feet} has the name of a system in metres");
         let mut z = Vec::new();
         for r in 0..5 {
             for c in 0..5 {
@@ -736,9 +744,9 @@ mod tests {
         for name in ["photo.tfw", "ground.tfw"] {
             std::fs::write(dir.join(name), "0.5\n0\n0\n-0.5\n100000.25\n400099.75\n").unwrap();
         }
-        let Ok(Raster::Image { img, bbox, .. }) = read(&photo, None) else { panic!("the photo is not placed") };
+        let Ok(Raster::Image { img, bbox, .. }) = read(&photo, None, &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the photo is not placed") };
         assert_eq!((img.get_pixel(0, 0).0, bbox), ([200, 100, 50, 255], [100000.0, 400099.5, 100001.0, 400100.0]));
-        let Ok(Raster::Heights { grid, .. }) = read(&ground, None) else { panic!("the heights are not placed") };
+        let Ok(Raster::Heights { grid, .. }) = read(&ground, None, &Asked { typed: None, project: "EPSG:28992" }) else { panic!("the heights are not placed") };
         assert_eq!((grid.x0, grid.y1, grid.cell, grid.at(1, 0)), (100000.0, 400100.0, 0.5, Some(4.5)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -760,7 +768,7 @@ mod tests {
                 picture.write_tag(Tag::ColorMap, &COLOURS[..]).unwrap();
             }
             picture.finish().unwrap();
-            let Ok(Raster::Image { img, .. }) = read_geotiff(file.into_inner(), |w, h| Ok(Some([0.0, 0.0, f64::from(w), f64::from(h)]))) else { panic!("not read as a picture") };
+            let Ok(Raster::Image { img, .. }) = read_geotiff(file.into_inner(), |w, h| Ok(Some([0.0, 0.0, f64::from(w), f64::from(h)])), |_| Ok(None)) else { panic!("not read as a picture") };
             img.pixels().map(|pixel| pixel.0).collect::<Vec<_>>()
         };
         let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);

@@ -786,11 +786,18 @@ impl HeightUnit {
     }
 }
 
+pub(crate) const METRES_PER_DEGREE: f64 = 6_378_137.0 * std::f64::consts::TAU / 360.0;
+
+pub(crate) fn counts_in(code: &str, metres: f64) -> bool {
+    const LESS_THAN_BETWEEN_THE_TWO_KINDS_OF_FOOT: f64 = 1.0e-7;
+    metres_per_unit(code).is_some_and(|its| (its / metres - 1.0).abs() < LESS_THAN_BETWEEN_THE_TWO_KINDS_OF_FOOT)
+}
+
 pub fn metres_per_unit(code: &str) -> Option<f64> {
     let info = known(code)?;
     if info.proj4.contains("+proj=longlat") || info.proj4.contains("+proj=latlong") {
         let degrees = find(code).map_or(1.0, |(_, crs)| table().horizontal(crs).degrees_per_unit);
-        return Some(6_378_137.0 * std::f64::consts::TAU / 360.0 * degrees);
+        return Some(METRES_PER_DEGREE * degrees);
     }
     let param = |key: &str| info.proj4.split_whitespace().find_map(|p| p.strip_prefix(key));
     if let Some(factor) = param("+to_meter=") {

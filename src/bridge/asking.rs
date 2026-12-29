@@ -94,7 +94,7 @@ fn when_sent_twice(req: &PluginRequest) -> SentTwice {
         | Q::CreateXRecord { .. } | Q::UpdateXRecord { .. } | Q::UpdateXRecords { .. } | Q::DeleteXRecord { .. }
         | Q::SetGeoLocation { .. } | Q::RemoveGeoLocation | Q::AddLayer { .. } | Q::ModifyLayer { .. }
         | Q::TableOperation { .. } | Q::RunCommand { .. } => SentTwice::AnswerTellsItWasDone,
-        Q::BeginUndoGroup { .. } => SentTwice::MovesTheUndoGroup { open: true },
+        Q::BeginUndoGroup { .. } | Q::BeginUndoGroupJoining { .. } => SentTwice::MovesTheUndoGroup { open: true },
         Q::EndUndoGroup => SentTwice::MovesTheUndoGroup { open: false },
         _ => SentTwice::MayDoubleWork,
     }
@@ -158,10 +158,32 @@ fn another_plugin_is_busy() -> PluginRequestError {
     ).into())
 }
 
+#[derive(Clone)]
+struct UndoStep {
+    label: String,
+    joins: Option<Change>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Change {
+    pub(super) tab: u64,
+    pub(super) version: u64,
+}
+
+impl UndoStep {
+    fn begin(&self) -> PluginRequest {
+        let label = self.label.clone();
+        match self.joins {
+            Some(Change { tab, version }) => PluginRequest::BeginUndoGroupJoining { label, tab_id: tab, version },
+            None => PluginRequest::BeginUndoGroup { label },
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Asking {
     reached_after: AtomicU64,
-    undo_group: Mutex<Option<String>>,
+    undo_group: Mutex<Option<UndoStep>>,
     left_open: AtomicBool,
     posting: AtomicBool,
 }
@@ -171,17 +193,18 @@ impl Asking {
         self.posting.store(false, SeqCst);
         self.close_what_stayed_open(sender);
         match req {
-            PluginRequest::BeginUndoGroup { label } => self.open_the_undo_group(sender, label),
+            PluginRequest::BeginUndoGroup { label } => self.open_the_undo_group(sender, UndoStep { label, joins: None }),
+            PluginRequest::BeginUndoGroupJoining { label, tab_id: tab, version } => self.open_the_undo_group(sender, UndoStep { label, joins: Some(Change { tab, version }) }),
             PluginRequest::EndUndoGroup => self.close_the_undo_group(sender),
             req => self.ask_until_answered(sender, req),
         }
     }
 
-    fn open_the_undo_group(&self, sender: &dyn PluginRequestSender, label: String) -> Result<PluginResponse, PluginRequestError> {
-        let answer = self.ask_until_answered(sender, PluginRequest::BeginUndoGroup { label: label.clone() })
+    fn open_the_undo_group(&self, sender: &dyn PluginRequestSender, step: UndoStep) -> Result<PluginResponse, PluginRequestError> {
+        let answer = self.ask_until_answered(sender, step.begin())
             .and_then(|answer| if belongs_to_another_plugin(&answer) { Err(another_plugin_is_busy()) } else { Ok(answer) });
         if matches!(answer, Ok(PluginResponse::Ok)) {
-            *self.undo_group() = Some(label);
+            *self.undo_group() = Some(step);
         } else {
             let _ = sender.post(PluginRequest::EndUndoGroup);
         }
@@ -195,7 +218,7 @@ impl Asking {
         answer.map(|answer| if belongs_to_another_plugin(&answer) { PluginResponse::Ok } else { answer })
     }
 
-    fn undo_group(&self) -> MutexGuard<'_, Option<String>> {
+    fn undo_group(&self) -> MutexGuard<'_, Option<UndoStep>> {
         self.undo_group.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -257,7 +280,7 @@ impl Asking {
     fn keep_in_the_undo_group_unanswered(&self, sender: &dyn PluginRequestSender, req: &PluginRequest) -> Result<(), PluginRequestError> {
         let group = self.undo_group();
         match group.as_ref().filter(|_| when_sent_twice(req) == SentTwice::AnswerTellsItWasDone) {
-            Some(label) => sender.post(PluginRequest::BeginUndoGroup { label: label.clone() }),
+            Some(step) => sender.post(step.begin()),
             None => Ok(()),
         }
     }
@@ -266,8 +289,8 @@ impl Asking {
         if when_sent_twice(req) != SentTwice::AnswerTellsItWasDone {
             return Ok(());
         }
-        let Some(label) = self.undo_group().clone() else { return Ok(()) };
-        self.ask_until_answered(sender, PluginRequest::BeginUndoGroup { label })?;
+        let Some(step) = self.undo_group().clone() else { return Ok(()) };
+        self.ask_until_answered(sender, step.begin())?;
         if self.undo_group().is_none() {
             sender.post(PluginRequest::EndUndoGroup)?;
         }

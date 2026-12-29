@@ -390,7 +390,7 @@ impl Vorm {
         ("anders", "andere vorm", "other shape", ""),
     ];
 
-    fn unless_round(soort: &str, breedte: f64, hoogte: Option<f64>) -> Option<Vorm> {
+    pub fn unless_round(soort: &str, breedte: f64, hoogte: Option<f64>) -> Option<Vorm> {
         let soort: String = gwsw::term_of(soort).chars().filter(|c| c.is_alphanumeric() || *c == '-').collect();
         let hoogte = hoogte.filter(|h| *h > 0.0);
         let round = if soort.is_empty() { hoogte.is_none_or(|h| (h - breedte).abs() < 0.5) } else { soort.eq_ignore_ascii_case("rond") };

@@ -1,6 +1,6 @@
 [package]
 name = "open-infra"
-version = "2026.53.0"
+version = "2026.53.1"
 edition = "2021"
 description = "Open Infra — GIS-workbench voor Open CAD Studio (infra en civiele techniek, NL en wereldwijd)."
 license = "GPL-3.0-only"
@@ -60,7 +60,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Point cloud files (LAS/LAZ/COPC) and their CRS
 las = { version = "0.9.5", features = ["laz"] }
 laz = "0.12"
-las-crs = "0.1"
 # Civil: TIN (Delaunay) for terrain from survey points
 delaunator = "1"
 spade = "2.15.1"

@@ -2308,18 +2308,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "las-crs"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0da1450a8f1fc97ceb3ac4d07d64dd192b8a630c443b92a60ae8a838677e84f"
-dependencies = [
- "byteorder",
- "las",
- "log",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "laz"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3047,7 +3035,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-infra"
-version = "2026.53.0"
+version = "2026.53.1"
 dependencies = [
  "bincode",
  "bytes",
@@ -3064,7 +3052,6 @@ dependencies = [
  "hex",
  "image",
  "las",
- "las-crs",
  "laz",
  "lerc-rs",
  "nlcspp",
@@ -3098,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-civiel"
-version = "2026.53.0"
+version = "2026.53.1"
 dependencies = [
  "ocs_plugin_api",
  "open-infra",
@@ -3107,7 +3094,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-gis"
-version = "2026.53.0"
+version = "2026.53.1"
 dependencies = [
  "open-infra",
 ]

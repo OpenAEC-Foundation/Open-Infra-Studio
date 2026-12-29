@@ -17,11 +17,11 @@ impl App {
                     }
                 });
         });
-        let Some(site) = site.filter(|_| before != region) else { return };
-        self.store_site(Site { region, region_chosen: true, ..site }, tr(
+        if site.is_none() || before == region { return; }
+        self.hold_until_stored(move || bridge::save_region(region).map(|_| tr(
             "Projectregio opgeslagen in de tekening.",
             "Project region stored in the drawing.",
-        ));
+        ).into()));
     }
 
     pub(super) fn localisation_page(&mut self, ui: &mut egui::Ui) {
