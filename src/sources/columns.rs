@@ -86,6 +86,7 @@ fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool
 }
 
 struct Candidate {
+    named: bool,
     rank: usize,
     certain: bool,
     answer: AnswerChoice,
@@ -196,7 +197,7 @@ impl Column<'_> {
             }
         }
         answer.source = Some(Box::new(source));
-        Some(Candidate { rank, certain, answer })
+        Some(Candidate { named: !self.z && full, rank, certain, answer })
     }
 }
 
@@ -275,8 +276,8 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
         if values.is_empty() || values.iter().all(|v| meaning::says_unknown(v)) { continue; }
         let column = Column { field: f, unique: values.len() == sample.len(), values, z: geometry };
         let mut matches: Vec<_> = kind.properties.iter().filter_map(|(name, property)| Some((name, column.candidate(kind, name, property)?))).collect();
-        let Some(best) = matches.iter().map(|(_, c)| c.rank).max() else { continue };
-        matches.retain(|(_, c)| c.rank == best);
+        let Some(best) = matches.iter().map(|(_, c)| (c.named, c.rank)).max() else { continue };
+        matches.retain(|(_, c)| (c.named, c.rank) == best);
         for (name, c) in &mut matches {
             if kind.property(name).is_some_and(|p| p.quantity == Some(Quantity::Elevation)) {
                 if let Some(code) = reference(&f.name, fields, sample) {
