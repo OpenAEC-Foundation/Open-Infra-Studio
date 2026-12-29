@@ -13,10 +13,10 @@ use serde_json::{Map, Value as Json};
 
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::secret::Secret;
-use crate::gis::{downloads, http, vector};
+use crate::gis::{downloads, globe, http, vector};
 use crate::lang::tr;
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
-use crate::sources::{heights, image, meaning, store, techniques};
+use crate::sources::{heights, image, meaning, near, own_file, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
@@ -37,25 +37,32 @@ pub struct Area {
 
 impl Area {
     pub fn given(text: &str, here: Option<&Area>) -> Result<Area, String> {
-        let wrong = || format!("AREA={text}: minx,miny,maxx,maxy[,EPSG:code]");
+        let wrong = || format!("AREA={text}: {} AREA=4.88,52.36,4.91,52.38,EPSG:4326 ({})", tr("vier getallen met komma's, zonder spaties, en het stelsel waarin ze staan, zoals", "four numbers with commas, without spaces, and the system they are in, such as"), tr("west, zuid, oost, noord", "west, south, east, north"));
         let parts: Vec<&str> = text.split(',').map(str::trim).collect();
         let numbers: Vec<f64> = parts.iter().take(4).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().map_err(|_| wrong())?;
         let [x0, y0, x1, y1] = numbers[..] else { return Err(wrong()) };
-        let bbox = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
-        if let Some(code) = parts.get(4) {
-            return Ok(Area { crs: code.to_ascii_uppercase(), bbox });
+        let sorted = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        let within = |crs: &str| match sorted {
+            [w, s, e, n] if x0 > x1 && e - w > 180.0 && crs::is_geographic(crs) => globe::unrolled([e, s, w, n]),
+            sorted => sorted,
+        };
+        if let Some(code) = parts.get(4).map(|code| code.to_ascii_uppercase()) {
+            return Ok(Area { bbox: within(&code), crs: code });
         }
         let crs = here.map(|h| h.crs.clone()).ok_or_else(|| format!("{}: {}", wrong(), tr("geef het stelsel: de tekening heeft geen locatie", "give the CRS: the drawing has no location")))?;
-        let looks_like_degrees = bbox[0] >= -180.0 && bbox[2] <= 180.0 && bbox[1] >= -90.0 && bbox[3] <= 90.0;
+        let looks_like_degrees = sorted[0] >= -180.0 && sorted[2] <= 180.0 && sorted[1] >= -90.0 && sorted[3] <= 90.0;
         if looks_like_degrees && !crs::is_geographic(&crs) {
             return Err(format!("AREA={text}: {} {crs}. {} AREA={text},EPSG:4326 {} AREA={text},{crs}", tr("deze getallen lijken lengte en breedte, maar zonder code gelden ze in het stelsel van de tekening,", "these numbers look like longitude and latitude, but without a code they are read in the drawing's system,"),
                 tr("Zijn het graden, geef dan", "If they are degrees, give"), tr("en anders", "and otherwise")));
         }
-        Ok(Area { crs, bbox })
+        Ok(Area { bbox: within(&crs), crs })
     }
 
     pub fn lonlat(&self) -> Option<[f64; 4]> {
-        self.within("EPSG:4326").ok()
+        if crs::normalize(&self.crs) == "EPSG:4326" {
+            return Some(self.bbox);
+        }
+        globe::lonlat(self.bbox, &Transformer::new(&self.crs, "EPSG:4326").ok()?).ok()
     }
 
     pub fn within(&self, to: &str) -> Result<[f64; 4], String> {
@@ -185,7 +192,7 @@ pub enum Note {
     NothingHere { covers: Option<[f64; 4]>, beside: usize, filtered: usize, left_out: Vec<LeftOut>, more: bool },
     EnclosingAreaUnseen,
     ReadParts { release: Option<String>, bytes: u64 },
-    WithoutPosition { rows: u64 },
+    WithoutPosition { rows: u64, called: Vec<String> },
     TwoShapes { objects: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
@@ -276,10 +283,18 @@ impl Delivery {
     }
 
     pub fn without_position(&self) -> Option<String> {
-        match self.notes.iter().map(|note| if let Note::WithoutPosition { rows } = note { *rows } else { 0 }).sum() {
+        let (mut all, mut named) = (0, Vec::new());
+        for note in &self.notes {
+            if let Note::WithoutPosition { rows, called } = note {
+                all += rows;
+                named.extend(called.iter().cloned());
+            }
+        }
+        let which = if named.is_empty() { String::new() } else { format!(" ({})", meaning::some_of(&named, all as usize)) };
+        match all {
             0 => None,
-            1 => Some(tr("1 rij van de leverancier is niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "1 row of the supplier was not placed: its position is missing, or a kind of shape that cannot be read.").to_owned()),
-            rows => Some(format!("{rows} {}", tr("rijen van de leverancier zijn niet geplaatst: de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "rows of the supplier were not placed: their position is missing, or a kind of shape that cannot be read."))),
+            1 => Some(format!("{}{which}: {}", tr("1 rij van de leverancier is weggelaten", "1 row of the supplier was left out"), tr("de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "its position is missing, or a kind of shape that cannot be read."))),
+            rows => Some(format!("{rows} {}{which}: {}", tr("rijen van de leverancier zijn weggelaten", "rows of the supplier were left out"), tr("de positie ontbreekt, of is een soort vorm die niet gelezen kan worden.", "their position is missing, or a kind of shape that cannot be read."))),
         }
     }
 
@@ -361,6 +376,12 @@ pub struct Offered {
     pub crs: Vec<String>,
     pub storage: Option<String>,
     pub extent: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objects_in: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub sheet: Option<[f64; 4]>,
+    #[serde(skip)]
+    pub cell: Option<f64>,
     pub fields: Vec<Field>,
     pub identifier: Option<String>,
     pub count: Option<u64>,
@@ -369,6 +390,13 @@ pub struct Offered {
 }
 
 impl Delivery {
+    pub fn waits_for_a_yes(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| match note {
+            Note::UpdatedUnread { error: Fault::Asks(says) } => Some(format!("{} {says}", tr("De dag van de laatste wijziging ontbreekt.", "The day of the last change is missing."))),
+            _ => None,
+        })
+    }
+
     pub fn served(&self) -> crs::Served<'_> {
         crs::Served { crs: &self.crs, stored: self.stored.as_deref() }
     }
@@ -568,6 +596,7 @@ pub enum Fault {
     Locked(String),
     Refused(String),
     Withheld(String),
+    Asks(String),
     Page(String),
     Answered { status: u16, says: String, wait: Option<u64> },
     Unreachable(String),
@@ -584,12 +613,16 @@ impl Fault {
             Fault::Large { .. } => format!("{} {} LARGE=yes.", self.how_large().unwrap_or_default(), tr("Toch ophalen:", "To fetch it anyway:")),
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
-            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Asks(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
         }
     }
 
     pub fn says(&self) -> String {
         self.clone().message()
+    }
+
+    pub fn come_back(&self) -> Option<Duration> {
+        if let Fault::Answered { wait, .. } = self { wait.map(Duration::from_secs) } else { None }
     }
 
     pub fn how_large(&self) -> Option<String> {
@@ -602,7 +635,7 @@ impl Fault {
     }
 
     pub(crate) fn ends_the_asking(&self) -> bool {
-        matches!(self, Fault::Locked(_) | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
+        matches!(self, Fault::Locked(_) | Fault::Keyless(_) | Fault::Withheld(_) | Fault::Asks(_) | Fault::Page(_) | Fault::Answered { status: 401 | 403 | 407 | 429, .. })
     }
 
     pub fn told(self, change: impl FnOnce(&str) -> String) -> Fault {
@@ -611,6 +644,7 @@ impl Fault {
             Fault::Locked(says) => Fault::Locked(change(&says)),
             Fault::Answered { status, says, wait } => Fault::Answered { status, says: change(&says), wait },
             Fault::Withheld(says) => Fault::Withheld(change(&says)),
+            Fault::Asks(says) => Fault::Asks(change(&says)),
             Fault::Page(says) => Fault::Page(change(&says)),
             Fault::Refused(says) => Fault::Refused(change(&says)),
             Fault::Unreachable(says) => Fault::Unreachable(change(&says)),
@@ -656,6 +690,7 @@ impl From<http::Error> for Fault {
     fn from(error: http::Error) -> Fault {
         match error.status {
             _ if error.withheld => Fault::Withheld(error.in_plain_words()),
+            _ if error.asks => Fault::Asks(error.in_plain_words()),
             _ if error.firewall => Fault::Page(error.in_plain_words()),
             Some(_) if error.is_locked() => Fault::Locked(error.in_plain_words()),
             Some(status) => Fault::Answered { status, wait: error.retry_after, says: error.in_plain_words() },
@@ -728,6 +763,11 @@ pub struct Server<'a> {
 }
 
 pub fn caller(form: &Form, given: Option<&str>) -> http::Caller {
+    near::show_where_it_reads(form);
+    with_the_key(form, given).reading(own_file::of(form)).along(near::routes(form))
+}
+
+fn with_the_key(form: &Form, given: Option<&str>) -> http::Caller {
     let Some(asked) = &form.key else { return http::Caller::ANONYMOUS };
     let given = given.map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned);
     http::Caller::with(given.or_else(|| store::key_for(form).released()).map(|value| http::Credential {
@@ -745,6 +785,10 @@ fn origin(url: &str) -> &str {
 
 impl<'a> Server<'a> {
     pub fn new(form: &'a Form, layer: &'a Layer, key: Option<&'a str>, cancelled: &'a dyn Fn() -> bool) -> Server<'a> {
+        Server::asking_through(caller(form, key), form, layer, cancelled)
+    }
+
+    fn asking_through(caller: http::Caller, form: &'a Form, layer: &'a Layer, cancelled: &'a dyn Fn() -> bool) -> Server<'a> {
         Server {
             form,
             layer,
@@ -752,7 +796,7 @@ impl<'a> Server<'a> {
             together: None,
             kept: None,
             read_by_name: form.meaning(&layer.name).map(|m| m.fields_read()).into_iter().flatten().chain(form.filter.iter().chain(&layer.filter).map(|f| f.field.clone())).collect(),
-            caller: caller(form, key),
+            caller,
             cancelled,
             progress: None,
             asks_before_much: false,
@@ -795,7 +839,7 @@ impl<'a> Server<'a> {
         Server { area, ..self }
     }
 
-    fn telling(self, progress: &'a dyn Fn(String)) -> Self {
+    pub(crate) fn telling(self, progress: &'a dyn Fn(String)) -> Self {
         Server { progress: Some(progress), ..self }
     }
 
@@ -884,7 +928,7 @@ impl<'a> Server<'a> {
     }
 
     pub fn beside<'b>(&'b self, form: &'b Form, layer: &'b Layer, area: Area) -> Server<'b> {
-        Server { caller: self.caller.clone(), ..Server::new(form, layer, None, self.cancelled).within(Some(area)) }
+        Server::asking_through(self.caller.clone(), form, layer, self.cancelled).within(Some(area))
     }
 
     pub fn heard_from(&self, other: &Server) {
@@ -996,7 +1040,7 @@ impl<'a> Server<'a> {
             ("layers[].asset", !self.layer.asset.is_empty()),
             ("tiles", form.tiles.is_some() && !form.names_come_from_a_list() && !form.is_a_grid_of_files()),
             ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
-            ("sheets", form.sheets.is_some() && form.technique != "file"),
+            ("find", !form.find.is_empty() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
             ("answer", form.answer.is_some() && form.technique != techniques::AREA_IN_ADDRESS),
             ("cell", form.cell.is_some()),
@@ -1006,6 +1050,10 @@ impl<'a> Server<'a> {
             Some((field, _)) => Err(format!("{field} · {} {}", form.technique, tr("levert objecten en kan dit veld niet volgen; haal het weg.", "delivers objects and cannot follow this field; remove it."))),
             None => Ok(()),
         }
+    }
+
+    pub fn gap(&self) -> Duration {
+        self.gap
     }
 
     pub fn caller(&self) -> &http::Caller {
@@ -1080,7 +1128,7 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn wait(&self, span: Duration) -> Result<(), Fault> {
+    pub(crate) fn wait(&self, span: Duration) -> Result<(), Fault> {
         let until = Instant::now() + span;
         while Instant::now() < until {
             if (self.cancelled)() {
@@ -1194,7 +1242,8 @@ impl<'a> Server<'a> {
     }
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>) -> Result<http::Downloaded, Fault> {
-        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most, self.cancelled, &|bytes| self.will_fetch(bytes).is_ok()))?;
+        let on_disk = self.caller.reads_from_disk(url);
+        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most.filter(|_| !on_disk), self.cancelled, &|bytes| on_disk || self.will_fetch(bytes).is_ok()))?;
         got.held_back.map_or(Ok(()), |bytes| self.will_fetch(bytes)).map(|()| got)
     }
 
@@ -1224,17 +1273,13 @@ impl<'a> Server<'a> {
         }
     }
 
-    fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
+    pub(crate) fn readable(&self, url: &str, fetched: http::Fetched) -> Result<Json, Fault> {
         let fetched = self.data(fetched)?;
         serde_json::from_slice(&fetched.body).map_err(|e| Fault::Failed(format!("{} · {} ({e})", origin(&self.clean(url)), tr("geen leesbare JSON", "no readable JSON"))))
     }
 
     pub fn next(&self, from: &str, link: &str) -> Result<String, Fault> {
-        let to = http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))?;
-        if http::origin(&to) != http::origin(from) {
-            return Err(Fault::Failed(format!("{} · {}", origin(&self.clean(&to)), tr("de server stuurt de volgende pagina naar een andere host; niet gevolgd", "the server sends the next page to another host; not followed"))));
-        }
-        Ok(to)
+        http::joined(from, link).ok_or_else(|| Fault::Failed(format!("{} · {}", origin(&self.clean(from)), tr("de volgende pagina heeft geen leesbaar adres", "the next page has no readable address"))))
     }
 }
 
@@ -1468,6 +1513,16 @@ fn reach(request: &Request, served: crs::Served) -> Area {
 }
 
 fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
+    let round = if crs::is_geographic(to) { Some(360.0) } else if crs::is_web_mercator(to) { Some(2.0 * 20_037_508.342_789_244) } else { None };
+    if round.is_none() || !crs::is_geographic(&area.crs) {
+        return box_in(area, to, round);
+    }
+    let halves = globe::halves(area.bbox).into_iter().map(|bbox| box_in(&Area { crs: area.crs.clone(), bbox }, to, None)).collect::<Result<Vec<_>, _>>()?;
+    let approximate = halves.iter().any(|(_, approximate)| *approximate);
+    Ok((halves.into_iter().flat_map(|(boxes, _)| boxes).collect(), approximate))
+}
+
+fn box_in(area: &Area, to: &str, round: Option<f64>) -> Result<(Vec<[f64; 4]>, bool), String> {
     let [w, s, e, n] = area.bbox;
     if !(area.bbox.iter().all(|v| v.is_finite()) && w < e && s < n) {
         return Err(tr("Gebied: [minx, miny, maxx, maxy] met min onder max.", "Area: [minx, miny, maxx, maxy] with min below max.").into());
@@ -1485,14 +1540,12 @@ fn boxes_in(area: &Area, to: &str) -> Result<(Vec<[f64; 4]>, bool), String> {
         }
     }
     let span = |values: &mut dyn Iterator<Item = f64>| values.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    let geographic = crs::is_geographic(to);
     let (mut y0, mut y1) = span(&mut points.iter().map(|p| p[1]));
-    if geographic {
+    if crs::is_geographic(to) {
         (y0, y1) = (y0.max(-90.0), y1.min(90.0));
     }
     let (x0, x1) = span(&mut points.iter().map(|p| p[0]));
-    let period = if geographic { Some(360.0) } else if crs::is_web_mercator(to) { Some(2.0 * 20_037_508.342_789_244) } else { None };
-    let boxes = match period {
+    let boxes = match round {
         Some(p) if x1 - x0 > p / 2.0 => {
             let (lo, hi) = span(&mut points.iter().map(|q| if q[0] < 0.0 { q[0] + p } else { q[0] }));
             if hi > p / 2.0 { vec![[lo, y0, p / 2.0, y1], [-p / 2.0, y0, hi - p, y1]] } else { vec![[lo, y0, hi, y1]] }
@@ -2146,10 +2199,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             break;
         }
     }
-    if !session.divisible() {
-        if let Some(Short::Failed { error }) = run.short.iter().find(|s| matches!(s, Short::Failed { .. })) {
-            return Err(error.clone());
-        }
+    let failed = run.short.iter().find_map(|short| if let Short::Failed { error } = short { Some(error) } else { None });
+    if let Some(error) = failed.filter(|error| !session.divisible() || matches!(error, Fault::Asks(_))) {
+        return Err(error.clone());
     }
     run.join_what_was_renumbered();
     run.short.extend(session.left_out().into_iter().map(|short| short.told(&server)));
@@ -2196,12 +2248,15 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
             "The coordinates come with swapped axes: no object lies in the area, swapped they do. Set axis_order in the form."))));
     }
     let into_area = request.form.placing(request.layer, &Placement::default(), served, &request.area.crs).ok().filter(|t| t.certainty() != Accuracy::Unknown);
+    let on_the_globe = crs::is_geographic(&request.area.crs);
+    let around_the_globe = if on_the_globe { globe::every_turn(request.area.bbox) } else { vec![request.area.bbox] };
+    let is_bent_onto_the_globe = on_the_globe && !crs::is_geographic(served.crs);
     let in_area = |feature: &Json| match &into_area {
         Some(t) => {
-            let mut e = None;
-            let through = |p| t.probe(p).ok();
+            let (mut e, first) = (None, Cell::new(None));
+            let through = |p| t.probe(p).ok().map(|p| if is_bent_onto_the_globe { globe::beside(first.get().unwrap_or_else(|| { first.set(Some(p)); p }), p) } else { p });
             extent(&feature["geometry"]["coordinates"], &through, &mut e);
-            e.is_none_or(|e| meets(e, request.area.bbox) && reaches(&feature["geometry"], &through, request.area.bbox).unwrap_or(true))
+            e.is_none_or(|e| around_the_globe.iter().any(|area| meets(e, *area) && reaches(&feature["geometry"], &through, *area).unwrap_or(true)))
         }
         None => inside(place(feature, false)),
     };
@@ -2251,7 +2306,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     }
     if features.is_empty() && (run.short.is_empty() || beside + filtered > 0) {
         let covers = form.coverage.as_ref().map(|c| c.bbox);
-        let covers = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !meets(asked, *covers)));
+        let covers = covers.filter(|covers| request.area.lonlat().is_some_and(|asked| !globe::meet(asked, *covers)));
         let unseen = covers.is_none() && run.short.is_empty() && session.misses_enclosing_areas();
         notes.push(Note::NothingHere { covers, beside, filtered, left_out, more });
         notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));

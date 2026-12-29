@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::body::Models;
 use super::follow::UpToDate;
-use super::journal::{self, Change, Named};
+use super::journal::{self, Named};
 use super::kinds::Kind;
 use super::record::Record;
 use super::check::{self, Findings, Shown, Watch};
@@ -61,7 +61,6 @@ pub struct Choices {
     pub recipient: String,
     pub file: Option<PathBuf>,
     pub history: History,
-    pub people: bool,
     pub originals: bool,
     pub ifc: bool,
     pub revision: bool,
@@ -69,7 +68,7 @@ pub struct Choices {
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { recipient: String::new(), file: None, history: History::None, people: false, originals: true, ifc: false, revision: false }
+        Choices { recipient: String::new(), file: None, history: History::None, originals: true, ifc: false, revision: false }
     }
 }
 
@@ -212,11 +211,6 @@ pub fn summary(c: &Contents, ch: &Choices) -> String {
             None => format!("{} {} ({})", tr("alle", "all"), changes(kept), tr("nog niet eerder aan deze ontvanger uitgegeven", "not issued to this recipient before")),
         },
     };
-    let people = match (ch.people, c.people.len()) {
-        (_, 0) => tr("geen", "none").to_string(),
-        (false, _) => tr("weggelaten", "removed").to_string(),
-        (true, n) => format!("{n} {}", tr("meegegeven", "kept")),
-    };
     let sent = c.deliveries.iter().filter(|d| c.sends(d, ch)).count();
     let mut originals = if ch.originals {
         format!("{sent} {} {} {}", tr("van", "of"), c.deliveries.len(), tr("leveringen", "deliveries"))
@@ -232,9 +226,8 @@ pub fn summary(c: &Contents, ch: &Choices) -> String {
         n => format!("; {n} {}", tr("dingen met waarden waarvan de betekenis gemeten is, niet door de leverancier gezegd", "things with values whose meaning was measured, not stated by the supplier")),
     };
     format!(
-        "{things}; {deliveries}; {}: {history}; {}: {people}; {}: {originals}{measured}",
+        "{things}; {deliveries}; {}: {history}; {}: {originals}{measured}",
         tr("wijzigingsgeschiedenis", "change history"),
-        tr("namen", "people"),
         tr("oorspronkelijke velden", "original fields"),
     )
 }
@@ -307,16 +300,14 @@ pub fn prepare(doc: &mut CadDocument, c: &Contents, ch: &Choices) -> Result<Sent
     for seq in c.changes.iter().filter(|s| !kept.contains(s)) {
         remove(doc, journal::PATH, &journal::change_name(*seq));
     }
-    if !ch.people {
-        remove(doc, &["OPENINFRA"], PEOPLE);
-        let names: HashSet<String> = kept.iter().map(|s| journal::change_name(*s)).collect();
-        let records: Vec<Named> = journal::records_in(doc, journal::PATH).into_iter().filter(|(n, _)| names.contains(n)).collect();
-        let nameless = journal::read(&records)?.changes.into_iter().map(|c| journal::change_record(&Change { person: 0, ..c })).collect::<Result<Vec<_>, _>>()?;
-        journal::put_in(doc, journal::PATH, nameless)?;
-        doc.summary_info.author.clear();
-        doc.summary_info.last_saved_by.clear();
-        doc.header.last_saved_by.clear();
-    }
+    remove(doc, &["OPENINFRA"], PEOPLE);
+    let names: HashSet<String> = kept.iter().map(|s| journal::change_name(*s)).collect();
+    let records: Vec<Named> = journal::records_in(doc, journal::PATH).into_iter().filter(|(n, _)| names.contains(n)).collect();
+    let nameless = journal::read(&records)?.changes.iter().map(journal::change_record).collect::<Result<Vec<_>, _>>()?;
+    journal::put_in(doc, journal::PATH, nameless)?;
+    doc.summary_info.author.clear();
+    doc.summary_info.last_saved_by.clear();
+    doc.header.last_saved_by.clear();
     let mut withheld = Vec::new();
     for d in c.deliveries.iter().filter(|d| !c.sends(d, ch)) {
         let path = originals::path(&d.id);
@@ -348,13 +339,10 @@ fn delivered_names(c: &Contents) -> HashMap<String, String> {
     c.deliveries.iter().map(|d| (d.id.simple().to_string().to_uppercase(), d.name.clone())).collect()
 }
 
-fn watch(doc: &CadDocument, c: &Contents, ch: &Choices, drawing: &Path) -> Watch {
-    let mut names: Vec<String> = Vec::new();
-    if !ch.people {
-        names.extend(c.people.iter().cloned());
-        names.extend(["USER", "USERNAME"].iter().filter_map(|v| std::env::var(v).ok()));
-        names.extend([&doc.summary_info.author, &doc.summary_info.last_saved_by, &doc.header.last_saved_by].into_iter().cloned());
-    }
+fn watch(doc: &CadDocument, c: &Contents, drawing: &Path) -> Watch {
+    let mut names: Vec<String> = c.people.clone();
+    names.extend(["USER", "USERNAME"].iter().filter_map(|v| std::env::var(v).ok()));
+    names.extend([&doc.summary_info.author, &doc.summary_info.last_saved_by, &doc.header.last_saved_by].into_iter().cloned());
     let mut paths: Vec<String> = ["HOME", "USERPROFILE"].iter().filter_map(|v| std::env::var(v).ok()).collect();
     paths.extend(drawing.parent().map(|p| p.to_string_lossy().into_owned()));
     paths.push(std::env::temp_dir().to_string_lossy().into_owned());
@@ -362,7 +350,7 @@ fn watch(doc: &CadDocument, c: &Contents, ch: &Choices, drawing: &Path) -> Watch
     Watch::new(names, paths)
 }
 
-pub fn remains(back: &CadDocument, c: &Contents, ch: &Choices, sent: &Sent, drawing: Uuid) -> Vec<String> {
+pub fn remains(back: &CadDocument, c: &Contents, sent: &Sent, drawing: Uuid) -> Vec<String> {
     let mut out = Vec::new();
     for o in back.objects.values() {
         let ObjectType::XRecord(x) = o else { continue };
@@ -370,18 +358,14 @@ pub fn remains(back: &CadDocument, c: &Contents, ch: &Choices, sent: &Sent, draw
         for change in &j.changes {
             if !sent.kept.contains(&change.seq) {
                 out.push(format!("{} {}", tr("wijziging", "change"), change.seq));
-            } else if !ch.people && change.person != 0 {
-                out.push(format!("{} {}", tr("naam bij wijziging", "name with change"), change.seq));
             }
         }
     }
-    if !ch.people {
-        if journal::records_in(back, &["OPENINFRA"]).iter().any(|(n, _)| n.eq_ignore_ascii_case(PEOPLE)) {
-            out.push(tr("lijst met namen", "list of names").to_string());
-        }
-        if [&back.summary_info.author, &back.summary_info.last_saved_by, &back.header.last_saved_by].iter().any(|s| !s.trim().is_empty()) {
-            out.push(tr("naam in de bestandseigenschappen", "name in the file properties").to_string());
-        }
+    if journal::records_in(back, &["OPENINFRA"]).iter().any(|(n, _)| n.eq_ignore_ascii_case(PEOPLE)) {
+        out.push(tr("lijst met namen", "list of names").to_string());
+    }
+    if [&back.summary_info.author, &back.summary_info.last_saved_by, &back.header.last_saved_by].iter().any(|s| !s.trim().is_empty()) {
+        out.push(tr("naam in de bestandseigenschappen", "name in the file properties").to_string());
     }
     for d in c.deliveries.iter().filter(|d| sent.withheld.contains(&d.id)) {
         let path = originals::path(&d.id);
@@ -405,7 +389,7 @@ fn record(n: u32, time: &str, c: &Contents, ch: &Choices, sent: &Sent, files: &[
         XRecordEntry::string(1, ch.recipient.trim().to_string()),
         XRecordEntry::new(90, XRecordValue::Int32(c.next as i32)),
         XRecordEntry::string(1, ch.history.word().to_string()),
-        XRecordEntry::new(290, XRecordValue::Bool(ch.people)),
+        XRecordEntry::new(290, XRecordValue::Bool(false)),
         XRecordEntry::new(290, XRecordValue::Bool(ch.originals)),
         XRecordEntry::new(91, XRecordValue::Int32(c.things.len() as i32)),
     ];
@@ -473,7 +457,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
     let c = contents(&doc, &doc, drawing_id)?;
     let n = c.number();
     let file = chosen.unwrap_or_else(|| unused_file(&drawing, n));
-    let watch = watch(&doc, &c, ch, &drawing);
+    let watch = watch(&doc, &c, &drawing);
     let sent = prepare(&mut doc, &c, ch)?;
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let part = file.with_file_name(format!(".part-{name}"));
@@ -486,7 +470,7 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         let look = check::look(&back, &watch, &delivered_names(&c))?;
         let mut found = look.found;
         check::file(&bytes, &watch, &look.shown, &mut found);
-        found.remains = remains(&back, &c, ch, &sent, drawing_id);
+        found.remains = remains(&back, &c, &sent, drawing_id);
         if !found.clean() {
             return Err(format!("{} {}", tr("De kopie is niet uitgegeven: er zat nog in", "The copy was not issued: it still held"), found.says()));
         }
@@ -538,7 +522,6 @@ pub fn issue(ch: &Choices) -> Result<(Json, String), String> {
         "kinds": c.kinds,
         "history": ch.history.word(),
         "changes": sent.kept.len(),
-        "people": ch.people,
         "deliveries": deliveries,
         "views_frozen": c.views.len(),
         "watched": {"names": watch.names.len(), "paths": watch.paths.len()},
@@ -672,7 +655,7 @@ fn now_in_drawing(ch: &Choices) -> Result<Now, String> {
     let doc = bridge::view().ok_or(tr("de gedeelde weergave van de tekening is niet beschikbaar", "the shared drawing view is unavailable"))?;
     let contents = contents(&Live, &doc, DrawingId::read().id)?;
     let drawing = project::file();
-    let w = watch(&doc, &contents, ch, drawing.as_deref().unwrap_or(Path::new("")));
+    let w = watch(&doc, &contents, drawing.as_deref().unwrap_or(Path::new("")));
     let mut look = check::look(&doc, &w, &delivered_names(&contents))?;
     for d in contents.deliveries.iter().filter(|d| contents.sends(d, ch)) {
         let path = originals::path(&d.id);
@@ -694,7 +677,7 @@ fn preview(ch: &Choices) -> Result<(Json, String), String> {
     Ok((
         json!({
             "issue": c.number(), "file": file, "things": c.things.len(), "kinds": c.kinds, "changes": c.changes.len(), "kept": c.kept(ch).len(),
-            "people": c.people.len(), "deliveries": deliveries, "views": c.views.len(), "shown": now.shown.json(),
+            "deliveries": deliveries, "views": c.views.len(), "shown": now.shown.json(),
             "stale": {"views": now.stale.views.len(), "labels": now.stale.labels.len(), "kinds": now.stale.by_kind},
         }),
         format!("{}{in_sight}", summary(c, ch)),
@@ -736,9 +719,6 @@ fn choices(a: &Args) -> Result<Choices, String> {
     ch.file = get("BESTAND", "FILE").map(PathBuf::from);
     if let Some(h) = get("GESCHIEDENIS", "HISTORY") {
         ch.history = History::parse(h).ok_or_else(|| format!("{h}: {}", tr("kies geen, sinds of alles", "choose none, since or all")))?;
-    }
-    if let Some(p) = get("NAMEN", "PEOPLE") {
-        ch.people = matches!(p.to_ascii_lowercase().as_str(), "meegeven" | "houden" | "keep" | "kept" | "ja" | "yes");
     }
     if let Some(o) = get("ORIGINELEN", "ORIGINALS") {
         ch.originals = !matches!(o.to_ascii_lowercase().as_str(), "nee" | "no" | "geen" | "none");
@@ -808,19 +788,13 @@ impl Dialog {
         }
         let history = DialogControl::Choice {
             id: "history".into(),
-            label: tr("Wie wat wanneer veranderde", "Who changed what, when").into(),
+            label: tr("Wat wanneer veranderde", "What changed when").into(),
             options: vec![tr("Niet meegeven", "Leave out").into(), since, format!("{} ({})", tr("Alles meegeven", "Include everything"), changes(c.changes.len()))],
             default_index: match ch.history {
                 History::None => 0,
                 History::Since => 1,
                 History::All => 2,
             },
-        };
-        let people = DialogControl::Choice {
-            id: "people".into(),
-            label: tr("Namen van wie veranderde", "Names of who changed").into(),
-            options: vec![tr("Weglaten", "Leave out").into(), format!("{} ({})", tr("Meegeven", "Include"), c.people.len())],
-            default_index: usize::from(ch.people),
         };
         let originals = DialogControl::Choice {
             id: "originals".into(),
@@ -845,7 +819,7 @@ impl Dialog {
                 },
             ]))
             .with_control(styled(tr("Wat je meegeeft", "What you include").into(), TextStyle::Heading))
-            .with_control(DialogControl::Row { controls: vec![DialogControl::column(vec![history, people]), DialogControl::column(vec![originals, ifc])], align_h: None, align_v: Some(VerticalAlign::Top) });
+            .with_control(DialogControl::Row { controls: vec![DialogControl::column(vec![history]), DialogControl::column(vec![originals, ifc])], align_h: None, align_v: Some(VerticalAlign::Top) });
         if !held.is_empty() {
             d = d.with_control(styled(format!("{} {}", tr("Mag niet mee:", "May not be included:"), held.join("; ")), TextStyle::Muted));
         }
@@ -917,7 +891,6 @@ impl InteractiveCommand for Dialog {
             Some(_) => History::None,
             None => ch.history,
         };
-        ch.people = index("people").map_or(ch.people, |i| i == 1);
         ch.originals = index("originals").map_or(ch.originals, |i| i == 0);
         ch.revision = index("revision").map_or(ch.revision, |i| i == 1);
         ch.ifc = matches!(values.get("ifc"), Some(DialogValue::Bool(true)));

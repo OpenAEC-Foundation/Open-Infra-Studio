@@ -9,7 +9,8 @@ use crate::nlcs::LayerSpec;
 use crate::sources::draft;
 use crate::sources::form::pieces;
 use crate::things::body;
-use crate::things::kinds::{with_unit, placeholders, Footprint, Kind, Plan, Shape, Unit, DATUM};
+use crate::things::kinds::{placeholders, with_unit, Footprint, Kind, Plan, Property, Shape, SymbolShape, DATUM};
+use crate::things::units::Unit;
 use crate::things::record::{Status, Value};
 use crate::identity::Marks;
 use crate::things::shape::Ring;
@@ -47,19 +48,22 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
             out.push_str(&datum_words(&found, language));
             continue;
         }
-        let unit = unit.and_then(Unit::parse);
+        let unit = unit.map(Unit::of);
+        let told = kind.property(name);
+        let in_the_unit = |value: f64| unit.as_ref().zip(told).map_or(value, |(unit, told): (&Unit, &Property)| told.in_unit(unit, value));
         asked += 1;
-        let across = |metres: f64| super::number(metres / unit.map_or(1.0, Unit::to_si), language);
+        let across = |value: f64| super::number(in_the_unit(value), language);
         let opening = kind.sizes_by(name).then(|| kind.bore(value).ok()).flatten().filter(|b| matches!(found, Value::Unknown(_)) || !b.is_round());
         known += usize::from(opening.is_some() || !matches!(found, Value::Table(_) | Value::Unknown(_)));
         let size = |of: &dyn Fn(f64) -> String| opening.as_ref().map(|b| if b.is_round() { of(b.width) } else { format!("{}×{}", of(b.width), of(b.height)) });
         out.push_str(&match found {
             _ if opening.is_some() && unit.is_none() => size(&draft::number).map(|size| with_unit(&size, "m")).unwrap_or_default(),
             _ if opening.is_some() => size(&across).unwrap_or_default(),
-            Value::Number(_) | Value::Elevation(_) if unit.is_none() => draft::says(&found, kind.property(name)),
+            Value::Number(n) if told.is_some_and(|told| unit.is_none() && names_the_unit(rest, told.unit_for_people())) => told.map_or_else(|| across(n), |told| super::number_of(told, n, language)),
+            Value::Number(_) | Value::Elevation(_) if unit.is_none() => draft::says(&found, told),
             Value::Number(n) => across(n),
-            Value::Elevation(e) => super::level(e.metres() / unit.map_or(1.0, Unit::to_si), language),
-            Value::Text(t) => kind.property(name).map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
+            Value::Elevation(e) => super::level(in_the_unit(e.metres()), language),
+            Value::Text(t) => told.map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });
     }
@@ -68,6 +72,10 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
     }
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn names_the_unit(after: &str, unit: &str) -> bool {
+    !unit.is_empty() && after.trim_start().strip_prefix(unit).is_some_and(|further| !further.starts_with(char::is_alphanumeric))
 }
 
 fn datum_words(level: &Value, language: &str) -> String {
@@ -212,14 +220,21 @@ fn fill(rings: &[Vec<XY>], layer: &str) -> EntityType {
 }
 
 const OUTLINE: &str = "outline";
+const SYMBOL: &str = "symbol";
 
 pub fn followed(tag: &str) -> bool {
-    matches!(tag, "label" | "hatch" | OUTLINE | body::TAG)
+    matches!(tag, "label" | "hatch" | OUTLINE | SYMBOL | body::TAG)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status, placed: &Placed, model: Option<&body::Body>, value: &dyn Fn(&str) -> Value) -> Vec<Drawn> {
     let said = |p: &str| Some(value(p));
+    let symbol = kind.symbol(value).map(|(shape, size)| (shape, looks.paper(size) / 2.0));
+    let around_the_symbol = match (placed, symbol) {
+        (Placed::Point { at, radius }, Some((_, half))) => Some(Placed::Point { at: *at, radius: radius.max(half) }),
+        _ => None,
+    };
+    let placed = around_the_symbol.as_ref().unwrap_or(placed);
     let mut out = Vec::new();
     let mut spoken = first_known(kind, looks.language, value);
     for recipe in &kind.plan {
@@ -247,6 +262,16 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
                 out.push(Drawn { layer: look.layer, entity: e });
             }
             Plan::Body => out.extend(model.into_iter().flat_map(|model| model.views(kind, looks, id, record, status, placed, value))),
+            Plan::Symbol { .. } => {
+                let (Placed::Point { at, .. }, Some((shape, half))) = (placed, symbol) else { continue };
+                let look = looks.look(&kind.kind, View::Shape, status, &said);
+                let mut e = match shape {
+                    SymbolShape::Circle => crate::emit::marker(*at, &look.layer.name, half, None),
+                    _ => crate::emit::polyline(&shape.corners(*at, half), shape != SymbolShape::Cross, false, &look.layer.name, 1.0, None),
+                };
+                e.common_mut().extended_data.add_record(crate::identity::thing_view(id, SYMBOL, record));
+                out.push(Drawn { layer: look.layer, entity: e });
+            }
             Plan::Hatch => {
                 let Placed::Areas(polygons) = placed else { continue };
                 let look = looks.look(&kind.kind, View::Hatch, status, &said);
@@ -507,7 +532,7 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
                 }
                 (n, look.layer)
             }
-            "hatch" | OUTLINE => {
+            "hatch" | OUTLINE | SYMBOL => {
                 let Some(made) = hatches.next() else {
                     out.remove.push(v.common().handle);
                     continue;

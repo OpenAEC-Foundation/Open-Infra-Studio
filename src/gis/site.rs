@@ -271,7 +271,7 @@ impl Site {
     }
 
     pub fn bbox_lonlat(&self) -> Result<[f64; 4], String> {
-        envelope(self.bbox(), &crs::Transformer::new(&self.crs, "EPSG:4326")?)
+        super::globe::lonlat(self.bbox(), &crs::Transformer::new(&self.crs, "EPSG:4326")?)
     }
 
     fn offset(&self) -> XY {

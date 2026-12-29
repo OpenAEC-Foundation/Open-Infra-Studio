@@ -6,12 +6,8 @@ use crate::lang::tr;
 use crate::sources::fetch::Field;
 use crate::things::record::Status;
 use crate::sources::meaning;
-use crate::things::kinds::{tokens, Kind, Property, Unit};
-
-fn units() -> impl Iterator<Item = (&'static str, Unit)> {
-    const LENGTHS: [Unit; 7] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot];
-    crate::gis::units::LENGTHS.iter().filter_map(|(word, metres)| Some((*word, LENGTHS.into_iter().find(|u| u.to_si() == *metres)?)))
-}
+use crate::things::kinds::{tokens, Kind, Property};
+use crate::things::units::{self, Unit};
 
 struct Said {
     parts: Vec<String>,
@@ -65,10 +61,19 @@ fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], s
     (total, why)
 }
 
-fn property_score(kind: &Kind, name: &str, field: &Field, shared: &[String]) -> (u32, Vec<String>) {
+fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, fields: &[Field], shared: &[String]) -> bool {
+    let shares_a_word = other.iter().flatten().any(|word| own.iter().flatten().any(|o| o == word));
+    let fits = |field: &Field| score(other, &[], &[], &Said::of(field, shared), true).0;
+    let here = fits(field);
+    !shares_a_word && fields.iter().any(|f| f.name != field.name && fits(f) > here)
+}
+
+fn property_score(kind: &Kind, name: &str, field: &Field, fields: &[Field], shared: &[String]) -> (u32, Vec<String>) {
     let Some(property) = kind.property(name) else { return (0, Vec::new()) };
-    let others: Vec<Vec<Vec<String>>> = kind.properties.iter().filter(|(n, _)| n.as_str() != name).map(|(n, p)| p.groups(n)).collect();
-    score(&property.groups(name), &others, &property.against, &Said::of(field, shared), false)
+    let own = property.groups(name);
+    let others: Vec<Vec<Vec<String>>> = kind.properties.iter().filter(|(n, _)| n.as_str() != name).map(|(n, p)| p.groups(n))
+        .filter(|other| !at_home_elsewhere(other, &own, field, fields, shared)).collect();
+    score(&own, &others, &property.against, &Said::of(field, shared), false)
 }
 
 fn shared_words(fields: &[Field]) -> Vec<String> {
@@ -117,7 +122,7 @@ fn ranked<'a>(kind: &Kind, property: &str, number: bool, fields: &'a [Field], ta
         .filter(|f| !taken.contains(&f.name.as_str()))
         .filter(|f| !number || f.number || f.values.is_empty())
         .map(|f| {
-            let (s, why) = property_score(kind, property, f, &shared);
+            let (s, why) = property_score(kind, property, f, fields, &shared);
             (s, f.name.len(), f, why)
         })
         .collect()
@@ -149,20 +154,30 @@ pub fn relation(kind: &Kind, role: &str, fields: &[Field], taken: &[&str]) -> Op
     best(&mut ranked)
 }
 
-pub fn unit(field: &Field) -> Option<(Unit, String)> {
+fn bracketed(text: &str) -> impl Iterator<Item = &str> {
+    [('(', ')'), ('[', ']')].into_iter().flat_map(move |(opens, closes)| text.split(opens).skip(1).filter_map(move |rest| Some(rest.split_once(closes)?.0.trim())))
+}
+
+fn one_of(found: Vec<Unit>) -> Option<Unit> {
+    let mut found = found.into_iter();
+    let first = found.next()?;
+    found.all(|other| other.means(&first)).then_some(first)
+}
+
+pub fn unit(field: &Field, property: &Property) -> Option<(Unit, String)> {
+    let named_so = |word: &str| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect());
+    let written_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| named_so(word));
     let parts = tokens(&field.name);
-    let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| units().find(|(w, _)| w == last))
+    let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| Some((last, named_so(last)?)))
         .map(|(word, unit)| (unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
     let written = [&field.alias, &field.description].into_iter().flatten().filter_map(|text| {
-        let lower = text.to_lowercase();
-        let parts = tokens(&lower);
-        let bracketed = units().find(|(w, _)| lower.contains(&format!("({w})")) || lower.contains(&format!("[{w}]")));
-        let spelled = units().filter(|(w, _)| w.len() > 1).find(|(w, _)| parts.iter().any(|p| p == w));
-        bracketed.or(spelled).map(|(_, unit)| (unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
+        let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 1).find_map(|word| named_so(word));
+        let unit = bracketed(text).find_map(written_so).or_else(spelled)?;
+        Some((unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
     });
     let mut said = named.into_iter().chain(written);
     let first = said.next()?;
-    said.all(|(unit, _)| unit == first.0).then_some(first)
+    said.all(|(unit, _)| unit.means(&first.0)).then_some(first)
 }
 
 fn marker(text: &str) -> Json {

@@ -195,7 +195,7 @@ fn chained(pieces: Vec<[XY; 2]>) -> Vec<Vec<XY>> {
         piece.iter().for_each(|p| at.entry(key(*p)).or_default().push(i));
     }
     let mut left: Vec<bool> = vec![true; pieces.len()];
-    let mut onward = |from: XY, left: &mut Vec<bool>| {
+    let onward = |from: XY, left: &mut Vec<bool>| {
         let next = at.get(&key(from))?.iter().copied().find(|i| left[*i])?;
         left[next] = false;
         let [a, b] = pieces[next];

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::views::plan::Placed;
+use crate::gis::globe;
 use crate::gis::crs::{self, Transformer};
 use crate::gis::site::Site;
 use crate::gis::vector::{self, Rect};
@@ -25,6 +26,7 @@ enum Outline {
 
 struct Bent {
     rect: Rect,
+    on_the_globe: bool,
     to_area: Transformer,
     to_site: Transformer,
     site: Site,
@@ -58,7 +60,8 @@ fn mean_width(ring: &[XY]) -> f64 {
 
 impl Bent {
     fn there(&self, drawn: XY) -> Result<XY, String> {
-        self.to_area.probe(self.site.from_drawing(drawn, self.unit))
+        let there = self.to_area.probe(self.site.from_drawing(drawn, self.unit))?;
+        Ok(if self.on_the_globe { globe::turned_to(self.rect, there) } else { there })
     }
 
     fn drawn(&self, there: XY) -> Result<XY, String> {
@@ -208,7 +211,7 @@ impl Border {
             let (a, b) = (site.to_drawing([x0, y0], unit), site.to_drawing([x1, y1], unit));
             return Ok(Border { outline: Outline::Straight([a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])]), seen });
         }
-        let mut bent = Bent { rect: area.bbox, to_area: transformer(&site.crs, &area.crs)?, to_site: transformer(&area.crs, &site.crs)?, site: site.clone(), unit, surely_inside: None };
+        let mut bent = Bent { rect: area.bbox, on_the_globe: crs::is_geographic(&area.crs), to_area: transformer(&site.crs, &area.crs)?, to_site: transformer(&area.crs, &site.crs)?, site: site.clone(), unit, surely_inside: None };
         bent.surely_inside = bent.inner_rect(seen)?;
         Ok(Border { outline: Outline::Bent(Box::new(bent)), seen })
     }

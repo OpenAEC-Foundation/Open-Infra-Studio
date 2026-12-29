@@ -4,6 +4,7 @@ use std::sync::{Arc, LazyLock};
 use serde::{Deserialize, Serialize};
 
 use super::record::{Layer, Record, Value};
+use super::units::Unit;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 
@@ -37,104 +38,18 @@ pub enum ValueType {
     Number,
     Text,
     Term,
+    Date,
     Table,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub enum Unit {
-    #[serde(rename = "m")]
-    Metre,
-    #[serde(rename = "cm")]
-    Centimetre,
-    #[serde(rename = "mm")]
-    Millimetre,
-    #[serde(rename = "km")]
-    Kilometre,
-    #[serde(rename = "in")]
-    Inch,
-    #[serde(rename = "ft")]
-    Foot,
-    #[serde(rename = "us-ft")]
-    UsSurveyFoot,
-    #[serde(rename = "m2")]
-    SquareMetre,
-    #[serde(rename = "ha")]
-    Hectare,
-    #[serde(rename = "ft2")]
-    SquareFoot,
-    #[serde(rename = "acre")]
-    Acre,
-    #[serde(rename = "m3")]
-    CubicMetre,
-    #[serde(rename = "ft3")]
-    CubicFoot,
-    #[serde(rename = "deg")]
-    Degree,
-    #[serde(rename = "gon")]
-    Gon,
-    #[serde(rename = "rad")]
-    Radian,
-    #[serde(rename = "m3/s")]
-    CubicMetrePerSecond,
-    #[serde(rename = "m3/h")]
-    CubicMetrePerHour,
-    #[serde(rename = "l/s")]
-    LitrePerSecond,
-    #[serde(rename = "1")]
-    One,
-    #[serde(rename = "%")]
-    Percent,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub enum PlainUnit {
-    #[serde(rename = "W")]
-    Watt,
-}
-
-impl Unit {
-    pub fn to_si(self) -> f64 {
-        match self {
-            Unit::Metre | Unit::SquareMetre | Unit::CubicMetre | Unit::Radian | Unit::CubicMetrePerSecond | Unit::One => 1.0,
-            Unit::Centimetre | Unit::Percent => 0.01,
-            Unit::Millimetre | Unit::LitrePerSecond => 0.001,
-            Unit::CubicMetrePerHour => 1.0 / 3600.0,
-            Unit::Kilometre => 1000.0,
-            Unit::Inch => 0.0254,
-            Unit::Foot => 0.3048,
-            Unit::UsSurveyFoot => 1200.0 / 3937.0,
-            Unit::Hectare => 10_000.0,
-            Unit::SquareFoot => 0.3048 * 0.3048,
-            Unit::Acre => 4046.8564224,
-            Unit::CubicFoot => 0.3048 * 0.3048 * 0.3048,
-            Unit::Degree => std::f64::consts::PI / 180.0,
-            Unit::Gon => std::f64::consts::PI / 200.0,
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Unit> {
-        serde_json::from_value(serde_json::Value::String(text.to_owned())).ok()
-    }
-}
-
-impl Quantity {
-    pub fn units(self) -> String {
-        const ALL: [Unit; 21] = [Unit::Metre, Unit::Centimetre, Unit::Millimetre, Unit::Kilometre, Unit::Inch, Unit::Foot, Unit::UsSurveyFoot, Unit::SquareMetre, Unit::Hectare, Unit::SquareFoot, Unit::Acre, Unit::CubicMetre, Unit::CubicFoot, Unit::Degree, Unit::Gon, Unit::Radian, Unit::CubicMetrePerSecond, Unit::CubicMetrePerHour, Unit::LitrePerSecond, Unit::One, Unit::Percent];
-        ALL.iter().filter(|u| self.accepts(**u)).filter_map(|u| serde_json::to_value(u).ok()?.as_str().map(str::to_owned)).collect::<Vec<_>>().join(", ")
-    }
-
-    pub fn accepts(self, unit: Unit) -> bool {
-        use Unit::*;
-        match self {
-            Quantity::Length | Quantity::Elevation => matches!(unit, Metre | Centimetre | Millimetre | Kilometre | Inch | Foot | UsSurveyFoot),
-            Quantity::Area => matches!(unit, SquareMetre | Hectare | SquareFoot | Acre),
-            Quantity::Volume => matches!(unit, CubicMetre | CubicFoot),
-            Quantity::Angle => matches!(unit, Degree | Gon | Radian),
-            Quantity::Flow => matches!(unit, CubicMetrePerSecond | CubicMetrePerHour | LitrePerSecond),
-            Quantity::Number => matches!(unit, One | Percent),
-        }
-    }
-}
+static METRE: LazyLock<Unit> = LazyLock::new(|| Unit::of("m"));
+static SQUARE_METRE: LazyLock<Unit> = LazyLock::new(|| Unit::of("m2"));
+static CUBIC_METRE: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3"));
+static RADIAN: LazyLock<Unit> = LazyLock::new(|| Unit::of("rad"));
+static CUBIC_METRE_PER_SECOND: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3/s"));
+static CUBIC_METRE_PER_HOUR: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3/h"));
+static WATT: LazyLock<Unit> = LazyLock::new(|| Unit::of("W"));
+static ONE: LazyLock<Unit> = LazyLock::new(|| Unit::of("1"));
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -149,7 +64,7 @@ pub struct Property {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unit: Option<PlainUnit>,
+    pub unit: Option<Unit>,
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub value_type: Option<ValueType>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -213,7 +128,70 @@ pub fn with_unit(number: &str, unit: &str) -> String {
 
 impl Property {
     pub fn means_the_same_as(&self, other: &Property) -> bool {
-        (self.value_type(), self.quantity, self.unit) == (other.value_type(), other.quantity, other.unit)
+        let same_unit = match (&self.unit, &other.unit) {
+            (Some(one), Some(another)) => one.means(another),
+            (one, another) => one.is_none() && another.is_none(),
+        };
+        (self.value_type(), self.quantity) == (other.value_type(), other.quantity) && same_unit
+    }
+
+    pub fn own_unit(&self) -> &Unit {
+        match self.quantity {
+            Some(Quantity::Length | Quantity::Elevation) => &METRE,
+            Some(Quantity::Area) => &SQUARE_METRE,
+            Some(Quantity::Volume) => &CUBIC_METRE,
+            Some(Quantity::Angle) => &RADIAN,
+            Some(Quantity::Flow) => &CUBIC_METRE_PER_SECOND,
+            Some(Quantity::Number) | None => self.unit.as_ref().unwrap_or(&ONE),
+        }
+    }
+
+    pub fn reads(&self, unit: &Unit) -> bool {
+        unit.converts_to(self.own_unit()) || self.unit.is_some() && unit.means(&ONE)
+    }
+
+    pub fn from_unit(&self, unit: &Unit, value: f64) -> f64 {
+        if unit.converts_to(self.own_unit()) { unit.turned_into(self.own_unit(), value) } else { value }
+    }
+
+    pub fn factor_from(&self, unit: &Unit) -> Option<f64> {
+        (unit.is_a_size() && self.own_unit().is_a_size()).then(|| self.from_unit(unit, 1.0))
+    }
+
+    pub fn in_unit(&self, unit: &Unit, stored: f64) -> f64 {
+        self.own_unit().turned_into(unit, stored)
+    }
+
+    pub fn adds_up(&self) -> bool {
+        self.own_unit().is_a_size() && [&SQUARE_METRE, &CUBIC_METRE, &WATT].iter().any(|unit| self.own_unit().converts_to(unit))
+    }
+
+    pub fn units_it_reads(&self) -> String {
+        match (self.quantity, &self.unit) {
+            (Some(Quantity::Length | Quantity::Elevation), _) => tr("m, cm, mm, km, in, ft, us-ft of een andere lengte-eenheid", "m, cm, mm, km, in, ft, us-ft or another unit of length").into(),
+            (Some(Quantity::Area), _) => tr("m2, ha, km2, ft2, acre of een andere oppervlakte-eenheid", "m2, ha, km2, ft2, acre or another unit of area").into(),
+            (Some(Quantity::Volume), _) => tr("m3, l, ft3 of een andere inhoudsmaat", "m3, l, ft3 or another unit of volume").into(),
+            (Some(Quantity::Angle), _) => "deg, gon, rad".into(),
+            (Some(Quantity::Flow), _) => tr("m3/s, m3/h, l/s of een andere eenheid van debiet", "m3/s, m3/h, l/s or another unit of flow").into(),
+            (_, Some(unit)) => format!("{unit}, {}", tr("of een eenheid die daarin is om te rekenen", "or a unit that converts to it")),
+            (_, None) => tr("1 of %; een getal met een andere eenheid krijgt die eenheid in de soort: \"unit\": \"km/h\"", "1 or %; a number with another unit gets that unit in the kind: \"unit\": \"km/h\"").into(),
+        }
+    }
+
+    fn carries_over(&self, before: &Property, value: &Value) -> Option<Value> {
+        let measured_alike = |quantity: Option<Quantity>| !matches!(quantity, Some(Quantity::Elevation | Quantity::Angle));
+        match value {
+            Value::Unknown(_) => Some(value.clone()),
+            _ if before.means_the_same_as(self) || before.is_words() && self.is_words() => Some(value.clone()),
+            Value::Text(date) if before.is_words() && self.value_type() == ValueType::Date => super::moment::iso(date).map(Value::Text),
+            Value::Text(_) if before.value_type() == ValueType::Date && self.is_words() => Some(value.clone()),
+            Value::Number(n) if measured_alike(before.quantity) && measured_alike(self.quantity) && before.has_a_unit() && self.has_a_unit() && before.own_unit().converts_to(self.own_unit()) => Some(Value::Number(self.from_unit(before.own_unit(), *n))),
+            _ => None,
+        }
+    }
+
+    fn has_a_unit(&self) -> bool {
+        self.unit.is_some() || self.quantity.is_some_and(|quantity| quantity != Quantity::Number)
     }
 
     fn is_words(&self) -> bool {
@@ -228,6 +206,7 @@ impl Property {
             (_, Some(Quantity::Length)) => tr("een lengte", "a length"),
             (_, Some(Quantity::Elevation)) => tr("een hoogte", "an elevation"),
             (_, Some(Quantity::Area)) => tr("een oppervlakte", "an area"),
+            (_, Some(Quantity::Volume)) => tr("een inhoud", "a volume"),
             (_, Some(Quantity::Angle)) => tr("een hoek", "an angle"),
             (_, Some(Quantity::Flow)) => tr("een debiet", "a flow"),
             _ => tr("een getal", "a number"),
@@ -242,30 +221,35 @@ impl Property {
         self.words.iter().flatten().any(|word| word == "date")
     }
 
-    pub fn unit_for_people(&self) -> &'static str {
-        match (self.quantity, self.unit) {
+    pub fn unit_for_people(&self) -> &str {
+        match (self.quantity, &self.unit) {
             (Some(Quantity::Length | Quantity::Elevation), _) => "m",
             (Some(Quantity::Area), _) => "m²",
             (Some(Quantity::Volume), _) => "m³",
             (Some(Quantity::Angle), _) => "°",
             (Some(Quantity::Flow), _) => "m³/h",
-            (_, Some(PlainUnit::Watt)) => "W",
-            (Some(Quantity::Number) | None, None) => "",
+            (_, Some(unit)) if !unit.means(&ONE) => unit.text(),
+            (Some(Quantity::Number) | None, _) => "",
         }
     }
 
     pub fn for_people(&self, stored: f64) -> f64 {
         match self.quantity {
             Some(Quantity::Angle) => stored.to_degrees(),
-            Some(Quantity::Flow) => stored / Unit::CubicMetrePerHour.to_si(),
+            Some(Quantity::Flow) => self.in_unit(&CUBIC_METRE_PER_HOUR, stored),
             _ => stored,
         }
+    }
+
+    pub fn is_more_than_rounding(&self, shown: f64) -> bool {
+        const ROUNDING: f64 = 1e-9;
+        shown.abs() >= ROUNDING || shown != 0.0 && matches!(self.quantity, Some(Quantity::Number | Quantity::Flow))
     }
 
     pub fn from_people(&self, given: f64) -> f64 {
         match self.quantity {
             Some(Quantity::Angle) => given.to_radians().rem_euclid(std::f64::consts::TAU),
-            Some(Quantity::Flow) => given * Unit::CubicMetrePerHour.to_si(),
+            Some(Quantity::Flow) => self.from_unit(&CUBIC_METRE_PER_HOUR, given),
             _ => given,
         }
     }
@@ -275,7 +259,11 @@ impl Property {
     }
 
     pub fn text_name(&self, text: &str, language: &str) -> String {
-        if self.value_type() == ValueType::Term { self.term_name(text, language) } else { text.to_string() }
+        match self.value_type() {
+            ValueType::Term => self.term_name(text, language),
+            ValueType::Date => super::moment::for_people(text, language),
+            _ => text.to_string(),
+        }
     }
 
     pub fn term_name(&self, term: &str, language: &str) -> String {
@@ -396,6 +384,54 @@ pub enum Plan {
     Hatch,
     Outline,
     Body,
+    Symbol {
+        shape: SymbolShape,
+        size_mm: SymbolSize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolShape {
+    Circle,
+    Square,
+    Diamond,
+    Triangle,
+    Cross,
+}
+
+impl SymbolShape {
+    pub fn corners(self, at: XY, half: f64) -> Vec<XY> {
+        let by: &[XY] = match self {
+            SymbolShape::Circle => &[],
+            SymbolShape::Square => &[[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]],
+            SymbolShape::Diamond => &[[0.0, -1.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]],
+            SymbolShape::Triangle => &[[-1.0, -2.0 / 3.0], [1.0, -2.0 / 3.0], [0.0, 4.0 / 3.0]],
+            SymbolShape::Cross => &[[-1.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [0.0, -1.0]],
+        };
+        by.iter().map(|[x, y]| [at[0] + x * half, at[1] + y * half]).collect()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum SymbolSize {
+    Fixed(f64),
+    Steps(SizeSteps),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SizeSteps {
+    pub by: String,
+    pub from: Vec<[f64; 2]>,
+    pub otherwise: f64,
+}
+
+impl SizeSteps {
+    fn size(&self, value: Option<f64>) -> f64 {
+        value.and_then(|value| self.from.iter().rev().find(|[from, _]| value >= *from)).map_or(self.otherwise, |[_, size]| *size)
+    }
 }
 
 pub const ROUND: &str = "round";
@@ -699,7 +735,10 @@ fn fail(kind: &str, what: impl std::fmt::Display) -> String {
 
 impl Kind {
     pub fn parse(json: &str) -> Result<Kind, String> {
-        let kind: Kind = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let kind: Kind = serde_json::from_str(json).map_err(|e| {
+            let wrong = crate::sources::form_file::wrong_in_a_kind(json).unwrap_or_else(|| e.to_string());
+            format!("{wrong}\n{}", tr("GIS_FORM_KINDS KIND=new geeft een ingevuld voorbeeld met uitleg.", "GIS_FORM_KINDS KIND=new gives a filled-in example with every key explained."))
+        })?;
         kind.validate()?;
         Ok(kind)
     }
@@ -724,18 +763,70 @@ impl Kind {
         self.property(name).map_or_else(|| called(&BTreeMap::new(), name, language), |p| p.called(name, language))
     }
 
+    pub fn has_a_symbol(&self) -> bool {
+        self.plan.iter().any(|recipe| matches!(recipe, Plan::Symbol { .. }))
+    }
+
+    pub fn symbol(&self, value: &dyn Fn(&str) -> Value) -> Option<(SymbolShape, f64)> {
+        self.plan.iter().find_map(|recipe| match recipe {
+            Plan::Symbol { shape, size_mm: SymbolSize::Fixed(size) } => Some((*shape, *size)),
+            Plan::Symbol { shape, size_mm: SymbolSize::Steps(steps) } => {
+                let told = match value(&steps.by) {
+                    Value::Number(n) => Some(self.property(&steps.by).map_or(n, |p| p.for_people(n))),
+                    Value::Elevation(e) => Some(e.metres()),
+                    _ => None,
+                };
+                Some((*shape, steps.size(told)))
+            }
+            _ => None,
+        })
+    }
+
+    fn check_symbol(&self, size: &SymbolSize) -> Result<(), String> {
+        let on_paper = |size: &f64| (0.1..=100.0).contains(size);
+        let once = self.plan.iter().filter(|recipe| matches!(recipe, Plan::Symbol { .. })).count() == 1;
+        if self.shape != Shape::Point || self.bind.is_some() || self.text_only || !once {
+            return Err(fail(&self.id(), tr("Eén symbool per soort, en alleen voor een punt zonder bind en zonder text_only: die tekenen het punt al anders.", "One symbol per kind, and only for a point without bind and without text_only: those already draw the point another way.")));
+        }
+        let fits = match size {
+            SymbolSize::Fixed(size) => on_paper(size),
+            SymbolSize::Steps(steps) => {
+                let ascending = steps.from.windows(2).all(|pair| pair[0][0] < pair[1][0]);
+                let sizes = steps.from.iter().map(|[_, size]| size).chain([&steps.otherwise]).all(on_paper);
+                self.quantity(&steps.by).is_some() && !steps.from.is_empty() && steps.from.iter().all(|[from, _]| from.is_finite()) && ascending && sizes
+            }
+        };
+        if !fits {
+            return Err(fail(&self.id(), tr("size_mm van een symbool: een maat op papier van 0.1 tot 100 mm, of {\"by\": \"een getal van deze soort\", \"from\": [[3, 2.5], [5, 5]], \"otherwise\": 1.5}: vanaf 3 is het 2.5 mm, vanaf 5 is het 5 mm, en onbekend of daaronder 1.5 mm.", "size_mm of a symbol: a size on paper from 0.1 to 100 mm, or {\"by\": \"a number of this kind\", \"from\": [[3, 2.5], [5, 5]], \"otherwise\": 1.5}: from 3 on it is 2.5 mm, from 5 on 5 mm, and unknown or below that 1.5 mm.")));
+        }
+        Ok(())
+    }
+
     pub fn holds(&self, name: &str, value: &Value) -> bool {
         match (self.property(name), value) {
             (_, Value::Unknown(_)) => true,
             (Some(p), Value::Text(term)) if p.value_type() == ValueType::Term => p.terms.contains(term),
+            (Some(p), Value::Text(date)) if p.value_type() == ValueType::Date => super::moment::iso(date).is_some(),
             (p, _) => p.is_some(),
         }
     }
 
     pub fn carried(&self, before: Option<&Kind>, name: &str, value: &Value) -> Option<Value> {
-        let was = before.and_then(|kind| kind.property(name));
-        let fits = matches!(value, Value::Unknown(_)) || was.zip(self.property(name)).is_none_or(|(was, now)| was.means_the_same_as(now) || was.is_words() && now.is_words());
-        (fits && self.property(name).is_some() && self.holds(name, value)).then(|| value.clone())
+        let now = self.property(name)?;
+        let carried = match before.and_then(|kind| kind.property(name)) {
+            Some(was) => now.carries_over(was, value)?,
+            None => value.clone(),
+        };
+        self.holds(name, &carried).then_some(carried)
+    }
+
+    pub fn told_from(&self, before: Option<&Kind>, name: &str, value: &Value) -> Value {
+        self.carried(before, name, value).unwrap_or_else(|| value.clone())
+    }
+
+    pub fn counts_like(&self, before: &Kind, name: &str) -> bool {
+        let Some((now, was)) = self.property(name).zip(before.property(name)) else { return true };
+        [now, was].iter().all(|property| property.value_type() != ValueType::Number) || now.carries_over(was, &Value::Number(1.0)).is_some()
     }
 
     pub fn describes(&self, record: &Record) -> bool {
@@ -778,7 +869,7 @@ impl Kind {
         }
         for (role, said) in &self.roles {
             if !self.relations.contains_key(role) || !plain_words(&said.words, &[]) {
-                return Err(fail(&id, format!("{role} · {}", tr("roles noemt een relatie uit relations, met woorden zoals tokens ze maken", "roles names a relation from relations, with words as tokens makes them"))));
+                return Err(fail(&id, format!("{role} · {}", tr("roles noemt een relatie uit relations, met words als groepen van losse kleine woorden, zoals [[\"end\"], [\"manhole\", \"node\"]]", "roles names a relation from relations, with words as groups of single lowercase words, such as [[\"end\"], [\"manhole\", \"node\"]]"))));
             }
         }
         let undefined = |d: &BTreeMap<String, String>| !d.is_empty() && !d.get("en").is_some_and(|t| !t.trim().is_empty());
@@ -811,7 +902,10 @@ impl Kind {
                 }
             }
             if matches!(plan, Plan::Outline) && !matches!(&self.section, Some(Section::PointVertical { size, outline, .. }) if size.is_some() || outline.is_some()) {
-                return Err(fail(&id, tr("Een omtrek tekent de maat van een punt met point_vertical: size of outline.", "An outline draws the size of a point with point_vertical: size or outline.")));
+                return Err(fail(&id, tr("outline tekent een punt op ware grootte en heeft daarvoor een maat nodig: \"section\": {\"recipe\": \"point_vertical\", \"top\": \"<hoogte>\", \"size\": \"<lengte>\"}. Wil je alleen een teken op papier, gebruik dan {\"recipe\": \"symbol\", \"shape\": \"circle\", \"size_mm\": 2}.", "outline draws a point at its true size and needs a size for it: \"section\": {\"recipe\": \"point_vertical\", \"top\": \"<elevation>\", \"size\": \"<length>\"}. For a sign on paper only, use {\"recipe\": \"symbol\", \"shape\": \"circle\", \"size_mm\": 2}.")));
+            }
+            if let Plan::Symbol { size_mm, .. } = plan {
+                self.check_symbol(size_mm)?;
             }
             if matches!(plan, Plan::Body) && self.cut_at_area {
                 return Err(fail(&id, tr("Een model in 3D wordt niet afgesneden (cut_at_area).", "A model in 3D is not cut (cut_at_area).")));
@@ -860,13 +954,16 @@ impl Kind {
             return Err(at(tr("plausible geldt voor een lengte: [laagste, hoogste] in meters, boven 0.", "plausible is for a length: [lowest, highest] in metres, above 0.")));
         }
         if property.possible.is_some_and(|[lo, hi]| property.quantity != Some(Quantity::Length) || !(lo > 0.0 && lo < hi && hi.is_finite())) {
-            return Err(at(tr("possible geldt voor een lengte: [kleinste, grootste] die een echt object kan hebben, in meters, boven 0.", "possible is for a length: [smallest, largest] a real object can have, in metres, above 0.")));
+            return Err(at(tr("possible geldt voor een lengte: [kleinste, grootste] die een echt object kan hebben, in meters, boven 0, zoals \"possible\": [0.05, 5]. Weet je het niet, laat possible dan weg.", "possible is for a length: [smallest, largest] a real object can have, in metres, above 0, such as \"possible\": [0.05, 5]. If you do not know, leave possible out.")));
         }
         if property.quantity.is_some() != (value_type == ValueType::Number) {
             return Err(at(tr("Een getal heeft een soort (quantity); tekst, term en tabel niet.", "A number has a quantity; text, term and table do not.")));
         }
         if property.unit.is_some() && property.quantity != Some(Quantity::Number) {
             return Err(at(tr("unit hoort alleen bij quantity number; de andere hebben hun eigen eenheid.", "unit goes only with quantity number; the others have their own unit.")));
+        }
+        if property.unit.as_ref().is_some_and(|unit| unit.text().trim().is_empty()) {
+            return Err(at(tr("unit is leeg; schrijf de eenheid, of laat unit weg voor een getal zonder eenheid.", "unit is empty; write the unit, or leave unit out for a number without one.")));
         }
         if (value_type == ValueType::Term) != !property.terms.is_empty() {
             return Err(at(tr("Een term heeft een lijst terms; andere eigenschappen niet.", "A term has a list of terms; other properties do not.")));
@@ -879,7 +976,7 @@ impl Kind {
             return Err(at(tr("names noemt alleen termen uit terms.", "names only names terms from terms.")));
         }
         if !plain_words(&property.words, &property.against) {
-            return Err(at(tr("words en against: kleine woorden zonder accenten, zoals tokens ze maken, en geen lege groep.", "words and against: lowercase words without accents, as tokens makes them, and no empty group.")));
+            return Err(at(tr("words is een lijst van groepen, zoals \"words\": [[\"mag\", \"magnitude\"]], against een lijst, zoals \"against\": [\"updated\"]; elk woord los, in kleine letters zonder accenten.", "words is a list of groups, such as \"words\": [[\"mag\", \"magnitude\"]], against a list, such as \"against\": [\"updated\"]; each word by itself, in lowercase without accents.")));
         }
         if (value_type == ValueType::Table) != (top && !property.columns.is_empty()) {
             return Err(at(tr("Alleen een tabel heeft kolommen, en een tabel zit niet in een tabel.", "Only a table has columns, and no table is inside a table.")));
@@ -937,7 +1034,7 @@ impl Kind {
                 let fits = if unit == DATUM {
                     property.quantity == Some(Quantity::Elevation)
                 } else {
-                    Unit::parse(&unit).zip(property.quantity).is_some_and(|(u, q)| q.accepts(u))
+                    property.quantity.is_some() && property.own_unit().converts_to(&Unit::of(&unit))
                 };
                 if !fits {
                     return Err(fail(&self.id(), format!("{{{name}:{unit}}} · {}", tr("eenheid past niet", "unit does not fit"))));
@@ -959,7 +1056,7 @@ impl Kind {
                 if let Some(outline) = outline {
                     let shapes = self.property(outline).filter(|p| p.value_type() == ValueType::Term).map(|p| &p.terms);
                     if !shapes.is_some_and(|t| t.iter().all(|t| [ROUND, SQUARE, RECTANGULAR].contains(&t.as_str()))) || width.is_none() {
-                        return Err(fail(&self.id(), tr("outline: een term met round, square of rectangular, en een width.", "outline: a term of round, square or rectangular, and a width.")));
+                        return Err(fail(&self.id(), tr("outline noemt een eigenschap met \"type\": \"term\" en terms uit round, square, rectangular, en er is een width.", "outline names a property with \"type\": \"term\" and terms from round, square, rectangular, and there is a width.")));
                     }
                 }
                 for name in [bottom, crown, size, width, length].into_iter().flatten() {
@@ -1174,7 +1271,7 @@ struct Known {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Kinds(Vec<Known>);
+pub struct Kinds(Vec<Known>, BTreeSet<String>);
 
 pub fn without_revision(kind: &str) -> &str {
     kind.split('@').next().unwrap_or(kind)
@@ -1222,9 +1319,27 @@ impl Kinds {
     }
 
     pub fn beneath(mut self, first: Kinds) -> Kinds {
-        self.0.retain(|known| first.get(&known.kind.id()).is_none());
+        self.0.retain(|known| first.get(&known.kind.id()).is_none() && !first.1.contains(&known.kind.id()));
         self.0.extend(first.0);
+        self.1.extend(first.1);
         self
+    }
+
+    pub fn with_unreadable(mut self, ids: impl IntoIterator<Item = String>) -> Kinds {
+        self.1.extend(ids);
+        self
+    }
+
+    pub fn cannot_read(&self, id: &str) -> bool {
+        self.1.contains(id)
+    }
+
+    pub fn unreadable_revisions<'a>(&'a self, name: &'a str) -> impl Iterator<Item = u32> + 'a {
+        self.1.iter().filter_map(|id| id.split_once('@')).filter(move |(kind, _)| *kind == name).map(|(_, revision)| revision.parse().unwrap_or_default())
+    }
+
+    pub fn newest_telling<'a>(&'a self, kind: &'a Kind, property: &str) -> &'a Kind {
+        self.iter().filter(|other| other.kind == kind.kind && other.property(property).is_some()).max_by_key(|other| other.revision).unwrap_or(kind)
     }
 
     fn at(mut self, place: Place) -> Kinds {
@@ -1240,8 +1355,12 @@ impl Kinds {
         self.at(Place::Drawing)
     }
 
+    pub fn in_the_drawing(&self) -> impl Iterator<Item = &Kind> {
+        self.0.iter().filter(|known| known.place == Place::Drawing).map(|known| known.kind.as_ref())
+    }
+
     pub fn stored_in_the_drawing<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Kind> {
-        self.0.iter().filter(move |known| known.place == Place::Drawing && known.kind.kind == kind).map(|known| known.kind.as_ref())
+        self.in_the_drawing().filter(move |known| known.kind == kind)
     }
 
     pub fn only<'a>(&self, references: impl IntoIterator<Item = &'a str>) -> Kinds {

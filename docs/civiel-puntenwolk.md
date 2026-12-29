@@ -103,7 +103,7 @@ It is a height source next to the TIN and AHN (`Maaiveld::Puntenwolk` in `src/ci
 
 | Format | Reader | CRS |
 |---|---|---|
-| LAS, LAZ, COPC | `las`, `laz` | GeoKeys/WKT in the file (`las-crs`) |
+| LAS, LAZ, COPC | `las`, `laz` | GeoKeys/WKT in the file |
 | E57 | Open Pointcloud Studio (`pointcloud-core`) over the `e57` crate | the file's coordinate metadata (EPSG code or WKT) |
 | PLY (ASCII, binary little endian) | `pointcloud-core` | — |
 | PTS, XYZ, TXT with bare coordinates | `pointcloud-core` | — |

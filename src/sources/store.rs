@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json};
 
 use crate::lang::tr;
 use crate::sources::form::{Delivery, Form, Subject};
-use crate::sources::form_file;
+use crate::sources::{form_file, near, reader};
 use crate::sources::forms::why_not_finished;
 use crate::things::kinds::{without_revision, Kind, Kinds};
 use crate::things::settle::settle;
@@ -29,12 +29,14 @@ pub struct Kept {
     pub own: bool,
     pub delivery: Delivery,
     pub subject: Option<Subject>,
+    pub classes: Vec<&'static str>,
     pub coverage: Option<[f64; 4]>,
     pub key: Option<String>,
     pub provider: String,
     pub words: String,
     pub terms: Option<String>,
     pub note: Option<String>,
+    pub reads_from: Vec<String>,
 }
 
 impl Kept {
@@ -45,8 +47,10 @@ impl Kept {
             name: form.called(language).to_owned(),
             words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
             id: form.id.clone(),
+            reads_from: if own { near::hosts(form).into_iter().collect() } else { Vec::new() },
             delivery: form.delivery,
             subject: form.about(),
+            classes: if form.delivery == Delivery::Points { crate::sources::points::classes_of(form) } else { Vec::new() },
             coverage: form.coverage.as_ref().map(|c| c.bbox),
             key: form.key.as_ref().map(|k| k.name.clone()),
             terms: form.terms_note(),
@@ -133,7 +137,7 @@ impl Catalogue {
 
     pub fn beside(path: &Path, form: &str) -> Result<Catalogue, String> {
         let whole = |path: &Path| path.canonicalize().ok();
-        let beside = whole(path).and_then(|path| path.parent().map(Path::to_owned)).filter(|beside| ![true, false].into_iter().any(|finished| whole(&folder(finished)).as_ref() == Some(beside)));
+        let beside = whole(path).and_then(|path| path.parent().map(Path::to_owned)).filter(|beside| !is_own_folder(beside));
         let own = own_kinds();
         let (theirs, unread) = beside.map_or_else(Default::default, |beside| kinds_in(&beside.join("kinds")));
         let named = form_file::kinds_named_in(form);
@@ -149,7 +153,7 @@ impl Catalogue {
 
 fn read_with_its_kinds(path: &Path) -> Result<(Form, String), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok((Form::parse(&text, &Catalogue::beside(path, &text)?.kinds)?, text))
+    Ok((Form::parse(&text, &Catalogue::beside(path, &text)?.kinds)?.read_at(path), text))
 }
 
 pub fn from_file(path: &Path) -> Result<Form, String> {
@@ -175,6 +179,9 @@ fn install(kinds_of_the_form: &Kinds, here: &Kinds) -> Result<Vec<PathBuf>, Stri
 
 fn file(id: &str, finished: bool) -> Result<PathBuf, String> {
     let safe = !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')) && !id.starts_with('.');
+    if !safe && id.contains(['/', '\\']) {
+        return Err(format!("{id} · {}", tr("hier staat geen bestand; een pad met een spatie erin hoort tussen aanhalingstekens: FORM=\"C:/mijn map/bron.json\"", "there is no file here; a path with a space in it goes between quotes: FORM=\"C:/my folder/source.json\"")));
+    }
     if !safe {
         return Err(format!("{id} · {}", tr("geen geldige id voor een formulier: alleen kleine letters, cijfers, - _ en ., zoals ottawa-trees", "not a valid form id: only lowercase letters, digits, - _ and ., such as ottawa-trees")));
     }
@@ -240,13 +247,20 @@ pub(super) fn save_checked(form: &Form, text: &str) -> Result<Saved, String> {
         write(&saved.path, &document)?;
     }
     let _ = std::fs::remove_file(file(&form.id, false)?);
+    reader::installed_as(&form.id, form)?;
     Ok(saved)
 }
 
 pub(super) fn keep(form: &Form) -> Result<Saved, String> {
     let (saved, _) = with_kinds_settled_here(form, file(&form.id, false)?, false)?;
     write(&saved.path, &saved.form)?;
+    reader::installed_as(&form.id, form)?;
     Ok(saved)
+}
+
+pub(super) fn is_own_folder(folder: &Path) -> bool {
+    let whole = |path: &Path| path.canonicalize().ok();
+    [true, false].into_iter().any(|finished| whole(&self::folder(finished)).is_some_and(|own| whole(folder) == Some(own)))
 }
 
 pub(super) fn is_installed(path: &Path) -> bool {
@@ -294,8 +308,8 @@ pub fn open(id: &str) -> Result<(Form, Option<String>), String> {
         if let Ok(text) = std::fs::read_to_string(&path) {
             match form_file::stored(&text, &kinds) {
                 Ok(form) => match why_not_finished(&form, &text, saved) {
-                    None => return Ok((form, None)),
-                    why => own = own.or(Some(Ok((form, why)))),
+                    None => return Ok((form.read_at(&path), None)),
+                    why => own = own.or(Some(Ok((form.read_at(&path), why)))),
                 },
                 Err(e) => own = own.or(Some(Err(format!("{} · {e}", path.display())))),
             }
@@ -309,7 +323,9 @@ pub fn open(id: &str) -> Result<(Form, Option<String>), String> {
 
 pub fn copy(id: &str) -> Result<String, String> {
     let (mut form, unfinished) = open(id)?;
+    let original = form.clone();
     form.id = free(&format!("{id}-copy"));
+    reader::installed_as(&form.id, &original)?;
     for name in form.name.values_mut() {
         name.push_str(" (copy)");
     }
@@ -325,6 +341,7 @@ pub fn delete(id: &str) -> Result<(), String> {
             std::fs::remove_file(&path).map_err(|e| format!("{} · {e}", path.display()))?;
         }
     }
+    reader::forget(id)?;
     let saved = keys();
     let used: BTreeSet<usize> = list().iter().filter(|kept| kept.key.is_some()).filter_map(|kept| open(&kept.id).ok()).filter_map(|(form, _)| best_for(&saved, &form)).collect();
     let its_own = deleted.filter(|form| form.key.is_some()).and_then(|form| best_for(&saved, &form));
@@ -354,7 +371,7 @@ pub fn listed() -> Vec<(Kept, Form)> {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| form_file::stored(&t, &kinds).ok().map(|f| (f, t))) else { continue };
+            let Some((form, text)) = std::fs::read_to_string(&path).ok().and_then(|t| form_file::stored(&t, &kinds).ok().map(|f| (f.read_at(&path), t))) else { continue };
             kept.push((Kept::of(&form, why_not_finished(&form, &text, saved), true), form));
         }
     }

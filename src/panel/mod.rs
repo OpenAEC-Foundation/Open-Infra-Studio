@@ -11,6 +11,7 @@ use ocs_plugin_api::dialog::{DialogValue, PanelDef, TextStyle};
 use ocs_plugin_api::host::{HostApi, HostNotification, PluginRequestSender};
 use ocs_plugin_api::ipc::protocol::PluginRequest;
 
+use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::store;
 use crate::things::change::Question;
@@ -18,6 +19,7 @@ use crate::things::kinds::with_unit;
 use crate::things::record::Layer;
 
 pub const ID: &str = "openaec.open-infra.sources";
+const CLASS: &str = "class:";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Part {
@@ -57,6 +59,8 @@ pub struct Panel {
     detail: Option<crate::sources::detail::Detail>,
     seen: Option<home::Seen>,
     legend: bool,
+    classes: std::collections::BTreeMap<&'static str, bool>,
+    colour: usize,
     resolution: String,
     asking: Option<home::Asking>,
     outcome: Vec<(TextStyle, String)>,
@@ -92,6 +96,12 @@ pub fn made(host: Option<&mut dyn HostApi>, style: TextStyle, text: String) {
     redraw(host);
 }
 
+pub fn asks() {
+    if crate::settings::things() {
+        redraw(None);
+    }
+}
+
 fn redraw(host: Option<&mut dyn HostApi>) {
     let def = view::def(&PANEL.lock().unwrap());
     publish(def, host);
@@ -104,6 +114,20 @@ pub fn load(host: &mut dyn HostApi) {
     *SENDER.lock().unwrap() = host.plugin_request_sender();
     PANEL.lock().unwrap().mine = store::list();
     redraw(Some(host));
+}
+
+pub fn own_sources_changed() {
+    if !crate::settings::things() {
+        return;
+    }
+    let mine = store::list();
+    {
+        let mut panel = PANEL.lock().unwrap();
+        let picked = home::chosen(&panel).map(|k| k.id);
+        panel.mine = mine;
+        home::keep_picked(&mut panel, picked);
+    }
+    redraw(None);
 }
 
 fn look_around(panel: &mut Panel) {
@@ -164,7 +188,7 @@ where
     std::thread::spawn(move || {
         crate::things::this_thread_heeds(Some(cancel.clone()));
         let stop = cancel.clone();
-        let cancelled = move || stop.load(Ordering::SeqCst);
+        let cancelled = move || stop.load(Ordering::SeqCst) || crate::bridge::works_for_a_closed_drawing();
         let apply = work(&cancelled);
         {
             let mut panel = PANEL.lock().unwrap();
@@ -174,6 +198,7 @@ where
             panel.busy = None;
             apply(&mut panel);
         }
+        routes::questions_are_on_screen();
         redraw(None);
         changed();
     });
@@ -383,6 +408,19 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             });
             if for_address { Next::Redraw } else { Next::Count }
         }
+        (other, "click") if other.starts_with(routes::ALLOWS) => {
+            let asked = routes::waiting_for_a_yes().into_iter().find(|asked| asked.button(routes::ALLOWS) == other);
+            panel.message = asked.map(|asked| match asked.allowed() {
+                Ok(says) => (TextStyle::Success, says),
+                Err(e) => (TextStyle::Danger, e),
+            });
+            Next::Redraw
+        }
+        (other, "click") if other.starts_with(routes::REFUSES) => {
+            let asked = routes::waiting_for_a_yes().into_iter().find(|asked| asked.button(routes::REFUSES) == other);
+            panel.message = asked.map(|asked| (TextStyle::Success, asked.refused()));
+            Next::Redraw
+        }
         ("cancel", "click") if !panel.writing => {
             panel.cancel.store(true, Ordering::SeqCst);
             panel.cancel = Arc::new(AtomicBool::new(false));
@@ -396,6 +434,8 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             panel.detail = None;
             panel.resolution.clear();
             panel.legend = false;
+            panel.classes.clear();
+            panel.colour = 0;
             panel.asking = None;
             panel.outcome.clear();
             panel.message = None;
@@ -419,6 +459,20 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
                 panel.resolution = home::typed_as(kept, size);
             }
             Next::Count
+        }
+        ("resolution_all", "click") => {
+            panel.resolution = "0".to_owned();
+            Next::Count
+        }
+        ("colour", "change") => {
+            panel.colour = index.unwrap_or(0);
+            Next::Nothing
+        }
+        (other, "change") if other.starts_with(CLASS) => {
+            let ticked = on(value);
+            let term = kept.and_then(|kept| kept.classes.into_iter().find(|term| *term == &other[CLASS.len()..]));
+            panel.classes.extend(term.map(|term| (term, ticked)));
+            if panel.detail.is_some_and(|detail| detail.most_here.is_some()) { Next::Redraw } else { Next::Nothing }
         }
         ("resolution_to_suit", "click") => {
             panel.resolution.clear();
@@ -497,7 +551,7 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("rows", "select" | "activate") => {
             panel.row = index.map_or(0, |i| i + 1);
             if let Some(row) = chosen::row(panel).cloned() {
-                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, row.unit) };
+                panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, &row.unit) };
                 panel.term = row.terms.iter().position(|(code, _)| *code == row.raw).unwrap_or(0);
             }
             Next::Redraw

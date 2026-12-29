@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value as Json};
 
-use crate::gis::{crs, http};
+use crate::gis::{crs, globe, http};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Tally, Technique, askable, condition, may_be_cut_off};
 use crate::sources::form::{self, Filter};
@@ -175,10 +175,10 @@ fn lonlat(b: [f64; 4], from: &str) -> Option<[f64; 4]> {
     let t = crs::Transformer::new(&code, "EPSG:4326").ok()?;
     let along = |from: f64, to: f64, step: u32| from + (to - from) * f64::from(step) / 4.0;
     let rows: Vec<Vec<[f64; 2]>> = (0..=4).map(|row| (0..=4).map(|column| t.apply([along(b[0], b[2], column), along(b[1], b[3], row)]).ok()).collect()).collect::<Option<_>>()?;
-    let past_the_date_line = rows.iter().any(|row| row.windows(2).any(|p| (p[1][0] - p[0][0]).abs() > 180.0));
-    let (lon, lat) = (rows.iter().flatten().map(|p| p[0]), rows.iter().flatten().map(|p| p[1]));
-    let (west, east) = if past_the_date_line { (-180.0, 180.0) } else { (lon.clone().fold(f64::MAX, f64::min), lon.fold(f64::MIN, f64::max)) };
-    Some([west, lat.clone().fold(f64::MAX, f64::min), east, lat.fold(f64::MIN, f64::max)])
+    let past_the_line = rows.iter().any(|row| row.windows(2).any(|p| (p[1][0] - p[0][0]).abs() > 180.0));
+    let mut around = globe::Around::default();
+    rows.into_iter().flatten().for_each(|p| around.point(p));
+    around.tightest().map(|b| if past_the_line && b[2] <= 180.0 { [-180.0, b[1], 180.0, b[3]] } else { b })
 }
 
 fn counted(server: &Server, offered: &[Offered], here: Option<&Area>) -> BTreeMap<String, u64> {
@@ -189,7 +189,7 @@ fn counted(server: &Server, offered: &[Offered], here: Option<&Area>) -> BTreeMa
     let every: serde_json::Map<String, Json> = offered.iter().map(|o| (o.name.clone(), Json::from("1=1"))).collect();
     let mut params = vec![("f", "json".to_owned()), ("returnCountOnly", "true".into()), ("layerDefs", Json::Object(every).to_string())];
     if let Some(area) = here {
-        let Some(b) = lonlat(area.bbox, &area.crs) else { return BTreeMap::new() };
+        let Some(b) = lonlat(area.bbox, &area.crs).map(globe::span) else { return BTreeMap::new() };
         params.extend([
             ("geometry", format!("{},{},{},{}", b[0], b[1], b[2], b[3])),
             ("geometryType", "esriGeometryEnvelope".into()),
@@ -250,6 +250,9 @@ impl Technique for Reader {
             }).collect();
         fields.extend(domains.fields());
         Ok(Offered {
+            objects_in: None,
+            sheet: None,
+            cell: None,
             name: server.layer.name.clone(),
             title: layer["name"].as_str().unwrap_or_default().to_owned(),
             description: layer["description"].as_str().unwrap_or_default().to_owned(),

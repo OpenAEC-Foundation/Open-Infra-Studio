@@ -400,7 +400,7 @@ fn wrong(name: &str, reach: &Reach, error: ZipError) -> Fault {
 }
 
 pub fn taken(server: &Server, url: &str, wanted: &str, readable: &dyn Fn(&str) -> bool) -> Result<Source, Fault> {
-    let home = file::folder_for(url);
+    let home = file::folder_of(server, url);
     let folder = home.join("taken").join(file::short(&wanted.to_lowercase()));
     let once = format!("{url}\n{wanted}");
     if let Some(kept) = Kept::read(&folder).filter(|_| server.has_file(&once)) {
@@ -425,6 +425,20 @@ pub fn taken(server: &Server, url: &str, wanted: &str, readable: &dyn Fn(&str) -
 
 pub fn names(server: &Server, url: &str) -> Result<Option<Vec<String>>, Fault> {
     Ok(Zip::remote(server, url)?.map(|zip| zip.names()))
+}
+
+pub fn names_fetching_a_small_one(server: &Server, url: &str, most: u64) -> Result<Option<Vec<String>>, Fault> {
+    if let Some(names) = names(server, url)? {
+        return Ok(Some(names));
+    }
+    if server.caller().content_length(url).is_ok_and(|size| size > most) {
+        return Ok(None);
+    }
+    let copy = file::copy(server, url)?;
+    if !copy.is_zip() {
+        return Ok(None);
+    }
+    Ok(Some(Zip::on_disk(&copy.data(), file::file_name(url), copy.origin())?.names()))
 }
 
 pub fn unpack(server: &Server, zip: &Path, name: &str, to: &Path) -> Result<(), Fault> {

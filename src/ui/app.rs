@@ -52,6 +52,11 @@ pub(super) const WARN: Color32 = Color32::from_rgb(229, 192, 123);
 const MAP_H: f32 = 360.0;
 const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
 
+fn plot_scales() -> &'static [f64] {
+    const SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
+    if crate::settings::things() { SCALES } else { &SCALES[..6] }
+}
+
 fn fonts_with_arrows() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     let knows_arrows = fonts.families[&egui::FontFamily::Monospace][0].clone();
@@ -92,6 +97,7 @@ fn icon(name: &str) -> egui::Image<'static> {
         "axis" => include_str!("../../assets/as.svg"),
         "services" => include_str!("../../assets/services.svg"),
         "compare" => include_str!("../../assets/vergelijken.svg"),
+        "property" => include_str!("../../assets/eigenschap.svg"),
         _ => include_str!("../../assets/list.svg"),
     };
     let bytes = svg.replace("currentColor", "#dfe5ea").into_bytes();
@@ -1066,6 +1072,7 @@ pub struct App {
     svc: services::ServicesPage,
     planning: super::planning::PlanningPage,
     compare: super::compare::ComparePage,
+    property: super::property::PropertyPage,
 }
 
 #[cfg(test)]
@@ -1601,6 +1608,7 @@ impl App {
             svc: Default::default(),
             planning: Default::default(),
             compare: Default::default(),
+            property: Default::default(),
         }
     }
 
@@ -1638,11 +1646,11 @@ impl App {
         }
     }
 
-    pub(super) fn store_site(&mut self, site: Site, stored: &'static str) {
+    fn store_site(&mut self, site: Site, stored: &'static str) {
         self.hold_until_stored(move || bridge::save_site(&site).map(|_| stored.into()));
     }
 
-    fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    pub(super) fn hold_until_stored(&mut self, stored: impl FnOnce() -> Result<String, String> + Send + 'static) {
         self.storing_site = Some(Job::spawn(tr("Projectlocatie opslaan…", "Storing the project location…"), move |_| stored()));
     }
 
@@ -1689,6 +1697,10 @@ impl App {
                     Tab::Hoeveelheden => self.start_quantities(),
                     _ => {}
                 }
+            }
+            UiMsg::Property { property, group, only_selected } => {
+                self.tab = Tab::Property;
+                self.property.open(property.map(|property| (property, group)), only_selected);
             }
             UiMsg::Compare { path, draw } => {
                 self.tab = Tab::Compare;
@@ -3419,7 +3431,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(tr("Tekenschaal (voor teksthoogtes)", "Drawing scale (for text heights)"));
                 egui::ComboBox::from_id_salt("chk_scale").selected_text(format!("1:{}", self.controle.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
+                    for &sc in plot_scales() {
                         ui.selectable_value(&mut self.controle.scale, sc, format!("1:{sc}"));
                     }
                 });
@@ -3615,9 +3627,8 @@ impl App {
         };
         let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
         let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
-        let filter = self.hoev.filter.trim().to_lowercase();
         let looks = q.looks();
-        let rows: Vec<_> = rows.into_iter().filter(|r| filter.is_empty() || r.layer.to_lowercase().contains(&filter) || r.object_label().to_lowercase().contains(&filter)).collect();
+        let rows: Vec<_> = rows.into_iter().filter(|r| r.is_found_by(&self.hoev.filter)).collect();
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(8).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
@@ -3710,7 +3721,7 @@ impl App {
                 ui.add_enabled_ui(open, |ui| {
                     ui.label(tr("Schaal", "Scale"));
                     egui::ComboBox::from_id_salt("civ_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
-                        for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0] {
+                        for &sc in plot_scales() {
                             ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
                         }
                     });
@@ -4222,14 +4233,33 @@ fn aci_combo(ui: &mut egui::Ui, id: &str, aci: &mut i16) -> bool {
 }
 
 impl App {
+    pub(super) fn is_small(&self) -> bool {
+        self.tab == Tab::Property
+    }
+
     pub(super) fn ui(&mut self, ui: &mut egui::Ui, civiel_offsets: &mut Option<String>) {
         match poll(&mut self.storing_site) {
             Some(Ok(stored)) => {
                 self.reload_site();
                 self.ok(stored);
+                if self.is_small() {
+                    self.property.read();
+                }
             }
-            Some(Err(e)) => self.err(e),
+            Some(Err(e)) => {
+                if self.is_small() {
+                    bridge::push_error(&e);
+                }
+                self.err(e);
+            }
             None => {}
+        }
+        if self.is_small() {
+            if self.storing_site.is_some() {
+                egui::Panel::bottom("storing").show(ui, |ui| ui.horizontal(|ui| job_status(ui, &self.storing_site)));
+                ui.disable();
+            }
+            return self.property.ui(ui);
         }
         let asked = (self.raster.question.is_some(), self.ahn.question.is_some());
         let now = bridge::site().map(|site| raster_request(&self.raster, &site));
@@ -4388,6 +4418,7 @@ impl App {
                     Tab::Localisation => self.localisation_page(ui),
                     Tab::Planning => self.planning.page(ui),
                     Tab::Compare => self.compare.page(ui),
+                    Tab::Property => {}
                 }
             });
         });

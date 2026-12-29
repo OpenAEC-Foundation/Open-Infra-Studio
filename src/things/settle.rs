@@ -5,7 +5,7 @@ use crate::lang::tr;
 use crate::sources::form::Form;
 
 fn same(here: &Kinds, id: &str, kind: &Kind) -> Option<bool> {
-    here.get(id).map(|known| known.digest() == kind.digest())
+    if here.cannot_read(id) { Some(false) } else { here.get(id).map(|known| known.digest() == kind.digest()) }
 }
 
 fn under_another_revision<'a>(here: &'a Kinds, name: &str, kind: &Kind) -> Option<&'a Kind> {
@@ -14,12 +14,12 @@ fn under_another_revision<'a>(here: &'a Kinds, name: &str, kind: &Kind) -> Optio
 
 fn fits(name: &str, of_the_author: bool, kinds: &[&Kind], here: &Kinds) -> bool {
     let known: Vec<bool> = kinds.iter().filter_map(|kind| under_another_revision(here, name, kind).map(|_| true).or_else(|| same(here, &format!("{name}@{}", kind.revision), kind))).collect();
-    let unused = || here.iter().all(|kind| kind.kind != name);
+    let unused = || here.iter().all(|kind| kind.kind != name) && here.unreadable_revisions(name).next().is_none();
     known.iter().all(|same| *same) && (of_the_author || !known.is_empty() || unused())
 }
 
 fn revisions(name: &str, kinds: &[&Kind], here: &Kinds) -> Vec<Kind> {
-    let mut newest = here.iter().filter(|kind| kind.kind == name).chain(kinds.iter().copied()).map(|kind| kind.revision).max().unwrap_or_default();
+    let mut newest = here.iter().filter(|kind| kind.kind == name).chain(kinds.iter().copied()).map(|kind| kind.revision).chain(here.unreadable_revisions(name)).max().unwrap_or_default();
     kinds.iter().map(|kind| {
         let revision = if same(here, &format!("{name}@{}", kind.revision), kind) != Some(false) {
             kind.revision

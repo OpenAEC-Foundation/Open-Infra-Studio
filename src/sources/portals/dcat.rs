@@ -21,11 +21,11 @@ struct Dataset {
 }
 
 impl Portal for Reader {
-    fn search(&self, address: &str, words: &[String]) -> Option<Listing> {
+    fn search(&self, caller: &Caller, address: &str, words: &[String]) -> Option<Listing> {
         let origin = origin(address)?;
         let named = std::iter::once(address.to_owned()).filter(|a| a.trim_end_matches('/') != origin);
         let found = named.chain(CATALOGUES.iter().map(|path| format!("{origin}{path}"))).find_map(|at| {
-            let read = datasets(&Caller::GUESSING.get_text(&at).ok()?);
+            let read = datasets(&caller.get_text(&at).ok()?);
             (!read.is_empty()).then_some((at, read))
         });
         let (at, all) = found?;
@@ -36,7 +36,7 @@ impl Portal for Reader {
         Some(Listing { matched: Some(fitting.len() as u64), entries, ..Listing::default() })
     }
 
-    fn dataset(&self, address: &str, answer: &Answer) -> Option<Listing> {
+    fn dataset(&self, _: &Caller, address: &str, answer: &Answer) -> Option<Listing> {
         let mut read = datasets(answer.text);
         if read.len() != 1 {
             return None;

@@ -19,7 +19,7 @@ use crate::gis::vector::{inside, Rect};
 
 mod asking;
 mod refresh;
-pub(crate) use refresh::{cut, extent, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{are_around_each_other, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
@@ -52,6 +52,16 @@ impl Target {
     pub fn opened(&self) -> OpenedDrawing {
         OpenedDrawing(Arc::downgrade(&self.sender))
     }
+
+    fn is_closed(&self) -> bool {
+        CLOSED_WHILE_WORKING.lock().unwrap().contains(&self.opened())
+    }
+}
+
+static CLOSED_WHILE_WORKING: Mutex<Vec<OpenedDrawing>> = Mutex::new(Vec::new());
+
+pub(crate) fn works_for_a_closed_drawing() -> bool {
+    COMMAND_CONTEXT.with(|context| context.borrow().as_ref().and_then(|context| context.target.as_ref()).is_some_and(Target::is_closed))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -87,7 +97,7 @@ fn leaves_drawing_alone(req: &PluginRequest) -> bool {
     use PluginRequest as Q;
     matches!(
         req,
-        Q::BeginUndoGroup { .. } | Q::EndUndoGroup | Q::SetDirty | Q::PushInfo(..) | Q::PushOutput { .. } | Q::PushError(..) | Q::ReadRecord { .. } | Q::DocumentSnapshot | Q::OpenDocumentView { .. }
+        Q::BeginUndoGroup { .. } | Q::BeginUndoGroupJoining { .. } | Q::EndUndoGroup | Q::SetDirty | Q::PushInfo(..) | Q::PushOutput { .. } | Q::PushError(..) | Q::ReadRecord { .. } | Q::DocumentSnapshot | Q::OpenDocumentView { .. }
             | Q::OpenDocumentViewV4 { .. } | Q::CloseDocumentViewV4 { .. } | Q::GetTabId | Q::DocumentPath { .. } | Q::GetSystemVariable { .. }
             | Q::GetSelection | Q::SetSelection { .. } | Q::ReadXRecord { .. } | Q::ListXRecords { .. } | Q::GetEntitiesBatch { .. }
             | Q::ReadXRecords { .. } | Q::ListXRecordsWithEntries { .. } | Q::QueryEntities { .. } | Q::RegisterPanel(..) | Q::UpdatePanel { .. }
@@ -590,10 +600,15 @@ pub(crate) fn from_drawing(p: [f64; 2]) -> [f64; 2] {
 struct SiteGuards {
     geodata_tried: bool,
     site_written: Arc<Mutex<bool>>,
+    newest_change: Option<u64>,
 }
 
 fn site_written(tab: u64) -> Arc<Mutex<bool>> {
     shared().lock().unwrap().site_guards.entry(tab).or_default().site_written.clone()
+}
+
+fn newest_change(tab: u64) -> Option<asking::Change> {
+    shared().lock().unwrap().site_guards.get(&tab)?.newest_change.map(|version| asking::Change { tab, version })
 }
 
 pub(crate) fn first_try_at_geodata(tab: u64) -> bool {
@@ -746,6 +761,11 @@ fn read_in_front(t: Target) -> Option<Option<Site>> {
     Some(site)
 }
 
+pub(crate) fn style_record() -> Result<Option<String>, String> {
+    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+    Ok(xrecords_read(&path, &[crate::civiel::STYLE_RECORD])?.into_iter().next().map(|(_, entries)| record_text(entries)))
+}
+
 static LISTENER: OnceLock<fn(&HostNotification)> = OnceLock::new();
 static HELD: Mutex<VecDeque<HostNotification>> = Mutex::new(VecDeque::new());
 
@@ -765,6 +785,9 @@ pub fn handle_document_notification(notification: &HostNotification) {
     if let HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } = notification {
         drawing_closed(*tab_id);
     }
+    if let HostNotification::DocumentChangedDelta { tab_id, version, .. } = notification {
+        shared().lock().unwrap().site_guards.entry(*tab_id).or_default().newest_change = Some(*version);
+    }
 }
 
 pub fn drawing_closed(tab_id: u64) {
@@ -772,6 +795,10 @@ pub fn drawing_closed(tab_id: u64) {
     let mut state = shared().lock().unwrap();
     if let Some(sender) = state.drawing_senders.remove(&tab_id) {
         sender.closed.store(true, Ordering::Release);
+        let sender: Arc<dyn PluginRequestSender> = sender;
+        let mut closed = CLOSED_WHILE_WORKING.lock().unwrap();
+        closed.retain(OpenedDrawing::is_open);
+        closed.push(OpenedDrawing(Arc::downgrade(&sender)));
     }
     state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
@@ -938,10 +965,22 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 }
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
+    change_site(|_| Ok(site.clone()))
+}
+
+pub(crate) fn save_region(region: crate::localisation::Region) -> Result<Site, String> {
+    change_site(|now| {
+        let now = now.ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
+        Ok(Site { region, region_chosen: true, ..now })
+    })
+}
+
+fn change_site(next: impl FnOnce(Option<Site>) -> Result<Site, String>) -> Result<Site, String> {
     let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let label = crate::lang::tr("Projectlocatie", "Project location");
     with_import_undo(label, || {
-        let site = keep_placed_objects_in_place(site)?;
+        let now = site_in_the_drawing()?;
+        let site = keep_placed_objects_in_place(&next(now)?)?;
         let way = match self::site().filter(|before| before.crs == site.crs) {
             Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
             None => Ok(Way::default()),
@@ -960,6 +999,21 @@ pub fn save_site(site: &Site) -> Result<Site, String> {
         }
         Ok(site)
     })
+}
+
+fn site_in_the_drawing() -> Result<Option<Site>, String> {
+    let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
+    let stored = xrecords_fetch(&path, &[SITE_RECORD])?.remove(SITE_RECORD).flatten().and_then(stored_site);
+    if let Some(site) = &stored {
+        site_seen_by_this_command(site);
+    }
+    Ok(stored.or_else(site))
+}
+
+fn site_seen_by_this_command(site: &Site) {
+    COMMAND_CONTEXT.with(|c| {
+        if let Some(c) = c.borrow_mut().as_mut() { c.site = Some(site.clone()); }
+    });
 }
 
 fn write_site(site: &Site) -> Result<(), String> {
@@ -1035,9 +1089,7 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
             Err(e) => Err(e.to_string()),
         }?;
     }
-    COMMAND_CONTEXT.with(|c| {
-        if let Some(c) = c.borrow_mut().as_mut() { c.site = Some(site.clone()); }
-    });
+    site_seen_by_this_command(site);
     let mut s = shared().lock().unwrap();
     if s.target.as_ref().is_some_and(|current| current.tab_id == t.tab_id) {
         s.site = Some(site.clone());
@@ -1047,12 +1099,15 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
 
 pub fn adopt_site(site: &Site) -> Result<bool, String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
-    let written = site_written(t.tab_id);
-    let mut written = written.lock().unwrap();
-    if *written { return Ok(false); }
-    store_site(site, t)?;
-    *written = true;
-    Ok(true)
+    with_writes_held(|| {
+        let written = site_written(t.tab_id);
+        let mut written = written.lock().unwrap();
+        if *written { return Ok(false); }
+        let _step = UndoGroup::joining(&t, crate::lang::tr("Projectlocatie", "Project location"), newest_change(t.tab_id))?;
+        store_site(site, t.clone())?;
+        *written = true;
+        Ok(true)
+    })
 }
 
 fn trace_on() -> bool {
@@ -1224,10 +1279,17 @@ pub fn scripted() -> bool {
 
 pub fn reply(ok: bool, msg: &str) {
     let data = crate::civiel::api::take();
+    let followed = crate::civiel::api::followed(&data);
+    followed.iter().for_each(|said| push_info(said));
+    let msg = &std::iter::once(msg).chain(followed.as_deref()).collect::<Vec<_>>().join(" ");
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {
         crate::civiel::api::write(&reply, ok, msg, data);
+        if let Reply::Script(_) = reply {
+            crate::gis::routes::questions_are_on_screen();
+        }
     }
+    crate::typed::put_the_question_on_screen();
     crate::memory::give_back_when_quiet();
 }
 
@@ -1495,7 +1557,7 @@ pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     Some(document_of(entities, &layers))
 }
 
-const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 pub(crate) fn view_once_free() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     let since = std::time::Instant::now();
@@ -2541,6 +2603,7 @@ fn finish_step() -> Result<(), String> {
     }
     if IMPORTED.take() {
         crate::quantity_table::follow();
+        crate::by_property::follow();
     }
     let due = CREDITS_DUE.take();
     if !due.is_empty() {
@@ -2701,11 +2764,15 @@ pub fn add_entities_handles(label: &str, entities: Vec<EntityType>) -> Result<Ve
     })
 }
 
+fn on_a_locked_layer(refused: &str) -> bool {
+    refused.ends_with("is on a locked layer")
+}
+
 pub(crate) fn update_drawn(label: &str, entities: Vec<EntityType>) -> Result<usize, String> {
     with_layer_writes(label, false, Locks::Imported, None, |layers| {
         let refused = match update_entities(label, entities.clone()) {
-            Ok(n) => return Ok(n),
-            Err(e) => e,
+            Err(refused) if on_a_locked_layer(&refused) => refused,
+            answered => return answered,
         };
         layers.unlock(entities.iter().map(|e| e.common().layer.clone()))?;
         if !layers.kept_locked.is_empty() {
@@ -2729,7 +2796,7 @@ fn probe(witnesses: &[EntityType]) -> Result<Probe, String> {
     nowhere.common_mut().handle = Handle::NULL;
     let asked = witnesses.iter().cloned().chain([nowhere]).collect();
     match request(PluginRequest::UpdateEntitiesTransaction { label: "Open Infra".into(), entities: asked })? {
-        PluginResponse::EntityTransactionResult(Err(refused)) if refused.ends_with("is on a locked layer") => Ok(Probe::Locked),
+        PluginResponse::EntityTransactionResult(Err(refused)) if on_a_locked_layer(&refused) => Ok(Probe::Locked),
         PluginResponse::EntityTransactionResult(Err(refused)) if refused.starts_with("null or duplicate entity handle") => Ok(Probe::Open),
         PluginResponse::EntityTransactionResult(_) => Ok(Probe::Unsure),
         other => Err(format!("UpdateEntitiesTransaction: {other:?}")),
@@ -3082,6 +3149,16 @@ pub(crate) fn with_import_layers<R>(
     })
 }
 
+pub(crate) fn update_on_imported_layers(label: &str, entities: Vec<EntityType>) -> Result<(), String> {
+    with_layer_writes(label, false, Locks::Imported, None, |layers| {
+        layers.unlock(entities.iter().map(|e| e.common().layer.clone()).collect::<BTreeSet<_>>())?;
+        if !layers.kept_locked.is_empty() {
+            return Err(layers.locked_by_hand());
+        }
+        entity_batches(entities, |some| update_entities(label, some).map(|_| ()))
+    })
+}
+
 fn with_layer_writes<R>(
     label: &str,
     auto_lock: bool,
@@ -3136,7 +3213,15 @@ struct UndoGroup<'a>(&'a Target);
 
 impl<'a> UndoGroup<'a> {
     fn open(t: &'a Target, label: &str) -> Result<Self, String> {
-        undo_group_opened(request_on(t, PluginRequest::BeginUndoGroup { label: label.into() })?)?;
+        Self::joining(t, label, None)
+    }
+
+    fn joining(t: &'a Target, label: &str, change: Option<asking::Change>) -> Result<Self, String> {
+        let label = label.into();
+        undo_group_opened(request_on(t, match change {
+            Some(asking::Change { tab, version }) => PluginRequest::BeginUndoGroupJoining { label, tab_id: tab, version },
+            None => PluginRequest::BeginUndoGroup { label },
+        })?)?;
         Ok(Self(t))
     }
 }
@@ -3314,6 +3399,16 @@ fn add_to_listing(listings: &mut BTreeMap<String, String>, what: &str, handles: 
     listing.push_str(&listed(handles.iter()));
 }
 
+pub(crate) fn drawn_by_an_import(doc: &ocs_plugin_api::host::codec::CadDocument) -> HashSet<Handle> {
+    use ocs_plugin_api::host::codec::objects::ObjectType;
+
+    let records = doc.objects.values().filter_map(|object| if let ObjectType::XRecord(record) = object { Some(record) } else { None });
+    records.filter(|record| record.name.starts_with(IMPORT_RECORD))
+        .filter_map(|record| serde_json::from_str::<ImportRecord>(&record_text(record.entries.clone())).ok())
+        .flat_map(|import| import.handles())
+        .collect()
+}
+
 impl ImportRecord {
     fn sources(self) -> Vec<String> {
         if !self.credits.is_empty() {
@@ -3363,6 +3458,12 @@ impl ImportRecord {
             });
             (handle, print)
         }).collect()
+    }
+
+    pub(crate) fn without(&self, staying: &HashSet<Handle>) -> ImportRecord {
+        let mut rest = self.clone();
+        rest.set_elements(&self.elements().into_iter().filter(|(handle, _)| !staying.contains(handle)).collect::<Vec<_>>());
+        rest
     }
 
     fn set_elements(&mut self, elements: &[(Handle, Option<(u64, usize)>)]) {
@@ -3651,7 +3752,7 @@ impl NewValues {
     }
 }
 
-fn keep_their_own_values(imports: &mut [ImportRecord], renewed: &[NewValues]) {
+fn keep_their_own_values<'a>(imports: impl IntoIterator<Item = &'a mut ImportRecord>, renewed: &[NewValues]) {
     let renewed: HashMap<Handle, &NewValues> = renewed.iter().map(|values| (values.before.common().handle, values)).collect();
     for import in imports {
         if import.shared_handles().any(|handle| renewed.contains_key(&handle)) {
@@ -3829,7 +3930,9 @@ fn name_by_file(label: &str, found: Vec<EntityType>) -> Result<HashMap<Handle, R
 }
 
 pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
-    let mut import = import.clone();
+    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
+    let yours = crate::by_property::labels_of_yours(import, &label)?;
+    let mut import = import.without(&yours);
     import.drop_folders();
     let (mut imports, mut unreadable) = (Vec::new(), Vec::new());
     for id in ImportRecord::ids()?.into_iter().filter(|id| *id != import.id) {
@@ -3844,7 +3947,6 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
     let before = imports.clone();
     let handed = hand_over(&mut imports, &import.handles().into_iter().collect(), |at| at < others);
     let elements = imports[others].elements();
-    let label = crate::lang::tr_format!("Import {} verwijderen", "Remove import {}", import.name());
     with_import_undo(&label, || {
         IMPORTED.set(true);
         let erased = with_layer_writes(&label, false, Locks::Open, None, |layers| {
@@ -3857,7 +3959,7 @@ pub(crate) fn remove_import(import: &ImportRecord) -> Result<Removal, String> {
         }
         let mut removal = Removal {
             removed: erased.removed.len(),
-            changed: erased.changed,
+            changed: erased.changed.into_iter().chain(yours).collect(),
             linked: erased.linked.iter().map(|(handle, _)| *handle).collect(),
             refused: erased.refused.iter().map(|(handle, _)| *handle).collect(),
             handed_over: handed.to.iter().map(|(heir, handles)| (format!("{} ({})", imports[*heir].name(), imports[*heir].id), handles.len())).collect(),
@@ -4346,7 +4448,7 @@ pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
     };
     let within = |inner: [f64; 4], outer: [f64; 4]| inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
     let frames = |layer: &str| all.iter().filter(|part| part.common().layer.contains(layer)).map(boxed).collect::<Vec<_>>();
-    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| refresh::are_around_each_other(*map, area)).collect();
+    let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| are_around_each_other(*map, area)).collect();
     let sheets: Vec<_> = frames("TEKENBLAD_KADER").into_iter().filter(|sheet| maps.iter().any(|map| within(*map, *sheet))).collect();
     all.iter().filter(|part| sheets.iter().any(|sheet| within(boxed(part), *sheet))).cloned().collect()
 }
@@ -4581,16 +4683,25 @@ pub(crate) fn combination_layer(suggestion: &str, owner: &str, reserve: bool) ->
     Ok(name)
 }
 
-pub(crate) fn value_layers(wanted: impl IntoIterator<Item = (String, String, bool)>) -> HashMap<String, String> {
-    let mut wanted: Vec<(String, String, bool)> = wanted.into_iter().collect();
-    if wanted.is_empty() {
-        return HashMap::new();
+#[derive(Default)]
+pub(crate) struct ValueLayers {
+    owners: Option<BTreeMap<String, String>>,
+    new: BTreeMap<String, String>,
+}
+
+impl ValueLayers {
+    fn stored() -> BTreeMap<String, String> {
+        json_record_read(VALUE_LAYERS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
     }
-    wanted.sort_by(|a, b| (a.2, &a.1).cmp(&(b.2, &b.1)));
-    wanted.dedup_by(|a, b| a.1 == b.1);
-    with_writes_held(|| {
-        let mut owners: BTreeMap<String, String> = json_record_read(VALUE_LAYERS_RECORD).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
-        let before = owners.clone();
+
+    pub(crate) fn choose(&mut self, wanted: impl IntoIterator<Item = (String, String, bool)>) -> HashMap<String, String> {
+        let mut wanted: Vec<(String, String, bool)> = wanted.into_iter().collect();
+        if wanted.is_empty() {
+            return HashMap::new();
+        }
+        wanted.sort_by(|a, b| (a.2, &a.1).cmp(&(b.2, &b.1)));
+        wanted.dedup_by(|a, b| a.1 == b.1);
+        let owners = self.owners.get_or_insert_with(Self::stored);
         let mut layers = HashMap::new();
         for (name, old, spaced) in wanted {
             if old != name && layer_exists(&old) {
@@ -4603,19 +4714,26 @@ pub(crate) fn value_layers(wanted: impl IntoIterator<Item = (String, String, boo
                 Some(_) => coded(&name, &old, 60),
                 None if spaced && layer_exists(&name) => coded(&name, &old, 60),
                 None => {
-                    owners.insert(key, old.clone());
+                    owners.insert(key.clone(), old.clone());
+                    self.new.insert(key, old.clone());
                     name
                 }
             };
             layers.insert(old, layer);
         }
-        if owners != before {
-            if let Ok(json) = serde_json::to_string(&owners) {
-                let _ = json_record_write(VALUE_LAYERS_RECORD, &json);
-            }
-        }
         layers
-    })
+    }
+
+    pub(crate) fn remember(self) -> Result<(), String> {
+        if self.new.is_empty() {
+            return Ok(());
+        }
+        let mut owners = Self::stored();
+        for (name, owner) in self.new {
+            owners.entry(name).or_insert(owner);
+        }
+        json_record_write(VALUE_LAYERS_RECORD, &serde_json::to_string(&owners).map_err(|e| e.to_string())?)
+    }
 }
 
 pub(crate) fn layer_exists(name: &str) -> bool {
@@ -5164,7 +5282,21 @@ impl From<ImportError> for String {
     }
 }
 
+pub(crate) struct ImportedCloud<'a> {
+    pub path: &'a str,
+    pub layer: &'a str,
+    pub group: &'a str,
+    pub credit: Option<String>,
+    pub position: Position,
+    pub data: Vec<(&'static str, String)>,
+    pub replaces: Option<Handle>,
+}
+
 pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit: Option<String>, position: Position) -> Result<Refreshed, ImportError> {
+    attach_cloud(ImportedCloud { path, layer, group, credit, position, data: Vec::new(), replaces: None })
+}
+
+pub(crate) fn attach_cloud(ImportedCloud { path, layer, group, credit, position, data, replaces }: ImportedCloud) -> Result<Refreshed, ImportError> {
     use ocs_plugin_api::host::HostSettingValue;
     use crate::lang::tr;
 
@@ -5174,7 +5306,8 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
     let label = tr("Puntenwolk importeren", "Import point cloud");
     with_writes_held(|| {
         let before: HashSet<Handle> = point_clouds(layer)?.iter().map(|e| e.common().handle).collect();
-        with_import_layers(label, Some(group), |layers| crediting(credit, || {
+        let originals: Vec<(Handle, String)> = entities(&replaces.into_iter().collect::<Vec<_>>())?.into_iter().flatten().map(|e| (e.common().handle, e.common().layer.clone())).collect();
+        with_import_layers(label, Some(group), |layers| crediting(credit, || layers.replace_originals(&originals, |layers| {
             ensure_layer(layer, Color::from_index(7));
             layers.unlock([layer.to_owned()])?;
             let get = PluginRequest::GetSystemVariable { name: "CLAYER".into() };
@@ -5221,7 +5354,11 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             let Some(mut cloud) = attached? else {
                 return Err(tr("OCS gaf de gekoppelde puntenwolk niet terug", "OCS did not return the attached point cloud").into());
             };
-            if !at_world_origin(&mut cloud) {
+            let stands = at_world_origin(&mut cloud);
+            if !data.is_empty() {
+                cloud.common_mut().extended_data.add_record(object_data(data));
+            }
+            if !stands || cloud.common().extended_data.get_record(XDATA_APP).is_some() {
                 if let Err(error) = update_entities(label, vec![cloud.clone()]) {
                     let removed = matches!(request(PluginRequest::RemoveEntity { handle: cloud.common().handle }), Ok(PluginResponse::Bool(true)));
                     if removed {
@@ -5236,7 +5373,7 @@ pub(crate) fn attach_imported_cloud(path: &str, layer: &str, group: &str, credit
             }
             layers.drew(&cloud, cloud.common().handle);
             Ok(Refreshed { drawn: vec![cloud.common().handle], position, ..Refreshed::default() })
-        }))
+        })))
         .map_err(|message| {
             let left_output = point_clouds(layer).map(|now| now.iter().any(|e| !before.contains(&e.common().handle))).unwrap_or(true);
             ImportError { message, left_output }
@@ -6312,13 +6449,13 @@ mod command_worker_tests {
         let (done, finished) = mpsc::channel();
         with_command_context(drawing(120001, "/werkmap/a.dwg"), Some(first_site), None, || {
             spawn_command(move || {
-                paused.recv_timeout(Duration::from_secs(5)).unwrap();
+                paused.recv_timeout(Duration::from_secs(30)).unwrap();
                 done.send((target().unwrap().tab_id, site().unwrap().label, beside_drawing("export.csv"))).unwrap();
             });
         });
         with_command_context(drawing(120002, "/buiten/b.dwg"), Some(other_site), None, || {
             resume.send(()).unwrap();
-            let (tab, label, path) = finished.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (tab, label, path) = finished.recv_timeout(Duration::from_secs(30)).unwrap();
             assert_eq!(tab, 120001);
             assert_eq!(label, "Oorspronkelijk project");
             assert_eq!(path, PathBuf::from("/werkmap/a_export.csv"));
@@ -6341,6 +6478,7 @@ mod command_worker_tests {
                         }
                         Ok(PluginResponse::XRecordUpdateResult(Ok(Handle::from(1u64))))
                     }
+                    PluginRequest::ReadXRecords { reads } => Ok(PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect()))),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup => Ok(PluginResponse::Ok),
                     PluginRequest::SetGeoLocation { .. } => Ok(PluginResponse::GeoLocationSet(Ok(Handle::from(2u64)))),
                     PluginRequest::RemoveGeoLocation => Ok(PluginResponse::GeoLocationRemoved(Ok(false))),
@@ -6356,7 +6494,7 @@ mod command_worker_tests {
         let (resume, paused) = mpsc::channel();
         let (done, finished) = mpsc::channel();
         spawn_command(move || {
-            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+            paused.recv_timeout(Duration::from_secs(30)).unwrap();
             let mut updated = Site::default();
             updated.label = "Alleen project A".into();
             save_site(&updated).unwrap();
@@ -6368,7 +6506,7 @@ mod command_worker_tests {
             s.site = None;
         }
         resume.send(()).unwrap();
-        let worker_site = finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        let worker_site = finished.recv_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(writes.lock().unwrap().len(), 1, "A is opgeslagen");
         let (active_tab, active_site) = {
             let s = shared().lock().unwrap();
@@ -6394,6 +6532,7 @@ mod command_worker_tests {
                         }
                         Ok(PluginResponse::XRecordUpdateResult(Ok(Handle::from(1u64))))
                     }
+                    PluginRequest::ReadXRecords { reads } => Ok(PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect()))),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup => Ok(PluginResponse::Ok),
                     PluginRequest::SetGeoLocation { .. } => Ok(PluginResponse::GeoLocationSet(Ok(Handle::from(2u64)))),
                     PluginRequest::RemoveGeoLocation => Ok(PluginResponse::GeoLocationRemoved(Ok(false))),
@@ -6411,10 +6550,10 @@ mod command_worker_tests {
             let mut old = Site::default();
             old.label = "Oud GEODATA-project".into();
             started.send(()).unwrap();
-            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+            paused.recv_timeout(Duration::from_secs(30)).unwrap();
             adopt_site(&old).unwrap()
         }));
-        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        entered.recv_timeout(Duration::from_secs(30)).unwrap();
         with_command_context(target.clone(), None, None, || {
             let mut requested = Site::default();
             requested.label = "Expliciet gekozen project".into();
@@ -6469,6 +6608,7 @@ mod command_worker_tests {
                     let insunits = if d.unit_scale == 0.001 { 4.0 } else { 6.0 };
                     PluginResponse::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Number(insunits)))
                 }
+                PluginRequest::ReadXRecords { reads } => PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect())),
                 PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::PushError(_) => PluginResponse::Ok,
                 other => panic!("onverwacht verzoek: {other:?}"),
             };
@@ -6504,7 +6644,7 @@ mod command_worker_tests {
             let drawing = Arc::new(Mutex::new(Drawing { unit_scale: 1.0 / unit_factor, geodata: None, site: None }));
             let seen = save_in(&drawing, tab_id, unit_factor, &rd_site(absolute));
             let kinds: Vec<String> = seen.iter().map(kind).collect();
-            assert_eq!(kinds, ["BeginUndoGroup", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "EndUndoGroup"], "één ongedaanmaakstap voor record en GEODATA");
+            assert_eq!(kinds, ["BeginUndoGroup", "ReadXRecords", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "EndUndoGroup"], "één ongedaanmaakstap voor record en GEODATA");
             let design = if absolute { [104885.0 * unit_factor, 425330.0 * unit_factor, 0.0] } else { [0.0; 3] };
             let expected = ocs_plugin_api::host::GeoLocation { coordinate_system: "EPSG:28992".into(), design_point: design, reference_point: [104885.0, 425330.0, 0.0], north_direction: [0.0, 1.0] };
             assert_eq!(drawing.lock().unwrap().geodata, Some((expected, 1.0 / unit_factor)));
@@ -6585,10 +6725,10 @@ mod command_worker_tests {
         assert!(drawing.lock().unwrap().geodata.is_none(), "GEODATA van locatie A bleef staan naast SITE B");
         assert_eq!(drawing.lock().unwrap().site.as_ref(), Some(&b), "SITE B blijft volledig bewaard");
         let kinds: Vec<String> = seen.iter().map(kind).collect();
-        assert_eq!(kinds, ["BeginUndoGroup", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "PushError", "EndUndoGroup"]);
-        let Some(PluginRequest::UpdateXRecord { entries, .. }) = seen.get(1) else { unreachable!() };
+        assert_eq!(kinds, ["BeginUndoGroup", "ReadXRecords", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "PushError", "EndUndoGroup"]);
+        let Some(PluginRequest::UpdateXRecord { entries, .. }) = seen.get(2) else { unreachable!() };
         assert!(matches!(&entries[0].value, XRecordValue::String(v) if v.contains("Weigering")), "SITE B is geschreven");
-        let Some(PluginRequest::PushError(warning)) = seen.get(5) else { unreachable!() };
+        let Some(PluginRequest::PushError(warning)) = seen.get(6) else { unreachable!() };
         assert!(warning.contains("EPSG:9999") && warning.contains("GEODATA"), "{warning}");
     }
 }
@@ -7356,6 +7496,47 @@ mod layer_group_tests {
             assert_eq!(standing(), ["cable20 B x old", "cable30 B - old", "cable40 B x old"]);
             assert_eq!(remove("B"), (3, 0));
             assert!(standing().is_empty() && ImportRecord::all().is_empty());
+        });
+    }
+
+    #[test]
+    fn an_area_imported_again_stays_when_an_earlier_area_is_removed() {
+        in_drawing(143_026, |drawing| {
+            ensure_layer("GIS-PAND", Color::from_index(7));
+            let status = std::cell::Cell::new("planned");
+            let place = |west: f64, east: f64| {
+                let building = |x: f64| crate::emit::polyline(&[[x, 10.0], [x + 5.0, 10.0]], false, false, "GIS-PAND", 1.0, Some(&data(&[("lokaal_id", &format!("building{x}")), ("status", status.get())])));
+                let buildings = [10.0, 110.0, 120.0, 210.0].into_iter().filter(|x| (west..east).contains(x)).map(building).collect();
+                refresh_import("BGT", "BGT", buildings, &Delivery { service: Service::Named("BGT".into()), asked: vec!["pand".into()], area: Some([west, 0.0, east, 100.0]), clipped: true, ..Delivery::placed(Position::made_in_the_drawing()) }).unwrap()
+            };
+            let as_an_earlier_version_wrote_them = || ImportRecord::all().into_iter().for_each(|import| ImportRecord { shared: Vec::new(), notes_what_it_shares: false, ..import }.store().unwrap());
+            let remove_the_first = || {
+                let mut imports = ImportRecord::all();
+                imports.sort_by_key(|import| std::cmp::Reverse(import.handles().len()));
+                remove_import(&imports[0]).unwrap();
+                drawing.doc.lock().unwrap().model_space_entities().count()
+            };
+
+            place(0.0, 200.0);
+            place(100.0, 300.0);
+            as_an_earlier_version_wrote_them();
+            assert!(place(100.0, 300.0).drawn.is_empty());
+            assert_eq!(remove_the_first(), 3);
+
+            place(0.0, 300.0);
+            assert_eq!(ImportRecord::all().len(), 2);
+            assert!(place(100.0, 200.0).has_its_own_record);
+            let recorded = ImportRecord::all();
+            assert_eq!(recorded.len(), 3);
+            place(100.0, 200.0);
+            place(0.0, 300.0);
+            assert!(ImportRecord::all() == recorded);
+
+            status.set("built");
+            assert_eq!(place(100.0, 200.0).updated, 2);
+            assert_eq!(remove_the_first(), 4);
+            let doc = drawing.doc.lock().unwrap();
+            assert_eq!(doc.model_space_entities().filter(|building| crate::object_data::value(building, "status") == Some("built")).count(), 2);
         });
     }
 

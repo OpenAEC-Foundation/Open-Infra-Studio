@@ -815,6 +815,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chrono-tz"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
+dependencies = [
+ "chrono",
+ "phf 0.12.1",
+]
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2298,18 +2308,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "las-crs"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0da1450a8f1fc97ceb3ac4d07d64dd192b8a630c443b92a60ae8a838677e84f"
-dependencies = [
- "byteorder",
- "las",
- "log",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "laz"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3037,11 +3035,12 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "open-infra"
-version = "2026.53.0"
+version = "2026.53.1"
 dependencies = [
  "bincode",
  "bytes",
  "chrono",
+ "chrono-tz",
  "delaunator",
  "e57",
  "earcutr 0.4.3",
@@ -3053,7 +3052,6 @@ dependencies = [
  "hex",
  "image",
  "las",
- "las-crs",
  "laz",
  "lerc-rs",
  "nlcspp",
@@ -3087,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-civiel"
-version = "2026.53.0"
+version = "2026.53.1"
 dependencies = [
  "ocs_plugin_api",
  "open-infra",
@@ -3096,7 +3094,7 @@ dependencies = [
 
 [[package]]
 name = "open-infra-gis"
-version = "2026.53.0"
+version = "2026.53.1"
 dependencies = [
  "open-infra",
 ]
@@ -3257,6 +3255,15 @@ dependencies = [
 
 [[package]]
 name = "phf"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
+dependencies = [
+ "phf_shared 0.12.1",
+]
+
+[[package]]
+name = "phf"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
@@ -3294,6 +3301,15 @@ name = "phf_shared"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
 dependencies = [
  "siphasher",
 ]

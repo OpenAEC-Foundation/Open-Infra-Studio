@@ -68,8 +68,8 @@ pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Opt
         }
     }
     let data = files::read_in(path, None, files::Source { chosen: crs, fallback: Some(&site.crs) })?;
-    if let (None, None, Some(name)) = (crs, survey, &data.unread_crs) {
-        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code", files::unread_warning(data.format, name), tr("en geef het mee", "and give it"), path.display()));
+    if let (None, None, Some(said)) = (crs, survey, &data.unread_crs) {
+        return Err(format!("{} {}: GIS_FILE_IMPORT \"{}\" EPSG:code.{}", files::unread_warning(data.format, said), tr("en geef het mee", "and give it"), path.display(), said.if_it_is_the_project(Some(&format!("GIS_FILE_IMPORT \"{}\"", path.display())), &site.crs)));
     }
     let opt = FileOptions::for_file(path, &data, site, crs);
     if let Some(description) = survey {
@@ -116,10 +116,11 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     let group = bridge::file_source(Path::new(source));
     let names = generated.then(|| bridge::ImportNames::read(&group, None)).transpose()?;
     let mut resolved = HashMap::<String, String>::new();
-    let renamed = if spaced_base { Default::default() } else { distinct_value_layers(typed, &old_base, opt.split_by.as_deref(), data) };
+    let mut value_layers = bridge::ValueLayers::default();
+    let renamed = if spaced_base { Default::default() } else { distinct_value_layers(&mut value_layers, typed, &old_base, opt.split_by.as_deref(), data) };
     let text_h = opt.text_m * f;
     let table_layers = if opt.per_table { table_layers(&opt.layer, &data.layers) } else { HashMap::new() };
-    let table_value_layers = table_value_layers(data, opt.split_by.as_deref(), &table_layers);
+    let table_value_layers = table_value_layers(&mut value_layers, data, opt.split_by.as_deref(), &table_layers);
     let overlong = overlong_value_layers(typed, &old_base, data.features.iter().filter_map(|feat| value_of(feat, opt.split_by.as_deref())).collect());
     let mut layers: Vec<String> = Vec::new();
     let mut chosen: Vec<(String, String)> = Vec::new();
@@ -202,6 +203,7 @@ pub fn place(site: &Site, data: &FileData, opt: &FileOptions, source: &str, prog
     }
     let label = format!("GIS {source}");
     let refreshed = bridge::credited(&label, [source.to_owned()], || {
+        value_layers.remember()?;
         for l in &layers {
             bridge::ensure_layer(l, Color::from_index(opt.aci));
         }
@@ -241,7 +243,7 @@ fn table_layer(feat: &vector::Feature, split_by: Option<&str>, table_layers: &Ha
     })
 }
 
-fn table_value_layers(data: &FileData, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> HashMap<(String, String), String> {
+fn table_value_layers(chosen: &mut bridge::ValueLayers, data: &FileData, split_by: Option<&str>, table_layers: &HashMap<String, String>) -> HashMap<(String, String), String> {
     let mut values: BTreeMap<&String, BTreeSet<String>> = BTreeMap::new();
     for feat in &data.features {
         if let (Some(base), Some(value)) = (feat.table.as_ref().and_then(|t| table_layers.get(t)), value_of(feat, split_by)) {
@@ -262,7 +264,7 @@ fn table_value_layers(data: &FileData, split_by: Option<&str>, table_layers: &Ha
             }
         }
     }
-    let layers = bridge::value_layers(fitting.iter().map(|(base, value)| (emit::value_layer_name(base, value), owner(base, value), false)));
+    let layers = chosen.choose(fitting.iter().map(|(base, value)| (emit::value_layer_name(base, value), owner(base, value), false)));
     out.extend(fitting.into_iter().filter_map(|(base, value)| Some((layers.get(&owner(&base, &value))?.clone(), base, value))).map(|(layer, base, value)| ((base, value), layer)));
     out
 }
@@ -634,7 +636,7 @@ fn ensure_export_layer(name: &str, style: Option<&LayerStyle>) {
     }
 }
 
-fn distinct_value_layers(base: &str, old_base: &str, split_by: Option<&str>, data: &FileData) -> std::collections::HashMap<String, String> {
+fn distinct_value_layers(chosen: &mut bridge::ValueLayers, base: &str, old_base: &str, split_by: Option<&str>, data: &FileData) -> std::collections::HashMap<String, String> {
     let Some(key) = split_by else { return Default::default() };
     let values: std::collections::BTreeSet<String> = data
         .features
@@ -643,7 +645,7 @@ fn distinct_value_layers(base: &str, old_base: &str, split_by: Option<&str>, dat
         .filter_map(emit::attribute_text)
         .filter(|value| value.contains(|c: char| c.is_whitespace() || c == '_'))
         .collect();
-    bridge::value_layers(values.into_iter().map(|value| {
+    chosen.choose(values.into_iter().map(|value| {
         let spaced = value.contains(char::is_whitespace);
         (emit::value_layer_name(base, &value), emit::spaced_layer_name(old_base, &value), spaced)
     }))

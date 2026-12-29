@@ -8,9 +8,14 @@ pub use crate::datum::epsg;
 use crate::datum::Datum;
 use crate::gis::crs;
 use crate::lang::tr;
-use crate::sources::apart;
+use crate::sources::reader::ReadFrom;
+use crate::sources::{apart, own_file};
+use crate::sources::techniques::located::patterned;
+use crate::things::moment::{self, DateFrom};
+use crate::things::units::fifteen_digits;
 use crate::things::record::{Reason, Status};
-use crate::things::kinds::{self, Kind, Kinds, Quantity, Shape, Unit, ValueType};
+use crate::things::kinds::{self, Kind, Kinds, Property, Quantity, Shape, ValueType};
+use crate::things::units::Unit;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -289,13 +294,20 @@ pub struct Tiles {
     pub index: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub areas: BTreeMap<String, [f64; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edition: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub otherwise: Vec<OtherEdition>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OtherEdition {
+    pub name: String,
+    pub url: String,
 }
 
 pub const NEWEST: &str = "{newest}";
-
-pub fn names_a_side(url: &str) -> bool {
-    ["{west", "{south", "{east", "{north"].iter().any(|side| url.contains(side))
-}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -306,26 +318,32 @@ pub struct Catalogue {
     pub extent: Option<String>,
 }
 
-fn in_a_file() -> String {
-    "file".to_owned()
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Sheets {
-    pub link: String,
+pub struct Step {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sheet_crs: Option<FieldMap<String>>,
-    #[serde(default = "in_a_file")]
-    pub technique: String,
+    pub ask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technique: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crs: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<String>,
+    #[serde(default, rename = "where", skip_serializing_if = "Vec::is_empty")]
+    pub only: Vec<Filter>,
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_crs: Option<FieldMap<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub filter: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -345,30 +363,6 @@ pub struct AnswerParts {
     pub total: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_is_capped: Option<String>,
-}
-
-impl Sheets {
-    pub fn index_of(&self, form: &Form) -> Form {
-        Form {
-            technique: self.technique.clone(),
-            layers: if self.layers.is_empty() { vec![Layer::default()] } else { self.layers.iter().map(|name| Layer { name: name.clone(), ..Layer::default() }).collect() },
-            filter: self.filter.clone(),
-            crs: self.crs.clone(),
-            request_crs: None,
-            axis_order: AxisOrder::Auto,
-            delivery: Delivery::Objects,
-            limits: Limits { max_pixels: None, ..form.limits.clone() },
-            alternatives: Vec::new(),
-            meaning: None,
-            tiles: None,
-            sheets: None,
-            answer: None,
-            catalogue: None,
-            encoding: None,
-            cell: None,
-            ..form.clone()
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -520,6 +514,13 @@ pub enum Axis {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum Sign {
+    Same,
+    Opposite,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum Direction {
     Ccw,
     Cw,
@@ -590,11 +591,11 @@ pub enum Where {
 pub type Wheres = BTreeMap<String, Where>;
 
 pub fn all_hold(wheres: &Wheres, mut field: impl FnMut(&str) -> Value) -> bool {
-    use crate::sources::meaning::{same_or_both_empty, written};
+    use crate::sources::meaning::{same_or_both_empty, bare_number};
     wheres.iter().all(|(name, holds)| {
         let found = field(name);
         match holds {
-            Where::Between([from, to]) => written(&found, None).is_some_and(|(v, _)| (*from..=*to).contains(&v)),
+            Where::Between([from, to]) => bare_number(&found).is_some_and(|v| (*from..=*to).contains(&v)),
             Where::OneOf(words) => words.iter().any(|w| same_or_both_empty(&Value::from(w.clone()), &found)),
         }
     })
@@ -659,6 +660,18 @@ pub struct PropertySource {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub uri_term: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<DateFrom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_in: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around_1970: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign: Option<Sign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zero: Option<Zero>,
@@ -701,6 +714,14 @@ impl Decimal {
 }
 
 impl PropertySource {
+    pub fn is_packed(&self) -> bool {
+        self.scale.is_some() || self.offset.is_some()
+    }
+
+    pub fn unpacked(&self, count: f64) -> f64 {
+        if self.is_packed() { fifteen_digits(count * self.scale.unwrap_or(1.0) + self.offset.unwrap_or(0.0)) } else { count }
+    }
+
     pub fn fields(&self) -> BTreeSet<String> {
         let mut fields: BTreeSet<String> = self.from.iter().chain(&self.datum_field).cloned().collect();
         if let Some(template) = &self.template {
@@ -1004,8 +1025,14 @@ impl Measured {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place<'a> {
     Layer,
+    Owner,
+    Sample,
     Field(&'a str),
     Page(&'a str),
+}
+
+pub fn is_about_writing_a_date(claim: &str) -> bool {
+    claim.starts_with("properties.") && claim.ends_with(".date")
 }
 
 impl Evidence {
@@ -1024,6 +1051,8 @@ impl Evidence {
         let at = self.at.trim();
         match at.split_once(' ').map(|(a, b)| (a, b.trim())) {
             None if at == "layer" => Some(Place::Layer),
+            None if at == "owner" => Some(Place::Owner),
+            None if at == "sample" => Some(Place::Sample),
             Some(("field", name)) if !name.is_empty() => Some(Place::Field(name)),
             Some(("page", url)) if url.starts_with("https://") || url.starts_with("http://") => Some(Place::Page(url)),
             _ => None,
@@ -1078,8 +1107,20 @@ impl Meaning {
             if self.evidence.contains_key(&format!("properties.{name}.defined")) {
                 claims.push(format!("properties.{name}.defined"));
             }
-            if source.unit.is_some() && source.from.is_some() {
+            if source.unit.is_some() && (source.from.is_some() || source.sign.is_some()) {
                 claims.push(format!("properties.{name}.unit"));
+            }
+            if source.sign.is_some() {
+                claims.push(format!("properties.{name}.sign"));
+            }
+            if source.date.as_ref().is_some_and(|date| *date != DateFrom::Iso) {
+                claims.push(format!("properties.{name}.date"));
+            }
+            if self.evidence.contains_key(&format!("properties.{name}.day_in")) {
+                claims.push(format!("properties.{name}.day_in"));
+            }
+            if source.is_packed() {
+                claims.push(format!("properties.{name}.scale"));
             }
             if source.datum.is_some() || source.datum_field.is_some() {
                 claims.push(format!("properties.{name}.datum"));
@@ -1205,7 +1246,7 @@ impl Meaning {
 
     pub fn property_unproven(&self, unproven: &BTreeSet<String>, name: &str) -> bool {
         let behind = self.series_of_property(name).and_then(|name| Some(series_claims(name, self.series.get(name)?)));
-        ["", ".unit", ".datum"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
+        ["", ".unit", ".datum", ".sign", ".date", ".day_in", ".scale"].iter().any(|part| unproven.contains(&format!("properties.{name}{part}"))) || behind.into_iter().flatten().any(|claim| unproven.contains(&claim))
     }
 }
 
@@ -1378,10 +1419,14 @@ pub struct Form {
     pub terms: Option<Terms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_answered_by: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_file: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<Key>,
     pub technique: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follows: Vec<String>,
     #[serde(default)]
     pub layers: Vec<Layer>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1398,8 +1443,8 @@ pub struct Form {
     pub tiles: Option<Tiles>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalogue: Option<Catalogue>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sheets: Option<Sheets>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub find: Vec<Step>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<AnswerParts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1423,6 +1468,8 @@ pub struct Form {
     pub kinds: Kinds,
     #[serde(skip)]
     pub reading: u32,
+    #[serde(skip)]
+    pub read_from: ReadFrom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1471,7 +1518,7 @@ fn written_datum() -> &'static str {
     )
 }
 
-fn horizontal(code: &str) -> bool {
+pub(super) fn horizontal(code: &str) -> bool {
     code == "CRS:84" || epsg(code).is_some()
 }
 
@@ -1513,7 +1560,7 @@ pub fn folder_and_file(url: &str) -> (&str, &str) {
 
 impl Form {
     pub fn is_a_grid_of_files(&self) -> bool {
-        ["cog", "file"].contains(&self.technique.as_str()) && names_a_side(&self.url)
+        self.find.is_empty() && ["cog", "file", "points"].contains(&self.technique.as_str()) && patterned(&self.url)
     }
 
     pub fn names_come_from_a_list(&self) -> bool {
@@ -1522,6 +1569,22 @@ impl Form {
 
     pub fn named_origins(&self) -> Vec<String> {
         std::iter::once(&self.url).chain(self.key.iter().flat_map(|k| &k.origins)).filter_map(|address| crate::gis::http::origin(address)).collect()
+    }
+
+    pub fn named_addresses(&self) -> Vec<String> {
+        let layers = self.layers.iter().filter_map(|layer| layer.meaning.as_ref()).chain(&self.meaning);
+        let series = layers.flat_map(|meaning| meaning.series.values()).flat_map(|series| series.addresses.iter().chain(&series.origin));
+        let editions = self.alternatives.iter().flat_map(|edition| edition.url.iter().chain(edition.tiles.iter().filter_map(|tiles| tiles.index.as_ref())));
+        let index = self.tiles.iter().filter_map(|tiles| tiles.index.as_ref());
+        let key = self.key.iter().flat_map(|key| &key.origins);
+        let asked = self.find.iter().filter_map(|step| step.ask.as_ref());
+        let updated = self.updated.iter().map(|updated| &updated.at);
+        let otherwise = self.tiles.iter().flat_map(|tiles| &tiles.otherwise).map(|other| &other.url);
+        std::iter::once(&self.url).chain(asked).chain(editions).chain(index).chain(series).chain(key).chain(updated).chain(otherwise).cloned().collect()
+    }
+
+    fn may_follow(&self, start: &str) -> bool {
+        crate::gis::routes::is_a_start(start) && (start.starts_with("https://") || self.url.starts_with("http://"))
     }
 
     fn kinds_named(&self) -> impl Iterator<Item = &String> {
@@ -1723,8 +1786,12 @@ impl Form {
         self.terms.as_ref().is_some_and(|t| t.copies == Allowed::Yes)
     }
 
+    pub fn read_at(self, path: &std::path::Path) -> Form {
+        Form { read_from: ReadFrom::FormFile(path.to_owned()), ..self }
+    }
+
     pub fn terms_note(&self) -> Option<String> {
-        if self.answered_for().is_some() {
+        if self.own_file || self.answered_for().is_some() {
             return None;
         }
         let judge = tr("of je hem mag gebruiken, beoordeel je zelf", "whether you may use it is yours to judge");
@@ -1894,7 +1961,7 @@ impl Form {
                 }
             }
         }
-        if self.attribution.trim().is_empty() {
+        if self.attribution.trim().is_empty() && !self.own_file {
             p.add("attribution", tr("leeg", "empty"), tr("de bronvermelding zoals de leverancier die vraagt", "the credit line the supplier asks for"));
         }
         if self.credit().contains(['{', '}']) {
@@ -1908,12 +1975,17 @@ impl Form {
         if crate::sources::techniques::find(&self.technique).is_err() {
             p.add("technique", format!("«{}»", self.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
         }
-        if !(self.url.starts_with("https://") || self.url.starts_with("http://")) {
-            p.add("url", format!("«{}»", self.url), tr("het adres van de dienst, met https://", "the service's address, with https://"));
+        let is_a_file_here = own_file::is_name(&self.url) && own_file::TECHNIQUES.contains(&self.technique.as_str());
+        if !(self.url.starts_with("https://") || self.url.starts_with("http://") || is_a_file_here) {
+            p.add("url", format!("«{}»", self.url), format!("{} ({}): {}", tr("het adres van de dienst, met https://, of voor een eigen bestand", "the service's address, with https://, or for a file of your own"), own_file::TECHNIQUES.join(", "),
+                tr("alleen zijn naam, zoals bomen.geojson; het ligt naast het formulier of je wijst het aan met GIS_FORM_FILE", "its name only, such as trees.geojson; it lies beside the form or you point at it with GIS_FORM_FILE")));
+        }
+        if self.own_file && !is_a_file_here {
+            p.add("own_file", "true", tr("alleen als url de naam van een eigen bestand is; van een dienst lees je de voorwaarden (terms)", "only when url is the name of a file of your own; of a service you read the terms"));
         }
         if let Some(Coverage { bbox: [w, s, e, n] }) = &self.coverage {
-            if !(-180.0..=180.0).contains(w) || !(-180.0..=180.0).contains(e) || !(-90.0..=90.0).contains(s) || !(-90.0..=90.0).contains(n) || s >= n {
-                p.add("coverage.box", format!("[{w}, {s}, {e}, {n}]"), tr("[west, zuid, oost, noord] in graden WGS 84", "[west, south, east, north] in degrees WGS 84"));
+            if !(-180.0..=180.0).contains(w) || !(-180.0..=180.0).contains(e) || !(-90.0..=90.0).contains(s) || !(-90.0..=90.0).contains(n) || s >= n || w > e && w - e < 180.0 {
+                p.add("coverage.box", format!("[{w}, {s}, {e}, {n}]"), tr("[west, zuid, oost, noord] in graden WGS 84; west is alleen groter dan oost als het vak over de 180°-lijn loopt, zoals [177, -40, -177, -29]", "[west, south, east, north] in degrees WGS 84; west is larger than east only when the box runs over the 180° line, such as [177, -40, -177, -29]"));
             }
         }
         let country = |c: &String| c == WORLD || (c.len() == 2 && c.bytes().all(|b| b.is_ascii_uppercase()));
@@ -1921,11 +1993,25 @@ impl Form {
             p.add("countries", format!("«{wrong}»"), tr("landcodes van twee hoofdletters (ISO 3166-1), of world", "two-letter country codes in capitals (ISO 3166-1), or world"));
         }
         self.check_alternatives(&mut p);
+        let of_the_layers = self.layers.iter().enumerate().filter_map(|(at, layer)| Some((format!("layers[{at}].meaning"), layer.meaning.as_ref()?)));
+        for (at, meaning) in self.meaning.iter().map(|meaning| ("meaning".to_owned(), meaning)).chain(of_the_layers) {
+            for (claim, _) in meaning.evidence.iter().filter(|(claim, evidence)| evidence.place() == Some(Place::Sample) && !is_about_writing_a_date(claim)) {
+                p.add(format!("{at}.evidence.{claim}.at"), "sample", tr("alleen voor properties.<naam>.date: hoe een datum geschreven is, kan het voorbeeld zelf laten zien; voor de rest de woorden van de leverancier: layer, field <naam> of page <https://…>", "only for properties.<name>.date: the sample itself can show how a date is written; for the rest the supplier's words: layer, field <name> or page <https://…>"));
+            }
+            if !self.own_file {
+                for (claim, _) in meaning.evidence.iter().filter(|(_, evidence)| evidence.place() == Some(Place::Owner)) {
+                    p.add(format!("{at}.evidence.{claim}.at"), "owner", tr("alleen bij een eigen bestand (own_file: true); anders de woorden van de leverancier: layer, field <naam> of page <https://…>", "only with a file of your own (own_file: true); otherwise the supplier's words: layer, field <name> or page <https://…>"));
+                }
+            }
+        }
         if self.key.as_ref().is_some_and(|k| !named(&k.name)) {
             p.add("key.name", tr("leeg", "empty"), tr("de naam van de parameter of header die de sleutel draagt", "the name of the parameter or header that carries the key"));
         }
         for origin in self.key.iter().flat_map(|k| &k.origins).filter(|o| crate::gis::http::origin(o).is_none()) {
             p.add("key.origins", format!("«{origin}»"), tr("een adres met https://, waarvan de host ook de sleutel krijgt", "an address with https://, whose host also receives the key"));
+        }
+        for start in self.follows.iter().filter(|start| !self.may_follow(start)) {
+            p.add("follows", format!("«{start}»"), tr("het begin van een adres met https:// waar de bron zelf naar doorstuurt, zoals https://opslag.voorbeeld/gegevens/; van een host die velen delen ook de eerste map", "the start of an address with https:// that the source itself leads on to, such as https://storage.example/data/; at a host that many share, its first folder too"));
         }
         for (at, code) in [("crs", &self.crs), ("request_crs", &self.request_crs)] {
             if let Some(code) = code.as_ref().filter(|c| !horizontal(c)) {
@@ -1946,22 +2032,11 @@ impl Form {
         } else if self.answer.is_some() {
             p.add("answer", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), format!("{} {}", tr("alleen bij techniek", "only with technique"), crate::sources::techniques::AREA_IN_ADDRESS));
         }
-        if let Some(sheets) = &self.sheets {
-            if !["cog", "file"].contains(&self.technique.as_str()) || self.tiles.is_some() {
-                p.add("sheets", format!("{} «{}»", tr("bij techniek", "with technique"), self.technique), tr("alleen bij techniek cog (hoogtes) of file (objecten), zonder tiles; url is dan het adres van de index", "only with technique cog (heights) or file (objects), without tiles; url is then the address of the index"));
-            }
-            if sheets.link.trim().is_empty() {
-                p.add("sheets.link", tr("leeg", "empty"), tr("het veld van de index met het adres van een blad, of een adres met {veld} erin", "the field of the index that holds the address of a sheet, or an address with {field} in it"));
-            }
-            if crate::sources::techniques::find(&sheets.technique).is_err() {
-                p.add("sheets.technique", format!("«{}»", sheets.technique), format!("{} {}", tr("één van", "one of"), crate::sources::techniques::names().join(", ")));
-            }
-            if let Some(wrong) = sheets.sheet_crs.iter().flat_map(|s| s.map.values()).find(|c| !horizontal(c)) {
-                p.add("sheets.sheet_crs", format!("«{wrong}»"), "EPSG:nnnn");
-            }
-            if sheets.crs.as_ref().is_some_and(|c| !horizontal(c)) {
-                p.add("sheets.crs", format!("{:?}", sheets.crs), "EPSG:nnnn");
-            }
+        if (self.delivery == Delivery::Points) != (self.technique == crate::sources::techniques::POINTS) {
+            p.add("delivery", format!("«{}» {} «{}»", words(&[self.delivery]), tr("bij techniek", "with technique"), self.technique), tr("delivery points hoort bij techniek points, en andersom", "delivery points belongs with technique points, and the other way round"));
+        }
+        if !self.find.is_empty() {
+            p.0.extend(crate::sources::find::faults(self));
         }
         let (folder, file) = folder_and_file(&self.url);
         if self.url.contains(NEWEST) && (self.technique != "file" || !file.contains(NEWEST) || folder.contains(NEWEST)) || self.technique == "file" && folder.contains('*') {
@@ -1979,8 +2054,15 @@ impl Form {
             if !tiles.areas.is_empty() && (self.technique != "file" || !self.url.contains('*') || !tiles.areas.values().all(boxes)) {
                 p.add("tiles.areas", format!("{:?}", tiles.areas), tr("bij techniek file: per tekst die op de plek van * in url staat, het gebied van dat bestand als [west, zuid, oost, noord] in graden", "with technique file: for each text that stands at the * in url, the area of that file as [west, south, east, north] in degrees"));
             }
+            let is_one_of_many = patterned;
+            if !tiles.otherwise.is_empty() && (self.technique != "points" || !is_one_of_many(&self.url) || tiles.otherwise.iter().any(|other| !named(&other.name) || !is_one_of_many(&other.url))) {
+                p.add("tiles.otherwise", format!("{:?}", tiles.otherwise), tr("bij techniek points met {west} en {south} in url: [{\"name\": <de naam van een oudere uitgave>, \"url\": <haar adres, met dezelfde {west} en {south}>}], voor een plek waar url geen bestand heeft", "with technique points and {west} and {south} in url: [{\"name\": <the name of an older edition>, \"url\": <its address, with the same {west} and {south}>}], for a place where url has no file"));
+            }
+            if tiles.edition.as_ref().is_some_and(|edition| self.technique != "points" || !named(edition)) {
+                p.add("tiles.edition", format!("{:?}", tiles.edition), tr("bij techniek points: de naam van de uitgave die url geeft", "with technique points: the name of the edition url gives"));
+            }
             if tiles.origin.is_some_and(|o| !self.is_a_grid_of_files() || !o.iter().all(|v| v.is_finite())) {
-                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog of file met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog or file and {west} and {south} in url"));
+                p.add("tiles.origin", format!("{:?}", tiles.origin), tr("[x, y] van een hoek van één van de bestanden, bij techniek cog, file of points met {west} en {south} in url", "[x, y] of a corner of one of the files, with technique cog, file or points and {west} and {south} in url"));
             }
             if tiles.min_zoom.zip(tiles.max_zoom).is_some_and(|(lo, hi)| lo > hi) || tiles.size == Some(0) {
                 p.add("tiles", tr("min_zoom boven max_zoom of tegelgrootte 0", "min_zoom above max_zoom or tile size 0"), tr("min_zoom tot max_zoom en een tegelgrootte boven 0", "min_zoom up to max_zoom and a tile size above 0"));
@@ -2022,7 +2104,8 @@ impl Form {
             match (self.delivery, self.meaning(&layer.name)) {
                 (Delivery::Objects, Some(meaning)) => check_objects(&at, meaning, &self.kinds, known, &mut p),
                 (Delivery::Heights, Some(meaning)) => check_heights(&at, meaning, &mut p),
-                (Delivery::Image, None) | (Delivery::Points, _) => {}
+                (Delivery::Points, Some(meaning)) => check_points(&at, meaning, &mut p),
+                (Delivery::Image, None) => {}
                 (Delivery::Image, Some(meaning)) if meaning.position.is_some() && *meaning == (Meaning { position: meaning.position.clone(), evidence: meaning.evidence.clone(), ..Meaning::default() }) => check_claims(&at, meaning, &mut p),
                 (Delivery::Image, Some(_)) => p.add(at, tr("een betekenis bij een beeld", "a meaning with an image"), tr("alleen meaning.position met zijn bewijs: een beeld heeft geen velden", "only meaning.position with its evidence: an image has no fields")),
                 (_, None) => p.add(at, tr("ontbreekt", "missing"), tr("de betekenis: kind, identifier, status en properties", "the meaning: kind, identifier, status and properties")),
@@ -2251,7 +2334,7 @@ fn check_objects(at: &str, meaning: &Meaning, kinds: &Kinds, known: &Kinds, p: &
         for (name, source) in &meaning.properties {
             let here = format!("{at}.properties.{name}");
             match kind.property(name) {
-                Some(property) => check_source(&here, property.quantity, property.value_type(), &property.terms, source, Some(kind.shape), p),
+                Some(property) => check_source(&here, property, source, Some(kind.shape), p),
                 None => p.add(here, format!("{} {}", kind.id(), tr("kent deze eigenschap niet", "has no such property")), format!("{} {}", tr("één van", "one of"), kind.properties.keys().cloned().collect::<Vec<_>>().join(", "))),
             }
         }
@@ -2358,7 +2441,26 @@ fn check_heights(at: &str, meaning: &Meaning, p: &mut Problems) {
     if meaning.accuracy.as_ref().is_some_and(|a| [a.vertical, a.horizontal].iter().flatten().any(|v| !(v.is_finite() && *v >= 0.0)) || a.vertical.is_none() && a.horizontal.is_none()) {
         p.add(format!("{at}.accuracy"), format!("{:?}", meaning.accuracy), tr("vertical en/of horizontal in meters, 0 of meer", "vertical and/or horizontal in metres, 0 or more"));
     }
-    check_source(&format!("{at}.properties.height"), Some(Quantity::Elevation), ValueType::Number, &[], &meaning.properties["height"], None, p);
+    let height = Property { quantity: Some(Quantity::Elevation), ..Property::default() };
+    check_source(&format!("{at}.properties.height"), &height, &meaning.properties["height"], None, p);
+}
+
+fn check_points(at: &str, meaning: &Meaning, p: &mut Problems) {
+    let asked = tr("properties.height {\"geometry\": \"z\", \"unit\": …, \"datum\": …}, en als de leverancier zijn punten indeelt properties.class {\"from\": \"classification\", \"map\": {\"2\": \"ground\", …}}; niets anders", "properties.height {\"geometry\": \"z\", \"unit\": …, \"datum\": …}, and where the supplier sorts its points properties.class {\"from\": \"classification\", \"map\": {\"2\": \"ground\", …}}; nothing else");
+    let class = meaning.properties.get("class");
+    let height = meaning.properties.get("height").filter(|height| height.geometry.is_some());
+    let numbers = |class: &PropertySource| class.map.keys().all(|number| number.parse::<u8>().is_ok()) && !class.map.is_empty();
+    let is_more = meaning.properties.keys().any(|name| !["height", "class"].contains(&name.as_str())) || class.is_some_and(|class| class.from.as_deref() != Some("classification") || !numbers(class));
+    let Some(height) = height.filter(|_| !is_more && meaning.kind.is_none() && meaning.kind_from.is_none()) else {
+        return p.add(at, tr("geen betekenis van een puntenwolk", "not the meaning of a point cloud"), asked);
+    };
+    let elevation = Property { quantity: Some(Quantity::Elevation), ..Property::default() };
+    check_source(&format!("{at}.properties.height"), &elevation, height, Some(Shape::Point), p);
+    if let Some(class) = class {
+        let terms = crate::sources::points::CLASSES.iter().map(|class| class.term.to_owned()).collect();
+        check_source(&format!("{at}.properties.class"), &Property { value_type: Some(ValueType::Term), terms, ..Property::default() }, class, Some(Shape::Point), p);
+    }
+    check_claims(at, meaning, p);
 }
 
 fn check_measured(at: &str, measured: &Measured, p: &mut Problems) {
@@ -2400,6 +2502,10 @@ fn check_measurement(here: &str, m: &Measurement, p: &mut Problems) {
     }
 }
 
+pub fn filled_to(width: &str) -> Option<usize> {
+    width.strip_prefix('0').filter(|digits| digits.len() == 1).and_then(|digits| digits.parse().ok()).filter(|width| *width > 0)
+}
+
 pub fn pieces(template: &str) -> Option<Vec<(&str, bool)>> {
     let mut out = Vec::new();
     let mut rest = template;
@@ -2416,7 +2522,8 @@ pub fn pieces(template: &str) -> Option<Vec<(&str, bool)>> {
     Some(out)
 }
 
-fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, terms: &[String], source: &PropertySource, shape: Option<Shape>, p: &mut Problems) {
+fn check_source(at: &str, property: &Property, source: &PropertySource, shape: Option<Shape>, p: &mut Problems) {
+    let (quantity, value_type, terms) = (property.quantity, property.value_type(), &property.terms);
     let origins = [source.from.is_some(), source.geometry.is_some(), source.band.is_some(), source.template.is_some(), source.value.is_some()];
     if origins.iter().filter(|o| **o).count() != 1 {
         p.add(at, format!("{} {}", origins.iter().filter(|o| **o).count(), tr("bronnen", "origins")), tr("precies één van from, geometry, band, template of value", "exactly one of from, geometry, band, template or value"));
@@ -2428,19 +2535,45 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     if source.band == Some(0) || source.band.is_some() != shape.is_none() {
         p.add(format!("{at}.band"), format!("{:?}", source.band), tr("band vanaf 1, alleen bij hoogtes", "band from 1, only with heights"));
     }
-    if source.geometry.is_some() && (!matches!(shape, Some(Shape::Point | Shape::Line)) || quantity != Some(Quantity::Elevation)) {
-        p.add(format!("{at}.geometry"), "z", tr("geometry z geeft alleen een hoogte van een punt of een lijn: aan een eind van de lijn, of de hoogte van een lijn die overal even hoog ligt", "geometry z gives only an elevation of a point or a line: at an end of the line, or the elevation of a line that is level throughout"));
+    if source.geometry.is_some() && (!matches!(shape, Some(Shape::Point | Shape::Line)) || !number) {
+        p.add(format!("{at}.geometry"), "z", tr("geometry z geeft alleen een getal van een punt of een lijn: aan een eind van de lijn, of van een lijn waarvan alle punten hetzelfde getal hebben", "geometry z gives only a number of a point or a line: at an end of the line, or of a line whose points all have the same number"));
+    }
+    if source.geometry.is_some() && number && quantity != Some(Quantity::Elevation) && source.sign.is_none() {
+        p.add(format!("{at}.sign"), tr("ontbreekt", "missing"), tr("same als een positieve derde coördinaat een positieve waarde van deze eigenschap is, zoals een diepte die naar beneden telt; opposite als hij andersom telt. De leverancier moet het zeggen: een derde coördinaat heet in GeoJSON een hoogte", "same when a positive third coordinate is a positive value of this property, such as a depth that counts downwards; opposite when it counts the other way. The supplier must say so: GeoJSON calls a third coordinate a height"));
+    }
+    if source.sign.is_some() && (!number || quantity == Some(Quantity::Angle) || source.from.is_none() && source.geometry.is_none()) {
+        p.add(format!("{at}.sign"), tr("bij iets anders dan een getal van de leverancier", "with something else than a number of the supplier"), tr("weglaten: alleen voor een getal uit from of geometry, en niet voor een hoek", "leave it out: only for a number from from or geometry, and not for an angle"));
+    }
+    if (value_type == ValueType::Date && (source.from.is_some() || source.template.is_some())) != source.date.is_some() {
+        let right = if source.date.is_some() { tr("weglaten: alleen voor een datum uit een of meer velden", "leave it out: only for a date from one or more fields") } else { tr("hoe de leverancier de datum schrijft: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s of epoch_ms (seconden of milliseconden sinds 1970), of een patroon zoals %d/%m/%Y %H:%M", "how the supplier writes the date: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s or epoch_ms (seconds or milliseconds since 1970), or a pattern such as %d/%m/%Y %H:%M") };
+        p.add(format!("{at}.date"), source.date.as_ref().map_or_else(|| tr("ontbreekt", "missing").to_owned(), |date| words(&[date])), right);
+    }
+    if let Some(DateFrom::Pattern(pattern)) = source.date.as_ref().filter(|date| !date.can_be_read()) {
+        p.add(format!("{at}.date"), format!("«{pattern}»"), tr("iso, epoch_s, epoch_ms, of een patroon dat alles bewaart wat er staat, zoals %d/%m/%Y %H:%M: minstens het jaar, een uur met zijn minuten, %I met %p, en een tijdzone als %z of als %Z (UTC, GMT, Z), niet als losse letters", "iso, epoch_s, epoch_ms, or a pattern that keeps all that is written, such as %d/%m/%Y %H:%M: at least the year, an hour with its minutes, %I with %p, and a time zone as %z or as %Z (UTC, GMT, Z), not as plain letters"));
+    }
+    let counted = matches!(source.date, Some(DateFrom::EpochS | DateFrom::EpochMs));
+    if counted && source.template.is_some() || source.around_1970.is_some() && !counted {
+        p.add(format!("{at}.date"), source.date.as_ref().map_or_else(|| tr("ontbreekt", "missing").to_owned(), |date| words(&[date])), tr("epoch_s en epoch_ms horen bij één veld (from); around_1970 hoort alleen bij epoch_s of epoch_ms", "epoch_s and epoch_ms belong with one field (from); around_1970 belongs only with epoch_s or epoch_ms"));
+    }
+    if let Some(zone) = source.day_in.as_deref().filter(|zone| source.date.is_none() || moment::zone(zone).is_none()) {
+        p.add(format!("{at}.day_in"), format!("«{zone}»"), tr("alleen naast date: de tijdzone waarin elke waarde het begin van een dag is, zoals Europe/Oslo, America/New_York of UTC", "only beside date: the time zone in which every value is the start of a day, such as Europe/Oslo, America/New_York or UTC"));
+    }
+    let sound = |factor: Option<f64>, may_be_zero: bool| factor.is_none_or(|n| n.is_finite() && (may_be_zero || n != 0.0));
+    if source.is_packed() && !(number && (source.from.is_some() || source.geometry.is_some()) && source.classes.is_empty() && sound(source.scale, false) && sound(source.offset, true)) {
+        p.add(format!("{at}.scale"), format!("{:?} {:?}", source.scale, source.offset), tr("alleen voor een getal uit een veld: scale is waarmee je het geleverde getal vermenigvuldigt (0.1 voor tienden) en offset wat je daarna optelt; samen geven ze het getal in unit", "only for a number from a field: scale is what the number delivered is multiplied by (0.1 for tenths) and offset what is added after that; together they give the number in unit"));
     }
     if let Some(template) = &source.template {
         let fields = kinds::placeholders(template);
-        if value_type != ValueType::Text || pieces(template).is_none_or(|p| p.iter().all(|(_, optional)| *optional)) || fields.as_ref().map_or(true, |f| f.iter().any(|(f, unit)| !named(f) || unit.is_some())) {
-            p.add(format!("{at}.template"), format!("«{template}»"), tr("tekst met {veld} erin, voor een teksteigenschap; een stuk tussen [ ] valt weg als zijn veld leeg is", "text with {field} in it, for a text property; a part between [ ] is left out where its field is empty"));
+        let filled = |width: &Option<String>| width.as_deref().is_none_or(|width| filled_to(width).is_some());
+        if !matches!(value_type, ValueType::Text | ValueType::Date) || pieces(template).is_none_or(|p| p.iter().all(|(_, optional)| *optional)) || fields.as_ref().map_or(true, |f| f.iter().any(|(f, width)| !named(f) || !filled(width))) {
+            p.add(format!("{at}.template"), format!("«{template}»"), tr("tekst met {veld} erin, voor een tekst of een datum; {veld:04} vult een geheel getal aan met nullen tot vier cijfers, en een stuk tussen [ ] valt weg als zijn veld leeg is", "text with {field} in it, for a text or a date; {field:04} fills a whole number with zeros up to four digits, and a part between [ ] is left out where its field is empty"));
         }
     }
     if let Some(value) = &source.value {
         let fits = match value_type {
             ValueType::Term => value.as_str().is_some_and(|v| terms.iter().any(|t| t == v)),
             ValueType::Text => value.is_string(),
+            ValueType::Date => value.as_str().is_some_and(|date| crate::things::moment::iso(date).is_some()),
             _ => false,
         };
         if !fits {
@@ -2450,22 +2583,22 @@ fn check_source(at: &str, quantity: Option<Quantity>, value_type: ValueType, ter
     }
     if let Some(next) = &source.otherwise {
         let at = format!("{at}.otherwise");
-        if !matches!(value_type, ValueType::Text | ValueType::Term) {
+        if !matches!(value_type, ValueType::Text | ValueType::Term | ValueType::Date) {
             p.add(&at, tr("bij een getal", "with a number"), tr("alleen bij tekst of een term", "only for text or a term"));
         }
         if next.otherwise.is_some() {
             p.add(format!("{at}.otherwise"), tr("nog een", "another one"), tr("één tweede bron", "one second origin"));
         }
-        check_source(&at, quantity, value_type, terms, next, shape, p);
+        check_source(&at, property, next, shape, p);
     }
     if value_type == ValueType::Table {
         p.add(at, tr("een tabel", "a table"), tr("een tabel komt nog uit geen enkel veld; laat hem weg", "a table comes from no field yet; leave it out"));
     }
-    match (quantity, source.unit) {
-        (Some(q), Some(u)) if q.accepts(u) => {}
-        (Some(q), Some(u)) => p.add(format!("{at}.unit"), words(&[u]), format!("{} {}", tr("een eenheid voor", "a unit for"), q.units())),
-        (Some(q), None) if source.value.is_none() && source.band.is_none() => p.add(format!("{at}.unit"), tr("ontbreekt", "missing"), format!("{} {}", tr("de eenheid van de leverancier:", "the supplier's unit:"), q.units())),
-        (None, Some(u)) => p.add(format!("{at}.unit"), words(&[u]), tr("geen eenheid: dit is geen getal", "no unit: this is not a number")),
+    match (quantity, &source.unit) {
+        (Some(_), Some(unit)) if property.reads(unit) => {}
+        (Some(_), Some(unit)) => p.add(format!("{at}.unit"), format!("«{unit}»"), property.units_it_reads()),
+        (Some(_), None) if source.value.is_none() && source.band.is_none() => p.add(format!("{at}.unit"), tr("ontbreekt", "missing"), format!("{} {}", tr("de eenheid van de leverancier:", "the supplier's unit:"), property.units_it_reads())),
+        (None, Some(unit)) => p.add(format!("{at}.unit"), format!("«{unit}»"), tr("geen eenheid: dit is geen getal", "no unit: this is not a number")),
         _ => {}
     }
     if source.decimal.is_some() && !(number && source.from.is_some()) {

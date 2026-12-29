@@ -187,7 +187,7 @@ fn height_text(z: f64, decimals: usize, src: &Source) -> String {
     }
 }
 
-fn target_factor() -> Result<f64, String> {
+pub(crate) fn target_factor() -> Result<f64, String> {
     bridge::target().map(|t| t.unit_factor).ok_or_else(|| crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio").into())
 }
 
@@ -348,7 +348,6 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
 const TEXT_MM: f64 = 2.5;
 const TITLE_MM: f64 = 3.5;
-const WIDTH_OF_A_LETTER: f64 = 0.92;
 const ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM: f64 = 5.0;
 
 fn letter(n: usize) -> String {
@@ -389,7 +388,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         rows.push(format!("{} (m {})", tr("Oppervlak", "Surface"), top.datum()));
     }
     let longest = rows.iter().map(|title| title.chars().count()).max().unwrap_or(0) as f64;
-    let head = (2.0 + longest * TEXT_MM * WIDTH_OF_A_LETTER + ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM).max(42.0) * k;
+    let head = (2.0 + longest * TEXT_MM * crate::hoeveelheden::WIDTH_OF_A_LETTER + ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM).max(42.0) * k;
     let at = [at[0] + head, at[1]];
     let gx = |ch: f64| at[0] + ch * f;
     let gy = |z: f64| at[1] + band + (z - base) * v * f;

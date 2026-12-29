@@ -1,6 +1,6 @@
 [package]
 name = "open-infra"
-version = "2026.53.0"
+version = "2026.53.1"
 edition = "2021"
 description = "Open Infra — GIS-workbench voor Open CAD Studio (infra en civiele techniek, NL en wereldwijd)."
 license = "GPL-3.0-only"
@@ -46,6 +46,7 @@ bincode = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Local date for the title block
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = { version = "0.10", default-features = false }
 # AHN: height grids (WCS GeoTIFF float32) and point clouds (COPC)
 tiff = "0.11"
 lerc-rs = "0.8"
@@ -59,7 +60,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Point cloud files (LAS/LAZ/COPC) and their CRS
 las = { version = "0.9.5", features = ["laz"] }
 laz = "0.12"
-las-crs = "0.1"
 # Civil: TIN (Delaunay) for terrain from survey points
 delaunator = "1"
 spade = "2.15.1"
@@ -86,7 +86,7 @@ psl = "2.1.279"
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev]
 # Keep file/line backtraces without generating full type and variable debug

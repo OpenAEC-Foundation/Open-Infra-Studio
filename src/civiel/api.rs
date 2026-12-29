@@ -8,11 +8,13 @@ use serde_json::{Map, Value};
 use super::landmeten::Format;
 use super::CivielOptions;
 use crate::gis::crs::{self, XY};
+use crate::gis::routes::LedTo;
 
 #[derive(Clone)]
 pub struct Args {
     pub words: Vec<String>,
     kv: HashMap<String, String>,
+    typed: Option<String>,
 }
 
 pub const CHOSEN_FILE: &str = "CHOSEN_FILE:";
@@ -86,11 +88,21 @@ impl Args {
             }
         }
         words.extend(chosen.filter(|file| !file.is_empty()).map(str::to_string));
-        Args { words, kv }
+        Args { words, kv, typed: None }
+    }
+
+    pub fn of_a_line(line: &str) -> Args {
+        let (before, chosen) = line.split_once(CHOSEN_FILE).unwrap_or((line, ""));
+        let (mut typed, _) = crate::bridge::split_id(before);
+        if !chosen.trim().is_empty() {
+            typed = format!("{typed} {}", quoted(chosen.trim()));
+        }
+        let rest = line.trim_start().split_once(char::is_whitespace).map_or("", |(_, rest)| rest.trim());
+        Args { typed: Some(typed), ..Args::parse(rest) }
     }
 
     pub fn of(pairs: &[(&str, String)]) -> Args {
-        Args { words: Vec::new(), kv: pairs.iter().map(|(k, v)| (k.to_ascii_uppercase(), v.clone())).collect() }
+        Args { words: Vec::new(), kv: pairs.iter().map(|(k, v)| (k.to_ascii_uppercase(), v.clone())).collect(), typed: None }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -98,7 +110,7 @@ impl Args {
     }
 
     pub fn without(&self, keys: &[&str]) -> Args {
-        Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect() }
+        Args { words: self.words.clone(), kv: self.kv.iter().filter(|(k, _)| !keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(), typed: self.typed.clone() }
     }
 
     pub fn or(mut self, earlier: &BTreeMap<String, String>) -> Args {
@@ -180,7 +192,7 @@ impl Args {
     }
 
     pub fn apply(&self, base: &CivielOptions, own: &[&str]) -> Result<CivielOptions, String> {
-        let mut o = CivielOptions { source_crs: self.source_crs(), ..base.clone() };
+        let mut o = CivielOptions { source_crs: self.source_crs(), typed: self.typed.clone(), ..base.clone() };
         for (k, v) in &self.kv {
             let k = k.as_str();
             let f = || num(v).map_err(|e| format!("{k}: {e}"));
@@ -242,6 +254,7 @@ pub fn handle_text(h: Handle) -> String {
 
 thread_local! {
     static DATA: RefCell<Map<String, Value>> = RefCell::new(Map::new());
+    static LED_TO: RefCell<BTreeMap<String, LedTo>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 pub(crate) fn note_site(site: Option<&crate::gis::site::Site>) {
@@ -258,8 +271,28 @@ pub fn note(key: &str, value: impl Into<Value>) {
     });
 }
 
+pub fn led_to(form: &str) -> LedTo {
+    LED_TO.with(|all| all.borrow_mut().entry(form.to_owned()).or_default().clone())
+}
+
 pub fn take() -> Map<String, Value> {
-    DATA.with(|d| std::mem::take(&mut *d.borrow_mut()))
+    let mut data = DATA.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    let led_to = LED_TO.with(|all| std::mem::take(&mut *all.borrow_mut()));
+    let followed: Map<String, Value> = led_to.into_iter().map(|(form, led_to)| (form, led_to.addresses())).filter(|(_, addresses)| !addresses.is_empty()).map(|(form, addresses)| (form, addresses.into())).collect();
+    if !followed.is_empty() {
+        data.insert(FOLLOWED.into(), followed.into());
+    }
+    data
+}
+
+const FOLLOWED: &str = "followed_beyond_the_form";
+
+pub fn followed(data: &Map<String, Value>) -> Option<String> {
+    let says = |(form, addresses): (&String, &Value)| {
+        let addresses = addresses.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+        crate::lang::tr_format!("{form} · de leverancier stuurt nu door naar {addresses}. Dat adres noemt deze bron nog niet; het is wel gevolgd.", "{form} · the supplier now leads on to {addresses}. This source does not name that address yet; it was followed.")
+    };
+    Some(data.get(FOLLOWED)?.as_object()?.iter().map(says).collect::<Vec<_>>().join(" "))
 }
 
 pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<String, String>, Map<String, Value>) {
@@ -268,7 +301,8 @@ pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<S
         Err(p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".into()))
     });
     let data = take();
-    (r.map(|message| with_notes_from(message, &data)), data)
+    let with_all = |message: String| with_notes_from(message, &data) + &followed(&data).map_or(String::new(), |said| format!(" {said}"));
+    (r.map(with_all), data)
 }
 
 const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";

@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::datum::Datum;
 use crate::gis::terrain::Grid;
 use crate::gis::crs::{self, Transformer, XY};
+use crate::gis::globe;
 use crate::gis::site::envelope;
 use crate::lang::{tr, tr_format};
 use crate::sources::detail::{size, strips, Detail, Unit, Why};
@@ -366,7 +367,7 @@ pub fn band(form: &Form, layer: &Layer) -> u32 {
 }
 
 pub fn metres_per_height(form: &Form, layer: &Layer) -> Option<f64> {
-    Some(form.meaning(&layer.name)?.properties.get("height")?.unit?.to_si())
+    Some(form.meaning(&layer.name)?.properties.get("height")?.unit.as_ref()?.to_si())
 }
 
 pub fn nodata(form: &Form) -> Vec<f64> {
@@ -461,6 +462,10 @@ pub(crate) fn in_command<R>(f: impl FnOnce() -> R) -> R {
     }
     let _restore = Restore(HEARD_IN_THIS_COMMAND.replace(Some(HashMap::new())));
     f()
+}
+
+fn told(progress: String) {
+    crate::bridge::post_info(&progress);
 }
 
 fn heard_in_this_command(source: &Form) -> Option<Heard> {
@@ -595,7 +600,7 @@ impl Ground {
 
     fn read_once(&mut self, bbox: [f64; 4], cell: f64, cancelled: &dyn Fn() -> bool) -> Result<Vec<Raw>, String> {
         let layer = self.form.layer(&self.layer).cloned().unwrap_or_default();
-        let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled).ending_at_silence(heard_in_this_command(&self.form));
+        let server = Server::new(&self.form, &layer, self.key.as_deref(), cancelled).ending_at_silence(heard_in_this_command(&self.form)).telling(&told);
         let metres_per_unit = crs::metres_per_unit(&self.crs).unwrap_or(f64::INFINITY);
         let mut left = READS;
         loop {
@@ -786,6 +791,10 @@ impl Ground {
             parts: if split { ((needed / wished).ceil() as u64).pow(2) } else { 1 },
             lighter: (split && w * h > MANY_CELLS).then_some(native * needed),
             finest_up_to: None,
+            fetches_much: false,
+            most_here: None,
+            lacks_colours: false,
+            square_metres: None,
         };
         (reading, detail)
     }
@@ -1093,7 +1102,7 @@ pub(crate) fn lay_with(opt: &crate::civiel::CivielOptions, site: &crate::gis::si
     let bbox = wish.area.within(&site.crs)?;
     let [w, s, e, n] = bbox;
     let of = Area { crs: site.crs.clone(), bbox };
-    let detail = wish.detail(site)?.confirmed(wish.large)?;
+    let detail = wish.detail(site)?.confirmed(wish.large, false)?;
     let side = (detail.parts as f64).sqrt();
     let columns = strips(w, e, (e - w) / side);
     let pieces = strips(s, n, (n - s) / side).into_iter().flat_map(|[bottom, top]| columns.iter().map(move |[left, right]| [*left, bottom, *right, top]));
@@ -1135,19 +1144,15 @@ pub struct Offer {
     pub own: bool,
 }
 
-fn inside(outer: [f64; 4], inner: [f64; 4]) -> bool {
-    outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
-}
-
 pub fn covering(lonlat: [f64; 4], model: Option<Model>) -> Vec<(Form, Offer)> {
     let own: BTreeSet<String> = store::list().into_iter().filter(|k| k.own && k.finished()).map(|k| k.id).collect();
     let mut found: Vec<(Form, Offer)> = Vec::new();
     for form in forms() {
         let covers = match &form.coverage {
-            Some(c) => inside(c.bbox, lonlat),
+            Some(c) => globe::holds(c.bbox, lonlat),
             None => false,
         };
-        if form.coverage.as_ref().is_some_and(|c| !(c.bbox[0] <= lonlat[2] && c.bbox[2] >= lonlat[0] && c.bbox[1] <= lonlat[3] && c.bbox[3] >= lonlat[1])) {
+        if form.coverage.as_ref().is_some_and(|c| !globe::meet(c.bbox, lonlat)) {
             continue;
         }
         if form.countries == ["NL"] && !own.contains(&form.id) && !crs::touches_netherlands(lonlat) {
@@ -1195,6 +1200,10 @@ fn point_of(id: &str) -> Option<XY> {
         [x, y] => Some([x, y]),
         _ => None,
     }
+}
+
+pub(super) fn said(height: Option<f64>) -> String {
+    height.map_or_else(|| tr("geen hoogte", "no height").to_owned(), |height| format!("{} m", (height * 1000.0).round() / 1000.0))
 }
 
 pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>, apart: bool) -> Verdict {
@@ -1260,7 +1269,7 @@ pub fn verdict(form: &Form, area: [f64; 4], area_crs: &str, key: Option<&str>, a
             };
             v.values.push(serde_json::json!({"layer": layer.name, "at": [x, y], "expected": wanted, "found": found, "tolerance": e.tolerance, "datum": datum, "ok": ok}));
             if !ok {
-                failures.push(format!("{} {} · {} {:?}, {} {:?} ± {}{}", tr("hoogte bij", "height at"), e.id, tr("gelezen", "read"), found, tr("verwacht", "expected"), wanted, e.tolerance, if datum_ok { String::new() } else { format!(" ({} {:?})", tr("ander peil", "other datum"), datum) }));
+                failures.push(format!("{} {} · {} {}, {} {} ± {}{}", tr("hoogte bij", "height at"), e.id, tr("gelezen", "read"), said(found), tr("verwacht", "expected"), said(wanted), e.tolerance, if datum_ok { String::new() } else { format!(" ({} {})", tr("ander peil:", "other datum:"), datum.map_or_else(|| tr("onbekend", "unknown").to_owned(), |code| format!("EPSG:{code}"))) }));
             }
         }
         if let Some(e) = sampler.error.take() {

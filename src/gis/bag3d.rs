@@ -93,9 +93,9 @@ impl Building {
         self.model != Model::FootprintOnly && self.attributes["b3_kwaliteitsindicator"] == false
     }
 
-    pub fn changed_since_measured(&self) -> bool {
-        let Some(measured) = self.attributes["b3_pw_bron"].as_str().and_then(|s| s.to_ascii_lowercase().strip_prefix("ahn")?.parse::<u32>().ok()) else { return false };
-        (measured..measured + 9).any(|n| self.attributes[format!("b3_mutatie_ahn{n}_ahn{}", n + 1)] == true)
+    pub fn changed_since_measured(&self) -> Option<bool> {
+        let Some(measured) = self.attributes["b3_pw_bron"].as_str().and_then(|s| s.to_ascii_lowercase().strip_prefix("ahn")?.parse::<u32>().ok()) else { return None };
+        (measured..measured + 9).filter_map(|n| self.attributes[format!("b3_mutatie_ahn{n}_ahn{}", n + 1)].as_bool()).reduce(|a, b| a || b)
     }
 }
 

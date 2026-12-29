@@ -11,7 +11,7 @@ const GMD: &str = "http://www.isotc211.org/2005/gmd";
 pub struct Reader;
 
 impl Portal for Reader {
-    fn search(&self, address: &str, words: &[String]) -> Option<Listing> {
+    fn search(&self, caller: &Caller, address: &str, words: &[String]) -> Option<Listing> {
         let service = service_of(address)?;
         let mut asked = vec![
             ("service", "CSW".to_owned()), ("version", "2.0.2".into()), ("request", "GetRecords".into()), ("resultType", "results".into()),
@@ -22,7 +22,7 @@ impl Portal for Reader {
             let every: Vec<String> = words.iter().map(|w| format!("AnyText LIKE '%{}%'", w.replace('\'', "''"))).collect();
             asked.extend([("constraintLanguage", "CQL_TEXT".to_owned()), ("constraint_language_version", "1.1.0".into()), ("constraint", every.join(" AND "))]);
         }
-        let text = Caller::GUESSING.get_text(&http::with_params(&service, &asked)).ok()?;
+        let text = caller.get_text(&http::with_params(&service, &asked)).ok()?;
         let document = Document::parse(&text).ok()?;
         let results = named(document.root(), "SearchResults").next()?;
         let entries = records(results).map(|record| {
@@ -33,7 +33,7 @@ impl Portal for Reader {
         Some(Listing { matched: results.attribute("numberOfRecordsMatched").and_then(|n| n.parse().ok()), entries, ..Listing::default() })
     }
 
-    fn dataset(&self, address: &str, answer: &Answer) -> Option<Listing> {
+    fn dataset(&self, _: &Caller, address: &str, answer: &Answer) -> Option<Listing> {
         if !answer.text.contains("MD_Metadata") {
             return None;
         }

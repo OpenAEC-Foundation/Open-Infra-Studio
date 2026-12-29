@@ -23,10 +23,11 @@ use crate::things::body::{self, Role};
 use crate::things::copies;
 use crate::things::ground::Ground;
 use crate::things::journal::Named;
-use crate::things::kinds::{self, Kinds};
+use crate::things::kinds::{self, Kinds, Property};
 use crate::things::place::VIEW_PATH;
 use crate::things::record::{self, Read, Record, Status, Value};
 use crate::things::shape::{Geometry, Ring};
+use crate::things::units::significant;
 
 const TABLE: &str = include_str!("../../../assets/kinds/layers.tsv");
 
@@ -198,10 +199,25 @@ pub struct Looks {
     pub dotted: bool,
 }
 
+const TOWARDS_WHITE: f64 = 0.6;
+
+fn paler_than_its_label(color: u8) -> (u8, u8, u8) {
+    let ink = match nlcs::color_rgb(color) {
+        (255, 255, 255) => (0, 0, 0),
+        rgb => rgb,
+    };
+    let paler = |c: u8| (f64::from(c) + (255.0 - f64::from(c)) * TOWARDS_WHITE).round() as u8;
+    (paler(ink.0), paler(ink.1), paler(ink.2))
+}
+
 impl Looks {
     pub fn new(region: Region, scale: f64, unit_factor: f64) -> Looks {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
         Looks { standard: Standard::of(region), scale, unit_factor, language, dotted: super::follow::keeps_the_dotted_layer() }
+    }
+
+    pub fn of_the_drawing(region: Region, unit_factor: f64) -> Looks {
+        Looks::new(region, crate::civiel::plot_scale(), unit_factor)
     }
 
     pub fn paper(&self, mm: f64) -> f64 {
@@ -278,7 +294,7 @@ impl Looks {
                 name: format!("{base}-{code}{}", view.suffix()),
                 color,
                 rgb: nlcs::color_rgb(color),
-                true_color: None,
+                true_color: (view == View::Hatch && self.standard == Standard::Neutral).then(|| paler_than_its_label(color)),
                 lineweight: lineweight.map(|mm| (mm * 100.0).round() as i16),
                 linetype,
                 object_id: 0,
@@ -403,6 +419,15 @@ pub const DISUSED: &str = "DISUSED";
 
 pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
     name.eq_ignore_ascii_case(DISUSED).then(|| vec![2.0, -1.5])
+}
+
+pub fn number_of(property: &Property, stored: f64, language: &str) -> String {
+    let value = property.for_people(stored);
+    if value.abs() >= 0.005 || !property.is_more_than_rounding(value) {
+        return number(value, language);
+    }
+    let text = significant(value, 2);
+    if language == "en" { text } else { text.replace('.', ",") }
 }
 
 pub fn number(value: f64, language: &str) -> String {
