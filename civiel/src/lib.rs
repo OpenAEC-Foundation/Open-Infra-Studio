@@ -349,6 +349,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),
         }
+        api::warning(&data).into_iter().for_each(bridge::push_error);
         if let Some(id) = id {
             match r {
                 Ok(m) => api::write(&id, true, &m, data),

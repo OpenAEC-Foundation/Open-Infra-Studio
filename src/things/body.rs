@@ -265,11 +265,12 @@ impl<'a> Models<'a> {
     }
 
     pub fn standing_on(&self, own: &Uuid, stored: &Uuid, placed: Option<&Placed>) -> Option<Model> {
-        let bodies = |thing: &Uuid| self.0.get(thing).into_iter().flatten().copied();
         let placed = placed?;
-        let mut here = bodies(own).chain(bodies(stored).filter(|_| own != stored)).filter(|e| !left_behind(e, placed)).peekable();
-        let drawn_as = identity::view_record_of(here.peek()?);
-        Model::of(here.filter(|e| identity::view_record_of(e) == drawn_as))
+        [own, stored].into_iter().find_map(|thing| {
+            let mut here = self.0.get(thing)?.iter().copied().filter(|e| !left_behind(e, placed)).peekable();
+            let drawn_as = identity::view_record_of(here.peek()?);
+            Model::of(here.filter(|e| identity::view_record_of(e) == drawn_as))
+        })
     }
 }
 
@@ -324,9 +325,12 @@ impl Pose {
     fn motion(self, now: Pose) -> Option<Motion> {
         let same_length = (apart(self.from, self.to) - apart(now.from, now.to)).abs() <= HARDLY;
         let same_size = self.size * now.size == 0.0 || (self.size.abs() - now.size.abs()).abs() <= HARDLY.max(self.size.abs() * 1e-6);
-        let heading = |p: Pose| (p.to[1] - p.from[1]).atan2(p.to[0] - p.from[0]);
-        let mirror = (self.size * now.size < 0.0).then(|| heading(self));
-        (same_length && same_size).then(|| Motion { from: self.from, mirror, turn: heading(now) - heading(self), to: now.from })
+        let mirror = (self.size * now.size < 0.0).then(|| self.heading());
+        (same_length && same_size).then(|| Motion { from: self.from, mirror, turn: now.heading() - self.heading(), to: now.from })
+    }
+
+    fn heading(self) -> f64 {
+        (self.to[1] - self.from[1]).atan2(self.to[0] - self.from[0])
     }
 }
 
@@ -376,8 +380,11 @@ fn at_rest(t: &Travelled) -> bool {
     t.outline.is_some_and(stays) && t.mesh.is_some_and(stays)
 }
 
-pub fn went_with(e: &EntityType, placed: &Placed) -> bool {
-    travelled(e, placed).is_some_and(|t| end_at_the_same(&t) == Some(true) && !at_rest(&t))
+pub fn feet(e: &EntityType) -> Vec<XY> {
+    let Some(((stood, outline), now)) = Pose::read(e, POSE).zip(Pose::read(e, STANDS_ON)).zip(Pose::of_mesh(e)) else { return Vec::new() };
+    let Some(motion) = stood.motion(now) else { return Vec::new() };
+    let mirrored = (stood.size == 0.0).then(|| Motion { mirror: Some(stood.heading()), ..motion });
+    std::iter::once(motion).chain(mirrored).map(|motion| motion.of(outline.from)).collect()
 }
 
 pub fn left_behind(e: &EntityType, placed: &Placed) -> bool {
@@ -399,12 +406,14 @@ pub fn follow(e: &EntityType, placed: &Placed) -> Follow {
     let Some(mesh) = t.mesh else { return Follow::NoLongerFits };
     let mut moved = e.clone();
     let goes_along = end_at_the_same(&t) == Some(true);
-    if let (EntityType::Mesh(m), false) = (&mut moved, goes_along) {
-        for v in &mut m.vertices {
-            let [x, y] = outline.of(mesh.back().of([v.x, v.y]));
-            (v.x, v.y) = (x, y);
+    if let EntityType::Mesh(m) = &mut moved {
+        if !goes_along {
+            for v in &mut m.vertices {
+                let [x, y] = outline.of(mesh.back().of([v.x, v.y]));
+                (v.x, v.y) = (x, y);
+            }
         }
-        if outline.mirror.is_some() != mesh.mirror.is_some() {
+        if outline.mirror.is_some() {
             m.faces.iter_mut().for_each(|face| face.vertices.reverse());
         }
     }
@@ -443,7 +452,7 @@ mod tests {
                 [v.x, v.y] = quarter([v.x, v.y]);
             }
         }
-        assert!(went_with(&moved_by_hand, &outline(&quarter)) && !went_with(roof, &outline(&quarter)));
+        assert!(!left_behind(&moved_by_hand, &outline(&quarter)) && left_behind(roof, &outline(&quarter)));
         let mut cut = Model::of(drawn.iter().map(|d| &d.entity)).unwrap().cut([2.0, -5.0], [2.0, 5.0]);
         cut[0].sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
         assert_eq!(cut, [[[5.0, 1.0], [5.0, 8.0], [10.0, 8.0]]]);

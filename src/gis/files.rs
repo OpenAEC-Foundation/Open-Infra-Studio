@@ -1011,6 +1011,11 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
     Ok(recognized)
 }
 
+pub(crate) fn height_note(height: &str) -> String {
+    let name = crs::known(height).map_or_else(|| height.to_owned(), |c| format!("{} ({})", c.name, c.code));
+    crate::lang::tr_format!("Hoogtestelsel «{name}»: hoogten overgenomen zonder omrekening van het peil.", "Height system «{name}»: heights taken as supplied, without a datum conversion.")
+}
+
 pub(crate) fn xml_system(xml: &str) -> Result<(Option<String>, bool), Unresolved> {
     use quick_xml::{events::Event, Reader};
     let mut reader = Reader::from_str(xml);

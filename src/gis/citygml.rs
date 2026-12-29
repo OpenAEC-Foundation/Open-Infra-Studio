@@ -79,6 +79,7 @@ pub struct Wholes {
 
 #[derive(Debug, Default)]
 pub struct CityModel {
+    pub height_system: Option<String>,
     pub crs: Option<String>,
     pub objects: Vec<CityObject>,
     pub seen: usize,
@@ -474,14 +475,13 @@ pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Result<Option<&str>, &sup
     progress(crate::lang::tr_format!("{} lezen ({:.0} MB)…", "Reading {} ({:.0} MB)…", path.display(), size as f64 / 1e6));
     let text = super::http::decode_text(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     let json = text.trim_start().starts_with('{');
-    let system = if json { super::cityjson::crs_of(&text).map(|c| (c, false)) } else { crs_of(&text) };
+    let system = if json { super::cityjson::system_of(&text).map(|c| (c, false)) } else { super::files::xml_system(&text) };
+    let height_system = system.as_ref().ok().and_then(|(code, _)| super::crs::vertical_part(code.as_deref()?)).map(str::to_owned);
+    let system = system.map(|(code, north)| (code.map(|c| super::crs::without_height(&c)), north));
     let filter = keep(system.as_ref().map(|(c, _)| c.as_deref()))?;
     let (crs, north) = system.unwrap_or_default();
-    if json {
-        super::cityjson::parse_in(&text, crs, &*filter, progress)
-    } else {
-        parse_in(&text, crs, north, &*filter, progress)
-    }
+    let model = if json { super::cityjson::parse_in(&text, crs, &*filter, progress) } else { parse_in(&text, crs, north, &*filter, progress) }?;
+    Ok(CityModel { height_system, ..model })
 }
 
 #[cfg(test)]

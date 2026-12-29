@@ -22,6 +22,7 @@ pub mod record;
 pub mod schema;
 pub mod settle;
 pub mod shape;
+pub mod stands;
 pub mod store;
 pub mod units;
 pub mod update;

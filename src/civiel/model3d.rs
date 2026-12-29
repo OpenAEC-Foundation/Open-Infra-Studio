@@ -1461,8 +1461,11 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
     )?;
     let crs = given.clone().or_else(|| model.crs.clone()).unwrap_or_else(|| site.crs.clone());
     let mut way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
+    if let Some(height) = &model.height_system {
+        way_out = crate::import::followed_by(crate::gis::files::height_note(height), &way_out);
+    }
     if let Some(heights) = crate::gis::crs::above_the_ellipsoid(&crs) {
-        way_out = crate::import::followed_by(heights, &way_out);
+        super::api::warn(heights);
     }
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;

@@ -368,9 +368,9 @@ fn moved(old: &EntityType, made: &EntityType, to: XY, marks: &Marks, id: Uuid) -
     n
 }
 
-fn first_corner(placed: &Placed) -> Option<XY> {
-    let Placed::Areas(polygons) = placed else { return None };
-    polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?.first()?.first().copied()
+pub fn first_corners(placed: &Placed) -> Vec<XY> {
+    let Placed::Areas(polygons) = placed else { return Vec::new() };
+    polygons.iter().filter_map(|rings| rings.first()?.first().copied()).collect()
 }
 
 fn hatch_corner(e: &EntityType) -> Option<XY> {
@@ -381,21 +381,50 @@ fn hatch_corner(e: &EntityType) -> Option<XY> {
     }
 }
 
-pub fn went_with(view: &EntityType, placed: &Placed) -> bool {
+fn middle(view: &EntityType) -> Option<XY> {
     match view {
-        EntityType::Text(_) => {
-            let (Some(m), Some(p), Some(a)) = (crate::identity::marks_of(view), spot(view), anchor(placed)) else { return false };
-            !near(a, m.of) && near(plus(p, m.of, a), m.at)
+        EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+        EntityType::LwPolyline(p) if !p.vertices.is_empty() => {
+            let n = p.vertices.len() as f64;
+            Some([p.vertices.iter().map(|v| v.location.x).sum::<f64>() / n, p.vertices.iter().map(|v| v.location.y).sum::<f64>() / n])
         }
-        EntityType::Mesh(_) => body::went_with(view, placed),
-        _ => hatch_corner(view).zip(first_corner(placed)).is_some_and(|(p, q)| near(p, q)),
+        _ => None,
     }
+}
+
+pub fn feet(view: &EntityType) -> Vec<XY> {
+    match view {
+        EntityType::Text(_) => crate::identity::marks_of(view).zip(spot(view)).map(|(m, p)| plus(m.of, p, m.at)).into_iter().collect(),
+        EntityType::Mesh(_) => body::feet(view),
+        EntityType::Hatch(_) => hatch_corner(view).into_iter().collect(),
+        _ => middle(view).into_iter().collect(),
+    }
+}
+
+pub fn stands_on(view: &EntityType, placed: &Placed, anchor: Option<XY>) -> bool {
+    match view {
+        EntityType::Text(_) => feet(view).first().copied().zip(anchor).is_some_and(|(foot, a)| !apart(foot, a)),
+        _ => !left_behind(view, placed),
+    }
+}
+
+pub fn likeness(view: &EntityType) -> String {
+    let tag = crate::identity::view_of(view).map(|(_, tag)| tag).unwrap_or_default();
+    let corners = match view {
+        EntityType::Mesh(mesh) => mesh.vertices.len(),
+        EntityType::Hatch(hatch) => hatch.paths.iter().flat_map(|path| &path.edges).map(|edge| if let BoundaryEdge::Polyline(line) = edge { line.vertices.len() } else { 1 }).sum(),
+        _ => 0,
+    };
+    format!("{tag} {} {corners}", body::role_of(view).word())
 }
 
 const HARDLY: f64 = 1e-3;
 
+fn apart(a: XY, b: XY) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) > HARDLY
+}
+
 pub fn left_behind(view: &EntityType, placed: &Placed) -> bool {
-    let apart = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) > HARDLY;
     match view {
         EntityType::Text(_) => crate::identity::marks_of(view).zip(anchor(placed)).is_some_and(|(m, a)| apart(a, m.of)),
         EntityType::Mesh(_) => body::left_behind(view, placed),
@@ -408,24 +437,8 @@ pub fn left_behind(view: &EntityType, placed: &Placed) -> bool {
             let same = |a: &Vec<XY>, b: &Vec<XY>| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| !apart(*p, *q));
             !polygons.iter().any(|rings| rings.len() == drawn.len() && rings.iter().zip(&drawn).all(|(a, b)| same(a, b)))
         }
-        _ => {
-            let middle = match view {
-                EntityType::Circle(c) => Some([c.center.x, c.center.y]),
-                EntityType::LwPolyline(p) if !p.vertices.is_empty() => {
-                    let n = p.vertices.len() as f64;
-                    Some([p.vertices.iter().map(|v| v.location.x).sum::<f64>() / n, p.vertices.iter().map(|v| v.location.y).sum::<f64>() / n])
-                }
-                _ => None,
-            };
-            middle.zip(anchor(placed)).is_some_and(|(m, a)| apart(m, a))
-        }
+        _ => middle(view).zip(anchor(placed)).is_some_and(|(m, a)| apart(m, a)),
     }
-}
-
-pub fn twin(view: &EntityType, shown: &[EntityType], placed: &Placed) -> bool {
-    let (EntityType::Text(_), Some(m), Some(p), Some(a)) = (view, crate::identity::marks_of(view), spot(view), anchor(placed)) else { return false };
-    let record = crate::identity::view_record_of(view);
-    near(a, m.of) && near(p, m.at) && shown.iter().any(|o| o.common().handle.value() < view.common().handle.value() && crate::identity::view_record_of(o) == record && spot(o).is_some_and(|q| near(p, q)))
 }
 
 pub fn put_by_hand(view: &EntityType, placed: &Placed) -> Option<EntityType> {

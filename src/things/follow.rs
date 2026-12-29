@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::record::{self, Read};
 use super::shape::{self, Ring};
+use super::stands::{Stands, Strays};
 use super::views::spots::{self, Arrived, Standing};
 use super::views;
 use super::kinds::Kinds;
@@ -63,7 +64,6 @@ struct Tab {
     revision: Revision,
     lost: BTreeSet<Uuid>,
     arrived: Vec<Handle>,
-    pasted: bool,
     count: Option<Arc<Count>>,
     removed: RemovedViews,
     behind: Behind,
@@ -236,7 +236,7 @@ struct RemovedViews {
 impl RemovedViews {
     fn keep(&mut self, e: &EntityType) {
         if let Some((thing, tag)) = crate::identity::view_of(e) {
-            if tag == "label" || tag == "hatch" {
+            if views::plan::followed(&tag) {
                 self.plan.entry(thing).or_default().push(e.clone());
             } else {
                 self.parts.entry(views::view_print(e)).or_default().push(e.common().handle);
@@ -257,8 +257,10 @@ impl RemovedViews {
 
     fn added(&mut self, e: &EntityType) {
         if let Some((thing, tag)) = crate::identity::view_of(e) {
-            if tag == "label" || tag == "hatch" {
-                self.plan.remove(&thing);
+            if views::plan::followed(&tag) {
+                if let Some(kept) = self.plan.get_mut(&thing) {
+                    kept.retain(|view| views::plan::likeness(view) != views::plan::likeness(e));
+                }
             } else if !self.parts.is_empty() {
                 let key = views::view_print(e);
                 if let Some(handles) = self.parts.get_mut(&key) {
@@ -656,16 +658,16 @@ fn unavailable() -> String {
 }
 
 fn setup(tab: u64) -> Result<Setup, String> {
-    let (mut pasted, mut read_at) = {
+    let mut read_at = {
         let mut tabs = TABS.lock().unwrap();
         let t = tabs.entry(tab).or_default();
         if let Some(s) = &t.setup {
             return Ok(s.clone());
         }
-        (t.pasted, t.revision.clone())
+        t.revision.clone()
     };
     for _ in 0..2 {
-        let s = read_setup(pasted)?;
+        let s = read_setup()?;
         let mut tabs = TABS.lock().unwrap();
         let t = tabs.get_mut(&tab).filter(|t| read_at.same_tab(t)).ok_or_else(unavailable)?;
         if t.revision.setup == read_at.setup {
@@ -677,13 +679,12 @@ fn setup(tab: u64) -> Result<Setup, String> {
             }
             return Ok(s);
         }
-        pasted = t.pasted;
         read_at = t.revision.clone();
     }
     Err(unavailable())
 }
 
-fn read_setup(pasted: bool) -> Result<Setup, String> {
+fn read_setup() -> Result<Setup, String> {
     let path = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let head = bridge::carried(|| bridge::xrecords_read(&path(journal::PATH), &["HEAD"]));
     let listed = bridge::carried(|| bridge::xrecords_list(&path(place::VIEW_PATH)));
@@ -695,7 +696,7 @@ fn read_setup(pasted: bool) -> Result<Setup, String> {
         (head.join(), listed.join(), kinds.join(), credits.join(), placed_in.join())
     });
     let (credits, placed_in) = (credits.map_err(|_| unavailable())?, placed_in.map_err(|_| unavailable())?);
-    let things = pasted || !head.map_err(|_| unavailable())??.is_empty();
+    let things = !head.map_err(|_| unavailable())??.is_empty() || record::drawn_here()?;
     if !things {
         return Ok(Setup { things, kinds: Kinds::default(), frozen: false, views: Vec::new(), credits, placed_in });
     }
@@ -715,12 +716,11 @@ fn arrived(tab: u64) -> Result<bool, String> {
     }
     let mut got = HashMap::new();
     read(&handles, &mut got)?;
-    if !got.values().any(|e| thing_of(e).is_some()) {
+    if !got.values().any(|e| thing_of(e).is_some_and(|(_, view)| !view)) {
         return Ok(false);
     }
     let mut tabs = TABS.lock().unwrap();
     let t = tabs.entry(tab).or_default();
-    t.pasted = true;
     t.things = None;
     t.forget();
     t.changed.extend(handles);
@@ -1032,7 +1032,7 @@ pub fn reindex(entities: &[EntityType]) {
     }
 }
 
-type Parts<'a> = Vec<(u32, Option<Ring>, &'a EntityType)>;
+pub(super) type Parts<'a> = Vec<(u32, Option<Ring>, &'a EntityType)>;
 
 pub(super) fn instances(thing: Uuid, shapes: Vec<&EntityType>) -> (Vec<&EntityType>, Vec<(Uuid, Parts<'_>)>) {
     let mut seen = HashSet::new();
@@ -1060,12 +1060,12 @@ pub(super) fn instances(thing: Uuid, shapes: Vec<&EntityType>) -> (Vec<&EntityTy
     (own, copies.into_iter().collect())
 }
 
-fn originals_of(index: &Index, copies: &HashSet<Uuid>) -> Vec<Uuid> {
+fn originals_of(index: &Index, copies: &HashSet<Uuid>) -> HashMap<Uuid, Uuid> {
     if copies.is_empty() {
-        return Vec::new();
+        return HashMap::new();
     }
-    let lends = |thing: &Uuid| index.shapes(thing).any(|h| copies.contains(&crate::identity::copy_of(*thing, h)));
-    index.by.keys().filter(|thing| lends(thing)).copied().collect()
+    let lent = |thing: &Uuid| index.shapes(thing).map(|h| crate::identity::copy_of(*thing, h)).filter(|copy| copies.contains(copy)).map(|copy| (copy, *thing)).collect::<Vec<_>>();
+    index.by.keys().flat_map(lent).collect()
 }
 
 pub fn drawn_of(ids: &HashSet<Uuid>) -> Result<CadDocument, String> {
@@ -1079,7 +1079,7 @@ pub fn drawn_of(ids: &HashSet<Uuid>) -> Result<CadDocument, String> {
         .map(|i| {
             let mut wanted: BTreeSet<Uuid> = ids.clone().into_iter().collect();
             let shapeless = ids.iter().filter(|id| i.shapes(id).next().is_none()).copied().collect();
-            wanted.extend(originals_of(i, &shapeless));
+            wanted.extend(originals_of(i, &shapeless).into_values());
             wanted.iter().flat_map(|id| i.by.get(id).into_iter().flatten().copied()).collect::<BTreeSet<_>>().into_iter().collect()
         })
         .unwrap_or_default();
@@ -1465,7 +1465,8 @@ impl Told {
                 _ => told.hatched += 1,
             }
         }
-        without_body.retain(|thing| drawn.values().any(|e| thing_of(e) == Some((*thing, false))));
+        let still_with_one: HashSet<Uuid> = update.iter().filter(|e| super::body::is_body(e)).filter_map(thing_of).map(|(thing, _)| thing).collect();
+        without_body.retain(|thing| !still_with_one.contains(thing) && drawn.values().any(|e| thing_of(e) == Some((*thing, false))));
         told.without_body = without_body.len();
         told
     }
@@ -1555,6 +1556,48 @@ pub fn caught_up() -> Result<std::sync::MutexGuard<'static, ()>, String> {
     Ok(one)
 }
 
+struct Brought<'a> {
+    tab: u64,
+    id: Uuid,
+    kind: &'a super::kinds::Kind,
+    record: &'a record::Record,
+    looks: &'a views::Looks,
+    renamed: &'a HashSet<Handle>,
+    together: &'a dyn Fn(Handle) -> bool,
+}
+
+impl Brought<'_> {
+    fn along(&self, shapes: &Parts, mut shown: Vec<EntityType>, out: &mut views::plan::Followed) -> bool {
+        let Brought { tab, id, kind, record, looks, renamed, together } = self;
+        let removed = TABS.lock().unwrap().get(tab).and_then(|t| t.removed.plan.get(id).cloned()).unwrap_or_default();
+        let placed = views::plan::placed_of(shapes);
+        let stands_here_again = |view: &EntityType| super::body::is_body(view) && placed.as_ref().is_some_and(|placed| !super::body::left_behind(view, placed));
+        let missing = |view: &EntityType| shown.iter().all(|other| views::plan::likeness(other) != views::plan::likeness(view));
+        let back: Vec<EntityType> = removed.into_iter().filter(|view| shown.is_empty() || stands_here_again(view) && missing(view)).collect();
+        let returning: HashSet<Handle> = back.iter().map(|e| e.common().handle).collect();
+        shown.extend(back);
+        if shown.is_empty() {
+            return false;
+        }
+        let value = |n: &str| record.value(kind, n);
+        let mut f = views::plan::follow(kind, looks, *id, place::status_of(record), &value, shapes, &shown, together);
+        let look = place::shape_look(kind, record, looks);
+        if shapes.iter().any(|(.., e)| place::on_the_layer_of_an_older_table(e, kind, record, &look, looks)) {
+            f.keep_layers(&shown);
+        }
+        let followed = !f.is_empty();
+        let touched: HashSet<Handle> = f.remove.iter().copied().chain(f.update.iter().map(|e| e.common().handle)).collect();
+        let untouched = shown.into_iter().filter(|e| !touched.contains(&e.common().handle));
+        let (added, changed): (Vec<EntityType>, Vec<EntityType>) = untouched.chain(f.update).partition(|e| returning.contains(&e.common().handle));
+        out.add.extend(added);
+        out.update.extend(changed.into_iter().filter(|e| renamed.contains(&e.common().handle) || touched.contains(&e.common().handle)));
+        out.remove.extend(f.remove.into_iter().filter(|h| !returning.contains(h)));
+        out.add.extend(f.add);
+        out.layers.extend(f.layers);
+        followed
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Reach {
     Released,
@@ -1622,14 +1665,17 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
     due.extend(&behind.things);
     let mut wanted: BTreeSet<Handle> = BTreeSet::new();
     let mut labelled: BTreeSet<Uuid> = BTreeSet::new();
+    let mut erased: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    let mut strays: HashSet<Uuid> = HashSet::new();
     let mut unknown: Vec<Handle> = Vec::new();
     {
         let mut tabs = TABS.lock().unwrap();
         let Some(t) = tabs.get_mut(&tab) else { return Ok(None) };
         let Some(index) = t.index.as_mut() else { return Ok(None) };
-        let shapeless = behind.things.iter().filter(|thing| index.shapes(thing).next().is_none()).copied().collect();
-        for original in originals_of(index, &shapeless) {
-            index.shapes(&original).for_each(|h| drop(due.remove(&crate::identity::copy_of(original, h))));
+        let shapeless = due.iter().filter(|thing| index.shapes(thing).next().is_none()).copied().collect();
+        strays.extend(behind.things.intersection(&due));
+        for (copy, original) in originals_of(index, &shapeless) {
+            due.remove(&copy);
             due.insert(original);
         }
         for h in &deleted {
@@ -1638,6 +1684,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             }
             if let Some((thing, false)) = index.of.get(h).copied().filter(|_| !ours(h, None)) {
                 due.insert(thing);
+                erased.entry(thing).or_default().push(crate::identity::copy_of(thing, *h));
             }
             index.forget(*h);
         }
@@ -1677,13 +1724,21 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             let owner = index.add(e);
             terrain_changed |= index.terrain.contains_key(h);
             let Some((thing, view)) = owner else { continue };
-            if !view && !ours(h, drawn.get(h)) {
+            if view {
+                strays.insert(thing);
+            } else if !ours(h, drawn.get(h)) {
                 due.insert(thing);
             }
         }
+        strays.extend(&labelled);
+        strays.retain(|thing| !due.is_empty() && index.shapes(thing).next().is_none());
+        let known = originals_of(index, &strays);
+        strays.retain(|thing| !known.contains_key(thing));
         for thing in &due {
-            wanted.extend(index.by.get(thing).into_iter().flatten().copied().chain(index.views_of_copies(thing)).filter(|h| !drawn.contains_key(h)));
+            let erased = erased.get(thing).into_iter().flatten().filter_map(|copy| index.by.get(copy)).flatten().copied();
+            wanted.extend(index.by.get(thing).into_iter().flatten().copied().chain(index.views_of_copies(thing)).chain(erased).filter(|h| !drawn.contains_key(h)));
         }
+        wanted.extend(strays.iter().filter_map(|thing| index.by.get(thing)).flatten().filter(|h| !drawn.contains_key(h)));
         for thing in labelled.difference(&due) {
             wanted.extend(index.shapes(thing).filter(|h| !drawn.contains_key(h)));
         }
@@ -1731,48 +1786,44 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         let tabs = TABS.lock().unwrap();
         let Some(index) = tabs.get(&tab).and_then(|t| t.index.as_ref()) else { return Ok(None) };
         for thing in &due {
-            handles.insert(*thing, (index.by.get(thing).into_iter().flatten().copied().collect(), index.views_of_copies(thing).collect()));
+            let erased = erased.get(thing).into_iter().flatten().filter_map(|copy| index.by.get(copy)).flatten().copied();
+            handles.insert(*thing, (index.by.get(thing).into_iter().flatten().copied().collect(), index.views_of_copies(thing).chain(erased).collect()));
         }
     }
     let read_ms = started.elapsed().as_millis() as u64;
     let looks = views::looks(crate::civiel::plot_scale())?;
-    let mut update = Vec::new();
-    let mut add = Vec::new();
-    let mut remove = Vec::new();
-    let mut layers = Vec::new();
+    let mut out = views::plan::Followed::default();
     let mut kinds_touched: BTreeSet<String> = BTreeSet::new();
     let mut followed = 0usize;
-    let mut handed = Vec::new();
+    let mut handed_over = 0usize;
     let mut kind_unknown = false;
-    for (thing, (hs, of_copies)) in &handles {
+    let mut strays = Strays::of(drawn.values().filter(|e| plan_view(e) && thing_of(e).is_some_and(|(thing, _)| strays.contains(&thing))));
+    let mut taken: HashSet<Handle> = HashSet::new();
+    let (standing, shapeless): (Vec<_>, Vec<_>) = handles.iter().partition(|(_, (hs, _))| hs.iter().filter_map(|h| drawn.get(h)).any(|e| crate::identity::view_of(e).is_none()));
+    let together = |h: Handle| catching_up || views_changed.contains(&h);
+    for (thing, (hs, of_copies)) in standing.into_iter().chain(shapeless) {
         let entities: Vec<&EntityType> = hs.iter().filter_map(|h| drawn.get(h)).filter(|e| thing_of(e).is_some_and(|(t, _)| t == *thing)).collect();
         let (own, copies) = instances(*thing, entities.iter().filter(|e| crate::identity::view_of(e).is_none()).copied().collect());
-        let mut shown: Vec<EntityType> = entities.iter().filter(|e| plan_view(e)).map(|e| (*e).clone()).collect();
-        let shown_as = |copy: Uuid| of_copies.iter().filter_map(|h| drawn.get(h)).filter(|e| plan_view(e) && thing_of(e).is_some_and(|(of, _)| of == copy)).cloned().collect::<Vec<EntityType>>();
-        for (copy, parts) in copies.iter().filter(|_| !setup.frozen) {
-            let theirs = shown_as(*copy);
-            if let Some((r, kind)) = parts.iter().find_map(|(.., e)| if let Some(Read::Thing(r)) = record::of(e) { Some(r) } else { None }).filter(|_| !theirs.is_empty()).and_then(|r| setup.kinds.get(&r.kind).map(|kind| (r, kind))) {
-                let f = views::plan::follow(kind, &looks, *copy, place::status_of(&r), &|n| r.value(kind, n), parts, &theirs, &|h| catching_up || views_changed.contains(&h));
-                update.extend(f.update);
-                add.extend(f.add);
-                remove.extend(f.remove);
-                layers.extend(f.layers);
-            }
-            let Some(placed) = views::plan::placed_of(parts) else { continue };
-            let all = shown.clone();
-            shown.retain(|v| {
-                let gone = views::plan::went_with(v, &placed) || views::plan::twin(v, &all, &placed);
-                if gone {
-                    handed.push(views::plan::handed_over(v, *copy, &placed));
+        let mut shown = Vec::new();
+        let mut renamed = HashSet::new();
+        if !setup.frozen {
+            let stands = Stands::of(*thing, &own, &copies);
+            let mut theirs: Vec<EntityType> = entities.iter().copied().chain(of_copies.iter().filter_map(|h| drawn.get(h))).filter(|e| plan_view(e) && !taken.contains(&e.common().handle)).cloned().collect();
+            let arrived = strays.taken_by(&stands);
+            taken.extend(arrived.iter().map(|view| view.common().handle));
+            theirs.extend(arrived.into_iter().cloned());
+            let shared = stands.share(theirs);
+            handed_over += shared.renamed.len();
+            out.remove.extend(shared.gone.iter().filter(|v| !(catching_up && super::body::is_body(v))).map(|v| v.common().handle));
+            renamed = shared.renamed;
+            let mut of = shared.of.into_iter();
+            shown = of.next().unwrap_or_default();
+            for ((copy, parts), shown) in copies.iter().zip(of) {
+                let Some(r) = parts.iter().find_map(|(.., e)| if let Some(Read::Thing(r)) = record::of(e) { Some(r) } else { None }) else { continue };
+                if let Some(kind) = setup.kinds.get(&r.kind).filter(|_| !parts.iter().any(|(_, ring, e)| ring.is_some() && shape::is_fragment(e))) {
+                    Brought { tab, id: *copy, kind, record: &r, looks: &looks, renamed: &renamed, together: &together }.along(parts, shown, &mut out);
                 }
-                !gone
-            });
-        }
-        let mut inherited: Vec<EntityType> = own.iter().filter(|_| !setup.frozen).flat_map(|e| shown_as(crate::identity::copy_of(*thing, e.common().handle))).collect();
-        if !inherited.is_empty() {
-            inherited.iter_mut().for_each(|v| crate::identity::renamed(v, *thing));
-            remove.extend(shown.iter().map(|v| v.common().handle));
-            shown.clone_from(&inherited);
+            }
         }
         let mut parts: BTreeMap<u32, &EntityType> = BTreeMap::new();
         let mut fragments = false;
@@ -1790,9 +1841,6 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         }
         if parts.is_empty() {
             kind_unknown = true;
-            if !setup.frozen {
-                remove.extend(shown.iter().filter(|v| !(catching_up && super::body::is_body(v))).map(|v| v.common().handle));
-            }
             continue;
         }
         let Some(r) = parts.values().find_map(|e| match record::of(e)? {
@@ -1806,7 +1854,7 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         if !catching_up && !parts.values().any(|e| changed.contains(&e.common().handle)) {
             for (_, pieces) in &copies {
                 if pieces.len() == parts.len() && pieces.iter().all(|(.., e)| crate::identity::copied_from(e).is_none()) {
-                    update.extend(pieces.iter().map(|(.., e)| {
+                    out.update.extend(pieces.iter().map(|(.., e)| {
                         let mut e = (*e).clone();
                         crate::identity::mark_copied(&mut e, *thing);
                         e
@@ -1823,39 +1871,13 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
         for e in own_or_copied.into_iter().filter(|e| !looks.dotted && views::on_the_dotted_layer(&e.common().layer)) {
             let mut moved = e.clone();
             place::wear(&mut moved, &look);
-            update.push(moved);
-            layers.push(look.layer.clone());
+            out.update.push(moved);
+            out.layers.push(look.layer.clone());
         }
-        let restoring = shown.is_empty();
-        if restoring {
-            let Some(saved) = TABS.lock().unwrap().get(&tab).and_then(|t| t.removed.plan.get(thing).cloned()) else { continue };
-            shown = saved;
-        }
-        let shapes: Vec<(u32, Option<Ring>, EntityType)> = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), (*e).clone())).collect();
-        let value = |n: &str| r.value(kind, n);
-        let mut f = views::plan::follow(kind, &looks, *thing, place::status_of(&r), &value, &shapes, &shown, &|h| catching_up || views_changed.contains(&h));
-        if shapes.iter().any(|(.., e)| place::on_the_layer_of_an_older_table(e, kind, &r, &look, &looks)) {
-            f.keep_layers(&shown);
-        }
-        if !f.is_empty() {
-            followed += 1;
-        }
-        inherited.retain(|v| !f.remove.contains(&v.common().handle) && f.update.iter().all(|e| e.common().handle != v.common().handle));
-        update.extend(inherited);
-        if restoring {
-            let mut replaced: HashSet<_> = f.remove.into_iter().collect();
-            replaced.extend(f.update.iter().map(|e| e.common().handle));
-            add.extend(shown.into_iter().filter(|e| !replaced.contains(&e.common().handle)));
-            add.extend(f.update);
-        } else {
-            update.extend(f.update);
-            remove.extend(f.remove);
-        }
-        add.extend(f.add);
-        layers.extend(f.layers);
+        let shapes: Parts = parts.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), *e)).collect();
+        followed += usize::from(Brought { tab, id: *thing, kind, record: &r, looks: &looks, renamed: &renamed, together: &together }.along(&shapes, shown, &mut out));
     }
-    let handed_over = handed.len();
-    update.extend(handed);
+    let views::plan::Followed { mut update, mut add, mut remove, mut layers } = out;
     if !setup.frozen {
         labels_apart(tab, &looks, &mut drawn, &mut update, &mut add, &remove);
     }
