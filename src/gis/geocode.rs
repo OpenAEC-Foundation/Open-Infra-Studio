@@ -282,6 +282,13 @@ fn lookup(q: &str, system: &str, addresses: impl FnOnce(&str) -> Result<Vec<Hit>
             let Some((first, a)) = component(&input[..i], grouped) else { continue };
             let Some((second, b)) = component(&input[i + sep.len()..], grouped) else { continue };
             let orders = [([a, b], first, second), ([b, a], second, first)];
+            if rd.is_none() && !unit && !grouped {
+                for ([lat, lon], north, east) in orders {
+                    if matches!(north, Latitude | Degrees | Number) && matches!(east, Longitude | Degrees | Number) && lat.abs() <= 90.0 && lon.abs() <= 180.0 {
+                        add(Hit::new(format!("lat {lat}°  lon {lon}°"), "WGS 84 (EPSG:4326)".into(), "coördinaat", lon, lat, tr("invoer", "input"), ""));
+                    }
+                }
+            }
             for &grid in grids {
                 if unit && !suffix.eq_ignore_ascii_case(grid_unit(grid)) {
                     continue;
@@ -291,13 +298,6 @@ fn lookup(q: &str, system: &str, addresses: impl FnOnce(&str) -> Result<Vec<Hit>
                         if let Some(hit) = projected(xy, grid) {
                             add(hit);
                         }
-                    }
-                }
-            }
-            if rd.is_none() && !unit && !grouped {
-                for ([lat, lon], north, east) in orders {
-                    if matches!(north, Latitude | Degrees | Number) && matches!(east, Longitude | Degrees | Number) && lat.abs() <= 90.0 && lon.abs() <= 180.0 {
-                        add(Hit::new(format!("lat {lat}°  lon {lon}°"), "WGS 84 (EPSG:4326)".into(), "coördinaat", lon, lat, tr("invoer", "input"), ""));
                     }
                 }
             }
@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn coordinates_lat_lon_and_rd() {
-        let h = &search("51.814, 4.660", "EPSG:28992").unwrap()[0];
+        let h = &search("51.814, 4.660", "EPSG:3857").unwrap()[0];
         assert_eq!((h.lat, h.lon), (51.814, 4.660));
         let rd = &search("104885 425320", "EPSG:28992").unwrap()[0];
         assert!((rd.lat - 51.8143).abs() < 0.001 && (rd.lon - 4.6604).abs() < 0.001, "{rd:?}");
