@@ -14,8 +14,12 @@ fn technical(field: &str) -> bool {
         || ["edit", "created", "creation", "modified", "updated", "lastedit"].iter().any(|prefix| joined.starts_with(prefix))
 }
 
-pub(super) fn useful(field: &str, info: &DraftColumn) -> bool {
-    !info.choose_separately && !technical(field) && !columns::coordinate(&tokens(field), &info.examples) && !info.alias.as_deref().is_some_and(technical) && !info.examples.is_empty()
+fn priority(field: &str, info: &DraftColumn) -> u8 {
+    if technical(field) || columns::coordinate(&tokens(field), &info.examples) || info.alias.as_deref().is_some_and(technical) { return 3; }
+    if info.sensitive || info.examples.is_empty() { return 2; }
+    if info.reason.is_some() && !info.multiple { return 0; }
+    let short_code = info.codes.iter().any(|(_, n)| *n > 1) && info.examples.iter().all(|v| v.chars().count() <= 12 && !v.contains(char::is_whitespace));
+    if short_code || info.range.is_some() || info.examples.iter().all(|v| crate::things::moment::iso(v).is_some()) { 1 } else { 2 }
 }
 
 pub(super) fn prepare(form: &mut Form) {
@@ -51,33 +55,26 @@ pub(super) fn refresh(form: &mut Form) {
     if form.meaning.as_ref().is_none_or(|m| m.keep.is_some()) { return; }
     let used = super::personal::offered(form);
     let mut choices = Vec::new();
-    let mut total = 0;
-    for (i, (field, info)) in form.draft_columns.iter().enumerate() {
-        if used.contains(field) || !info.selectable(field) || !info.choose_separately && info.reason.is_some() && info.examples.is_empty() { continue; }
-        let mut option = choice((i + 1).to_string(), field);
-        if let Some(why) = &info.reason { option.samples.push(why.clone()); }
-        let ordinary = useful(field, info);
-        if !ordinary { option.samples.push(tr("apart kiezen", "select separately").into()); }
-        option.samples.extend(info.examples.iter().take(2).cloned());
-        total += usize::from(ordinary);
-        choices.push(((!ordinary, info.reason.is_none()), option));
+    for (field, info) in &form.draft_columns {
+        if used.contains(field) || !info.selectable(field) || !info.sensitive && info.reason.is_some() && info.examples.is_empty() { continue; }
+        let mut option = choice("", field);
+        if info.sensitive {
+            option.samples.push(tr("Deze tekst kan namen of telefoonnummers bevatten.", "This text may contain names or phone numbers.").into());
+        } else {
+            if let Some(why) = &info.reason { option.samples.push(why.clone()); }
+            option.samples.extend(info.examples.iter().take(2).cloned());
+        }
+        choices.push((priority(field, info), option));
     }
     if choices.is_empty() { return; }
     choices.sort_by_key(|(rank, _)| *rank);
-    let mut choices = choices.into_iter().map(|(_, c)| c).collect::<Vec<_>>();
-    let example = choices[0].value.clone();
+    let mut choices = choices.into_iter().enumerate().map(|(i, (_, mut c))| {
+        c.value = (i + 1).to_string();
+        c
+    }).collect::<Vec<_>>();
     choices.insert(0, choice("map", tr("Kies eerst een eigenschap voor de gekozen kolommen", "Choose a property for the selected columns first")));
-    if total > 1 {
-        choices.insert(0, choice("all", format!("{} ({total})", tr("Alle bruikbare kolommen", "All useful columns"))));
-    }
-    let pick = if total > 1 {
-        tr("Kies nummers met komma’s, all of none.", "Pick numbers separated by commas, all or none.")
-    } else {
-        tr("Kies kolomnummers of none.", "Pick column numbers or none.")
-    };
-    let mut question = ask("extra", crate::lang::tr_format!(
-        "Welke andere kolommen wil je bewaren? {pick} Met map,{example} kies je eerst een eigenschap voor kolom {example}.",
-        "Which other columns do you want to keep? {pick} Use map,{example} to choose a property for column {example} first."), choices);
+    choices.push(choice("none", tr("Geen andere kolommen", "No other columns")));
+    let mut question = ask("extra", tr("Welke andere kolommen wil je bewaren?", "Which other columns do you want to keep?"), choices);
     question.multiple = true;
     form.questions.push(question);
 }
@@ -114,21 +111,25 @@ fn properties(form: &Form, field: &str, info: &DraftColumn) -> Option<Question> 
 }
 
 pub(super) fn answer(form: &mut Form, value: &str) -> Result<(), String> {
-    let invalid = || tr("Kies kolomnummers uit de lijst, all of none.", "Choose column numbers from the list, all or none.").to_owned();
+    let invalid = || tr("Kies kolomnummers uit de lijst, bijvoorbeeld 1,3-5, of none.", "Choose column numbers from the list, for example 1,3-5, or none.").to_owned();
     let index = form.questions.iter().position(|q| q.multiple && q.claim == "extra").ok_or_else(invalid)?;
     let q = form.questions.remove(index);
-    let mut selected = value.split(',').map(str::trim).collect::<BTreeSet<_>>();
-    let map = selected.remove("map");
-    let all = selected.remove("all");
-    if map && (all || selected.is_empty()) || value != "none" && selected.contains("none") {
-        return Err(invalid());
+    let map = value.starts_with("map,");
+    let mut selected = BTreeSet::new();
+    if value != "none" {
+        for entry in value.strip_prefix("map,").unwrap_or(value).split(',').map(str::trim) {
+            let (lo, hi) = entry.split_once('-').unwrap_or((entry, entry));
+            let lo = lo.trim().parse::<usize>().map_err(|_| invalid())?;
+            let hi = hi.trim().parse::<usize>().map_err(|_| invalid())?;
+            if lo == 0 || hi < lo || hi - lo >= q.choices.len() { return Err(invalid()); }
+            selected.extend(lo..=hi);
+        }
     }
-    if value == "none" { selected.clear(); }
     let mut kept = Vec::new();
-    for option in q.choices.iter().filter(|c| c.value.parse::<usize>().is_ok()) {
+    for option in &q.choices {
+        if !option.value.parse::<usize>().is_ok_and(|n| selected.remove(&n)) { continue; }
         let field = &option.label;
         let info = form.draft_columns.get(field).filter(|c| c.selectable(field)).ok_or_else(invalid)?;
-        if !selected.remove(option.value.as_str()) && !(all && useful(field, info)) { continue; }
         if map {
             let question = properties(form, field, info).ok_or_else(|| crate::lang::tr_format!(
                 "Geen passende eigenschap voor «{field}». Bewaar de kolom zonder map.",
@@ -138,7 +139,7 @@ pub(super) fn answer(form: &mut Form, value: &str) -> Result<(), String> {
             kept.push(field.clone());
         }
     }
-    if !selected.is_empty() || all && kept.is_empty() { return Err(invalid()); }
+    if !selected.is_empty() { return Err(invalid()); }
     if map {
         refresh(form);
     } else {

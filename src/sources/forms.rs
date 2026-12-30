@@ -2306,6 +2306,10 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
             for q in data["questions"].as_array().into_iter().flatten() {
                 let Some(ask) = q["ask"].as_str() else { continue };
                 lines.push(format!("{} · {ask}", q["claim"].as_str().unwrap_or_default()));
+                if q["multiple"] == true {
+                    lines.push(tr("Kies nummers of reeksen zoals 3,5,8-12. Kies none voor geen kolommen. Met map,3 kies je een eigenschap voor kolom 3.",
+                        "Choose numbers or ranges such as 3,5,8-12. Choose none for no columns. Use map,3 to assign a property to column 3.").into());
+                }
                 let mut row = String::new();
                 for choice in q["choices"].as_array().into_iter().flatten() {
                     let value = choice["value"].as_str().unwrap_or_default();

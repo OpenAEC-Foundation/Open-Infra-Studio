@@ -63,7 +63,7 @@ fn personal_details(text: &str) -> bool {
         }
         remaining = &remaining[word.len()..];
     }
-    words.iter().any(|word| matches!(word.as_str(), "mail" | "dob" | "melder" | "controleur" | "initials" | "initialen" | "initiales" | "iniciales" | "iniciais"))
+    words.iter().any(|word| matches!(word.as_str(), "mail" | "dob" | "controleur" | "initials" | "initialen" | "initiales" | "iniciales" | "iniciais"))
         || lower.strip_prefix("own").is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
         || ["tax", "national", "steuer", "fiscaal", "ruf", "rekening", "paspoort", "lid", "mitglieds", "abonnee",
             "patient", "verzekerde", "melder"].iter().any(|&prefix| {
@@ -492,14 +492,12 @@ fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form:
     }
 }
 
-fn looks_like_names(values: &[String]) -> bool {
-    let names = values.iter().filter(|value| {
-        let mut words = value.split_whitespace();
-        (2..=3).contains(&words.clone().count()) && words.all(|word| {
-            word.starts_with(char::is_uppercase) && word.chars().all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’'))
-        })
-    }).collect::<BTreeSet<_>>();
-    names.len() * 2 > values.len()
+fn sensitive_text(value: &str) -> bool {
+    let mut words = value.split_whitespace();
+    let count = words.clone().count();
+    count >= 6 || (2..=3).contains(&count) && words.all(|word| {
+        word.starts_with(char::is_uppercase) && word.chars().all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’' | '.' | ','))
+    })
 }
 
 fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (form::DraftColumn, Vec<String>, bool) {
@@ -519,14 +517,15 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     let empty = values.iter().all(|v| meaning::says_unknown(v));
     let constant = numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]);
     let info = form::DraftColumn {
-        alias: f.alias.clone(), private: false, multiple: false, choose_separately: looks_like_names(all), examples: samples(&values), codes, labels, markers, range, isolated,
+        alias: f.alias.clone(), private: false, multiple: false, sensitive: false, examples: samples(&values), codes, labels, markers, range, isolated,
         reason: empty.then(|| tr("geen waarden", "no values").to_string()),
     };
     (info, values, constant)
 }
 
-fn separate_choice(name: &str) -> bool {
+fn sensitive_heading(name: &str) -> bool {
     let words = tokens(name);
+    if words.first().is_some_and(|s| s == "door") || words.windows(2).any(|w| w[0] == "project" && w[1] == "manager") { return true; }
     if let [.., action, agent] = words.as_slice() {
         let verb = match agent.as_str() {
             "by" | "door" => true,
@@ -539,7 +538,7 @@ fn separate_choice(name: &str) -> bool {
         if verb { return true; }
     }
     words.iter().any(|word| matches!(word.trim_end_matches(|c: char| c.is_ascii_digit()),
-        "uitvoerder" | "monteur" | "boormeester" | "waarnemer" | "technician" | "foreman" | "engineer" | "supervisor" | "manager" | "projectmanager" |
+        "uitvoerder" | "monteur" | "boormeester" | "waarnemer" | "technician" | "foreman" | "engineer" | "supervisor" | "melder" | "projectmanager" |
         "commentaar" | "notitie" | "notities" | "bijzonderheden" | "memo" | "anmerkung" | "anmerkungen" | "observations" |
         "opmerking" | "opmerkingen" | "toelichting" | "remark" | "remarks" | "comment" | "comments" | "note" | "notes" |
         "bemerkung" | "bemerkungen" | "commentaire" | "commentaires" | "observacion" | "observaciones" | "observacoes"))
@@ -548,23 +547,20 @@ fn separate_choice(name: &str) -> bool {
 pub(super) fn keep_only(field: &Field, sample: &[Json]) -> Option<form::DraftColumn> {
     let values = sample.iter().map(|row| &row["properties"][&field.name]);
     let mut count = 0;
-    let mut long = BTreeSet::new();
-    for text in values.clone().filter_map(Json::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+    let mut phrases = BTreeSet::new();
+    for text in values.clone().flat_map(|v| v.as_array().map_or_else(|| std::slice::from_ref(v), Vec::as_slice))
+        .filter_map(Json::as_str).map(str::trim).filter(|s| !s.is_empty()) {
         count += 1;
-        if text.split_whitespace().take(6).count() == 6 { long.insert(text); }
+        if sensitive_text(text) { phrases.insert(text); }
     }
-    let separate = separate_choice(&field.name) || field.alias.as_deref().is_some_and(separate_choice);
-    if long.len() * 2 > count || separate && values.clone().any(|v| !v.is_null()) {
-        return Some(form::DraftColumn {
-            choose_separately: true,
-            reason: Some(tr("Deze tekst kan namen of telefoonnummers bevatten", "This text may contain names or phone numbers").into()),
-            ..Default::default()
-        });
+    let caution = sensitive_heading(&field.name) || field.alias.as_deref().is_some_and(sensitive_heading);
+    if phrases.len() * 2 > count || caution && values.clone().any(|v| !v.is_null()) {
+        return Some(form::DraftColumn { sensitive: true, ..Default::default() });
     }
     let multiple = values.filter_map(Json::as_array).find(|v| !v.is_empty())?;
     let examples = samples(&multiple.iter().filter_map(meaning::text).collect::<Vec<_>>());
     Some(form::DraftColumn {
-        multiple: true, choose_separately: looks_like_names(&examples), examples,
+        multiple: true, examples,
         reason: Some(tr("meerdere waarden per object, alleen als bronkolom bewaren", "multiple values per object, keep as a source column only").into()),
         ..Default::default()
     })
@@ -594,7 +590,7 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool)
 }
 
 pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
-    let info = form.draft_columns.get(field).filter(|c| c.selectable(field) && !c.multiple)?;
+    let info = form.draft_columns.get(field).filter(|c| c.selectable(field) && !c.multiple && !c.sensitive)?;
     let f = Field { name: field.into(), alias: info.alias.clone(), labels: info.labels.clone(), ..Field::default() };
     if claim == "status" { return (!info.codes.is_empty()).then(|| status_choice(&f, &info.codes)); }
     let kind = form.kinds.get(form.meaning.as_ref()?.kind.as_deref()?)?;
@@ -748,7 +744,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
             let joined = candidates.iter().flat_map(|c| joined_names(&c.answer, fields, sample)).collect::<Vec<_>>();
             candidates.extend(joined);
         }
-        if candidates.len() == 1 && candidates[0].certain {
+        if candidates.len() == 1 && candidates[0].certain && !matches!(name.as_str(), "owner" | "manager") {
             let mut answer = candidates.remove(0).answer;
             meaning.properties.insert(name, *answer.source.take().unwrap());
             questions.extend(answer.then);
