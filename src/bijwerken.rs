@@ -38,11 +38,12 @@ fn entity_points(e: &EntityType) -> Vec<[f64; 2]> {
     match e {
         EntityType::LwPolyline(l) => l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
         EntityType::Circle(c) => vec![[c.center.x, c.center.y]],
+        EntityType::Insert(i) => vec![[i.insert_point.x, i.insert_point.y]],
         _ => Vec::new(),
     }
 }
 
-fn is_retired(e: &EntityType) -> bool {
+pub(crate) fn is_retired(e: &EntityType) -> bool {
     ["OI-BGT-VERVALLEN", "OI-BGT-REMOVED"].iter().any(|layer| e.common().layer.eq_ignore_ascii_case(layer))
 }
 
@@ -125,6 +126,9 @@ fn update_drawing(
     }
     let imported = Imported::of(basisdata::BGT_GROUP)?;
     drawn.values_mut().for_each(|d| d.judge(&imported));
+    let existing = drawn.values().filter(|d| !d.by_hand && !d.retired()).flat_map(|d| &d.pieces);
+    let scale = basisdata::bgt_scale(existing, f).unwrap_or(opt.scale);
+    let opt = &NlcsOptions { scale, ..opt.clone() };
     let collections: HashSet<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect();
     let cols: Vec<&str> = collections.iter().map(String::as_str).collect();
     let fresh = fetch(&cols)?;
@@ -136,6 +140,7 @@ fn update_drawing(
     let mut redraw: Vec<(String, Vec<Feature>)> = Vec::new();
     let mut within: HashMap<BgtKey, Rect> = HashMap::new();
     let mut replacements: BTreeMap<BgtKey, &Drawn> = BTreeMap::new();
+    let mut old_circles = false;
     let (mut added, mut same, mut yours, mut outdated) = (0, 0, 0, 0);
     for (collection, features) in &fresh {
         let mut labels: HashMap<&str, usize> = HashMap::new();
@@ -165,7 +170,22 @@ fn update_drawing(
                 continue;
             };
             within.insert(key.clone(), around);
+            let symbol = |props: &serde_json::Map<_, _>| {
+                let id = crate::nlcs::bgt_lookup(collection, props).and_then(|(_, symbol)| symbol);
+                basisdata::bgt_symbol(id, opt, f)
+            };
             let unchanged = || {
+                let different_symbol = |e: &EntityType| match e {
+                    EntityType::Insert(i) => i.block_name != symbol(&feat.props).0,
+                    EntityType::Circle(_) => {
+                        let saved = object_data(e).into_iter().map(|(key, value)| (key, value.into())).collect();
+                        symbol(&saved).0 != symbol(&feat.props).0
+                    }
+                    _ => false,
+                };
+                if d.pieces.iter().any(different_symbol) {
+                    return false;
+                }
                 d.shows(&shape, f)
                     || d.shows(&vector::feature_within_by_ring(site, feat, &*to_site, f, opt.clip.then_some(around)), f)
                     || opt.clip && d.shows_within(area, &within_area(area), f)
@@ -173,8 +193,11 @@ fn update_drawing(
             let label_erased = || d.texts().len() < labels[id] && bgt::label(collection, feat).is_some_and(|(text, _)| !d.texts().contains(&text.as_str()));
             if d.by_hand && (d.retired() || !bgt::is_label(collection)) {
                 yours += 1;
+                let (block, scale) = symbol(&feat.props);
                 let as_drawn: HashSet<u64> = [&shape, &within_area(area)].into_iter()
-                    .flat_map(|(lines, points)| emit::polylines(lines, "", 1.0, None).into_iter().chain(emit::markers(points, "", basisdata::bgt_marker(opt, f), None)))
+                    .flat_map(|(lines, points)| emit::polylines(lines, "", 1.0, None).into_iter()
+                        .chain(emit::markers(points, "", opt.paper(basisdata::LEGACY_MARKER_MM, f), None))
+                        .chain(points.iter().map(|&p| emit::symbol(p, block, scale, "", None))))
                     .map(|e| bridge::geometry_print(&e)).collect();
                 let before: HashSet<u64> = d.pieces.iter().filter_map(|e| imported.as_drawn(e.common().handle)).map(|was| was.print).collect();
                 outdated += usize::from(!before.is_subset(&as_drawn));
@@ -186,6 +209,7 @@ fn update_drawing(
                     same += 1;
                 }
             } else if !d.retired() && unchanged() {
+                old_circles |= d.pieces.iter().any(|e| matches!(e, EntityType::Circle(_)));
                 same += 1;
             } else {
                 replacements.insert(key, d);
@@ -270,6 +294,9 @@ fn update_drawing(
         vanished_layer(),
         tr("ongewijzigd", "unchanged")
     );
+    if old_circles {
+        msg.push_str(tr(" Ongewijzigde BGT-punten houden hun cirkels totdat u ze opnieuw importeert.", " Unchanged BGT points keep their circles until you import them again."));
+    }
     if left_the_area > 0 {
         msg.push_str(&format!(" {left_the_area} {}", tr(
             "van de vervallen objecten bestaan nog in de BGT, maar niet meer binnen het importgebied.",

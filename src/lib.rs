@@ -573,12 +573,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
             let doc = bridge::snapshot()?;
-            let opt = nlcs_check::Options { unit_factor: t.unit_factor, ..Default::default() };
             match verb.as_str() {
-                "GIS_NLCS_REPAIR" => {
-                    let r = nlcs_check::check(&doc, &opt);
-                    nlcs_check::repair(&doc, &r.repairs())
-                }
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
                     let path = bridge::beside_drawing(lang::tr("hoeveelheden.csv", "quantities.csv"));
@@ -590,7 +585,12 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
+                    let scale = nlcs_check::drawing_scale(&doc, t.unit_factor);
+                    let opt = nlcs_check::Options { unit_factor: t.unit_factor, scale, ..Default::default() };
                     let r = nlcs_check::check(&doc, &opt);
+                    if verb == "GIS_NLCS_REPAIR" {
+                        return nlcs_check::repair(&doc, &r.repairs());
+                    }
                     let path = bridge::beside_drawing(lang::tr("nlcs-controle.md", "nlcs-check.md"));
                     let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     let path = path.display();
@@ -1113,14 +1113,17 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
-        let opt = basisdata::NlcsOptions::default();
-        let result = match verb.as_str() {
+        let result = basisdata::NlcsOptions::for_drawing().and_then(|opt| match verb.as_str() {
             "GIS_Q_BGT" => {
                 let cols: Vec<&str> = gis::bgt::GROUPS.iter().filter(|g| g.default_on).flat_map(|g| g.collections.iter().copied()).collect();
                 basisdata::bgt(&site, &cols, &opt, &progress)
             }
             "GIS_Q_BRK" => basisdata::cadastre(&site, &opt, &progress),
-            "GIS_KLIC_IMPORT" => basisdata::klic(&site, std::path::Path::new(&arg), &basisdata::KlicOptions::default()),
+            "GIS_KLIC_IMPORT" => {
+                let mut klic = basisdata::KlicOptions::default();
+                klic.nlcs.scale = opt.scale;
+                basisdata::klic(&site, std::path::Path::new(&arg), &klic)
+            }
             _ => {
                 let mut info = tekenblad::SheetInfo::default();
                 if !arg.is_empty() {
@@ -1128,7 +1131,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 }
                 tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
             }
-        };
+        });
         match result {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{verb}: {e}")),
@@ -1167,16 +1170,16 @@ fn adopt_geodata(host: &mut dyn HostApi) {
     }));
 }
 
-fn file_import(host: &mut dyn HostApi, typed: &str, path: &str, crs: Option<String>, survey: Option<String>) {
+fn file_import(host: &mut dyn HostApi, typed: &str, path: &str, crs: Option<String>, survey: Option<String>, columns: Option<[String; 2]>) {
     let Some(site) = require_site_to_read_in(host, crs.as_deref()) else { return };
     if path.is_empty() {
-        bridge::warn(host, lang::tr("[Open Infra] GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving]", "[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description]"));
+        bridge::warn(host, lang::tr("[Open Infra] GIS_FILE_IMPORT <pad> [EPSG:code] [X=… Y=…] [SURVEY=beschrijving]", "[Open Infra] GIS_FILE_IMPORT <path> [EPSG:code] [X=… Y=…] [SURVEY=description]"));
         return;
     }
     let path = std::path::PathBuf::from(path);
     bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
     let typed = typed.to_owned();
-    bridge::spawn_command(move || match bestand::import_line(&site, &path, crs.as_deref(), survey.as_deref(), &typed, &|_| {}) {
+    bridge::spawn_command(move || match bestand::import_line(&site, &path, crs.as_deref(), survey.as_deref(), columns.as_ref(), &typed, &|_| {}) {
         Ok(m) => bridge::info(&m),
         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
     });
@@ -1777,13 +1780,13 @@ impl OpenInfra {
                 } else if ui::open(ui::Tab::Files).is_ok() {
                     ui::send(ui::UiMsg::File(arg.into(), chosen));
                 } else {
-                    file_import(host, cmd, arg, chosen, None);
+                    file_import(host, cmd, arg, chosen, None, None);
                 }
             }
             "GIS_BGT_UPDATE" => {
                 let Some(site) = require_site(host) else { return true };
                 bridge::tell(host, &format!("[Open Infra] {} …", lang::tr("BGT bijwerken", "Updating the BGT")));
-                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::default(), &|_| {}) {
+                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::for_map(), &|_| {}) {
                     Ok(m) => bridge::info(&m),
                     Err(e) => bridge::error(&format!("BGT: {e}")),
                 });
@@ -1820,10 +1823,25 @@ impl OpenInfra {
             }
             "GIS_FILE_IMPORT" => {
                 let rest = cmd.split_once(char::is_whitespace).map(|(_, a)| a.trim()).unwrap_or("");
-                let (rest, last) = split_crs(rest);
-                let (rest, survey) = survey::split_option(rest);
-                let (path, crs) = path_and_crs(rest);
-                file_import(host, cmd, path, last.or(crs), survey);
+                let args = civiel::api::Args::parse(rest);
+                match gis::files::csv_columns(args.str("X"), args.str("Y")) {
+                    Ok(Some(columns)) => {
+                        let path = args.loose_path().unwrap_or_default();
+                        let crs = args.str("CRS").map(str::to_owned).or_else(|| args.words.iter().find(|w| gis::crs::is_code(w)).cloned());
+                        let survey = args.str("SURVEY").or_else(|| args.str("MEETPUNTEN")).map(str::to_owned);
+                        file_import(host, cmd, &path, crs, survey, Some(columns));
+                    }
+                    Ok(None) => {
+                        let (rest, last) = split_crs(rest);
+                        let (rest, survey) = survey::split_option(rest);
+                        let (path, crs) = path_and_crs(rest);
+                        file_import(host, cmd, path, last.or(crs), survey, None);
+                    }
+                    Err(why) => {
+                        bridge::warn(host, why);
+                        bridge::reply(false, why);
+                    }
+                }
             }
             "GIS_IMPORT_REMOVE" => import_remove_command(host, cmd),
             "GIS_VEHICLE" => vehicle_command(host, cmd),
@@ -1847,7 +1865,7 @@ impl OpenInfra {
                      GIS_VEHICLE_CATALOG [categorie] [ZIJ|SIDE], \
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
-                     bestanden: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving], \
+                     bestanden: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [X=… Y=…] [SURVEY=beschrijving], \
                      GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; GIS_FILE en GIS_RASTER_IMPORT bij hoogterasters: NODATA=0 om ook nullen weg te laten, NODATA=none om alle getallen te behouden of NODATA=none;-9999 om alleen -9999 weg te laten; \
                      import verwijderen: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias.",
                         "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
@@ -1865,7 +1883,7 @@ impl OpenInfra {
                      GIS_VEHICLE_CATALOG [category] [ZIJ|SIDE], \
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=degrees] [PAD=x,y;x,y] (selected line or points); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
-                     files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description], \
+                     files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [X=… Y=…] [SURVEY=description], \
                      GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; for height grids with GIS_FILE or GIS_RASTER_IMPORT use NODATA=0 to exclude zeros too, NODATA=none to keep all numbers or NODATA=none;-9999 to exclude only -9999; \
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
                     ).to_string()];

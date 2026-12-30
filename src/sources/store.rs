@@ -250,6 +250,7 @@ pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
     let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
     if saved.form.personal && !saved.form.draft_columns.is_empty() {
         saved.form.draft_columns.clear();
+        saved.form.draft_sample = None;
         write(&saved.path, &saved.form)?;
     } else if as_written {
         write_bytes(&saved.path, text.as_bytes())?;
@@ -288,7 +289,7 @@ pub(super) fn is_installed(path: &Path) -> bool {
 pub(super) fn answer_draft(id: &str, claim: &str, value: &str) -> Result<(Form, PathBuf), String> {
     let path = file(id, false)?;
     let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
-    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?;
+    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?.read_at(&path);
     if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
     super::personal::answer(&mut form, claim, value)?;
     write(&path, &form)?;

@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
-use ocs_plugin_api::host::codec::{tables::Layer, CadDocument, EntityType, Handle};
+#[cfg(test)]
+use ocs_plugin_api::host::codec::tables::Layer;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
@@ -1017,7 +1019,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
             ..SheetInfo::default()
         };
         let mut paper = Sheets::new(&set);
-        let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend.layers, &credits, &mut paper)?;
+        let (shown, total) = sheet(&ctx, &req, &lay, &al, &spans, i, view, &vert, &info, &crs, &place, &legend, &credits, &mut paper)?;
         if shown < total {
             overflow = Some((overflow.map_or(shown, |(s, _)| s.min(shown)), total));
         }
@@ -1069,7 +1071,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
         msg.push_str(tr(" Let op: het profiel is hoger dan het kader en wordt afgesneden.", " Note: the profile is taller than its frame and is cut off."));
     }
     if let Some((shown, total)) = overflow {
-        msg.push_str(&crate::lang::tr_format!(" De legenda toont {shown} van {total} lagen: de rest past niet in de kolom.", " The legend shows {shown} of {total} layers: the rest does not fit in the column."));
+        msg.push_str(&crate::lang::tr_format!(" De legenda toont {shown} van {total} regels: de rest past niet in de kolom.", " The legend shows {shown} of {total} entries: the rest does not fit in the column."));
     }
     if let Some(note) = legend.note {
         msg.push(' ');
@@ -1315,7 +1317,7 @@ fn legend_x(col: &Rect) -> (f64, f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &[Layer], sources: &str, out: &mut Sheets) -> Result<(usize, usize), String> {
+fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[Span], i: usize, view: &View, vert: &Vertical, info: &SheetInfo, crs: &str, place: &str, legend: &tekenblad::Legend, sources: &str, out: &mut Sheets) -> Result<(usize, usize), String> {
     let (f, k) = (ctx.f, ctx.k);
     let n = spans.len();
     let sp = &spans[i];
@@ -1342,7 +1344,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let ylg = ysc + 58.0;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ylg), (col.x1, ylg)]);
     let (lx0, lx1) = legend_x(&col);
-    let counts = parts.legend(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
+    let counts = parts.map_legend(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
     for (spec, e) in parts.finish() {
         out.put(&spec, e);
     }

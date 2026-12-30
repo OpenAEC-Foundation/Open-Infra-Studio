@@ -120,6 +120,7 @@ pub struct Reference {
 
 #[derive(Clone, Debug, Default)]
 pub struct Report {
+    pub scale: f64,
     pub findings: Vec<Finding>,
     pub layers: usize,
     pub nlcs_layers: usize,
@@ -299,8 +300,13 @@ fn nlcs_layer_of(e: &EntityType, looks: &Looks) -> Option<String> {
 
 pub(crate) const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
 
+pub(crate) fn drawing_scale(doc: &CadDocument, unit_factor: f64) -> f64 {
+    let bgt = doc.model_space_entities().filter(|e| crate::basisdata::active_bgt(e));
+    crate::basisdata::bgt_scale(bgt, unit_factor).unwrap_or_else(|| crate::basisdata::NlcsOptions::for_map().scale)
+}
+
 pub fn check(doc: &CadDocument, opt: &Options) -> Report {
-    let mut report = Report { layers: doc.layers.iter().count(), ..Default::default() };
+    let mut report = Report { scale: opt.scale, layers: doc.layers.iter().count(), ..Default::default() };
     let mut per_layer: HashMap<String, Vec<&EntityType>> = HashMap::new();
     for e in doc.model_space_entities() {
         if matches!(e, EntityType::Viewport(_) | EntityType::AttributeDefinition(_)) {

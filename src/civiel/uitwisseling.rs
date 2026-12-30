@@ -305,7 +305,7 @@ pub fn gather_from(
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
         let faces = handles.iter().filter_map(|h| doc.get_entity(*h)).flat_map(super::terrein::triangles_of).collect::<Vec<_>>();
-        let Some(tin) = Tin::from_faces(&faces) else { continue };
+        let Some(tin) = Tin::joined(&faces, super::terrein::VertexJoin::of(first)) else { continue };
         let corridor = data_value(first, "corridor");
         let name = data_value(first, "terrein").or_else(|| corridor.clone()).unwrap_or_else(|| {
             unnamed += 1;

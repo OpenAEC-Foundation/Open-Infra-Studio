@@ -58,12 +58,12 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
 
 pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     let typed = format!("GIS_FILE_IMPORT \"{}\"", path.display());
-    import_line(site, path, crs, survey, &typed, progress)
+    import_line(site, path, crs, survey, None, &typed, progress)
 }
 
-pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, typed: &str, progress: &dyn Fn(String)) -> Result<String, String> {
+pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, columns: Option<&[String; 2]>, typed: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
-    if survey.is_some() || crs.is_none() {
+    if columns.is_none() && (survey.is_some() || crs.is_none()) {
         if let Some(export) = geoimport::read(path, &site.crs)? {
             if survey.is_some() {
                 return Err(tr("Open deze Open Infra-export zonder meetpuntbeschrijving.", "Open this Open Infra export without a survey description.").into());
@@ -72,7 +72,16 @@ pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: O
             return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &bridge::file_name(path), progress);
         }
     }
-    let data = files::read_for_project(path, None, crs, site)?;
+    let data = if let Some(columns) = columns {
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if !matches!(ext.as_str(), "csv" | "tsv" | "txt") {
+            return Err(tr("X= en Y= zijn voor een CSV-bestand.", "X= and Y= are for a CSV file.").into());
+        }
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        files::csv_preferring(&text, false, Some(columns))?
+    } else {
+        files::read_for_project(path, None, crs, site)?
+    };
     if let Some(said) = data.needs_system(crs) {
         return Err(said.question(data.format, Some(typed), &site.crs));
     }
@@ -80,7 +89,20 @@ pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: O
     if let Some(description) = survey {
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
-    let message = place(site, &data, &opt, &bridge::file_name(path), progress)?;
+    let mut message = place(site, &data, &opt, &bridge::file_name(path), progress)?;
+    if let Some([x, y]) = columns.filter(|_| crs.is_none() && !crate::gis::crs::is_geographic(&site.crs)) {
+        let far = data.bounds().and_then(|bounds @ [w, s, e, n]| {
+            if w < -180.0 || e > 180.0 || s < -90.0 || n > 90.0 { return None; }
+            metres_outside(site, bounds, &Some)
+        });
+        if far.is_some_and(|metres| metres >= SHOW_KM_FROM) {
+            let quote = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
+            let again = format!("GIS_FILE_IMPORT {} X={} Y={} CRS=EPSG:4326", quote(&path.to_string_lossy()), quote(x), quote(y));
+            message.push_str(&format!("\n{}\n{again}", tr(
+                "Zijn dit lengte- en breedtegraden in WGS 84? Maak dan eerst deze import ongedaan (UNDO) en voer dit commando uit.",
+                "Are these WGS 84 longitude and latitude values? If so, undo this import first (UNDO), then run this command.")));
+        }
+    }
     let fitting = if data.format == "GeoJSON" { crate::survey::fitting(&data, crs) } else { Vec::new() };
     Ok(match fitting.as_slice() {
         [] => message,
@@ -246,9 +268,10 @@ fn metres_outside(site: &Site, [w, s, e, n]: [f64; 4], to_site: &dyn Fn(XY) -> O
     Some(gap(0, 2).hypot(gap(1, 3)) * site.crs_unit_in_metres()).filter(|metres| *metres >= 1.0)
 }
 
+const SHOW_KM_FROM: f64 = 2_000.0;
+
 fn said_of_the_distance(metres: f64) -> String {
-    const SHOWN_IN_METRES: f64 = 2_000.0;
-    let far = if metres < SHOWN_IN_METRES { format!("{metres:.0} m") } else { format!("{} km", crate::lang::grouped((metres / 1000.0).round(), 0)) };
+    let far = if metres < SHOW_KM_FROM { format!("{metres:.0} m") } else { format!("{} km", crate::lang::grouped((metres / 1000.0).round(), 0)) };
     crate::lang::tr_format!("Let op: dit ligt buiten je projectgebied, {far} ervandaan.", "Note: this lies outside your project area, {far} away.")
 }
 
@@ -341,7 +364,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         .cloned()
         .collect();
     let present: HashSet<String> = symbols.iter().filter(|b| bridge::block_exists(b)).cloned().collect();
-    let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && survey_block_shape(b).is_some()).cloned().collect();
+    let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && crate::basisdata::known_symbol(b)).cloned().collect();
     let rebuild = |made: &HashSet<String>| geoimport::entities(export, site, t.unit_factor, fallback_layer, text_m, &mut |name: &str| present.contains(name) || made.contains(name));
     let mut rebuilt = rebuild(&to_make.iter().cloned().collect::<HashSet<_>>())?;
     if rebuilt.entities.is_empty() {
@@ -365,6 +388,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         if made.len() < to_make.len() {
             rebuilt = rebuild(&made)?;
         }
+        crate::basisdata::ensure_label_styles(&rebuilt.entities)?;
         let mut layers: Vec<String> = Vec::new();
         for c in rebuilt.entities.iter().flat_map(commons) {
             if !layers.contains(&c.layer) {
@@ -594,6 +618,9 @@ fn report(message: String, warnings: &[String]) -> String {
 }
 
 fn make_symbol(name: &str) -> Result<(), String> {
+    if crate::nlcs::is_bgt_block(name) {
+        return crate::basisdata::ensure_bgt_symbol(name);
+    }
     let shape = survey_block_shape(name).ok_or_else(|| name.to_string())?;
     let made = crate::civiel::landmeten::ensure_symbol(&shape)?;
     if made.eq_ignore_ascii_case(name) {

@@ -833,7 +833,7 @@ fn height_colour(t: f64) -> Color32 {
 }
 
 struct ControlePage {
-    scale: f64,
+    scale: Option<f64>,
     text_heights: bool,
     empty_layers: bool,
     job: Option<Job<Report>>,
@@ -847,7 +847,7 @@ struct ControlePage {
 
 impl Default for ControlePage {
     fn default() -> Self {
-        Self { scale: 500.0, text_heights: true, empty_layers: true, job: None, report: None, open: None, repair: None, bronhouder: String::new(), as_built: false, mutation: None }
+        Self { scale: None, text_heights: true, empty_layers: true, job: None, report: None, open: None, repair: None, bronhouder: String::new(), as_built: false, mutation: None }
     }
 }
 
@@ -924,7 +924,7 @@ struct NlcsPage {
 
 impl Default for NlcsPage {
     fn default() -> Self {
-        let o = NlcsOptions::default();
+        let o = NlcsOptions::for_map();
         Self {
             status: o.status,
             discipline: o.discipline,
@@ -2881,8 +2881,13 @@ impl App {
                 });
                 ui.label(tr("Schaal", "Scale"));
                 egui::ComboBox::from_id_salt("nlcs_scale").selected_text(format!("1:{}", self.nlcs.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0] {
-                        ui.selectable_value(&mut self.nlcs.scale, sc, format!("1:{sc}"));
+                    for sc in basisdata::MAP_SCALES {
+                        if ui.selectable_value(&mut self.nlcs.scale, sc, format!("1:{sc}")).changed() {
+                            self.controle.scale = None;
+                            if let Err(e) = crate::settings::save_map_scale(sc) {
+                                self.err(e);
+                            }
+                        }
                     }
                 });
                 ui.end_row();
@@ -3064,7 +3069,7 @@ impl App {
                         let mut done = Vec::new();
                         if !bgt_data.is_empty() {
                             p(tr("BGT tekenen…", "Drawing BGT features…").into());
-                            done.push(basisdata::bgt_place(&s, &bgt_data, &opt)?);
+                            done.push(basisdata::bgt_from_window(&s, &bgt_data, &opt)?);
                         }
                         if let Some(c) = cad {
                             p(tr("Kadaster tekenen…", "Drawing cadastral features…").into());
@@ -3133,7 +3138,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(tr("Schaal", "Scale"));
                 egui::ComboBox::from_id_salt("ahn_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0] {
+                    for sc in basisdata::MAP_SCALES {
                         ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
                     }
                 });
@@ -3399,15 +3404,12 @@ impl App {
         if self.controle.job.is_some() {
             return;
         }
-        let opt = nlcs_check::Options {
-            scale: self.controle.scale,
-            unit_factor: bridge::target().map(|t| t.unit_factor).unwrap_or(1.0),
-            text_heights: self.controle.text_heights,
-            empty_layers: self.controle.empty_layers,
-        };
+        let unit_factor = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
+        let (scale, text_heights, empty_layers) = (self.controle.scale, self.controle.text_heights, self.controle.empty_layers);
         self.controle.job = Some(Job::spawn(tr("Tekening controleren…", "Checking drawing…"), move |_| {
             let doc = bridge::snapshot()?;
-            Ok(nlcs_check::check(&doc, &opt))
+            let scale = scale.unwrap_or_else(|| nlcs_check::drawing_scale(&doc, unit_factor));
+            Ok(nlcs_check::check(&doc, &nlcs_check::Options { scale, unit_factor, text_heights, empty_layers }))
         }));
     }
 
@@ -3440,9 +3442,12 @@ impl App {
         group(ui, tr("Instellingen", "Settings"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(tr("Tekenschaal (voor teksthoogtes)", "Drawing scale (for text heights)"));
-                egui::ComboBox::from_id_salt("chk_scale").selected_text(format!("1:{}", self.controle.scale)).show_ui(ui, |ui| {
+                let automatic = tr("Automatisch", "Automatic");
+                let selected = self.controle.scale.map_or_else(|| automatic.to_string(), |sc| format!("1:{sc}"));
+                egui::ComboBox::from_id_salt("chk_scale").selected_text(selected).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.controle.scale, None, automatic);
                     for &sc in plot_scales() {
-                        ui.selectable_value(&mut self.controle.scale, sc, format!("1:{sc}"));
+                        ui.selectable_value(&mut self.controle.scale, Some(sc), format!("1:{sc}"));
                     }
                 });
                 ui.checkbox(&mut self.controle.text_heights, tr("Teksthoogtes", "Text heights"));
@@ -3485,6 +3490,7 @@ impl App {
                     badge(ui, &format!("{} {}", rep.count(s), s.label()), severity_colour(s));
                 }
             });
+            ui.label(tr_format!("Gecontroleerd op schaal 1:{}", "Checked at 1:{}", rep.scale));
             let bar = egui::ProgressBar::new((rep.score() / 100.0) as f32).desired_height(6.0);
             ui.add(bar);
             if let Some(coverage) = rep.coverage() {
@@ -3569,7 +3575,7 @@ impl App {
             }
             if ui.add_enabled(self.controle.report.is_some(), egui::Button::new(tr("Rapport opslaan", "Save report"))).clicked() {
                 if let Some(rep) = &self.controle.report {
-                    let opt = nlcs_check::Options { scale: self.controle.scale, ..Default::default() };
+                    let opt = nlcs_check::Options { scale: rep.scale, ..Default::default() };
                     let path = bridge::beside_drawing(tr("nlcs-controle.md", "nlcs-check.md"));
                     match std::fs::write(&path, nlcs_check::markdown(rep, &bridge::drawing_name(), &opt)) {
                         Ok(()) => self.ok(tr_format!("Rapport opgeslagen: {}", "Report saved: {}", path.display())),

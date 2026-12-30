@@ -1169,7 +1169,7 @@ impl Maaiveld {
                 if let Some(a) = s.attribution() {
                     bridge::note_source(&a);
                 }
-                s.note_older_edition();
+                s.note_source();
                 Ok(())
             }
         }
