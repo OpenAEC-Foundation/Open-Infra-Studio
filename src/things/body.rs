@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::kinds::Kind;
 use super::record::{Status, Value};
+use super::shape::Ring;
 use super::views::plan::{Drawn, Placed};
 use super::views::{Looks, View};
 use crate::civiel::model3d::MeshBuilder;
@@ -155,15 +156,13 @@ pub fn triangles(e: &EntityType) -> Vec<[[f64; 3]; 3]> {
 pub struct Model {
     pub datum: Option<Datum>,
     pub triangles: Vec<[[f64; 3]; 3]>,
-    pub floor: Vec<[[f64; 3]; 3]>,
 }
 
 impl Model {
     fn of<'a>(bodies: impl Iterator<Item = &'a EntityType>) -> Option<Model> {
-        let bodies: Vec<&EntityType> = bodies.collect();
-        let datum = datum_of(bodies.first()?);
-        let floor = bodies.iter().filter(|e| role_of(e) == Role::Ground).flat_map(|e| triangles(e)).collect();
-        Some(Model { datum, triangles: bodies.into_iter().flat_map(triangles).collect(), floor })
+        let mut bodies = bodies.peekable();
+        let datum = datum_of(bodies.peek()?);
+        Some(Model { datum, triangles: bodies.flat_map(triangles).collect() })
     }
 
     pub fn corners(&self, metres: f64) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
@@ -266,10 +265,14 @@ impl<'a> Models<'a> {
         Models(found)
     }
 
-    pub fn standing_on(&self, own: &Uuid, stored: &Uuid, placed: Option<&Placed>) -> Option<Model> {
-        let placed = placed?;
-        [own, stored].into_iter().find_map(|thing| {
-            let mut here = self.0.get(thing)?.iter().copied().filter(|e| !left_behind(e, placed)).peekable();
+    pub fn standing_on(&self, own: Uuid, stored: Uuid, outline: &[(u32, Option<Ring>, &EntityType)]) -> Option<Model> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let placed = super::views::plan::placed_of(outline)?;
+        let copies = outline.iter().map(|(.., e)| identity::copy_of(stored, e.common().handle));
+        std::iter::once(own).chain(copies).chain([stored]).find_map(|thing| {
+            let mut here = self.0.get(&thing)?.iter().copied().filter(|e| !left_behind(e, &placed)).peekable();
             let drawn_as = identity::view_record_of(here.peek()?);
             Model::of(here.filter(|e| identity::view_record_of(e) == drawn_as))
         })

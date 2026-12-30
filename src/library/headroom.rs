@@ -108,9 +108,6 @@ fn crosses(path: &[Footprint], polygons: &[Vec<Vec<P>>]) -> bool {
 fn meeting<'g>(path: &[Footprint], building: &Shown, metres: f64, ground: impl FnOnce() -> Option<&'g Ground>) -> Option<Meeting> {
     let Geometry::Areas(polygons) = &building.geometry else { return None };
     let Some(model) = &building.model else { return crosses(path, polygons).then_some(Meeting::RunsInto) };
-    if !over(path, &model.floor).is_empty() {
-        return Some(Meeting::RunsInto);
-    }
     let foot = model.triangles.iter().flatten().map(|p| p[2]).reduce(f64::min)?;
     let over = over(path, &model.triangles);
     let free = (over.iter().map(|p| p[2]).reduce(f64::min)? - foot) / metres;
@@ -238,7 +235,7 @@ mod tests {
         triangles.extend(faced(11.2, [20.0, -3.0, 30.0, 3.0]));
         triangles.extend(faced(16.0, [20.0, -20.0, 30.0, 20.0]));
         let building = |model| Shown { id: Uuid::nil(), stored: Uuid::nil(), record: crate::things::record::Record::new("building@3"), geometry: Geometry::Areas(vec![outline.clone()]), length: 0.0, area: 0.0, model };
-        let model = Some(Arc::new(Model { datum: None, triangles, floor: Vec::new() }));
+        let model = Some(Arc::new(Model { datum: None, triangles }));
         let met = |y: f64, model: &Option<Arc<Model>>| {
             let s = drive(v, &[[0.0, y], [50.0, y]], 0.1, 0.0).unwrap();
             met_by(v, &s, &[building(model.clone())], 1.0, || None).pop().map(|m| m.how)
