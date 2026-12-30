@@ -2041,11 +2041,10 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     let dataset = dataset.or_else(|| portals::holding(&caller, address));
     let (spot, mut form) = started(spot, up_to, cancelled)?;
     form.crs = args.str("CRS").map(str::to_owned);
-    form.csv_columns = match (args.str("X"), args.str("Y")) {
-        (None, None) => None,
-        (Some(x), Some(y)) if !x.eq_ignore_ascii_case(y) && form.technique == "file" => Some([x.to_owned(), y.to_owned()]),
-        _ => return Err(failed(tr("Geef twee verschillende CSV-kolommen met X=… Y=…", "Give two different CSV columns with X=… Y=…"))),
-    };
+    form.csv_columns = crate::gis::files::csv_columns(args.str("X"), args.str("Y")).map_err(failed)?;
+    if form.csv_columns.is_some() && form.technique != "file" {
+        return Err(failed(tr("X= en Y= zijn voor een CSV-bestand.", "X= and Y= are for a CSV file.")));
+    }
     form.filled_by = by.map(str::to_owned);
     form.personal = by.is_none();
     let given = args.str("AREA").map(|text| Area::given(text, here.as_ref())).transpose().map_err(failed)?;

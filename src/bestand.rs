@@ -58,12 +58,12 @@ pub fn import_path(site: &Site, path: &Path, crs: Option<&str>, progress: &dyn F
 
 pub fn import_described(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     let typed = format!("GIS_FILE_IMPORT \"{}\"", path.display());
-    import_line(site, path, crs, survey, &typed, progress)
+    import_line(site, path, crs, survey, None, &typed, progress)
 }
 
-pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, typed: &str, progress: &dyn Fn(String)) -> Result<String, String> {
+pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: Option<&str>, columns: Option<&[String; 2]>, typed: &str, progress: &dyn Fn(String)) -> Result<String, String> {
     progress(format!("{} {}…", tr("Lezen", "Reading"), path.display()));
-    if survey.is_some() || crs.is_none() {
+    if columns.is_none() && (survey.is_some() || crs.is_none()) {
         if let Some(export) = geoimport::read(path, &site.crs)? {
             if survey.is_some() {
                 return Err(tr("Open deze Open Infra-export zonder meetpuntbeschrijving.", "Open this Open Infra export without a survey description.").into());
@@ -72,7 +72,16 @@ pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: O
             return place_export(site, &export, &emit::layer_name("GIS", stem), 1.0, &bridge::file_name(path), progress);
         }
     }
-    let data = files::read_for_project(path, None, crs, site)?;
+    let data = if let Some(columns) = columns {
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if !matches!(ext.as_str(), "csv" | "tsv" | "txt") {
+            return Err(tr("X= en Y= zijn voor een CSV-bestand.", "X= and Y= are for a CSV file.").into());
+        }
+        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        files::csv_preferring(&text, false, Some(columns))?
+    } else {
+        files::read_for_project(path, None, crs, site)?
+    };
     if let Some(said) = data.needs_system(crs) {
         return Err(said.question(data.format, Some(typed), &site.crs));
     }
