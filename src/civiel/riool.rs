@@ -1033,7 +1033,7 @@ impl Net {
         same_start && same_supply
     }
 
-    fn replacement_advice(&self) -> Option<String> {
+    fn replacement_advice(&self, opt: &super::CivielOptions) -> Option<String> {
         if !self.leidingen.iter().any(Leiding::marked_for_removal) {
             return None;
         }
@@ -1054,26 +1054,35 @@ impl Net {
         }
         preview.bereken().ok()?;
         let numbers = self.pipe_numbers();
-        let rise = |i: usize| {
-            let before = self.leidingen[i].bob_van?;
-            let after = preview.leidingen[i].bob_van?;
-            (after > before + SAME_LEVEL_M).then_some((before, after))
-        };
         let sewer = api::quoted(&self.naam);
-        let commands: Vec<_> = candidates.into_iter().filter(|&i| rise(i).is_some()).map(|i| {
-            t!("CIV_RIOOL_BIJWERKEN RIOOL={} LEIDING={}", "CIV_SEWER_UPDATE RIOOL={} LEIDING={}", sewer, numbers[i])
-        }).collect();
+        let step = api::Args::of_a_line(opt.typed.as_deref().unwrap_or_default()).str("STAP").map_or(String::new(), |v| format!(" STAP={v}"));
+        let mut commands = Vec::new();
+        let mut keep = Vec::new();
+        for i in candidates {
+            let l = &self.leidingen[i];
+            let start = l.bob_van?;
+            if preview.leidingen[i].bob_van? > start + SAME_LEVEL_M {
+                commands.push(format!("CIV_SEWER_UPDATE RIOOL={sewer} LEIDING={}{step}", numbers[i]));
+                keep.push(format!("PUTNR={} BOB={start:.4}", api::quoted(&self.putten[l.van].naam)));
+            }
+        }
         if commands.is_empty() {
             return None;
         }
+        let change = |a: f64, b: f64| format!("{} → {} m ({} m)", nap(a, 4), nap(b, 4), nap(b - a, 4));
         let pipes: Vec<_> = (0..self.leidingen.len()).filter_map(|i| {
-            let (before, after) = rise(i)?;
-            Some(format!("{} (LEIDING={}) {} → {} m (+{} m)", self.naam_leiding(i), numbers[i], nap(before, 4), nap(after, 4), dec(after - before, 4)))
+            let (a, b) = self.leidingen[i].bobs()?;
+            let (c, d) = preview.leidingen[i].bobs()?;
+            ((a - c).abs().max((b - d).abs()) > SAME_LEVEL_M).then(|| t!(
+                "{} (LEIDING={}) begin {}, eind {}",
+                "{} (LEIDING={}) start {}, end {}",
+                self.naam_leiding(i), numbers[i], change(a, c), change(b, d)
+            ))
         }).collect();
         Some(t!(
-            "In {} sluit de BOB nog aan op een te verwijderen leiding. De getekende hoogten zijn behouden. Met onderstaande opdracht stijgt de begin-BOB van {}.\n{}",
-            "In {}, the starting invert still matches a pipe marked for removal. The drawn levels were kept. The following update would raise the starting invert for {}.\n{}",
-            self.naam, pipes.join(", "), commands.join("\n")
+            "In {} sluit de BOB nog aan op een te verwijderen leiding. De getekende hoogten zijn behouden. Wilt u de lage begin-BOB behouden, gebruik dan {} in plaats van de opdrachten hieronder. Na uitvoering van alle onderstaande opdrachten zouden deze hoogten veranderen.\n{}\n{}",
+            "In {}, the starting invert still matches a pipe marked for removal. The drawn levels were kept. To keep the low starting invert, use {} instead of the commands below. These levels would change after running all commands below.\n{}\n{}",
+            self.naam, keep.join(tr(" of ", " or ")), pipes.join("\n"), commands.join("\n")
         ))
     }
 
@@ -3633,7 +3642,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             let pipe = api::quoted(&format!("{name}-{}", net.putten[l.naar].naam));
             let bob = level.map_or_else(|| "AUTO".into(), |z| z.to_string());
             return Err(t!(
-                "Deze leiding is gemarkeerd voor verwijdering. Voeg eerst de put in en geef daarna de BOB van de uitgaande leiding.\nCIV_RIOOL_BIJWERKEN RIOOL={0} {1}\nCIV_RIOOL_BIJWERKEN RIOOL={0} PUTNR={2} LEIDING={3} BOB={4}",
+                "Deze leiding is gemarkeerd voor verwijdering. Voeg eerst de put in en geef daarna de BOB van de uitgaande leiding.\nCIV_SEWER_UPDATE RIOOL={0} {1}\nCIV_SEWER_UPDATE RIOOL={0} PUTNR={2} LEIDING={3} BOB={4}",
                 "This pipe is marked for removal. Insert the manhole first, then set the outgoing invert.\nCIV_SEWER_UPDATE RIOOL={0} {1}\nCIV_SEWER_UPDATE RIOOL={0} PUTNR={2} LEIDING={3} BOB={4}",
                 sewer, insert, put, pipe, bob
             ));
@@ -3673,7 +3682,6 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         None
     };
     let needs_manhole = w.bob.is_some() || w.maaiveld.is_some();
-    let command = tr("CIV_RIOOL_BIJWERKEN", "CIV_SEWER_UPDATE");
     match (put, pipes.as_slice()) {
         (Some(p), []) if needs_pipe => {
             let args = api::Args::of_a_line(ctx.opt.typed.as_deref().unwrap_or_default());
@@ -3689,6 +3697,9 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 "{} applies to a pipe. PUTNR={} selects only the manhole. Nothing changed. Choose one pipe from {}.",
                 properties, name, pipe_choices(net, &connected)
             );
+            if connected.iter().any(|&i| net.leidingen[i].bestaand) {
+                why.push_str(tr(" Een bestaande leiding wordt bij deze wijziging een ontwerpleiding.", " Editing an existing pipe here turns it into a design pipe."));
+            }
             let separate = api::spelled(&args.only(&["STATUS", "STELSEL", "BOB"]));
             if !separate.is_empty() {
                 why.push_str(&t!(" Geef {} apart voor de put.", " Set {} separately for the manhole.", separate));
@@ -3696,7 +3707,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             let changes = args.spelled_without(&["RIOOL", "STATUS", "STELSEL", "BOB"]);
             let sewer = api::quoted(&net.naam);
             for i in connected {
-                why.push_str(&format!("\n{command} RIOOL={sewer} LEIDING={} {changes}", numbers[i]));
+                why.push_str(&format!("\nCIV_SEWER_UPDATE RIOOL={sewer} LEIDING={} {changes}", numbers[i]));
             }
             return Err(why);
         }
@@ -3714,14 +3725,15 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 why.push_str(tr(" BOB= vereist een vrijvervalleiding.", " BOB= requires a gravity pipe."));
                 return Err(why);
             }
-            if w.status.is_some() {
-                why.push_str(tr(" Wijzig STATUS= apart.", " Change STATUS= separately."));
+            let separate = api::spelled(&args.only(&["STATUS", "STELSEL", "PUT"]));
+            if !separate.is_empty() {
+                why.push_str(&t!(" Geef {} apart met LEIDING={}.", " Set {} separately with LEIDING={}.", separate, numbers[i]));
             }
-            let changes = args.spelled_without(&["RIOOL", "LEIDING", "STATUS"]);
+            let changes = args.spelled_without(&["RIOOL", "LEIDING", "STATUS", "STELSEL", "PUT"]);
             let sewer = api::quoted(&net.naam);
             for p in std::iter::once(l.van).chain(w.bob.is_none().then_some(l.naar)) {
                 let name = api::quoted(&net.putten[p].naam);
-                why.push_str(&format!("\n{command} RIOOL={sewer} LEIDING={} PUTNR={name} {changes}", numbers[i]));
+                why.push_str(&format!("\nCIV_SEWER_UPDATE RIOOL={sewer} LEIDING={} PUTNR={name} {changes}", numbers[i]));
             }
             return Err(why);
         }
@@ -4149,7 +4161,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         ) + &moved_text(&moved));
         all_warnings.extend(warnings);
         if w.is_empty() {
-            repairs.extend(g.net.replacement_advice());
+            repairs.extend(g.net.replacement_advice(opt));
         }
     }
     if msgs.is_empty() && !skipped.is_empty() {
@@ -4163,6 +4175,7 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
     }
     msg.extend(left_alone.map(|text| format!(" {text}")));
     if !repairs.is_empty() {
+        msg = api::with_notes(msg);
         msg.push('\n');
         msg.push_str(&repairs.join("\n"));
         all_warnings.extend(repairs);
