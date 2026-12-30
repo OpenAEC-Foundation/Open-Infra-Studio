@@ -1573,6 +1573,7 @@ pub struct LineInput {
 struct LineIndex {
     lines: Vec<EntityType>,
     original: Option<Handle>,
+    registered_edge: Option<Handle>,
 }
 
 fn indexed_lines(ctx: &Ctx, key: &str, source: Option<&EntityType>) -> Result<LineIndex, String> {
@@ -1603,15 +1604,12 @@ fn indexed_lines(ctx: &Ctx, key: &str, source: Option<&EntityType>) -> Result<Li
             }
         }
     }
-    let original = source.and_then(|e| {
-        let handle = e.common().handle;
-        if is_edge(e) && heads.contains_key(&handle) {
-            source_line(e)
-        } else {
-            Some(handle)
-        }
-    });
-    Ok(LineIndex { lines, original })
+    let registered = source.filter(|e| is_edge(e) && heads.contains_key(&e.common().handle));
+    let original = match registered {
+        Some(edge) => source_line(edge),
+        None => source.map(|e| e.common().handle),
+    };
+    Ok(LineIndex { lines, original, registered_edge: registered.map(|e| e.common().handle) })
 }
 
 fn is_edge(e: &EntityType) -> bool {
@@ -1890,7 +1888,7 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
     let name = if let Some(e) = previous {
         let name = super::data_value(e, key).unwrap_or_default();
         let mut kept = earlier_args(e, ctx.f);
-        if grading_edge && entity.as_ref().is_some_and(|source| source.common().handle != e.common().handle) {
+        if grading_edge && index.registered_edge.is_some_and(|h| h != e.common().handle) {
             kept.remove("RANDPEIL");
         }
         if !kept.contains_key("STAP") {
