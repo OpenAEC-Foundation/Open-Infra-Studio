@@ -256,6 +256,19 @@ impl Credits {
     }
 }
 
+pub(crate) fn former_services() -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("../../assets/servers/form-search.tsv").lines().skip(1).filter_map(|row| row.split_once('\t'))
+}
+
+pub(crate) fn replacement(id: &str) -> Option<String> {
+    let (form, _) = former_services().find(|(_, words)| words.split_whitespace().next().is_some_and(|old| old.eq_ignore_ascii_case(id)))?;
+    Some(if crate::settings::things() {
+        crate::lang::tr_format!("Dienst {id} is vervallen. Gebruik GIS_SOURCE FORM={form}.", "Service {id} has been retired. Use GIS_SOURCE FORM={form}.")
+    } else {
+        crate::lang::tr_format!("Dienst {id} is vervallen. Het vervangende formulier {form} is in deze versie niet ingeschakeld.", "Service {id} has been retired. The replacement form {form} is not enabled in this version.")
+    })
+}
+
 pub fn find(id: &str) -> Option<MapServer> {
     if let Some(year) = id.strip_prefix("topotijdreis-").and_then(|y| y.parse().ok()) {
         return Some(tijdreis(year));

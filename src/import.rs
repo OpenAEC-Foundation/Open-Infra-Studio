@@ -581,7 +581,7 @@ pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Re
 }
 
 pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let srv = servers::find(id).ok_or_else(|| crate::lang::tr_format!("server {id} onbekend (zie de serverlijst in het werkvenster)", "server {id} unknown (see the server list in the panel)"))?;
+    let srv = servers::find(id).ok_or_else(|| servers::replacement(id).unwrap_or_else(|| crate::lang::tr_format!("server {id} onbekend (zie de serverlijst in het werkvenster)", "server {id} unknown (see the server list in the panel)")))?;
     let given = res.map(|r| site.metres_to_crs(r).max(site.width.max(site.height) / 4096.0));
     match srv.kind {
         ServerKind::Xyz => {
