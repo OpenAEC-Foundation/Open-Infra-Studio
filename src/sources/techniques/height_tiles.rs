@@ -169,7 +169,7 @@ impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
         let form = server.form;
         let Some(Encoding::Rgb24(encoding)) = &form.encoding else {
-            return Err(Fault::Failed(format!("encoding · {}", tr("hoogtetegels hebben encoding.rgb24 nodig: hoe de kleur een hoogte is", "height tiles need encoding.rgb24: how the colour is a height"))));
+            return Err(Fault::Failed(format!("encoding · {}", tr("Vul voor hoogtetegels signed, scale en offset in onder encoding.rgb24 in het formulier volgens de leverancier. Is dit een gewone kaart? Herhaal GIS_FORM_DRAFT met KIND=map.", "For height tiles, enter the supplier’s signed, scale and offset values under encoding.rgb24 in the form. For an ordinary map, repeat GIS_FORM_DRAFT with KIND=map."))));
         };
         if !(form.url.contains("{z}") && form.url.contains("{x}") && (form.url.contains("{y}") || form.url.contains("{-y}"))) {
             return Err(Fault::Failed(format!("url · {}", tr("een tegeladres met {z}, {x} en {y}", "a tile address with {z}, {x} and {y}"))));
