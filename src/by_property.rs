@@ -260,7 +260,7 @@ impl Objects {
         if let Some((kind, r)) = thing.and_then(|r| Some((kinds.get(&r.kind)?, r))) {
             let language = crate::lang::code();
             let group = kind.name.get(language).or_else(|| kind.name.get("en")).cloned().unwrap_or_else(|| kind.kind.clone());
-            let values = kind.properties.iter().filter_map(|(key, property)| {
+            let mut values: BTreeMap<_, _> = kind.properties.iter().filter_map(|(key, property)| {
                 let value = r.value(kind, key);
                 let told = match &value {
                     record::Value::Text(text) => Value::Text(property.text_name(text, language)),
@@ -269,12 +269,24 @@ impl Objects {
                 };
                 Some((key.clone(), told))
             }).collect();
-            self.properties.entry(group.clone()).or_insert_with(|| kind.properties.iter().map(|(key, property)| (key.clone(), Property {
+            let known = self.properties.entry(group.clone()).or_insert_with(|| kind.properties.iter().map(|(key, property)| (key.clone(), Property {
                 name: property.called(key, language),
                 unit: property.unit_for_people().to_owned(),
                 adds_up: property.adds_up(),
                 meaning: property.defined.get(language).or_else(|| property.defined.get("en")).cloned().unwrap_or_default(),
             })).collect());
+            for (name, value) in r.source_columns() {
+                let value = match record::Cell::from_source(value) {
+                    Some(record::Cell::Text(s)) if !s.trim().is_empty() => Value::Text(s),
+                    Some(record::Cell::Number(n)) => Value::Number(n),
+                    _ => continue,
+                };
+                let key = format!("source:{name}");
+                known.entry(key.clone()).or_insert_with(|| Property {
+                    name: name.clone(), unit: String::new(), adds_up: false, meaning: tr("Kolom van de bron", "Source column").into(),
+                });
+                values.insert(key, value);
+            }
             return self.all.push(Object { id, group, parts: handles(parts), values });
         }
         let parts: Vec<&EntityType> = parts.iter().copied().filter(|e| !is_text(e)).collect();
