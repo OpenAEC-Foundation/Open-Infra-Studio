@@ -225,6 +225,24 @@ fn first_node(node: &Node) -> Option<&Node> {
     })
 }
 
+fn utm_axes(crs: &Node, name: &str) -> Option<String> {
+    if !crs.is_one_of(&["PROJCS", "PROJCRS", "PROJECTEDCRS"]) || !name.to_ascii_uppercase().contains("UTM") { return None; }
+    let parameters = crs.child("CONVERSION").unwrap_or(crs);
+    let offset = parameters.children("PARAMETER").find(|p| p.text().is_some_and(|s| key(s) == "falseeasting"))?.number()?;
+    let north = matches!(crs.child("AXIS")?.values.get(1)?, Value::Text(direction) if direction.eq_ignore_ascii_case("north"));
+    let axes = match (offset >= 1_000_000.0, north) {
+        (true, true) => "N-zE",
+        (true, false) => "zE-N",
+        (false, true) => "N-E",
+        (false, false) => return None,
+    };
+    let code = super::crs::code_for_name(&format!("{name} ({axes})"))?;
+    if !super::crs::counts_in(&code, crs.metres_per_unit()?) { return None; }
+    let info = super::crs::known(&code)?;
+    let expected = info.proj4.split_whitespace().find_map(|term| term.strip_prefix("+x_0=")?.parse::<f64>().ok()).unwrap_or(500000.0);
+    (offset == expected).then_some(code)
+}
+
 fn identity_of(crs: &Node) -> Identity {
     let code = crs.children("AUTHORITY").chain(crs.children("ID")).find_map(|id| {
         let authority = id.text()?.to_ascii_uppercase();
@@ -235,7 +253,9 @@ fn identity_of(crs: &Node) -> Identity {
         };
         matches!(authority.as_str(), "EPSG" | "ESRI").then(|| format!("{authority}:{number}"))
     });
-    Identity { name: crs.text().map(str::to_string), code }
+    let name = crs.text().map(str::to_string);
+    let code = code.or_else(|| utm_axes(crs, name.as_deref()?));
+    Identity { name, code }
 }
 
 fn horizontal(root: &Node) -> Option<&Node> {

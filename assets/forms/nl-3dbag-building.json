@@ -1,63 +1,188 @@
 {
-  "attribution": "3DBAG, 3D geoinformation research group (TU Delft) and 3DGI, CC BY 4.0",
+  "attribution": "© 3DBAG by tudelft3d and 3DGI, CC BY 4.0, https://docs.3dbag.nl/en/copyright/",
   "axis_order": "auto",
   "check": {
-    "by": "checker-chain-2",
-    "checked": "2026-12-24T11:03:41.624984722+01:00",
-    "digest": "05d1dbdfce099811",
+    "by": "checker-3dbag-nl",
+    "checked": "2026-12-29T09:31:07.927297794+01:00",
+    "digest": "3c9161b2b27fa96c",
     "expect": {
       "values": [
         {
+          "equals": "136510.446 455900.962",
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "position",
+          "tolerance": 0.05
+        },
+        {
           "datum": "EPSG:5709",
-          "equals": 0.142,
-          "id": "NL.IMBAG.Pand.0503100000028967",
+          "equals": 4.033,
+          "id": "NL.IMBAG.Pand.0344100000013239",
           "property": "ground_level",
           "tolerance": 0.01
         },
         {
           "datum": "EPSG:5709",
-          "equals": 14.189,
-          "id": "NL.IMBAG.Pand.0503100000028967",
+          "equals": 17.781,
+          "id": "NL.IMBAG.Pand.0344100000013239",
           "property": "roof_level",
           "tolerance": 0.01
         },
         {
           "datum": "EPSG:5709",
-          "equals": 0.212,
-          "id": "NL.IMBAG.Pand.0503100000028785",
+          "equals": 18.764,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "highest_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 4.033,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "lowest_level",
+          "tolerance": 0.01
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 6.433,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "underpass_level",
+          "tolerance": 0.01
+        },
+        {
+          "equals": "assumed",
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "underpass_basis",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 4346.13,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "volume",
+          "tolerance": 0.1
+        },
+        {
+          "equals": 1056.51,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "outer_wall_area",
+          "tolerance": 0.1
+        },
+        {
+          "equals": 204.06,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "party_wall_area",
+          "tolerance": 0.1
+        },
+        {
+          "equals": 51.52,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "flat_roof_area",
+          "tolerance": 0.1
+        },
+        {
+          "equals": 542.89,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "sloped_roof_area",
+          "tolerance": 0.1
+        },
+        {
+          "equals": "detached",
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "attachment",
+          "tolerance": 0.0
+        },
+        {
+          "equals": 5,
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "dwellings",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "1900",
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "construction_year",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "2025",
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "survey_year",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "sloping",
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "roof_type",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "good",
+          "id": "NL.IMBAG.Pand.0344100000013239",
+          "property": "model_quality",
+          "tolerance": 0.0
+        },
+        {
+          "datum": "EPSG:5709",
+          "equals": 4.406,
+          "id": "NL.IMBAG.Pand.0344100000033650",
           "property": "ground_level",
           "tolerance": 0.01
         },
         {
           "datum": "EPSG:5709",
-          "equals": 15.794,
-          "id": "NL.IMBAG.Pand.0503100000028785",
+          "equals": 16.003,
+          "id": "NL.IMBAG.Pand.0344100000033650",
           "property": "roof_level",
           "tolerance": 0.01
         },
         {
+          "equals": "mid_row",
+          "id": "NL.IMBAG.Pand.0344100000033650",
+          "property": "attachment",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "1450",
+          "id": "NL.IMBAG.Pand.0344100000033650",
+          "property": "construction_year",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "several_flat",
+          "id": "NL.IMBAG.Pand.0344100000043023",
+          "property": "roof_type",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "end_of_row",
+          "id": "NL.IMBAG.Pand.0344100000043023",
+          "property": "attachment",
+          "tolerance": 0.0
+        },
+        {
+          "equals": "existing",
+          "id": "NL.IMBAG.Pand.0344100000024070",
+          "property": "status",
+          "tolerance": 0.0
+        },
+        {
           "datum": "EPSG:5709",
-          "equals": 0.11,
-          "id": "NL.IMBAG.Pand.0503100000032254",
+          "equals": 4.204,
+          "id": "NL.IMBAG.Pand.0344100000024070",
           "property": "ground_level",
-          "tolerance": 0.01
-        },
-        {
-          "datum": "EPSG:5709",
-          "equals": 13.504,
-          "id": "NL.IMBAG.Pand.0503100000032254",
-          "property": "roof_level",
           "tolerance": 0.01
         }
       ]
     },
-    "result": "61 objects, 12 pieces of evidence found",
+    "kinds": {
+      "building@3": "1f3a4a42269e0291"
+    },
+    "result": "85 objecten, 50 bewijzen gevonden",
     "sample": {
       "area": [
-        83892,
-        448119,
-        84092,
-        448319
+        136440,
+        455840,
+        136560,
+        455960
       ],
       "crs": "EPSG:28992"
     }
@@ -74,19 +199,21 @@
     ]
   },
   "delivery": "objects",
-  "filled_by": "forms-nl",
+  "filled_by": "3dbag-builder",
   "form": 1,
   "id": "nl-3dbag-building",
   "label": {
-    "en": "Buildings with height",
-    "nl": "Gebouwen met hoogte"
+    "en": "Buildings in 3D",
+    "nl": "Gebouwen in 3D"
   },
   "layers": [
     {
-      "name": "BAG3D:lod12"
+      "name": "pand"
     }
   ],
-  "limits": {},
+  "limits": {
+    "page_size": 100
+  },
   "meaning": {
     "complete": "unknown",
     "evidence": {
@@ -94,9 +221,49 @@
         "at": "page https://catalogus.kadaster.nl/bag/nl/page/Identificatie",
         "says": "Een identificatie is de unieke aanduiding van een object (uniek objectnummer)."
       },
+      "identity": {
+        "at": "page https://imbag.github.io/catalogus/hoofdstukken/algemene-principes",
+        "says": "Zolang het object bestaat, mag deze identificatie niet veranderen."
+      },
       "kind": {
-        "at": "page https://docs.3dbag.nl/en/delivery/webservices/",
-        "says": "the 2D projections of the roof surfaces with their height attributes"
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "3D building models based on the 'pand' layer of the BAG dataset."
+      },
+      "properties.attachment": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Position of the BAG building relative to neighboring residential buildings, based on their 2D footprints."
+      },
+      "properties.construction_year": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Building construction year."
+      },
+      "properties.construction_year.defined": {
+        "at": "page https://imbag.github.io/catalogus/hoofdstukken/attributen--relaties",
+        "says": "De aanduiding van het jaar waarin een pand oorspronkelijk als bouwkundig gereed is of zal worden opgeleverd."
+      },
+      "properties.dwellings": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Number of distinct current, existing BAG units linked to the building with residential use and a populated status."
+      },
+      "properties.dwellings.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Number of distinct current, existing BAG units linked to the building with residential use and a populated status."
+      },
+      "properties.dwellings.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "A value greater than one identifies a building with multiple dwellings."
+      },
+      "properties.flat_roof_area": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the flat parts of the roof. Unit: square metre."
+      },
+      "properties.flat_roof_area.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the flat parts of the roof. Unit: square metre."
+      },
+      "properties.flat_roof_area.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the flat parts of the roof. Unit: square metre."
       },
       "properties.ground_level": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
@@ -110,6 +277,58 @@
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "Elevation above sea level (Amsterdam Ordnance Datum) at the ground level of the building."
       },
+      "properties.highest_level": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "3D building models based on the 'pand' layer of the BAG dataset."
+      },
+      "properties.highest_level.datum": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
+      },
+      "properties.highest_level.unit": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
+      },
+      "properties.lowest_level": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "3D building models based on the 'pand' layer of the BAG dataset."
+      },
+      "properties.lowest_level.datum": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
+      },
+      "properties.lowest_level.unit": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
+      },
+      "properties.model_quality": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Indication of the reliability of the building reconstruction."
+      },
+      "properties.outer_wall_area": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the exterior walls. Unit: square metre."
+      },
+      "properties.outer_wall_area.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the exterior walls. Unit: square metre."
+      },
+      "properties.outer_wall_area.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the exterior walls. Unit: square metre."
+      },
+      "properties.party_wall_area": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the party walls. Unit: square metre."
+      },
+      "properties.party_wall_area.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the party walls. Unit: square metre."
+      },
+      "properties.party_wall_area.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the party walls. Unit: square metre."
+      },
       "properties.roof_level": {
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "The 70th percentile elevation on roof surface based on reconstructed 3D model in LoD2.2. Given as elevation above sea level (NAP)."
@@ -122,6 +341,62 @@
         "at": "page https://docs.3dbag.nl/en/schema/attributes/",
         "says": "The 70th percentile elevation on roof surface based on reconstructed 3D model in LoD2.2. Given as elevation above sea level (NAP)."
       },
+      "properties.roof_type": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Roof type of the building."
+      },
+      "properties.roof_type.missing": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Unknown."
+      },
+      "properties.sloped_roof_area": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the sloped parts of the roof. Unit: square metre."
+      },
+      "properties.sloped_roof_area.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the sloped parts of the roof. Unit: square metre."
+      },
+      "properties.sloped_roof_area.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Total area of the sloped parts of the roof. Unit: square metre."
+      },
+      "properties.survey_year": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Acquisition year of the point cloud."
+      },
+      "properties.survey_year.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Acquisition year of the point cloud."
+      },
+      "properties.underpass_basis": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Source of the underpass ceiling height."
+      },
+      "properties.underpass_level": {
+        "at": "page https://docs.3dbag.nl/en/schema/layers/",
+        "says": "the underside of an overhang is a semantic surface of type OuterCeilingSurface"
+      },
+      "properties.underpass_level.datum": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
+      },
+      "properties.underpass_level.unit": {
+        "at": "page https://api.3dbag.nl/latest/features/collections/pand",
+        "says": "http://www.opengis.net/def/crs/EPSG/0/7415"
+      },
+      "properties.volume": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Volume of the LoD2.2 model. Unit: cubic metre."
+      },
+      "properties.volume.defined": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Volume of the LoD2.2 model. Unit: cubic metre."
+      },
+      "properties.volume.unit": {
+        "at": "page https://docs.3dbag.nl/en/schema/attributes/",
+        "says": "Volume of the LoD2.2 model. Unit: cubic metre."
+      },
       "status": {
         "at": "page https://imbag.github.io/catalogus/hoofdstukken/domeinwaarden",
         "says": "Een pand waarvoor een sloopvergunning is verleend. Pand gesloopt Een pand waarvan de aanvrager van de sloopvergunning heeft gemeld dat de sloop is voltooid"
@@ -130,25 +405,110 @@
     "identifier": [
       "identificatie"
     ],
-    "identity": "unknown",
+    "identity": "stable_across_deliveries",
+    "keep": [
+      "status"
+    ],
     "kind": "building",
     "properties": {
+      "attachment": {
+        "from": "b3_gebouwpositie",
+        "map": {
+          "hoek": "end_of_row",
+          "tussen": "mid_row",
+          "twee-onder-een-kap": "semi_detached",
+          "vrijstaand": "detached"
+        }
+      },
+      "construction_year": {
+        "from": "oorspronkelijkbouwjaar"
+      },
+      "dwellings": {
+        "from": "b3_aantal_vbo",
+        "unit": "1"
+      },
+      "flat_roof_area": {
+        "from": "b3_opp_dak_plat",
+        "unit": "m2"
+      },
       "ground_level": {
         "datum": "EPSG:5709",
         "from": "b3_z_maaiveld",
         "unit": "m"
       },
+      "highest_level": {
+        "datum": "EPSG:5709",
+        "from": "body.highest",
+        "unit": "m"
+      },
+      "lowest_level": {
+        "datum": "EPSG:5709",
+        "from": "body.lowest",
+        "unit": "m"
+      },
+      "model_quality": {
+        "from": "b3_kwaliteitsindicator",
+        "map": {
+          "false": "doubtful",
+          "true": "good"
+        }
+      },
+      "outer_wall_area": {
+        "from": "b3_opp_buitenmuur",
+        "unit": "m2"
+      },
+      "party_wall_area": {
+        "from": "b3_opp_scheidingsmuur",
+        "unit": "m2"
+      },
       "roof_level": {
         "datum": "EPSG:5709",
         "from": "b3_z_dak_70p",
         "unit": "m"
+      },
+      "roof_type": {
+        "from": "b3_dak_type",
+        "map": {
+          "horizontal": "flat",
+          "multiple horizontal": "several_flat",
+          "slanted": "sloping"
+        },
+        "missing": [
+          "unknown",
+          "no points",
+          "no planes"
+        ]
+      },
+      "sloped_roof_area": {
+        "from": "b3_opp_dak_schuin",
+        "unit": "m2"
+      },
+      "survey_year": {
+        "from": "b3_pw_datum"
+      },
+      "underpass_basis": {
+        "from": "ceiling.b3_overbouw_hoogtebron",
+        "map": {
+          "aanname": "assumed",
+          "aanname, straatlidar": "partly_assumed",
+          "straatlidar": "measured"
+        }
+      },
+      "underpass_level": {
+        "datum": "EPSG:5709",
+        "from": "body.ceiling",
+        "unit": "m"
+      },
+      "volume": {
+        "from": "b3_volume_lod22",
+        "unit": "m3"
       }
     },
     "quality": {
       "says": [
         {
           "at": "page https://docs.3dbag.nl/en/",
-          "says": "generated by combining two open data sets: the building data from the BAG and the height data from the AHN"
+          "says": "generated by combining two open datasets: the building data from the BAG and the height data from the AHN"
         },
         {
           "at": "page https://docs.3dbag.nl/en/schema/layers/",
@@ -157,6 +517,10 @@
         {
           "at": "page https://docs.3dbag.nl/en/schema/layers/",
           "says": "greenhouses and large warehouses we do not cut off any parts of the BAG model"
+        },
+        {
+          "at": "page https://docs.3dbag.nl/en/overview/release_notes/",
+          "says": "Elsewhere in the Netherlands, we use a conservative estimate of 2.4 metres."
         }
       ]
     },
@@ -168,20 +532,23 @@
         "Pand buiten gebruik": "disused",
         "Pand in gebruik": "existing",
         "Pand in gebruik (niet ingemeten)": "existing",
-        "Sloopvergunning verleend": "removed",
+        "Sloopvergunning verleend": "existing",
         "Verbouwing pand": "existing"
       }
     }
   },
   "name": {
-    "en": "Buildings with height (3DBAG)",
-    "nl": "Gebouwen met hoogte (3DBAG)"
+    "en": "Buildings in 3D (3DBAG)",
+    "nl": "Gebouwen in 3D (3DBAG)"
+  },
+  "note": {
+    "en": "The body is made automatically from an aerial height survey: a building that was built, raised or demolished after the survey year is wrong or missing. Ground and roof level usually agree with the national height survey (AHN) to within a few decimetres, but the highest point is more than a metre off for about one building in five. A building with a demolition permit is shown as existing until a newer edition of 3DBAG leaves it out; its original status is kept with the building.",
+    "nl": "De vorm is automatisch gemaakt uit een hoogtemeting vanuit de lucht: een gebouw dat na het jaar van de meting is gebouwd, verhoogd of gesloopt, klopt niet of ontbreekt. Maaiveld en dakhoogte komen meestal op enkele decimeters overeen met de landelijke hoogtemeting (AHN), maar het hoogste punt zit er bij ongeveer één op de vijf gebouwen meer dan een meter naast. Een gebouw met een sloopvergunning staat er als bestaand tot een nieuwere uitgave van de 3DBAG het weglaat; de oorspronkelijke status wordt bij het gebouw bewaard."
   },
   "provider": "3DGI",
-  "request_crs": "EPSG:28992",
-  "revision": 2,
+  "revision": 3,
   "subject": "buildings",
-  "technique": "wfs",
+  "technique": "ogcapi_features",
   "terms": {
     "applies": [
       {
@@ -212,5 +579,5 @@
       "https://docs.3dbag.nl/en/copyright/"
     ]
   },
-  "url": "https://api.3dbag.nl/latest/wfs"
+  "url": "https://api.3dbag.nl/latest/features"
 }

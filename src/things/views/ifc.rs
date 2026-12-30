@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::datum::Datum;
 use crate::identity::Identities;
 use crate::lang::tr;
+use crate::things::body::{Model, Models};
 use crate::things::ground::{self, Foot, Ground, Lacking, Level, Piece, Under};
 use crate::things::kinds::{Base, Footprint, Kind, Kinds, Quantity, Section, Shape, ValueType};
 use crate::things::originals;
@@ -20,9 +21,10 @@ pub struct Thing<'a> {
     pub id: Uuid,
     pub record: Record,
     pub shapes: Vec<&'a EntityType>,
+    pub model: Option<Model>,
 }
 
-pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identities) -> (Vec<Thing<'a>>, usize) {
+pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, models: &Models, ids: &Identities) -> (Vec<Thing<'a>>, usize) {
     let mut by_id: BTreeMap<Uuid, (Option<Record>, Vec<(u32, &'a EntityType)>)> = BTreeMap::new();
     for e in entities {
         if !record::carried_by(e) {
@@ -45,7 +47,10 @@ pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, ids: &Identiti
             continue;
         };
         shapes.sort_by_key(|(part, e)| (*part, e.common().handle.value()));
-        things.push(Thing { id, record, shapes: shapes.into_iter().map(|(_, e)| e).collect() });
+        let stored = shapes.first().and_then(|(_, e)| crate::identity::stored_id(e)).unwrap_or(id);
+        let outline: Vec<_> = shapes.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), *e)).collect();
+        let model = models.standing_on(&id, &stored, super::plan::placed_of(&outline).as_ref());
+        things.push(Thing { id, record, shapes: shapes.into_iter().map(|(_, e)| e).collect(), model });
     }
     (things, unread)
 }
@@ -58,6 +63,7 @@ pub fn is_thing(e: &EntityType) -> bool {
 pub enum Measure {
     Length(f64),
     Area(f64),
+    Volume(f64),
     Angle(f64),
     Number(f64),
     Text(String),
@@ -237,6 +243,7 @@ fn property(kind: &Kind, newest: &Kind, r: &Record, name: &str, datum: Option<Da
         Value::Number(n) => (Some(match quantity {
             Some(Quantity::Length) | Some(Quantity::Elevation) => Measure::Length(n),
             Some(Quantity::Area) => Measure::Area(n),
+            Some(Quantity::Volume) => Measure::Volume(n),
             Some(Quantity::Angle) => Measure::Angle(n),
             _ => Measure::Number(n),
         }), origin),
@@ -603,6 +610,24 @@ fn solid(kind: &Kind, r: &Record, shapes: &[&EntityType], cx: &Context) -> (Resu
     }
 }
 
+fn modelled(model: &Model, cx: &Context) -> Solid {
+    let (points, triangles) = model.corners(cx.unit_factor);
+    let mut open: std::collections::HashMap<[usize; 2], i32> = std::collections::HashMap::new();
+    for t in &triangles {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            *open.entry([a.min(b), a.max(b)]).or_default() += if a < b { 1 } else { -1 };
+        }
+    }
+    let points = points.into_iter().map(|[x, y, z]| {
+        let [x, y] = (cx.to_map)(x, y);
+        [x, y, z]
+    }).collect();
+    match open.values().all(|n| *n == 0) {
+        true => Solid::Swept { points, triangles },
+        false => Solid::Surface { points, triangles },
+    }
+}
+
 fn swept(path: &[[f64; 3]], outline: &[[f64; 2]]) -> Option<Solid> {
     const LONGEST_MITRE: f64 = 4.0;
     let mut path = path.to_vec();
@@ -799,7 +824,10 @@ pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Resul
         _ => shown.clone(),
     };
     let levels = converted.unwrap_or(r);
-    let (body, foot) = body(kind, levels, &thing.shapes, cx);
+    let (body, foot) = match thing.model.as_ref().filter(|m| m.datum.is_some() && m.datum == cx.datum) {
+        Some(model) => (Ok(vec![modelled(model, cx)]), None),
+        None => body(kind, levels, &thing.shapes, cx),
+    };
     let lies = body.as_ref().is_ok_and(|solids| solids.iter().any(|s| matches!(s, Solid::Surface { .. })));
     let gain = if matches!(kind.section, Some(Section::Mark { .. })) && kind.shape != Shape::Area {
         tr("zou het op zijn hoogte zetten", "would put it at its level")

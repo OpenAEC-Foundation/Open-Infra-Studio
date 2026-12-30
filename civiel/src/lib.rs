@@ -349,6 +349,7 @@ fn job(host: &mut dyn HostApi, label: &str, id: Option<api::Reply>, f: impl FnOn
             Ok(m) => bridge::info(m),
             Err(e) => bridge::error(&format!("{label}: {e}")),
         }
+        api::warning(&data).into_iter().for_each(bridge::push_info);
         if let Some(id) = id {
             match r {
                 Ok(m) => api::write(&id, true, &m, data),
@@ -1456,12 +1457,21 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
     let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
     let opt = |own: &[&str]| args.apply(&base, own);
+    let unexpected = |words: &[String]| format!("{} «{}».", tr("Onverwacht argument:", "Unexpected argument:"), words.join(" "));
+    let cloud_options = |own: &[&str], source: Option<&civiel::puntenwolk::Invoer>| match source {
+        Some(civiel::puntenwolk::Invoer::Bestand(file)) => args.file_options(&base, &file.to_string_lossy(), own),
+        _ if !args.words.is_empty() => Err(unexpected(&args.words)),
+        _ => opt(own),
+    };
     let keeping_profile_scale = |own: &[&str]| -> Result<_, String> {
         let o = opt(own)?;
         let exaggeration = args.str("OVERHOGING").map(|_| o.exaggeration);
         Ok((o, exaggeration))
     };
     let path = || args.words.iter().find(|w| !open_infra::gis::crs::is_code(w) && (!w.contains(',') || std::path::Path::new(w).exists())).cloned();
+    if matches!(verb, "CIV_POINTS_IMPORT" | "CIV_SEWER_IMPORT" | "CIV_KLIC3D") && args.words.len() > 1 {
+        return Err(unexpected(&args.words[1..]));
+    }
     if run_grading(host, verb, args, id.clone())? {
         return Ok(());
     }
@@ -1521,7 +1531,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 return Err(tr(&format!("geef een bestand: {verb} <pad> (of kies via de knop in het lint)"), &format!("give a file: {verb} <path> (or choose one with the ribbon button)")).to_string());
             };
             if verb == "CIV_LANDXML" {
-                let o = opt(&["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
+                let o = args.file_options(&base, &file, &["CODES", "CODETABEL", "VERVANGT", "BOVEN", "ONDER", "ONTWERP", "VRAAG"])?;
                 let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
                 let design: Vec<String> = args.str("ONTWERP").map(|v| v.split(';').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
                 let ribbon = args.str("VRAAG").is_some_and(|v| v.eq_ignore_ascii_case("JA")) && id.is_none();
@@ -1579,9 +1589,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let mut own = vec!["BRON", "LAAG", "ROLLEN", "CODETABEL", "VERVANGT", "BOVEN", "ONDER"];
             own.extend(civiel::puntenwolk::TinVraag::ARGS);
             own.extend(["LARGE", "GROOT", "RESOLUTION", "RESOLUTIE"]);
-            let mut o = opt(&own)?;
             let resolution = if open_infra::sources::heights::any_form() { open_infra::sources::image::resolution(args)? } else { None };
-            o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let large = open_infra::sources::image::large(args);
             let choice = civiel::levering::Choice::from_args(args.str("VERVANGT"), args.str("BOVEN"), args.str("ONDER"))?;
             let source = match args.str("BRON").map(|s| s.to_ascii_uppercase()) {
@@ -1603,6 +1611,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                     _ => return Err(tr("BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK of AUTO (of LAAG=<laagnaam>)", "BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK or AUTO (or LAAG=<layer name>)").into()),
                 },
             };
+            let mut o = cloud_options(&own, match &source {
+                terrein::TinSource::Puntenwolk(cloud) => Some(&cloud.invoer),
+                _ => None,
+            })?;
+            o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let source = source.with_roles(args.str("ROLLEN"), args.str("CODETABEL"))?;
             job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create(&o, source, large, &choice, p));
         }
@@ -1671,8 +1684,9 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
         "CIV_LONG_PROFILE" | "CIV_CROSS_SECTIONS" if scripted => {
             let mut own = vec!["AS", "PLAATS"];
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
-            let mut o = opt(&own)?;
-            o.puntenwolk = civiel::puntenwolk::Grondbron::from_args(args)?;
+            let cloud = civiel::puntenwolk::Grondbron::from_args(args)?;
+            let mut o = cloud_options(&own, cloud.as_ref().map(|g| &g.invoer))?;
+            o.puntenwolk = cloud;
             o.grond = civiel::GivenGround::from_args(args);
             let (h, at) = (args.handle("AS")?, place_arg(args)?);
             if verb == "CIV_LONG_PROFILE" {
@@ -1846,7 +1860,7 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             let Some(file) = path() else {
                 return Err(tr("geef een bestand: CIV_CITYGML <pad> [EPSG:code] [STIJL=mooi|maquette|nlcs] (of kies via de knop in het lint)", "give a file: CIV_CITYGML <path> [EPSG:code] [STIJL=mooi|maquette|nlcs] (or choose one with the ribbon button)").into());
             };
-            let o = opt(&["STIJL", "KLEUR"])?;
+            let o = args.file_options(&base, &file, &["STIJL", "KLEUR"])?;
             let style = bag_style(args)?;
             job(host, "CityGML", id, move |p| civiel::model3d::citygml(&o, std::path::Path::new(&file), style, p));
         }
@@ -1969,21 +1983,21 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
             job(host, label, id, move |p| civiel::hydrologie::catchment(&o, req, p));
         }
         "CIV_POINT_CLOUD_TIN" | "CIV_POINT_CLOUD_FILE" => {
-            let o = opt(civiel::puntenwolk::TinVraag::ARGS)?;
             let mut v = civiel::puntenwolk::TinVraag::from_args(args)?;
             if let (None, Some(loose)) = (args.str("BESTAND"), args.loose_path()) {
                 v.invoer = civiel::puntenwolk::Invoer::file(&loose)?;
             } else if verb == "CIV_POINT_CLOUD_FILE" && args.str("BESTAND").is_none() {
                 return Err(open_infra::lang::tr("geef een puntenwolkbestand: CIV_POINT_CLOUD_FILE <pad> (of kies via de knop in het lint)", "give a point cloud file: CIV_POINT_CLOUD_FILE <path> (or pick one with the ribbon button)").into());
             }
+            let o = cloud_options(civiel::puntenwolk::TinVraag::ARGS, Some(&v.invoer))?;
             job(host, open_infra::lang::tr("TIN uit puntenwolk", "TIN from point cloud"), id, move |p| terrein::create(&o, terrein::TinSource::Puntenwolk(v), false, &civiel::levering::Choice::Default, p));
         }
         "CIV_MESH" => {
-            let o = opt(civiel::mesh::MeshVraag::ARGS)?;
             let mut v = civiel::mesh::MeshVraag::from_args(args)?;
             if let (None, Some(loose)) = (args.str("BESTAND"), args.loose_path()) {
                 v.invoer = civiel::puntenwolk::Invoer::file(&loose)?;
             }
+            let o = cloud_options(civiel::mesh::MeshVraag::ARGS, Some(&v.invoer))?;
             job(host, open_infra::lang::tr("3D-mesh", "3D mesh"), id, move |p| civiel::mesh::create(&o, &v, p));
         }
         "CIV_LANDXML_EXPORT" => {

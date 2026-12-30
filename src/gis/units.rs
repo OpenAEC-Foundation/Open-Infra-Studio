@@ -38,6 +38,16 @@ pub fn length_in_metres(name: &str) -> Option<f64> {
     LENGTHS.iter().find(|(known, _)| *known == word).map(|(_, metres)| *metres)
 }
 
+pub(crate) fn foot_name(metres: f64) -> Option<&'static str> {
+    if (metres - US_SURVEY_FOOT).abs() < 1e-8 {
+        Some(crate::lang::tr("Amerikaanse landmeetvoet", "US survey foot"))
+    } else if (metres - 0.3048).abs() < 1e-8 {
+        Some(crate::lang::tr("internationale voet", "international foot"))
+    } else {
+        None
+    }
+}
+
 pub fn stated(unit: &str) -> Option<Stated> {
     let unit = unit.trim();
     let name = match unit.rsplit([':', '#', '/']).next()? {

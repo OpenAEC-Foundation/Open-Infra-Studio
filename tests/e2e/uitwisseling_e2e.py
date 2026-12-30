@@ -40,6 +40,32 @@ def check(**files):
         raise RuntimeError(f"uitwisseling_check.py: {r.stderr[-800:]}")
 
 
+def landxml_systems(root):
+    from infra_objects import drawing
+
+    def points():
+        return [e["location"] for e in send("query")["entities"] if e["type"] == "Point"]
+
+    local = root / "local.xml"
+    local.write_text('<LandXML><CoordinateSystem horizontalDatum="Amersfoort"/>'
+                     '<CgPoints><CgPoint name="A">1000 1000 3</CgPoint></CgPoints></LandXML>')
+    maryland = root / "maryland.xml"
+    maryland.write_text('<LandXML><Units><Imperial linearUnit="USSurveyFoot"/></Units>'
+                        '<CoordinateSystem epsgCode="8747" verticalDatum="NAVD88"/>'
+                        '<CgPoints><CgPoint name="A">500000 1400000 10</CgPoint></CgPoints></LandXML>')
+    with drawing(root) as (send, run):
+        run("GIS_SITE 4.89 52.37 1000 1000 EPSG:28992", "rdProject")
+        run(f'CIV_LANDXML "{local}"', "localGrid", success=False)
+        assert not points()
+        run(f'CIV_LANDXML "{local}" EPSG:28992', "keepLocal")
+        assert points() == [[1000, 1000, 3]]
+        send("new")
+        run("GIS_SITE -76.69135 39.03918 1000 1000 EPSG:2248", "marylandProject")
+        run(f'CIV_LANDXML "{maryland}"', "surveyFeet")
+        point, = points()
+        assert math.dist(point, [426720.853442, 152400.304801, 3.048006096]) < 0.000001, point
+
+
 def height_references(root, ahn=False):
     from infra_objects import drawing, fields
 
@@ -2139,6 +2165,7 @@ def main():
         os.environ["OCS_BIN"] = args.ocs
         with tempfile.TemporaryDirectory() as work:
             if args.height_references:
+                landxml_systems(Path(work))
                 height_references(Path(work), args.ahn)
             if args.survey_sources:
                 survey_sources(Path(work), args.online)

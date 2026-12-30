@@ -1,8 +1,10 @@
 
+use std::collections::BTreeMap;
+
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http;
 use crate::gis::site::{envelope, Site};
-use crate::gis::tilegrid::{Level, TileGrid};
+use crate::gis::tilegrid::{Level, TileGrid, TileRange, TileWindow};
 use crate::lang::tr;
 use crate::gis::raster;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, Server, Session, Technique};
@@ -39,10 +41,10 @@ pub struct Layer {
     pub style: String,
     pub formats: Vec<String>,
     pub sets: Vec<String>,
-    pub limits: std::collections::BTreeMap<String, Vec<String>>,
+    pub limits: BTreeMap<String, BTreeMap<String, TileRange>>,
     pub templates: Vec<(String, String)>,
     pub dimensions: Vec<(String, String)>,
-    pub legend: Option<String>,
+    pub legends: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,7 +106,10 @@ pub fn parse(xml: &str) -> Result<Caps, String> {
         .map(|l| {
             let styles: Vec<roxmltree::Node> = named(l, "Style").collect();
             let style = styles.iter().find(|s| matches!(s.attribute("isDefault"), Some("true" | "1"))).or(styles.first());
-            let legend = style.and_then(|s| named(*s, "LegendURL").next()).and_then(|u| u.attributes().find(|a| a.name() == "href").map(|a| a.value().to_owned()));
+            let legends = styles.iter().filter_map(|s| {
+                let url = named(*s, "LegendURL").next()?.attributes().find(|a| a.name() == "href")?;
+                Some((text(*s, "Identifier"), url.value().to_owned()))
+            }).collect();
             let wgs84 = named(l, "WGS84BoundingBox").next().map(|b| [numbers(&text(b, "LowerCorner")), numbers(&text(b, "UpperCorner"))]).filter(|[lo, hi]| lo.len() == 2 && hi.len() == 2).map(|[lo, hi]| [lo[0], lo[1], hi[0], hi[1]]);
             Layer {
                 id: text(l, "Identifier"),
@@ -117,7 +122,10 @@ pub fn parse(xml: &str) -> Result<Caps, String> {
                 sets: named(l, "TileMatrixSetLink").map(|s| text(s, "TileMatrixSet")).collect(),
                 limits: named(l, "TileMatrixSetLink").filter_map(|s| {
                     let limits = named(s, "TileMatrixSetLimits").next()?;
-                    let levels = named(limits, "TileMatrixLimits").map(|m| text(m, "TileMatrix")).collect::<Vec<_>>();
+                    let levels = named(limits, "TileMatrixLimits").map(|m| {
+                        let bounds = |min, max| [text(m, min).parse().unwrap_or(0), text(m, max).parse().unwrap_or(i64::MAX)];
+                        (text(m, "TileMatrix"), TileRange { columns: bounds("MinTileCol", "MaxTileCol"), rows: bounds("MinTileRow", "MaxTileRow") })
+                    }).collect::<BTreeMap<_, _>>();
                     (!levels.is_empty()).then(|| (text(s, "TileMatrixSet"), levels))
                 }).collect(),
                 templates: named(l, "ResourceURL")
@@ -125,7 +133,7 @@ pub fn parse(xml: &str) -> Result<Caps, String> {
                     .filter_map(|r| Some((r.attribute("format").unwrap_or_default().to_owned(), r.attribute("template")?.to_owned())))
                     .collect(),
                 dimensions: named(l, "Dimension").map(|d| (text(d, "Identifier"), text(d, "Default"))).collect(),
-                legend,
+                legends,
             }
         })
         .collect();
@@ -199,14 +207,20 @@ pub fn grid(caps: &Caps, layer_id: &str, asked_set: Option<&str>, asked_format: 
     let unit = metres_per_unit(&set.crs);
     let limits = layer.limits.get(&set.id);
     let levels: Vec<Level> = set.matrices.iter()
-        .filter(|m| limits.is_none_or(|ids| ids.contains(&m.id)))
         .filter(|m| m.scale.is_finite() && m.scale > 0.0 && !m.tile.contains(&0) && m.size.iter().all(|n| *n > 0))
-        .map(|m| Level {
-            id: m.id.clone(),
-            resolution: m.scale * STANDARD_PIXEL / unit,
-            origin: if swap { [m.corner[1], m.corner[0]] } else { m.corner },
-            tile: m.tile,
-            matrix: Some(m.size),
+        .filter_map(|m| {
+            let full = TileRange { columns: [0, m.size[0] - 1], rows: [0, m.size[1] - 1] };
+            let available = match limits {
+                Some(bounds) => full.intersection(bounds.get(&m.id)?)?,
+                None => full,
+            };
+            Some(Level {
+                id: m.id.clone(),
+                resolution: m.scale * STANDARD_PIXEL / unit,
+                origin: if swap { [m.corner[1], m.corner[0]] } else { m.corner },
+                tile: m.tile,
+                matrix: Some(TileWindow { extent: full, available }),
+            })
         })
         .collect();
     if levels.is_empty() {
@@ -264,7 +278,7 @@ impl Pictures for Reader {
             let grid = layer_grid(&caps, server, &layer.name, asked.site)?;
             let opt = raster::Options { resolution: asked.resolution, format: String::new(), confirmed_large: false };
             pictured.add(raster::import_tiles(server.caller(), asked.placement, asked.site, grid, &opt, u32::MAX, &layer.name, asked.out_dir, asked.progress)?);
-            pictured.legends.extend(caps.layers.iter().find(|l| l.id == layer.name).and_then(|l| l.legend.clone()));
+            pictured.legends.extend(caps.layers.iter().find(|l| l.id == layer.name).and_then(|l| l.legends.get(&l.style).cloned()));
         }
         Ok(pictured)
     }

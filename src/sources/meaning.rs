@@ -11,6 +11,8 @@ use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart,
 
 pub const STATUS: &str = "status";
 pub const POSITION: &str = "position";
+use crate::sources::city;
+use crate::things::body::Body;
 use crate::things::kinds::{Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
 use crate::things::units::Unit;
 use crate::things::moment::{self, DateFrom};
@@ -48,6 +50,7 @@ pub struct Thing {
     pub relations: BTreeMap<String, String>,
     pub parts: Vec<Part>,
     pub measured: BTreeMap<String, Option<f64>>,
+    pub body: Option<Body>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -917,7 +920,18 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     if rings != Rings::default() {
         without_area.push(WithoutArea { object: named_or_row(identifier.as_deref(), row), rings });
     }
-    Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured })
+    let body = kind.has_a_body().then(|| body_in_3d(meaning, kind, &properties, &feature[city::BODY])).flatten();
+    Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured, body })
+}
+
+fn body_in_3d(meaning: &Meaning, kind: &Kind, properties: &BTreeMap<String, Value>, told: &Json) -> Option<Body> {
+    let measures_it = |(name, source): (&String, &PropertySource)| {
+        let elevation = kind.property(name)?.quantity == Some(Quantity::Elevation) && source.from.as_ref()?.starts_with(city::OF_THE_BODY);
+        let (_, datum) = properties.get(name).filter(|_| elevation)?.number()?;
+        Some((source.unit.as_ref()?.to_si(), datum?))
+    };
+    let (metres, datum) = meaning.properties.iter().find_map(measures_it)?;
+    Body::read(told, metres, Some(datum))
 }
 
 fn sameness(thing: &Thing) -> String {
