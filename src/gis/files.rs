@@ -1562,6 +1562,14 @@ pub(crate) fn csv_with_coordinates(header: &str) -> bool {
     cols.len() > 1 && (coordinate_pair(&cols, LONGITUDE, LATITUDE).is_some() || point || wkt_column(&cols).is_some())
 }
 
+pub(crate) fn csv_columns(x: Option<&str>, y: Option<&str>) -> Result<Option<[String; 2]>, &'static str> {
+    match (x, y) {
+        (None, None) => Ok(None),
+        (Some(x), Some(y)) if !x.is_empty() && !y.is_empty() && !x.eq_ignore_ascii_case(y) => Ok(Some([x.into(), y.into()])),
+        _ => Err(crate::lang::tr("Geef twee verschillende CSV-kolommen met X=… Y=…", "Give two different CSV columns with X=… Y=…")),
+    }
+}
+
 pub fn csv(text: &str) -> Result<FileData, String> {
     csv_preferring(text, false, None)
 }
@@ -1589,7 +1597,9 @@ pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>
     };
     let shape = wkt_column(&cols).filter(|_| columns.is_none());
     if pair.is_none() && shape.is_none() {
-        return Err(format!("CSV: no coordinate columns (x/y, easting/northing, lon/lat or a WKT geometry) in {}. GIS_FORM_DRAFT … X=<column> Y=<column> CRS=EPSG:<code>", cols.join(", ")));
+        return Err(crate::lang::tr_format!(
+            "CSV: geen coördinaatkolommen in {}. Noem de kolommen x en y of geef bij het commando X=<kolom> Y=<kolom> CRS=EPSG:<code>.",
+            "CSV: no coordinate columns in {}. Rename the columns to x and y or add X=<column> Y=<column> CRS=EPSG:<code> to the command.", cols.join(", ")));
     }
     let geographic = pair.is_some_and(|(_, _, g)| g);
     let mut beyond_degrees = false;
