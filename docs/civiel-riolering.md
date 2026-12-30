@@ -20,6 +20,8 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `CIV_SEWER_IMPORT <file.orox.ttl>` | GWSW-bestand (GWSW file), Dutch modules only | Reads a GWSW-OroX file and draws it the way `GIS_Q_GWSW` draws the PDOK service. |
 | `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. A system or a manhole size that the source leaves out stays "not given", also in the exports, until `CIV_SEWER_UPDATE` gives it. |
 
+Quote names containing spaces, for example `CIV_SEWER_UPDATE RIOOL="GWSW HWA" STATUS=V`. Update, profile, check and export reject stray words before acting. For a stray word after `RIOOL=`, the reply gives the complete quoted command if the longer name exists or lists the available names. Write units in the form the command accepts, for example `Q=40` (L/s), `OPPERVLAK=1.25ha`, `VERHANG=4‰` and `PUT=800` (mm).
+
 ### `CIV_SEWER` arguments
 
 | Argument | Meaning | Default |
@@ -58,6 +60,7 @@ For a temporary pipe or one marked for removal, retain `STATUS=T` or `STATUS=V` 
 Edits by argument (`RIOOL=<name>` when the drawing holds several networks):
 - one manhole, `PUTNR=P103`: `BOB=` (fixed invert of the pipe that starts there, `AUTO` frees it; refused at a manhole where no gravity pipe starts, unless an existing pipe with an estimated or unknown invert ends there), `MAAIVELD=` (fixed ground level, `AUTO` frees it), `PUT=` (size);
 - one pipe, `LEIDING=P103-P104` (a sequence number such as `LEIDING=4` takes precedence over a manhole with the same number): `DIAMETER=`, `MATERIAAL=`, `VERHANG=`, `DEKKING=`, `STELSEL=`;
+- With `LEIDING=1 STELSEL=HWA`, only the manholes at the ends of pipe 1 can follow it to HWA. A design manhole keeps its system and layer if another pipe there still carries a different system. An existing manhole keeps any system recorded in the source. Pipes and manholes marked for removal do not take part. The reply names the manholes that changed. Use `PUTNR=` to set a manhole's system explicitly.
 - one design run, `RIOOL=<name> TRAJECT=DWA:P101;P102;P103`, with `DIAMETER=`, `MATERIAAL=`, `VERHANG=` or `DEKKING=`
 - Without `PUTNR=`, `LEIDING=` or `TRAJECT=`, pipe properties apply to design pipes and `PUT=` to design manholes. The update skips existing objects and those marked for removal, even if they started as designs. The reply counts each skipped object once. Use `LEIDING=<number>` or `PUTNR=<name>` to edit one explicitly.
 - an existing pipe that gets another property or another `BOB=` becomes a design pipe, and the answer names it with its measured inverts. After `BOB=` the other end keeps the level it had, measured or estimated, or the level at which it meets an existing pipe, when the pipe still falls towards it, also after a next `BOB=`; otherwise the pipe is laid by the design rules. A design pipe that starts at the same manhole is laid from the new level too, also with `LEIDING=`, and the answer names it;
