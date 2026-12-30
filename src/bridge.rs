@@ -1441,6 +1441,13 @@ pub(crate) fn change_table(operation: TableOperation) -> Result<Handle, String> 
     }
 }
 
+pub(crate) fn create_symbol(block: &str, description: String, geometry: Vec<EntityType>) -> Result<(), String> {
+    let handles = add_entities_handles(&format!("Open Infra: {block}"), geometry)?;
+    change_table(TableOperation::BlockCreate { name: block.into(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
+    change_table(TableOperation::BlockModify { name: block.into(), description: None, explodable: None, scale_uniformly: Some(true) })?;
+    Ok(())
+}
+
 pub fn block_exists(name: &str) -> bool {
     let op = TableOperation::BlockModify { name: name.to_string(), description: None, explodable: None, scale_uniformly: None };
     match request(PluginRequest::TableOperation { operation: op }) {
@@ -1524,13 +1531,17 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
 }
 
 pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
+    elements_from(KLIC_GROUP, ours)
+}
+
+pub(crate) fn elements_from(source: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
         Some(payload) => {
-            let mark = format!("bron={KLIC_GROUP}");
+            let mark = format!("bron={source}");
             let written: Vec<&[u8]> = payload.entities.iter().map(|entity| entity.data.as_slice()).collect();
-            let of_klic = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
-            printed_where(&written, of_klic).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
+            let from_source = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
+            printed_where(&written, from_source).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
         }
         None => query(in_model.clone())?.into_iter().filter(&ours).collect(),
     };
@@ -1708,7 +1719,7 @@ pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::ho
     }
 }
 
-pub fn layers_touching(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
+pub fn layers_touching<T: Ord + std::hash::Hash + Clone>(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<T>) -> Result<Vec<T>, String> {
     let Some(entities) = view_list() else {
         let mut found = BTreeSet::new();
         visit_query(serde_json::json!({"bounds": area}), |e| {
@@ -1717,7 +1728,7 @@ pub fn layers_touching(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<St
         })?;
         return Ok(found.into_iter().collect());
     };
-    let mut places: HashMap<String, Vec<Handle>> = HashMap::new();
+    let mut places: HashMap<T, Vec<Handle>> = HashMap::new();
     for e in entities.iter().filter(|e| !matches!(e, EntityType::AttributeEntity(_))) {
         for layer in layers_of(e) {
             places.entry(layer).or_default().push(e.common().handle);
@@ -4314,6 +4325,13 @@ pub(crate) fn entities_together(handles: &[Handle]) -> Result<Vec<Option<EntityT
 fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
     use std::borrow::Cow;
 
+    if let EntityType::Insert(i) = entity {
+        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_bgt_block(&i.block_name) {
+            let mut symbol = i.clone();
+            symbol.attributes.clear();
+            return Cow::Owned(EntityType::Insert(symbol));
+        }
+    }
     let EntityType::Text(text) = entity else { return Cow::Borrowed(entity) };
     let anchor = crate::emit::text_anchor(text);
     if anchor == text.insertion_point {

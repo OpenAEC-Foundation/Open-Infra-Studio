@@ -73,6 +73,27 @@ impl Index {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) enum VertexJoin {
+    #[default]
+    Millimetre,
+    Micrometre,
+}
+
+impl VertexJoin {
+    pub(super) fn key(self, p: P3) -> [i64; 3] {
+        let scale = match self {
+            Self::Millimetre => 1000.0,
+            Self::Micrometre => 1_000_000.0,
+        };
+        p.map(|x| (x * scale).round() as i64)
+    }
+
+    pub(super) fn of(e: &EntityType) -> Self {
+        if crate::object_data::value(e, TERRAIN_ID).is_some() { Self::Micrometre } else { Self::Millimetre }
+    }
+}
+
 fn area2(a: P3, b: P3, c: P3) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
 }
@@ -123,6 +144,13 @@ impl Tin {
         Ok(Tin::assemble(pts, triangles))
     }
 
+    pub(super) fn plan_area(&self) -> f64 {
+        self.triangles.iter().map(|t| {
+            let [a, b, c] = t.map(|i| self.points[i]);
+            area2(a, b, c) / 2.0
+        }).sum()
+    }
+
     pub fn cut_to(&self, rect: [f64; 4]) -> Option<Tin> {
         let mut faces = Vec::with_capacity(self.triangles.len());
         for t in 0..self.triangles.len() {
@@ -147,18 +175,21 @@ impl Tin {
     }
 
     pub fn from_faces(faces: &[[P3; 3]]) -> Option<Tin> {
-        Self::from_faces_kept(faces).map(|(tin, _)| tin)
+        Self::joined(faces, VertexJoin::Millimetre)
     }
 
-    pub(crate) fn from_faces_kept(faces: &[[P3; 3]]) -> Option<(Tin, Vec<usize>)> {
+    pub(super) fn joined(faces: &[[P3; 3]], join: VertexJoin) -> Option<Tin> {
+        Self::from_faces_kept(faces, join).map(|(tin, _)| tin)
+    }
+
+    pub(super) fn from_faces_kept(faces: &[[P3; 3]], join: VertexJoin) -> Option<(Tin, Vec<usize>)> {
         let mut points = Vec::new();
-        let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
+        let mut ids = HashMap::new();
         let mut triangles = Vec::with_capacity(faces.len());
         let mut kept = Vec::with_capacity(faces.len());
         for (i, f) in faces.iter().enumerate() {
             let t = f.map(|p| {
-                let key = ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64, (p[2] * 1000.0).round() as i64);
-                *ids.entry(key).or_insert_with(|| {
+                *ids.entry(join.key(p)).or_insert_with(|| {
                     points.push(p);
                     points.len() - 1
                 })
@@ -174,15 +205,17 @@ impl Tin {
     pub(crate) fn read<'a>(entities: impl Iterator<Item = &'a EntityType>) -> Result<Option<Tin>, String> {
         let mut references = HeightReferences::default();
         let mut faces = Vec::new();
+        let mut join = VertexJoin::Micrometre;
         for e in entities {
             let triangles = triangles_of(e);
             if !triangles.is_empty() {
+                if matches!(VertexJoin::of(e), VertexJoin::Millimetre) { join = VertexJoin::Millimetre; }
                 references.include(e);
                 faces.extend(triangles);
             }
         }
         let reference = references.for_calculation()?;
-        Ok(Tin::from_faces(&faces).map(|mut tin| {
+        Ok(Tin::joined(&faces, join).map(|mut tin| {
             tin.reference = reference;
             tin
         }))
@@ -446,7 +479,7 @@ pub(super) fn draw_referenced(
     let d = record(&pairs);
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let border = ctx.layer("OG", "GRENS", Element::G)?;
-    let mut m = super::model3d::MeshBuilder::default();
+    let mut m = super::model3d::MeshBuilder::terrain();
     for t in &tin.triangles {
         let [a, b, c] = t.map(|i| tin.points[i]);
         m.tri(a, b, c);
