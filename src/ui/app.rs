@@ -3064,7 +3064,7 @@ impl App {
                         let mut done = Vec::new();
                         if !bgt_data.is_empty() {
                             p(tr("BGT tekenen…", "Drawing BGT features…").into());
-                            done.push(basisdata::bgt_place(&s, &bgt_data, &opt)?);
+                            done.push(basisdata::bgt_from_window(&s, &bgt_data, &opt)?);
                         }
                         if let Some(c) = cad {
                             p(tr("Kadaster tekenen…", "Drawing cadastral features…").into());

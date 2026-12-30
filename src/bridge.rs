@@ -1497,13 +1497,17 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
 }
 
 pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
+    elements_from(KLIC_GROUP, ours)
+}
+
+pub(crate) fn elements_from(source: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
         Some(payload) => {
-            let mark = format!("bron={KLIC_GROUP}");
+            let mark = format!("bron={source}");
             let written: Vec<&[u8]> = payload.entities.iter().map(|entity| entity.data.as_slice()).collect();
-            let of_klic = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
-            printed_where(&written, of_klic).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
+            let from_source = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
+            printed_where(&written, from_source).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
         }
         None => query(in_model.clone())?.into_iter().filter(&ours).collect(),
     };

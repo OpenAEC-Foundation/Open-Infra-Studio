@@ -579,7 +579,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
-                    let bgt = doc.entities().filter(|e| object_data::value(e, "bron") == Some("BGT") && !bijwerken::is_retired(e));
+                    let bgt = doc.entities().filter(|e| basisdata::active_bgt(e));
                     let scale = basisdata::bgt_scale(bgt, t.unit_factor).unwrap_or_else(|| basisdata::NlcsOptions::for_map().scale);
                     let opt = nlcs_check::Options { unit_factor: t.unit_factor, scale, ..Default::default() };
                     let r = nlcs_check::check(&doc, &opt);
@@ -1103,8 +1103,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
-        let opt = basisdata::NlcsOptions::for_map();
-        let result = match verb.as_str() {
+        let result = basisdata::NlcsOptions::for_drawing().and_then(|opt| match verb.as_str() {
             "GIS_Q_BGT" => {
                 let cols: Vec<&str> = gis::bgt::GROUPS.iter().filter(|g| g.default_on).flat_map(|g| g.collections.iter().copied()).collect();
                 basisdata::bgt(&site, &cols, &opt, &progress)
@@ -1122,7 +1121,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 }
                 tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
             }
-        };
+        });
         match result {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{verb}: {e}")),

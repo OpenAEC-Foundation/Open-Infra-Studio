@@ -40,6 +40,15 @@ impl NlcsOptions {
         options
     }
 
+    pub(crate) fn for_drawing() -> Result<Self, String> {
+        let existing = bridge::elements_from(BGT_GROUP, active_bgt)?;
+        let mut options = Self::for_map();
+        if let Some(scale) = bgt_scale(existing.iter(), target()?.unit_factor) {
+            options.scale = scale;
+        }
+        Ok(options)
+    }
+
     fn delivery(&self, area: Rect, asked: Vec<String>, position: crs::Position) -> bridge::Delivery {
         bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::placed(position) }
     }
@@ -168,6 +177,22 @@ pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn 
     bgt_place(site, &data, opt)
 }
 
+pub(crate) fn bgt_from_window(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
+    let omitted = bridge::elements_from(BGT_GROUP, |e| {
+        matches!(e, EntityType::Insert(_) | EntityType::Circle(_)) && active_bgt(e)
+            && crate::object_data::value(e, "objecttype").is_some_and(|kind| !data.iter().any(|(collection, _)| collection == kind))
+    })?;
+    let f = target()?.unit_factor;
+    let mut result = bgt_place(site, data, opt)?;
+    if let Some(old) = omitted.iter().filter_map(|e| bgt_scale_index(e, f)).map(|i| MAP_SCALES[i]).find(|s| *s != opt.scale) {
+        result.push_str(&crate::lang::tr_format!(
+            " BGT-punten uit niet-geselecteerde groepen blijven op schaal 1:{old}.",
+            " BGT points in groups you left out stay at 1:{old}."
+        ));
+    }
+    Ok(result)
+}
+
 pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
     let drawn = bgt_draw(site, data, opt, &HashMap::new())?;
     let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt), crs::position("EPSG:28992", &site.crs));
@@ -255,23 +280,29 @@ fn paper_symbol(name: &str) -> bool {
     name.ends_with("-SO") || name == POINT_WITHOUT_SYMBOL
 }
 
+pub(crate) fn active_bgt(e: &EntityType) -> bool {
+    crate::object_data::value(e, "bron") == Some(BGT_GROUP) && !crate::bijwerken::is_retired(e)
+}
+
+fn bgt_scale_index(e: &EntityType, f: f64) -> Option<usize> {
+    let scale = match e {
+        EntityType::Text(t) => {
+            let style = t.style.strip_prefix("NLCS-ISO-M").and_then(|s| s.split_once("-T")).and_then(|(scale, _)| scale.parse::<f64>().ok());
+            let mm = if crate::object_data::value(e, "objecttype") == Some(STREET_NAMES) { STREET_NAME_MM } else { HOUSE_NUMBER_MM };
+            style.unwrap_or(t.height * 1000.0 / (mm * f))
+        }
+        EntityType::Insert(i) if paper_symbol(&i.block_name) => i.x_scale() * 1000.0 / f,
+        EntityType::Circle(c) => c.radius * 1000.0 / (LEGACY_MARKER_MM * f),
+        EntityType::LwPolyline(l) => l.common.linetype_scale * 1000.0 / f,
+        _ => return None,
+    };
+    MAP_SCALES.iter().position(|s| (s - scale).abs() < 0.01)
+}
+
 pub(crate) fn bgt_scale<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Option<f64> {
     let mut counts = [0usize; MAP_SCALES.len()];
-    for e in entities {
-        let scale = match e {
-            EntityType::Text(t) => {
-                let style = t.style.strip_prefix("NLCS-ISO-M").and_then(|s| s.split_once("-T")).and_then(|(scale, _)| scale.parse::<f64>().ok());
-                let mm = if crate::object_data::value(e, "objecttype") == Some(STREET_NAMES) { STREET_NAME_MM } else { HOUSE_NUMBER_MM };
-                style.unwrap_or(t.height * 1000.0 / (mm * f))
-            }
-            EntityType::Insert(i) if paper_symbol(&i.block_name) => i.x_scale() * 1000.0 / f,
-            EntityType::Circle(c) => c.radius * 1000.0 / (LEGACY_MARKER_MM * f),
-            EntityType::LwPolyline(l) => l.common.linetype_scale * 1000.0 / f,
-            _ => continue,
-        };
-        if let Some(index) = MAP_SCALES.iter().position(|s| (s - scale).abs() < 0.01) {
-            counts[index] += 1;
-        }
+    for index in entities.filter_map(|e| bgt_scale_index(e, f)) {
+        counts[index] += 1;
     }
     MAP_SCALES.into_iter().zip(counts).filter(|(_, n)| *n > 0).max_by_key(|(_, n)| *n).map(|(scale, _)| scale)
 }
