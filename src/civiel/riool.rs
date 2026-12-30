@@ -1918,6 +1918,7 @@ pub(super) fn vertices(e: &EntityType) -> Vec<(XY, Option<f64>)> {
 struct Returned {
     manhole: usize,
     status_known: bool,
+    kept_separate: Option<String>,
 }
 
 #[derive(Clone)]
@@ -1984,6 +1985,9 @@ impl Gelezen {
         }
         if put.bestaand && put.identity.is_none() {
             told.push(tr("krijgt een nieuw GWSW-id, het oude staat niet in de tekening", "gets a new GWSW id, the old one is not in the drawing").into());
+        }
+        if let Some(why) = &back.kept_separate {
+            told.push(why.clone());
         }
         told.join(", ")
     }
@@ -2247,8 +2251,11 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         let ins: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.1 == name).map(|(i, _)| i).collect();
         let outs: Vec<usize> = raw.iter().enumerate().filter(|(_, r)| &r.0 == name).map(|(i, _)| i).collect();
         let beside_existing = ins.iter().chain(&outs).find(|&&i| raw[i].2.bestaand).map(|&i| raw[i].2.stelsel);
-        if beside_existing.is_none() && ins.len() == 1 && outs.len() == 1 {
-            let (a, b) = (ins[0], outs[0]);
+        let pair = match (ins.as_slice(), outs.as_slice()) {
+            ([a], [b]) if beside_existing.is_none() => Some((*a, *b)),
+            _ => None,
+        };
+        if let Some((a, b)) = pair.filter(|&(a, b)| raw[a].2.layer_status == raw[b].2.layer_status) {
             let down = raw[b].clone();
             let up = &mut raw[a];
             up.1 = down.1.clone();
@@ -2275,7 +2282,19 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
                 let st = own_system.or(beside_existing).or_else(|| raw.iter().find(|r| &r.0 == name || &r.1 == name).map(|r| r.2.stelsel)).unwrap_or(Stelsel::Dwa);
                 let labelled = label.and_then(status_of_layer);
                 let bestaand = beside_existing.is_some() && labelled.map_or_else(|| ins.iter().chain(&outs).all(|&i| raw[i].2.bestaand), |status| status == nlcs::Status::B);
-                returned.push(Returned { manhole: net.putten.len(), status_known: beside_existing.is_none() || labelled.is_some() });
+                let kept_separate = pair.map(|(a, b)| {
+                    let pipe = |i: usize| {
+                        let (from, to, l, ..) = &raw[i];
+                        let status = l.layer_status.map_or("?", |s| s.code());
+                        format!("{from}-{to} ({status})")
+                    };
+                    t!(
+                        "leidingen {} en {} hebben een andere status. Geef ze eerst dezelfde status om ze samen te voegen of wis de overbodige leiding",
+                        "pipes {} and {} have different statuses. Give them the same status before joining them or erase the pipe you no longer need",
+                        pipe(a), pipe(b)
+                    )
+                });
+                returned.push(Returned { manhole: net.putten.len(), status_known: beside_existing.is_none() || labelled.is_some(), kept_separate });
                 let measured = label.and_then(|e| num(e, "maaiveld"));
                 net.putten.push(Put {
                     bestaand,
@@ -3667,7 +3686,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             if (w.bob.is_some() || w.maaiveld.is_some()) && w.invoegen.is_none() {
                 return Err(tr("BOB= en MAAIVELD= horen bij één put: geef PUTNR=<putnummer>", "BOB= and MAAIVELD= belong to one manhole: give PUTNR=<number>").into());
             }
-            if let Some(mt) = w.maat {
+            if w.maat.is_some() || w.stelsel.is_some() {
                 let (mut design, mut existing, mut removed) = (0, 0, 0);
                 for p in &mut net.putten {
                     if p.marked_for_removal() {
@@ -3675,11 +3694,16 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                     } else if p.bestaand {
                         existing += 1;
                     } else {
-                        p.maat = Some(mt);
+                        if let Some(mt) = w.maat {
+                            p.maat = Some(mt);
+                        }
+                        if let Some(s) = w.stelsel {
+                            p.stelsel = s;
+                        }
                         design += 1;
                     }
                 }
-                if design > 0 {
+                if let Some(mt) = w.maat.filter(|_| design > 0) {
                     done.push(t!("{} put(ten): afmeting {}", "{} manhole(s): size {}", design, maat_text(mt)));
                 }
                 if existing > 0 {
@@ -3695,11 +3719,6 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                         "{} manhole(s) marked for removal left unchanged: give a manhole number with PUTNR= to edit one",
                         removed
                     ));
-                }
-            }
-            if let Some(s) = w.stelsel {
-                for p in net.putten.iter_mut().filter(|p| !p.bestaand && !p.marked_for_removal()) {
-                    p.stelsel = s;
                 }
             }
         }
@@ -4464,6 +4483,7 @@ struct RemovedPipe {
     name: String,
     at: Metric,
     replaced: bool,
+    blocked_at: Option<String>,
 }
 
 fn leave_out_removals(doc: &CadDocument, ctx: &Ctx, g: &mut Gelezen) -> Vec<RemovedPipe> {
@@ -4492,6 +4512,15 @@ fn leave_out_removals(doc: &CadDocument, ctx: &Ctx, g: &mut Gelezen) -> Vec<Remo
             *done |= found;
         }
     }
+    let flow = net.flow();
+    let mut continues = vec![false; net.leidingen.len()];
+    for (l, from) in net.leidingen.iter().zip(&flow.from) {
+        if !removed(l) {
+            for &j in from {
+                continues[j] = true;
+            }
+        }
+    }
     let mut skip = HashSet::new();
     let mut pipes = Vec::new();
     for (i, l) in net.leidingen.iter().enumerate().filter(|(_, l)| removed(l)) {
@@ -4502,10 +4531,12 @@ fn leave_out_removals(doc: &CadDocument, ctx: &Ctx, g: &mut Gelezen) -> Vec<Remo
             }
         }
         let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
+        let blocked = flow.from[i].iter().any(|&j| !removed(&net.leidingen[j]) && !continues[j]);
         pipes.push(RemovedPipe {
             name: net.naam_leiding(i),
             at: Metric::from_metres([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]),
             replaced: replaced[i],
+            blocked_at: blocked.then(|| net.putten[l.van].naam.clone()),
         });
     }
     let kept: Vec<_> = g.handles.iter().filter(|h| !skip.contains(*h)).filter_map(|&h| doc.get_entity(h)).collect();
@@ -4576,10 +4607,19 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
             }));
         }
         let empty = g.net.leidingen.is_empty();
-        let gaps: Vec<_> = removed.iter().filter(|p| !p.replaced).collect();
+        let gaps: Vec<_> = removed.iter().filter(|p| !p.replaced || p.blocked_at.is_some()).collect();
         if let Some(first) = gaps.first() {
+            let mut blocked: Vec<_> = gaps.iter().filter_map(|p| p.blocked_at.clone()).collect();
+            blocked.sort();
+            blocked.dedup();
             let text = if empty {
                 tr("Er blijven geen leidingen over om te toetsen.", "No pipes remain to check.").to_owned()
+            } else if !blocked.is_empty() {
+                t!(
+                    "In {} valt de afvoer van een blijvende leiding weg bij put(ten) {}. Het debiet verderop kan te laag zijn. Controleer waar het water heen gaat.",
+                    "In {} a pipe that stays loses its outlet at manhole(s) {}. Downstream flows may be too low. Check where the water goes.",
+                    name, first_few(&blocked)
+                )
             } else {
                 t!(
                     "In {} is geen route gevonden die al het water naar dit tracé terugvoert. Het debiet verderop kan te laag zijn. Controleer waar het water heen gaat.",
