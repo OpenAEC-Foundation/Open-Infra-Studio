@@ -3440,8 +3440,8 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         }
         _ => Vec::new(),
     };
-    let previous = (w.status.is_some() || w.stelsel.is_some()).then(|| {
-        net.leidingen.iter().map(|l| (l.stelsel, l.layer_status)).collect::<Vec<_>>()
+    let previous = w.status.map(|_| {
+        net.leidingen.iter().map(|l| (l.stelsel, l.layer_status, l.bestaand)).collect::<Vec<_>>()
     });
     if let Some(status) = w.status.filter(|_| w.traject.is_none()) {
         if w.invoegen.is_some() {
@@ -3514,7 +3514,9 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let mut routes = HashMap::new();
         for (i, l) in net.leidingen.iter().enumerate() {
             let route = (l.stelsel, l.van.min(l.naar), l.van.max(l.naar), l.layer_status.map(|s| s.code()));
-            if routes.insert(route, previous[i]).is_some_and(|old| old != previous[i]) {
+            let (system, status, existing) = previous[i];
+            let design = (!existing || !l.bestaand).then_some((system, status));
+            if routes.insert(route, design).is_some_and(|old| old != design) {
                 return Err(t!(
                     "In {} zouden meerdere {}-leidingen tussen dezelfde putten {} dezelfde status krijgen. Niets gewijzigd.",
                     "This would leave {} with multiple {} pipes of the same status between manholes {}. Nothing changed.",
