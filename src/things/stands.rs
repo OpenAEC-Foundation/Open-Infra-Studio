@@ -46,14 +46,14 @@ fn is_label(view: &EntityType) -> bool {
     matches!(view, EntityType::Text(_))
 }
 
-fn same_view(a: &EntityType, b: &EntityType) -> bool {
-    if identity::view_record_of(a) != identity::view_record_of(b) {
+pub(super) fn same_view(a: &EntityType, b: &EntityType) -> bool {
+    if identity::view_record_of(a) != identity::view_record_of(b) || super::body::role_of(a) != super::body::role_of(b) {
         return false;
     }
     match (a, b) {
         (EntityType::Mesh(a), EntityType::Mesh(b)) => a.vertices == b.vertices && a.faces == b.faces,
         (EntityType::Hatch(a), EntityType::Hatch(b)) => a.paths == b.paths,
-        (EntityType::Text(first), EntityType::Text(second)) => first.value == second.value && plan::spot(a) == plan::spot(b),
+        (EntityType::Text(_), EntityType::Text(_)) => plan::same_label(a, b),
         _ => false,
     }
 }

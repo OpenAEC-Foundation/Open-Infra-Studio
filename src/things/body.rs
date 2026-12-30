@@ -160,9 +160,14 @@ pub struct Model {
 
 impl Model {
     fn of<'a>(bodies: impl Iterator<Item = &'a EntityType>) -> Option<Model> {
-        let mut bodies = bodies.peekable();
-        let datum = datum_of(bodies.peek()?);
-        Some(Model { datum, triangles: bodies.flat_map(triangles).collect() })
+        let mut distinct: Vec<&EntityType> = Vec::new();
+        for body in bodies {
+            if !distinct.iter().any(|other| super::stands::same_view(other, body)) {
+                distinct.push(body);
+            }
+        }
+        let datum = datum_of(distinct.first()?);
+        Some(Model { datum, triangles: distinct.into_iter().flat_map(triangles).collect() })
     }
 
     pub fn corners(&self, metres: f64) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
