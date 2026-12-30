@@ -41,10 +41,18 @@ fn in_the_language_of_the_reader(parts: &[&str]) -> String {
     let mut at = 0;
     while at < parts.len() {
         let (words, english) = (at + 1..=parts.len()).rev().find_map(|end| Some((end - at, in_english(&parts[at..end].join("_"))?))).unwrap_or_else(|| (1, said(parts[at]).unwrap_or_else(|| word_for_word(parts[at]))));
+        if told.last().is_some_and(|general| says_it_again(&english, general)) {
+            told.pop();
+        }
         told.push(english);
         at += words;
     }
     told.join(", ")
+}
+
+fn says_it_again(more: &str, general: &str) -> bool {
+    let between_words = [' ', '-'];
+    general.split(between_words).all(|word| more.split(between_words).any(|said| said == word))
 }
 
 fn word_for_word(part: &str) -> String {

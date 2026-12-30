@@ -10,7 +10,7 @@ AFSLUITPAAL	bollard
 AFVAL APART PLAATS	waste collection point
 AFVALBAK	litter bin
 AFWERKHOOGTE	finished level
-AKKERBOUW	arable land
+AKKERBOUW	field crops
 ALGEMEEN	general
 ANTIVERBLINDINGSSCHERM	anti-glare screen
 AQUADUCT	aqueduct
@@ -135,7 +135,7 @@ GAS_HD_HOOFDLEIDING	gas main, high pressure
 GAS_LD_HOOFDLEIDING	gas main, low pressure
 GAZONBAND	lawn edging
 GEBOUWINSTALLATIE	building fixture
-GELEIDEBARRIER	safety barrier
+GELEIDEBARRIER	barrier wall
 GELEIDECONSTRUCTIE	safety barrier
 GELEIDERAIL	guide rail
 GELEIDEWERK	fender
@@ -202,7 +202,7 @@ INFORMATIEBORD	information board
 INRIT	driveway
 INRITBAND	dropped kerb
 INSPECTIE	inspection
-INSPECTIEPUT	manhole
+INSPECTIEPUT	inspection manhole
 INSTALLATIE	installation
 INSTEEK	top of bank
 KABEL	cable
@@ -328,7 +328,7 @@ PUTNUMMER	manhole number
 PVC	PVC
 PYLOON	pylon
 RADARMAST	radar mast
-RASTER	fence
+RASTER	wire fence
 RECLAMEBORD	advertising board
 RECLAMEZUIL	advertising column
 REMMINGSWERK	fender
