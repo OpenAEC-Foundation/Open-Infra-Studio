@@ -25,6 +25,12 @@ fn parse(code: &str) -> Option<Lang> {
     }
 }
 
+#[cfg(windows)]
+fn from_locale() -> Lang {
+    sys_locale::get_locale().and_then(|code| parse(&code)).unwrap_or(Lang::En)
+}
+
+#[cfg(not(windows))]
 fn from_locale() -> Lang {
     for var in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
         if let Ok(v) = std::env::var(var) {
@@ -41,11 +47,11 @@ fn from_supercloud() -> Option<Lang> {
     Some(parse(&v).unwrap_or(Lang::En))
 }
 
-fn from_host() -> Option<Option<Lang>> {
+fn from_host() -> Option<Lang> {
     let path = crate::gis::servers::config_dir().parent()?.join("settings.json");
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let code = v.get("language")?.as_str()?;
-    Some(if code.eq_ignore_ascii_case("system") { None } else { Some(if code.to_ascii_lowercase().starts_with("nl") { Lang::Nl } else { Lang::En }) })
+    let code = v["settings"]["language"].as_str().or_else(|| v["language"].as_str())?;
+    if code.eq_ignore_ascii_case("system") { None } else { Some(parse(code).unwrap_or(Lang::En)) }
 }
 
 pub(crate) fn code() -> &'static str {
@@ -73,7 +79,7 @@ pub fn next() -> Lang {
 }
 
 fn resolve() -> Lang {
-    from_supercloud().or_else(from_settings).or_else(|| from_host().flatten()).unwrap_or_else(from_locale)
+    from_supercloud().or_else(from_settings).or_else(from_host).unwrap_or_else(from_locale)
 }
 
 pub fn save(lang: Lang) -> Result<(), String> {

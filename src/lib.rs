@@ -464,23 +464,29 @@ impl InteractiveCommand for ProfileCmd {
     }
 }
 
-fn selected_route(host: &mut dyn HostApi) -> Option<Vec<[f64; 2]>> {
+fn selected_route(host: &mut dyn HostApi) -> Result<Option<Vec<[f64; 2]>>, &'static str> {
     use ocs_plugin_api::host::codec::EntityType;
     let sel = host.selection();
     if sel.len() != 1 {
-        return None;
+        return Ok(None);
     }
-    match host.document().get_entity(sel[0])? {
+    let doc = host.document();
+    let Some(line) = doc.get_entity(sel[0]) else { return Ok(None) };
+    let route = match line {
         EntityType::LwPolyline(l) if l.vertices.len() >= 2 => {
             let mut pts: Vec<[f64; 2]> = l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
             if l.is_closed {
                 pts.push(pts[0]);
             }
-            Some(pts)
+            pts
         }
-        EntityType::Line(l) => Some(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
-        _ => None,
+        EntityType::Line(l) => vec![[l.start.x, l.start.y], [l.end.x, l.end.y]],
+        _ => return Ok(None),
+    };
+    if !doc.block_records.get("*Model_Space").is_some_and(|b| b.handle == line.common().owner_handle) {
+        return Err(lang::tr("Kies de profiellijn op het tabblad Model.", "Select the profile line on the Model tab."));
     }
+    Ok(Some(route))
 }
 
 fn ahn_command(host: &mut dyn HostApi, verb: &str) {
@@ -1680,11 +1686,15 @@ impl OpenInfra {
                 let Some(site) = require_site(host) else { return true };
                 site.register_crs();
                 match selected_route(host) {
-                    Some(route) => {
+                    Ok(Some(route)) => {
                         bridge::tell(host, lang::tr("[Open Infra] Profiel langs de geselecteerde lijn.", "[Open Infra] Profile along the selected line."));
                         bridge::start_interactive(host, Box::new(ProfileCmd { route, picking_route: false, site }));
                     }
-                    None => bridge::start_interactive(host, Box::new(ProfileCmd { route: Vec::new(), picking_route: true, site })),
+                    Ok(None) => bridge::start_interactive(host, Box::new(ProfileCmd { route: Vec::new(), picking_route: true, site })),
+                    Err(message) => {
+                        bridge::warn(host, message);
+                        bridge::reply(false, message);
+                    }
                 }
             }
             "GIS_SITE" if typed_bare(cmd) => open(host, ui::Tab::Location),

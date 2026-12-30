@@ -20,7 +20,7 @@ use crate::gis::vector::{inside, Rect};
 mod asking;
 mod operations;
 mod refresh;
-pub(crate) use refresh::{are_around_each_other, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
+pub(crate) use refresh::{are_around_each_other, corners, corners_read, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
 pub(crate) use operations::hidden_layers;
 use asking::{Asking, HostStep, OpenCommand};
@@ -358,6 +358,26 @@ fn layout_set(t: &Target, name: &str) -> Result<(), String> {
     }
 }
 
+fn current_layout(t: &Target) -> Result<String, String> {
+    match system_variable(t, "CTAB") {
+        Some(HostSettingValue::Text(name)) => Ok(name),
+        _ => Err(crate::lang::tr("onbekende indeling", "unknown layout").into()),
+    }
+}
+
+pub(crate) fn on_layout<R>(name: &str, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
+    let before = current_layout(&t)?;
+    layout_set(&t, name)?;
+    let saved = SHEET.replace(Some(Sheet { chosen: true, ..Default::default() }));
+    let result = write();
+    SHEET.set(saved);
+    if let Err(e) = layout_set(&t, &before) {
+        push_error(&crate::lang::tr_format!("Terug naar {before} is niet gelukt. {e}", "Could not return to {before}. {e}"));
+    }
+    result
+}
+
 fn back_to_sheet(t: &Target, sheet: &str, drawn: bool) {
     if back_from_model_space(t, sheet) && drawn {
         announce_back_on(t, sheet);
@@ -507,11 +527,25 @@ pub fn take_reply_id() -> Option<Reply> {
     bound.unwrap_or_else(|| pending_reply().lock().unwrap().take())
 }
 
+fn model_for_point(t: &Target) -> Result<(), String> {
+    if !current_layout(t)?.eq_ignore_ascii_case("Model") {
+        layout_set(t, "Model").map_err(|e| crate::lang::tr_format!("Open Model om een punt aan te wijzen. {e}", "Open Model to pick a point. {e}"))?;
+        push_info(crate::lang::tr("Model geopend om een punt aan te wijzen.", "Switched to Model to pick a point."));
+    }
+    Ok(())
+}
+
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
+    let selected = host.selection();
+    if command.input_kind() == InteractiveInputKind::Point && command.modal_dialog().is_none() {
+        if let Err(e) = model_for_point(&target) {
+            warn(host, &e);
+            return reply(false, &e);
+        }
+    }
     let tab = target.tab_id;
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
-    let selected = host.selection();
     host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::on(tab) }));
 }
 
@@ -2618,6 +2652,11 @@ fn note_unsaved_changes() {
 }
 
 fn finish_step() -> Result<(), String> {
+    SHEET.with(|s| {
+        if s.borrow().as_ref().is_some_and(|sheet| sheet.chosen) {
+            s.replace(Some(Sheet::default()));
+        }
+    });
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
     }
@@ -5267,6 +5306,9 @@ fn run_whole(line: &str, step: CommandRequest) -> Result<(), String> {
 }
 
 pub(crate) fn command_step(step: CommandRequest) -> Result<String, String> {
+    if matches!(step, CommandRequest::Start { .. }) {
+        model_for_point(&target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?)?;
+    }
     match request(PluginRequest::RunCommand { request: step.clone() })? {
         PluginResponse::CommandResult(result) => {
             let result = result?;
@@ -5554,24 +5596,56 @@ pub fn drawing_name() -> String {
     target().and_then(|t| t.doc_path).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| crate::lang::tr("(niet opgeslagen tekening)", "(unsaved drawing)").into())
 }
 
-pub fn image_dir() -> PathBuf {
-    let doc = target().and_then(|t| t.doc_path);
-    match doc {
-        Some(p) => {
-            let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("tekening").to_string();
-            p.parent().map(|d| d.join(format!("{stem}_GIS"))).unwrap_or_else(|| crate::gis::servers::config_dir().join("kaarten"))
-        }
-        None => crate::gis::servers::config_dir().join("kaarten"),
-    }
+const PICTURE_FOLDERS: &str = "OCS_OWN_FOLDERS";
+const PICTURES: &str = "OPEN_INFRA";
+
+fn waiting_pictures() -> PathBuf {
+    crate::gis::servers::config_dir().join("GIS")
 }
 
-pub fn image_apart_from_drawing() -> Option<String> {
-    target().filter(|t| t.doc_path.is_none())?;
-    Some(crate::lang::tr_format!(
-        "Deze tekening is nog niet opgeslagen, dus het beeld staat apart in {}. Sla de tekening eerst op en plaats het beeld opnieuw om ze bij elkaar te houden.",
-        "This drawing has not been saved yet, so the picture is kept apart in {}. Save the drawing first and place the picture again to keep them together.",
-        image_dir().display()
-    ))
+fn recorded_folder() -> Option<String> {
+    let (_, entries) = xrecords_read(&[PICTURE_FOLDERS.into()], &[PICTURES]).ok()?.into_iter().next()?;
+    Some(record_text(entries))
+}
+
+pub fn image_dir() -> PathBuf {
+    let Some(t) = target() else { return waiting_pictures() };
+    let path = match request_on(&t, PluginRequest::DocumentPath { tab_id: t.tab_id }) {
+        Ok(PluginResponse::DocumentPath(path)) => path.map(PathBuf::from),
+        _ => t.doc_path,
+    };
+    let Some(path) = path else { return waiting_pictures() };
+    if let Some(name) = recorded_folder().filter(|n| n.ends_with("_GIS") && file_name(std::path::Path::new(n)) == *n) {
+        if let Some(parent) = path.parent() {
+            return parent.join(name);
+        }
+    }
+    file_beside(Some(path), t.tab_id, "GIS")
+}
+
+fn register_pictures(entities: &[EntityType]) -> Result<(), String> {
+    let Some(dir) = entities.iter().find_map(|e| match e {
+        EntityType::RasterImage(image) => std::path::Path::new(&image.file_path).parent().filter(|dir| dir.is_absolute()),
+        _ => None,
+    }) else { return Ok(()) };
+    if dir != image_dir() {
+        return Err(crate::lang::tr("De tekening is tijdens het ophalen opgeslagen op een andere plek. Haal het beeld opnieuw op.", "The drawing was saved to a different location during the import. Fetch the picture again.").into());
+    }
+    let name = if dir == waiting_pictures() { dir.to_string_lossy().into_owned() } else { file_name(dir) };
+    if recorded_folder().as_ref() == Some(&name) {
+        return Ok(());
+    }
+    xrecords_write(&[PICTURE_FOLDERS.into()], vec![(PICTURES.into(), vec![XRecordEntry::string(1, name)])])
+}
+
+pub fn picture_folder_notice(image: &std::path::Path) -> String {
+    let Some(dir) = image.parent() else { return String::new() };
+    if dir == waiting_pictures() {
+        crate::lang::tr("Bij het opslaan komt het beeld in de map <tekening>_GIS naast de tekening. Stuur die map mee.", "Saving places the picture in <drawing>_GIS next to the drawing. Send that folder too.").into()
+    } else {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        crate::lang::tr_format!("Stuur de map {name} mee met de tekening.", "Send the {name} folder with the drawing.")
+    }
 }
 
 #[cfg(test)]

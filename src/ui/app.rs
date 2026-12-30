@@ -54,8 +54,7 @@ const MAP_H: f32 = 360.0;
 const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
 
 fn plot_scales() -> &'static [f64] {
-    const SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
-    if crate::settings::things() { SCALES } else { &SCALES[..6] }
+    if crate::settings::things() { tekenblad::PLOT_SCALES } else { &tekenblad::PLOT_SCALES[..6] }
 }
 
 fn fonts_with_arrows() -> egui::FontDefinitions {
@@ -1568,8 +1567,10 @@ impl App {
         let mut visuals = egui::Visuals::dark();
         visuals.selection.bg_fill = ACCENT;
         visuals.hyperlink_color = ACCENT;
-        ctx.set_visuals(visuals);
+        ctx.set_theme(egui::Theme::Dark);
+        ctx.set_visuals_of(egui::Theme::Dark, visuals);
         ctx.all_styles_mut(|s| {
+            s.spacing.scroll = egui::style::ScrollStyle::solid();
             s.spacing.item_spacing = Vec2::new(8.0, 6.0);
             s.spacing.button_padding = Vec2::new(10.0, 4.0);
         });
@@ -1738,7 +1739,8 @@ impl App {
 
     fn map_section(&mut self, ui: &mut egui::Ui, site: Option<&Site>, marker: Option<LonLat>, image: Option<&(TextureHandle, [LonLat; 4])>, lines: &[(Vec<LonLat>, Color32)]) -> Option<MapEvent> {
         let ring = site.and_then(site_ring);
-        let map_h = if self.tab == Tab::Location { (ui.ctx().content_rect().height() * 0.62).max(460.0) } else { MAP_H };
+        let height = ui.ctx().content_rect().height();
+        let map_h = if self.tab == Tab::Location { (height * 0.62).min(height - 340.0).max(180.0) } else { MAP_H };
         if self.fit_pending {
             if let Some(r) = &ring {
                 self.map.fit(r, Vec2::new(ui.available_width(), map_h));
@@ -2646,7 +2648,10 @@ impl App {
         let ctx = ui.ctx().clone();
         let busy = self.loc.apply.is_some() || self.loc.crs_job.is_some() || self.loc.search.is_some();
         button_bar(ui, |ui| {
-            if ui.add_enabled(!busy, primary_button("OK")).on_hover_text(tr("Projectlocatie opslaan in de tekening", "Save the project location in the drawing")).clicked() {
+            let ok = ui.add_enabled(!busy, primary_button("OK")).on_hover_text(tr("Projectlocatie opslaan in de tekening", "Save the project location in the drawing"));
+            let enter = ok.enabled() && !self.loc.popup && !ctx.any_popup_open() && ctx.memory(|m| m.focused().is_none())
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            if ok.clicked() || enter {
                 self.apply_location();
             }
             if ui.add_enabled(self.loc.apply.is_none(), egui::Button::new(tr("Annuleren", "Cancel"))).on_hover_text(tr("Wijzigingen terugdraaien en het venster sluiten", "Discard changes and close the window")).clicked() {
@@ -4277,7 +4282,7 @@ impl App {
         if (asked.0 && self.raster.question.is_none()) || (asked.1 && self.ahn.question.is_none()) {
             self.err(tr("De vraag over de import is vervallen: de projectlocatie of de instellingen zijn gewijzigd. Start de import opnieuw.", "The question about the import has lapsed: the project location or the settings changed. Start the import again."));
         }
-        egui::Panel::left("nav").exact_size(196.0).resizable(false).show(ui, |ui| {
+        let navigation = |ui: &mut egui::Ui| {
             ui.add_space(8.0);
             let civil = super::product() == Product::Civiel;
             ui.horizontal(|ui| {
@@ -4362,6 +4367,9 @@ impl App {
                     ui.label(RichText::new(tr_format!("Tekening: {doc}", "Drawing: {doc}")).small().weak());
                 }
             });
+        };
+        egui::Panel::left("nav").exact_size(212.0).resizable(false).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, navigation);
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             if self.storing_site.is_some() {
@@ -4398,7 +4406,7 @@ impl App {
                     _ => {}
                 });
             }
-            egui::ScrollArea::vertical().scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL | egui::scroll_area::ScrollSource::SCROLL_BAR).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(ui.available_width() - 6.0);
                 let project_region=bridge::site().map(|s|s.region).unwrap_or(crate::localisation::current());
                 if project_region!=crate::localisation::Region::Netherlands && matches!(self.tab,Tab::Civiel|Tab::Library|Tab::Controle|Tab::Hoeveelheden) {

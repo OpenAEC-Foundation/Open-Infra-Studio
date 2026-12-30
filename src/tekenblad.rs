@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use ocs_plugin_api::host::codec::tables::{Layer, Table};
 use ocs_plugin_api::host::codec::types::Matrix3;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3};
-use ocs_plugin_api::host::XDataValue;
+use ocs_plugin_api::host::{TableOperation, XDataValue};
 
 use crate::basisdata::NlcsOptions;
 use crate::beside::{Boarding, SheetColumn};
@@ -80,6 +80,7 @@ fn today() -> String {
     chrono::Local::now().format("%d-%m-%Y").to_string()
 }
 
+pub(crate) const PLOT_SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
 const PAPERS: &[(&str, f64, f64)] = &[("A3", 420.0, 297.0), ("A2", 594.0, 420.0), ("A1", 841.0, 594.0), ("A0", 1189.0, 841.0)];
 const STRIP: f64 = 185.0;
 const TITLE_H: f64 = 88.0;
@@ -190,7 +191,6 @@ impl Sheet {
                 t.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
             }
         }
-        text_pen(&mut e, mm);
         self.put(spec, vec![e]);
     }
 }
@@ -598,6 +598,55 @@ fn nice(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
+fn new_layout() -> Result<String, String> {
+    let mut number = 1;
+    loop {
+        let name = if number == 1 { "GIS".to_owned() } else { format!("GIS {number}") };
+        match bridge::change_table(TableOperation::LayoutCreate { name: name.clone() }) {
+            Ok(_) => return Ok(name),
+            Err(e) if e.ends_with("already exists") => number += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -> Result<String, String> {
+    let views = bridge::query(serde_json::json!({"type": "VIEWPORT", "xdata_app": bridge::XDATA_APP}))?;
+    let previous = views.into_iter().find(|e| {
+        crate::object_data::value(e, "blad") == Some(bridge::SHEET_GROUP)
+            && crate::object_data::value(e, "gebied").and_then(bridge::corners_read).is_some_and(|old| bridge::are_around_each_other(area, old))
+    });
+    let name = if let Some(view) = &previous {
+        use ocs_plugin_api::host::codec::objects::ObjectType;
+        let doc = bridge::snapshot()?;
+        doc.objects.values().find_map(|o| match o {
+            ObjectType::Layout(l) if l.block_record == view.common().owner_handle => Some(l.name.clone()),
+            _ => None,
+        }).ok_or(crate::lang::tr("Het tabblad van het tekenblad is niet gevonden.", "Could not find the drawing sheet’s layout tab."))?
+    } else {
+        new_layout()?
+    };
+    bridge::change_table(TableOperation::LayoutSetPage { name: name.clone(), paper_size: Some([ph, pw]), rotation: Some(90), scale: Some([1.0, 1.0]) })?;
+    bridge::change_table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
+    let center = [pw / 2.0, ph / 2.0];
+    let target = [x + center[0] * k, y + center[1] * k];
+    let mark = bridge::object_data([("blad", bridge::SHEET_GROUP.to_string()), ("gebied", bridge::corners(area))]);
+    let mut view = emit::viewport(center, [pw, ph], target, ph * k, 0.0, "0", &mark);
+    if let Some(EntityType::Viewport(old)) = previous {
+        if let EntityType::Viewport(new) = &mut view {
+            new.common = old.common;
+            new.common.extended_data.upsert_record(mark);
+            new.id = old.id;
+            new.frozen_layers = old.frozen_layers;
+        }
+        bridge::update_entities(label, vec![view])?;
+    } else {
+        bridge::append_entities(label, None, vec![view], &[])?;
+        bridge::zoom_extents();
+    }
+    Ok(name)
+}
+
 pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
@@ -631,7 +680,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
 
     let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
     let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
-    let (refreshed, taken_in) = bridge::with_import_undo(label, || {
+    let (refreshed, taken_in, layout) = bridge::with_import_undo(label, || {
         bridge::refuse_locked(label, &boarding.iter().flat_map(Boarding::layers).collect::<Vec<_>>())?;
         let mut entities = Vec::new();
         for (spec, parts) in s.out {
@@ -639,7 +688,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
             entities.extend(parts);
         }
         let refreshed = bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })?;
-        Ok((refreshed, boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default()))
+        let taken_in = boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default();
+        let layout = print_layout(label, [pw, ph], origin, k, rect)?;
+        Ok((refreshed, taken_in, layout))
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown == 0 && total > 0 {
@@ -649,6 +700,20 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     } else {
         crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
     };
+    msg.push_str(&crate::lang::tr_format!(" Tabblad {layout}.", " Layout tab {layout}."));
+    let [width, height] = site.drawing_size_in_metres();
+    let [map_width, map_height] = [ma.x1 - ma.x0, ma.y1 - ma.y0].map(|mm| mm * opt.scale / 1000.0);
+    if width > map_width || height > map_height {
+        use crate::lang::DecimalMark;
+        let needed = (width / map_width).max(height / map_height) * opt.scale;
+        let scale = PLOT_SCALES.iter().copied().find(|&s| s >= needed).unwrap_or_else(|| needed.ceil());
+        let shown = [map_width, map_height].map(fmt_m).join(" × ").with_decimal_mark();
+        let project = [width, height].map(fmt_m).join(" × ").with_decimal_mark();
+        msg.push_str(&crate::lang::tr_format!(
+            " Het kaartvlak is {shown} m, dus kies 1:{scale} om het hele project van {project} m te tonen.",
+            " The map covers {shown} m, so choose 1:{scale} to show the full {project} m project."
+        ));
+    }
     msg = refreshed.tell(msg) + &taken_in;
     for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
         msg.push(' ');
