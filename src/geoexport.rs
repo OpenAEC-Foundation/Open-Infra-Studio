@@ -345,7 +345,7 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
         }
         EntityType::Insert(i) => {
             let scale = [i.x_scale(), i.y_scale(), i.z_scale()];
-            if crate::civiel::landmeten::survey_block_shape(&i.block_name).is_some() {
+            if crate::basisdata::known_symbol(&i.block_name) {
                 Some(json!({"schaal": scale, "hoek": deg(i.rotation), "schaal_per_meter": scale.map(|s| s / f)}))
             } else {
                 (scale != [1.0, 1.0, 1.0] || i.rotation != 0.0).then(|| json!({"schaal": scale, "hoek": deg(i.rotation)}))

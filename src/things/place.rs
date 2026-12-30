@@ -774,6 +774,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(said) = crate::sources::own_file::said(&request.form) {
             report["reads_own_file"] = json!(said);
         }
+        if let Some(note) = crate::sources::personal::plan_height(&request.form) {
+            report["plan_height"] = json!(note);
+        }
         if let Some(note) = request.form.terms_note() {
             report["terms"] = json!(note);
         }
@@ -790,7 +793,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["use_answered_by"] = json!(answered);
         }
         if things.iter().any(|t| status_of(&t.record) == Status::Unknown) {
-            report["status_unstated"] = json!(tr("Waar de leverancier geen status vermeldt, staat bij het object ‘niet vermeld’ en is het getekend als bestaand.", "Where the supplier states no status, the object says ‘not stated’ and is drawn like an existing one."));
+            let words = outcome.unmapped.iter().filter(|(claim, _)| *claim == "status" || claim.starts_with("status."))
+                .flat_map(|(_, counts)| counts.iter().map(|(word, n)| format!("«{word}» ×{n}"))).take(10).collect::<Vec<_>>();
+            report["status_unstated"] = json!(format!("{} {}", tr("Objecten met een onbekende status zijn getekend als bestaand.", "Objects with unknown status are drawn like existing objects."), words.join(", ")).trim_end());
         }
         let accuracy = request.form.accuracy(layer, transform.accuracy());
         if let Some(caution) = request.form.meaning(layer).and_then(|m| m.quality.as_ref()).and_then(|q| q.statements().into_iter().next()).filter(|_| request.form.subject.is_some_and(crate::sources::form::Subject::draws_lines_of_law)) {
@@ -1431,7 +1436,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
     parts.extend(once("release").into_iter().map(|release| format!("{} {release}", tr("gelezen uit uitgave", "read from release"))));
-    parts.extend(["reads_own_file", "use_answered_by", "terms", "status_unstated", "asks"].into_iter().flat_map(once));
+    parts.extend(["reads_own_file", "use_answered_by", "terms", "plan_height", "status_unstated", "asks"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));

@@ -393,7 +393,7 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
         }
         EntityType::RasterImage(_) => Err("kaartbeeld (raster)"),
         EntityType::Hatch(_) => Err("arcering"),
-        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() => Ok(Geo::point(p(&i.insert_point))),
+        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() || crate::basisdata::is_bgt_symbol(&i.block_name) => Ok(Geo::point(p(&i.insert_point))),
         EntityType::Insert(_) => Err("blokverwijzing"),
         EntityType::Viewport(_) => Err("viewport"),
         EntityType::Dimension(_) => Err("maatvoering"),

@@ -573,12 +573,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
             let doc = bridge::snapshot()?;
-            let opt = nlcs_check::Options { unit_factor: t.unit_factor, ..Default::default() };
             match verb.as_str() {
-                "GIS_NLCS_REPAIR" => {
-                    let r = nlcs_check::check(&doc, &opt);
-                    nlcs_check::repair(&doc, &r.repairs())
-                }
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
                     let path = bridge::beside_drawing(lang::tr("hoeveelheden.csv", "quantities.csv"));
@@ -590,7 +585,12 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
+                    let scale = nlcs_check::drawing_scale(&doc, t.unit_factor);
+                    let opt = nlcs_check::Options { unit_factor: t.unit_factor, scale, ..Default::default() };
                     let r = nlcs_check::check(&doc, &opt);
+                    if verb == "GIS_NLCS_REPAIR" {
+                        return nlcs_check::repair(&doc, &r.repairs());
+                    }
                     let path = bridge::beside_drawing(lang::tr("nlcs-controle.md", "nlcs-check.md"));
                     let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     let path = path.display();
@@ -1009,15 +1009,18 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let stored = bridge::site();
     let mut site = stored.unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
-    let at = if rd { 1 } else { 0 };
+    let grid = args.first().is_some_and(|a| a.eq_ignore_ascii_case("XY"));
+    let at = usize::from(rd || grid);
     let (Some(a), Some(b)) = (num(at), num(at + 1)) else {
-        let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE RD <x> <y> [width] [height]");
+        let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE XY <x> <y> [breedte] [hoogte] EPSG:code of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE XY <x> <y> [width] [height] EPSG:code or GIS_SITE RD <x> <y> [width] [height]");
         bridge::warn(host, &format!("[Open Infra] {usage}"));
         bridge::reply(false, usage);
         return;
     };
-    if !rd && (a.abs() > 180.0 || b.abs() > 90.0) {
-        let msg = lang::tr_format!("GIS_SITE {a} {b}: dat zijn geen lengte- en breedtegraad. Voor RD-coördinaten: GIS_SITE RD {a} {b} …", "GIS_SITE {a} {b}: that is no longitude and latitude. For RD coordinates: GIS_SITE RD {a} {b} …");
+    let code = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:"));
+    let projected = grid || !rd && (a.abs() > 180.0 || b.abs() > 90.0);
+    if projected && code.is_none_or(|c| gis::crs::is_geographic(c)) {
+        let msg = lang::tr_format!("Geef het lokale stelsel: GIS_SITE XY {a} {b} EPSG:<code>.", "Give the local grid: GIS_SITE XY {a} {b} EPSG:<code>.");
         bridge::warn(host, &format!("[Open Infra] {msg}"));
         bridge::reply(false, &msg);
         return;
@@ -1025,7 +1028,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let [old_width, old_height] = site.size_in_metres();
     let width = num(at + 2);
     let height = num(at + 3).or(width).unwrap_or(old_height);
-    if let Some(code) = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:")) {
+    if let Some(code) = code {
         (site.crs, site.crs_chosen) = (code.to_ascii_uppercase(), true);
     } else if rd {
         (site.crs, site.crs_chosen) = (RD_NEW.into(), true);
@@ -1046,12 +1049,14 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         name.join(" ")
     } else if rd {
         format!("RD {a:.0} {b:.0}")
+    } else if projected {
+        format!("{} {a} {b}", site.crs)
     } else {
         format!("{b:.5} N {a:.5} E")
     };
     let typed: Vec<String> = args.iter().map(|w| w.to_string()).collect();
     bridge::spawn_command(move || {
-        let placed = if rd && site.crs == RD_NEW {
+        let placed = if projected || rd && site.crs == RD_NEW {
             bridge::place(&mut site, Place::Coordinates([a, b]))
         } else {
             let lon_lat = if rd { gis::crs::transform(RD_NEW, "EPSG:4326", [a, b]) } else { Ok([a, b]) };
@@ -1060,7 +1065,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         if let Err(e) = placed {
             return bridge::error(&format!("GIS_SITE: {e}"));
         }
-        if let Some(swapped) = swapped_site(&site, &typed, [a, b], rd) {
+        if let Some(swapped) = swapped_site(&site, &typed, [a, b], rd, projected) {
             return bridge::error(&swapped);
         }
         site.set_size_in_metres(width.unwrap_or(old_width), height);
@@ -1068,15 +1073,15 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool) -> Option<String> {
+fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool, projected: bool) -> Option<String> {
     let typed_in = if in_rd { RD_NEW } else { &site.crs };
-    let other_way = if in_rd { gis::crs::transform(RD_NEW, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
+    let other_way = if in_rd || projected { gis::crs::transform(typed_in, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
     let possible = if in_rd { gis::crs::reaches(typed_in, site.lon, site.lat) } else { gis::crs::comes_near(typed_in, site.lon, site.lat) };
     let swapped = !possible && gis::crs::reaches(typed_in, other_way[0], other_way[1]) || !site.crs_chosen && gis::crs::in_netherlands(other_way[0], other_way[1]);
     let mut meant = typed.to_vec();
-    let first = usize::from(in_rd);
+    let first = usize::from(in_rd || typed.first().is_some_and(|s| s.eq_ignore_ascii_case("XY")));
     meant.swap(first, first + 1);
-    let way_out = if in_rd { String::new() } else {
+    let way_out = if in_rd || projected { String::new() } else {
         let kept: Vec<&str> = typed.iter().map(String::as_str).filter(|w| !w.to_ascii_uppercase().starts_with("EPSG:")).collect();
         format!(". {} GIS_SITE {} EPSG:<code>", lang::tr("Klopt de plek wel, geef dan ook de EPSG-code van het stelsel daar:", "If the place is right, give the EPSG code of the system there as well:"), kept.join(" "))
     };
@@ -1108,14 +1113,17 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
-        let opt = basisdata::NlcsOptions::default();
-        let result = match verb.as_str() {
+        let result = basisdata::NlcsOptions::for_drawing().and_then(|opt| match verb.as_str() {
             "GIS_Q_BGT" => {
                 let cols: Vec<&str> = gis::bgt::GROUPS.iter().filter(|g| g.default_on).flat_map(|g| g.collections.iter().copied()).collect();
                 basisdata::bgt(&site, &cols, &opt, &progress)
             }
             "GIS_Q_BRK" => basisdata::cadastre(&site, &opt, &progress),
-            "GIS_KLIC_IMPORT" => basisdata::klic(&site, std::path::Path::new(&arg), &basisdata::KlicOptions::default()),
+            "GIS_KLIC_IMPORT" => {
+                let mut klic = basisdata::KlicOptions::default();
+                klic.nlcs.scale = opt.scale;
+                basisdata::klic(&site, std::path::Path::new(&arg), &klic)
+            }
             _ => {
                 let mut info = tekenblad::SheetInfo::default();
                 if !arg.is_empty() {
@@ -1123,7 +1131,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 }
                 tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
             }
-        };
+        });
         match result {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{verb}: {e}")),
@@ -1778,7 +1786,7 @@ impl OpenInfra {
             "GIS_BGT_UPDATE" => {
                 let Some(site) = require_site(host) else { return true };
                 bridge::tell(host, &format!("[Open Infra] {} …", lang::tr("BGT bijwerken", "Updating the BGT")));
-                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::default(), &|_| {}) {
+                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::for_map(), &|_| {}) {
                     Ok(m) => bridge::info(&m),
                     Err(e) => bridge::error(&format!("BGT: {e}")),
                 });
@@ -1865,7 +1873,7 @@ impl OpenInfra {
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
                     ).to_string()];
                 if settings::things() {
-                    help.push(lang::tr("[Open Infra] Eigen bronnen: GIS_FORM_KINDS legt uit hoe een formulier werkt en noemt de opdrachten.", "[Open Infra] Own sources: GIS_FORM_KINDS explains how a form works and names its commands.").to_string());
+                    help.insert(0, lang::tr("Ik heb een webadres. >GIS_FORM_DRAFT ADDRESS=… maakt een voorstel voor een eigen bron. GIS_FORM_KINDS legt de opdrachten uit.", "I have a web address. >GIS_FORM_DRAFT ADDRESS=… starts a form for my own source. GIS_FORM_KINDS explains the commands.").to_string());
                     help.push(lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
                 }
                 help.iter().for_each(|line| bridge::tell(host, line));

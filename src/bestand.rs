@@ -341,7 +341,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         .cloned()
         .collect();
     let present: HashSet<String> = symbols.iter().filter(|b| bridge::block_exists(b)).cloned().collect();
-    let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && survey_block_shape(b).is_some()).cloned().collect();
+    let to_make: Vec<String> = symbols.iter().filter(|b| !present.contains(*b) && crate::basisdata::known_symbol(b)).cloned().collect();
     let rebuild = |made: &HashSet<String>| geoimport::entities(export, site, t.unit_factor, fallback_layer, text_m, &mut |name: &str| present.contains(name) || made.contains(name));
     let mut rebuilt = rebuild(&to_make.iter().cloned().collect::<HashSet<_>>())?;
     if rebuilt.entities.is_empty() {
@@ -365,6 +365,7 @@ pub fn place_export(site: &Site, export: &Export, fallback_layer: &str, text_m: 
         if made.len() < to_make.len() {
             rebuilt = rebuild(&made)?;
         }
+        crate::basisdata::ensure_label_styles(&rebuilt.entities)?;
         let mut layers: Vec<String> = Vec::new();
         for c in rebuilt.entities.iter().flat_map(commons) {
             if !layers.contains(&c.layer) {
@@ -594,6 +595,9 @@ fn report(message: String, warnings: &[String]) -> String {
 }
 
 fn make_symbol(name: &str) -> Result<(), String> {
+    if crate::nlcs::is_bgt_block(name) {
+        return crate::basisdata::ensure_bgt_symbol(name);
+    }
     let shape = survey_block_shape(name).ok_or_else(|| name.to_string())?;
     let made = crate::civiel::landmeten::ensure_symbol(&shape)?;
     if made.eq_ignore_ascii_case(name) {

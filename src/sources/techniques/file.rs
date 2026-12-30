@@ -783,7 +783,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 "kmz" => files::kmz(&layer.path)?,
                 "kml" => files::kml(&whole(&layer.path, size)?)?,
                 "gpx" => files::gpx(&whole(&layer.path, size)?)?,
-                "csv" => files::csv_preferring(&whole(&layer.path, size)?, form_crs.is_some_and(|c| !crs::is_geographic(c)))?,
+                "csv" => files::csv_preferring(&whole(&layer.path, size)?, form_crs.is_some_and(|c| !crs::is_geographic(c)), server.form.csv_columns.as_ref())?,
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
             let crs = data.crs.clone().or(data.source_crs.clone());

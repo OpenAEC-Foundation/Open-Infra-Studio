@@ -1409,7 +1409,11 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
 }
 
 fn is_symbol(e: &EntityType, element: &str, klic_detail: bool, fields: &BTreeMap<String, String>) -> bool {
-    element == "S" || Part::of(e) == Some(Part::Symbol) || klic_detail && matches!(e, EntityType::Circle(_)) || fields.get("rol").is_some_and(|role| role == "put")
+    element == "S"
+        || matches!(e, EntityType::Insert(i) if crate::basisdata::is_bgt_symbol(&i.block_name))
+        || Part::of(e) == Some(Part::Symbol)
+        || klic_detail && matches!(e, EntityType::Circle(_))
+        || fields.get("rol").is_some_and(|role| role == "put")
 }
 
 fn labels_an_object(e: &EntityType, element: &str) -> bool {

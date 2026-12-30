@@ -12,7 +12,7 @@ use crate::gis::site::envelope;
 use crate::lang::{tr, tr_format};
 use crate::sources::detail::{size, strips, Detail, Unit, Why};
 use crate::sources::fetch::{Area, Fault, Heard, Server};
-use crate::sources::form::{self, Delivery, Form, Layer, Meaning, Model};
+use crate::sources::form::{self, Delivery, Form, Layer, Model};
 use crate::sources::{apart, store};
 
 pub(crate) const SIDE: usize = 2000;
@@ -487,7 +487,7 @@ impl Ground {
         let crs = form.crs.clone().unwrap_or_else(|| coverage.crs());
         crs::ensure(&crs)?;
         let meaning = form.meaning(&layer.name);
-        let unproven = meaning.map(Meaning::unproven).unwrap_or_default();
+        let unproven = meaning.map(|m| m.withheld(form)).unwrap_or_default();
         let measured = meaning.map(|m| m.evidence.iter().filter(|(c, e)| e.measured.is_some() && !unproven.contains(*c)).map(|(c, _)| c.clone()).collect()).unwrap_or_default();
         let height = meaning.and_then(|m| m.properties.get("height"));
         let unit_known = !unproven.contains("properties.height.unit");
@@ -537,8 +537,15 @@ impl Ground {
         self.coverage.extent().is_some_and(|[w, s, e, n]| east <= w || west >= e || north <= s || south >= n)
     }
 
-    fn in_metres(&self, pieces: Vec<Raw>) -> Vec<Raw> {
-        pieces.into_iter().map(|piece| piece.times(self.factor).without_unnamed_marker()).collect()
+    fn in_metres(&self, pieces: Vec<Raw>) -> Result<Vec<Raw>, String> {
+        if self.form.personal && self.form.encoding.is_none() {
+            if let Some((value, count)) = pieces.iter().flat_map(|raw| crate::gis::terrain::likely_empty(&raw.z)).find(|(z, _)| *z != 0.0) {
+                return Err(format!("{} · {value} ×{count}. {} {}",
+                    self.form.id, tr("Is dit een teken voor een ontbrekende hoogte? Geef dan in het formulier", "Does this mean no height was measured? If so, put in the form"),
+                    serde_json::json!({"encoding":{"band":{"index":1,"scale":1,"offset":0,"nodata":[value]}}})));
+            }
+        }
+        Ok(pieces.into_iter().map(|piece| piece.times(self.factor).without_unnamed_marker()).collect())
     }
 
     fn fetch_ahead(&mut self, wanted: &[Wanted], cell: f64) {
@@ -554,7 +561,7 @@ impl Ground {
         let step = self.step(bbox, cell);
         let pieces = server.heights_on(tiles, self.coverage.as_mut(), bbox, step)?;
         self.sheet_order = self.sheet_order.max(server.sheet_order.get());
-        Ok(self.in_metres(pieces))
+        self.in_metres(pieces)
     }
 
     fn step(&self, [west, south, east, north]: [f64; 4], cell: f64) -> f64 {
@@ -609,7 +616,7 @@ impl Ground {
             left -= 1;
             let pieces = server.heights(self.coverage.as_mut(), bbox, cell)?;
             self.sheet_order = self.sheet_order.max(server.sheet_order.get());
-            let pieces: Vec<Raw> = self.in_metres(pieces).into_iter().map(|p| p.without_voids_at_zero(metres_per_unit)).collect();
+            let pieces: Vec<Raw> = self.in_metres(pieces)?.into_iter().map(|p| p.without_voids_at_zero(metres_per_unit)).collect();
             let (known, zeros) = pieces.iter().fold((0, 0), |(known, zeros), p| (known + p.z.iter().filter(|z| z.is_finite()).count(), zeros + p.doubtful_zeros()));
             let wrong = pieces.iter().find_map(|p| p.pits(metres_per_unit).first().copied());
             if wrong.is_none() || left == 0 {
