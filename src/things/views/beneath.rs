@@ -50,19 +50,18 @@ fn touch(a: Rect, b: Rect) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
-fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<(Vec<Handle>, DrawOrderPlacement)> {
+fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<(Vec<Handle>, Vec<Handle>)> {
     let fills: Vec<&EntityType> = drawn.entities().filter(|e| new.contains(&e.common().handle) && (is_a_fill(e) || is_opaque(e))).collect();
     let space = fills.first()?.common().owner_handle;
     let area = fills.iter().filter_map(|e| covered(e)).reduce(around)?;
     let standing = drawn.entities().filter(|e| !new.contains(&e.common().handle) && e.common().owner_handle == space && covered(e).is_some_and(|there| touch(there, area)));
-    let (ground, work): (Vec<_>, Vec<_>) = standing.partition(|e| is_ground(e));
-    let handles = |all: Vec<&EntityType>| all.iter().map(|e| e.common().handle).collect::<Vec<_>>();
-    (!work.is_empty()).then(|| (handles(fills), if ground.is_empty() { DrawOrderPlacement::Back } else { DrawOrderPlacement::Under(handles(work)) }))
+    let work: Vec<Handle> = standing.filter(|e| !is_ground(e)).map(|e| e.common().handle).collect();
+    (!work.is_empty()).then(|| (fills.iter().map(|e| e.common().handle).collect(), work))
 }
 
 pub fn lay_fills_beneath(new: &HashSet<Handle>, drawn: &CadDocument) {
-    let Some((fills, placement)) = beneath_the_work(new, drawn) else { return };
-    if let Err(why) = bridge::set_draw_order(fills, placement) {
+    let Some((fills, work)) = beneath_the_work(new, drawn) else { return };
+    if let Err(why) = bridge::set_draw_order(fills, DrawOrderPlacement::Under(work)) {
         bridge::push_info(&crate::lang::tr_format!("Getekend, maar de vlakken liggen nog boven je eigen werk: {why}. Kies je eigen werk en typ DRAWORDER, Front.", "Drawn, but the fills still lie above your own work: {why}. Select your own work and type DRAWORDER, Front."));
         crate::civiel::api::note("tekenvolgorde_overgeslagen", why);
     }

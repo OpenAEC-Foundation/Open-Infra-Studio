@@ -79,6 +79,10 @@ impl Sheet {
         matches!(&self.shows, Shows::Quantities(counted) if counted.whole_drawing)
     }
 
+    fn holds(&self) -> HashSet<Handle> {
+        self.handles.iter().copied().map(Handle::from).collect()
+    }
+
     pub(crate) fn parts(&self) -> Result<Vec<EntityType>, String> {
         let handles: Vec<Handle> = self.handles.iter().copied().map(Handle::from).collect();
         Ok(bridge::entities(&handles)?.into_iter().flatten().collect())
@@ -262,12 +266,12 @@ pub(crate) struct Stood {
 }
 
 pub(crate) fn the_map() -> Vec<Rect> {
-    other_sheets(&HashSet::new())
+    let drawing = if sheets().is_empty() { None } else { bridge::view_once_free() };
+    drawing.map_or_else(Vec::new, |drawing| other_sheets(&drawing, &HashSet::new()))
 }
 
-fn other_sheets(gone: &HashSet<Handle>) -> Vec<Rect> {
-    let stays = |sheet: &Sheet| !sheet.handles.iter().any(|handle| gone.contains(&Handle::from(*handle)));
-    sheets().iter().filter(|sheet| stays(sheet)).filter_map(|sheet| sheet.parts().ok()?.iter().filter_map(covered).reduce(around)).collect()
+fn other_sheets(drawing: &CadDocument, gone: &HashSet<Handle>) -> Vec<Rect> {
+    sheets().iter().map(Sheet::holds).filter(|parts| parts.is_disjoint(gone)).filter_map(|parts| covered_by(drawing, &parts)).collect()
 }
 
 fn lands_on_something(now: Rect, before: Option<Rect>, sheets: &[Rect], map: Option<Rect>) -> bool {
@@ -308,7 +312,7 @@ fn grows_into_its_sheet(drawing: &CadDocument, stood: Rect, now: Rect) -> bool {
 fn grows_over_something(drawing: &CadDocument, former: &HashSet<Handle>, stood: Rect, now: Rect) -> bool {
     let imported = bridge::handles_of_every_import();
     let is_yours = |e: &EntityType| !former.contains(&e.common().handle) && !imported.contains(&e.common().handle) && tie_of(e).is_none();
-    lands_on_something(now, Some(stood), &other_sheets(former), None)
+    lands_on_something(now, Some(stood), &other_sheets(drawing, former), None)
         || drawing.model_space_entities().any(|e| is_yours(e) && crate::tekenblad::touches(e, now) && !crate::tekenblad::touches(e, stood))
 }
 
@@ -341,7 +345,7 @@ const STAYS: XY = [0.0; 2];
 fn beside_its_former_place(drawing: &CadDocument, former: &HashSet<Handle>, stood: Rect, now: Rect, must_leave: bool, unit_factor: f64) -> Option<(XY, Landed)> {
     let map = bridge::site().map(|site| site.drawing_rect(unit_factor));
     let was_put_on_the_map = map.is_some_and(|map| around(map, stood) == map);
-    let has_to_move = must_leave || lands_on_something(now, Some(stood), &other_sheets(former), map) || grows_into_its_sheet(drawing, stood, now);
+    let has_to_move = must_leave || lands_on_something(now, Some(stood), &other_sheets(drawing, former), map) || grows_into_its_sheet(drawing, stood, now);
     if was_put_on_the_map || !has_to_move {
         return Some((STAYS, if grows_over_something(drawing, former, stood, now) { Landed::OverSomething } else { Landed::WhereAsked }));
     }
@@ -357,8 +361,8 @@ pub(crate) fn clear_of_the_others(before: &[EntityType], new: &[EntityType]) -> 
     let (stood, Some(now)) = (of(before), of(new)) else { return Ok((STAYS, Landed::WhereAsked)) };
     let unit_factor = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let gone: HashSet<Handle> = before.iter().map(|e| e.common().handle).collect();
-    let (sheets, map) = (other_sheets(&gone), bridge::site().map(|site| site.drawing_rect(unit_factor)));
     let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
+    let (sheets, map) = (other_sheets(&drawing, &gone), bridge::site().map(|site| site.drawing_rect(unit_factor)));
     let apart = SheetColumn::APART_MM * scale(unit_factor);
     let mut names = None;
     if let Some(stood) = stood {
@@ -402,7 +406,7 @@ fn on_its_sheet(drawing: &CadDocument, gone: &HashSet<Handle>, stood: Rect, now:
     let on_the_map = |spot: Rect| map.is_some_and(|map| around(map, spot) == map);
     let stood_on_the_map = on_the_map(stood);
     let counts = |e: &EntityType| !gone.contains(&e.common().handle) && !crate::tekenblad::is_a_frame(e) && !crate::tekenblad::is_a_coordinate_cross(e);
-    let mut taken: Vec<Rect> = other_sheets(gone).into_iter().chain(frames.into_iter().filter(|frame| around(part, *frame) == part && *frame != part)).collect();
+    let mut taken: Vec<Rect> = other_sheets(drawing, gone).into_iter().chain(frames.into_iter().filter(|frame| around(part, *frame) == part && *frame != part)).collect();
     if stood_on_the_map {
         taken.extend(your_work_and_your_sheets(drawing, gone));
     } else {
@@ -543,9 +547,13 @@ impl Way {
         if sheets.is_empty() {
             return Ok(Way(Vec::new()));
         }
-        let standing = sheets.iter().map(|sheet| Ok(Standing { name: sheet.name(), grows: sheet.grows(), parts: sheet.parts()? })).collect::<Result<Vec<_>, String>>()?;
         let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
         let drawn: Vec<EntityType> = drawing.model_space_entities().cloned().collect();
+        let in_the_model = |sheet: &Sheet| {
+            let holds = sheet.holds();
+            drawn.iter().filter(|e| holds.contains(&e.common().handle)).cloned().collect()
+        };
+        let standing = sheets.iter().map(|sheet| Standing { name: sheet.name(), grows: sheet.grows(), parts: in_the_model(sheet) }).collect();
         Ok(Way(moves(standing, &drawn, before, now, gap(unit_factor))))
     }
 
