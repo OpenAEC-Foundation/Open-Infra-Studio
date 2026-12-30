@@ -1428,7 +1428,9 @@ pub struct DraftColumn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub codes: Vec<(String, usize)>,
+    pub codes: Vec<(Value, usize)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<(f32, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

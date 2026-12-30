@@ -224,11 +224,19 @@ fn status_value(field: &Field, value: &str) -> Option<crate::things::record::Sta
     propose::status(field.labels.get(value).map_or(value, String::as_str))
 }
 
-fn status_choice(field: &Field, values: Vec<(String, usize)>, sample: &[Json]) -> AnswerChoice {
+fn codes(field: &str, values: Vec<(String, usize)>, sample: &[Json]) -> Vec<(Json, usize)> {
+    values.into_iter().filter_map(|(v, count)| {
+        let raw = sample.iter().map(|row| &row["properties"][field]).find(|r| meaning::text(r).as_ref() == Some(&v))?;
+        Some((raw.clone(), count))
+    }).collect()
+}
+
+fn status_choice(field: &Field, values: &[(Json, usize)]) -> AnswerChoice {
     let mut rule = StatusMapping { field: field.name.clone(), map: BTreeMap::new(), optional: false };
     let mut answer = choice(format!("field:{}", field.name), &field.name);
-    answer.samples = samples(&values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>());
-    for (v, count) in values {
+    answer.samples = samples(&values.iter().filter_map(|(v, _)| meaning::text(v)).collect::<Vec<_>>());
+    for (raw, count) in values {
+        let Some(v) = meaning::text(raw) else { continue };
         if let Some(state) = status_value(field, &v) {
             rule.map.insert(v, state);
             continue;
@@ -240,8 +248,7 @@ fn status_choice(field: &Field, values: Vec<(String, usize)>, sample: &[Json]) -
             if c.value == "unknown" && (gone || propose::says_gone(&v)) {
                 c.label = tr("Weet ik niet, sla deze objecten over", "I don't know, skip these objects").into();
             } else if c.value != "gone" { continue; }
-            let value = sample.iter().map(|row| &row["properties"][&field.name]).find(|r| meaning::text(r).as_ref() == Some(&v)).cloned().or_else(|| Some(Json::from(v.as_str())));
-            c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value });
+            c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value: Some(raw.clone()) });
         }
         answer.then.push(ask(format!("status.{v}"), format!("{} · «{v}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
     }
@@ -269,7 +276,7 @@ fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &
     let certain = *score > 0 && candidates.get(1).is_none_or(|(second, ..)| second < score);
     let mut fields = Vec::new();
     for (_, field, values) in candidates {
-        let mut answer = status_choice(field, values, sample);
+        let mut answer = status_choice(field, &codes(&field.name, values, sample));
         if certain && answer.then.len() < 8 {
             meaning.status = answer.status.take().map(StatusSource::Field);
             questions.extend(answer.then);
@@ -355,14 +362,14 @@ fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form:
 
 pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
     let info = form.draft_columns.get(field).filter(|c| !c.private)?;
-    let f = Field { name: field.into(), alias: info.alias.clone(), ..Field::default() };
+    let f = Field { name: field.into(), alias: info.alias.clone(), labels: info.labels.clone(), ..Field::default() };
     if private(&f) { return None; }
-    if claim == "status" { return Some(status_choice(&f, info.codes.clone(), &[])); }
+    if claim == "status" { return (!info.codes.is_empty()).then(|| status_choice(&f, &info.codes)); }
     let kind = form.kinds.get(form.meaning.as_ref()?.kind.as_deref()?)?;
     let name = claim.strip_prefix("properties.")?;
     let property = kind.property(name)?;
     if property.value_type() == ValueType::Table || !property.sum_of.is_empty() { return None; }
-    let column = Column { field: &f, unique: false, values: info.codes.iter().map(|(v, _)| v.clone()).collect(), z: false };
+    let column = Column { field: &f, unique: false, values: info.codes.iter().filter_map(|(v, _)| meaning::text(v)).collect(), z: false };
     let unit = if property.quantity.is_some() { propose::unit(&f, property).map(|p| p.0) } else { None };
     let mut answer = column.binding(kind, name, property, unit);
     if property.value_type() == ValueType::Number { measurements(&mut answer, name, field, info); }
@@ -389,12 +396,13 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
             Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
         });
         let isolated = isolated_value(&numbers, &markers);
-        let codes = if values.len() <= 40 && values.iter().all(|v| v.len() <= 8 && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) {
-            values.iter().map(|v| (v.clone(), all.iter().filter(|s| *s == v).count())).collect()
+        let codes = if !geometry && values.len() <= 40 && values.iter().all(|v| v.chars().count() <= 48 && !v.contains('@') && !v.contains("://") && !long_number(v)) {
+            codes(&f.name, draft::counted(sample, &f.name, &[]), sample)
         } else { Vec::new() };
+        let labels = values.iter().filter_map(|v| Some((v.clone(), f.labels.get(v)?.clone()))).collect();
         let empty = values.iter().all(|v| meaning::says_unknown(v));
         let info = available.entry(f.name.clone()).or_insert_with(|| form::DraftColumn {
-            alias: f.alias.clone(), private: false, codes, markers, range, isolated,
+            alias: f.alias.clone(), private: false, codes, labels, markers, range, isolated,
             reason: empty.then(|| tr("geen waarden", "no values").to_string()),
         });
         if empty { continue; }
