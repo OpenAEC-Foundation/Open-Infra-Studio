@@ -1260,7 +1260,12 @@ impl Net {
         if self.leidingen.is_empty() {
             return Err(tr("het riool heeft geen leidingen", "the sewer has no pipes").into());
         }
-        let mut best: Vec<(f64, Option<usize>)> = vec![(f64::NAN, None); self.leidingen.len()];
+        let stays = |l: &Leiding| l.layer_status != Some(nlcs::Status::V);
+        let retained: HashSet<_> = self.leidingen.iter().filter(|l| stays(l)).map(|l| (l.van, l.naar)).collect();
+        let mut best: Vec<_> = self.leidingen.iter().map(|l| {
+            let replaced = !stays(l) && retained.contains(&(l.van, l.naar));
+            (if replaced { f64::NEG_INFINITY } else { f64::NAN }, None)
+        }).collect();
         fn longest(net: &Net, i: usize, from: Option<usize>, best: &mut Vec<(f64, Option<usize>)>, depth: usize) -> f64 {
             if !best[i].0.is_nan() {
                 return best[i].0;
