@@ -226,14 +226,15 @@ fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, S
         None if named == Some(used) => Why::AsNamed,
         None => Why::AsDelivered,
     };
+    let canvas_tiles = tiled.iter().map(|plan| plan.canvas_tiles).sum::<u64>();
     let lighter = match asked {
-        Some(_) if pixels > most * 1.001 || requests > u64::from(MOST_REQUESTS) => Some(planned(server, site, None)?.used).filter(|lighter| *lighter > used * 1.001),
+        Some(_) if pixels > most * 1.001 || canvas_tiles.max(requests) > u64::from(MOST_REQUESTS) => Some(planned(server, site, None)?.used).filter(|lighter| *lighter > used * 1.001),
         _ => None,
     };
     let finest_up_to = match finest.filter(|finest| asked.is_none() && used > finest * 1.001) {
         Some(finest) => {
             let area = span[0] * span[1];
-            let tiles = grids.iter().map(|grid| grid.plan(site, finest / unit, u32::MAX).map(|plan| plan.tiles)).collect::<Result<Vec<_>, _>>()?;
+            let tiles = grids.iter().map(|grid| grid.plan(site, finest / unit, u32::MAX).map(|plan| plan.canvas_tiles)).collect::<Result<Vec<_>, _>>()?;
             let within_requests = tiles.into_iter().map(|tiles| area * f64::from(MOST_REQUESTS) / tiles as f64);
             Some(within_requests.fold(most * finest * finest, f64::min).sqrt())
         }

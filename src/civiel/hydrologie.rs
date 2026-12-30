@@ -939,7 +939,7 @@ impl DropSession {
             ]);
             let mut pl = Polyline3D::from_points(path.points.iter().map(|q| v3([q[0], q[1]], q[2])).collect());
             pl.flags.closed = false;
-            let mut e = EntityType::Polyline3D(pl);
+            let mut e = EntityType::Polyline3D(pl.into());
             let c = e.common_mut();
             c.layer = line_l.name.clone();
             c.color = Color::ByLayer;

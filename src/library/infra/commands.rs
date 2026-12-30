@@ -64,6 +64,7 @@ pub fn parse(text: &str) -> Result<Placement, String> {
             "OWN",
             "ID",
             "CONFIRM",
+            "PARALLEL",
         ]
         .contains(&key)
         {
@@ -178,10 +179,10 @@ fn place(text: &str) -> Result<Option<Insert>, String> {
         return Err(crate::lang::tr("bronconflict: geef SLOPE expliciet op; de cataloguswaarde nul is geen ontwerpafschot", "sources contradict each other: give SLOPE explicitly; the catalogue value zero is no design fall").into());
     }
     if a.str("AT").is_some() || a.str("PATH").is_some() || p.link.is_some() {
-        worker(move || host::place(p));
+        worker(move || host::place(p, &a));
         return Ok(None);
     }
-    Ok(Some(Insert::new(p)))
+    Ok(Some(Insert { p, args: a, points: vec![] }))
 }
 
 pub fn place_by_hand(text: &str) -> Result<(), String> {
@@ -191,17 +192,15 @@ pub fn place_by_hand(text: &str) -> Result<(), String> {
         insert.drawn(item, drawn).map_err(|error| format!("{error}; {}", tr("de getekende lijn blijft staan", "the drawn line stays")))
     })?;
     if let Some(placement) = placement {
-        worker(move || host::place(placement));
+        worker(move || host::place(placement, &insert.args));
     }
     Ok(())
 }
 
-const SAME_POINT: f64 = 1e-6;
-
 fn without_repeats(points: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
     let mut out: Vec<[f64; 3]> = Vec::with_capacity(points.len());
     for at in points {
-        if out.last().is_none_or(|last| (last[0] - at[0]).hypot(last[1] - at[1]) > SAME_POINT) {
+        if out.last().is_none_or(|last| (last[0] - at[0]).hypot(last[1] - at[1]) > pointing::SAME_POINT_M) {
             out.push(at);
         }
     }
@@ -229,12 +228,10 @@ fn pointed(kind: &str, drawn: &EntityType) -> Result<Vec<[f64; 3]>, String> {
 
 pub struct Insert {
     p: Placement,
+    args: Args,
     points: Vec<[f64; 2]>,
 }
 impl Insert {
-    pub fn new(p: Placement) -> Self {
-        Self { p, points: vec![] }
-    }
     fn project(&self, pt: [f64; 3]) -> [f64; 2] {
         let u = bridge::target().map(|t| t.unit_factor).unwrap_or(1.);
         bridge::site()
@@ -247,7 +244,8 @@ impl Insert {
         }
         match super::find(&self.p.item).and_then(|item| self.placement(item)) {
             Ok(p) => {
-                worker(move || host::place(p));
+                let args = self.args.clone();
+                worker(move || host::place(p, &args));
                 CommandStep::Done
             }
             Err(error) => {

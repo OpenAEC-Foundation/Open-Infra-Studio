@@ -57,7 +57,7 @@ fn drawing() -> CadDocument {
     t.horizontal_alignment = TextHorizontalAlignment::Center;
     t.vertical_alignment = TextVerticalAlignment::Middle;
     t.alignment_point = Some(Vector3::new(5.0, 2.0, 0.0));
-    add(on(EntityType::Text(t), DUIKER_TEKST, &[("label", "duiker")]));
+    add(on(EntityType::Text(t.into()), DUIKER_TEKST, &[("label", "duiker")]));
     let mut m = MText::with_value("Twee\\Pregels", Vector3::new(20.0, 2.0, 0.0)).with_height(0.5);
     m.rectangle_width = 8.0;
     add(on(EntityType::MText(Box::new(m)), DUIKER_TEKST, &[]));
@@ -83,8 +83,8 @@ fn drawing() -> CadDocument {
     add(on(EntityType::Arc(arc), DUIKER, &[]));
     let mut tree = Insert::new("OI_SYMBOOL_BOOM", Vector3::new(70.0, 5.0, 0.0)).with_scale(0.5, 0.5, 0.5);
     tree.rotation = 0.5;
-    add(on(EntityType::Insert(tree), DUIKER, &[("soort", "eik")]));
-    add(on(EntityType::Insert(Insert::new("ONBEKEND_BLOK", Vector3::new(80.0, 5.0, 0.0))), DUIKER, &[]));
+    add(on(EntityType::Insert(tree.into()), DUIKER, &[("soort", "eik")]));
+    add(on(EntityType::Insert(Insert::new("ONBEKEND_BLOK", Vector3::new(80.0, 5.0, 0.0)).into()), DUIKER, &[]));
     doc
 }
 
@@ -557,7 +557,7 @@ fn custom_linetypes_come_back_with_their_pattern() {
 #[test]
 fn missing_survey_symbol_is_made_inside_the_restore_and_again_after_undo() {
     let mut doc = CadDocument::new();
-    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0))), DUIKER, &[("soort", "eik")])).unwrap();
+    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0)).into()), DUIKER, &[("soort", "eik")])).unwrap();
     let path = export(&doc, "gpkg");
     let drawing = Arc::new(Drawing::default());
     let check = |drawing: &Drawing| {
@@ -620,7 +620,7 @@ fn existing_linetype_with_another_pattern_is_not_substituted() {
 #[test]
 fn survey_import_after_an_undone_restore_makes_its_symbol_again() {
     let mut doc = CadDocument::new();
-    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0))), DUIKER, &[])).unwrap();
+    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0)).into()), DUIKER, &[])).unwrap();
     let path = export(&doc, "gpkg");
     let drawing = Arc::new(Drawing::default());
     import(&path, &drawing, 194_500);
@@ -660,7 +660,7 @@ fn survey_import_after_an_undone_restore_makes_its_symbol_again() {
 #[test]
 fn survey_symbol_from_a_metre_drawing_restores_at_scale_in_millimetres() {
     let mut doc = CadDocument::new();
-    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0)).with_scale(0.5, 0.5, 0.5)), DUIKER, &[])).unwrap();
+    doc.add_entity(on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(1.0, 1.0, 0.0)).with_scale(0.5, 0.5, 0.5).into()), DUIKER, &[])).unwrap();
     let path = export(&doc, "gpkg");
     let drawing = Arc::new(Drawing::default());
     drawing.blocks.lock().unwrap().push("OI_SYMBOOL_BOOM".into());
@@ -1023,7 +1023,7 @@ fn circle_moved_in_the_geopackage_comes_back_where_it_was_moved() {
 fn geopackage_from_before_the_marker_is_recognised_in_another_crs() {
     let mut doc = CadDocument::new();
     doc.add_entity(on(EntityType::Circle(Circle::from_center_radius(Vector3::new(50000.0, 38000.0, 0.0), 10.0)), EIGEN, &[])).unwrap();
-    doc.add_entity(on(EntityType::Text(Text::with_value("Put 1", Vector3::new(50000.0, 38000.0, 0.0))), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Text(Text::with_value("Put 1", Vector3::new(50000.0, 38000.0, 0.0)).into()), EIGEN, &[])).unwrap();
     let mut arc = CadArc::new();
     arc.center = Vector3::new(50115.0, 37670.0, 0.0);
     arc.radius = 10.0;
@@ -1056,7 +1056,7 @@ fn text_on_a_hatch_stays_over_it() {
     solid.paths = vec![ring];
     let mut doc = CadDocument::new();
     doc.add_entity(on(EntityType::Hatch(Box::new(solid)), EIGEN, &[])).unwrap();
-    doc.add_entity(on(EntityType::Text(Text::with_value("Vak A", Vector3::new(5.0, 5.0, 0.0))), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Text(Text::with_value("Vak A", Vector3::new(5.0, 5.0, 0.0)).into()), EIGEN, &[])).unwrap();
     let path = export(&doc, "gpkg");
     let drawing = Arc::new(Drawing::default());
     import(&path, &drawing, 194_995);
@@ -1144,7 +1144,7 @@ fn values_of_a_symbol_come_back_with_it() {
     i.attributes.push(tag);
     let mut doc = CadDocument::new();
     let _ = doc.layers.add(Layer::new("SYMBOOL-TEKST"));
-    doc.add_entity(on(EntityType::Insert(i), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Insert(i.into()), EIGEN, &[])).unwrap();
     for (n, ext) in ["gpkg", "geojson"].into_iter().enumerate() {
         let path = export(&doc, ext);
         if ext == "gpkg" {
@@ -1176,7 +1176,7 @@ fn fitted_text_moved_elsewhere_keeps_its_fit() {
     t.vertical_alignment = TextVerticalAlignment::Baseline;
     t.alignment_point = Some(Vector3::new(12.0, 0.0, 0.0));
     let mut doc = CadDocument::new();
-    doc.add_entity(on(EntityType::Text(t), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Text(t.into()), EIGEN, &[])).unwrap();
     let path = export(&doc, "gpkg");
     edit_geometry(&path, "punten", "tekst", |b| moved_blob(b, 5.0));
     let drawing = Arc::new(Drawing::default());
@@ -1198,7 +1198,7 @@ fn hatch_sent_to_the_back_stays_behind_the_text() {
     ring.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(square, true)));
     solid.paths = vec![ring];
     let mut doc = CadDocument::new();
-    doc.add_entity(on(EntityType::Text(Text::with_value("Vak A", Vector3::new(5.0, 5.0, 0.0))), EIGEN, &[])).unwrap();
+    doc.add_entity(on(EntityType::Text(Text::with_value("Vak A", Vector3::new(5.0, 5.0, 0.0)).into()), EIGEN, &[])).unwrap();
     let hatch = doc.add_entity(on(EntityType::Hatch(Box::new(solid)), EIGEN, &[])).unwrap();
     let mut order = SortEntitiesTable::new();
     order.add_entry(hatch, Handle::new(1));

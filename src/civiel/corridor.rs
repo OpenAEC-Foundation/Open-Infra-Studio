@@ -1652,7 +1652,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         }
     }
     let poly3 = |pts: Vec<P3>, layer: &str| {
-        let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().map(|p| v3([p[0], p[1]], p[2])).collect()));
+        let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().map(|p| v3([p[0], p[1]], p[2])).collect()).into());
         let c = e.common_mut();
         c.layer = layer.to_string();
         c.color = ocs_plugin_api::host::codec::Color::ByLayer;

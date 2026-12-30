@@ -26,6 +26,7 @@ impl PluginRequestSender for Drawing {
             }
         }
         Ok(match req {
+            Q::GetSystemVariable { name } if name == "CTAB" => A::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Text("Model".into()))),
             Q::GetEntitiesBatch { handles } => A::GetEntitiesBatchResult(Ok(handles.iter().map(|_| {
                 Some(EntityType::Line(Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(100.0, 0.0, 0.0))))
             }).collect())),

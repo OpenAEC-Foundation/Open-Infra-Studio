@@ -494,7 +494,7 @@ pub(crate) fn likely_empty(z: &[f32]) -> Vec<(f32, usize)> {
         }
     }
     if measured == 0 {
-        return Vec::new();
+        return markers;
     }
     let gap = (high - low).max(500.0);
     markers.retain(|&(value, _)| low - value > gap || value - high > gap);

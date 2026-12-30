@@ -9,19 +9,28 @@ use crate::sources::meaning;
 use crate::things::kinds::{tokens, Kind, Property};
 use crate::things::units::{self, Unit};
 
-struct Said {
+pub(super) struct Said {
     parts: Vec<String>,
     joined: String,
 }
 
 impl Said {
-    fn of(field: &Field, shared: &[String]) -> Said {
+    pub(super) fn of(field: &Field, shared: &[String]) -> Said {
         let parts: Vec<String> = tokens(&format!("{} {}", field.name, field.alias.clone().unwrap_or_default())).into_iter().filter(|t| !shared.contains(t)).collect();
         let joined = parts.join("");
         Said { parts, joined }
     }
 
-    fn meets(&self, group: &[String]) -> Vec<(String, u32)> {
+    pub(super) fn suggests(&self, group: &[String]) -> bool {
+        !self.meets(group).is_empty() || group.iter().filter(|w| w.len() >= 5).any(|word| {
+            self.parts.iter().any(|part| {
+                word.get(..4).is_some_and(|stem| part.starts_with(stem))
+                    || (4..=6).contains(&part.len()) && word.get(..3).is_some_and(|abbr| part.ends_with(abbr))
+            })
+        })
+    }
+
+    pub(super) fn meets(&self, group: &[String]) -> Vec<(String, u32)> {
         let found: Vec<(String, u32)> = group.iter().filter_map(|s| {
             if self.parts.iter().any(|p| p == s) {
                 Some((s.clone(), 2))
@@ -35,7 +44,7 @@ impl Said {
     }
 }
 
-fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], said: &Said, strict: bool) -> (u32, Vec<String>) {
+fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], said: &Said) -> (u32, Vec<String>) {
     let heads: Vec<&String> = own.iter().filter_map(|g| g.first()).collect();
     let rival = others.iter().any(|other| {
         let theirs: Vec<&Vec<String>> = other.iter().filter(|g| g.first().is_some_and(|h| !heads.contains(&h))).collect();
@@ -46,24 +55,22 @@ fn score(own: &[Vec<String>], others: &[Vec<Vec<String>>], against: &[String], s
     }
     let mut total: u32 = 0;
     let mut why = Vec::new();
-    let mut met = 0;
     for group in own {
         let kept = said.meets(group);
-        met += usize::from(!kept.is_empty());
+        if kept.is_empty() {
+            return (0, Vec::new());
+        }
         for (s, points) in kept {
             total += points;
             why.push(s);
         }
-    }
-    if met < own.len() {
-        total = if strict { 0 } else { total.saturating_sub(1) };
     }
     (total, why)
 }
 
 fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, fields: &[Field], shared: &[String]) -> bool {
     let shares_a_word = other.iter().flatten().any(|word| own.iter().flatten().any(|o| o == word));
-    let fits = |field: &Field| score(other, &[], &[], &Said::of(field, shared), true).0;
+    let fits = |field: &Field| score(other, &[], &[], &Said::of(field, shared)).0;
     let here = fits(field);
     !shares_a_word && fields.iter().any(|f| f.name != field.name && fits(f) > here)
 }
@@ -71,9 +78,13 @@ fn at_home_elsewhere(other: &[Vec<String>], own: &[Vec<String>], field: &Field, 
 fn property_score(kind: &Kind, name: &str, field: &Field, fields: &[Field], shared: &[String]) -> (u32, Vec<String>) {
     let Some(property) = kind.property(name) else { return (0, Vec::new()) };
     let own = property.groups(name);
+    let said = Said::of(field, shared);
+    if property.quantity.is_some() && ["source", "quelle", "bron", "code", "herkunft", "origine"].iter().any(|key| said.joined.contains(key)) {
+        return (0, Vec::new());
+    }
     let others: Vec<Vec<Vec<String>>> = kind.properties.iter().filter(|(n, _)| n.as_str() != name).map(|(n, p)| p.groups(n))
         .filter(|other| !at_home_elsewhere(other, &own, field, fields, shared)).collect();
-    score(&own, &others, &property.against, &Said::of(field, shared), false)
+    score(&own, &others, &property.against, &said)
 }
 
 fn shared_words(fields: &[Field]) -> Vec<String> {
@@ -147,7 +158,7 @@ pub fn relation(kind: &Kind, role: &str, fields: &[Field], taken: &[&str]) -> Op
     let mut ranked: Vec<(u32, usize, &Field, Vec<String>)> = fields.iter()
         .filter(|f| !taken.contains(&f.name.as_str()))
         .map(|f| {
-            let (s, why) = score(&own, &others, &[], &Said::of(f, &shared), true);
+            let (s, why) = score(&own, &others, &[], &Said::of(f, &shared));
             (s, f.name.len(), f, why)
         })
         .collect();
@@ -165,14 +176,13 @@ fn one_of(found: Vec<Unit>) -> Option<Unit> {
 }
 
 pub fn unit(field: &Field, property: &Property) -> Option<(Unit, String)> {
-    let named_so = |word: &str| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect());
-    let written_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| named_so(word));
+    let named_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect()));
     let parts = tokens(&field.name);
-    let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| Some((last, named_so(last)?)))
+    let named = parts.last().filter(|last| parts.len() > 1 && !(last.as_str() == "in" && property.quantity == Some(crate::things::kinds::Quantity::Elevation))).and_then(|last| Some((last, named_so(last)?)))
         .map(|(word, unit)| (unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
     let written = [&field.alias, &field.description].into_iter().flatten().filter_map(|text| {
-        let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 1).find_map(|word| named_so(word));
-        let unit = bracketed(text).find_map(written_so).or_else(spelled)?;
+        let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 2).find_map(|word| named_so(word));
+        let unit = bracketed(text).find_map(named_so).or_else(spelled)?;
         Some((unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
     });
     let mut said = named.into_iter().chain(written);
@@ -184,7 +194,11 @@ fn marker(text: &str) -> Json {
     text.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or_else(|| Json::String(text.to_owned()), Json::Number)
 }
 
-pub fn empties(features: &[Json], field: &str) -> Vec<(String, usize)> {
+pub fn empties(features: &[Json], field: &str, elevation: bool) -> Vec<(String, usize)> {
+    if elevation {
+        let heights = features.iter().filter_map(|row| meaning::figures(&row["properties"][field]).map(|(z, _)| z as f32)).collect::<Vec<_>>();
+        return crate::gis::terrain::likely_empty(&heights).into_iter().map(|(v, n)| (v.to_string(), n)).collect();
+    }
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for feature in features {
         let raw = &feature["properties"][field];
@@ -214,8 +228,8 @@ pub fn identifier(fields: &[Field], features: &[Json], own: Option<&str>) -> Opt
     let named = |f: &&Field| tokens(&f.name).iter().any(|t| matches!(t.as_str(), "id" | "identifiant" | "identifier" | "identificador" | "guid" | "uuid" | "gml"));
     let suffixed = |f: &&Field| tokens(&f.name).iter().any(|t| t.len() > 2 && t.ends_with("id") && !matches!(t.as_str(), "objectid" | "oid" | "fid"));
     let counter = |f: &&Field| tokens(&f.name).iter().any(|t| matches!(t.as_str(), "fid" | "objectid" | "oid")) || own == Some(f.name.as_str());
-    let found = fields.iter().filter(|f| named(f) && !counter(f)).find(|f| unique(&f.name)).or_else(|| fields.iter().filter(|f| suffixed(f) && !counter(f)).find(|f| unique(&f.name)));
-    if let Some(found) = found {
+    let mut candidates = fields.iter().filter(|f| (named(f) || suffixed(f)) && !counter(f) && unique(&f.name));
+    if let (Some(found), None) = (candidates.next(), candidates.next()) {
         return Some(Proposal {
             field: found.name.clone(),
             why: tr("de naam zegt dat het een nummer is en elke waarde komt één keer voor in het voorbeeld", "the name says it is an identifier and each value occurs once in the sample").into(),
@@ -246,7 +260,7 @@ pub fn term(value: &str, property: &Property) -> Option<String> {
     }
 }
 
-const STATUS_FIELDS: &[&str] = &["status", "state", "condition", "etat", "statut", "toestand", "staat", "zustand", "estado", "stato", "lifecycle", "levensfase"];
+pub(super) const STATUS_FIELDS: &[&str] = &["status", "state", "condition", "etat", "statut", "toestand", "staat", "zustand", "estado", "stato", "lifecycle", "levensfase"];
 
 const STATUS_WORDS: &[(Status, &[&str])] = &[
     (Status::Existing, &["actual", "existing", "exists", "current", "active", "operational", "built", "constructed", "service", "bestaand", "bestaande", "aanwezig", "existant", "existante", "vorhanden", "bestand", "betrieb", "existente", "esistente"]),
@@ -254,14 +268,17 @@ const STATUS_WORDS: &[(Status, &[&str])] = &[
     (Status::Temporary, &["temporary", "temp", "provisional", "interim", "tijdelijk", "tijdelijke", "temporaire", "provisoire", "temporaer", "voruebergehend", "provisorisch", "temporal", "provisional", "temporaneo", "provvisorio"]),
 ];
 
-const DOUBT: &[&str] = &["not", "no", "non", "niet", "geen", "nicht", "kein", "pas", "hors", "out", "dead", "abandoned", "disused", "inactive", "decommissioned", "retired", "verlaten", "buiten", "stillgelegt", "abandonne", "fuera"];
+const IN_USE: &[&[&str]] = &[
+    &["in", "service"], &["in", "use"], &["in", "gebruik"], &["in", "bedrijf"], &["in", "betrieb"],
+    &["en", "service"], &["en", "servicio"], &["en", "uso"], &["in", "esercizio"], &["in", "uso"],
+];
 
 const OUT_OF_USE: &[&[&str]] = &[
     &["not", "in", "use"], &["out", "of", "use"], &["not", "in", "service"], &["out", "of", "service"], &["disused"], &["abandoned"], &["decommissioned"],
     &["buiten", "gebruik"], &["buitengebruik"], &["buiten", "dienst"], &["stillgelegt"], &["ausser", "betrieb"], &["hors", "service"], &["abandonne"], &["fuera", "de", "servicio"],
 ];
 
-fn says_gone(value: &str) -> bool {
+pub(super) fn says_gone(value: &str) -> bool {
     let parts = tokens(value);
     super::form::gone_words().flat_map(tokens).any(|gone| parts.contains(&gone))
 }
@@ -271,22 +288,20 @@ pub fn status(value: &str) -> Option<Status> {
         return None;
     }
     let parts = tokens(value);
-    if OUT_OF_USE.iter().any(|phrase| parts.windows(phrase.len()).any(|w| w == *phrase)) {
+    if IN_USE.iter().any(|phrase| parts.as_slice() == *phrase) {
+        return Some(Status::Existing);
+    }
+    if OUT_OF_USE.iter().any(|phrase| parts.as_slice() == *phrase) {
         return Some(Status::Disused);
     }
-    if parts.iter().any(|p| DOUBT.contains(&p.as_str())) {
-        return None;
-    }
-    let found: Vec<Status> = STATUS_WORDS.iter().filter(|(_, words)| words.iter().any(|w| parts.iter().any(|p| p == w))).map(|(s, _)| *s).collect();
-    match found.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    }
+    let [word] = parts.as_slice() else { return None };
+    STATUS_WORDS.iter().find_map(|(state, words)| words.contains(&word.as_str()).then_some(*state))
 }
 
 pub fn status_field(fields: &[Field], sample: &[Json]) -> Option<Proposal> {
     fields.iter()
         .filter(|f| tokens(&f.name).iter().any(|t| STATUS_FIELDS.contains(&t.as_str())))
         .find(|f| super::draft::distinct(sample, &f.name, &f.values).iter().any(|v| status(v).is_some() || says_gone(v)))
+        .or_else(|| fields.iter().find(|f| f.name.eq_ignore_ascii_case("status") && !super::draft::distinct(sample, &f.name, &f.values).is_empty()))
         .map(|f| Proposal { field: f.name.clone(), why: format!("{} «{}»", tr("de veldnaam is", "the field name is"), f.name) })
 }

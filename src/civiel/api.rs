@@ -120,6 +120,10 @@ impl Args {
         self
     }
 
+    pub fn spelled_without(&self, keys: &[&str]) -> String {
+        spelled(&self.without(keys).kv.into_iter().collect())
+    }
+
     pub fn only(&self, keys: &[&str]) -> BTreeMap<String, String> {
         self.kv.iter().filter(|(k, _)| keys.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
     }

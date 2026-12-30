@@ -445,14 +445,17 @@ Open CAD Studio itself opens and saves the drawing (DWG and DXF, R13 to 2018) an
 
 For an ASC or GeoTIFF height grid, check the import message before building a terrain.
 It lists up to five excluded values and their cell counts. For more values it gives
-the range and total number of excluded cells. Open Infra reads the file's
+the total number of excluded cells and the lowest and highest excluded values. Open Infra reads the file's
 empty value and looks for isolated values such as `-9999`. Unmarked zeros stay in the grid.
 
 If zero also means no measurement, run `>GIS_FILE "survey area.asc" NODATA=0` with your own file name.
 Use `NODATA=0;-9999` to add both values to the exclusions.
 If the file marks real heights as empty, use `NODATA=none` to keep every finite value
 or `NODATA=none;-9999` to exclude only `-9999`. The same options work with `GIS_RASTER_IMPORT`.
-Rebuild any terrain you made from the old heights after importing the corrected grid.
+If you made a terrain from this file, select the new contours and replace the old terrain
+with the command in the import message, for example `>CIV_TIN BRON=SELECTIE VERVANGT=C2`.
+Use the handle shown for your old terrain in place of `C2`. Without `VERVANGT`, both terrains
+can count towards the volume.
 
 ### Files it writes
 
@@ -605,7 +608,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
-| v2026.53 (API 108) | [v2026.53.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.1) |
+| v2026.53 (API 108) | [v2026.53.2](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.2) |
 | v2026.52 (API 81) | [v2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5) |
 | v2026.51 (API 66) | [v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |

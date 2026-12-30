@@ -841,7 +841,7 @@ impl Builder<'_> {
                     };
                     let mut ins = Insert::new(name, p).with_scale(scale(0), scale(1), scale(2));
                     ins.rotation = Self::rad(&shape["hoek"]).unwrap_or(0.0) + gamma;
-                    return Some((EntityType::Insert(ins), Some(name.to_string())));
+                    return Some((EntityType::Insert(ins.into()), Some(name.to_string())));
                 }
                 EntityType::Circle(Circle::from_center_radius(p, 0.25 * self.text_m * self.f))
             }
@@ -855,7 +855,7 @@ impl Builder<'_> {
                     return self.hatch(&Value::Null).map(|e| (e, None));
                 }
                 let c = |i: usize| self.at(r[i.min(r.len() - 1)]);
-                EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)))
+                EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)).into())
             }
             _ if matches!(g, Geom::Point(_) | Geom::Point2D(_)) => EntityType::Point(Point::at(self.at(point(g)?))),
             _ => self.polyline(shape)?,
@@ -904,7 +904,7 @@ impl Builder<'_> {
             for v in &mut pl.vertices {
                 v.layer = self.prop("laag").unwrap_or("").to_string();
             }
-            Some(EntityType::Polyline3D(pl))
+            Some(EntityType::Polyline3D(pl.into()))
         }
     }
 
@@ -982,7 +982,7 @@ impl Builder<'_> {
         let mut el = Ellipse::from_center_axes(c, Vector3::new(v(0), v(1), v(2)), shape["verhouding"].as_f64()?);
         el.start_parameter = Self::rad(&shape["start"]).unwrap_or(0.0);
         el.end_parameter = Self::rad(&shape["eind"]).unwrap_or(2.0 * PI);
-        Some(EntityType::Ellipse(el))
+        Some(EntityType::Ellipse(el.into()))
     }
 
     fn text(&self, shape: &Value) -> Option<EntityType> {
@@ -1046,7 +1046,7 @@ impl Builder<'_> {
         if let Some(s) = style {
             t.style = s.to_string();
         }
-        Some(EntityType::Text(t))
+        Some(EntityType::Text(t.into()))
     }
 
     fn hatch(&self, shape: &Value) -> Option<EntityType> {

@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-VERSION = "2026.53.1"
+VERSION = "2026.53.2"
 PROTOCOL = "2025-06-18"
 
 
@@ -446,14 +446,15 @@ def _infra_parameters(values):
       {"item": STR, "at": PT, "path": PTS, "rotation": NUM, "scale": NUM,
        "status": {"type":"string", "enum":["B","N","T","V"]}, "discipline": STR,
        "parameters": {"type":"object", "additionalProperties": NUM},
-       "instance": STR, "connect": STR, "port": STR, "own": STR, "confirm": {"type":"boolean"}}, ["item"])
+       "instance": STR, "connect": STR, "port": STR, "own": STR, "confirm": {"type":"boolean"},
+       "parallel": {"type":"boolean", "description":"Place an additional instance of the same item on this path"}}, ["item"])
 def t_infra_place(a):
     parameters = _infra_parameters(a.get('parameters', {}))
     return OCS.run("GIS_INFRA_PLACE " + _kv(ITEM=a['item'], AT=_pt(a['at']) if 'at' in a else None,
         PATH=_pts(a['path']) if 'path' in a else None, ROTATION=a.get('rotation'), SCALE=a.get('scale'),
         STATUS=a.get('status'), DISCIPLINE=a.get('discipline'), INSTANCE=a.get('instance'),
         CONNECT=a.get('connect'), PORT=a.get('port'), OWN=a.get('own'),
-        CONFIRM='true' if a.get('confirm') else None) + ' ' + parameters)
+        CONFIRM='true' if a.get('confirm') else None, PARALLEL='true' if a.get('parallel') else None) + ' ' + parameters)
 
 
 @tool("infra_inspect", "Read saved infrastructure instances, parameters, connector positions and warnings from the active drawing.", {"instance": STR})
@@ -794,11 +795,12 @@ def t_plateau(a):
 
 @tool("civ_slope", "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface. Using the same line and side revises the slope and keeps omitted settings.",
       {"line": LINE, "points": PTS, "side": {"type": "string", "enum": ["LINKS", "RECHTS"]}, "to": {"type": "string", "enum": ["MAAIVELD", "AFSTAND", "PEIL"]},
-       "slope": NUM, "cut_slope": NUM, "fill_slope": NUM, "width": NUM, "level": NUM, "up": {"type": "boolean"}, "edge_level": NUM, "name": STR})
+       "slope": NUM, "cut_slope": NUM, "fill_slope": NUM, "width": NUM, "level": NUM, "up": {"type": "boolean"}, "edge_level": NUM, "name": STR,
+       "switch_side": {"type":"boolean", "description":"Move the named slope to the other side"}})
 def t_slope(a):
     return OCS.run("CIV_SLOPE " + _kv(LIJN=a.get("line"), PUNTEN=a.get("points") and _pts(a["points"]), ZIJDE=a.get("side"), NAAR=a.get("to"),
                                      TALUD=a.get("slope"), TALUD_AF=a.get("cut_slope"), TALUD_OP=a.get("fill_slope"), BREEDTE=a.get("width"),
-                                     PEIL=a.get("level"), RICHTING=("OP" if a["up"] else "AF") if "up" in a else None, RANDPEIL=a.get("edge_level"), NAAM=a.get("name")))
+                                     PEIL=a.get("level"), RICHTING=("OP" if a["up"] else "AF") if "up" in a else None, RANDPEIL=a.get("edge_level"), NAAM=a.get("name"), WISSEL=a.get("switch_side")))
 
 
 @tool("civ_volume_tin", "Exact cut and fill (prismoidal, TIN against TIN) of the design against the existing ground, with bulking and compaction "

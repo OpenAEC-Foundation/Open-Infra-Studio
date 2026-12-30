@@ -432,7 +432,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("style", "STYLE", Ty::Text, "Name of a WMS or WMTS style"),
             k("matrix_set", "MATRIX_SET", Ty::Text, "Name of a WMTS tile matrix set"),
             k("max_zoom", "MAX_ZOOM", Ty::Num, "Highest zoom level of an XYZ or TMS source"),
-            req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
+            k("by", "BY", Ty::Text, "Leave out for personal use. Give the author only when preparing a separate form for independent checking."),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
             k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),
         ],
@@ -454,8 +454,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_SAVE",
-        doc: "Save a checked form, unchanged since its check, to the own sources; from then on the Sources panel offers it to be placed. The kinds of its own come along.",
-        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
+        doc: "Save a personal form with its questions answered, or a checked form unchanged since its check, to the own sources. From then on the Sources panel offers it to be placed. The kinds of its own come along.",
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), k("confirm_units", "CONFIRM_UNITS", Ty::Text, "yes to keep units that disagree with the supplier’s field names after checking them")],
     },
     Cmd {
         name: "GIS_FORM_FILE",
@@ -655,6 +655,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("port", "PORT", Ty::Text, "Connector of that existing instance, default out"),
             k("own", "OWN", Ty::Text, "Connector of the new item that joins it, default in"),
             k("confirm", "CONFIRM", Ty::Bool, "Accept a source conflict"),
+            k("parallel", "PARALLEL", Ty::Bool, "Place an additional instance of the same item on this path"),
             k("parameters", "", Ty::Params, "Numeric parameters with the keys of the catalogue"),
         ],
     },
@@ -779,7 +780,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_SLOPE",
         doc: "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface. Using the same line and side revises the slope and keeps omitted settings.",
-        args: &[LINE, POINTS, k("side", "ZIJDE", Ty::Choice(&["LINKS", "RECHTS"]), "Side"), k("to", "NAAR", Ty::Choice(&["MAAIVELD", "AFSTAND", "PEIL"]), "Slope to"), k("slope", "TALUD", Ty::Num, "Slope 1:n"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("width", "BREEDTE", Ty::Num, "Width (m)"), k("level", "PEIL", Ty::Num, "Level (m)"), k("direction", "RICHTING", Ty::Choice(&["OP", "AF"]), "OP: upwards"), k("edge_level", "RANDPEIL", Ty::Num, "Level of the edge (m)"), NAME],
+        args: &[LINE, POINTS, k("side", "ZIJDE", Ty::Choice(&["LINKS", "RECHTS"]), "Side"), k("switch_side", "WISSEL", Ty::Bool, "Move the named slope to the other side"), k("to", "NAAR", Ty::Choice(&["MAAIVELD", "AFSTAND", "PEIL"]), "Slope to"), k("slope", "TALUD", Ty::Num, "Slope 1:n"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("width", "BREEDTE", Ty::Num, "Width (m)"), k("level", "PEIL", Ty::Num, "Level (m)"), k("direction", "RICHTING", Ty::Choice(&["OP", "AF"]), "OP: upwards"), k("edge_level", "RANDPEIL", Ty::Num, "Level of the edge (m)"), NAME],
     },
     Cmd {
         name: "CIV_MASS_HAUL",

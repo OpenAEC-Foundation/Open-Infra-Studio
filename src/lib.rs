@@ -464,23 +464,29 @@ impl InteractiveCommand for ProfileCmd {
     }
 }
 
-fn selected_route(host: &mut dyn HostApi) -> Option<Vec<[f64; 2]>> {
+fn selected_route(host: &mut dyn HostApi) -> Result<Option<Vec<[f64; 2]>>, &'static str> {
     use ocs_plugin_api::host::codec::EntityType;
     let sel = host.selection();
     if sel.len() != 1 {
-        return None;
+        return Ok(None);
     }
-    match host.document().get_entity(sel[0])? {
+    let doc = host.document();
+    let Some(line) = doc.get_entity(sel[0]) else { return Ok(None) };
+    let route = match line {
         EntityType::LwPolyline(l) if l.vertices.len() >= 2 => {
             let mut pts: Vec<[f64; 2]> = l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
             if l.is_closed {
                 pts.push(pts[0]);
             }
-            Some(pts)
+            pts
         }
-        EntityType::Line(l) => Some(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
-        _ => None,
+        EntityType::Line(l) => vec![[l.start.x, l.start.y], [l.end.x, l.end.y]],
+        _ => return Ok(None),
+    };
+    if !doc.block_records.get("*Model_Space").is_some_and(|b| b.handle == line.common().owner_handle) {
+        return Err(lang::tr("Kies de profiellijn op het tabblad Model.", "Select the profile line on the Model tab."));
     }
+    Ok(Some(route))
 }
 
 fn ahn_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
@@ -1013,15 +1019,18 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let stored = bridge::site();
     let mut site = stored.unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
-    let at = if rd { 1 } else { 0 };
+    let grid = args.first().is_some_and(|a| a.eq_ignore_ascii_case("XY"));
+    let at = usize::from(rd || grid);
     let (Some(a), Some(b)) = (num(at), num(at + 1)) else {
-        let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE RD <x> <y> [width] [height]");
+        let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE XY <x> <y> [breedte] [hoogte] EPSG:code of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE XY <x> <y> [width] [height] EPSG:code or GIS_SITE RD <x> <y> [width] [height]");
         bridge::warn(host, &format!("[Open Infra] {usage}"));
         bridge::reply(false, usage);
         return;
     };
-    if !rd && (a.abs() > 180.0 || b.abs() > 90.0) {
-        let msg = lang::tr_format!("GIS_SITE {a} {b}: dat zijn geen lengte- en breedtegraad. Voor RD-coördinaten: GIS_SITE RD {a} {b} …", "GIS_SITE {a} {b}: that is no longitude and latitude. For RD coordinates: GIS_SITE RD {a} {b} …");
+    let code = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:"));
+    let projected = grid || !rd && (a.abs() > 180.0 || b.abs() > 90.0);
+    if projected && code.is_none_or(|c| gis::crs::is_geographic(c)) {
+        let msg = lang::tr_format!("Geef het lokale stelsel: GIS_SITE XY {a} {b} EPSG:<code>.", "Give the local grid: GIS_SITE XY {a} {b} EPSG:<code>.");
         bridge::warn(host, &format!("[Open Infra] {msg}"));
         bridge::reply(false, &msg);
         return;
@@ -1029,7 +1038,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let [old_width, old_height] = site.size_in_metres();
     let width = num(at + 2);
     let height = num(at + 3).or(width).unwrap_or(old_height);
-    if let Some(code) = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:")) {
+    if let Some(code) = code {
         (site.crs, site.crs_chosen) = (code.to_ascii_uppercase(), true);
     } else if rd {
         (site.crs, site.crs_chosen) = (RD_NEW.into(), true);
@@ -1050,12 +1059,14 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         name.join(" ")
     } else if rd {
         format!("RD {a:.0} {b:.0}")
+    } else if projected {
+        format!("{} {a} {b}", site.crs)
     } else {
         format!("{b:.5} N {a:.5} E")
     };
     let typed: Vec<String> = args.iter().map(|w| w.to_string()).collect();
     bridge::spawn_command(move || {
-        let placed = if rd && site.crs == RD_NEW {
+        let placed = if projected || rd && site.crs == RD_NEW {
             bridge::place(&mut site, Place::Coordinates([a, b]))
         } else {
             let lon_lat = if rd { gis::crs::transform(RD_NEW, "EPSG:4326", [a, b]) } else { Ok([a, b]) };
@@ -1064,7 +1075,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         if let Err(e) = placed {
             return bridge::error(&format!("GIS_SITE: {e}"));
         }
-        if let Some(swapped) = swapped_site(&site, &typed, [a, b], rd) {
+        if let Some(swapped) = swapped_site(&site, &typed, [a, b], rd, projected) {
             return bridge::error(&swapped);
         }
         site.set_size_in_metres(width.unwrap_or(old_width), height);
@@ -1072,15 +1083,15 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool) -> Option<String> {
+fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool, projected: bool) -> Option<String> {
     let typed_in = if in_rd { RD_NEW } else { &site.crs };
-    let other_way = if in_rd { gis::crs::transform(RD_NEW, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
+    let other_way = if in_rd || projected { gis::crs::transform(typed_in, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
     let possible = if in_rd { gis::crs::reaches(typed_in, site.lon, site.lat) } else { gis::crs::comes_near(typed_in, site.lon, site.lat) };
     let swapped = !possible && gis::crs::reaches(typed_in, other_way[0], other_way[1]) || !site.crs_chosen && gis::crs::in_netherlands(other_way[0], other_way[1]);
     let mut meant = typed.to_vec();
-    let first = usize::from(in_rd);
+    let first = usize::from(in_rd || typed.first().is_some_and(|s| s.eq_ignore_ascii_case("XY")));
     meant.swap(first, first + 1);
-    let way_out = if in_rd { String::new() } else {
+    let way_out = if in_rd || projected { String::new() } else {
         let kept: Vec<&str> = typed.iter().map(String::as_str).filter(|w| !w.to_ascii_uppercase().starts_with("EPSG:")).collect();
         format!(". {} GIS_SITE {} EPSG:<code>", lang::tr("Klopt de plek wel, geef dan ook de EPSG-code van het stelsel daar:", "If the place is right, give the EPSG code of the system there as well:"), kept.join(" "))
     };
@@ -1690,11 +1701,15 @@ impl OpenInfra {
                 let Some(site) = require_site(host) else { return true };
                 site.register_crs();
                 match selected_route(host) {
-                    Some(route) => {
+                    Ok(Some(route)) => {
                         bridge::tell(host, lang::tr("[Open Infra] Profiel langs de geselecteerde lijn.", "[Open Infra] Profile along the selected line."));
                         bridge::start_interactive(host, Box::new(ProfileCmd { route, picking_route: false, site }));
                     }
-                    None => bridge::start_interactive(host, Box::new(ProfileCmd { route: Vec::new(), picking_route: true, site })),
+                    Ok(None) => bridge::start_interactive(host, Box::new(ProfileCmd { route: Vec::new(), picking_route: true, site })),
+                    Err(message) => {
+                        bridge::warn(host, message);
+                        bridge::reply(false, message);
+                    }
                 }
             }
             "GIS_SITE" if typed_bare(cmd) => open(host, ui::Tab::Location),
@@ -1865,7 +1880,7 @@ impl OpenInfra {
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
                     ).to_string()];
                 if settings::things() {
-                    help.push(lang::tr("[Open Infra] Eigen bronnen: GIS_FORM_KINDS legt uit hoe een formulier werkt en noemt de opdrachten.", "[Open Infra] Own sources: GIS_FORM_KINDS explains how a form works and names its commands.").to_string());
+                    help.insert(0, lang::tr("Ik heb een webadres. >GIS_FORM_DRAFT ADDRESS=… maakt een voorstel voor een eigen bron. GIS_FORM_KINDS legt de opdrachten uit.", "I have a web address. >GIS_FORM_DRAFT ADDRESS=… starts a form for my own source. GIS_FORM_KINDS explains the commands.").to_string());
                     help.push(lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
                 }
                 help.iter().for_each(|line| bridge::tell(host, line));

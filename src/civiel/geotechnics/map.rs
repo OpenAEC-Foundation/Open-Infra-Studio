@@ -55,7 +55,7 @@ fn tool_layer(name: &str, aci: u8) -> LayerSpec {
 }
 
 fn square(c: XY, h: f64, layer: &str) -> EntityType {
-    let mut e = EntityType::Solid(Solid::new(v3([c[0] - h, c[1] - h], 0.0), v3([c[0] + h, c[1] - h], 0.0), v3([c[0] - h, c[1] + h], 0.0), v3([c[0] + h, c[1] + h], 0.0)));
+    let mut e = EntityType::Solid(Solid::new(v3([c[0] - h, c[1] - h], 0.0), v3([c[0] + h, c[1] - h], 0.0), v3([c[0] - h, c[1] + h], 0.0), v3([c[0] + h, c[1] + h], 0.0)).into());
     let cm = e.common_mut();
     cm.layer = layer.to_string();
     cm.color = Color::ByLayer;

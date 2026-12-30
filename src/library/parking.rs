@@ -483,7 +483,7 @@ pub fn draw(line: &[P], req: &Request) -> Result<String, String> {
         let long = if d.angle == 0.0 { bay.along } else { bay.into };
         let ang = long[1].atan2(long[0]);
         tx.rotation = crate::emit::readable(ang);
-        let mut e = EntityType::Text(tx);
+        let mut e = EntityType::Text(tx.into());
         e.common_mut().layer = text_l.into();
         out.push(e);
     }

@@ -218,7 +218,7 @@ fn graphs(ctx: &Ctx, p: &Point, at: XY, z0: f64, samples: &[bro::Sample], radius
     let z = |s: &bro::Sample| (z0 - s.depth) * f;
     let d = record(&[("bron", registered_as(Kind::Cpt).into()), ("bro_id", p.id.clone()), ("grafiek", "qc 0,1 m/MPa (oost), Rf 0,25 m/% (west)".into())]);
     let line = |pts: Vec<[f64; 3]>, c: Color| {
-        let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.into_iter().map(|q| v3([q[0], q[1]], q[2])).collect()));
+        let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.into_iter().map(|q| v3([q[0], q[1]], q[2])).collect()).into());
         let cm = e.common_mut();
         cm.layer = spec.name.clone();
         cm.color = c;

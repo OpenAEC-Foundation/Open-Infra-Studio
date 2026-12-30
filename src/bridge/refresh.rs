@@ -214,7 +214,7 @@ impl Piece {
 
 fn drawn_on_its_point(entity: &EntityType) -> Option<EntityType> {
     let EntityType::Text(text) = entity else { return None };
-    crate::emit::text_on_its_point(text).map(EntityType::Text)
+    crate::emit::text_on_its_point(text).map(|t| EntityType::Text(t.into()))
 }
 
 fn shape(entity: &EntityType) -> Option<u64> {
@@ -493,11 +493,11 @@ struct Relations {
     service: Option<String>,
 }
 
-fn corners(rect: Rect) -> String {
+pub(crate) fn corners(rect: Rect) -> String {
     rect.map(|at| format!("{at:.3}")).join(" ")
 }
 
-fn corners_read(written: &str) -> Option<Rect> {
+pub(crate) fn corners_read(written: &str) -> Option<Rect> {
     written.split(' ').map(|at| at.parse().ok()).collect::<Option<Vec<f64>>>()?.try_into().ok()
 }
 
@@ -1461,6 +1461,7 @@ impl ImportLayers {
 
     pub(crate) fn refresh_map_entities(&mut self, entities: Vec<EntityType>, delivery: &Delivery) -> Result<Refreshed, String> {
         let area = if matches!(delivery.service, Service::File) { None } else { entities.iter().filter_map(extent).reduce(union) };
+        register_pictures(&entities)?;
         self.refresh_entities(entities, &Delivery { area, ..delivery.clone() }, None)
     }
 

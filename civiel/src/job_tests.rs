@@ -23,6 +23,7 @@ impl PluginRequestSender for Drawing {
         Ok(match req {
             Q::OpenDocumentViewV4 { .. } => return Err(PluginRequestError("geen gedeelde weergave".into())),
             Q::CloseDocumentViewV4 { .. } => A::Ok,
+            Q::GetSystemVariable { name } if name == "CTAB" => A::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Text("Model".into()))),
             Q::GetSelection => A::Selection(Vec::new()),
             Q::ReadXRecord { .. } => A::XRecordEntries(Ok(Vec::new())),
             Q::UpdateXRecords { updates } => A::UpdateXRecordsResult(Ok(updates.iter().map(|_| Ok(Handle::from(2u64))).collect())),

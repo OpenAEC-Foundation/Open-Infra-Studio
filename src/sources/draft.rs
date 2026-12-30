@@ -55,11 +55,13 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         step.unclear_in_draft = Some(Default::default());
     }
     Form {
+        draft_columns: Default::default(),
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,
         read_from: spot.own.clone().map_or_else(|| ReadFrom::typed(up_to), ReadFrom::Picked),
         own_file: false,
+        personal: false,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,
@@ -90,6 +92,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         catalogue: None,
         find,
         answer: None,
+        csv_columns: None,
         encoding: None,
         crs: None,
         cell: None,
