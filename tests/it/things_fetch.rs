@@ -726,6 +726,30 @@ fn a_picture_without_a_visible_pixel_is_told_and_a_partly_empty_one_is_not() {
     assert!(!notes(tiles(move |_| once.fetch_add(1, Ordering::SeqCst) == 0)).contains(&picture::Note::Blank));
 }
 
+#[test]
+fn a_building_that_reaches_in_from_the_next_square_arrives() {
+    let host = measurements(|path| match path {
+        "/400_5600.geojson" => Some(r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"id":"here"},"geometry":{"type":"Polygon","coordinates":[[[400010,5600010],[400020,5600010],[400020,5600020],[400010,5600010]]]}}]}"#),
+        "/399_5600.geojson" => Some(r#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"id":"next door"},"geometry":{"type":"Polygon","coordinates":[[[399980,5600010],[400005,5600010],[400005,5600020],[399980,5600010]]]}},{"type":"Feature","properties":{"id":"far"},"geometry":{"type":"Polygon","coordinates":[[[399100,5600010],[399110,5600010],[399110,5600020],[399100,5600010]]]}}]}"#),
+        "/400_5599.geojson" => Some(r#"{"type":"FeatureCollection","features":[]}"#),
+        _ => None,
+    });
+    let evidence: serde_json::Map<String, Json> = ["kind", "identifier", "status"].map(|claim| (claim.to_owned(), json!({"at": "field name", "says": "name"}))).into_iter().collect();
+    let form = json!({
+        "form": 1, "id": "invented-squares", "revision": 1, "name": {"en": "Invented squares"}, "subject": "buildings", "technique": "file", "delivery": "objects", "crs": "EPSG:25832",
+        "url": format!("http://{host}/{{west:/1000}}_{{south:/1000}}.geojson"), "tiles": {"span": 1000}, "layers": [{"name": "*.geojson"}], "attribution": "Invented",
+        "meaning": {"kind": "building", "identifier": ["id"], "status": {"all": "existing"}, "properties": {}, "evidence": evidence}
+    });
+    let form = Form { read_from: ReadFrom::typed(Nearness::ThisComputer), ..Form::parse(&form.to_string(), &Kinds::shipped().unwrap()).unwrap() };
+    let never = || false;
+    let area = Area { crs: "EPSG:25832".into(), bbox: [400000.0, 5600000.0, 400050.0, 5600050.0] };
+    let request = Request { form: &form, layer: "*.geojson", together: &fetch::Together::default(), area, key: None, most: None, large: false, cancelled: &never, progress: &|_| {} };
+    let delivery = fetch::fetch(request).unwrap();
+    let arrived: BTreeSet<&str> = delivery.features.iter().filter_map(|f| f["properties"]["id"].as_str()).collect();
+    assert_eq!(arrived, BTreeSet::from(["here", "next door"]));
+    assert!(delivery.complete, "{:?}", delivery.notes);
+}
+
 fn measurements(of: fn(&str) -> Option<&'static str>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let host = listener.local_addr().unwrap().to_string();

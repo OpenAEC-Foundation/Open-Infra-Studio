@@ -27,6 +27,7 @@ pub enum Quantity {
     Elevation,
     Area,
     Angle,
+    Volume,
     Flow,
     Number,
 }
@@ -43,6 +44,7 @@ pub enum ValueType {
 
 static METRE: LazyLock<Unit> = LazyLock::new(|| Unit::of("m"));
 static SQUARE_METRE: LazyLock<Unit> = LazyLock::new(|| Unit::of("m2"));
+static CUBIC_METRE: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3"));
 static RADIAN: LazyLock<Unit> = LazyLock::new(|| Unit::of("rad"));
 static CUBIC_METRE_PER_SECOND: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3/s"));
 static CUBIC_METRE_PER_HOUR: LazyLock<Unit> = LazyLock::new(|| Unit::of("m3/h"));
@@ -137,6 +139,7 @@ impl Property {
         match self.quantity {
             Some(Quantity::Length | Quantity::Elevation) => &METRE,
             Some(Quantity::Area) => &SQUARE_METRE,
+            Some(Quantity::Volume) => &CUBIC_METRE,
             Some(Quantity::Angle) => &RADIAN,
             Some(Quantity::Flow) => &CUBIC_METRE_PER_SECOND,
             Some(Quantity::Number) | None => self.unit.as_ref().unwrap_or(&ONE),
@@ -160,13 +163,14 @@ impl Property {
     }
 
     pub fn adds_up(&self) -> bool {
-        self.own_unit().is_a_size() && [&SQUARE_METRE, &WATT].iter().any(|unit| self.own_unit().converts_to(unit))
+        self.own_unit().is_a_size() && [&SQUARE_METRE, &CUBIC_METRE, &WATT].iter().any(|unit| self.own_unit().converts_to(unit))
     }
 
     pub fn units_it_reads(&self) -> String {
         match (self.quantity, &self.unit) {
             (Some(Quantity::Length | Quantity::Elevation), _) => tr("m, cm, mm, km, in, ft, us-ft of een andere lengte-eenheid", "m, cm, mm, km, in, ft, us-ft or another unit of length").into(),
             (Some(Quantity::Area), _) => tr("m2, ha, km2, ft2, acre of een andere oppervlakte-eenheid", "m2, ha, km2, ft2, acre or another unit of area").into(),
+            (Some(Quantity::Volume), _) => tr("m3, l, ft3 of een andere inhoudsmaat", "m3, l, ft3 or another unit of volume").into(),
             (Some(Quantity::Angle), _) => "deg, gon, rad".into(),
             (Some(Quantity::Flow), _) => tr("m3/s, m3/h, l/s of een andere eenheid van debiet", "m3/s, m3/h, l/s or another unit of flow").into(),
             (_, Some(unit)) => format!("{unit}, {}", tr("of een eenheid die daarin is om te rekenen", "or a unit that converts to it")),
@@ -202,6 +206,7 @@ impl Property {
             (_, Some(Quantity::Length)) => tr("een lengte", "a length"),
             (_, Some(Quantity::Elevation)) => tr("een hoogte", "an elevation"),
             (_, Some(Quantity::Area)) => tr("een oppervlakte", "an area"),
+            (_, Some(Quantity::Volume)) => tr("een inhoud", "a volume"),
             (_, Some(Quantity::Angle)) => tr("een hoek", "an angle"),
             (_, Some(Quantity::Flow)) => tr("een debiet", "a flow"),
             _ => tr("een getal", "a number"),
@@ -220,6 +225,7 @@ impl Property {
         match (self.quantity, &self.unit) {
             (Some(Quantity::Length | Quantity::Elevation), _) => "m",
             (Some(Quantity::Area), _) => "m²",
+            (Some(Quantity::Volume), _) => "m³",
             (Some(Quantity::Angle), _) => "°",
             (Some(Quantity::Flow), _) => "m³/h",
             (_, Some(unit)) if !unit.means(&ONE) => unit.text(),
@@ -377,6 +383,7 @@ pub enum Plan {
     },
     Hatch,
     Outline,
+    Body,
     Symbol {
         shape: SymbolShape,
         size_mm: SymbolSize,
@@ -674,6 +681,10 @@ pub struct Kind {
 }
 
 impl Kind {
+    pub fn has_a_body(&self) -> bool {
+        self.plan.contains(&Plan::Body)
+    }
+
     pub fn is_a_boundary(&self) -> bool {
         self.shape == Shape::Area && self.subject == Some(crate::sources::form::Subject::Admin)
     }
@@ -896,8 +907,11 @@ impl Kind {
             if let Plan::Symbol { size_mm, .. } = plan {
                 self.check_symbol(size_mm)?;
             }
-            if matches!(plan, Plan::Hatch) && self.shape != Shape::Area {
-                return Err(fail(&id, tr("Alleen een vlak krijgt een arcering.", "Only an area gets a hatch.")));
+            if matches!(plan, Plan::Body) && self.cut_at_area {
+                return Err(fail(&id, tr("Een model in 3D wordt niet afgesneden (cut_at_area).", "A model in 3D is not cut (cut_at_area).")));
+            }
+            if matches!(plan, Plan::Hatch | Plan::Body) && self.shape != Shape::Area {
+                return Err(fail(&id, tr("Alleen een vlak krijgt een arcering of een model in 3D.", "Only an area gets a hatch or a model in 3D.")));
             }
         }
         if let Some(section) = &self.section {

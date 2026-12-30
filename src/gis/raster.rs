@@ -578,10 +578,16 @@ fn is_a_whole_jpeg(bytes: &[u8]) -> bool {
     false
 }
 
-fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bool) -> Result<RgbaImage, Error> {
-    let bytes = caller.get_image(url)?;
-    if bytes.starts_with(&[0xff, 0xd8]) && !is_a_whole_jpeg(&bytes) {
-        return Err(tr("het beeld kwam onvolledig binnen", "the image arrived incomplete").into());
+pub(crate) fn decode_wms(bytes: Vec<u8>, width: u32, height: u32) -> Result<RgbaImage, String> {
+    use crate::sources::techniques::geotiff;
+    let another_size = || tr("het beeld heeft een andere maat dan gevraagd", "the image has another size than asked").to_string();
+    if geotiff::is_tiff(&bytes) && geotiff::Pixels::from_bytes(&bytes)?.palette {
+        let mut decoder = tiff::decoder::Decoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        if decoder.dimensions().map_err(|e| e.to_string())? != (width, height) {
+            return Err(another_size());
+        }
+        let nodata = decoder.get_tag_ascii_string(tiff::tags::Tag::GdalNodata).ok().and_then(|s| s.trim_end_matches('\0').trim().parse().ok());
+        return geotiff::colour::Colours::of(&mut decoder, 0, nodata)?.whole(&mut decoder);
     }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -590,11 +596,19 @@ fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bo
     limits.max_image_width = Some(width);
     limits.max_image_height = Some(height);
     reader.limits(limits);
-    let another_size = || tr("het beeld heeft een andere maat dan gevraagd", "the image has another size than asked").to_string();
     let img = reader.decode().map_err(|e| if matches!(e, image::ImageError::Limits(_)) { another_size() } else { e.to_string() })?.into_rgba8();
     if img.dimensions() != (width, height) {
-        return Err(another_size().into());
+        return Err(another_size());
     }
+    Ok(img)
+}
+
+fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bool) -> Result<RgbaImage, Error> {
+    let bytes = caller.get_image(url)?;
+    if bytes.starts_with(&[0xff, 0xd8]) && !is_a_whole_jpeg(&bytes) {
+        return Err(tr("het beeld kwam onvolledig binnen", "the image arrived incomplete").into());
+    }
+    let img = decode_wms(bytes, width, height)?;
     if photo && (width > 1 || height > 1) && shows_nothing(&img) {
         return Err(Error::nothing_there(blank_says()));
     }

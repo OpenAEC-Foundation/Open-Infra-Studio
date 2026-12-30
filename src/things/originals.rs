@@ -37,6 +37,8 @@ pub struct Header {
     pub said: Vec<Said>,
     pub layer: String,
     pub project_area: String,
+    #[serde(skip)]
+    pub file_modified: Option<u128>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -91,6 +93,9 @@ pub fn header(h: &Header) -> Named {
     if !h.project_area.is_empty() {
         e.push(XRecordEntry::string(307, h.project_area.clone()));
     }
+    if let Some(time) = h.file_modified {
+        e.push(XRecordEntry::string(308, time.to_string()));
+    }
     ("HEADER".into(), e)
 }
 
@@ -113,6 +118,7 @@ pub fn read_header(entries: &[XRecordEntry]) -> Option<Header> {
         updated: entries[8..].iter().find(|e| e.code == 303).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         layer: entries[8..].iter().find(|e| e.code == 305).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         project_area: entries[8..].iter().find(|e| e.code == 307).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
+        file_modified: entries[8..].iter().find(|e| e.code == 308).and_then(|e| e.value.as_string()?.parse().ok()),
         said: entries[8..]
             .iter()
             .filter(|e| e.code == 304)

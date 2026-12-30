@@ -3,10 +3,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use ocs_plugin_api::host::codec::EntityType;
 use uuid::Uuid;
 
+use super::body;
+use super::follow;
 use super::kinds::Kinds;
 use super::place;
 use super::record::{self, Read, Record};
 use super::shape::{self, Ring};
+use super::stands::{Stands, Strays};
 use super::views::{self, plan, plan::Placed};
 use crate::identity;
 
@@ -47,12 +50,24 @@ impl Placement<'_> {
         own
     }
 
+    fn family_left_behind(&self, thing: Uuid) -> bool {
+        let named_alike = self.views.iter().all(|v| identity::view_of(v).is_some_and(|(of, _)| of == thing));
+        let (own, copies) = follow::instances(thing, self.parts.iter().map(|(.., e)| *e).collect());
+        if named_alike && copies.is_empty() {
+            return self.left_behind();
+        }
+        let shared = Stands::of(thing, &own, &copies).share(self.views.iter().map(|v| (*v).clone()).collect());
+        let own = own.into_iter().filter_map(|e| Some((identity::part_of(e)?.1, identity::ring_of(e), e))).collect();
+        !shared.renamed.is_empty() || shared.gone.iter().any(|v| !body::is_body(v))
+            || std::iter::once(own).chain(copies.into_iter().map(|(_, parts)| parts)).zip(&shared.of).any(|(parts, views)| Placement { parts, views: views.iter().collect() }.left_behind())
+    }
+
     fn left_behind(&self) -> bool {
         if self.views.is_empty() || self.exploded() {
             return false;
         }
         let own = self.own();
-        let Some(placed) = plan::placed_of(&own) else { return own.is_empty() };
+        let Some(placed) = plan::placed_of(&own) else { return own.is_empty() && !self.views.iter().all(|v| body::is_body(v)) };
         let reshaped = || own.iter().find_map(|(_, _, e)| match record::of(e)? {
             Read::Thing(r) => Some(r.fp),
             _ => None,
@@ -74,7 +89,36 @@ pub fn labels<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> BTreeSe
             }
         }
     }
-    placements.into_iter().filter(|(_, p)| p.left_behind()).map(|(thing, _)| thing).collect()
+    bring_together(&mut placements);
+    let named = |view: &EntityType| identity::view_of(view).map(|(thing, _)| thing);
+    placements.into_iter().filter(|(thing, p)| p.family_left_behind(*thing)).flat_map(|(thing, p)| p.views.into_iter().filter_map(named).chain([thing]).collect::<Vec<_>>()).collect()
+}
+
+fn bring_together(placements: &mut HashMap<Uuid, Placement>) {
+    let shapeless: HashSet<Uuid> = placements.iter().filter(|(_, p)| p.parts.is_empty()).map(|(thing, _)| *thing).collect();
+    if shapeless.is_empty() {
+        return;
+    }
+    let copies_of = |(thing, p): (&Uuid, &Placement)| p.parts.iter().map(|(.., e)| (identity::copy_of(*thing, e.common().handle), *thing)).filter(|(copy, _)| shapeless.contains(copy)).collect::<Vec<_>>();
+    let copies: Vec<(Uuid, Uuid)> = placements.iter().flat_map(copies_of).collect();
+    for (copy, original) in copies {
+        let views = placements.remove(&copy).map(|p| p.views).unwrap_or_default();
+        placements.entry(original).or_default().views.extend(views);
+    }
+    let mut strays = Strays::of(placements.values().filter(|p| p.parts.is_empty()).flat_map(|p| p.views.iter().copied()));
+    if strays.is_empty() {
+        return;
+    }
+    let mut taken = HashSet::new();
+    for (thing, p) in placements.iter_mut().filter(|(_, p)| !p.parts.is_empty()) {
+        let (own, copies) = follow::instances(*thing, p.parts.iter().map(|(.., e)| *e).collect());
+        let theirs = strays.taken_by(&Stands::of(*thing, &own, &copies));
+        taken.extend(theirs.iter().map(|view| view.common().handle));
+        p.views.extend(theirs);
+    }
+    for p in placements.values_mut().filter(|p| p.parts.is_empty()) {
+        p.views.retain(|view| !taken.contains(&view.common().handle));
+    }
 }
 
 pub struct Dotted {

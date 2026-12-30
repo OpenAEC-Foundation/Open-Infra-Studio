@@ -33,10 +33,20 @@ pub enum Part {
     Roof,
     Wall,
     Ground,
+    Ceiling,
     Any,
 }
 
 pub type Rings = Vec<Vec<[f64; 3]>>;
+
+pub fn corners(mut ring: Vec<[f64; 3]>) -> Vec<[f64; 3]> {
+    let same = |p: &[f64; 3], q: &[f64; 3]| (0..3).all(|k| p[k] == q[k] || p[k].is_nan() && q[k].is_nan());
+    ring.dedup_by(|p, q| same(p, q));
+    while ring.len() > 1 && same(&ring[0], &ring[ring.len() - 1]) {
+        ring.pop();
+    }
+    ring
+}
 
 #[derive(Clone, Debug)]
 pub struct CityObject {
@@ -51,8 +61,25 @@ pub struct CityObject {
     pub flat: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Whole {
+    pub id: String,
+    pub theme: Option<Theme>,
+    pub attributes: serde_json::Map<String, serde_json::Value>,
+    pub footprint: Vec<Rings>,
+    pub surfaces: Vec<(Part, Rings)>,
+    pub told_of_surfaces: Vec<(Part, serde_json::Map<String, serde_json::Value>)>,
+}
+
+#[derive(Debug, Default)]
+pub struct Wholes {
+    pub objects: Vec<Whole>,
+    pub unread: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct CityModel {
+    pub height_system: Option<String>,
     pub crs: Option<String>,
     pub objects: Vec<CityObject>,
     pub seen: usize,
@@ -152,10 +179,7 @@ fn polygon(p: Node, dim: usize) -> Result<Rings, String> {
     let mut out = Vec::new();
     for side in ["exterior", "outerBoundaryIs", "interior", "innerBoundaryIs"] {
         for b in p.children().filter(|c| local(c) == side) {
-            let mut r = ring(b, dim)?;
-            if r.len() > 1 && r[0][0] == r[r.len() - 1][0] && r[0][1] == r[r.len() - 1][1] {
-                r.pop();
-            }
+            let r = corners(ring(b, dim)?);
             if r.len() >= 3 {
                 if side.starts_with("ext") || side.starts_with("outer") { out.insert(0, r); } else { out.push(r); }
             }
@@ -186,7 +210,8 @@ fn part_of(p: Node, stop: Node) -> Part {
         }
         match local(&a) {
             "RoofSurface" => return Part::Roof,
-            "WallSurface" | "ClosureSurface" | "OuterCeilingSurface" | "InteriorWallSurface" => return Part::Wall,
+            "WallSurface" | "ClosureSurface" | "InteriorWallSurface" => return Part::Wall,
+            "OuterCeilingSurface" => return Part::Ceiling,
             "GroundSurface" | "OuterFloorSurface" | "FloorSurface" => return Part::Ground,
             _ => {}
         }
@@ -198,12 +223,9 @@ fn text_of(o: Node, name: &str) -> Option<String> {
     o.descendants().find(|d| local(d) == name).and_then(|d| d.text()).map(|t| t.trim().to_string())
 }
 
-fn object(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Option<CityObject>, String> {
-    let class = local(&o).to_string();
-    let polys: Vec<Node> = o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect();
-    let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
+fn surfaces_at(o: Node, polys: &[Node], lod: u8, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Vec<(Part, Rings)>, String> {
     let mut surfaces = Vec::new();
-    for p in polys.iter().filter(|p| lod_of(**p, o) == top) {
+    for p in polys.iter().filter(|p| lod_of(**p, o) == lod) {
         let mut rings = polygon(*p, fallback_dim)?;
         if latitude_first.is_some_and(|first| super::files::gml_northing_first(*p, false).unwrap_or(first)) {
             for point in rings.iter_mut().flatten() { point.swap(0, 1); }
@@ -212,6 +234,57 @@ fn object(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<
             surfaces.push((part_of(*p, o), rings));
         }
     }
+    Ok(surfaces)
+}
+
+fn polygons_of<'a, 'i>(o: Node<'a, 'i>) -> Vec<Node<'a, 'i>> {
+    o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect()
+}
+
+fn told(o: Node) -> serde_json::Map<String, serde_json::Value> {
+    let mut said = serde_json::Map::new();
+    for child in o.children().filter(Node::is_element) {
+        let words = |n: &Node| Some(xml_text(*n).trim().to_owned()).filter(|t| !t.is_empty());
+        let (name, value) = match (child.attribute("name"), child.children().find(|c| local(c) == "value")) {
+            (Some(name), Some(value)) => (name, words(&value)),
+            _ if child.children().any(|c| c.is_element()) => continue,
+            _ => (local(&child), words(&child)),
+        };
+        if let Some(value) = value {
+            said.entry(name).or_insert_with(|| value.into());
+        }
+    }
+    if let Some(number) = o.children().filter(|c| local(c) == "externalReference").find_map(|r| text_of(r, "name")) {
+        said.entry("externalReference").or_insert_with(|| number.into());
+    }
+    said
+}
+
+fn told_alike(parts: Vec<serde_json::Map<String, serde_json::Value>>) -> serde_json::Map<String, serde_json::Value> {
+    let mut parts = parts.into_iter();
+    let mut alike = parts.next().unwrap_or_default();
+    for part in parts {
+        alike.retain(|name, value| part.get(name) == Some(&*value));
+    }
+    alike
+}
+
+fn whole(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Option<Whole>, String> {
+    let polys = polygons_of(o);
+    let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
+    let footprint = surfaces_at(o, &polys, 0, fallback_dim, latitude_first)?.into_iter().map(|(_, rings)| rings).collect();
+    let surfaces = if top == 0 { Vec::new() } else { surfaces_at(o, &polys, top, fallback_dim, latitude_first)? };
+    let mut attributes = told_alike(o.children().filter(|c| local(c) == "consistsOfBuildingPart").filter_map(|c| c.first_element_child()).map(told).collect());
+    attributes.extend(told(o));
+    let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value().to_string()).unwrap_or_default();
+    Ok(Some(Whole { id, theme: Some(theme_of(local(&o))), attributes, footprint, surfaces, told_of_surfaces: Vec::new() }))
+}
+
+fn object(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Option<CityObject>, String> {
+    let class = local(&o).to_string();
+    let polys = polygons_of(o);
+    let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
+    let surfaces = surfaces_at(o, &polys, top, fallback_dim, latitude_first)?;
     if surfaces.is_empty() {
         return Ok(None);
     }
@@ -254,9 +327,12 @@ fn first_attribute(xml: &str, name: &str) -> Option<String> {
     }
 }
 
-fn crs_of(xml: &str) -> Result<(Option<String>, bool), super::files::Unresolved> {
-    let (code, north) = super::files::xml_system(xml)?;
-    Ok((code.map(|c| super::crs::without_height(&c)), north))
+pub(crate) fn crs_of(xml: &str) -> Result<super::files::Reference, super::files::Unresolved> {
+    super::files::xml_system(xml, true).map(super::files::Reference::for_city)
+}
+
+pub(crate) fn latitude_first(reference: &super::files::Reference) -> Option<bool> {
+    reference.code.as_deref().is_some_and(super::crs::is_geographic).then_some(reference.north)
 }
 
 fn members(xml: &str) -> Result<(Vec<(usize, usize)>, &str, usize), String> {
@@ -314,23 +390,23 @@ fn document(xml: &str, depth: usize) -> Result<Document<'_>, String> {
     })
 }
 
-pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
-    let (crs, north) = crs_of(xml).map_err(|said| super::files::unread_warning("CityGML", &said))?;
-    parse_in(xml, crs, north, keep, progress)
+fn unavailable() -> String {
+    crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found").to_string()
 }
 
-fn parse_in(xml: &str, crs: Option<String>, north: bool, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+fn walk(xml: &str, progress: &dyn Fn(String), each: &mut dyn FnMut(Node, usize) -> Result<bool, String>) -> Result<Vec<String>, String> {
     let root_start = xml.match_indices('<').map(|(i, _)| i).find(|&i| !matches!(xml.as_bytes().get(i + 1), Some(b'?') | Some(b'!'))).ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
     xml[root_start..].find('>').ok_or(crate::lang::tr("CityGML: geen XML", "CityGML: not XML"))?;
-    let latitude_first = crs.as_deref().is_some_and(super::crs::is_geographic).then_some(north);
-    let mut model = CityModel { crs, ..Default::default() };
-    let unavailable = || crate::lang::tr("CityGML: geen stadsobjecten met geometrie gevonden", "CityGML: no city objects with geometry found").to_string();
+    let mut warnings = Vec::new();
     let (list, attrs, depth) = members(xml).map_err(|_| unavailable())?;
     let mut envelope = String::new();
     let mut previous = 0;
     for &(start, end) in &list { envelope.push_str(&xml[previous..start]); previous = end; }
     envelope.push_str(&xml[previous..]);
-    document(&envelope, depth).map_err(|_| unavailable())?;
+    let around_the_members = document(&envelope, depth).map_err(|_| unavailable())?;
+    if list.is_empty() && polygons_of(around_the_members.root_element()).is_empty() {
+        return Ok(Vec::new());
+    }
     let global_end = list.first().map(|(s, _)| *s).unwrap_or(xml.len());
     let fallback_dim = first_attribute(&xml[..global_end], "srsDimension")
         .and_then(|v| v.trim().parse::<usize>().ok()).filter(|d| *d >= 2).unwrap_or(3);
@@ -342,29 +418,51 @@ fn parse_in(xml: &str, crs: Option<String>, north: bool, keep: &dyn Fn(&CityObje
         let chunk = format!("<wrap {attrs}>{}</wrap>", &xml[*s..*e]);
         let doc = match document(&chunk, depth) {
             Ok(doc) => doc,
-            Err(error) => { model.warnings.push(crate::lang::tr_format!("CityGML: member {} overgeslagen: onleesbare XML: {error}", "CityGML: member {} skipped: unreadable XML: {error}", k + 1)); continue; }
+            Err(error) => { warnings.push(crate::lang::tr_format!("CityGML: member {} overgeslagen: onleesbare XML: {error}", "CityGML: member {} skipped: unreadable XML: {error}", k + 1)); continue; }
         };
         for member in doc.root_element().children().filter(|c| c.is_element()) {
             for o in member.children().filter(|c| c.is_element()) {
-                match object(o, fallback_dim, latitude_first) {
-                    Ok(Some(obj)) => {
-                        seen += 1;
-                        if keep(&obj) { model.objects.push(obj); }
-                    }
+                match each(o, fallback_dim) {
+                    Ok(true) => seen += 1,
                     result => {
                         let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value()).unwrap_or(crate::lang::tr("zonder id", "without id"));
                         let error = result.err().unwrap_or_else(|| crate::lang::tr("geen leesbare geometrie", "no readable geometry").into());
-                        model.warnings.push(crate::lang::tr_format!("CityGML: object {id} overgeslagen: {error}", "CityGML: object {id} skipped: {error}"));
+                        warnings.push(crate::lang::tr_format!("CityGML: object {id} overgeslagen: {error}", "CityGML: object {id} skipped: {error}"));
                     }
                 }
             }
         }
     }
-    model.seen = seen;
-    if seen == 0 {
-        return Err(unavailable());
-    }
-    Ok(model)
+    if seen == 0 { Err(unavailable()) } else { Ok(warnings) }
+}
+
+pub fn parse_with(xml: &str, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+    let reference = crs_of(xml).map_err(|said| super::files::unread_warning("CityGML", &said))?;
+    parse_in(xml, reference, keep, progress)
+}
+
+fn parse_in(xml: &str, reference: super::files::Reference, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) -> Result<CityModel, String> {
+    let latitude_first = latitude_first(&reference);
+    let mut model = CityModel { crs: reference.code, height_system: reference.height, ..Default::default() };
+    model.warnings = walk(xml, progress, &mut |o, fallback_dim| {
+        let Some(found) = object(o, fallback_dim, latitude_first)? else { return Ok(false) };
+        model.seen += 1;
+        if keep(&found) {
+            model.objects.push(found);
+        }
+        Ok(true)
+    })?;
+    if model.seen == 0 { Err(unavailable()) } else { Ok(model) }
+}
+
+pub fn wholes(xml: &str, latitude_first: Option<bool>) -> Result<Wholes, String> {
+    let mut objects = Vec::new();
+    let unread = walk(xml, &|_| {}, &mut |o, fallback_dim| {
+        let Some(found) = whole(o, fallback_dim, latitude_first)? else { return Ok(false) };
+        objects.push(found);
+        Ok(true)
+    })?.len();
+    Ok(Wholes { objects, unread })
 }
 
 pub fn parse(xml: &str) -> Result<CityModel, String> {
@@ -374,15 +472,15 @@ pub fn parse(xml: &str) -> Result<CityModel, String> {
 pub fn read_file(path: &std::path::Path, keep: &dyn Fn(Result<Option<&str>, &super::files::Unresolved>) -> Result<Box<dyn Fn(&CityObject) -> bool>, String>, progress: &dyn Fn(String)) -> Result<CityModel, String> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     progress(crate::lang::tr_format!("{} lezen ({:.0} MB)…", "Reading {} ({:.0} MB)…", path.display(), size as f64 / 1e6));
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = super::http::decode_text(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     let json = text.trim_start().starts_with('{');
-    let system = if json { super::cityjson::crs_of(&text).map(|c| (c, false)) } else { crs_of(&text) };
-    let filter = keep(system.as_ref().map(|(c, _)| c.as_deref()))?;
-    let (crs, north) = system.unwrap_or_default();
+    let system = if json { super::cityjson::crs_of(&text) } else { crs_of(&text) };
+    let filter = keep(system.as_ref().map(|reference| reference.code.as_deref()))?;
+    let reference = system.unwrap_or_default();
     if json {
-        super::cityjson::parse_in(&text, crs, &*filter, progress)
+        super::cityjson::parse_in(&text, reference, &*filter, progress)
     } else {
-        parse_in(&text, crs, north, &*filter, progress)
+        parse_in(&text, reference, &*filter, progress)
     }
 }
 
@@ -403,7 +501,7 @@ mod tests {
         text.replace_range(range, &format!("{bad}{good}"));
         assert_eq!(text.matches("srsName=").count(), 1);
 
-        let (scanned_crs, _) = crs_of(&text).unwrap();
+        let scanned_crs = crs_of(&text).unwrap().code;
         let parsed = parse(&text).unwrap();
         let path = std::env::temp_dir().join(format!("oi-citygml-crs-{label}-{}.gml", std::process::id()));
         std::fs::write(&path, &text).unwrap();
@@ -710,7 +808,7 @@ mod tests {
     #[test]
     fn citygml_accepts_single_quotes_and_whitespace_around_crs_attributes() {
         let text = BUILDING.replace("srsName=\"urn:ogc:def:crs:EPSG::2056\"", "srsName = 'urn:ogc:def:crs:EPSG::2056'");
-        assert_eq!(crs_of(&text).unwrap().0.as_deref(), Some("EPSG:2056"));
+        assert_eq!(crs_of(&text).unwrap().code.as_deref(), Some("EPSG:2056"));
         assert_eq!(parse(&text).unwrap().crs.as_deref(), Some("EPSG:2056"));
     }
 

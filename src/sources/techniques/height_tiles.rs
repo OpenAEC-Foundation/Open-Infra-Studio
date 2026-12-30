@@ -194,7 +194,11 @@ impl Technique for Reader {
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
         let lower = address.to_ascii_lowercase();
-        let heights = lower.split(|c: char| !c.is_alphabetic()).any(|word| matches!(word, "dem" | "terrain" | "elevation" | "terrarium" | "height" | "hoogte"));
+        let heights = lower.split(|c: char| !c.is_alphabetic()).any(|word| {
+            let name = word.strip_suffix("tiles").unwrap_or(word);
+            let name = name.strip_suffix("rgb").unwrap_or(name);
+            matches!(name, "dem" | "terrain" | "elevation" | "terrarium" | "height" | "hoogte")
+        });
         (super::xyz::is_template(address) && heights).then(|| (address.to_owned(), Some(super::xyz::TILES.to_owned())))
     }
 

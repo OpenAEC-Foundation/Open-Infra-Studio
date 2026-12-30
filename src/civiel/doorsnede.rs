@@ -276,9 +276,9 @@ fn meets(s: &Shown, area: [f64; 4]) -> bool {
 }
 
 pub fn things_along(doc: &CadDocument, around: &CadDocument, area: [f64; 4]) -> Vec<Shown> {
-    let mut found = crate::things::views::things(doc);
+    let mut found = crate::things::views::with_their_models(doc);
     let known: std::collections::HashSet<_> = found.iter().map(|s| s.id).collect();
-    found.extend(crate::things::views::things(around).into_iter().filter(|s| !known.contains(&s.id)));
+    found.extend(crate::things::views::with_their_models(around).into_iter().filter(|s| !known.contains(&s.id)));
     found.retain(|s| meets(s, area));
     found
 }

@@ -2,6 +2,7 @@ pub mod answers;
 pub mod apart;
 pub mod beyond;
 mod catalogue;
+pub mod city;
 pub mod detail;
 pub mod draft;
 pub mod fetch;
