@@ -361,11 +361,16 @@ fn is_contour(layer: &str) -> bool {
     ["-OG-HOOGTELIJN-G", "-OG-HOOGTELIJN_MAJOR-G", "-OG-HOOGTELIJN_MINOR-G"].iter().any(|suffix| layer.ends_with(suffix))
 }
 
+fn recorded_zero_contour(e: &EntityType) -> bool {
+    is_contour(&e.common().layer) && ["hoogte", "hoogte_nap", "height_m"].iter()
+        .find_map(|key| crate::object_data::value(e, key)).and_then(|v| v.parse::<f64>().ok()) == Some(0.0)
+}
+
 fn heights_in(e: &EntityType, f: f64) -> Vec<P3> {
     match e {
         EntityType::Point(_) => crate::object_data::DrawingPoint::read(e).and_then(|p| Some([p.xy[0], p.xy[1], p.height_drawing(f)?])).into_iter().collect(),
         EntityType::Polyline3D(p) => p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
-        EntityType::LwPolyline(l) if l.elevation != 0.0 || (is_contour(&l.common.layer) && crate::object_data::value(e, "hoogte").and_then(|v| v.parse::<f64>().ok()) == Some(0.0)) => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
+        EntityType::LwPolyline(l) if l.elevation != 0.0 || recorded_zero_contour(e) => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
         EntityType::Line(l) if (l.start.z != 0.0 || l.end.z != 0.0) && !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
         EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
         _ => Vec::new(),
