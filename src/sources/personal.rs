@@ -5,7 +5,7 @@ use super::form::{self, AnswerChoice, Delivery, Form, Question, StatusSource};
 use super::forms::question;
 use super::{draft, meaning};
 use crate::lang::tr;
-use crate::things::kinds::{Quantity, ValueType};
+use crate::things::kinds::{Property, Quantity, ValueType};
 use crate::things::record::Status;
 use crate::things::units::Unit;
 
@@ -44,14 +44,23 @@ pub(super) fn status_choices() -> Vec<AnswerChoice> {
     choices
 }
 
-pub(super) fn unit_question(claim: &str, title: &str, quantity: Option<Quantity>, samples: &[String], optional: bool) -> Question {
-    let mut choices: Vec<_> = units(quantity).iter().map(|&u| choice(u, u)).collect();
+pub(super) fn unit_question(claim: &str, title: &str, units: &[&str], samples: &[String], optional: bool) -> Question {
+    let mut choices: Vec<_> = units.iter().map(|&u| choice(u, u)).collect();
     if optional { choices.push(choice("unknown", tr("Weet ik niet, laat de meting weg", "I don't know, omit the measurement"))); }
     let examples = samples.join(", ");
     ask(format!("{claim}.unit"), format!("{} «{title}»? {examples}", tr("Welke eenheid gebruikt", "Which unit does the supplier use for")), choices)
 }
 
-pub(super) fn units(quantity: Option<Quantity>) -> &'static [&'static str] {
+pub(super) fn units(property: &Property) -> Vec<&str> {
+    if let Some(unit) = &property.unit {
+        if property.quantity == Some(Quantity::Number) {
+            return if unit.converts_to(&Unit::of("W")) { vec!["W", "kW"] } else { vec![unit.text()] };
+        }
+    }
+    standard_units(property.quantity).to_vec()
+}
+
+fn standard_units(quantity: Option<Quantity>) -> &'static [&'static str] {
     match quantity {
         Some(Quantity::Length | Quantity::Elevation) => &["m", "cm", "mm", "km", "in", "ft", "us-ft"],
         Some(Quantity::Area) => &["m2", "ha", "km2", "ft2", "acre"],
@@ -105,7 +114,7 @@ pub(super) fn prepare(form: &mut Form, _sample: &[Json], _project: &Area) {
     for q in std::mem::take(&mut form.questions) {
         let question = match q.claim.as_str() {
             _ if !q.choices.is_empty() || q.claim.ends_with(".datum") && form.delivery == Delivery::Objects => q,
-            "properties.height.unit" if form.delivery != Delivery::Objects => unit_question("properties.height", tr("hoogte", "height"), Some(Quantity::Elevation), &[], false),
+            "properties.height.unit" if form.delivery != Delivery::Objects => unit_question("properties.height", tr("hoogte", "height"), standard_units(Some(Quantity::Elevation)), &[], false),
             "properties.height.datum" => ask(q.claim, tr("Welk hoogtepeil hoort bij de metingen? Geef de verticale EPSG-code.", "Which vertical datum applies to the measurements? Enter the vertical EPSG code."), Vec::new()),
             "properties.height" if form.delivery == Delivery::Heights => ask("properties.height", tr("Wat is er gemeten?", "What was measured?"), vec![
                 choice("ground", tr("De grond", "Bare ground")), choice("surface", tr("De bovenkant van bomen en gebouwen", "Tops of trees and buildings"))]),
@@ -160,7 +169,7 @@ fn levels(form: &mut Form, unit: bool, datum: bool) {
         if fields.len() < 2 { continue; }
         let names = fields.iter().map(|(_, caption)| *caption).collect::<Vec<_>>().join(", ");
         let mut common = if part == "unit" {
-            unit_question("levels", &names, Some(Quantity::Elevation), &[], true)
+            unit_question("levels", &names, standard_units(Some(Quantity::Elevation)), &[], true)
         } else {
             let mut q = datum_question("levels", &names);
             q.choices.push(choice("unknown", tr("Weet ik niet, zonder hoogtepeil", "I don't know, no height reference")));
@@ -234,11 +243,13 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
         _ => value,
     };
     let shown = choices.iter().find(|c| c.value == value);
-    let typed = if shown.is_none() && (index.is_none() || !choices.is_empty()) {
+    let typed_unit = index.is_some() && claim.ends_with(".unit") && shown.is_none() && form.delivery == Delivery::Objects;
+    let typed = if shown.is_none() && !typed_unit && (index.is_none() || !choices.is_empty()) {
         Some(super::columns::typed(form, claim, value.strip_prefix("field:").unwrap_or(value)).ok_or_else(invalid)?)
     } else { None };
     let choice = shown.or(typed.as_ref());
     let mut next = choice.map(|c| c.then.clone()).unwrap_or_default();
+    let kind = form.meaning.as_ref().and_then(|m| m.kind.as_deref()).and_then(|id| form.kinds.get(id));
     let m = &mut form.meaning;
     let omit = matches!(value, "none" | "unknown");
     let parsed = || serde_json::from_value(Json::from(value)).map_err(|_| invalid());
@@ -280,7 +291,12 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
                     _ => (value, None),
                 };
                 if part == "unit" {
-                    source.unit = Some(Unit::known(datum).ok_or_else(invalid)?);
+                    let unit = Unit::known(datum).ok_or_else(invalid)?;
+                    if typed_unit {
+                        let property = kind.and_then(|k| k.property(name)).ok_or_else(invalid)?;
+                        if !unit.converts_to(property.own_unit()) { return Err(invalid()); }
+                    }
+                    source.unit = Some(unit);
                 } else if form.delivery == Delivery::Objects && matches!(datum, "unknown" | "none") {
                     source.datum = None;
                 } else {

@@ -83,7 +83,7 @@ fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool
     let fits = |u: &Unit| numbers.iter().any(|n| (low..=high).contains(&property.from_unit(u, *n)));
     match unit {
         Some(u) => fits(u),
-        None => super::personal::units(property.quantity).iter().filter_map(|s| Unit::known(s)).any(|u| property.reads(&u) && fits(&u)),
+        None => super::personal::units(property).iter().filter_map(|s| Unit::known(s)).any(|u| property.reads(&u) && fits(&u)),
     }
 }
 
@@ -195,7 +195,7 @@ impl Column<'_> {
         if numeric {
             if quantity == Some(Quantity::Number) && property.unit.is_none() { source.unit = Some(property.own_unit().clone()); }
             if source.unit.is_none() {
-                answer.then.push(unit_question(&claim, &answer.label, quantity, &answer.samples, true));
+                answer.then.push(unit_question(&claim, &answer.label, &super::personal::units(property), &answer.samples, true));
             }
             if quantity == Some(Quantity::Elevation) {
                 answer.then.push(super::personal::datum_question(&claim, &title));
