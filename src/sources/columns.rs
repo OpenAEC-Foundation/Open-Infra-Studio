@@ -27,24 +27,32 @@ fn personal_details(text: &str) -> bool {
     let split = text.replace(|c: char| c.is_ascii_digit(), " ");
     let words = tokens(&split);
     let folded = tokens(&split.to_lowercase());
-    let joined = folded.concat();
-    let roles = ["owner", "contact", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
+    let joined = words.concat();
+    let roles = ["owner", "contact", "kontakt", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
         "lessee", "lessor", "occupier", "occupant", "customer", "client", "applicant", "tenants", "landlord", "citizen",
         "proprietor", "eigenaar", "landmeter", "telefoon", "rechthebbende", "bewoner", "huurder", "pachter", "gebruiker",
         "klant", "mobiel", "rijksregister", "burgerservice", "eigentuemer", "eigentumer", "mieter", "bewohner", "besitzer",
-        "ansprechpartner", "telefon", "handy", "kunden", "ausweis", "proprietaire", "locataire", "courriel", "propietario",
+        "ansprechpartner", "telefon", "handy", "proprietaire", "locataire", "courriel", "propietario",
         "propietaria", "titular", "dueno", "inquilino", "arrendatario", "correo", "proprietario", "agare", "hyresgast",
         "omistaja", "vlastnik", "tulajdonos", "wlasciciel"];
-    let details = ["firstname", "lastname", "surname", "fullname", "mailaddress", "mailingaddress", "dateofbirth",
+    let details = ["firstname", "lastname", "surname", "mailadd", "mailingaddress", "careof", "dateofbirth", "iban",
         "achternaam", "voornaam", "geboortedatum", "correspondentieadres", "nachname", "vorname", "geburtsdatum", "prenom", "apellido"];
-    roles.iter().chain(&details).any(|role| joined.contains(role))
-        || ["tax", "national", "steuer", "fiscaal"].iter().any(|&prefix| {
+    let mut remaining = joined.as_str();
+    for word in &words {
+        if roles.iter().chain(&details).any(|&role| word.contains(role) || remaining.starts_with(role)) {
+            return true;
+        }
+        remaining = &remaining[word.len()..];
+    }
+    lower.strip_prefix("own").is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+        || ["tax", "national", "steuer", "fiscaal", "ruf", "rekening", "paspoort", "lid", "mitglieds", "abonnee",
+            "patient", "verzekerde", "melder"].iter().any(|&prefix| {
             joined.strip_prefix(prefix).is_some_and(|rest| matches!(rest, "nr" | "no" | "number" | "nummer" | "id" | "identifier"))
         })
-        || words.windows(2).any(|pair| pair[0] == "own" && (pair[1] == "name" || pair[1].starts_with("addr")))
+        || words.windows(2).any(|pair| pair[0] == "own" && (matches!(pair[1].as_str(), "name" | "nm" | "nme" | "city") || pair[1].starts_with("addr")))
         || words.iter().chain(&folded).chain([&joined]).any(|word| {
-            word.starts_with("ownname") || word.starts_with("ownaddr")
-                || ["tel", "fax", "person", "tenant", "resident", "cust", "cell", "gsm", "bsn", "ssn", "ejer", "eier"].iter().any(|&role| {
+            word == "owname" || word.starts_with("ownname") || word.starts_with("ownaddr")
+                || ["tel", "fax", "person", "tenant", "resident", "cust", "cell", "gsm", "bsn", "ssn", "ejer", "eier", "kunden", "ausweis"].iter().any(|&role| {
                     matches!(word.strip_prefix(role), Some("" | "name" | "naam" | "nme" | "addr" | "address" | "nr" | "no" | "number" | "nummer"))
                 })
         })
