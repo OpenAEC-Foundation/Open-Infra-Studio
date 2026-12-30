@@ -1210,22 +1210,25 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if !not_asked.is_empty() {
                 notes.push(format!("{form_id}: {}: {}: {}{}", tr("niet in het gebied en niet op kenmerk op te vragen, dus niet als weg geteld en blijven staan zoals ze zijn", "not in the area and cannot be asked for by identifier, so not counted as gone and kept as they are"), objects(not_asked.len()), not_asked.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if not_asked.len() > 5 { " …" } else { "" }));
             }
-            let mut erased_sources = HashMap::new();
+            let mut erased_sources = HashMap::<_, Vec<_>>::new();
             for &i in gone_here.get(form_id).into_iter().flatten() {
                 let id = here.things[i].id;
-                if let Some(key) = erased_source(&here, &form, layer, &crs_new, &id) {
-                    erased_sources.insert(key, id);
+                if let Some((key, row)) = erased_source(&here, &form, layer, &crs_new, &id) {
+                    erased_sources.entry(key).or_default().push((id, row));
                 }
+            }
+            let mut erased = HashMap::new();
+            if !erased_sources.is_empty() {
+                let added = c.added.iter().filter_map(|&j| {
+                    let feature = &kept_features[outcome.things[j].row];
+                    let key = SourceKey::of(&form, layer, news[j].identifier.clone(), feature);
+                    erased_sources.contains_key(&key).then(|| (j, key, form.only_what_is_read(layer, feature.clone())))
+                }).collect();
+                erased = match_erased(erased_sources, added);
             }
             for &j in &c.added {
                 let source = news[j].identifier.clone();
-                let erased = if erased_sources.is_empty() {
-                    None
-                } else {
-                    let feature = &kept_features[outcome.things[j].row];
-                    erased_sources.get(&SourceKey::of(&form, layer, source.clone(), feature)).copied()
-                };
-                match erased {
+                match erased.remove(&j) {
                     Some(id) => items.push(Item::of(What::Erased, Some(id), Some(j), &news[j].kind, source, false)),
                     None => items.push(Item::of(What::New, None, Some(j), &news[j].kind, source, false)),
                 }
@@ -1406,7 +1409,23 @@ impl SourceKey {
     }
 }
 
-fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) -> Option<SourceKey> {
+fn match_erased(mut erased: HashMap<SourceKey, Vec<(Uuid, Json)>>, mut added: Vec<(usize, SourceKey, Json)>) -> HashMap<usize, Uuid> {
+    let mut matched = HashMap::new();
+    let mut pair = |same: fn(&Json, &Json) -> bool| {
+        added.retain(|(j, key, row)| {
+            let Some(candidates) = erased.get_mut(key) else { return true };
+            let Some(i) = candidates.iter().position(|(_, old)| same(old, row)) else { return true };
+            matched.insert(*j, candidates.remove(i).0);
+            false
+        });
+    };
+    pair(|old, new| old == new);
+    pair(|old, new| old["geometry"] == new["geometry"]);
+    pair(|_, _| true);
+    matched
+}
+
+fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) -> Option<(SourceKey, Json)> {
     let (delivery, row) = here.rows_of.get(id)?;
     let header = here.headers.get(delivery)?;
     if !header.layer.is_empty() && header.layer != layer { return None; }
@@ -1415,7 +1434,7 @@ fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) ->
     let feature = serde_json::from_str(&feature).ok()?;
     let identifier = number_in(form, layer, &header.form, &feature, recorded);
     if identifier.is_none() && header.crs != crs { return None; }
-    Some(SourceKey::of(form, layer, identifier, &feature))
+    Some((SourceKey::of(form, layer, identifier, &feature), feature))
 }
 
 fn kind_word(kinds: &Kinds, kind: &str) -> String {
