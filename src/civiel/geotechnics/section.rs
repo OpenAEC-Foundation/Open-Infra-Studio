@@ -154,7 +154,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
             v
         }
     };
-    let sec = Section { surface: surface.clone(), columns, units: units.clone(), phreatic: phreatic.clone(), load: req.load, base: sub.base() };
+    let sec = Section { surface: surface.clone(), columns, units: units.clone(), phreatic: stability::Water::new(&surface, phreatic.clone()), load: req.load, base: sub.base() };
     progress(tf!("Kritieke cirkel zoeken ({})…", "Searching the critical circle ({})…", req.method.label()));
     let search = Search { method: req.method, min_depth: req.min_depth, ..Search::default() };
     let main = stability::search(&sec, &search).ok_or_else(|| tr("geen geldige glijcirkel gevonden (doorsnede te kort of te vlak?)", "no valid slip circle found (section too short or too flat?)").to_string())?;
@@ -162,11 +162,12 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let other = stability::search(&sec, &Search { method: other_method, ..search });
     let crit = main.critical.clone();
     let cut = stability::slices(&sec, &crit.circle, search.slices).ok_or("slices")?;
-    let other_same = stability::factor(&cut.slices, other_method).map(|r| r.0);
+    let other_same = stability::factor(&cut, other_method).map(|r| r.0);
     let x0 = surface[0][0];
     let x1 = surface[surface.len() - 1][0];
     let c = crit.circle;
-    let ztop = (c.zc + 1.0).max(zmax + 2.0).max(main.grid_box[3]);
+    let levels = sec.phreatic.levels;
+    let ztop = (c.zc + 1.0).max(zmax + 2.0).max(main.grid_box[3]).max(levels.map_or(zmax, |l| l[1] + 1.0));
     let zbot = sub.base().max(zmin - 2.0 * (zmax - zmin) - 8.0).min(c.zc - c.r - 1.0);
     let hstep = nice_step(((ztop - zbot) / 8.0).max(0.5));
     let (zlo, zhi) = ((zbot / hstep).floor() * hstep, (ztop / hstep).ceil() * hstep);
@@ -278,12 +279,17 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         Phreatic::Level(z) => tf!("freatisch vlak {}", "phreatic level {}", nap(*z, 2)),
         Phreatic::Points(_) => tr("freatische lijn opgegeven", "phreatic line given").to_string(),
     };
+    let outer = match levels {
+        Some([lo, hi]) if hi - lo < 1e-9 => tf!("buitenwater {} m", "external water {} m", nap(lo, 2)),
+        Some([lo, hi]) => tf!("buitenwater {} tot {} m", "external water {} to {} m", nap(lo, 2), nap(hi, 2)),
+        None => tr("geen buitenwater", "no external water").to_string(),
+    };
     let other_text = match (other_same, other.as_ref()) {
         (Some(o), Some(m)) => tf!("{} op deze cirkel {}, minimum {}", "{} on this circle {}, minimum {}", other_method.label(), num(o, 2), num(m.critical.f, 2)),
         _ => String::new(),
     };
     let notes = [
-        format!("{} · {} · {}", sub.describe(), water_text, if on_design > 0 { tr("ontwerp- en bestaand maaiveld", "design and existing ground") } else { tr("bestaand maaiveld", "existing ground") }),
+        format!("{} · {water_text} · {outer} · {}", sub.describe(), if on_design > 0 { tr("ontwerp- en bestaand maaiveld", "design and existing ground") } else { tr("bestaand maaiveld", "existing ground") }),
         format!("{} · {} {} · {} {}", other_text, cut.slices.len(), tr("lamellen", "slices"), main.tried, tr("cirkels", "circles")),
         disclaimer().to_string(),
     ];
@@ -304,6 +310,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     api::note("slice_units", codes);
     api::note("units", serde_json::Value::Object(unit_json));
     api::note("surface", serde_json::to_value(&surface).unwrap_or_default());
+    api::note("external_water", serde_json::json!({"levels": levels, "on_critical_circle": cut.water, "submerged": cut.submerged}));
     api::note("phreatic", serde_json::to_value(&phreatic).unwrap_or_default());
     api::note("load", serde_json::to_value(req.load).unwrap_or_default());
     api::note("soil", sub.describe());
@@ -319,7 +326,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         api::note("soil_model", m.name.clone());
     }
     Ok(format!(
-        "{title} — {} {} {}, {} {} {}; {} · {} {}. {}",
+        "{title} — {} {} {}, {} {} {}; {outer} · {} · {} {}. {}",
         tr("cirkel middelpunt", "circle centre"),
         num(c.xc, 1),
         nap(c.zc, 1),

@@ -219,19 +219,23 @@ CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
 
 ### Factor of safety
 
-The slip surfaces are circular, in effective stresses.
+The slip surfaces are circular, in effective stresses. Let α be the signed
+inclination of the base from left to right, R the radius and M the clockwise
+moment of the external water about the circle centre. The signed driving
+force is D = Σ W·sin α + M/R. Its sign determines the slip direction.
+Write θ = sign(D)·α.
 
 - **Ordinary method of slices** (Fellenius 1936):
 
-  F = Σ [c'·b/cos α + max(0, W·cos α − u·b/cos α)·tan φ'] / Σ W·sin α
+  F = Σ [c'·b/cos α + max(0, (W + V)·cos α + (H + S)·sin α − u·b/cos α)·tan φ'] / |D|
 
 - **Bishop's simplified method** (Bishop, A.W. 1955, "The use of the slip
   circle in the stability analysis of slopes", *Géotechnique* 5(1), 7–17):
 
-  F = Σ [c'·b + (W − u·b)·tan φ'] / m_α / Σ W·sin α,  m_α = cos α + sin α·tan φ'/F
+  F = Σ [(c'·b + max(0, W + V − u·b)·tan φ') / m_θ] / |D|,  m_θ = cos θ + sin θ·tan φ'/F
 
   It is solved by iteration from the Fellenius value until |ΔF| < 10⁻⁷. A
-  circle with m_α < 0.2 in any slice is rejected, after Whitman, R.V. &
+  circle with m_θ < 0.2 in any slice is rejected, after Whitman, R.V. &
   Bailey, W.A. 1967, "Use of computers for slope stability analysis",
   *J. Soil Mech. Found. Div.* ASCE 93(SM4), 475–498.
 
@@ -241,11 +245,41 @@ The symbols:
 - **α**: the inclination of the slice base.
 - **c', φ'**: the strength of the unit at the base.
 - **W**: the slice weight. It counts γ above the phreatic line and γsat below
-  it, plus free water standing on the surface (a ditch, γw · depth) and the
-  surcharge `BELASTING=q:from:to` (kPa over x from–to).
+  it, plus the surcharge `BELASTING=q:from:to` (kPa over x from–to).
+- **H, V** are the rightward and downward components of the water load on
+  the top of the slice, per metre of section thickness.
+- **S** is the net rightward water force on the vertical sides of the
+  slice when the sliding mass is in contact with external water.
 - **u**: the pore pressure at the base, γw · (phreatic level − base level),
   hydrostatic below the phreatic line. This is the usual simplification of
   the flow net. γw = 9.81 kN/m³.
+
+### Water standing against the slope
+
+Where `FREATISCH` lies above ground, pressure acts normal to the submerged
+surface. The calculation splits the surface at slope changes, bends in the
+water line, shorelines and slice edges. On each wet segment the mean pressure
+is γw times the mean water depth. Multiplying it by the rise and horizontal
+run gives H and V. Both components act at the centre of pressure, one third
+of the way from the deep end for a triangular distribution. Their moments
+can drive a landward slip or resist a slip into the water. See the
+[US Army Corps of Engineers slope stability manual, Appendix F, Figure F-3](https://www.publications.usace.army.mil/Portals/76/Publications/EngineerManuals/EM_1110-2-1902.pdf#page=155)
+for the external load in the Bishop calculation.
+
+For a slide in contact with external water, the Fellenius calculation
+also resolves the pressure on each vertical slice boundary. The thrust
+there is the wetted height of soil times the mean of the pressures at its
+top and bottom. S is the left thrust minus the right thrust. Each thrust
+acts in opposite directions on adjacent slices and contributes no net
+moment. When the slide has groundwater alone, the original ordinary
+method applies with S = 0. This difference in assumptions can affect
+the Fellenius comparison at first contact with external water.
+
+When the entire sliding mass lies under level water, the resultant of
+surface and base pressures is buoyancy. Both methods then use submerged
+unit weights γsat − γw in each layer, with the surcharge unchanged. The
+calculation omits the separate pressure terms in that balance. Raising
+the water farther leaves the factor unchanged.
 
 ### Search for the critical circle
 
@@ -293,7 +327,13 @@ both minima and the other method's factor on the critical circle.
   - `factor_of_safety`;
   - `critical_circle`: centre, radius, entry, exit, direction;
   - `other_method`;
-  - `slices`: x, b, top, base, α, W, u, c', φ' and unit of every slice;
+  - `slices` gives x, b, top, base, α, W, u, c', φ', soil unit and the
+    external water load on each slice. W excludes external water.
+    `side_water` gives S in kN/m.
+  - `external_water` gives the lowest and highest levels over wet ground
+    (null when absent), the horizontal and downward forces in kN/m and
+    the clockwise moment in kN·m/m on the critical circle. `submerged`
+    indicates when the calculation uses buoyancy.
   - `units`;
   - `surface`, `phreatic`, `load`;
   - `grid`, with each centre's lowest F.
@@ -424,7 +464,12 @@ values:
     (Taylor, D.W. 1937, "Stability of earth slopes", *J. Boston Soc. Civil
     Eng.* 24(3), 197–246). It is checked for both methods, within ±0.004.
   - **The infinite slope.** A cohesionless slope gives tan φ'/tan β.
-  - **Bishop = Fellenius** for φ = 0.
+  - **Bishop = Fellenius** for φ = 0. For a slope rising from (10, 0)
+    to (20, 5) with horizontal ground on both sides, a circle centred at
+    (16, 12) with radius 14 m cuts a 22.23616 m arc. A water level of 3 m
+    gives a horizontal force of 9.81 × 3² / 2 = 44.145 kN/m. The resulting
+    water moment opposes the soil moment. For γ = γsat = 18 kN/m³ and
+    c = 15 kPa the factor is 15 × 22.23616 × 14 / (4245 − 1074.195) = 1.47268.
 - **Stress under a rectangle corner.**
   - The Fadum (1948) / Newmark (1935) values I(1,1) = 0.1752,
     I(2,2) = 0.2325, I(0.5,0.5) = 0.0840, I(0.5,1) = 0.1202 and
