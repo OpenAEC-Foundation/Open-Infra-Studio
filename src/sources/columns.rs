@@ -52,10 +52,10 @@ fn personal_details(text: &str) -> bool {
         "propietaria", "titular", "dueno", "inquilino", "arrendatario", "correo", "proprietario", "agare", "hyresgast",
         "omistaja", "vlastnik", "tulajdonos", "wlasciciel"];
     let details = ["aannemernaam", "naamaannemer", "firstname", "lastname", "surname", "mailadd", "mailingaddress", "careof", "dateofbirth", "iban",
-        "birthdate", "birthday", "givenname", "familyname", "fullname", "achternaam", "voornaam", "roepnaam", "familienaam", "voorletters",
+        "birthdate", "birthday", "givenname", "familyname", "achternaam", "voornaam", "roepnaam", "familienaam", "voorletters",
         "geboortedatum", "gebdatum", "correspondentieadres", "nachname", "vorname", "geburtsdatum", "geburtstag", "familienname",
-        "prenom", "nomdefamille", "nomcomplet", "datedenaissance", "apellido", "nombrecompleto", "fechadenacimiento",
-        "nomecompleto", "datadenascimento", "datadinascita", "cognome", "fornamn", "efternamn", "fodelsedatum"];
+        "prenom", "nomdefamille", "datedenaissance", "apellido", "fechadenacimiento",
+        "datadenascimento", "datadinascita", "cognome", "fornamn", "efternamn", "fodelsedatum"];
     let mut remaining = joined.as_str();
     for word in &words {
         if roles.iter().chain(&details).any(|&role| word.contains(role) || remaining.starts_with(role)) {
@@ -525,7 +525,10 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
 
 fn sensitive_heading(name: &str) -> bool {
     let words = tokens(name);
-    if words.first().is_some_and(|s| s == "door") || words.windows(2).any(|w| w[0] == "project" && w[1] == "manager") { return true; }
+    if words.first().is_some_and(|s| s == "door")
+        || matches!(words.concat().as_str(), "fullname" | "nomcomplet" | "nombrecompleto" | "nomecompleto" | "volledigenaam" | "projectmanager") {
+        return true;
+    }
     if let [.., action, agent] = words.as_slice() {
         let verb = match agent.as_str() {
             "by" | "door" => true,
@@ -538,7 +541,7 @@ fn sensitive_heading(name: &str) -> bool {
         if verb { return true; }
     }
     words.iter().any(|word| matches!(word.trim_end_matches(|c: char| c.is_ascii_digit()),
-        "uitvoerder" | "monteur" | "boormeester" | "waarnemer" | "technician" | "foreman" | "engineer" | "supervisor" | "melder" | "projectmanager" |
+        "uitvoerder" | "monteur" | "boormeester" | "waarnemer" | "technician" | "foreman" | "engineer" | "supervisor" | "melder" |
         "commentaar" | "notitie" | "notities" | "bijzonderheden" | "memo" | "anmerkung" | "anmerkungen" | "observations" |
         "opmerking" | "opmerkingen" | "toelichting" | "remark" | "remarks" | "comment" | "comments" | "note" | "notes" |
         "bemerkung" | "bemerkungen" | "commentaire" | "commentaires" | "observacion" | "observaciones" | "observacoes"))
