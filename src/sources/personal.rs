@@ -106,7 +106,7 @@ pub(super) fn prepare(form: &mut Form, _sample: &[Json], _project: &Area) {
         let question = match q.claim.as_str() {
             _ if !q.choices.is_empty() || q.claim.ends_with(".datum") && form.delivery == Delivery::Objects => q,
             "properties.height.unit" if form.delivery != Delivery::Objects => unit_question("properties.height", tr("hoogte", "height"), Some(Quantity::Elevation), &[], false),
-            "properties.height.datum" => datum_question("properties.height", tr("hoogte", "height")),
+            "properties.height.datum" => ask(q.claim, tr("Welk hoogtepeil hoort bij de metingen? Geef de verticale EPSG-code.", "Which vertical datum applies to the measurements? Enter the vertical EPSG code."), Vec::new()),
             "properties.height" if form.delivery == Delivery::Heights => ask("properties.height", tr("Wat is er gemeten?", "What was measured?"), vec![
                 choice("ground", tr("De grond", "Bare ground")), choice("surface", tr("De bovenkant van bomen en gebouwen", "Tops of trees and buildings"))]),
             "axis_order" => ask("axis_order", tr("Welke coördinaat staat voorop?", "Which coordinate comes first?"), vec![choice("east-north", tr("Oost", "East")), choice("north-east", tr("Noord", "North"))]),
@@ -183,10 +183,10 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
             "unit" => source.unit = Some(Unit::known(value).ok_or_else(invalid)?),
             "datum" => {
                 let (datum, marker) = match value.split_once(" empty=") {
-                    Some((datum, marker)) if source.band.is_none() => (datum, Some(marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?)),
+                    Some((datum, marker)) if form.delivery == Delivery::Objects => (datum, Some(marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?)),
                     _ => (value, None),
                 };
-                source.datum = if matches!(datum, "unknown" | "none") { None } else {
+                source.datum = if form.delivery == Delivery::Objects && matches!(datum, "unknown" | "none") { None } else {
                     let code = crate::gis::crs::normalize(datum);
                     if !crate::gis::crs::is_vertical(&code) { return Err(tr("Geef een verticale EPSG-code.", "Give a vertical EPSG code.").into()); }
                     Some(code)
@@ -261,7 +261,24 @@ pub(crate) fn plan_height(form: &Form) -> Option<&'static str> {
 pub(crate) fn summary(form: &Form) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some([x, y]) = &form.csv_columns { lines.push(format!("X = {x}, Y = {y}")); }
+    if let Some(form::Encoding::Band(band)) = &form.encoding {
+        for z in band.nodata.iter().flat_map(form::Empty::values) {
+            lines.push(format!("{} {z} = {}", tr("Hoogte", "Height"), tr("leeg", "empty")));
+        }
+    }
     if let Some(m) = &form.meaning {
+        if let Some(model) = m.model {
+            lines.push(match model {
+                form::Model::Ground => tr("Hoogtes van de grond", "Bare ground elevations"),
+                form::Model::Surface => tr("Hoogtes inclusief bomen en gebouwen", "Elevations include trees and buildings"),
+            }.into());
+        }
+        if let Some(form::LineStart::All(start)) = &m.start {
+            lines.push(match start {
+                form::StartAt::FirstVertex => tr("De lijn begint bij het eerste punt.", "The line starts at the first vertex."),
+                form::StartAt::LastVertex => tr("De lijn begint bij het laatste punt.", "The line starts at the last vertex."),
+            }.into());
+        }
         let kind = m.kind.as_deref().and_then(|id| form.kinds.get(id));
         for (name, source) in &m.properties {
             let Some(field) = source.from.as_deref().or(source.geometry.map(|_| "Z")).or(source.band.map(|_| tr("hoogteband", "height band"))) else { continue };
