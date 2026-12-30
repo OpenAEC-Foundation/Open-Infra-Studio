@@ -1062,8 +1062,21 @@ impl Net {
             let l = &self.leidingen[i];
             let start = l.bob_van?;
             if preview.leidingen[i].bob_van? > start + SAME_LEVEL_M {
-                commands.push(format!("CIV_SEWER_UPDATE RIOOL={sewer} LEIDING={}{step}", numbers[i]));
-                keep.push(format!("PUTNR={} BOB={start:.4}", api::quoted(&self.putten[l.van].naam)));
+                let command = format!("CIV_SEWER_UPDATE RIOOL={sewer} LEIDING={}", numbers[i]);
+                let name = api::quoted(&self.putten[l.van].naam);
+                let affected: Vec<_> = self.outgoing(l.van).filter(|&j| {
+                    let other = &self.leidingen[j];
+                    !other.marked_for_removal() && !other.keeps_its_inverts() && other.bob_van.is_some_and(|z| (z - start).abs() > SAME_LEVEL_M)
+                }).map(|j| numbers[j].to_string()).collect();
+                if !affected.is_empty() {
+                    keep.push(t!(
+                        "De vaste BOB hoort bij put {} en verandert ook de begin-BOB van ontwerpleiding {}.",
+                        "The fixed invert belongs to manhole {} and also changes the starting invert of design pipe {}.",
+                        name, affected.join(", ")
+                    ));
+                }
+                keep.push(format!("{command} PUTNR={name} BOB={start:.4}{step}"));
+                commands.push(format!("{command}{step}"));
             }
         }
         if commands.is_empty() {
@@ -1080,9 +1093,9 @@ impl Net {
             ))
         }).collect();
         Some(t!(
-            "In {} sluit de BOB nog aan op een te verwijderen leiding. De getekende hoogten zijn behouden. Wilt u de lage begin-BOB behouden, gebruik dan {} in plaats van de opdrachten hieronder. Na uitvoering van alle onderstaande opdrachten zouden deze hoogten veranderen.\n{}\n{}",
-            "In {}, the starting invert still matches a pipe marked for removal. The drawn levels were kept. To keep the low starting invert, use {} instead of the commands below. These levels would change after running all commands below.\n{}\n{}",
-            self.naam, keep.join(tr(" of ", " or ")), pipes.join("\n"), commands.join("\n")
+            "In {} sluit de BOB nog aan op een te verwijderen leiding. De getekende hoogten zijn behouden.\nLage begin-BOB vastleggen per leiding\n{}\nOf opnieuw leggen. Na alle onderstaande opdrachten zouden deze hoogten veranderen.\n{}\n{}",
+            "In {}, the starting invert still matches a pipe marked for removal. The drawn levels were kept.\nKeep the low starting invert for each pipe\n{}\nOr lay the pipes again. These levels would change after running all commands below.\n{}\n{}",
+            self.naam, keep.join("\n"), pipes.join("\n"), commands.join("\n")
         ))
     }
 
