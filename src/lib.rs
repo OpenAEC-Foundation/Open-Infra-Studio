@@ -567,12 +567,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
             let doc = bridge::snapshot()?;
-            let opt = nlcs_check::Options { unit_factor: t.unit_factor, scale: basisdata::NlcsOptions::for_map().scale, ..Default::default() };
             match verb.as_str() {
-                "GIS_NLCS_REPAIR" => {
-                    let r = nlcs_check::check(&doc, &opt);
-                    nlcs_check::repair(&doc, &r.repairs())
-                }
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
                     let path = bridge::beside_drawing(lang::tr("hoeveelheden.csv", "quantities.csv"));
@@ -584,7 +579,13 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
+                    let bgt = doc.entities().filter(|e| object_data::value(e, "bron") == Some("BGT") && !bijwerken::is_retired(e));
+                    let scale = basisdata::bgt_scale(bgt, t.unit_factor).unwrap_or_else(|| basisdata::NlcsOptions::for_map().scale);
+                    let opt = nlcs_check::Options { unit_factor: t.unit_factor, scale, ..Default::default() };
                     let r = nlcs_check::check(&doc, &opt);
+                    if verb == "GIS_NLCS_REPAIR" {
+                        return nlcs_check::repair(&doc, &r.repairs());
+                    }
                     let path = bridge::beside_drawing(lang::tr("nlcs-controle.md", "nlcs-check.md"));
                     let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     let path = path.display();

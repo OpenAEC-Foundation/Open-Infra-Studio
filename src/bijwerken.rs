@@ -43,7 +43,7 @@ fn entity_points(e: &EntityType) -> Vec<[f64; 2]> {
     }
 }
 
-fn is_retired(e: &EntityType) -> bool {
+pub(crate) fn is_retired(e: &EntityType) -> bool {
     ["OI-BGT-VERVALLEN", "OI-BGT-REMOVED"].iter().any(|layer| e.common().layer.eq_ignore_ascii_case(layer))
 }
 
@@ -126,6 +126,9 @@ fn update_drawing(
     }
     let imported = Imported::of(basisdata::BGT_GROUP)?;
     drawn.values_mut().for_each(|d| d.judge(&imported));
+    let existing = drawn.values().filter(|d| !d.by_hand && !d.retired()).flat_map(|d| &d.pieces);
+    let scale = basisdata::bgt_scale(existing, f).unwrap_or(opt.scale);
+    let opt = &NlcsOptions { scale, ..opt.clone() };
     let collections: HashSet<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect();
     let cols: Vec<&str> = collections.iter().map(String::as_str).collect();
     let fresh = fetch(&cols)?;
@@ -192,7 +195,7 @@ fn update_drawing(
                 let (block, scale) = symbol(&feat.props);
                 let as_drawn: HashSet<u64> = [&shape, &within_area(area)].into_iter()
                     .flat_map(|(lines, points)| emit::polylines(lines, "", 1.0, None).into_iter()
-                        .chain(emit::markers(points, "", opt.paper(0.5, f), None))
+                        .chain(emit::markers(points, "", opt.paper(basisdata::LEGACY_MARKER_MM, f), None))
                         .chain(points.iter().map(|&p| emit::symbol(p, block, scale, "", None))))
                     .map(|e| bridge::geometry_print(&e)).collect();
                 let before: HashSet<u64> = d.pieces.iter().filter_map(|e| imported.as_drawn(e.common().handle)).map(|was| was.print).collect();

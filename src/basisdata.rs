@@ -172,7 +172,7 @@ pub fn bgt_place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions
     let drawn = bgt_draw(site, data, opt, &HashMap::new())?;
     let delivery = opt.delivery(site.drawing_rect(target()?.unit_factor), bgt_asked(data, opt), crs::position("EPSG:28992", &site.crs));
     let (refreshed, layers) = drawn.batch.refresh(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), &delivery)?;
-    Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped)))
+    Ok(refreshed.tell(bgt_summary(data, refreshed.in_drawing(), layers, drawn.unmapped, opt.scale)))
 }
 
 fn bgt_asked(data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Vec<String> {
@@ -183,9 +183,9 @@ const BGT_LABEL: &str = "BGT (NLCS)";
 pub(crate) const BGT_GROUP: &str = "BGT";
 const BGT_CREDIT: &str = "BGT (PDOK, CC0)";
 
-fn bgt_summary(data: &[(String, Vec<Feature>)], elements: usize, layers: usize, unmapped: usize) -> String {
+fn bgt_summary(data: &[(String, Vec<Feature>)], elements: usize, layers: usize, unmapped: usize, scale: f64) -> String {
     let total: usize = data.iter().map(|(_, v)| v.len()).sum();
-    let mut msg = crate::lang::tr_format!("BGT: {total} objecten → {elements} elementen op {layers} NLCS-lagen.", "BGT: {total} objects → {elements} entities on {layers} NLCS layers.");
+    let mut msg = crate::lang::tr_format!("BGT: {total} objecten → {elements} elementen op {layers} NLCS-lagen, schaal 1:{scale}.", "BGT: {total} objects → {elements} entities on {layers} NLCS layers at 1:{scale}.");
     if unmapped > 0 {
         msg.push_str(&crate::lang::tr_format!(" {unmapped} zonder NLCS-object overgeslagen.", " {unmapped} without an NLCS object skipped."));
     }
@@ -213,7 +213,7 @@ pub(crate) fn bgt_place_with(
     } else {
         batch.write_with(BGT_LABEL, BGT_GROUP, BGT_CREDIT.into(), bgt_asked(data, opt), crs::position("EPSG:28992", &site.crs), |layers| finish(layers, &prepared))?
     };
-    Ok(written.tell(bgt_summary(data, written.in_drawing(), layers, unmapped)))
+    Ok(written.tell(bgt_summary(data, written.in_drawing(), layers, unmapped, opt.scale)))
 }
 
 pub(crate) fn ensure_label_styles(entities: &[EntityType]) -> Result<(), String> {
@@ -247,8 +247,33 @@ const POINT_WITHOUT_SYMBOL: &str = "OI_SYMBOOL_KRUIS";
 
 pub(crate) fn bgt_symbol(id: Option<u32>, opt: &NlcsOptions, f: f64) -> (&'static str, f64) {
     let name = id.and_then(nlcs::bgt_block).unwrap_or(POINT_WITHOUT_SYMBOL);
-    let scale = if name.ends_with("-SO") || name == POINT_WITHOUT_SYMBOL { opt.paper(1.0, f) } else { f };
+    let scale = if paper_symbol(name) { opt.paper(1.0, f) } else { f };
     (name, scale)
+}
+
+fn paper_symbol(name: &str) -> bool {
+    name.ends_with("-SO") || name == POINT_WITHOUT_SYMBOL
+}
+
+pub(crate) fn bgt_scale<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f64) -> Option<f64> {
+    let mut counts = [0usize; MAP_SCALES.len()];
+    for e in entities {
+        let scale = match e {
+            EntityType::Text(t) => {
+                let style = t.style.strip_prefix("NLCS-ISO-M").and_then(|s| s.split_once("-T")).and_then(|(scale, _)| scale.parse::<f64>().ok());
+                let mm = if crate::object_data::value(e, "objecttype") == Some(STREET_NAMES) { STREET_NAME_MM } else { HOUSE_NUMBER_MM };
+                style.unwrap_or(t.height * 1000.0 / (mm * f))
+            }
+            EntityType::Insert(i) if paper_symbol(&i.block_name) => i.x_scale() * 1000.0 / f,
+            EntityType::Circle(c) => c.radius * 1000.0 / (LEGACY_MARKER_MM * f),
+            EntityType::LwPolyline(l) => l.common.linetype_scale * 1000.0 / f,
+            _ => continue,
+        };
+        if let Some(index) = MAP_SCALES.iter().position(|s| (s - scale).abs() < 0.01) {
+            counts[index] += 1;
+        }
+    }
+    MAP_SCALES.into_iter().zip(counts).filter(|(_, n)| *n > 0).max_by_key(|(_, n)| *n).map(|(scale, _)| scale)
 }
 
 pub(crate) fn is_bgt_symbol(name: &str) -> bool {
@@ -291,6 +316,8 @@ pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
 }
 
 pub(crate) const STREET_NAMES: &str = "openbareruimtelabel";
+pub(crate) const LEGACY_MARKER_MM: f64 = 0.5;
+const HOUSE_NUMBER_MM: f64 = 1.8;
 const STREET_NAME_MM: f64 = 2.5;
 const WIDTH_OF_A_LETTER: f64 = 0.6;
 
@@ -348,7 +375,7 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                 }
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
                 let street = collection == STREET_NAMES;
-                let mm = if street || opt.status == Status::N { STREET_NAME_MM } else { 1.8 };
+                let mm = if street || opt.status == Status::N { STREET_NAME_MM } else { HOUSE_NUMBER_MM };
                 let code = format!("{:.0}", mm * 10.0);
                 let mut spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
                 spec.name.push_str(&code);
