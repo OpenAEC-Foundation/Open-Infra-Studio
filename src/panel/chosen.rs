@@ -249,7 +249,7 @@ fn rows_of(kind: &Kind, records: &[&Record], given: &dyn Fn(&str) -> bool) -> Ve
     let mut columns = BTreeMap::new();
     for record in records {
         for (name, value) in record.source_columns() {
-            columns.entry(name).or_insert_with(Vec::new).push(record::source_text(value));
+            columns.entry(name).or_insert_with(Vec::new).push(record::source_label(name, value));
         }
     }
     for (name, values) in columns {

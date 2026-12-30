@@ -447,6 +447,8 @@ pub(crate) fn source_columns(form: &Form, layer: &str, feature: &Json) -> serde_
 pub(crate) fn origin_details(form: &Form, layer: &str, feature: &Json) -> serde_json::Map<String, Json> {
     let columns = source_columns(form, layer, feature);
     let mut more = serde_json::Map::new();
+    let dates = columns.iter().filter_map(|(k, v)| Some((k.clone(), Json::String(record::source_date(k, v)?)))).collect::<serde_json::Map<_, _>>();
+    if !dates.is_empty() { more.insert("column_dates".into(), Json::Object(dates)); }
     if !columns.is_empty() { more.insert("columns".into(), Json::Object(columns)); }
     more
 }

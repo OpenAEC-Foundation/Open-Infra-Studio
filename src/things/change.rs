@@ -672,7 +672,7 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
         lines.push(format!("{}: {}", property_word(kind.as_ref(), name), each(values)));
     }
     let columns: serde_json::Map<_, _> = t.record.iter().flat_map(Record::source_columns).map(|(k, v)| (k.clone(), v.clone())).collect();
-    lines.extend(columns.iter().map(|(key, value)| format!("{} · {key} = {}", tr("Bron", "Source"), record::source_text(value))));
+    lines.extend(columns.iter().map(|(key, value)| format!("{} · {key} = {}", tr("Bron", "Source"), record::source_label(key, value))));
     lines.extend(conflicts.iter().map(|c| format!("{}: {}", tr("hoogtes spreken elkaar tegen", "levels contradict each other"), c.says())));
     for s in &steps {
         lines.push(format!("{} {} · {}", tr("wijziging", "change"), s.change, s.when).to_string() + " · " + &s.says);

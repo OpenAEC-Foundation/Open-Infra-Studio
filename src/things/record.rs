@@ -126,6 +126,17 @@ pub enum Cell {
     Text(String),
 }
 
+pub(crate) fn source_date(field: &str, value: &Json) -> Option<String> {
+    let count = value.as_f64()?;
+    if !super::kinds::tokens(field).iter().any(|w| matches!(w.as_str(), "date" | "datum" | "timestamp")) { return None; }
+    super::moment::since_1970(count, &super::moment::DateFrom::EpochMs, false)
+}
+
+pub(crate) fn source_label(field: &str, value: &Json) -> String {
+    if crate::sources::meaning::blank(value) { return tr("onbekend", "unknown").into(); }
+    source_date(field, value).map_or_else(|| source_text(value), |date| format!("{date} ({value})"))
+}
+
 pub fn source_text(value: &Json) -> String {
     match value {
         Json::Null => tr("leeg", "empty").into(),
