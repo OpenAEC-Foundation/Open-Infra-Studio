@@ -227,6 +227,13 @@ fn unreadable(head: &[u8], json: Option<&Json>) -> Option<&'static str> {
             || start.contains("create table") && (start.contains("addgeometrycolumn(") || start.contains(" geometry(") || start.contains("public.geometry("))
     };
     Some(match head {
+        [b'A', b'C', b'1', b'0', b'0'..=b'9', b'0'..=b'9', ..] => "DWG",
+        _ if start.starts_with("autocad binary dxf") || start.trim_start_matches('\u{feff}').lines().map(str::trim).skip_while(|line| line.is_empty()).take(2).eq(["0", "section"]) => "DXF",
+        _ if start.trim_start().starts_with("iso-10303-21;") && start.contains("ifc") => "IFC",
+        _ if head.starts_with(b"\x89PNG\r\n\x1a\n") => "PNG",
+        [0xff, 0xd8, 0xff, ..] => "JPEG",
+        _ if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") => "GIF",
+        _ if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP".as_slice()) => "WebP",
         [b'f', b'g', b'b', _, b'f', b'g', b'b', _, ..] => "FlatGeobuf",
         _ if head.starts_with(b"PGDMP") || dump() => tr("een PostgreSQL/PostGIS-dump", "a PostgreSQL/PostGIS dump"),
         [b'R', b'a', b'r', b'!', ..] => tr("een RAR-archief", "a RAR archive"),
@@ -238,10 +245,16 @@ fn unreadable(head: &[u8], json: Option<&Json>) -> Option<&'static str> {
 }
 
 pub(in crate::sources) fn refusal(what: &str) -> String {
+    if matches!(what, "DWG" | "DXF") {
+        return tr_format!("Dit is een {what}-tekening. Open deze rechtstreeks in Open CAD Studio.", "This is a {what} drawing. Open it directly in Open CAD Studio.");
+    }
     tr_format!("Gevonden: {what}. Dit formaat kunnen we niet lezen. Zoek bij dezelfde leverancier naar GeoPackage, GeoJSON of een shapefile in een zipbestand.", "Found {what}. We cannot read this format. Look for GeoPackage, GeoJSON or a zipped shapefile from the same supplier.")
 }
 
 pub(in crate::sources) fn unsupported(head: &[u8], json: Option<&Json>) -> Option<String> {
+    if head.is_empty() {
+        return Some(tr("Het bestand is leeg. Kies een bestand met gegevens.", "The file is empty. Choose a file containing data.").into());
+    }
     unreadable(head, json).map(refusal)
 }
 

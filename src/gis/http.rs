@@ -1193,7 +1193,8 @@ pub fn without_the_signature(url: &str) -> String {
         let plain = name.to_ascii_lowercase();
         !signing.contains(name) && !["x-amz-", "x-goog-"].iter().any(|start| plain.starts_with(start)) && plain != "expires" && !(signing.contains("sig") && HOW_LONG_AZURE_LETS_IN.contains(&plain.as_str()))
     };
-    std::iter::once(path).chain(query.split('&').filter(lasts)).collect::<Vec<_>>().join("&")
+    let kept = query.split('&').filter(lasts).collect::<Vec<_>>().join("&");
+    if kept.is_empty() { path.to_owned() } else { format!("{path}?{kept}") }
 }
 
 pub fn origin(url: &str) -> Option<String> {

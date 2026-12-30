@@ -220,7 +220,7 @@ fn on_this_computer(path: PathBuf) -> Found {
         let (url, layer) = techniques::find(technique).ok()?.recognise(&name, answer)?;
         Some(Spot { technique, url, layer, own: Some(path.clone()), ..Spot::default() })
     });
-    spot.map_or_else(|| Found::NotRecognised(name), Found::Recognised)
+    spot.map_or_else(|| Found::Elsewhere(format!("{name} · {}", tr("Onbekend bestandsformaat. Kies bijvoorbeeld GeoPackage, GeoJSON of een shapefile in een zipbestand.", "Unknown file format. Choose a GeoPackage, GeoJSON or a zipped shapefile."))), Found::Recognised)
 }
 
 pub fn recognise(caller: &Caller, text: &str) -> Found {
@@ -236,7 +236,7 @@ pub fn recognise(caller: &Caller, text: &str) -> Found {
     }
     let spots: Vec<Spot> = addresses.iter().filter_map(|a| known(a, None)).map(with_layer).collect();
     match (addresses.as_slice(), spots.len()) {
-        ([], _) => return Found::NotRecognised(tr("geen webadres, en geen bestand op deze computer (geef dan het hele pad)", "no web address, and no file on this computer (for a file, give the whole path)").into()),
+        ([], _) => return Found::Elsewhere(tr("Geen webadres of bestand gevonden. Geef voor een bestand het volledige pad.", "No web address or file found. For a file, give the full path.").into()),
         (_, 1) => {
             let spot = spots.into_iter().next().unwrap();
             return Found::Recognised(catalogue_behind(caller, text, &spot).map_or(spot, Spot::from));
@@ -343,9 +343,10 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
             }
         }
         let safe = |url: &str| {
-            let query = url.split_once('?').map_or("", |(_, query)| query);
-            caller.to_be_kept(url) == url && http::without_the_signature(url) == url
-                && !query.split('&').any(|pair| matches!(pair.split('=').next().unwrap_or("").to_ascii_lowercase().as_str(), "key" | "api_key" | "apikey"))
+            let plain = decoded(url);
+            let query = plain.split_once('?').map_or("", |(_, query)| query);
+            caller.to_be_kept(url) == url && http::without_the_signature(&plain) == plain
+                && !query.split('&').any(|pair| matches!(pair.split('=').next().unwrap_or("").to_ascii_lowercase().as_str(), "key" | "api_key" | "apikey" | "api-key" | "password" | "secret"))
         };
         let links = clean(&whole.replace("&amp;", "&")).0;
         let linked: Vec<Spot> = links.iter().filter(|link| !describes_the_standard(link) && safe(link)).filter_map(|a| known(a, None)).collect();

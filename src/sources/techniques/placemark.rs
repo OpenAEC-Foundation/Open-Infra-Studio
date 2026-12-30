@@ -12,6 +12,7 @@ struct Table {
     row: Option<Vec<String>>,
     in_cell: bool,
     rows: Vec<(String, String)>,
+    description: String,
     invalid: bool,
 }
 
@@ -24,16 +25,18 @@ impl Table {
                 let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
                 self.rows.push((plain(key), plain(value)));
             }
-            [] | [_] => {}
+            [title] => self.text(title),
+            [] => {}
             _ => self.invalid = true,
         }
+        self.description.push(' ');
     }
 
     fn text(&mut self, text: &str) {
-        if self.in_cell {
-            if let Some(cell) = self.row.as_mut().and_then(|row| row.last_mut()) {
-                cell.push_str(text);
-            }
+        if let Some(cell) = self.row.as_mut().filter(|_| self.in_cell).and_then(|row| row.last_mut()) {
+            cell.push_str(text);
+        } else {
+            self.description.push_str(text);
         }
     }
 }
@@ -51,11 +54,12 @@ impl TokenSink for Description {
                 let start = tag.kind == StartTag;
                 match &*tag.name {
                     "table" if start => {
-                        table.row = None;
-                        table.in_cell = false;
+                        table.finish_row();
+                        table.description.push(' ');
                         table.depth += 1;
                     }
                     "script" | "style" | "iframe" | "form" => table.invalid = true,
+                    "br" | "p" | "div" | "li" | "caption" => table.text(" "),
                     _ if table.depth == 0 => {}
                     "table" => {
                         table.finish_row();
@@ -71,7 +75,6 @@ impl TokenSink for Description {
                             row.push(String::new());
                         }
                     }
-                    "br" => table.text(" "),
                     _ => {}
                 }
             }
@@ -100,11 +103,17 @@ pub(super) fn expand(properties: &mut Map<String, Value>) {
     if table.rows.iter().any(|(key, _)| !seen.insert(key.to_lowercase())) {
         return;
     }
-    properties.remove("description");
+    let description = table.description.split_whitespace().collect::<Vec<_>>().join(" ");
+    if description.is_empty() {
+        properties.remove("description");
+    } else {
+        properties.insert("description".into(), Value::String(description));
+    }
     let existing: BTreeSet<_> = properties.keys().map(|name| name.to_lowercase()).collect();
     for (name, value) in table.rows {
-        if !existing.contains(&name.to_lowercase()) && !columns::private(&Field { name: name.clone(), ..Field::default() }) {
-            properties.insert(name, Value::String(value));
+        if !existing.contains(&name.to_lowercase()) {
+            let private = columns::private(&Field { name: name.clone(), ..Field::default() });
+            properties.insert(name, if private { Value::Null } else { Value::String(value) });
         }
     }
 }
