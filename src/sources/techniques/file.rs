@@ -16,7 +16,7 @@ use crate::gis::globe;
 use crate::gis::http::{self, Standing};
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, Part, Server, Session, Short, Tally, Technique, ToldTwice, flat};
 use crate::sources::form::{AxisOrder, Filter, OWN_ID};
 use crate::sources::find::{is_not_there_yet, Finder, Found, Patience};
@@ -214,16 +214,35 @@ pub(super) fn grid_in_words(head: &[u8]) -> Option<&'static str> {
     lines.all(|line| super::cog::point(line).is_some()).then_some("xyz")
 }
 
-fn unreadable(head: &[u8]) -> Option<String> {
-    let lower = String::from_utf8_lossy(&head[..head.len().min(512)]).to_ascii_lowercase();
-    let what = match head {
+fn vector_tiles(json: &Json) -> bool {
+    let Some(tiles) = json["tiles"].as_array() else { return false };
+    json["vector_layers"].is_array() || matches!(json["format"].as_str(), Some("pbf" | "mvt"))
+        || tiles.iter().filter_map(Json::as_str).any(|url| matches!(suffix(&path_of(url)).as_deref(), Some("pbf" | "mvt")))
+}
+
+fn unreadable(head: &[u8], json: Option<&Json>) -> Option<&'static str> {
+    let start = String::from_utf8_lossy(&head[..head.len().min(HEAD)]).to_ascii_lowercase();
+    let dump = || {
+        start.lines().any(|line| line.trim() == "-- postgresql database dump")
+            || start.contains("create table") && (start.contains("addgeometrycolumn(") || start.contains(" geometry(") || start.contains("public.geometry("))
+    };
+    Some(match head {
+        [b'f', b'g', b'b', _, b'f', b'g', b'b', _, ..] => "FlatGeobuf",
+        _ if head.starts_with(b"PGDMP") || dump() => tr("een PostgreSQL/PostGIS-dump", "a PostgreSQL/PostGIS dump"),
         [b'R', b'a', b'r', b'!', ..] => tr("een RAR-archief", "a RAR archive"),
         [b'7', b'z', 0xbc, 0xaf, ..] => tr("een 7z-archief", "a 7z archive"),
         [b'%', b'P', b'D', b'F', ..] => tr("een PDF", "a PDF"),
-        _ if lower.contains("<html") || lower.contains("<!doctype html") => tr("een webpagina", "a web page"),
+        _ if start.trim_start().starts_with('{') && json.map_or_else(|| serde_json::from_slice(head).is_ok_and(|j| vector_tiles(&j)), vector_tiles) => tr("vectortegels (TileJSON)", "vector tiles (TileJSON)"),
         _ => return None,
-    };
-    Some(what.to_owned())
+    })
+}
+
+pub(in crate::sources) fn refusal(what: &str) -> String {
+    tr_format!("Gevonden: {what}. Dit formaat kunnen we niet lezen. Zoek bij dezelfde leverancier naar GeoPackage, GeoJSON of een shapefile in een zipbestand.", "Found {what}. We cannot read this format. Look for GeoPackage, GeoJSON or a zipped shapefile from the same supplier.")
+}
+
+pub(in crate::sources) fn unsupported(head: &[u8], json: Option<&Json>) -> Option<String> {
+    unreadable(head, json).map(refusal)
 }
 
 pub(crate) fn short(text: &str) -> String {
@@ -383,12 +402,16 @@ pub(super) fn copy(server: &Server, url: &str) -> Result<Copy, Fault> {
         read = head_of(&mut head);
     }
     let named = ending_named(&got.from, &url, packed);
-    let kind = match (sniffed(&head[..read]), named, unreadable(&head[..read])) {
-        (Some("zip"), Some(named), _) if named == "kmz" => named,
-        (Some(found), _, _) => found.to_owned(),
-        (None, _, Some(what)) => return Err(format!("{} · {} {what}{}", file_name(&url), tr("het bestand is", "the file is"), tr("; dat lezen we niet.", ", which we do not read.")).into()),
-        (None, Some(named), None) => named,
-        (None, None, None) => grid_in_words(&head[..read]).map(str::to_owned).ok_or_else(|| format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read")))?,
+    let head = &head[..read];
+    if let Some(why) = unsupported(head, None) {
+        return Err(format!("{} · {why}", file_name(&url)).into());
+    }
+    let kind = match (sniffed(head), named) {
+        (Some("zip"), Some(named)) if named == "kmz" => named,
+        (Some(found), _) => found.to_owned(),
+        (None, _) if crate::gis::web::is_page(&String::from_utf8_lossy(head)) => return Err(refusal(tr("een webpagina", "a web page")).into()),
+        (None, Some(named)) => named,
+        (None, None) => grid_in_words(head).map(str::to_owned).ok_or_else(|| format!("{} · {}", file_name(&url), tr("geen bestand dat we kunnen lezen", "not a file we can read")))?,
     };
     let companions = beside_it(&kind, known.as_ref())?;
     if let Some(old) = known {
@@ -472,14 +495,25 @@ fn layers(server: &Server, copy: &Copy) -> Result<(Vec<Layer>, String), Fault> {
             let root = unpacked(server, copy)?;
             let mut members = Vec::new();
             walk(&root, &root, &mut members);
-            for member in members {
+            for member in &members {
                 let name = member.to_string_lossy().replace('\\', "/");
-                let path = root.join(&member);
+                let path = root.join(member);
                 let ext = kind_of(&path);
                 if READABLE.contains(&ext.as_str()) {
                     add(name, path, &mut found)?;
                 } else if SAID.contains(&ext.as_str()) && std::fs::metadata(&path).is_ok_and(|m| m.len() < 256 * 1024) {
                     said.push(http::decode_text(std::fs::read(&path).unwrap_or_default()));
+                }
+            }
+            if found.is_empty() {
+                let mut head = [0; HEAD];
+                let types = members.iter().take(32).filter_map(|member| {
+                    let n = std::fs::File::open(root.join(member)).ok()?.read(&mut head).ok()?;
+                    unreadable(&head[..n], None)
+                }).collect::<std::collections::BTreeSet<_>>();
+                if !types.is_empty() {
+                    let what = types.into_iter().collect::<Vec<_>>().join(", ");
+                    return Err(format!("{} · {}", file_name(&copy.about.url), refusal(&what)).into());
                 }
             }
         }
@@ -779,13 +813,18 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None })
         }
         _ => {
-            let data = match ext.as_str() {
+            let mut data = match ext.as_str() {
                 "kmz" => files::kmz(&layer.path)?,
                 "kml" => files::kml(&whole(&layer.path, size)?)?,
                 "gpx" => files::gpx(&whole(&layer.path, size)?)?,
                 "csv" => files::csv_preferring(&whole(&layer.path, size)?, form_crs.is_some_and(|c| !crs::is_geographic(c)), server.form.csv_columns.as_ref())?,
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
+            if matches!(ext.as_str(), "kml" | "kmz") {
+                for feature in &mut data.features {
+                    super::placemark::expand(&mut feature.props);
+                }
+            }
             let crs = data.crs.clone().or(data.source_crs.clone());
             let unread = data.skipped.saturating_sub(data.without_place.len()) as u64;
             let without_place = data.without_place.into_iter().map(|row| json!({"type": "Feature", "properties": row, "geometry": null}));

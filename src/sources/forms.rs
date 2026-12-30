@@ -20,7 +20,7 @@ use crate::sources::recognise::{self, Found};
 use crate::sources::rounded::{self, Rounded};
 use crate::sources::strict::Judged;
 use crate::sources::{apart, beyond, catalogue, draft, form_file, ground_draft, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
-use crate::things::kinds::{Kind, Kinds, ValueType};
+use crate::things::kinds::{everyday, tokens, Kind, Kinds, ValueType};
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
 
@@ -1372,12 +1372,31 @@ fn pictures_help() -> Json {
     })
 }
 
+fn kind_named<'a>(kinds: &'a Kinds, name: &str) -> Option<&'a Kind> {
+    if let Some(kind) = kinds.get(name) {
+        return Some(kind);
+    }
+    let wanted = tokens(name).concat();
+    if wanted.is_empty() || name.contains('@') {
+        return None;
+    }
+    let same = |word: &str| tokens(word).concat() == wanted;
+    let ids = kinds.ids();
+    let mut matching = ids.iter().filter_map(|id| kinds.get(id)).filter(|kind| {
+        same(&kind.kind) || ["en", "nl"].iter().any(|&language| {
+            kind.name.get(language).is_some_and(|word| same(word)) || everyday(&kind.kind, language).any(same)
+        })
+    });
+    let kind = matching.next()?;
+    matching.next().is_none().then_some(kind)
+}
+
 fn about_kind(named: &str) -> Result<Json, Failed> {
     if matches!(named.to_ascii_lowercase().as_str(), "image" | "aerial" | "map") {
         return Ok(pictures_help());
     }
     let kinds = store::kinds();
-    match kinds.get(named) {
+    match kind_named(&kinds, named) {
         _ if named.eq_ignore_ascii_case("new") || named.eq_ignore_ascii_case("nieuw") => kind_help::written_as().map_err(failed),
         Some(kind) => Ok(kind_help::one(kind)),
         None => Err(failed(format!("KIND={named} · {} {}", tr("new voor een ingevuld voorbeeld van een eigen soort, of één van", "new for a filled-in example of a kind of your own, or one of"), kinds.ids().join(", ")))),
@@ -1979,8 +1998,9 @@ fn kind_asked(args: &Args, spot: &recognise::Spot) -> Result<(Kind, String), Fai
         let id = kind.id();
         return Ok((kind, id));
     }
-    let kind = kinds.get(name).cloned().ok_or_else(|| failed(format!("KIND={name} · {}, {}", one_of(), tr("of het bestand van een eigen soort", "or the file of a kind of your own"))))?;
-    Ok((kind, name.to_owned()))
+    let kind = kind_named(&kinds, name).cloned().ok_or_else(|| failed(format!("KIND={name} · {}, {}", one_of(), tr("of het bestand van een eigen soort", "or the file of a kind of your own"))))?;
+    let canonical = if name.contains('@') { name.to_owned() } else { kind.kind.clone() };
+    Ok((kind, canonical))
 }
 
 fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
@@ -2280,6 +2300,7 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
     let text = |key: &str| data[key].as_str().unwrap_or("").to_owned();
     let count = |key: &str| data[key].as_array().map_or(0, Vec::len);
     match verb {
+        _ if data["written"].is_object() && data["kind"].is_string() => format!("KIND={} · {}", text("kind"), data["written"]["name"][draft::language()].as_str().unwrap_or_default()),
         "GIS_FORM_FIND" if data["portal"].is_string() => format!("{} {} · {} {}, {} {}", tr("Een portaal:", "A portal:"), text("portal"), data["matched"].as_u64().map_or("?".to_owned(), |n| n.to_string()), tr("gevonden", "found"), count("entries"), tr("getoond", "listed")),
         "GIS_FORM_FIND" => format!("{} · {} {}, {} {}", text("technique"), data["layers_offered"], tr("lagen", "layers"), count("layers"), tr("getoond", "listed")),
         "GIS_FORM_DRAFT" | "GIS_FORM_SAVE" if data["personal"] == true && data["questions"].is_array() => {
@@ -2360,6 +2381,25 @@ fn answer(outcome: Result<Json, Failed>, says: &str) {
     }
 }
 
+fn reading_source<T>(read: impl FnOnce() -> T) -> T {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+
+    let Some(target) = crate::bridge::target() else { return read() };
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        let (done, wait) = channel::<()>();
+        scope.spawn(move || {
+            while let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(Duration::from_secs(5)) {
+                target.post_info(&format!("{} · {} s…", tr("Bron lezen", "Reading source"), started.elapsed().as_secs()));
+            }
+        });
+        let result = read();
+        drop(done);
+        result
+    })
+}
+
 pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
     let (verb, rest) = cmd.split_once(char::is_whitespace).unwrap_or((cmd, ""));
     let verb = verb.to_ascii_uppercase();
@@ -2381,10 +2421,10 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
                 let closed = crate::bridge::works_for_a_closed_drawing;
                 let outcome = match verb.as_str() {
                     "GIS_FORM_FIND" => match args.str("ADDRESS") {
-                        Some(address) => find(address, args.str("SEARCH"), here, by_a_person),
+                        Some(address) => reading_source(|| find(address, args.str("SEARCH"), here, by_a_person)),
                         None => Err(failed("ADDRESS=…")),
                     },
-                    "GIS_FORM_DRAFT" => draft_form(&args, here, by_a_person, &closed),
+                    "GIS_FORM_DRAFT" => reading_source(|| draft_form(&args, here, by_a_person, &closed)),
                     "GIS_FORM_CHECK" => match (args.str("FORM"), args.str("BY").filter(|b| !b.trim().is_empty())) {
                         (Some(reference), Some(by)) => check(reference, by, args.str("VALUES"), &closed),
                         _ => Err(failed(tr("FORM=<id of bestand> BY=<wie controleert>", "FORM=<id or file> BY=<who checks>"))),

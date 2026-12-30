@@ -44,7 +44,23 @@ impl Page {
     }
 }
 
+fn file_argument(script: &str) -> Option<String> {
+    let (_, args) = script.split_once('(')?;
+    args.split(',').filter_map(|arg| {
+        let arg = arg.trim();
+        let quote = arg.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+        let (value, rest) = arg[1..].split_once(quote)?;
+        let value = value.trim();
+        if !(rest.trim().is_empty() || rest.trim().starts_with(')')) || value.contains(['\\', '{', '}']) {
+            return None;
+        }
+        let path = value.split(['?', '#']).next()?;
+        (path.contains('/') && path.rsplit('/').next()?.contains('.')).then(|| value.to_owned())
+    }).next()
+}
+
 struct Anchors {
+    buttons: bool,
     page: RefCell<Page>,
 }
 
@@ -66,7 +82,13 @@ impl TokenSink for Anchors {
                 }
                 "a" if tag.kind == StartTag => {
                     page.finish();
-                    page.href = tag.attrs.iter().find(|attr| &*attr.name.local == "href").map(|attr| attr.value.trim().to_owned()).filter(|s| !s.is_empty() && !s.starts_with('#'));
+                    page.href = if self.buttons {
+                        tag.attrs.iter().filter(|attr| matches!(&*attr.name.local, "onclick" | "href"))
+                            .filter(|attr| &*attr.name.local == "onclick" || attr.value.trim().to_ascii_lowercase().starts_with("javascript:"))
+                            .find_map(|attr| file_argument(&attr.value))
+                    } else {
+                        tag.attrs.iter().find(|attr| &*attr.name.local == "href").map(|attr| attr.value.trim().to_owned()).filter(|s| !s.is_empty() && !s.starts_with('#'))
+                    };
                     page.inside = true;
                 }
                 "a" => page.inside = false,
@@ -88,11 +110,15 @@ impl TokenSink for Anchors {
 }
 
 pub(crate) fn anchors(text: &str, address: &str) -> Vec<Link> {
-    parse(text, address, false).links
+    parse(text, address, false, false).links
+}
+
+pub(crate) fn file_buttons(text: &str, address: &str) -> Vec<Link> {
+    parse(text, address, false, true).links
 }
 
 pub(crate) fn listing(text: &str, address: &str) -> String {
-    let page = parse(text, address, true);
+    let page = parse(text, address, true, false);
     let mut list = page.unlinked.unwrap_or_default();
     for link in page.links {
         list.push_str(&link.href);
@@ -101,11 +127,11 @@ pub(crate) fn listing(text: &str, address: &str) -> String {
     list
 }
 
-fn parse(text: &str, address: &str, listing: bool) -> Page {
+fn parse(text: &str, address: &str, listing: bool, buttons: bool) -> Page {
     let input = BufferQueue::default();
     input.push_back(text.into());
     let page = Page { unlinked: listing.then(String::new), ..Default::default() };
-    let tokenizer = Tokenizer::new(Anchors { page: RefCell::new(page) }, Default::default());
+    let tokenizer = Tokenizer::new(Anchors { buttons, page: RefCell::new(page) }, Default::default());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let mut page = tokenizer.sink.page.into_inner();

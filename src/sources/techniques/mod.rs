@@ -19,6 +19,7 @@ mod listing;
 pub(crate) mod located;
 pub use listing::folder as folder_of;
 mod pages;
+mod placemark;
 mod ranges;
 pub(crate) mod geotiff;
 mod zipped;

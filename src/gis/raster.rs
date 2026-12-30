@@ -658,7 +658,7 @@ fn import_wms_mosaic(
         let WmsRequest { bbox: request_bbox, size: [width, height], .. } = requests.of(tile);
         let url = get_map_url(caps, &layer.name, identifier, request_bbox, width, height, &opt.format);
         let fetch = || fetch_wms_tile(caller, &url, width, height, photo || requests.pdok_orthophoto);
-        fetch().or_else(|_| fetch())
+        fetch().or_else(|error| if caller.may_retry() { fetch() } else { Err(error) })
     }, |(part, tile), raster| {
         if crate::things::stopping() {
             return Err(Error::from(tr("Afgebroken.", "Cancelled.")));

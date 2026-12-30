@@ -1155,6 +1155,10 @@ impl<'a> Server<'a> {
         self.gap
     }
 
+    pub(super) fn one_request(self) -> Self {
+        Server { caller: self.caller.one_request(), ..self }
+    }
+
     pub fn caller(&self) -> &http::Caller {
         &self.caller
     }
@@ -1359,7 +1363,26 @@ impl<'a> Server<'a> {
 
     pub fn download(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>) -> Result<http::Downloaded, Fault> {
         let on_disk = self.caller.reads_from_disk(url);
-        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || self.caller.download_to(url, headers, to, most.filter(|_| !on_disk), self.cancelled, &|bytes| on_disk || self.will_fetch(bytes).is_ok()))?;
+        let last = Cell::new(Instant::now());
+        let cancelled = |bytes, total: Option<u64>| {
+            if (self.cancelled)() {
+                return true;
+            }
+            if last.get().elapsed() < Duration::from_secs(5) {
+                return false;
+            }
+            last.set(Instant::now());
+            let of = total.map(|n| format!(" / {}", megabytes(n))).unwrap_or_default();
+            let text = format!("{} · {}{of}", tr("Gelezen", "Read"), megabytes(bytes));
+            match self.progress {
+                Some(tell) => tell(text),
+                None => crate::bridge::post_info(&text),
+            }
+            false
+        };
+        let got = self.asked(url, ATTEMPTS, http::Error::is_passing, || {
+            self.caller.download_to(url, headers, to, most.filter(|_| !on_disk), &cancelled, &|bytes| on_disk || self.will_fetch(bytes).is_ok())
+        })?;
         got.held_back.map_or(Ok(()), |bytes| self.will_fetch(bytes)).map(|()| got)
     }
 

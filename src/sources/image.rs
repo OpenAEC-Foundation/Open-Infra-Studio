@@ -9,7 +9,7 @@ use crate::gis::site::{envelope, Site};
 use crate::gis::tilegrid::{self, TileGrid};
 use crate::lang::{tr, tr_format};
 use crate::sources::detail::{finest_named, strips, Detail, Placed, Unit, Why};
-use crate::sources::fetch::{Area, Fault, Server};
+use crate::sources::fetch::{Area, Fault, Server, Together};
 use crate::sources::form::{Delivery, Form, Subject};
 use crate::sources::techniques;
 
@@ -347,22 +347,42 @@ pub fn lay_and_note(site: &Site, wish: Wish, progress: &dyn Fn(String)) -> Resul
     let out_dir = crate::bridge::image_dir();
     let bbox = wish.area.within(&site.crs)?;
     let within = site.cut_to(bbox)?;
-    let server = server(&form, None, &crate::things::stopping)?;
+    let together = Together::asking_once(form.layers.iter().map(|layer| &layer.name));
+    let server = server(&form, None, &crate::things::stopping)?.remembering(&together);
     let mut detail = planned(&server, &within, wish.resolution)?.confirmed(wish.large, false)?;
     progress(format!("{}: {}", form.called("en"), detail.says()));
     crate::civiel::api::note("detail", serde_json::json!(detail));
-    let resolution = site.metres_to_crs(detail.used);
-    let pictured = fetch_parts(&server, &placement, &parts(&within, resolution)?, resolution, &out_dir, progress)?;
+    let fetch = |server: &Server, used: f64| {
+        let resolution = site.metres_to_crs(used);
+        fetch_parts(server, &placement, &parts(&within, resolution)?, resolution, &out_dir, progress)
+    };
+    let mut pictured = fetch(&server, detail.used)?;
+    let caller = server.caller().clone();
+    if pictured.notes.contains(&Note::Blank) && !crate::things::stopping() {
+        let retry = server.one_request();
+        let [width, height] = within.size_in_metres();
+        let coarser = (detail.used * 4.0).max(width.max(height) / 1024.0);
+        if let Some(mut next) = planned(&retry, &within, Some(coarser)).ok().filter(|next| next.requests == 1) {
+            next.asked = detail.asked;
+            next.requests += detail.requests;
+            next.megabytes += detail.megabytes;
+            next.why = Why::FinerWasBlank;
+            progress(next.reason());
+            pictured = fetch(&retry, next.used).map_err(|why| format!("{} {why}", next.reason()))?;
+            detail = next;
+            crate::civiel::api::note("detail", serde_json::json!(detail));
+        }
+    }
     let area = Area { crs: site.crs.clone(), bbox };
     if let Some(missing) = pictured.shortfall().filter(|_| wish.whole || crate::sources::detail::image_stands(&form, wish.alternative.as_deref(), &area)) {
-        return Err(tr_format!("{}: {} Het beeld in de tekening blijft zoals het is.", "{}: {} The image in the drawing stays as it is.", form.called(crate::sources::draft::language()), missing.says()));
+        return Err(tr_format!("{}: {} {} Het beeld in de tekening blijft zoals het is.", "{}: {} {} The image in the drawing stays as it is.", form.called(crate::sources::draft::language()), detail.reason(), missing.says()));
     }
     let coarsest = pictured.images.iter().map(|i| (i.bbox[2] - i.bbox[0]) / f64::from(i.px[0])).fold(0.0, f64::max) * site.crs_unit_in_metres();
     if pictured.notes.contains(&Note::TilesMissing) && coarsest > detail.used * 1.01 {
         (detail.used, detail.why) = (coarsest, Why::FinerIsMissing);
         crate::civiel::api::note("detail", serde_json::json!(detail));
     }
-    let legends = if wish.legend { legends(server.caller(), &pictured.legends, &out_dir) } else { Vec::new() };
+    let legends = if wish.legend { legends(&caller, &pictured.legends, &out_dir) } else { Vec::new() };
     let placed = Placed {
         form: format!("{}@{}", form.id, form.revision),
         layer: None,
