@@ -466,6 +466,12 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
     };
     match property.value_type() {
         ValueType::Text if raw.as_str().is_some_and(says_unknown) => Value::Unknown(Reason::Sentinel),
+        ValueType::Text if name.ends_with("_year") && source.date == Some(DateFrom::Iso) => {
+            text(&raw).and_then(|v| moment::iso(&v)).map(|d| Value::Text(d.chars().take(4).collect())).unwrap_or(Value::Unknown(Reason::Unreadable))
+        }
+        ValueType::Text if property.tells_a_date() && source.date.is_some() => {
+            source.date.as_ref().and_then(|from| moment::since_1970(number(&raw)?, from, false)).map(Value::Text).unwrap_or(Value::Unknown(Reason::Unreadable))
+        }
         ValueType::Text if property.tells_a_date() && text(&raw).is_some_and(|said| is_no_date_at_all(&said)) => Value::Unknown(Reason::Absent),
         ValueType::Text if property.tells_a_date() => text(&raw).map(|said| Value::Text(as_a_date(&said))).unwrap_or(Value::Unknown(Reason::Unreadable)),
         ValueType::Text => text(&raw).map(Value::Text).unwrap_or(Value::Unknown(Reason::Unreadable)),
