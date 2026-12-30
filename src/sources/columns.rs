@@ -521,7 +521,6 @@ pub(super) fn intervals(codes: &[(Json, usize)]) -> Option<[Limits; 2]> {
         let normal = text.to_lowercase().replace(['–', '—'], "-");
         let number = |s: &str| {
             let digits = s.trim().trim_end_matches(|c: char| c.is_alphabetic() || c == '.').trim();
-            if digits.split_once(',').is_some_and(|(_, tail)| tail.len() == 3) { return None; }
             meaning::bare_number(&Json::from(digits))
         };
         let (lo, hi) = if let Some(end) = ["<", "under ", "less than ", "menos de ", "tot "].iter().find_map(|&p| normal.strip_prefix(p)) {
