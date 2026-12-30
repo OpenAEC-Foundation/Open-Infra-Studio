@@ -235,13 +235,13 @@ Write θ = sign(D)·α.
   F = Σ [(c'·b + max(0, W + V − u·b)·tan φ') / m_θ] / |D|,  m_θ = cos θ + sin θ·tan φ'/F
 
   It is solved by iteration from the Fellenius value until |ΔF| < 10⁻⁷. A
-  circle with m_θ < 0.2 in any slice is rejected, after Whitman, R.V. &
+  circle with m_θ < 0.2 at either edge of any slice is rejected, after Whitman, R.V. &
   Bailey, W.A. 1967, "Use of computers for slope stability analysis",
   *J. Soil Mech. Found. Div.* ASCE 93(SM4), 475–498.
 
 The symbols:
 
-- **b**: the slice width (50 slices per circle).
+- **b**: the horizontal width of one slice. Widths can differ.
 - **α**: the inclination of the slice base.
 - **c', φ'**: the strength of the unit at the base.
 - **W**: the slice weight. It counts γ above the phreatic line and γsat below
@@ -283,6 +283,18 @@ unit weights γsat − γw in each layer, with the surcharge unchanged. The
 calculation omits the separate pressure terms in that balance. Raising
 the water farther leaves the factor unchanged.
 
+### Slice boundaries
+
+The calculation puts slice edges at changes of ground slope, the edges of
+a surcharge, shorelines, bends in the water line and changes in the soil
+column. It also splits the slip arc where it crosses a soil layer boundary
+or the water line. A thin band of weak clay at the base of a slice can
+then contribute its own strength even when it occupies a very short arc.
+
+Each remaining arc is divided into equal angles, each at most one fiftieth
+of the angle of the full slip arc. This gives at least 50 slices and
+narrower slices near steep ends. The report gives the actual count.
+
 ### Search for the critical circle
 
 1. **Grid.** A grid of 21 × 15 centres:
@@ -304,7 +316,7 @@ the water farther leaves the factor unchanged.
    below the ground. This keeps out skin slips in cohesionless soil, whose
    factor tends to tan φ'/tan β.
 5. **Both directions.** Slopes facing either way are found: the sliding
-   direction follows from the sign of Σ W sin α.
+   direction follows from the sign of D, including the water moment.
 
 The search runs for the chosen method and for the other one. The report gives
 both minima and the other method's factor on the critical circle.

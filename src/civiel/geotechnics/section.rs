@@ -178,7 +178,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
             v
         }
     };
-    let sec = Section { surface: surface.clone(), columns, units: units.clone(), phreatic: stability::Water::new(&surface, phreatic.clone()), load: req.load, base: sub.base() };
+    let sec = Section::new(&surface, columns, units.clone(), phreatic.clone(), req.load, sub.base());
     progress(tf!("Kritieke cirkel zoeken ({})…", "Searching the critical circle ({})…", req.method.label()));
     let search = Search { method: req.method, min_depth: req.min_depth, ..Search::default() };
     let main = stability::search(&sec, &search).ok_or_else(|| tr("geen geldige glijcirkel gevonden (doorsnede te kort of te vlak?)", "no valid slip circle found (section too short or too flat?)").to_string())?;
@@ -278,11 +278,10 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         })
         .collect();
     out.put(&circle_l, [coloured(arc, false, &circle_l, k, red, Some(&data))]);
-    for s in &cut.slices {
-        for xx in [s.x - s.b / 2.0, s.x + s.b / 2.0] {
-            let zb = c.zc - (c.r * c.r - (xx - c.xc).powi(2)).max(0.0).sqrt();
-            out.put(&circle_l, [coloured(vec![[gx(xx), gy(zb)], [gx(xx), gy(surf_at(xx))]], false, &circle_l, k, Some((150, 40, 40)), None)]);
-        }
+    for s in cut.slices.iter().skip(1) {
+        let xx = s.x - s.b / 2.0;
+        let zb = c.zc - (c.r * c.r - (xx - c.xc).powi(2)).max(0.0).sqrt();
+        out.put(&circle_l, [coloured(vec![[gx(xx), gy(zb)], [gx(xx), gy(surf_at(xx))]], false, &circle_l, k, Some((150, 40, 40)), None)]);
     }
     let ce = [gx(c.xc), gy(c.zc)];
     out.put(&circle_l, [coloured(vec![[ce[0] - k, ce[1]], [ce[0] + k, ce[1]]], false, &circle_l, k, red, None), coloured(vec![[ce[0], ce[1] - k], [ce[0], ce[1] + k]], false, &circle_l, k, red, None)]);
