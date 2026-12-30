@@ -482,12 +482,13 @@ fn heights(site: &Site, grid: &Grid, (known, crs): (bool, &str), name: &str, gro
     let k = opt.scale / 1000.0 * f;
     let mut count = 0;
     for (level, polys) in &lines {
+        let data = crate::civiel::record(&[("hoogte", format!("{level:.3}"))]);
         for (pts, closed) in polys {
             let d: Vec<XY> = pts.iter().filter_map(|p| to(*p)).map(|q| site.to_drawing(q, f)).collect();
             if d.len() < 2 {
                 continue;
             }
-            for mut e in emit::polylines(&[(d, *closed)], &spec.name, k, None) {
+            for mut e in emit::polylines(&[(d, *closed)], &spec.name, k, Some(&data)) {
                 if let ocs_plugin_api::host::codec::EntityType::LwPolyline(l) = &mut e {
                     l.elevation = level * f;
                 }
