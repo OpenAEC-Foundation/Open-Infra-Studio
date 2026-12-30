@@ -3374,7 +3374,11 @@ impl Wijziging {
             maat: a.str("PUT").map(parse_maat).transpose()?,
             referentie: a.str("REFERENTIE").map(|s| Referentie::parse(s).ok_or(tr("REFERENTIE: AUTO, ONTWERP of AHN", "REFERENTIE: AUTO, ONTWERP or AHN"))).transpose()?,
             labels_given: a.str("LABELS").is_some(),
-            invoegen: a.points("INVOEGEN")?.and_then(|p| p.first().copied()),
+            invoegen: match a.points("INVOEGEN")?.as_deref() {
+                None => None,
+                Some([at]) => Some(*at),
+                Some(_) => return Err(tr("Geef één punt met INVOEGEN=x,y.", "Give one point with INVOEGEN=x,y.").into()),
+            },
             status,
         })
     }
@@ -3486,9 +3490,50 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
 fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     let net = &mut g.net;
-    if let Some(at) = w.invoegen.map(|p| ctx.metric(p)) {
+    let numbers = net.pipe_numbers();
+    let mut pipes: Vec<usize> = match (&w.traject, &w.leiding) {
+        (Some(route), _) => design_route(ctx, net, &g.leiding_handles, route)?,
+        (_, Some(s)) => {
+            let by_number = s.parse::<usize>().ok().and_then(|n| numbers.iter().position(|&v| v == n));
+            let found = if let Some(i) = by_number {
+                vec![i]
+            } else {
+                (0..net.leidingen.len()).filter(|&i| {
+                    net.naam_leiding(i).eq_ignore_ascii_case(s) || net.putten[net.leidingen[i].van].naam.eq_ignore_ascii_case(s)
+                }).collect()
+            };
+            if found.is_empty() {
+                return Err(t!("LEIDING: geen leiding {} in {} (gebruik van-naar, bijv. P101-P102, of het volgnummer)", "LEIDING: no pipe {} in {} (use from-to, e.g. P101-P102, or its number)", s, net.naam));
+            }
+            if found.len() > 1 {
+                let choices = found.iter().map(|&i| {
+                    let l = &net.leidingen[i];
+                    let status = drawn_status(ctx, l.bestaand, l.layer_status);
+                    format!("LEIDING={} ({} {} {} {})", numbers[i], net.naam_leiding(i), l.stelsel.code(), status.code(), l.label())
+                }).collect::<Vec<_>>().join("; ");
+                return Err(t!("LEIDING={} wijst meerdere leidingen aan. Kies één volgnummer: {}.", "LEIDING={} matches multiple pipes. Choose one number: {}.", s, choices));
+            }
+            found
+        }
+        _ => Vec::new(),
+    };
+    let sets_a_pipe = w.dn.is_some() || w.materiaal.is_some() || w.stelsel.is_some() || w.dekking.is_some() || w.verhang.is_some();
+    let put = if let Some(at) = w.invoegen.map(|p| ctx.metric(p)) {
+        if sets_a_pipe {
+            return Err(tr(
+                "Voeg de put eerst in met INVOEGEN=x,y zonder leidingeigenschappen. Wijzig daarna elk gewenst deel met LEIDING=.",
+                "Insert the manhole first with INVOEGEN=x,y without pipe properties. Then use LEIDING= to change each part you want to edit."
+            ).into());
+        }
+        if w.status.is_some() {
+            return Err(tr("Voeg eerst de put in. Geef STATUS= daarna met PUTNR=.", "Insert the manhole first. Then give STATUS= with PUTNR=.").into());
+        }
+        let selected = pipes.pop();
         let mut best: Option<(f64, usize, f64)> = None;
         for (i, l) in net.leidingen.iter().enumerate() {
+            if selected.is_some_and(|j| i != j) {
+                continue;
+            }
             let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
             let len = a.distance(b);
             if len < 1e-6 {
@@ -3500,6 +3545,9 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 best = Some((d, i, t));
             }
         }
+        if selected.is_some() && best.is_none_or(|(d, _, _)| d > 5.0) {
+            return Err(tr("Geef met INVOEGEN=x,y een punt op de gekozen leiding.", "Give a point on the selected pipe with INVOEGEN=x,y.").into());
+        }
         let (d, i, t) = best.ok_or(tr("INVOEGEN: geen leiding om een put in te zetten", "INVOEGEN: no pipe to put a manhole in"))?;
         if d > 5.0 {
             return Err(t!("INVOEGEN: de dichtstbijzijnde leiding ligt {} m verderop", "INVOEGEN: the nearest pipe is {} m away", dec(d, 1)));
@@ -3507,10 +3555,15 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let l = net.leidingen[i].clone();
         let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
         let xy = a.towards(b, t);
-        let name = w.put.clone().filter(|n| !net.putten.iter().any(|p| p.naam == *n)).unwrap_or_else(|| {
+        let name = if let Some(n) = &w.put {
+            if n.trim().is_empty() || net.putten.iter().any(|p| p.naam == *n) {
+                return Err(t!("Geef met PUTNR= een nieuw putnummer voor {} of laat PUTNR= weg.", "Give a new manhole number for {} with PUTNR= or omit PUTNR=.", net.naam));
+            }
+            n.clone()
+        } else {
             let base = net.putten[l.van].naam.clone();
             (1..).map(|k| format!("{base}.{k}")).find(|n| !net.putten.iter().any(|p| p.naam == *n)).unwrap()
-        });
+        };
         let up = &net.putten[l.van];
         let mut p = Put::new(name.clone(), xy, l.stelsel, up.maat.or(Some(standaard_put(l.dn))));
         p.bestaand = false;
@@ -3539,45 +3592,16 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         } else {
             t!("put {} ingevoegd", "manhole {} inserted", name)
         });
-    }
-    let put = match &w.put {
-        Some(n) if w.invoegen.is_none() => Some(net.putten.iter().position(|p| p.naam == *n).ok_or_else(|| t!("PUTNR: geen put {} in {}", "PUTNR: no manhole {} in {}", n, net.naam))?),
-        _ => None,
-    };
-    let numbers = net.pipe_numbers();
-    let mut pipes: Vec<usize> = match (&w.traject, &w.leiding) {
-        (Some(route), _) => design_route(ctx, net, &g.leiding_handles, route)?,
-        (_, Some(s)) => {
-            let by_number = s.parse::<usize>().ok().and_then(|n| numbers.iter().position(|&v| v == n));
-            let found = if let Some(i) = by_number {
-                vec![i]
-            } else {
-                (0..net.leidingen.len()).filter(|&i| {
-                    net.naam_leiding(i).eq_ignore_ascii_case(s) || net.putten[net.leidingen[i].van].naam.eq_ignore_ascii_case(s)
-                }).collect()
-            };
-            if found.is_empty() {
-                return Err(t!("LEIDING: geen leiding {} in {} (gebruik van-naar, bijv. P101-P102, of het volgnummer)", "LEIDING: no pipe {} in {} (use from-to, e.g. P101-P102, or its number)", s, net.naam));
-            }
-            if found.len() > 1 {
-                let choices = found.iter().map(|&i| {
-                    let l = &net.leidingen[i];
-                    let status = drawn_status(ctx, l.bestaand, l.layer_status);
-                    format!("LEIDING={} ({} {} {} {})", numbers[i], net.naam_leiding(i), l.stelsel.code(), status.code(), l.label())
-                }).collect::<Vec<_>>().join("; ");
-                return Err(t!("LEIDING={} wijst meerdere leidingen aan. Kies één volgnummer: {}.", "LEIDING={} matches multiple pipes. Choose one number: {}.", s, choices));
-            }
-            found
-        }
-        _ => Vec::new(),
+        Some(new)
+    } else if let Some(n) = &w.put {
+        Some(net.putten.iter().position(|p| p.naam == *n).ok_or_else(|| t!("PUTNR: geen put {} in {}", "PUTNR: no manhole {} in {}", n, net.naam))?)
+    } else {
+        None
     };
     let previous = w.status.map(|_| {
         net.leidingen.iter().map(|l| (l.stelsel, l.layer_status, l.bestaand)).collect::<Vec<_>>()
     });
     if let Some(status) = w.status.filter(|_| w.traject.is_none()) {
-        if w.invoegen.is_some() {
-            return Err(tr("Voeg eerst de put in. Geef STATUS= daarna met PUTNR=.", "Insert the manhole first. Then give STATUS= with PUTNR=.").into());
-        }
         let pipe = pipes.first().copied();
         done.extend(net.give_status(status, pipe, put)?);
     }
@@ -3593,7 +3617,6 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             pipes.push(i);
         }
     }
-    let sets_a_pipe = w.dn.is_some() || w.materiaal.is_some() || w.stelsel.is_some() || w.dekking.is_some() || w.verhang.is_some();
     for &i in &pipes {
         if net.leidingen[i].bestaand && (w.traject.is_some() || sets_a_pipe && w.status.is_some()) {
             return Err(t!("{} is bestaand. Wijzig de status en de leidingeigenschappen apart met LEIDING=.", "{} is existing. Change its status and pipe properties separately with LEIDING=.", net.naam_leiding(i)));
@@ -3676,7 +3699,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
     match put {
         Some(p) => {
             if let Some(b) = w.bob {
-                done.extend(fix_invert(net, p, b, w.leiding.is_some().then_some(&pipes))?);
+                done.extend(fix_invert(net, p, b, (!pipes.is_empty()).then_some(&pipes))?);
             }
             let pt = &mut net.putten[p];
             if let Some(z) = w.maaiveld {
@@ -3697,7 +3720,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             }
         }
         None => {
-            if (w.bob.is_some() || w.maaiveld.is_some()) && w.invoegen.is_none() {
+            if w.bob.is_some() || w.maaiveld.is_some() {
                 return Err(tr("BOB= en MAAIVELD= horen bij één put: geef PUTNR=<putnummer>", "BOB= and MAAIVELD= belong to one manhole: give PUTNR=<number>").into());
             }
             if w.maat.is_some() || w.stelsel.is_some() {
@@ -3890,8 +3913,8 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
         return Ok(left_alone.clone());
     }
     let chosen = choose(nets, &names, !targeted)?;
-    if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some() || w.traject.is_some()) {
-        return Err(tr("PUTNR=, LEIDING= en TRAJECT= vereisen één riool. Geef een unieke RIOOL=naam (hoofdletters tellen niet mee).", "PUTNR=, LEIDING= and TRAJECT= require one sewer. Give a unique RIOOL= name (case is ignored).").into());
+    if chosen.len() > 1 && (w.put.is_some() || w.leiding.is_some() || w.traject.is_some() || w.invoegen.is_some()) {
+        return Err(tr("PUTNR=, LEIDING=, TRAJECT= en INVOEGEN= vereisen één riool. Geef een unieke RIOOL=naam (hoofdletters tellen niet mee).", "PUTNR=, LEIDING=, TRAJECT= and INVOEGEN= require one sewer. Give a unique RIOOL= name (case is ignored).").into());
     }
     let mut msgs = Vec::new();
     let mut all_warnings = Vec::new();
