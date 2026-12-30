@@ -152,7 +152,12 @@ pub(super) fn code(value: &str) -> bool {
         && (value.len() < 7 || crate::things::moment::iso(value).is_none())
 }
 
+fn padded_codes(values: &[String]) -> bool {
+    values.iter().any(|v| v.len() > 1 && v.starts_with('0') && v.chars().all(|c| c.is_ascii_digit()))
+}
+
 pub(super) fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool {
+    if padded_codes(values) { return false; }
     let numbers = values.iter().filter_map(|s| meaning::figures(&Json::from(s.as_str())).map(|(n, _)| n)).collect::<Vec<_>>();
     if numbers.is_empty() || numbers.len() * 2 < values.len() { return false; }
     let Some([low, high]) = property.possible.or(property.plausible) else { return true };
@@ -517,7 +522,9 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     if !geometry && values.iter().filter(|v| sensitive_text(v)).count() * 2 > values.len() {
         return (form::DraftColumn { sensitive: true, ..Default::default() }, values, false);
     }
-    let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
+    let numbers = if padded_codes(&values) { Vec::new() } else {
+        all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>()
+    };
     let markers = crate::gis::terrain::likely_empty(&numbers);
     let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
         None => Some([z, z]),
@@ -612,6 +619,7 @@ pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<Answe
     let name = claim.strip_prefix("properties.")?;
     let property = kind.property(name)?;
     if property.value_type() == ValueType::Table || !property.sum_of.is_empty() { return None; }
+    if property.value_type() == ValueType::Number && padded_codes(&info.examples) { return None; }
     let column = Column { field: &f, unique: false, values: info.codes.iter().filter_map(|(v, _)| meaning::text(v)).collect(), z: false };
     let unit = if property.quantity.is_some() { propose::unit(&f, property).map(|p| p.0) } else { None };
     let mut answer = column.binding(kind, name, property, unit);

@@ -80,11 +80,17 @@ pub(super) fn refresh(form: &mut Form) {
         c.value = info.number.get_or_insert_with(|| { last += 1; last }).to_string();
         c
     }).collect::<Vec<_>>();
-    choices.insert(0, choice("map", tr("Kies eerst een eigenschap voor de gekozen kolommen", "Choose a property for the selected columns first")));
+    if choices.iter().any(|c| can_map(form, &c.label)) {
+        choices.insert(0, choice("map", tr("Kies eerst een eigenschap voor de gekozen kolommen", "Choose a property for the selected columns first")));
+    }
     choices.push(choice("none", tr("Geen andere kolommen", "No other columns")));
     let mut question = ask("extra", tr("Welke andere kolommen wil je bewaren?", "Which other columns do you want to keep?"), choices);
     question.multiple = true;
     form.questions.push(question);
+}
+
+pub(super) fn can_map(form: &Form, field: &str) -> bool {
+    form.draft_columns.get(field).is_some_and(|info| properties(form, field, info).is_some())
 }
 
 fn properties(form: &Form, field: &str, info: &DraftColumn) -> Option<Question> {
