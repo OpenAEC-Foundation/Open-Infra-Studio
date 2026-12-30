@@ -276,6 +276,10 @@ struct Wanted {
     leaves: BTreeSet<usize>,
 }
 
+fn properties(wanted: &[Wanted], record: &Json) -> Map<String, Json> {
+    wanted.iter().map(|w| (w.name.clone(), found(record, &w.picks).cloned().unwrap_or(Json::Null))).collect()
+}
+
 fn told_day(days: i64) -> Json {
     chrono::DateTime::from_timestamp(days * 86_400, 0).map_or(Json::Null, |d| json!(d.format("%Y-%m-%d").to_string()))
 }
@@ -583,7 +587,7 @@ impl<'a> Opened<'a> {
         let near = |group: &usize| {
             let Some(around) = self.around else { return true };
             let of = self.meta.row_group(*group);
-            let side = |i: usize| of.column(around[i]).statistics().and_then(ends);
+            let side = |i: usize| of.column(around[i]).statistics().filter(|s| s.null_count_opt() == Some(0)).and_then(ends);
             match (side(0), side(1), side(2), side(3)) {
                 (Some((w, _)), Some((s, _)), Some((_, e)), Some((_, n))) => meets([w, s, e, n], bbox),
                 _ => true,
@@ -608,18 +612,35 @@ impl<'a> Opened<'a> {
         for column in around {
             sides.push(self.values(group, column, &all)?.into_iter().map(|c| c.value.as_f64().unwrap_or(f64::NAN)).collect());
         }
-        let near = all.into_iter().filter(|r| meets([sides[0][*r], sides[1][*r], sides[2][*r], sides[3][*r]], bbox)).collect();
-        Ok(Rows { near, nowhere: Vec::new() })
+        let mut near = Vec::new();
+        let mut missing = Vec::new();
+        for row in all {
+            let bounds = [sides[0][row], sides[1][row], sides[2][row], sides[3][row]];
+            if !bounds.iter().all(|side| side.is_finite()) {
+                missing.push(row);
+            } else if meets(bounds, bbox) {
+                near.push(row);
+            }
+        }
+        if missing.is_empty() {
+            return Ok(Rows { near, nowhere: Vec::new() });
+        }
+        let rows = self.rows_with_a_shape_near(group, &missing, bbox)?;
+        near.extend(rows.near);
+        near.sort_unstable();
+        Ok(Rows { near, nowhere: rows.nowhere })
     }
 
     fn rows_with_a_shape_near(&self, group: usize, all: &[usize], bbox: [f64; 4]) -> Result<Rows, Fault> {
-        self.remote.get(&[self.chunk(group, self.shape)])?;
+        if self.around.is_none() {
+            self.remote.get(&[self.chunk(group, self.shape)])?;
+        }
         let mut rows = Rows::default();
         for cell in self.with(|chunks| cells(chunks, &self.meta, group, self.shape, all, As::Bounds))? {
             match serde_json::from_value::<[f64; 4]>(cell.value) {
-                Ok(bounds) if meets(bounds, bbox) => rows.near.push(cell.row),
+                Ok(bounds) if meets(bounds, bbox) => rows.near.push(all[cell.row]),
                 Ok(_) => {}
-                Err(_) => rows.nowhere.push(cell.row),
+                Err(_) => rows.nowhere.push(all[cell.row]),
             }
         }
         Ok(rows)
@@ -764,6 +785,9 @@ impl<'a> Catalogue<'a> {
     }
 
     fn files(&self, url: &str, collection: &Json, near: &dyn Fn([f64; 4]) -> bool, most: usize) -> Result<(Vec<String>, Option<String>), Fault> {
+        if self.server.caller().reads_from_disk(url) {
+            return Ok((vec![url.to_owned()], None));
+        }
         let asset = |page: &Json, from: &str| page["assets"].as_object().into_iter().flat_map(Map::values).find(|a| is_parquet(a)).and_then(|a| http::joined(from, a["href"].as_str()?));
         if let Some(whole) = asset(collection, url) {
             return Ok((vec![whole], date(&collection["updated"])));
@@ -811,6 +835,7 @@ struct Chosen {
 
 struct Near {
     chosen: Vec<Chosen>,
+    nowhere: Vec<Chosen>,
     searched_all: bool,
 }
 
@@ -822,7 +847,8 @@ struct Extract<'a> {
     release: Option<String>,
     updated: Option<String>,
     dropped: RefCell<BTreeMap<String, [usize; 2]>>,
-    nowhere: RefCell<BTreeSet<(usize, usize, usize)>>,
+    seen: BTreeSet<(usize, usize, usize)>,
+    nowhere: file::Nowhere,
 }
 
 fn fields_of(form: &Form, layer: &str) -> Option<BTreeSet<String>> {
@@ -842,6 +868,7 @@ impl Extract<'_> {
     fn near(&self, bbox: [f64; 4], room: u64) -> Result<Near, Fault> {
         let filters = self.server.filters();
         let mut chosen = Vec::new();
+        let mut nowhere = Vec::new();
         let mut count = 0;
         for (at, file) in self.files.iter().enumerate() {
             let groups = file.groups_near(bbox);
@@ -857,12 +884,14 @@ impl Extract<'_> {
                 }
                 if file.around.is_none() {
                     if count > room {
-                        return Ok(Near { chosen, searched_all: false });
+                        return Ok(Near { chosen, nowhere, searched_all: false });
                     }
                     self.server.tell(format!("{} · {}/{}", tr("Dit bestand zegt niet per object waar het ligt; de vormen worden gelezen om te zien wat in het gebied ligt", "This file does not say per object where it lies; its shapes are read to see what lies in the area"), group + 1, file.meta.num_row_groups()));
                 }
-                let Rows { near: mut rows, nowhere } = file.rows_near(group, bbox)?;
-                self.nowhere.borrow_mut().extend(nowhere.into_iter().map(|row| (at, group, row)));
+                let Rows { near: mut rows, nowhere: missing } = file.rows_near(group, bbox)?;
+                if !missing.is_empty() {
+                    nowhere.push(Chosen { file: at, group, rows: missing });
+                }
                 if !columns.is_empty() && !rows.is_empty() {
                     file.remote.get(&self.spans(file, group, &rows, &columns)?)?;
                     let records = file.records(group, &rows, &columns)?;
@@ -886,7 +915,7 @@ impl Extract<'_> {
                 file.remote.pieces.make_room();
             }
         }
-        Ok(Near { chosen, searched_all: true })
+        Ok(Near { chosen, nowhere, searched_all: true })
     }
 
     fn spans(&self, file: &Opened, group: usize, rows: &[usize], columns: &BTreeSet<usize>) -> Result<Vec<Span>, Fault> {
@@ -929,8 +958,27 @@ impl Extract<'_> {
         Ok(Counted { objects: Some(chosen.iter().map(|c| c.rows.len() as u64).sum()), bytes: Some(whole), coming: Some(coming), ..Counted::default() })
     }
 
-    fn features(&self, bbox: [f64; 4], room: u64) -> Result<Part, Fault> {
-        let Near { mut chosen, searched_all } = self.near(bbox, room)?;
+    fn features(&mut self, bbox: [f64; 4], room: u64) -> Result<Part, Fault> {
+        let Near { mut chosen, nowhere, searched_all } = self.near(bbox, room)?;
+        for part in nowhere {
+            if self.server.cancelled() {
+                return Err(Fault::Cancelled);
+            }
+            let file = &self.files[part.file];
+            let meaning = self.server.form.meaning(&self.server.layer.name);
+            let wanted: Vec<_> = meaning.into_iter().flat_map(|m| &m.identifier).filter_map(|field| file.wanted(field)).collect();
+            let columns = wanted.iter().flat_map(|w| w.leaves.iter().copied()).collect();
+            let spans = self.spans(file, part.group, &part.rows, &columns)?;
+            self.server.will_fetch(total(&file.remote.missing(&spans)))?;
+            file.remote.get(&spans)?;
+            let records = file.records(part.group, &part.rows, &columns)?;
+            for (row, record) in part.rows.into_iter().zip(records) {
+                if self.seen.insert((part.file, part.group, row)) {
+                    self.nowhere.see(self.server, &json!({"properties": properties(&wanted, &record)}));
+                }
+            }
+            file.remote.pieces.make_room();
+        }
         let count: u64 = chosen.iter().map(|c| c.rows.len() as u64).sum();
         let matched = searched_all.then_some(count);
         let mut left = usize::try_from(room).unwrap_or(usize::MAX);
@@ -955,13 +1003,15 @@ impl Extract<'_> {
             let records = file.records(part.group, &part.rows, &wanted.iter().flat_map(|w| w.leaves.iter().copied()).collect())?;
             let shapes = file.values(part.group, file.shape, &part.rows)?;
             for ((row, record), shape) in part.rows.iter().zip(&records).zip(shapes) {
+                let feature = json!({"type": "Feature", "geometry": shape.value, "properties": properties(&wanted, record)});
                 if shape.value.is_null() {
                     unplaced += 1;
-                    self.nowhere.borrow_mut().insert((part.file, part.group, *row));
-                    continue;
+                    if self.seen.insert((part.file, part.group, *row)) {
+                        self.nowhere.see(self.server, &feature);
+                    }
+                } else {
+                    features.push(feature);
                 }
-                let properties: Map<String, Json> = wanted.iter().map(|w| (w.name.clone(), found(record, &w.picks).cloned().unwrap_or(Json::Null))).collect();
-                features.push(json!({"type": "Feature", "geometry": shape.value, "properties": properties}));
             }
             file.remote.pieces.make_room();
         }
@@ -982,7 +1032,7 @@ fn extract<'a>(server: &'a Server<'a>, most: usize) -> Result<Extract<'a>, Fault
         return Err(format!("{crs} · {} · {}", other.crs, tr("de bestanden in dit gebied staan in verschillende stelsels", "the files in this area are in different systems")).into());
     }
     let release = catalogue.release.clone();
-    Ok(Extract { server, files, fields: fields_of(server.form, &server.layer.name), crs, release, updated, dropped: RefCell::default(), nowhere: RefCell::default() })
+    Ok(Extract { server, files, fields: fields_of(server.form, &server.layer.name), crs, release, updated, dropped: RefCell::default(), seen: BTreeSet::new(), nowhere: file::Nowhere::default() })
 }
 
 fn described_columns(collection: &Json) -> BTreeMap<String, String> {
@@ -1130,10 +1180,7 @@ impl Session for Extract<'_> {
                 notes.push(Note::EmptyFiltered { field: field.clone(), count: Some(*empty as u64) });
             }
         }
-        let nowhere = self.nowhere.borrow().len() as u64;
-        if nowhere > 0 {
-            notes.push(Note::WithoutPosition { rows: nowhere, called: Vec::new(), identifiers: BTreeSet::new(), nameless: nowhere });
-        }
+        notes.extend(self.nowhere.note());
         notes
     }
 

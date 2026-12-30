@@ -213,8 +213,14 @@ impl Probe<'_> {
             super::ground_draft::height_range(form, &[raw], asked.dx, &own)
                 .ok_or_else(|| tr("Geen hoogtes hier. Kies een ander gebied.", "No heights here. Choose another area."))?
         } else {
+            if pixels.is_some() && *probe == picture {
+                raster::decode_wms(bytes, w, h)?;
+            }
             sample
         };
+        if id != own && super::form::horizontal(id) {
+            form.request_crs = Some(id.to_owned());
+        }
         form.crs = Some(own);
         let format = if form.delivery == Delivery::Image { Some(picture) } else { numeric };
         form.tiles = Some(Tiles { style, format, ..Tiles::default() });

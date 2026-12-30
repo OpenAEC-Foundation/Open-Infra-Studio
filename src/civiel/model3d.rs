@@ -348,7 +348,7 @@ fn with_data(entities: Vec<EntityType>, data: &ocs_plugin_api::host::ExtendedDat
 fn draw_bag3d(ctx: &Ctx, bbox: [f64; 4], wanted: Buildings, bag3d::Found { buildings, cut, edition }: bag3d::Found, photo: Ahead<RoofPhoto>, progress: &dyn Fn(String)) -> Result<String, String> {
     let Buildings { lod, max, style, with_windows } = wanted;
     if buildings.is_empty() {
-        return Err(crate::lang::tr("3D BAG: geen panden in het projectgebied (alleen Nederland)", "3D BAG: no buildings in the project area (the Netherlands only)").into());
+        return Err(crate::lang::tr("geen panden in het projectgebied (alleen Nederland)", "no buildings in the project area (the Netherlands only)").into());
     }
     let photo = photo.wait()?;
     progress(crate::lang::tr_format!("3D BAG: {} panden omzetten…", "3D BAG: converting {} buildings…", buildings.len()));
@@ -1044,7 +1044,8 @@ pub fn everything(opt: &super::CivielOptions, cell: Option<f64>, bgt: Bgt3d, bui
     let (objects, heights) = (objects.wait()?, heights.wait()?);
     let photo = ahead(move || roof_photo(bbox, buildings.style));
     parts.push(draw_bgt3d(&ctx, &bgt, objects, heights, progress)?);
-    parts.push(draw_bag3d(&ctx, bbox, buildings, found.wait()?, photo, progress)?);
+    let drawn = found.wait().and_then(|found| draw_bag3d(&ctx, bbox, buildings, found, photo, progress));
+    parts.push(drawn.map_err(|why| format!("3D BAG: {why}"))?);
     Ok(parts.join(" | "))
 }
 
@@ -1459,16 +1460,25 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
         progress,
     )?;
     let crs = given.clone().or_else(|| model.crs.clone()).unwrap_or_else(|| site.crs.clone());
-    let way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
+    let mut way_out = if given.is_some() { String::new() } else { crate::import::way_out("CIV_CITYGML ", &crs, &site) };
+    if let Some(height) = &model.height_system {
+        way_out = crate::import::followed_by(crate::gis::files::height_note(height), &way_out);
+    }
+    if let Some(heights) = crate::gis::crs::above_the_ellipsoid(&crs) {
+        super::api::warn(heights);
+    }
     for warning in &model.warnings { progress(warning.clone()); }
     let to = drawing(&crs)?;
-    let height_unit = site.height_unit(None, &crs);
+    let stated = model.height_system.as_deref().and_then(crate::gis::files::height_code)
+        .and_then(|code| crate::gis::crs::stated_height_unit(&code)).map(Stated::Metres);
+    let height_unit = site.height_unit(stated, &crs);
     let unit_used = std::cell::Cell::new(false);
     let outside = model.seen - model.objects.len();
     let p3 = |p: &[f64; 3]| to([p[0], p[1]]).map(|q| {
         unit_used.set(unit_used.get() || p[2].is_finite());
         [q[0], q[1], p[2] * height_unit.metres * f]
     });
+    let placed = |rings: &bag3d::Surface| rings.iter().map(|ring| ring.iter().map(p3).collect()).collect::<Option<bag3d::Surface>>();
     let measured = |o: &citygml::CityObject| {
         let height = o.height?;
         Some(height * match &o.height_unit {
@@ -1539,7 +1549,7 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             Theme::Building => {
                 let (mut rm, mut wm) = (MeshBuilder::default(), MeshBuilder::default());
                 let mut pitched = false;
-                for (part, rings) in &o.surfaces {
+                for (part, rings) in o.surfaces.iter().filter_map(|(part, rings)| Some((part, placed(rings)?))) {
                     let n = normal(&rings[0]);
                     let part = match part {
                         Part::Any if n[2] > 0.5 => Part::Roof,
@@ -1555,11 +1565,8 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                     }
                     let target = if part == Part::Roof { &mut rm } else { &mut wm };
                     target.new_group();
-                    for t in bag3d::triangulate(rings) {
-                        if tri_area(&t[0], &t[1], &t[2]) < 0.02 {
-                            continue;
-                        }
-                        if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
+                    for [a, b, c] in bag3d::triangulate(&rings) {
+                        if tri_area(&a, &b, &c) >= 0.02 * f * f {
                             target.tri(a, b, c);
                         }
                     }
@@ -1579,12 +1586,8 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
             }
             Theme::Relief => {
                 let before = relief_faces.len();
-                for (_, rings) in &o.surfaces {
-                    for t in bag3d::triangulate(rings) {
-                        if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
-                            relief_faces.push([a, b, c]);
-                        }
-                    }
+                for rings in o.surfaces.iter().filter_map(|(_, rings)| placed(rings)) {
+                    relief_faces.extend(bag3d::triangulate(&rings));
                 }
                 if relief_faces.len() == before {
                     skipped += 1;
@@ -1601,12 +1604,10 @@ pub fn citygml(opt: &super::CivielOptions, path: &std::path::Path, style: BagSty
                     (layer, rgb(natural_colour(collection, &props)))
                 };
                 let mut m = MeshBuilder::default();
-                for (_, rings) in &o.surfaces {
+                for rings in o.surfaces.iter().filter_map(|(_, rings)| placed(rings)) {
                     m.new_group();
-                    for t in bag3d::triangulate(rings) {
-                        if let (Some(a), Some(b), Some(c)) = (p3(&t[0]), p3(&t[1]), p3(&t[2])) {
-                            m.tri(a, b, c);
-                        }
+                    for [a, b, c] in bag3d::triangulate(&rings) {
+                        m.tri(a, b, c);
                     }
                 }
                 if m.is_empty() {

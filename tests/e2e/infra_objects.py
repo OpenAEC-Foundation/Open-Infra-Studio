@@ -600,6 +600,26 @@ SEWER = "CIV_SEWER PUNTEN=5,5;20,5;35,5 DIAMETER=250 MATERIAAL=PVC VERHANG=4 STE
 NETWORK = {"P101", "P102", "P103", "P101-P102", "P102-P103"}
 
 
+def empty_cells_in_a_height_grid(root):
+    path = root / "slope.asc"
+    header = "ncols 6\nnrows 8\nxllcorner 155000\nyllcorner 463000\ncellsize 1\nNODATA_value -32768\n"
+    path.write_text(header + "-32768 -9999 2 3 4 5\n" * 4 + "0 0 2 3 4 5\n" * 4, encoding="ascii")
+    with drawing(root, offline=True) as (send, command):
+        command("GIS_SITE RD 155003 463004 100 100 ABSOLUUT", "site", part=None)
+        command(f'GIS_FILE "{path}" NODATA=0', "slope", part=None)
+        saved = root / "contours.dxf"
+        send("save", path=str(saved))
+    lines = saved.read_text(encoding="latin-1").splitlines()
+    entity = None
+    levels = []
+    for code, value in zip(lines[::2], lines[1::2]):
+        if code.strip() == "0":
+            entity = value
+        elif code.strip() == "38" and entity == "LWPOLYLINE":
+            levels.append(float(value))
+    assert 4 in levels and all(2 <= level <= 5 for level in levels), levels
+
+
 def local_ground(root):
     path = root / "ground.xml"
     points = "".join(f'<P id="{i}">{y} {x} 10</P>' for i, (x, y) in enumerate(((0, 0), (60, 0), (60, 30), (0, 30)), 1))
@@ -1525,7 +1545,7 @@ def sheet_active_draws_in_model(root):
 
 
 SHEETS = (sheets_belong_to_their_axis, sheet_active_draws_in_model)
-IDENTITY = (renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
+IDENTITY = (empty_cells_in_a_height_grid, renamed_drawing_keeps_its_ids, placed_object_keeps_its_id, same_name_other_drawing, copied_pipe, drawing_from_before_ids,
             failed_export_changes_nothing, locked_drawing_from_before_ids, selected_road_keeps_its_id, updated_sewer_keeps_its_ids, inserted_manhole, saved_sewer_keeps_its_ids, unexported_sewer_keeps_its_ids,
             gwsw_keeps_its_subjects, gwsw_return_keeps_identity, foreign_gwsw_keeps_its_iris,
             design_surface_keeps_its_ids, corridor_drawn_again, grading_drawn_again, axis_drawn_again, compared_versions, loose_elements_of_two_versions, gullies_left_by_the_kerb)

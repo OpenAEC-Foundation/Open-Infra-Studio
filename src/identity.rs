@@ -137,6 +137,18 @@ fn view_tie(e: &EntityType) -> Option<&ExtendedDataRecord> {
     data.get_record(VIEW_APP).or_else(|| data.get_record(APP).filter(|r| field(r, VIEW).is_some()))
 }
 
+pub fn view_says<'a>(e: &'a EntityType, key: &str) -> Option<&'a str> {
+    field(view_tie(e)?, key)
+}
+
+pub fn view_says_now(e: &mut EntityType, key: &str, told: &str) {
+    let Some(mut tie) = view_tie(e).cloned() else { return };
+    let of_key = |v: &XDataValue| matches!(v, XDataValue::String(s) if s.split_once('=').is_some_and(|(k, _)| k == key));
+    tie.values.retain(|v| !of_key(v));
+    tie.add_value(XDataValue::String(format!("{key}={told}")));
+    e.common_mut().extended_data.upsert_record(tie);
+}
+
 pub fn dress_as_view(e: &mut EntityType, made: &EntityType) {
     if let Some(tie) = view_tie(made) {
         e.common_mut().extended_data.upsert_record(tie.clone());
@@ -344,7 +356,7 @@ impl Identities {
             }
             for (n, run) in split.into_iter().enumerate() {
                 let first = n == 0;
-                let object = if first { id } else { derive(id, &handle_text(run[0].0)) };
+                let object = if first { id } else { copy_of(id, run[0].0) };
                 let at = instances.len();
                 for &(h, part, own) in &run {
                     let state = match (first, own) {
@@ -452,6 +464,10 @@ fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 fn derived(drawing: Uuid, h: Handle) -> Identity {
     Identity { object: derive(drawing, &handle_text(h)), part: 0, state: State::Derived }
+}
+
+pub(crate) fn copy_of(object: Uuid, first: Handle) -> Uuid {
+    derive(object, &handle_text(first))
 }
 
 fn handle_text(h: Handle) -> String {

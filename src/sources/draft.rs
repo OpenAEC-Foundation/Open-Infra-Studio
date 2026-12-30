@@ -127,7 +127,9 @@ pub fn choose_layer(form: &mut Form, offered: &Offered, here: Option<&Area>) {
     if form.name.get("en").is_none_or(|n| n.trim().is_empty()) && !offered.title.is_empty() {
         form.name.insert("en".into(), offered.title.clone());
     }
-    form.request_crs = here.and_then(|h| techniques::find(&form.technique).ok()?.request_crs(offered, h));
+    if let Some(area) = here {
+        form.request_crs = techniques::find(&form.technique).ok().and_then(|technique| technique.request_crs(offered, area));
+    }
     if form.coverage.is_none() {
         form.coverage = offered.extent.map(globe::rolled).filter(|[w, s, e, n]| w != e && s < n && [w, e].iter().all(|x| (-180.0..=180.0).contains(*x)) && *s >= -90.0 && *n <= 90.0)
             .map(|bbox| crate::sources::form::Coverage { bbox });

@@ -69,6 +69,7 @@ pub(crate) struct Colours {
     alpha: Option<ExtraSamples>,
     nodata: Option<f64>,
     apart: bool,
+    white_is_zero: bool,
 }
 
 impl Colours {
@@ -84,6 +85,11 @@ impl Colours {
         if !matches!(kind, ColorType::Gray(1 | 2 | 4 | 8) | ColorType::RGB(8) | ColorType::RGBA(8) | ColorType::YCbCr(8)) {
             return Err(unsupported(format!("{kind:?}")));
         }
+        let white_is_zero = photo == Some(PhotometricInterpretation::WhiteIsZero.to_u16());
+        let nodata = match kind {
+            ColorType::Gray(bits) if white_is_zero => nodata.map(|raw| f64::from(255u8 >> (8 - bits)) - raw),
+            _ => nodata,
+        };
         let mut palette = Vec::new();
         if let ColorType::Gray(bits) = kind {
             if let Some(parts) = dec.find_tag_unsigned_vec::<u16>(Tag::ColorMap).map_err(fault)? {
@@ -99,7 +105,7 @@ impl Colours {
         let extras = dec.find_tag_unsigned_vec::<u16>(Tag::ExtraSamples).map_err(fault)?.unwrap_or_default();
         let alpha = extras.first().and_then(|v| ExtraSamples::from_u16(*v)).filter(|v| *v != ExtraSamples::Unspecified);
         let apart = dec.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(fault)? == Some(PlanarConfiguration::Planar.to_u16());
-        Ok(Self { kind, palette, alpha, nodata, apart })
+        Ok(Self { kind, palette, alpha, nodata, apart, white_is_zero })
     }
 
     pub(crate) fn whole<R: Read + Seek>(&self, dec: &mut Decoder<R>) -> Result<RgbaImage, String> {
@@ -201,7 +207,7 @@ impl Colours {
 
     pub(crate) fn checked(&self, image: RgbaImage) -> Result<RgbaImage, String> {
         if self.kind == ColorType::Gray(8) && self.palette.is_empty() {
-            let mut visible = image.pixels().filter(|p| p[3] > 0).map(|p| p[0]);
+            let mut visible = image.pixels().filter(|p| p[3] > 0).map(|p| if self.white_is_zero { 255 - p[0] } else { p[0] });
             if visible.next().is_some_and(|first| first <= 15 && visible.clone().all(|v| v <= 15) && visible.any(|v| v != first)) {
                 return Err(tr("Dit gebied bevat alleen grijswaarden van 0 tot 15. Kies bij een donkere foto een groter gebied. Vraag voor een klassenkaart om een kleurentabel of een RGB-versie.", "This area contains only grey values from 0 to 15. For a dark photo, choose a larger area. For a map of classes, ask for a colour table or an RGB version.").into());
             }

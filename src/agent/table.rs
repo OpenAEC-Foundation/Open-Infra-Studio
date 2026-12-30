@@ -72,6 +72,7 @@ static ONE_OF: &[(&str, &[&str], &str)] = &[
     ("GIS_INFRA_PLACE", &["at", "path", "connect"], "without them the command waits for clicks in the drawing"),
     ("GIS_SOURCE", &["form", "covering", "stop"], "without them the command opens the panel"),
     ("GIS_Q_SERVER", &["id", "year"], "a server, or a Topotijdreis year"),
+    ("CIV_DESIGN_PROFILE", &["line", "pvis"], "the design line or the points of vertical intersection"),
 ];
 
 pub fn one_of(command: &str) -> Option<(&'static [&'static str], &'static str)> {
@@ -724,8 +725,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_DESIGN_PROFILE",
-        doc: "Design (vertical) profile of an axis from PVIs [station, height] with parabolic vertical curves; drawn in its length profile.",
-        args: &[AXIS, req(k("pvis", "PVI", Ty::Pairs, "PVIs [[station, height], …]")), k("curve_length", "BOOG", Ty::Num, "Length of the vertical curves (m)")],
+        doc: "Design profile from either PVIs [station, height] or a line drawn in a long section. The line must lie in the specified alignment’s long section.",
+        args: &[AXIS, LINE, k("pvis", "PVI", Ty::Pairs, "PVIs [[station, height], …]"), k("curve_length", "BOOG", Ty::Num, "Length of the vertical curves (m)")],
     },
     Cmd {
         name: "CIV_CROSS_SECTIONS",
@@ -751,7 +752,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_FEATURE_LINE",
-        doc: "3D feature line (object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3').",
+        doc: "3D feature line (object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3'). Using the same line revises the feature line and keeps omitted settings.",
         args: &[LINE, POINTS, k("heights", "HOOGTE", Ty::Choice(&["MAAIVELD", "ONTWERP", "EIGEN"]), "Where the heights come from"), k("grade_breaks", "TUSSENPUNTEN", Ty::Bool, "Add grade breaks of the ground"), k("start_level", "START", Ty::Num, "Start level (m)"), k("grades_pct", "HELLING", Ty::Nums, "Grade per segment (%)"), k("levels", "PEILEN", Ty::Text, "Levels at corners, '2.5;;3' or '1:2.5;4:3'"), k("closed", "GESLOTEN", Ty::Bool, "Closed"), NAME],
     },
     Cmd {
@@ -772,12 +773,12 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_PLATEAU",
-        doc: "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N).",
+        doc: "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N). Using the same line revises the plateau and keeps omitted settings.",
         args: &[LINE, POINTS, k("level", "PEIL", Ty::Num, "Level (m)"), k("fall_pct", "AFSCHOT", Ty::Num, "Fall (%)"), k("fall_direction", "RICHTING", Ty::Text, "Direction of the fall: N, NE, … or degrees"), k("level_point", "PEILPUNT", Ty::Point, "Where the level applies"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("reach", "REIKWIJDTE", Ty::Num, "Search distance for the ground (m)"), NAME, k("join", "SAMENVOEGEN", Ty::Bool, "Join the design surface")],
     },
     Cmd {
         name: "CIV_SLOPE",
-        doc: "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface.",
+        doc: "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface. Using the same line and side revises the slope and keeps omitted settings.",
         args: &[LINE, POINTS, k("side", "ZIJDE", Ty::Choice(&["LINKS", "RECHTS"]), "Side"), k("to", "NAAR", Ty::Choice(&["MAAIVELD", "AFSTAND", "PEIL"]), "Slope to"), k("slope", "TALUD", Ty::Num, "Slope 1:n"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("width", "BREEDTE", Ty::Num, "Width (m)"), k("level", "PEIL", Ty::Num, "Level (m)"), k("direction", "RICHTING", Ty::Choice(&["OP", "AF"]), "OP: upwards"), k("edge_level", "RANDPEIL", Ty::Num, "Level of the edge (m)"), NAME],
     },
     Cmd {

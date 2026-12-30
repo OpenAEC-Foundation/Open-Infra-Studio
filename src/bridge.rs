@@ -1291,7 +1291,7 @@ pub fn scripted() -> bool {
 pub fn reply(ok: bool, msg: &str) {
     let data = crate::civiel::api::take();
     let followed = crate::civiel::api::followed(&data);
-    followed.iter().for_each(|said| push_info(said));
+    crate::civiel::api::warning(&data).into_iter().chain(followed.as_deref()).for_each(push_info);
     let msg = &std::iter::once(msg).chain(followed.as_deref()).collect::<Vec<_>>().join(" ");
     let bound = COMMAND_CONTEXT.with(|c| c.borrow_mut().as_mut().map(|v| v.reply.take()));
     if let Some(reply) = bound.unwrap_or_else(|| pending_reply().lock().unwrap().take()) {

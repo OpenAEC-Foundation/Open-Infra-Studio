@@ -145,6 +145,11 @@ pub fn carried_by(e: &EntityType) -> bool {
 
 pub const STORES: [&str; 2] = [APP, packed::APP];
 
+pub fn drawn_here() -> Result<bool, String> {
+    let carrying = |store: &str| crate::bridge::query_page(&serde_json::json!({ "xdata_app": store, "limit": 1 }));
+    Ok(STORES.iter().map(|store| carrying(store)).collect::<Result<Vec<_>, _>>()?.iter().any(|page| page.count > 0))
+}
+
 pub fn is_store(application: &str) -> bool {
     STORES.contains(&application)
 }

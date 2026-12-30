@@ -406,6 +406,7 @@ STR = {"type": "string"}
 PT = {"type": "array", "items": NUM, "minItems": 2, "maxItems": 3, "description": "[x, y] or [x, y, z], project coordinates in the unit of the project's coordinate system (metres in RD); z in metres"}
 PTS = {"type": "array", "items": PT}
 AXIS = {"type": "string", "description": "Handle of the axis (hex, from civ_alignment or oi_status); empty = the selection"}
+LINE = {"type": "string", "description": "Handle of a line, polyline or feature line (hex); empty = the selection or points"}
 SURF = {"type": "string", "enum": ["B", "N"], "description": "B = existing ground, N = design surface"}
 
 TOOLS = []
@@ -732,11 +733,13 @@ def t_length_profile(a):
     return OCS.run(f"CIV_LONG_PROFILE {_kv(AS=a.get('axis'), PLAATS=a.get('at') and _pt(a['at']), STAP=a.get('step'), OVERHOGING=a.get('exaggeration'))}")
 
 
-@tool("civ_design_profile", "Design (vertical) profile of an axis from PVIs [station, height] with parabolic vertical curves; drawn in its length profile.",
-      {"axis": AXIS, "pvis": {"type": "array", "items": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2}}, "curve_length": NUM}, ["pvis"])
+@tool("civ_design_profile", "Give exactly one of pvis (station and height pairs) or line (a drawing handle). The line must lie in the specified alignment’s long section.",
+      {"axis": AXIS, "line": {"type": "string", "minLength": 1, "description": "Hex handle of a straight line or a lightweight 2D polyline with straight segments in the long section. Omit when giving pvis."}, "pvis": {"type": "array", "items": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2}}, "curve_length": NUM})
 def t_design(a):
-    pvi = ";".join(f"{_num(s)}:{_num(z)}" for s, z in a["pvis"])
-    return OCS.run(f"CIV_DESIGN_PROFILE {_kv(AS=a.get('axis'), PVI=pvi, BOOG=a.get('curve_length'))}")
+    if bool(a.get("line")) == bool(a.get("pvis")):
+        raise ValueError("Give either line or pvis.")
+    pvi = ";".join(f"{_num(s)}:{_num(z)}" for s, z in a.get("pvis", []))
+    return OCS.run(f"CIV_DESIGN_PROFILE {_kv(AS=a.get('axis'), LIJN=a.get('line'), PVI=pvi, BOOG=a.get('curve_length'))}")
 
 
 @tool("civ_cross_sections", "Cross sections along an axis over the terrain, in a grid of views.",
@@ -758,11 +761,8 @@ def t_corridor(a):
         REIKWIJDTE=a.get("reach"), FREQUENTIE=a.get("frequency"), DWARSPROFIELEN=views))
 
 
-LINE = {"type": "string", "description": "Handle of a line, polyline or feature line (hex); empty = the selection or points"}
-
-
 @tool("civ_feature_line", "3D feature line (OG-BREUKLIJN, object data) from a line or points: heights from the ground (with grade breaks), "
-      "from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3').",
+      "from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3'). Using the same line revises the feature line and keeps omitted settings.",
       {"line": LINE, "points": PTS, "heights": {"type": "string", "enum": ["MAAIVELD", "ONTWERP", "EIGEN"]}, "grade_breaks": {"type": "boolean"},
        "start_level": NUM, "grades_pct": {"type": "array", "items": NUM}, "levels": STR, "closed": {"type": "boolean"}, "name": STR})
 def t_feature_line(a):
@@ -782,7 +782,7 @@ def t_feature_edit(a):
 
 
 @tool("civ_plateau", "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), "
-      "sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N).",
+      "sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N). Using the same line revises the plateau and keeps omitted settings.",
       {"line": LINE, "points": PTS, "level": NUM, "fall_pct": NUM, "fall_direction": STR, "level_point": PT, "cut_slope": NUM, "fill_slope": NUM,
        "reach": NUM, "name": STR, "join": {"type": "boolean"}})
 def t_plateau(a):
@@ -792,13 +792,13 @@ def t_plateau(a):
                                        SAMENVOEGEN=a.get("join")))
 
 
-@tool("civ_slope", "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface.",
+@tool("civ_slope", "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface. Using the same line and side revises the slope and keeps omitted settings.",
       {"line": LINE, "points": PTS, "side": {"type": "string", "enum": ["LINKS", "RECHTS"]}, "to": {"type": "string", "enum": ["MAAIVELD", "AFSTAND", "PEIL"]},
        "slope": NUM, "cut_slope": NUM, "fill_slope": NUM, "width": NUM, "level": NUM, "up": {"type": "boolean"}, "edge_level": NUM, "name": STR})
 def t_slope(a):
     return OCS.run("CIV_SLOPE " + _kv(LIJN=a.get("line"), PUNTEN=a.get("points") and _pts(a["points"]), ZIJDE=a.get("side"), NAAR=a.get("to"),
                                      TALUD=a.get("slope"), TALUD_AF=a.get("cut_slope"), TALUD_OP=a.get("fill_slope"), BREEDTE=a.get("width"),
-                                     PEIL=a.get("level"), RICHTING=("OP" if a.get("up") else None), RANDPEIL=a.get("edge_level"), NAAM=a.get("name")))
+                                     PEIL=a.get("level"), RICHTING=("OP" if a["up"] else "AF") if "up" in a else None, RANDPEIL=a.get("edge_level"), NAAM=a.get("name")))
 
 
 @tool("civ_volume_tin", "Exact cut and fill (prismoidal, TIN against TIN) of the design against the existing ground, with bulking and compaction "

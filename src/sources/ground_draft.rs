@@ -329,7 +329,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     }
     if form.delivery == Delivery::Image {
         if spot.technique == "wms" && args.str("CRS").is_some() {
-            form.request_crs = Some(own.clone());
+            form.request_crs.get_or_insert_with(|| own.clone());
         }
         image_draft::questions(&mut form);
     } else {

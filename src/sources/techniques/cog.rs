@@ -15,6 +15,7 @@ use crate::sources::heights::{self, Coarser, Coverage, Grids, Lattice, Raw};
 use crate::sources::find::{Finder, Found, Patience};
 use crate::sources::techniques::located::{patterned, Locator};
 
+
 pub struct Reader;
 
 const OPEN: usize = 24;
@@ -133,6 +134,10 @@ fn points_as_grid(text: &str) -> Result<Raw, String> {
 fn is_grid(url: &str) -> bool {
     let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
     is_file(url) || [".zip", ".asc", ".xyz", ".gz"].iter().any(|end| path.ends_with(end))
+}
+
+fn may_be_a_grid(url: &str) -> bool {
+    is_grid(url) || file::reader_of(url.split('?').next().unwrap_or(url)).is_none()
 }
 
 fn is_alone(url: &str, answer: Option<&Answer>) -> bool {
@@ -477,7 +482,7 @@ impl Technique for Reader {
     }
 
     fn recognise(&self, address: &str, answer: Option<&Answer>) -> Option<(String, Option<String>)> {
-        if is_alone(address, answer) || patterned(address) {
+        if is_alone(address, answer) || patterned(address) && may_be_a_grid(address) {
             return Some((address.to_owned(), Some(ALONE.to_owned())));
         }
         if answer.is_some_and(|a| a.text.starts_with("II*\0") || a.text.starts_with("MM\0*")) {
@@ -517,12 +522,17 @@ impl Technique for Reader {
         let sheet = match &files.locator {
             Locator::File(url) => {
                 let url = url.clone();
-                files.grids(server, &url)?.and_then(|grids| {
-                    if let Some(Grid::Cog(cog)) = grids.first() {
-                        pixels = Some(cog.georef.pixels.clone());
+                let mut grids = files.grids(server, &url)?;
+                if let Some(Grid::Cog(cog)) = grids.as_deref_mut().and_then(|grids| grids.first_mut()) {
+                    if cog.georef.pixels.colour() {
+                        let at = cog.georef.lattice;
+                        let x = at.x0 + at.w as f64 * at.dx / 2.0;
+                        let y = at.y1 - at.h as f64 * at.dy / 2.0;
+                        cog.picture([x - 16.0 * at.dx, y - 16.0 * at.dy, x + 16.0 * at.dx, y + 16.0 * at.dy], at.dx)?;
                     }
-                    grids.iter().map(Grid::extent).reduce(file::around_both)
-                })
+                    pixels = Some(cog.georef.pixels.clone());
+                }
+                grids.and_then(|grids| grids.iter().map(Grid::extent).reduce(file::around_both))
             }
             _ => None,
         };
