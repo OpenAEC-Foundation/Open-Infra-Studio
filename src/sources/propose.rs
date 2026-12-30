@@ -268,8 +268,6 @@ const STATUS_WORDS: &[(Status, &[&str])] = &[
     (Status::Temporary, &["temporary", "temp", "provisional", "interim", "tijdelijk", "tijdelijke", "temporaire", "provisoire", "temporaer", "voruebergehend", "provisorisch", "temporal", "provisional", "temporaneo", "provvisorio"]),
 ];
 
-const DOUBT: &[&str] = &["not", "no", "non", "niet", "geen", "nicht", "kein", "pas", "hors", "out", "dead", "abandoned", "disused", "inactive", "decommissioned", "retired", "verlaten", "buiten", "stillgelegt", "abandonne", "fuera"];
-
 const OUT_OF_USE: &[&[&str]] = &[
     &["not", "in", "use"], &["out", "of", "use"], &["not", "in", "service"], &["out", "of", "service"], &["disused"], &["abandoned"], &["decommissioned"],
     &["buiten", "gebruik"], &["buitengebruik"], &["buiten", "dienst"], &["stillgelegt"], &["ausser", "betrieb"], &["hors", "service"], &["abandonne"], &["fuera", "de", "servicio"],
@@ -288,15 +286,8 @@ pub fn status(value: &str) -> Option<Status> {
     if OUT_OF_USE.iter().any(|phrase| parts.as_slice() == *phrase) {
         return Some(Status::Disused);
     }
-    if parts.iter().any(|p| DOUBT.contains(&p.as_str())) {
-        return None;
-    }
-    let found: Vec<Status> = STATUS_WORDS.iter().filter(|(_, words)| words.iter().any(|w| parts.iter().any(|p| p == w))).map(|(s, _)| *s).collect();
-    match found.as_slice() {
-        [Status::Planned] if parts.len() > 1 => None,
-        [one] => Some(*one),
-        _ => None,
-    }
+    let [word] = parts.as_slice() else { return None };
+    STATUS_WORDS.iter().find_map(|(state, words)| words.contains(&word.as_str()).then_some(*state))
 }
 
 pub fn status_field(fields: &[Field], sample: &[Json]) -> Option<Proposal> {

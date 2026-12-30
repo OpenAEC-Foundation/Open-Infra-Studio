@@ -25,18 +25,12 @@ pub(super) fn private(field: &Field) -> bool {
         || roles.iter().any(|t| matches!(t.as_str(), "tel" | "fax" | "person"))
 }
 
-fn looks_like_phone(s: &str) -> bool {
-    let digits = s.chars().filter(char::is_ascii_digit).count();
-    digits >= 7 && s.chars().all(|c| c.is_ascii_digit() || "+()- .".contains(c))
-        && (s.starts_with('+') || s.contains(['(', ')', ' ']) || matches!(s.split('-').map(str::len).collect::<Vec<_>>().as_slice(), [3, 4] | [3, 3, 4] | [1, 3, 3, 4]))
-}
-
 fn long_number(s: &str) -> bool {
     (10..=15).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn samples(values: &[String]) -> Vec<String> {
-    values.iter().filter(|v| !looks_like_phone(v) && !v.contains('@') && v.chars().count() <= 48).take(3)
+    values.iter().filter(|v| !v.contains('@') && v.chars().count() <= 48).take(3)
         .map(|v| if long_number(v) { format!("{}…{}", &v[..3], &v[v.len()-3..]) } else { v.clone() }).collect()
 }
 
@@ -77,7 +71,7 @@ fn unit_in_values(property: &Property, values: &[String]) -> Option<Unit> {
 fn code(value: &str) -> bool {
     value.len() <= 40 && value.chars().any(|c| c.is_ascii_digit())
         && value.chars().all(|c| c.is_alphanumeric() || "/-_.".contains(c))
-        && !looks_like_phone(value) && !value.contains("://")
+        && !value.contains("://")
         && !value.parse::<f64>().is_ok_and(|v| v.fract() != 0.0)
         && (value.len() < 7 || crate::things::moment::iso(value).is_none())
 }
@@ -174,7 +168,7 @@ impl Column<'_> {
             certain = full && (known > 0 || joined.contains(&name.replace('_', ""))) && values.len().saturating_sub(known) < 8;
         } else if property.value_type() == ValueType::Text {
             if property.tells_a_date() && (!exact || !values.iter().all(|v| crate::things::moment::iso(v).is_some())) { return None; }
-            if label(kind, name) && values.iter().any(|v| looks_like_phone(v) || long_number(v) || v.contains('@')) { return None; }
+            if label(kind, name) && values.iter().any(|v| v.contains('@')) { return None; }
             if !full {
                 if !label(kind, name) || !tokens(&kind.kind).iter().any(|w| joined.contains(w)) || values.iter().any(|s| s.contains(char::is_whitespace) || s.contains('@') || s.chars().any(|c| c.is_ascii_digit())) { return None; }
             } else {
@@ -217,6 +211,10 @@ impl Column<'_> {
     }
 }
 
+fn status_value(field: &Field, value: &str) -> Option<crate::things::record::Status> {
+    propose::status(field.labels.get(value).map_or(value, String::as_str))
+}
+
 fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) {
     let mut candidates = Vec::new();
     for field in fields.iter() {
@@ -225,7 +223,7 @@ fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &
         let values = draft::counted(sample, &field.name, &[]);
         if values.iter().all(|(v, _)| v.contains("://") || crate::things::moment::iso(v).is_some() && v.len() >= 8) { continue; }
         let gone = values.iter().any(|(v, _)| form::tells_gone(&field.name, v) || propose::says_gone(v));
-        let known = values.iter().filter(|(v, _)| propose::status(v).is_some()).count();
+        let known = values.iter().filter(|(v, _)| status_value(field, v).is_some()).count();
         let codes = (2..=6).contains(&values.len()) && values.len() < sample.len() && values.iter().all(|(v, _)| v.len() == 1 && v.chars().all(char::is_alphabetic));
         if values.is_empty() || !(named || gone || codes || known >= 2 && known * 2 >= values.len()) { continue; }
         let exact = propose::STATUS_FIELDS.contains(&field.name.to_lowercase().as_str());
@@ -241,7 +239,7 @@ fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &
         let mut answer = choice(format!("field:{}", field.name), &field.name);
         answer.samples = samples(&values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>());
         for (v, count) in values {
-            if let Some(state) = propose::status(&v) {
+            if let Some(state) = status_value(field, &v) {
                 rule.map.insert(v, state);
                 continue;
             }
