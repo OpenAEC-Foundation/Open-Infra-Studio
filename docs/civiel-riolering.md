@@ -20,7 +20,7 @@ All commands take `KEY=value` arguments and `ID=<name>` for a JSON result in `<c
 | `CIV_SEWER_IMPORT <file.orox.ttl>` | GWSW-bestand (GWSW file), Dutch modules only | Reads a GWSW-OroX file and draws it the way `GIS_Q_GWSW` draws the PDOK service. |
 | `CIV_SEWER_GWSW` | GWSW overnemen (Take over GWSW), Dutch modules only | Turns GWSW pipes and manholes in the drawing into an editable network. A system or a manhole size that the source leaves out stays "not given", also in the exports, until `CIV_SEWER_UPDATE` gives it. |
 
-Quote names containing spaces, for example `CIV_SEWER_UPDATE RIOOL="GWSW HWA" STATUS=V`. Update, profile, check and export reject stray words before acting. If the drawing contains the longer sewer name, the reply gives the complete command with quotes. Otherwise it lists the available names.
+Quote names containing spaces, for example `CIV_SEWER_UPDATE RIOOL="GWSW HWA" STATUS=V`. Update, profile, check and export reject stray words before acting. For a stray word after `RIOOL=`, the reply gives the complete quoted command if the longer name exists or lists the available names. Write units in the form the command accepts, for example `Q=40` (L/s), `OPPERVLAK=1.25ha`, `VERHANG=4‰` and `PUT=800` (mm).
 
 ### `CIV_SEWER` arguments
 

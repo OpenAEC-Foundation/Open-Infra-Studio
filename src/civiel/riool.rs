@@ -3712,6 +3712,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                             existing += 1;
                             continue;
                         }
+                        existing += usize::from(w.maat.is_some());
                     } else {
                         if let Some(mt) = w.maat {
                             p.maat = Some(mt);
@@ -3729,7 +3730,13 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 if let Some(mt) = w.maat.filter(|_| design > 0) {
                     done.push(t!("{} put(ten): afmeting {}", "{} manhole(s): size {}", design, maat_text(mt)));
                 }
-                if existing > 0 {
+                if existing > 0 && w.maat.is_some() {
+                    done.push(t!(
+                        "afmeting van {} bestaande put(ten) niet aangepast: noem er een met PUTNR= om die te wijzigen",
+                        "size unchanged for {} existing manhole(s): name one with PUTNR= to change it",
+                        existing
+                    ));
+                } else if existing > 0 {
                     done.push(t!(
                         "{} bestaande put(ten) niet aangepast: noem er een met PUTNR= om die te wijzigen",
                         "{} existing manhole(s) not changed: name one with PUTNR= to change it",
@@ -3759,17 +3766,34 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
 }
 
 pub fn unexpected_words(line: &str, args: &api::Args) -> Result<String, String> {
-    let doc = super::document_without_selection(&["riool"], &[])?;
-    let names: BTreeSet<_> = doc.model_space_entities().filter_map(|e| data_value(e, "riool")).collect();
     let words = args.words.join(" ");
     let why = t!("Onverwacht argument «{}».", "Unexpected argument «{}».", words);
+    let tokens = api::split(line);
     if let Some(prefix) = args.str("RIOOL") {
-        let tokens = api::split(line);
-        let next_to_name = tokens.windows(1 + args.words.len()).any(|part| {
-            part[0].split_once('=').is_some_and(|(k, v)| k.eq_ignore_ascii_case("RIOOL") && v == prefix) && part[1..] == args.words
-        });
+        let Some(i) = tokens.windows(2).position(|pair| Some(&pair[1]) == args.words.first()) else { return Err(why) };
+        let Some((key, value)) = tokens[i].split_once('=') else { return Err(why) };
+        let key = key.to_ascii_uppercase();
+        if key != "RIOOL" {
+            let unit = words.to_ascii_lowercase();
+            let joined = format!("{value}{unit}");
+            let example: &str = match (key.as_str(), unit.as_str()) {
+                ("OPPERVLAK", "ha" | "m2") if parse_oppervlak(&joined).is_ok() => &joined,
+                ("VERHANG", "‰") if parse_verhang(&joined).is_ok() => &joined,
+                ("Q", "l/s") if args.f64("Q").is_ok() => value,
+                ("PUT", "mm") if parse_maat(value).is_ok() => value,
+                _ => return Err(t!("{} Geef {}={} als één argument. Zet een waarde met spaties tussen aanhalingstekens.", "{} Write {}={} as one argument. Quote a value containing spaces.", why, key, value)),
+            };
+            return Err(t!("{} Schrijf de waarde zonder spatie: {}={}", "{} Write the value without a space: {}={}", why, key, example));
+        }
+        if prefix != value || !tokens[i + 1..].starts_with(&args.words) {
+            return Err(why);
+        }
+    }
+    let doc = super::document_without_selection(&["riool"], &[])?;
+    let names: BTreeSet<_> = doc.model_space_entities().filter_map(|e| data_value(e, "riool")).collect();
+    if let Some(prefix) = args.str("RIOOL") {
         let full = format!("{prefix} {words}");
-        if let Some(name) = names.iter().find(|name| next_to_name && name.eq_ignore_ascii_case(&full)) {
+        if let Some(name) = names.iter().find(|name| name.eq_ignore_ascii_case(&full)) {
             let rest = args.spelled_without(&["ID", "RIOOL"]);
             let command = format!("{} RIOOL={} {rest}", tokens[0], api::quoted(name));
             return Err(t!("{} Zet de rioolnaam tussen aanhalingstekens:\n{}", "{} Quote the sewer name:\n{}", why, command.trim_end()));
@@ -4568,13 +4592,12 @@ fn leave_out_removals(doc: &CadDocument, ctx: &Ctx, g: &mut Gelezen) -> Vec<Remo
             }
         }
     }
-    let mut skip = HashSet::new();
+    let mut disconnected = HashSet::new();
     let mut pipes = Vec::new();
     for (i, l) in net.leidingen.iter().enumerate().filter(|(_, l)| removed(l)) {
-        skip.extend(g.leiding_handles[i]);
         for p in [l.van, l.naar] {
             if !connected.contains(&p) {
-                skip.extend(g.put_handles[p]);
+                disconnected.extend(g.put_handles[p]);
             }
         }
         let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
@@ -4586,7 +4609,11 @@ fn leave_out_removals(doc: &CadDocument, ctx: &Ctx, g: &mut Gelezen) -> Vec<Remo
             blocked_at: blocked.then(|| net.putten[l.van].naam.clone()),
         });
     }
-    let kept: Vec<_> = g.handles.iter().filter(|h| !skip.contains(*h)).filter_map(|&h| doc.get_entity(h)).collect();
+    let kept: Vec<_> = g.handles.iter()
+        .filter(|h| !disconnected.contains(*h))
+        .filter_map(|&h| doc.get_entity(h))
+        .filter(|e| status_of_layer(e) != Some(nlcs::Status::V) || crate::object_data::value(e, "rol") != Some("leiding"))
+        .collect();
     *g = lees_net(ctx, net.naam.clone(), &kept);
     pipes
 }
@@ -4609,11 +4636,20 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     let mut omitted = Vec::new();
     let mut excluded_pipes = false;
     for g in &mut all {
+        let changes = g.changes();
         let removed = leave_out_removals(&doc, &ctx, g);
         excluded_pipes |= !removed.is_empty();
         let name = &g.net.naam;
         if !names.contains(name) {
             continue;
+        }
+        if !changes.is_empty() {
+            let xy = g.net.putten.first().map(|p| p.xy).or_else(|| removed.first().map(|p| p.at)).unwrap_or_default();
+            findings.push((name.clone(), Bevinding {
+                soort: "gewijzigd", ernst: "fout", object: name.clone(), xy,
+                tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE RIOOL={} uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={}", changes.join(", "), api::quoted(name)),
+                kort: tr("gewijzigd: bijwerken", "changed: update").into(),
+            }));
         }
         let mut manholes: Vec<_> = g.net.leidingen.iter()
             .flat_map(|l| [l.van, l.naar])
@@ -4723,9 +4759,6 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         }
         if let Some((xy, why)) = ground.design_elsewhere(&net) {
             add(Bevinding { soort: "maaiveld", ernst: "waarschuwing", object: net.naam.clone(), xy, tekst: why, kort: tr("ontwerp ligt elders", "design lies elsewhere").into() });
-        }
-        if !g.changes().is_empty() {
-            add(Bevinding { soort: "gewijzigd", ernst: "fout", object: net.naam.clone(), xy, tekst: t!("gewijzigd in de tekening ({}): voer CIV_SEWER_UPDATE RIOOL={} uit", "changed in the drawing ({}): run CIV_SEWER_UPDATE RIOOL={}", g.changes().join(", "), api::quoted(&g.net.naam)), kort: tr("gewijzigd: bijwerken", "changed: update").into() });
         }
         let share = net.aandeel();
         if flow.is_some() && !share.splits_at.is_empty() {
