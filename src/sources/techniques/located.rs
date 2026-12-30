@@ -104,6 +104,9 @@ impl Index {
             self.without.push(name.to_owned());
         }
         found.reverse();
+        if server.form.technique == "file" {
+            found.truncate(1);
+        }
         Ok(found)
     }
 }
