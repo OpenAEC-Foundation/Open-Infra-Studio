@@ -322,7 +322,7 @@ pub fn tokens(text: &str) -> Vec<String> {
     let mut word = String::new();
     let mut last_lower = false;
     for c in text.chars() {
-        let folded: String = match c {
+        let folded: String = match c.to_lowercase().next().unwrap_or(c) {
             'à' | 'á' | 'â' | 'ä' | 'å' | 'ã' => "a".into(),
             'è' | 'é' | 'ê' | 'ë' => "e".into(),
             'ì' | 'í' | 'î' | 'ï' => "i".into(),
@@ -330,6 +330,8 @@ pub fn tokens(text: &str) -> Vec<String> {
             'ù' | 'ú' | 'û' | 'ü' => "u".into(),
             'ç' => "c".into(),
             'ñ' => "n".into(),
+            'ł' => "l".into(),
+            'ś' => "s".into(),
             'ß' => "ss".into(),
             'æ' => "ae".into(),
             c => c.to_lowercase().collect(),

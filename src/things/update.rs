@@ -246,8 +246,8 @@ impl Here {
         let doc = bridge::view().ok_or_else(|| tr("De tekening is nu niet te lezen; probeer het zo opnieuw.", "The drawing cannot be read right now; try again shortly.").to_string())?;
         let journal = journal::read(&bridge::xrecords_list(&path(journal::PATH))?)?;
         let copies::Drawn { kinds, forms, unreadable_forms } = copies::Drawn::read()?;
-        let present = super::deliveries()?;
-        let things = reconcile::reconcile(&doc, &journal.checkpoint, &super::binds(&kinds, unit_factor), &present).things;
+        let present = super::present::delivery_list()?;
+        let things = reconcile::reconcile(&doc, &journal.checkpoint, &super::binds(&kinds, unit_factor), &present.iter().copied().collect()).things;
         let mut headers = HashMap::new();
         let mut rows_of = HashMap::new();
         for d in &present {
@@ -1204,11 +1204,23 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if !not_asked.is_empty() {
                 notes.push(format!("{form_id}: {}: {}: {}{}", tr("niet in het gebied en niet op kenmerk op te vragen, dus niet als weg geteld en blijven staan zoals ze zijn", "not in the area and cannot be asked for by identifier, so not counted as gone and kept as they are"), objects(not_asked.len()), not_asked.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if not_asked.len() > 5 { " …" } else { "" }));
             }
-            let erased_sources: HashMap<String, Uuid> = gone_here.get(form_id).into_iter().flatten().filter_map(|&i| Some((erased_source(&here, &form, layer, &here.things[i].id)?, here.things[i].id))).collect();
+            let mut erased_sources = HashMap::new();
+            for &i in gone_here.get(form_id).into_iter().flatten() {
+                let id = here.things[i].id;
+                if let Some(key) = erased_source(&here, &form, layer, &crs_new, &id) {
+                    erased_sources.insert(key, id);
+                }
+            }
             for &j in &c.added {
                 let source = news[j].identifier.clone();
-                match source.as_ref().and_then(|s| erased_sources.get(s)) {
-                    Some(id) => items.push(Item::of(What::Erased, Some(*id), Some(j), &news[j].kind, source, false)),
+                let erased = if erased_sources.is_empty() {
+                    None
+                } else {
+                    let feature = &kept_features[outcome.things[j].row];
+                    erased_sources.get(&SourceKey::of(&form, layer, source.clone(), feature)).copied()
+                };
+                match erased {
+                    Some(id) => items.push(Item::of(What::Erased, Some(id), Some(j), &news[j].kind, source, false)),
                     None => items.push(Item::of(What::New, None, Some(j), &news[j].kind, source, false)),
                 }
             }
@@ -1373,11 +1385,31 @@ fn supply_status(r: &mut Record, now: Status) -> Option<Status> {
     old
 }
 
-fn erased_source(here: &Here, form: &Form, layer: &str, id: &Uuid) -> Option<String> {
+#[derive(PartialEq, Eq, Hash)]
+enum SourceKey {
+    Identifier(String),
+    Content(u64),
+}
+
+impl SourceKey {
+    fn of(form: &Form, layer: &str, identifier: Option<String>, feature: &Json) -> Self {
+        match identifier {
+            Some(id) => Self::Identifier(id),
+            None => Self::Content(place::content(form, layer, &form.only_what_is_read(layer, feature.clone()))),
+        }
+    }
+}
+
+fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) -> Option<SourceKey> {
     let (delivery, row) = here.rows_of.get(id)?;
+    let header = here.headers.get(delivery)?;
+    if !header.layer.is_empty() && header.layer != layer { return None; }
     let entries = bridge::xrecords_read(&originals::path(delivery), &[&originals::row_name(originals::row_of(*row))]).ok()?.into_iter().next()?.1;
     let (recorded, feature) = originals::read_row(&entries).ok()?.into_iter().nth(*row as usize % originals::ROWS)?;
-    number_in(form, layer, &here.headers.get(delivery)?.form, &serde_json::from_str(&feature).ok()?, recorded)
+    let feature = serde_json::from_str(&feature).ok()?;
+    let identifier = number_in(form, layer, &header.form, &feature, recorded);
+    if identifier.is_none() && header.crs != crs { return None; }
+    Some(SourceKey::of(form, layer, identifier, &feature))
 }
 
 fn kind_word(kinds: &Kinds, kind: &str) -> String {
@@ -2355,7 +2387,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
         }
     }
     referenced.extend(rows.deliveries());
-    let present = super::deliveries()?;
+    let present = super::present::delivery_list()?;
     let released: Vec<Uuid> = present.iter().filter(|d| !referenced.contains(d)).copied().collect();
     let mut released_bytes = 0usize;
     let mut deletes: Vec<(Vec<String>, Vec<String>)> = Vec::new();
