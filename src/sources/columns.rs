@@ -339,7 +339,8 @@ fn status_choice(field: &Field, values: &[(Json, usize)]) -> AnswerChoice {
             } else if c.value != "gone" { continue; }
             c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value: Some(raw.clone()) });
         }
-        answer.then.push(ask(format!("status.{v}"), format!("{} · «{v}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
+        let shown = if v.chars().count() > 48 { format!("{}…", v.chars().take(47).collect::<String>()) } else { v.clone() };
+        answer.then.push(ask(format!("status.{v}"), format!("{} · «{shown}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
     }
     answer.status = Some(rule);
     answer
@@ -476,7 +477,7 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     (info, values, constant)
 }
 
-pub(super) fn read_selected(form: &mut form::Form, field: &str) -> Result<(), String> {
+pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool) -> Result<(), String> {
     let Some(area) = &form.draft_sample else { return Ok(()) };
     let (column, sample) = super::forms::column_sample(form, area, field)?;
     if private(&column, &sample) { return Err(super::personal::private_column(field)); }
@@ -485,7 +486,12 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str) -> Result<(), St
         return Err(crate::lang::tr_format!("Geen waarden in «{field}». Kies een andere kolom of maak het formulier opnieuw.",
             "No values in «{field}». Choose another column or draft the form again."));
     }
-    let (info, _, _) = observations(&column, &sample, &all, false);
+    let (mut info, _, _) = observations(&column, &sample, &all, false);
+    if as_status && info.codes.is_empty() {
+        let mut values = draft::counted(&sample, field, &[]);
+        values.retain(|(v, _)| !v.contains("://") && !long_number(v));
+        info.codes = codes(field, values, &sample);
+    }
     form.draft_columns.insert(field.to_owned(), info);
     Ok(())
 }

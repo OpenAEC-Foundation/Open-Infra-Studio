@@ -306,8 +306,8 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     if typed_field || value.starts_with("field:") {
         if let Some(info) = form.draft_columns.get(field) {
             if !info.selectable(field) { return Err(private_column(field)); }
-            if typed_field && !offered(form).contains(field) {
-                super::columns::read_selected(form, field)?;
+            if typed_field && (!offered(form).contains(field) || claim == "status" && info.codes.is_empty()) {
+                super::columns::read_selected(form, field, claim == "status")?;
             }
         }
     }
