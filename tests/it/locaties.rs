@@ -397,7 +397,7 @@ fn locaties_online() {
         let in_nl = l.ahn.is_some();
 
         rapport.bron(&l, "zoeken", true, || {
-            let hits = geocode::search(&l.zoek)?;
+            let hits = geocode::search(&l.zoek, "EPSG:28992")?;
             let h = hits.first().ok_or("geen resultaat")?;
             let afstand = ((h.lon - l.lon) * l.lat.to_radians().cos()).hypot(h.lat - l.lat) * 111_000.0;
             if afstand > 3_000.0 {

@@ -483,17 +483,27 @@ fn selected_route(host: &mut dyn HostApi) -> Option<Vec<[f64; 2]>> {
     }
 }
 
-fn ahn_command(host: &mut dyn HostApi, verb: &str) {
+fn ahn_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let Some(site) = require_site(host) else { return };
+    let mut opt = hoogte::settings();
+    let initial = opt.cloud.clone();
+    if verb == "GIS_POINT_CLOUD" {
+        if let Some(value) = civiel::api::Args::of_a_line(cmd).str("KLASSEN") {
+            if let Err(msg) = opt.cloud.select_classes(value) {
+                bridge::warn(host, msg);
+                bridge::reply(false, msg);
+                return;
+            }
+        }
+    }
     let verb = verb.to_string();
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
-        let opt = hoogte::settings();
         let progress = |_: String| {};
         let result = match verb.as_str() {
             "GIS_SPOT_HEIGHTS" => hoogte::spot_heights(&site, &opt, &progress),
             "GIS_CONTOURS" => hoogte::contour_lines(&site, &opt, &progress),
-            _ if ask_point_cloud(&site, &opt) => {
+            _ if ask_point_cloud(&site, &opt, initial) => {
                 bridge::push_info(lang::tr("GIS_POINT_CLOUD: kies in het GIS-venster hoe de puntenwolk binnenkomt.", "GIS_POINT_CLOUD: choose in the GIS window how the point cloud comes in."));
                 return;
             }
@@ -503,7 +513,7 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str) {
     });
 }
 
-fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
+fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions, initial: gis::pointcloud::Options) -> bool {
     let cloud = &opt.cloud;
     let can_ask = cloud.has_selected_classes() && !bridge::scripted() && ui::available();
     let count = || gis::pointcloud::tile_levels(basisdata::rd_bbox(site)?, cloud.edition, &|_| {});
@@ -517,7 +527,7 @@ fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions) -> bool {
             });
         });
     });
-    ui::ask(ui::UiMsg::AskPointCloud { site: site.clone(), cloud: cloud.clone(), plan }, coarser).is_ok()
+    ui::ask(ui::UiMsg::AskPointCloud { site: site.clone(), initial, cloud: cloud.clone(), plan }, coarser).is_ok()
 }
 
 pub(crate) fn report_ahn(verb: &str, result: Result<String, bridge::ImportError>) {
@@ -1675,7 +1685,7 @@ impl OpenInfra {
             "GIS_IFC" => ifc_command(host, cmd),
             "GIS_NLCSPP_IMPORT" | "GIS_NLCSPP_EXPORT" | "GIS_NLCSPP_CHECK" => nlcspp_command(host, &verb, cmd),
             "GIS_EXPORT" | "GIS_EXPORT_GPKG" | "GIS_EXPORT_GEOJSON" => export_command(host, &verb, cmd),
-            "GIS_SPOT_HEIGHTS" | "GIS_CONTOURS" | "GIS_POINT_CLOUD" => ahn_command(host, &verb),
+            "GIS_SPOT_HEIGHTS" | "GIS_CONTOURS" | "GIS_POINT_CLOUD" => ahn_command(host, &verb, cmd),
             "GIS_PROFILE" => {
                 let Some(site) = require_site(host) else { return true };
                 site.register_crs();
