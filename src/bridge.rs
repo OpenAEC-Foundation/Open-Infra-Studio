@@ -1685,7 +1685,7 @@ pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::ho
     }
 }
 
-pub fn layers_touching(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<String>) -> Result<Vec<String>, String> {
+pub fn layers_touching<T: Ord + std::hash::Hash + Clone>(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<T>) -> Result<Vec<T>, String> {
     let Some(entities) = view_list() else {
         let mut found = BTreeSet::new();
         visit_query(serde_json::json!({"bounds": area}), |e| {
@@ -1694,7 +1694,7 @@ pub fn layers_touching(area: [f64; 4], layers_of: &dyn Fn(&EntityType) -> Vec<St
         })?;
         return Ok(found.into_iter().collect());
     };
-    let mut places: HashMap<String, Vec<Handle>> = HashMap::new();
+    let mut places: HashMap<T, Vec<Handle>> = HashMap::new();
     for e in entities.iter().filter(|e| !matches!(e, EntityType::AttributeEntity(_))) {
         for layer in layers_of(e) {
             places.entry(layer).or_default().push(e.common().handle);

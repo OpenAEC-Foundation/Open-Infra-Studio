@@ -178,16 +178,17 @@ pub fn bgt(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn 
 }
 
 pub(crate) fn bgt_from_window(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
+    let f = target()?.unit_factor;
+    let area = site.drawing_rect(f);
     let omitted = bridge::elements_from(BGT_GROUP, |e| {
         matches!(e, EntityType::Insert(_) | EntityType::Circle(_)) && active_bgt(e)
-            && crate::object_data::value(e, "objecttype").is_some_and(|kind| !data.iter().any(|(collection, _)| collection == kind))
+            && (!bridge::reaches(e, area) || crate::object_data::value(e, "objecttype").is_some_and(|kind| !data.iter().any(|(collection, _)| collection == kind)))
     })?;
-    let f = target()?.unit_factor;
     let mut result = bgt_place(site, data, opt)?;
     if let Some(old) = omitted.iter().filter_map(|e| bgt_scale_index(e, f)).map(|i| MAP_SCALES[i]).find(|s| *s != opt.scale) {
         result.push_str(&crate::lang::tr_format!(
-            " De overgeslagen BGT-punten blijven op schaal 1:{old} totdat u hun groepen in GIS_BGT aanvinkt en opnieuw importeert.",
-            " BGT points in omitted groups stay at 1:{old} until you select those groups in GIS_BGT and import again."
+            " BGT-punten buiten deze import blijven op schaal 1:{old} totdat u in GIS_BGT ook hun gebied en groepen kiest en opnieuw importeert.",
+            " BGT points outside this import stay at 1:{old} until you include their area and groups in GIS_BGT and import again."
         ));
     }
     Ok(result)
@@ -315,9 +316,19 @@ pub(crate) fn known_symbol(name: &str) -> bool {
     nlcs::is_bgt_block(name) || crate::civiel::landmeten::survey_block_shape(name).is_some()
 }
 
-pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
-    use ocs_plugin_api::host::codec::{Color, DxfReader, LineWeight};
+pub(crate) fn bgt_geometry(name: &str) -> Result<Vec<EntityType>, String> {
+    use ocs_plugin_api::host::codec::DxfReader;
     use std::io::{Cursor, Read};
+
+    let mut archive = zip::ZipArchive::new(Cursor::new(include_bytes!("../assets/nlcs/bgt-symbols.zip"))).map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    archive.by_name(&format!("{name}.dxf")).map_err(|e| format!("{name}: {e}"))?.read_to_end(&mut data).map_err(|e| e.to_string())?;
+    let doc = DxfReader::from_reader(Cursor::new(data)).and_then(DxfReader::read).map_err(|e| format!("{name}: {e}"))?;
+    Ok(doc.model_space_entities().cloned().collect())
+}
+
+pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
+    use ocs_plugin_api::host::codec::{Color, LineWeight};
 
     if name == POINT_WITHOUT_SYMBOL {
         return crate::civiel::landmeten::ensure_symbol("kruis").map(|_| ());
@@ -325,11 +336,7 @@ pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
     if bridge::block_exists(name) {
         return Ok(());
     }
-    let mut archive = zip::ZipArchive::new(Cursor::new(include_bytes!("../assets/nlcs/bgt-symbols.zip"))).map_err(|e| e.to_string())?;
-    let mut data = Vec::new();
-    archive.by_name(&format!("{name}.dxf")).map_err(|e| format!("{name}: {e}"))?.read_to_end(&mut data).map_err(|e| e.to_string())?;
-    let doc = DxfReader::from_reader(Cursor::new(data)).and_then(DxfReader::read).map_err(|e| format!("{name}: {e}"))?;
-    let mut geometry: Vec<_> = doc.model_space_entities().cloned().collect();
+    let mut geometry = bgt_geometry(name)?;
     if geometry.iter().any(|e| matches!(e, EntityType::Text(_) | EntityType::AttributeDefinition(_))) {
         ensure_text_style("NLCS-ISO", 0.0)?;
     }

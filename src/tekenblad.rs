@@ -158,10 +158,15 @@ impl Sheet {
         self.poly(layer, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], true);
     }
 
-    fn sample(&mut self, of: &Layer, x: f64, y: f64) {
+    fn sample(&mut self, of: &Layer, symbol: Option<&Symbol>, x: f64, y: f64, row: f64) {
         let spec = self.spec("LEGENDA", Element::G);
         let mark = bridge::object_data([(SAMPLE.0, SAMPLE.1.to_string())]);
-        let mut e = if of.name.ends_with("-S") {
+        let mut e = if let Some(symbol) = symbol {
+            let [x0, y0, x1, y1] = symbol.bounds;
+            let fit = (12.0 / (x1 - x0)).min((row - 0.6) / (y1 - y0)).min(2.0);
+            let at = self.at(x + 7.0 - fit * (x0 + x1) / 2.0, y - fit * (y0 + y1) / 2.0);
+            emit::symbol(at, &symbol.block, fit * self.k, &spec.name, Some(&mark))
+        } else if of.name.ends_with("-S") {
             emit::marker(self.at(x + 7.0, y), &spec.name, 0.8 * self.k, Some(&mark))
         } else {
             emit::polyline(&[self.at(x + 1.0, y), self.at(x + 13.0, y)], false, true, &spec.name, self.k, Some(&mark))
@@ -284,8 +289,27 @@ pub fn legend_source() -> Option<LegendSource> {
     source
 }
 
+struct Symbol {
+    block: String,
+    bounds: [f64; 4],
+}
+
+impl Symbol {
+    fn new(block: String, source: Option<&LegendSource>) -> Self {
+        let saved = source.and_then(|s| s.blocks.defs.get(&block));
+        let original = if saved.is_none() { crate::basisdata::bgt_geometry(&block).ok() } else { None };
+        let bounds = saved.or(original.as_ref()).into_iter().flatten()
+            .filter(|e| !matches!(e, EntityType::AttributeDefinition(_)))
+            .map(|e| e.as_entity().bounding_box())
+            .map(|b| [b.min.x, b.min.y, b.max.x, b.max.y])
+            .reduce(bridge::union).unwrap_or([-1.0, -1.0, 1.0, 1.0]);
+        Self { block, bounds }
+    }
+}
+
 pub struct Legend {
     pub layers: Vec<Layer>,
+    symbols: Vec<(Layer, Symbol)>,
     pub note: Option<String>,
 }
 
@@ -301,13 +325,22 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
     match read {
         Ok(found) => {
             let (mut layers, mut without_pen): (Vec<Layer>, Vec<String>) = Default::default();
-            for name in found.iter().filter(|name| !is_hidden(name, table)).filter_map(|name| legend_name(name)) {
-                if layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+            let mut symbols: Vec<(Layer, Symbol)> = Vec::new();
+            for (layer, block) in found {
+                if is_hidden(&layer, table) {
                     continue;
                 }
-                match legend_layer(&name, table, &session) {
-                    Some(layer) => layers.push(layer),
-                    None => without_pen.push(name),
+                let Some(name) = legend_name(&layer) else { continue };
+                let Some(pen) = legend_layer(&name, table, &session) else {
+                    without_pen.push(name);
+                    continue;
+                };
+                if let Some(block) = block {
+                    if !symbols.iter().any(|(_, s)| s.block == block) {
+                        symbols.push((pen, Symbol::new(block, source)));
+                    }
+                } else if !layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+                    layers.push(pen);
                 }
             }
             without_pen.sort();
@@ -315,11 +348,11 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
                 let names = without_pen.join(", ");
                 Some(crate::lang::tr_format!("Niet in de legenda, omdat hun kleur en lijn niet te lezen zijn: {names}.", "Not in the legend, because their colour and line cannot be read: {names}."))
             } else {
-                layers.is_empty().then(|| {
+                (layers.is_empty() && symbols.is_empty()).then(|| {
                     crate::lang::tr("De legenda is leeg: in het kaartvlak staan geen lijnen of vlakken op een zichtbare laag met een eigen naam.", "The legend is empty: the map area holds no lines or areas on a visible layer with a name of its own.").to_string()
                 })
             };
-            Legend { layers, note }
+            Legend { layers, symbols, note }
         }
         Err(e) => {
             let layers: Vec<Layer> = session.into_iter().filter(|spec| in_legend(&spec.name)).map(|spec| as_drawn(spec, table)).collect();
@@ -331,17 +364,22 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
             if layers.is_empty() {
                 note.push_str(crate::lang::tr(" De legenda is leeg.", " The legend is empty."));
             }
-            Legend { layers, note: Some(note) }
+            Legend { layers, symbols: Vec::new(), note: Some(note) }
         }
     }
 }
 
-fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>) -> Vec<String> {
-    let mut layers = Vec::new();
-    if !is_legend_sample(e) && !blocks.is_some_and(|b| b.elsewhere.contains(&e.common().owner_handle)) {
-        shown_layers(e, windows, blocks, 0, &mut layers);
+fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>) -> Vec<(String, Option<String>)> {
+    if is_legend_sample(e) || blocks.is_some_and(|b| b.elsewhere.contains(&e.common().owner_handle)) {
+        return Vec::new();
     }
-    layers
+    let symbol = match e {
+        EntityType::Insert(i) if crate::basisdata::is_bgt_symbol(&i.block_name) => Some(i.block_name.clone()),
+        _ => None,
+    };
+    let mut layers = Vec::new();
+    shown_layers(e, windows, if symbol.is_some() { None } else { blocks }, 0, &mut layers);
+    layers.into_iter().map(|name| (name, symbol.clone())).collect()
 }
 
 fn is_hidden(name: &str, table: Option<&Table<Layer>>) -> bool {
@@ -627,7 +665,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     let so_far: Vec<EntityType> = s.out.iter().flat_map(|(_, parts)| parts).cloned().collect();
     let boarding = column_of(&so_far).map(|column| column.take_in(&so_far.into_iter().filter(|part| !is_a_frame(part)).collect::<Vec<_>>())).transpose()?;
     let taken = boarding.as_ref().map_or(0.0, |boarding| boarding.height / k);
-    let (shown, total) = legend(&mut s, &drawn.layers, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0 + taken, ph - 15.0);
+    let (shown, total) = legend(&mut s, &drawn.layers, &drawn.symbols, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0 + taken, ph - 15.0);
 
     let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
     let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
@@ -645,9 +683,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     let mut msg = if shown == 0 && total > 0 {
         crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, zonder legenda: in de rechterkolom is geen ruimte meer.", "Sheet {paper} landscape, scale 1:{} — {n} entities, without a legend: there is no room left in the right-hand column.", opt.scale)
     } else if shown < total {
-        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} lagen (de rest past niet in de kolom).", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} of {total} layers (the rest does not fit the column).", opt.scale)
+        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} regels (de rest past niet in de kolom).", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} of {total} entries (the rest does not fit the column).", opt.scale)
     } else {
-        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
+        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} regels.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} entries.", opt.scale)
     };
     msg = refreshed.tell(msg) + &taken_in;
     for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
@@ -910,6 +948,7 @@ const OTHER_LAYERS: &str = "~";
 fn legend_heading(group: &str) -> String {
     match group {
         OTHER_LAYERS => crate::lang::tr("Overige lagen", "Other layers").into(),
+        "BGT" => crate::lang::tr("BGT-symbolen", "BGT symbols").into(),
         group => format!("{group} — {}", nlcs::group_name(group)),
     }
 }
@@ -1042,15 +1081,19 @@ fn abbreviate(words: &[char], letters: usize) -> Vec<char> {
     out
 }
 
-fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
-    let mut rows: Vec<(&Layer, (String, String, [String; 3]))> = drawn.iter().map(|l| (l, legend_key(&l.name))).collect();
-    rows.sort_by(|(la, ka), (lb, kb)| (&ka.0, &ka.1, &la.name).cmp(&(&kb.0, &kb.1, &lb.name)));
-    rows.dedup_by(|a, b| a.0.name.eq_ignore_ascii_case(&b.0.name));
-    let (layers, keys): (Vec<&Layer>, Vec<(String, String, [String; 3])>) = rows.into_iter().unzip();
+fn legend(s: &mut Sheet, drawn: &[Layer], symbols: &[(Layer, Symbol)], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
+    let mut rows: Vec<_> = drawn.iter().map(|l| (l, None, legend_key(&l.name))).collect();
+    rows.extend(symbols.iter().map(|(layer, symbol)| {
+        let name = nlcs::bgt_symbol_label(&symbol.block).unwrap_or_else(|| crate::lang::tr("Meetkruis", "Survey cross").into());
+        (layer, Some(symbol), ("BGT".into(), name, Default::default()))
+    }));
+    rows.sort_by(|(la, _, ka), (lb, _, kb)| (&ka.0, &ka.1, &la.name).cmp(&(&kb.0, &kb.1, &lb.name)));
+    rows.dedup_by(|a, b| a.1.is_none() && b.1.is_none() && a.0.name.eq_ignore_ascii_case(&b.0.name));
+    let keys: Vec<_> = rows.iter().map(|(_, _, key)| key.clone()).collect();
     let labels = legend_labels(&keys);
     let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
     let top = y1 - 12.0;
-    let total = layers.len();
+    let total = rows.len();
     let all_at = |row: f64| legend_slots(&groups, row, x0, x1, y0, top).iter().filter(|slot| matches!(slot, Slot::Layer(..))).count() == total;
     let (row, slots) = match LEGEND_ROWS.into_iter().find(|row| all_at(*row)) {
         Some(row) => (row, legend_slots(&groups, row, x0, x1, y0, top)),
@@ -1072,7 +1115,8 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
         match slot {
             Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&legend_heading(g), heading_chars), 2.5, true),
             Slot::Layer(x, y, i) => {
-                s.sample(layers[*i], *x, *y);
+                let (layer, symbol, _) = &rows[*i];
+                s.sample(layer, *symbol, *x, *y, row);
                 s.letters("LEGENDA", [x + 16.0, *y], &texts[*i], Letters { mm: SMALL_TEXT, wide }, true);
                 shown += 1;
             }
@@ -1080,7 +1124,7 @@ fn legend(s: &mut Sheet, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) ->
     }
     if shown < total {
         let rest = total - shown;
-        let more = crate::lang::tr_format!("… en {rest} lagen meer", "… and {rest} more layers");
+        let more = crate::lang::tr_format!("… en {rest} regels meer", "… and {rest} more entries");
         s.text("LEGENDA", x0 + col_w, y0 + row / 2.0, &more, 1.8, true);
     }
     (shown, total)
@@ -1118,7 +1162,11 @@ impl Parts {
     pub const TITLE_H: f64 = TITLE_H;
 
     pub fn legend(&mut self, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
-        legend(&mut self.0, drawn, x0, x1, y0, y1)
+        legend(&mut self.0, drawn, &[], x0, x1, y0, y1)
+    }
+
+    pub(crate) fn map_legend(&mut self, drawn: &Legend, x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
+        legend(&mut self.0, &drawn.layers, &drawn.symbols, x0, x1, y0, y1)
     }
 
     pub fn scale_bar(&mut self, x: f64, y: f64, scale: f64) {

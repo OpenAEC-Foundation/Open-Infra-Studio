@@ -140,6 +140,7 @@ fn update_drawing(
     let mut redraw: Vec<(String, Vec<Feature>)> = Vec::new();
     let mut within: HashMap<BgtKey, Rect> = HashMap::new();
     let mut replacements: BTreeMap<BgtKey, &Drawn> = BTreeMap::new();
+    let mut old_circles = false;
     let (mut added, mut same, mut yours, mut outdated) = (0, 0, 0, 0);
     for (collection, features) in &fresh {
         let mut labels: HashMap<&str, usize> = HashMap::new();
@@ -208,6 +209,7 @@ fn update_drawing(
                     same += 1;
                 }
             } else if !d.retired() && unchanged() {
+                old_circles |= d.pieces.iter().any(|e| matches!(e, EntityType::Circle(_)));
                 same += 1;
             } else {
                 replacements.insert(key, d);
@@ -292,6 +294,9 @@ fn update_drawing(
         vanished_layer(),
         tr("ongewijzigd", "unchanged")
     );
+    if old_circles {
+        msg.push_str(tr(" Ongewijzigde BGT-punten houden hun cirkels totdat u ze opnieuw importeert.", " Unchanged BGT points keep their circles until you import them again."));
+    }
     if left_the_area > 0 {
         msg.push_str(&format!(" {left_the_area} {}", tr(
             "van de vervallen objecten bestaan nog in de BGT, maar niet meer binnen het importgebied.",

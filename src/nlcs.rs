@@ -434,6 +434,11 @@ pub(crate) fn bgt_block(symbol: u32) -> Option<&'static str> {
     bgt_rules().iter().find(|r| r.symbol == Some(symbol))?.block
 }
 
+pub(crate) fn bgt_symbol_label(block: &str) -> Option<String> {
+    let rule = bgt_rules().iter().find(|r| r.block == Some(block))?;
+    Some(humanize(rule.criteria.last().unwrap_or(&rule.object)))
+}
+
 pub(crate) fn is_bgt_block(name: &str) -> bool {
     static BLOCKS: OnceLock<std::collections::HashSet<&str>> = OnceLock::new();
     BLOCKS.get_or_init(|| bgt_rules().iter().filter_map(|r| r.block).collect()).contains(name)
