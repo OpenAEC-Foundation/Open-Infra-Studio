@@ -17,20 +17,41 @@ struct Column<'a> {
     z: bool,
 }
 
-fn personal_details(name: &str, alias: Option<&str>, description: Option<&str>) -> bool {
-    let words = tokens(&format!("{name} {} {}", alias.unwrap_or_default(), description.unwrap_or_default()));
-    words.iter().enumerate().any(|(i, word)| match word.trim_end_matches(|c: char| c.is_ascii_digit()) {
-        "tel" | "fax" | "person" | "tenant" => true,
-        "ownership" | "lampholder" => false,
-        "holder" if i > 0 && words[i - 1] == "lamp" => false,
-        word => ["owner", "contact", "surveyor", "phone", "mobile", "email", "eigenaar", "landmeter", "holder",
-            "telefoon", "proprietaire", "eigentuemer", "eigentumer", "taxpayer", "titular", "wlasciciel", "własciciel",
-            "grantor", "grantee", "lessee", "lessor", "rechthebbende", "bewoner", "huurder"].iter().any(|role| word.contains(role)),
-    }) || words.windows(2).any(|pair| pair[0] == "own" && (pair[1] == "name" || pair[1].starts_with("addr")))
+fn personal_details(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    if matches!(lower.as_str(), "ownership" | "ownership_code" | "ownership code" | "ownershipcode" | "own_type"
+        | "lamp_holder" | "lamp holder" | "lampholder" | "fuse_holder" | "fuse holder" | "fuseholder" | "holder_type"
+        | "contactor" | "contact_breaker" | "emaille" | "mobile_pump") {
+        return false;
+    }
+    let split = text.replace(|c: char| c.is_ascii_digit(), " ");
+    let words = tokens(&split);
+    let folded = tokens(&split.to_lowercase());
+    let joined = folded.concat();
+    let roles = ["owner", "contact", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
+        "lessee", "lessor", "occupier", "occupant", "customer", "client", "applicant", "tenants", "landlord", "citizen",
+        "proprietor", "eigenaar", "landmeter", "telefoon", "rechthebbende", "bewoner", "huurder", "pachter", "gebruiker",
+        "klant", "mobiel", "rijksregister", "burgerservice", "eigentuemer", "eigentumer", "mieter", "bewohner", "besitzer",
+        "ansprechpartner", "telefon", "handy", "kunden", "ausweis", "proprietaire", "locataire", "courriel", "propietario",
+        "propietaria", "titular", "dueno", "inquilino", "arrendatario", "correo", "proprietario", "agare", "hyresgast",
+        "omistaja", "vlastnik", "tulajdonos", "wlasciciel"];
+    let details = ["firstname", "lastname", "surname", "fullname", "mailaddress", "mailingaddress", "dateofbirth",
+        "achternaam", "voornaam", "geboortedatum", "correspondentieadres", "nachname", "vorname", "geburtsdatum", "prenom", "apellido"];
+    roles.iter().chain(&details).any(|role| joined.contains(role))
+        || ["tax", "national", "steuer", "fiscaal"].iter().any(|&prefix| {
+            joined.strip_prefix(prefix).is_some_and(|rest| matches!(rest, "nr" | "no" | "number" | "nummer" | "id" | "identifier"))
+        })
+        || words.windows(2).any(|pair| pair[0] == "own" && (pair[1] == "name" || pair[1].starts_with("addr")))
+        || words.iter().chain(&folded).chain([&joined]).any(|word| {
+            word.starts_with("ownname") || word.starts_with("ownaddr")
+                || ["tel", "fax", "person", "tenant", "resident", "cust", "cell", "gsm", "bsn", "ssn", "ejer", "eier"].iter().any(|&role| {
+                    matches!(word.strip_prefix(role), Some("" | "name" | "naam" | "nme" | "addr" | "address" | "nr" | "no" | "number" | "nummer"))
+                })
+        })
 }
 
 pub(super) fn private(field: &Field) -> bool {
-    personal_details(&field.name, field.alias.as_deref(), field.description.as_deref())
+    personal_details(&field.name) || field.alias.as_deref().is_some_and(personal_details) || field.description.as_deref().is_some_and(personal_details)
 }
 
 fn long_number(s: &str) -> bool {
@@ -318,7 +339,7 @@ fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, Strin
 
 impl form::DraftColumn {
     pub(crate) fn selectable(&self, name: &str) -> bool {
-        !self.private && !personal_details(name, self.alias.as_deref(), None)
+        !self.private && !personal_details(name) && !self.alias.as_deref().is_some_and(personal_details)
     }
 
     pub(super) fn sample_range(&self) -> Option<String> {
@@ -368,6 +389,43 @@ fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form:
     }
 }
 
+fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (form::DraftColumn, Vec<String>, bool) {
+    let mut seen = BTreeSet::new();
+    let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
+    let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
+    let markers = crate::gis::terrain::likely_empty(&numbers);
+    let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
+        None => Some([z, z]),
+        Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
+    });
+    let isolated = isolated_value(&numbers, &markers);
+    let codes = if !geometry && values.len() <= 40 && values.iter().all(|v| v.chars().count() <= 48 && !v.contains('@') && !v.contains("://") && !long_number(v)) {
+        codes(&f.name, draft::counted(sample, &f.name, &[]), sample)
+    } else { Vec::new() };
+    let labels = values.iter().filter_map(|v| Some((v.clone(), f.labels.get(v)?.clone()))).collect();
+    let empty = values.iter().all(|v| meaning::says_unknown(v));
+    let constant = numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]);
+    let info = form::DraftColumn {
+        alias: f.alias.clone(), private: false, codes, labels, markers, range, isolated,
+        reason: empty.then(|| tr("geen waarden", "no values").to_string()),
+    };
+    (info, values, constant)
+}
+
+pub(super) fn read_selected(form: &mut form::Form, field: &str) -> Result<(), String> {
+    let Some(area) = &form.draft_sample else { return Ok(()) };
+    let (column, sample) = super::forms::column_sample(form, area, field)?;
+    if private(&column) { return Err(super::personal::private_column(field)); }
+    let all = sample.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect::<Vec<_>>();
+    if all.is_empty() {
+        return Err(crate::lang::tr_format!("Geen waarden in «{field}». Kies een andere kolom of maak het formulier opnieuw.",
+            "No values in «{field}». Choose another column or draft the form again."));
+    }
+    let (info, _, _) = observations(&column, &sample, &all, false);
+    form.draft_columns.insert(field.to_owned(), info);
+    Ok(())
+}
+
 pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
     let info = form.draft_columns.get(field).filter(|c| c.selectable(field))?;
     let f = Field { name: field.into(), alias: info.alias.clone(), labels: info.labels.clone(), ..Field::default() };
@@ -394,25 +452,9 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
         (f, all, false)
     });
     for (f, all, geometry) in columns.chain(include_z.then_some((&z, coordinates, true))) {
-        let mut seen = BTreeSet::new();
-        let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
-        let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
-        let markers = crate::gis::terrain::likely_empty(&numbers);
-        let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
-            None => Some([z, z]),
-            Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
-        });
-        let isolated = isolated_value(&numbers, &markers);
-        let codes = if !geometry && values.len() <= 40 && values.iter().all(|v| v.chars().count() <= 48 && !v.contains('@') && !v.contains("://") && !long_number(v)) {
-            codes(&f.name, draft::counted(sample, &f.name, &[]), sample)
-        } else { Vec::new() };
-        let labels = values.iter().filter_map(|v| Some((v.clone(), f.labels.get(v)?.clone()))).collect();
-        let empty = values.iter().all(|v| meaning::says_unknown(v));
-        let info = available.entry(f.name.clone()).or_insert_with(|| form::DraftColumn {
-            alias: f.alias.clone(), private: false, codes, labels, markers, range, isolated,
-            reason: empty.then(|| tr("geen waarden", "no values").to_string()),
-        });
-        if empty { continue; }
+        let (info, values, constant) = observations(f, sample, &all, geometry);
+        let info = available.entry(f.name.clone()).or_insert(info);
+        if info.reason.is_some() { continue; }
         let column = Column { field: f, unique: values.len() == sample.len(), values, z: geometry };
         let mut matches: Vec<_> = kind.properties.iter().filter_map(|(name, property)| Some((name, column.candidate(kind, name, property)?))).collect();
         let Some(best) = matches.iter().map(|(_, c)| (c.named, c.rank)).max() else { continue };
@@ -426,7 +468,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
                     }
                 }
                 measurements(&mut c.answer, name, &f.name, info);
-                if numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]) {
+                if constant {
                     c.certain = false;
                 }
                 if all.len() > 1 && column.values.len() == 1 {

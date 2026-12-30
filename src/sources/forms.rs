@@ -1483,6 +1483,20 @@ pub(super) fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form
     Ok(answer)
 }
 
+pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result<(Field, Vec<Json>), String> {
+    let source = Form { meaning: None, ..form.clone() };
+    let layer = source.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?;
+    let area = Area { bbox: sample.area, crs: sample.crs.clone() };
+    let key = store::key_at(&source.url);
+    let server = Server::new(&source, layer, key.as_deref(), &|| false).within(Some(area.clone()));
+    let described = server.describe().map_err(|f| f.says())?;
+    let column = described.fields.into_iter().find(|f| f.name == field).unwrap_or_else(|| Field { name: field.into(), ..Field::default() });
+    let delivery = fetched(Request { form: &source, layer: &layer.name, together: &Together::default(), area,
+        key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled: &|| false, progress: &|_| {} }).map_err(|f| f.says())?;
+    if let Some(why) = delivery.nothing_here() { return Err(why.to_string()); }
+    Ok((column, delivery.features))
+}
+
 fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
     let delivery = fetch::fetch(request)?;
     let locked = delivery.short.iter().find_map(|short| match short {

@@ -246,8 +246,8 @@ impl Here {
         let doc = bridge::view().ok_or_else(|| tr("De tekening is nu niet te lezen; probeer het zo opnieuw.", "The drawing cannot be read right now; try again shortly.").to_string())?;
         let journal = journal::read(&bridge::xrecords_list(&path(journal::PATH))?)?;
         let copies::Drawn { kinds, forms, unreadable_forms } = copies::Drawn::read()?;
-        let present = super::deliveries()?;
-        let things = reconcile::reconcile(&doc, &journal.checkpoint, &super::binds(&kinds, unit_factor), &present).things;
+        let present = super::present::delivery_list()?;
+        let things = reconcile::reconcile(&doc, &journal.checkpoint, &super::binds(&kinds, unit_factor), &present.iter().copied().collect()).things;
         let mut headers = HashMap::new();
         let mut rows_of = HashMap::new();
         for d in &present {
@@ -1217,7 +1217,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     None
                 } else {
                     let feature = &kept_features[outcome.things[j].row];
-                    erased_sources.remove(&SourceKey::of(&form, layer, source.clone(), feature))
+                    erased_sources.get(&SourceKey::of(&form, layer, source.clone(), feature)).copied()
                 };
                 match erased {
                     Some(id) => items.push(Item::of(What::Erased, Some(id), Some(j), &news[j].kind, source, false)),
@@ -2387,7 +2387,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
         }
     }
     referenced.extend(rows.deliveries());
-    let present = super::deliveries()?;
+    let present = super::present::delivery_list()?;
     let released: Vec<Uuid> = present.iter().filter(|d| !referenced.contains(d)).copied().collect();
     let mut released_bytes = 0usize;
     let mut deletes: Vec<(Vec<String>, Vec<String>)> = Vec::new();

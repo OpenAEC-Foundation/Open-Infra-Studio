@@ -1519,6 +1519,8 @@ pub struct Form {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub draft_columns: BTreeMap<String, DraftColumn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_sample: Option<Sample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kind_names: BTreeMap<String, String>,
@@ -1734,7 +1736,7 @@ impl Form {
     }
 
     pub fn reads_as(&self) -> String {
-        let bare = Form { revision: 0, check: None, filled_by: None, questions: Vec::new(), draft_columns: BTreeMap::new(), ..self.naming_exact_kinds() };
+        let bare = Form { revision: 0, check: None, filled_by: None, questions: Vec::new(), draft_columns: BTreeMap::new(), draft_sample: None, ..self.naming_exact_kinds() };
         super::form_file::digest_of(&serde_json::to_value(&bare).unwrap_or_default())
     }
 

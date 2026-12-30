@@ -108,8 +108,35 @@ fn catalogue_question(form: &Form, q: Question) -> Question {
     Question { ask: text.into(), choices, ..q }
 }
 
+fn offered(form: &Form) -> std::collections::BTreeSet<String> {
+    let mut fields = form.meaning.as_ref().map(form::Meaning::fields_read).unwrap_or_default();
+    for choice in form.questions.iter().flat_map(|q| &q.choices) {
+        if let Some(field) = choice.source.as_ref().and_then(|s| s.from.as_ref()) { fields.insert(field.clone()); }
+        if let Some(status) = &choice.status { fields.insert(status.field.clone()); }
+    }
+    fields
+}
+
+fn forget_unused(form: &mut Form) {
+    let offered = offered(form);
+    for (field, info) in &mut form.draft_columns {
+        if !offered.contains(field) {
+            *info = form::DraftColumn { private: !info.selectable(field), reason: info.reason.take(), ..Default::default() };
+        }
+    }
+}
+
+pub(super) fn private_column(field: &str) -> String {
+    crate::lang::tr_format!(
+        "Kolom «{field}» is overgeslagen omdat deze persoonsgegevens kan bevatten. Kies een andere kolom.",
+        "Column «{field}» was left out because it may contain personal data. Choose another column.")
+}
+
 pub(super) fn prepare(form: &mut Form, _sample: &[Json], _project: &Area) {
     if !form.personal { return; }
+    if !form.draft_columns.is_empty() {
+        form.draft_sample = form.check.as_mut().and_then(|check| check.sample.take());
+    }
     form.check = None;
     for q in std::mem::take(&mut form.questions) {
         let question = match q.claim.as_str() {
@@ -127,6 +154,7 @@ pub(super) fn prepare(form: &mut Form, _sample: &[Json], _project: &Area) {
         form.questions.push(question);
     }
     levels(form, true, true);
+    forget_unused(form);
 }
 
 fn needs_start(form: &Form) -> bool {
@@ -221,6 +249,7 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     }
     for target in targets { apply(&mut updated, &target, value)?; }
     levels(&mut updated, unit, datum);
+    forget_unused(&mut updated);
     *form = updated;
     Ok(())
 }
@@ -242,10 +271,21 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
         "none" if choices.iter().any(|c| c.value == "unknown") => "unknown",
         _ => value,
     };
-    let shown = choices.iter().find(|c| c.value == value);
+    let shown = choices.iter().position(|c| c.value == value);
     let typed_unit = index.is_some() && claim.ends_with(".unit") && shown.is_none() && form.delivery == Delivery::Objects;
-    let typed = if shown.is_none() && !typed_unit && (index.is_none() || !choices.is_empty()) {
-        Some(super::columns::typed(form, claim, value.strip_prefix("field:").unwrap_or(value)).ok_or_else(invalid)?)
+    let typed_field = shown.is_none() && !typed_unit && (index.is_none() || !choices.is_empty());
+    let field = value.strip_prefix("field:").unwrap_or(value);
+    if typed_field || value.starts_with("field:") {
+        if let Some(info) = form.draft_columns.get(field) {
+            if !info.selectable(field) { return Err(private_column(field)); }
+            if typed_field && !offered(form).contains(field) {
+                super::columns::read_selected(form, field)?;
+            }
+        }
+    }
+    let shown = index.zip(shown).map(|(i, j)| &form.questions[i].choices[j]);
+    let typed = if typed_field {
+        Some(super::columns::typed(form, claim, field).ok_or_else(invalid)?)
     } else { None };
     let choice = shown.or(typed.as_ref());
     let mut next = choice.map(|c| c.then.clone()).unwrap_or_default();
@@ -399,15 +439,11 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
                 form::StartAt::LastVertex => tr("De lijn begint bij het laatste punt.", "The line starts at the last vertex."),
             }.into());
         }
-        let mut used = m.fields_read();
-        for choice in form.questions.iter().flat_map(|q| &q.choices) {
-            if let Some(field) = choice.source.as_ref().and_then(|s| s.from.as_ref()) { used.insert(field.clone()); }
-            if let Some(status) = &choice.status { used.insert(status.field.clone()); }
-        }
+        let used = offered(form);
         let mut groups = std::collections::BTreeMap::<&str, Vec<&str>>::new();
         for (field, info) in &form.draft_columns {
             if used.contains(field) { continue; }
-            let reason = if !info.selectable(field) { tr("persoonsgegevens", "personal data") }
+            let reason = if !info.selectable(field) { tr("kan persoonsgegevens bevatten", "may contain personal data") }
                 else { info.reason.as_deref().unwrap_or(tr("geen zekere koppeling", "no clear match")) };
             groups.entry(reason).or_default().push(field);
         }

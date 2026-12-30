@@ -89,7 +89,20 @@ pub(crate) fn import_line(site: &Site, path: &Path, crs: Option<&str>, survey: O
     if let Some(description) = survey {
         return crate::survey::Description::load(description)?.place_file(site, path, &data, crs);
     }
-    let message = place(site, &data, &opt, &bridge::file_name(path), progress)?;
+    let mut message = place(site, &data, &opt, &bridge::file_name(path), progress)?;
+    if let Some([x, y]) = columns.filter(|_| crs.is_none() && !crate::gis::crs::is_geographic(&site.crs)) {
+        let far = data.bounds().and_then(|bounds @ [w, s, e, n]| {
+            if w < -180.0 || e > 180.0 || s < -90.0 || n > 90.0 { return None; }
+            metres_outside(site, bounds, &Some)
+        });
+        if far.is_some_and(|metres| metres >= SHOW_KM_FROM) {
+            let quote = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
+            let again = format!("GIS_FILE_IMPORT {} X={} Y={} CRS=EPSG:4326", quote(&path.to_string_lossy()), quote(x), quote(y));
+            message.push_str(&format!("\n{}\n{again}", tr(
+                "Zijn dit lengte- en breedtegraden in WGS 84? Maak dan eerst deze import ongedaan (UNDO) en voer dit commando uit.",
+                "Are these WGS 84 longitude and latitude values? If so, undo this import first (UNDO), then run this command.")));
+        }
+    }
     let fitting = if data.format == "GeoJSON" { crate::survey::fitting(&data, crs) } else { Vec::new() };
     Ok(match fitting.as_slice() {
         [] => message,
@@ -255,9 +268,10 @@ fn metres_outside(site: &Site, [w, s, e, n]: [f64; 4], to_site: &dyn Fn(XY) -> O
     Some(gap(0, 2).hypot(gap(1, 3)) * site.crs_unit_in_metres()).filter(|metres| *metres >= 1.0)
 }
 
+const SHOW_KM_FROM: f64 = 2_000.0;
+
 fn said_of_the_distance(metres: f64) -> String {
-    const SHOWN_IN_METRES: f64 = 2_000.0;
-    let far = if metres < SHOWN_IN_METRES { format!("{metres:.0} m") } else { format!("{} km", crate::lang::grouped((metres / 1000.0).round(), 0)) };
+    let far = if metres < SHOW_KM_FROM { format!("{metres:.0} m") } else { format!("{} km", crate::lang::grouped((metres / 1000.0).round(), 0)) };
     crate::lang::tr_format!("Let op: dit ligt buiten je projectgebied, {far} ervandaan.", "Note: this lies outside your project area, {far} away.")
 }
 
