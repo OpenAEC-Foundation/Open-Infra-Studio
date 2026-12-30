@@ -263,30 +263,25 @@ fn joined(mut parts: Vec<Json>) -> Json {
     json!({"type": if area { "MultiPolygon" } else { "MultiLineString" }, "coordinates": coordinates})
 }
 
-fn flatten(node: Node, at: String, into: &mut Map<String, Json>, shapes: &[Node]) {
-    let elements: Vec<Node> = node.children().filter(|c| c.is_element() && !shapes.contains(c)).collect();
+fn flatten(node: Node, at: String, into: &mut Map<String, Json>) {
+    use super::fetch::append_property;
+
+    let xsi = "http://www.w3.org/2001/XMLSchema-instance";
     for attribute in node.attributes() {
         let name = attribute.name();
-        if attribute.namespace() == Some("http://www.w3.org/2001/XMLSchema-instance") {
-            if name == "nil" && attribute.value() == "true" {
-                into.insert(at.clone(), Json::Null);
-            }
-            continue;
-        }
-        if name != "id" && name != "fid" {
-            into.insert(format!("{at}@{name}"), Json::String(attribute.value().to_owned()));
+        if attribute.namespace() != Some(xsi) && name != "id" && name != "fid" {
+            append_property(into, format!("{at}@{name}"), Json::String(attribute.value().to_owned()));
         }
     }
-    if elements.is_empty() {
-        let value = text(node);
-        let value = value.trim();
-        if !value.is_empty() || !into.contains_key(&at) {
-            into.insert(at, if value.is_empty() && node.attribute(("http://www.w3.org/2001/XMLSchema-instance", "nil")) == Some("true") { Json::Null } else { Json::String(value.to_owned()) });
+    let mut elements = node.children().filter(|c| c.is_element()).peekable();
+    if elements.peek().is_none() {
+        let value = text(node).trim().to_owned();
+        let nil = value.is_empty() && node.attribute((xsi, "nil")) == Some("true");
+        append_property(into, at, if nil { Json::Null } else { Json::String(value) });
+    } else {
+        for child in elements.filter(|c| !is_geometry(*c)) {
+            flatten(child, format!("{at}.{}", child.tag_name().name()), into);
         }
-        return;
-    }
-    for child in elements {
-        flatten(child, format!("{at}.{}", child.tag_name().name()), into, shapes);
     }
 }
 
@@ -318,16 +313,11 @@ fn feature(node: Node, reader: &Reader, wanted: Option<Shape>) -> Json {
         let name = property.tag_name().name().to_owned();
         if bounds_or_name(property) {
             if name != "boundedBy" {
-                properties.insert(format!("gml_{name}"), Json::String(text(property).trim().to_owned()));
+                super::fetch::append_property(&mut properties, format!("gml_{name}"), Json::String(text(property).trim().to_owned()));
             }
             continue;
         }
-        let mut within = Vec::new();
-        found(property, &[], &mut within);
-        let holds_the_shape = within.iter().any(|f| parts.contains(&f.shape));
-        if within.is_empty() || holds_the_shape && !property.children().any(is_geometry) {
-            flatten(property, name, &mut properties, &parts);
-        }
+        flatten(property, name, &mut properties);
     }
     let others = shapes.len() - parts.len();
     if others > 0 {

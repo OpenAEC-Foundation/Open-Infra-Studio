@@ -1680,6 +1680,28 @@ fn box_in(area: &Area, to: &str, round: Option<f64>) -> Result<(Vec<[f64; 4]>, b
     Ok((boxes, approximate))
 }
 
+pub(super) fn append_property(out: &mut Map<String, Json>, name: String, value: Json) {
+    let Some(previous) = out.get_mut(&name) else {
+        out.insert(name, value);
+        return;
+    };
+    if meaning::blank(&value) { return; }
+    if meaning::blank(previous) {
+        *previous = value;
+        return;
+    }
+    let text = |v: &Json| meaning::text(v).unwrap_or_else(|| v.to_string());
+    if !previous.is_string() { *previous = Json::String(text(previous)); }
+    if let Json::String(existing) = previous {
+        existing.push_str("; ");
+        existing.push_str(&text(&value));
+    }
+}
+
+fn records(value: &Json) -> bool {
+    value.as_array().is_some_and(|rows| rows.iter().any(Json::is_object) && rows.iter().all(|row| row.is_null() || row.is_object()))
+}
+
 pub fn flat(properties: Map<String, Json>, read_by_name: &BTreeSet<String>) -> Map<String, Json> {
     fn inside(name: &str, nested: Map<String, Json>, read_by_name: &BTreeSet<String>) -> Map<String, Json> {
         flat(nested.into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value)).collect(), read_by_name)
@@ -1691,8 +1713,19 @@ pub fn flat(properties: Map<String, Json>, read_by_name: &BTreeSet<String>) -> M
                 out.extend(inside(&name, whole.clone(), read_by_name).into_iter().filter(|(inner, _)| read_by_name.contains(inner)));
                 out.insert(name, Json::Object(whole));
             }
-            Json::Object(geometry) if geometry.contains_key("coordinates") => {}
-            Json::Object(nested) => out.extend(inside(&name, nested, read_by_name)),
+            Json::Object(mut nested) => {
+                if nested.remove("coordinates").is_some() && nested.get("type").and_then(Json::as_str).and_then(super::gml::shape_named).is_some() {
+                    nested.remove("type");
+                }
+                out.extend(inside(&name, nested, read_by_name));
+            }
+            mut rows if records(&rows) && !read_by_name.contains(&name) => {
+                for row in rows.as_array_mut().into_iter().flatten().filter_map(Json::as_object_mut) {
+                    for (field, value) in inside(&name, std::mem::take(row), read_by_name) {
+                        append_property(&mut out, field, value);
+                    }
+                }
+            }
             value => {
                 out.insert(name, value);
             }
@@ -1787,7 +1820,7 @@ impl Run<'_> {
 
     fn read(&self, mut feature: Json) -> Json {
         self.server.without_key_in_addresses(&mut feature);
-        if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(Json::is_object)) {
+        if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(|v| v.is_object() || records(v))) {
             *properties = self.server.flat(std::mem::take(properties));
         }
         if self.north_first {
