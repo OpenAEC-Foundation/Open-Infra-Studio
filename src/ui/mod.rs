@@ -258,7 +258,11 @@ fn run_workbench(rx: Receiver<Message>) {
             Box::new(|cc| {
                 app::App::configure_window(&cc.egui_ctx);
                 HANDLE.lock().unwrap().ctx = Some(cc.egui_ctx.clone());
-                Ok(Box::new(Window { workbench: &mut workbench, rx: &rx, question: &mut question, is_small: false, opening: true }))
+                Ok(Box::new(Window {
+                    workbench: &mut workbench, rx: &rx, question: &mut question, is_small: false, opening: true,
+                    #[cfg(windows)]
+                    display: None,
+                }))
             }),
         );
         HANDLE.lock().unwrap().ctx = None;
@@ -283,6 +287,8 @@ struct Window<'a> {
     question: &'a mut Option<Message>,
     is_small: bool,
     opening: bool,
+    #[cfg(windows)]
+    display: Option<(Option<f32>, Option<egui::Vec2>)>,
 }
 
 #[cfg(windows)]
@@ -341,7 +347,12 @@ impl eframe::App for Window<'_> {
         }
         let activate = self.opening && ctx.cumulative_frame_nr() > 0;
         #[cfg(windows)]
-        place_window(_frame, activate);
+        {
+            let display = ctx.input(|i| (i.viewport().native_pixels_per_point, i.viewport().monitor_size));
+            if self.display.replace(display) != Some(display) || activate {
+                place_window(_frame, activate);
+            }
+        }
         #[cfg(not(windows))]
         if activate {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
