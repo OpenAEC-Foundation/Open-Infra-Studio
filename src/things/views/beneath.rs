@@ -1,10 +1,13 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
+use ocs_plugin_api::host::codec::entities::{ExtendedEntityData, ImageDisplayFlags, Insert, RasterImage};
+use ocs_plugin_api::host::codec::objects::ObjectType;
+use ocs_plugin_api::host::codec::types::{Matrix3, Vector2, Vector3};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::DrawOrderPlacement;
 
 use super::View;
+use crate::basisdata::is_bgt_symbol;
 use crate::{bridge, identity};
 
 type Rect = [f64; 4];
@@ -46,16 +49,124 @@ fn around(a: Rect, b: Rect) -> Rect {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
+fn within(a: Rect, b: Rect) -> Rect {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
 fn touch(a: Rect, b: Rect) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+struct Blocks<'a> {
+    drawing: Option<&'a CadDocument>,
+    known: HashMap<String, Option<Rect>>,
+}
+
+impl<'a> Blocks<'a> {
+    fn of(drawing: Option<&'a CadDocument>) -> Self {
+        Blocks { drawing, known: HashMap::new() }
+    }
+
+    fn parts(&self, name: &str) -> Option<Vec<&'a EntityType>> {
+        let drawing = self.drawing?;
+        let record = drawing.block_records.get(name)?;
+        let is_drawn = |e: &&EntityType| !matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::AttributeDefinition(_));
+        let parts: Vec<_> = record.entity_handles.iter().filter_map(|handle| drawing.get_entity(*handle)).filter(is_drawn).collect();
+        let is_a_reference = record.flags.is_xref || record.flags.is_xref_overlay;
+        (!is_a_reference || !parts.is_empty()).then_some(parts)
+    }
+
+    fn base(&self, name: &str) -> Vector3 {
+        let Some((drawing, record)) = self.drawing.and_then(|drawing| Some((drawing, drawing.block_records.get(name)?))) else { return Vector3::ZERO };
+        match drawing.get_entity(record.block_entity_handle) {
+            Some(EntityType::Block(block)) => block.base_point,
+            _ => record.base_point,
+        }
+    }
+
+    fn covers(&mut self, name: &str) -> Option<Rect> {
+        if let Some(known) = self.known.get(name) {
+            return *known;
+        }
+        self.known.insert(name.to_owned(), None);
+        let covers = match self.parts(name) {
+            Some(parts) => parts.into_iter().filter_map(|part| self.covered(part)).reduce(around),
+            None => Some(EVERYWHERE),
+        };
+        self.known.insert(name.to_owned(), covers);
+        covers
+    }
+
+    fn covered(&mut self, e: &EntityType) -> Option<Rect> {
+        match e {
+            EntityType::Insert(insert) if self.drawing.is_some() || !is_bgt_symbol(&insert.block_name) => match self.covers(&insert.block_name) {
+                Some(drawn) => Some(placed(insert, drawn, self.base(&insert.block_name))),
+                None => covered(e),
+            },
+            _ => covered(e),
+        }
+    }
+
+    fn is_ground(&self, e: &EntityType) -> bool {
+        match e {
+            EntityType::Insert(insert) => self.parts(&insert.block_name).is_some_and(|parts| !parts.is_empty() && parts.into_iter().all(is_ground)),
+            _ => is_ground(e),
+        }
+    }
+}
+
+fn placed(insert: &Insert, [x0, y0, x1, y1]: Rect, base: Vector3) -> Rect {
+    let to_the_drawing = Matrix3::arbitrary_axis(insert.normal);
+    let (sin, cos) = insert.rotation.sin_cos();
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(|[x, y]| [(x - base.x) * insert.x_scale(), (y - base.y) * insert.y_scale()]);
+    let drawn = insert.array_points().into_iter().flat_map(|at| corners.map(|[x, y]| to_the_drawing * (at + Vector3::new(x * cos - y * sin, x * sin + y * cos, 0.0))));
+    let covers = drawn.map(|p| [p.x, p.y, p.x, p.y]).reduce(around).unwrap_or(EVERYWHERE);
+    if [x0, y0, x1, y1].iter().chain(&covers).all(|v| v.is_finite()) { covers } else { EVERYWHERE }
+}
+
+fn hides_what_lies_beneath(photo: &RasterImage, drawing: &CadDocument) -> bool {
+    let stands_upright = photo.u_vector.y.abs() < 1e-9 * photo.u_vector.x.abs() && photo.v_vector.x.abs() < 1e-9 * photo.v_vector.y.abs();
+    let is_whole = !photo.clipping_enabled || {
+        let corners = &photo.clip_boundary.vertices;
+        let reaches = |of: fn(&Vector2) -> f64, size: f64| corners.iter().any(|p| of(p) <= 0.0) && corners.iter().any(|p| of(p) >= size - 1.0);
+        corners.len() == 2 && reaches(|p| p.x, photo.size.x) && reaches(|p| p.y, photo.size.y)
+    };
+    let is_shown = photo.flags.contains(ImageDisplayFlags::SHOW_IMAGE) && !photo.flags.contains(ImageDisplayFlags::TRANSPARENCY_ON) && !photo.common.invisible;
+    stands_upright && is_whole && is_shown && drawing.layers.get(&photo.common.layer).is_some_and(|layer| layer.is_visible())
+}
+
+struct Order(HashMap<Handle, Handle>);
+
+impl Order {
+    fn of(drawing: &CadDocument, space: Handle) -> Order {
+        let tables = drawing.objects.values().filter_map(|object| if let ObjectType::SortEntitiesTable(table) = object { Some(table) } else { None });
+        Order(tables.filter(|table| table.block_owner_handle == space).flat_map(|table| table.entries().map(|entry| (entry.entity_handle, entry.sort_handle))).collect())
+    }
+
+    fn place(&self, e: &EntityType) -> (u64, u64) {
+        let handle = e.common().handle;
+        (self.0.get(&handle).unwrap_or(&handle).value(), handle.value())
+    }
 }
 
 fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<(Vec<Handle>, Vec<Handle>)> {
     let fills: Vec<&EntityType> = drawn.entities().filter(|e| new.contains(&e.common().handle) && (is_a_fill(e) || is_opaque(e))).collect();
     let space = fills.first()?.common().owner_handle;
     let area = fills.iter().filter_map(|e| covered(e)).reduce(around)?;
-    let standing = drawn.entities().filter(|e| !new.contains(&e.common().handle) && e.common().owner_handle == space && covered(e).is_some_and(|there| touch(there, area)));
-    let work: Vec<Handle> = standing.filter(|e| !is_ground(e)).map(|e| e.common().handle).collect();
+    let others: Vec<&EntityType> = drawn.entities().filter(|e| !new.contains(&e.common().handle) && e.common().owner_handle == space).collect();
+    let needs_the_whole_drawing = |e: &&EntityType| matches!(e, EntityType::RasterImage(_)) || matches!(e, EntityType::Insert(insert) if !is_bgt_symbol(&insert.block_name));
+    let whole = if others.iter().any(needs_the_whole_drawing) { bridge::small_drawing() } else { None };
+    let mut blocks = Blocks::of(whole.as_ref());
+    let standing: Vec<(&EntityType, Rect)> = others.into_iter().filter_map(|e| Some((e, blocks.covered(e)?))).filter(|(_, there)| touch(*there, area)).collect();
+    let order = whole.as_ref().map(|drawing| Order::of(drawing, space));
+    let photos: Vec<((u64, u64), Rect)> = whole.iter().zip(&order).flat_map(|(drawing, order)| {
+        standing.iter().filter(|(e, _)| matches!(e, EntityType::RasterImage(photo) if hides_what_lies_beneath(photo, drawing))).map(|(e, there)| (order.place(e), *there))
+    }).collect();
+    let is_hidden = |e: &EntityType, there: Rect| {
+        let seen = within(there, area);
+        order.as_ref().is_some_and(|order| photos.iter().any(|(place, photo)| order.place(e) < *place && within(seen, *photo) == seen))
+    };
+    let work: Vec<Handle> = standing.iter().filter(|(e, there)| !blocks.is_ground(e) && !is_hidden(e, *there)).map(|(e, _)| e.common().handle).collect();
     (!work.is_empty()).then(|| (fills.iter().map(|e| e.common().handle).collect(), work))
 }
 

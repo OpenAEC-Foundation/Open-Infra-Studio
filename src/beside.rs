@@ -266,7 +266,7 @@ pub(crate) struct Stood {
 }
 
 pub(crate) fn the_map() -> Vec<Rect> {
-    let drawing = if sheets().is_empty() { None } else { bridge::view_once_free() };
+    let drawing = if sheets().is_empty() { None } else { bridge::model_once_free() };
     drawing.map_or_else(Vec::new, |drawing| other_sheets(&drawing, &HashSet::new()))
 }
 
@@ -361,7 +361,7 @@ pub(crate) fn clear_of_the_others(before: &[EntityType], new: &[EntityType]) -> 
     let (stood, Some(now)) = (of(before), of(new)) else { return Ok((STAYS, Landed::WhereAsked)) };
     let unit_factor = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let gone: HashSet<Handle> = before.iter().map(|e| e.common().handle).collect();
-    let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
+    let drawing = bridge::model_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
     let (sheets, map) = (other_sheets(&drawing, &gone), bridge::site().map(|site| site.drawing_rect(unit_factor)));
     let apart = SheetColumn::APART_MM * scale(unit_factor);
     let mut names = None;
@@ -547,7 +547,7 @@ impl Way {
         if sheets.is_empty() {
             return Ok(Way(Vec::new()));
         }
-        let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
+        let drawing = bridge::model_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
         let drawn: Vec<EntityType> = drawing.model_space_entities().cloned().collect();
         let in_the_model = |sheet: &Sheet| {
             let holds = sheet.holds();

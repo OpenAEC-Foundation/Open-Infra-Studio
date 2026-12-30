@@ -1543,16 +1543,19 @@ pub(crate) fn elements_from(source: &str, ours: impl Fn(&EntityType) -> bool) ->
             let from_source = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
             printed_where(&written, from_source).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
         }
-        None => query(in_model.clone())?.into_iter().filter(&ours).collect(),
+        None => query(in_model)?.into_iter().filter(&ours).collect(),
     };
     if found.is_empty() {
         return Ok(found);
     }
-    let mut first = in_model;
-    first["limit"] = 1.into();
-    let model = query_page(&first)?.entities.first().map(|entity| entity.common().owner_handle);
+    let model = owner_in_the_model()?;
     found.retain(|entity| Some(entity.common().owner_handle) == model);
     Ok(found)
+}
+
+fn owner_in_the_model() -> Result<Option<Handle>, String> {
+    let any = query_page(&serde_json::json!({ "layout": "Model", "limit": 1 }))?;
+    Ok(any.entities.first().map(|entity| entity.common().owner_handle))
 }
 
 pub(crate) fn without_record(mut elements: Vec<EntityType>) -> Result<Vec<EntityType>, String> {
@@ -1624,9 +1627,22 @@ pub fn view() -> Option<ocs_plugin_api::host::codec::CadDocument> {
 const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 pub(crate) fn view_once_free() -> Option<ocs_plugin_api::host::codec::CadDocument> {
+    once_free(view)
+}
+
+pub(crate) fn model_once_free() -> Option<ocs_plugin_api::host::codec::CadDocument> {
+    once_free(|| {
+        let (mut entities, layers, _) = view_entities(|_| true)?;
+        let model = owner_in_the_model().ok()?;
+        entities.retain(|entity| Some(entity.common().owner_handle) == model);
+        Some(document_of(entities, &layers))
+    })
+}
+
+fn once_free(read: impl Fn() -> Option<ocs_plugin_api::host::codec::CadDocument>) -> Option<ocs_plugin_api::host::codec::CadDocument> {
     let since = std::time::Instant::now();
     loop {
-        let seen = view();
+        let seen = read();
         if seen.is_some() || since.elapsed() > BUSY_WAIT {
             return seen;
         }
