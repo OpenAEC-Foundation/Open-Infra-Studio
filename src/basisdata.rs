@@ -388,7 +388,7 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                 batch.push(&spec, emit::polylines(&lines, &spec.name, ltscale, d.as_ref()));
             }
             if !points.is_empty() {
-                let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::S);
+                let spec = nlcs::layer(obj, opt.status, &opt.discipline, nlcs::element_for(obj, Element::S));
                 let (block, scale) = bgt_symbol(mapping.and_then(|(_, symbol)| symbol), opt, f);
                 batch.symbols.insert(block);
                 batch.push(&spec, points.into_iter().map(|p| emit::symbol(p, block, scale, &spec.name, d.as_ref())).collect());
