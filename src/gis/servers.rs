@@ -262,6 +262,9 @@ pub(crate) fn former_services() -> impl Iterator<Item = (&'static str, &'static 
 
 pub(crate) fn replacement(id: &str) -> Option<String> {
     let (form, _) = former_services().find(|(_, words)| words.split_whitespace().next().is_some_and(|old| old.eq_ignore_ascii_case(id)))?;
+    if form == "at-vienna-building" {
+        return Some(crate::lang::tr_format!("Dienst {id} is vervallen. De dienst van Wenen geeft op dit moment geen antwoord.", "Service {id} has been retired. Vienna’s service is not responding at the moment."));
+    }
     Some(if crate::settings::things() {
         crate::lang::tr_format!("Dienst {id} is vervallen. Gebruik GIS_SOURCE FORM={form}.", "Service {id} has been retired. Use GIS_SOURCE FORM={form}.")
     } else {

@@ -1312,7 +1312,8 @@ fn without_tags(html: &str) -> String {
         let tag = &rest[open..];
         let lower: String = tag.chars().take(8).collect::<String>().to_ascii_lowercase();
         let end = ["<style", "<script"].iter().find(|t| lower.starts_with(*t)).map_or(">", |t| if *t == "<style" { "</style>" } else { "</script>" });
-        rest = tag.find(end).map_or("", |i| &tag[i + end.len()..]);
+        let close = if end == ">" { tag.find('>') } else { tag.as_bytes().windows(end.len()).position(|s| s.eq_ignore_ascii_case(end.as_bytes())) };
+        rest = close.map_or("", |i| &tag[i + end.len()..]);
     }
     words.push_str(rest);
     let decoded: String = words.split_inclusive(';').map(|piece| quick_xml::escape::unescape(piece).unwrap_or_else(|_| piece.into())).collect();

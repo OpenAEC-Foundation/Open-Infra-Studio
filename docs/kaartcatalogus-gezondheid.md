@@ -25,7 +25,7 @@ The workflow summary and the artifact `kaartcatalogus-rapport` give one result p
 Use a comma-separated selection of supplied IDs, prefixed with `form/`, `map/` or `builtin/`. A selection runs serially and stops on the first refusal. Use `SOURCES=plan` to print the proposed requests offline.
 
 ```bash
-SOURCES=form/nl-bag-pand,map/pdok-luchtfoto OIS_THINGS=1 cargo test --locked -p open-infra --lib -- --ignored --exact gis::http::weekly::weekly_sources
+SOURCES=form/nl-bag-pand,map/pdok-luchtfoto OIS_THINGS=1 cargo test --locked -p open-infra --lib -- --ignored --exact gis::http::weekly::weekly_sources --nocapture
 python3 tools/check_map_services.py
 ```
 

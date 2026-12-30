@@ -1,6 +1,6 @@
 use super::*;
 use crate::gis::{arcgis, bag3d, bgt, caps, crs, ogcapi, pointcloud::Edition, raster, servers, site, wfs};
-use crate::sources::{form::{AxisOrder, Form}, gml, techniques::{arcgis_layer, located, ogcapi_features, wmts}};
+use crate::sources::{form::{AxisOrder, Delivery, Form}, gml, heights, techniques::{arcgis_layer, geotiff, located, ogcapi_features, wms, wmts}};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -86,7 +86,12 @@ impl Probe {
         let tiles = self.form.as_ref().and_then(|f| f.tiles.as_ref());
         Ok(match self.kind.as_str() {
             "wfs" | "wms" if layer.is_empty() => ("layers", with_params(url, &[("service", self.kind.to_uppercase()), ("request", "GetCapabilities".into())])),
-            "wms" => ("image", raster::map_url(url, true, layer, tiles.and_then(|t| t.style.as_deref()).unwrap_or_default(), code, self.bounds(code)?, 64, 64, "image/png")),
+            "wms" => {
+                let heights = self.form.as_ref().is_some_and(|f| f.delivery == Delivery::Heights);
+                let format = if heights { tiles.and_then(|t| t.format.as_deref()).ok_or("Unknown height format")? } else { "image/png" };
+                let style = tiles.and_then(|t| t.style.as_deref()).unwrap_or_default();
+                (if heights { "heights" } else { "image" }, raster::map_url(url, true, layer, style, code, self.bounds(code)?, 64, 64, format))
+            }
             "wfs" => {
                 let b = self.bounds(code)?;
                 let area = if self.form.as_ref().is_some_and(|f| f.axis_order == AxisOrder::EastNorth) {
@@ -185,6 +190,17 @@ impl Probe {
         let body = &answer.body;
         if mode == "file" && matches!(self.kind.as_str(), "copc" | "points") {
             return if body.starts_with(b"LASF") { ok } else { unreadable };
+        }
+        if mode == "heights" {
+            let Some(form) = &self.form else { return unreadable };
+            let Ok(bounds) = self.bounds(self.system()) else { return unreadable };
+            let grid = wms::lattice(bounds, 64, 64);
+            let band = heights::band(form, &form.layers[0]);
+            return match geotiff::decode_on(body, band, &heights::nodata(form), grid) {
+                Ok(data) if data.z.iter().any(|z| z.is_finite()) => ok,
+                Ok(_) => ("empty", "No heights in this sample".into()),
+                Err(_) => unreadable,
+            };
         }
         if mode == "image" {
             if image::ImageReader::new(std::io::Cursor::new(body)).with_guessed_format().is_ok_and(|r| r.into_dimensions().is_ok()) { return ok }

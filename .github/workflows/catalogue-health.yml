@@ -45,6 +45,7 @@ jobs:
             target/catalogue-health/history.json
           if-no-files-found: error
           retention-days: 90
+          overwrite: true
       - name: Update the issue after saving the results
         run: python3 tools/check_map_services.py --publish
         env:
