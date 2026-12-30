@@ -21,6 +21,15 @@ impl Said {
         Said { parts, joined }
     }
 
+    pub(super) fn suggests(&self, group: &[String]) -> bool {
+        !self.meets(group).is_empty() || group.iter().filter(|w| w.len() >= 5).any(|word| {
+            self.parts.iter().any(|part| {
+                word.get(..4).is_some_and(|stem| part.starts_with(stem))
+                    || (4..=6).contains(&part.len()) && word.get(..3).is_some_and(|abbr| part.ends_with(abbr))
+            })
+        })
+    }
+
     pub(super) fn meets(&self, group: &[String]) -> Vec<(String, u32)> {
         let found: Vec<(String, u32)> = group.iter().filter_map(|s| {
             if self.parts.iter().any(|p| p == s) {
@@ -169,7 +178,7 @@ fn one_of(found: Vec<Unit>) -> Option<Unit> {
 pub fn unit(field: &Field, property: &Property) -> Option<(Unit, String)> {
     let named_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect()));
     let parts = tokens(&field.name);
-    let named = parts.last().filter(|_| parts.len() > 1).and_then(|last| Some((last, named_so(last)?)))
+    let named = parts.last().filter(|last| parts.len() > 1 && !(last.as_str() == "in" && property.quantity == Some(crate::things::kinds::Quantity::Elevation))).and_then(|last| Some((last, named_so(last)?)))
         .map(|(word, unit)| (unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
     let written = [&field.alias, &field.description].into_iter().flatten().filter_map(|text| {
         let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 2).find_map(|word| named_so(word));
@@ -276,7 +285,7 @@ pub fn status(value: &str) -> Option<Status> {
         return None;
     }
     let parts = tokens(value);
-    if OUT_OF_USE.iter().any(|phrase| parts.windows(phrase.len()).any(|w| w == *phrase)) {
+    if OUT_OF_USE.iter().any(|phrase| parts.as_slice() == *phrase) {
         return Some(Status::Disused);
     }
     if parts.iter().any(|p| DOUBT.contains(&p.as_str())) {
@@ -284,6 +293,7 @@ pub fn status(value: &str) -> Option<Status> {
     }
     let found: Vec<Status> = STATUS_WORDS.iter().filter(|(_, words)| words.iter().any(|w| parts.iter().any(|p| p == w))).map(|(s, _)| *s).collect();
     match found.as_slice() {
+        [Status::Planned] if parts.len() > 1 => None,
         [one] => Some(*one),
         _ => None,
     }

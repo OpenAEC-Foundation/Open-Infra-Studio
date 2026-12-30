@@ -19,17 +19,25 @@ struct Column<'a> {
 
 pub(super) fn private(field: &Field) -> bool {
     let words = format!("{} {} {}", field.name, field.alias.as_deref().unwrap_or_default(), field.description.as_deref().unwrap_or_default()).to_lowercase();
-    ["owner", "contact", "surveyor", "phone", "mobile", "email", "eigenaar", "landmeter", "telefoon", "proprietaire", "eigentuemer"].iter().any(|w| words.contains(w))
-        || tokens(&words).iter().any(|t| matches!(t.as_str(), "tel" | "fax" | "person"))
+    let roles = tokens(&words);
+    ["owner", "contact", "surveyor", "phone", "mobile", "email", "eigenaar", "landmeter", "telefoon", "proprietaire", "eigentuemer",
+        "eigentumer", "holder", "taxpayer", "titular", "wlasciciel", "własciciel"].iter().any(|w| roles.iter().any(|role| role.contains(w)))
+        || roles.iter().any(|t| matches!(t.as_str(), "tel" | "fax" | "person"))
 }
 
 fn looks_like_phone(s: &str) -> bool {
     let digits = s.chars().filter(char::is_ascii_digit).count();
-    digits >= 7 && s.chars().all(|c| c.is_ascii_digit() || "+()- .".contains(c)) && (digits >= 10 && digits <= 15 || s.starts_with('+') || s.contains(['(', ')', ' ', '-']))
+    digits >= 7 && s.chars().all(|c| c.is_ascii_digit() || "+()- .".contains(c))
+        && (s.starts_with('+') || s.contains(['(', ')', ' ']) || matches!(s.split('-').map(str::len).collect::<Vec<_>>().as_slice(), [3, 4] | [3, 3, 4] | [1, 3, 3, 4]))
+}
+
+fn long_number(s: &str) -> bool {
+    (10..=15).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn samples(values: &[String]) -> Vec<String> {
-    values.iter().filter(|v| !looks_like_phone(v) && !v.contains('@') && v.chars().count() <= 48).take(3).cloned().collect()
+    values.iter().filter(|v| !looks_like_phone(v) && !v.contains('@') && v.chars().count() <= 48).take(3)
+        .map(|v| if long_number(v) { format!("{}…{}", &v[..3], &v[v.len()-3..]) } else { v.clone() }).collect()
 }
 
 fn label(kind: &Kind, name: &str) -> bool {
@@ -109,6 +117,7 @@ impl Column<'_> {
             _ => false,
         };
         let full = matched == groups.len() || compound;
+        let level_hint = quantity == Some(Quantity::Elevation) && groups.len() > 1 && said.suggests(&groups[0]);
         let exact = joined == name.replace('_', "");
         let technical = matches!(joined.as_str(), "id" | "gid" | "objectid" | "fid" | "oid" | "globalid");
         let primary = matches!(&kind.section, Some(Section::Mark { level: Some(level), .. }) if level == name);
@@ -129,7 +138,8 @@ impl Column<'_> {
             if field.description.as_deref().is_some_and(|s| tokens(s).iter().any(|w| w == "address")) { return None; }
             rank += usize::from(self.unique) * 25;
             if values.iter().all(|v| v.chars().all(|c| c.is_ascii_digit() || c == '/')) { rank += 3; }
-            certain = full && self.unique && (exact || tokens(&kind.kind).iter().any(|word| joined.contains(word)));
+            if values.iter().all(|v| v.contains(['/', '-']) || long_number(v)) { rank += 8; }
+            certain = full && self.unique && !values.iter().any(|v| long_number(v)) && (exact || tokens(&kind.kind).iter().any(|word| joined.contains(word)));
         } else if numeric {
             if !measures(property, values, unit.as_ref()) { return None; }
             if quantity == Some(Quantity::Area) && unit.is_none() && named.iter().any(|w| w == "size") { return None; }
@@ -137,16 +147,16 @@ impl Column<'_> {
                 let partial = matched > 0 && groups.last().is_some_and(|g| !said.meets(g).is_empty());
                 let one_level = primary && kind.properties.values().filter(|p| p.quantity == quantity).count() == 1;
                 let measured = unit.is_some() && quantity == Some(Quantity::Length) && groups.len() > 1;
-                if !partial && !one_level && !measured { return None; }
-                if property.end.is_some() || !partial && named.iter().any(|w| matches!(w.as_str(), "code" | "id" | "length")) { return None; }
+                if !level_hint && !partial && !one_level && !measured { return None; }
+                if property.end.is_some() && !level_hint || !partial && named.iter().any(|w| matches!(w.as_str(), "code" | "id" | "length")) { return None; }
             }
             if !self.z {
                 rank += usize::from(self.unique) * 2 + usize::from(values.iter().any(|v| v.parse::<f64>().is_ok_and(|f| f.fract() != 0.)));
             }
-            if property.end.is_some() && !tokens(name).last().is_some_and(|t| named.contains(t)) { rank = rank.saturating_sub(1); }
+            if full && property.end.is_some() && !tokens(name).last().is_some_and(|t| named.contains(t)) { rank = rank.saturating_sub(1); }
             if compound && matched < groups.len() { certain = false; }
             if quantity == Some(Quantity::Elevation) && joined.contains("depth") { certain = false; rank = rank.saturating_sub(5); }
-            if !full && quantity == Some(Quantity::Elevation) && groups.len() > 1 && matched > 0 && !self.z
+            if !full && !level_hint && quantity == Some(Quantity::Elevation) && groups.len() > 1 && matched > 0 && !self.z
                 && kind.properties.values().any(|p| p.quantity == quantity && p.end.is_some()) { return None; }
             if quantity == Some(Quantity::Area) && !property.defined.is_empty() { certain = false; }
             if self.z { certain = false; }
@@ -158,7 +168,7 @@ impl Column<'_> {
             certain = full && (known > 0 || joined.contains(&name.replace('_', ""))) && values.len().saturating_sub(known) < 8;
         } else if property.value_type() == ValueType::Text {
             if property.tells_a_date() && (!exact || !values.iter().all(|v| crate::things::moment::iso(v).is_some())) { return None; }
-            if label(kind, name) && values.iter().any(|v| looks_like_phone(v) || v.contains('@')) { return None; }
+            if label(kind, name) && values.iter().any(|v| looks_like_phone(v) || long_number(v) || v.contains('@')) { return None; }
             if !full {
                 if !label(kind, name) || !tokens(&kind.kind).iter().any(|w| joined.contains(w)) || values.iter().any(|s| s.contains(char::is_whitespace) || s.contains('@') || s.chars().any(|c| c.is_ascii_digit())) { return None; }
             } else {
@@ -197,7 +207,7 @@ impl Column<'_> {
             }
         }
         answer.source = Some(Box::new(source));
-        Some(Candidate { named: !self.z && full, rank, certain, answer })
+        Some(Candidate { named: !self.z && (full || level_hint), rank, certain, answer })
     }
 }
 
