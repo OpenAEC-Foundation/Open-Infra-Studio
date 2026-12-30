@@ -309,7 +309,9 @@ narrower slices near steep ends. The report gives the actual count.
    the lowest ground down to 2 H + 5 m deeper (or the model base), and to six
    levels within the slope height (slips in the slope face). Circles tangent
    to **every layer boundary** in that range are added.
-3. **Refinement.** First vary centre x, centre z and the tangent level one
+3. **Refinement.** At each tangent level, take the best circle in each
+   sliding direction. Refine each of these circles separately, keeping
+   its direction. First vary centre x, centre z and the tangent level one
    at a time. Then vary the curvature through the two ground crossings by
    moving the centre along the perpendicular bisector of their chord and
    adjusting the radius with it. This lets a circle deepen or flatten
@@ -324,6 +326,11 @@ narrower slices near steep ends. The report gives the actual count.
 
 The search runs for the chosen method and for the other one. The report gives
 both minima and the other method's factor on the critical circle.
+Where the ground both rises and falls, the reply gives the lowest factor
+found for sliding left and for sliding right with the chosen method. The
+lower one governs. The structured result includes both circles in
+`slip_to_left` and `slip_to_right`, with null for a direction where the
+search found no valid circle.
 
 ### Phreatic level and defaults
 

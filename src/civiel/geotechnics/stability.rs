@@ -556,6 +556,8 @@ pub fn evaluate(sec: &Section, c: &Circle, s: &Search, method: Method) -> Option
 #[derive(Clone, Debug, Serialize)]
 pub struct Outcome {
     pub critical: Trial,
+    pub left: Option<Trial>,
+    pub right: Option<Trial>,
     pub grid: Vec<[f64; 3]>,
     pub grid_box: [f64; 4],
     pub tried: usize,
@@ -583,12 +585,49 @@ fn refine_through_crossings(sec: &Section, s: &Search, mut best: Trial, tried: &
             let r = (xc - entry).hypot(zc - za);
             *tried += 1;
             if let Some(t) = evaluate(sec, &Circle { xc, zc, r }, s, s.method) {
-                if t.f < best.f {
+                if t.direction == best.direction && t.f < best.f {
                     best = t;
                 }
             }
         }
         scale *= 0.5;
+    }
+}
+
+fn refine(sec: &Section, s: &Search, mut cur: Trial, mut steps: [f64; 3], tried: &mut usize) -> Trial {
+    while steps.iter().any(|d| *d > MIN_STEP) {
+        let mut moved = false;
+        for k in 0..3 {
+            for sign in [-1.0, 1.0] {
+                let c = cur.circle;
+                let zt = c.zc - c.r;
+                let (mut xc, mut zc, mut zt2) = (c.xc, c.zc, zt);
+                match k {
+                    0 => xc += sign * steps[0],
+                    1 => zc += sign * steps[1],
+                    _ => zt2 += sign * steps[2],
+                }
+                *tried += 1;
+                if let Some(t) = evaluate(sec, &Circle { xc, zc, r: zc - zt2 }, s, s.method) {
+                    if t.direction == cur.direction && t.f < cur.f - 1e-9 {
+                        cur = t;
+                        moved = true;
+                    }
+                }
+            }
+        }
+        if !moved {
+            for d in steps.iter_mut() {
+                *d *= 0.5;
+            }
+        }
+    }
+    refine_through_crossings(sec, s, cur, tried)
+}
+
+fn keep_lower(best: &mut Option<Trial>, trial: Trial) {
+    if best.as_ref().is_none_or(|b| trial.f < b.f) {
+        *best = Some(trial);
     }
 }
 
@@ -614,62 +653,38 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     }
     levels.sort_by(|a, b| b.total_cmp(a));
     levels.dedup_by(|a, b| (*a - *b).abs() < 0.02);
-    let mut best: Option<Trial> = None;
-    let mut tried = 0usize;
+    let mut starts = vec![[None, None]; levels.len()];
+    let mut tried = 0;
     let mut grid = Vec::new();
-    let keep = |t: Option<Trial>, best: &mut Option<Trial>| {
-        if let Some(t) = t {
-            if best.as_ref().is_none_or(|b| t.f < b.f) {
-                *best = Some(t);
-            }
-        }
-    };
     for i in 0..s.nx {
         let xc = gx0 + (gx1 - gx0) * i as f64 / (s.nx - 1).max(1) as f64;
         for j in 0..s.nz {
             let zc = gz0 + (gz1 - gz0) * j as f64 / (s.nz - 1).max(1) as f64;
-            let mut here: Option<Trial> = None;
-            for zt in &levels {
+            let mut here = f64::INFINITY;
+            for (zt, [left, right]) in levels.iter().zip(&mut starts) {
                 tried += 1;
-                keep(evaluate(sec, &Circle { xc, zc, r: zc - zt }, s, s.method), &mut here);
-            }
-            if let Some(t) = &here {
-                grid.push([xc, zc, t.f]);
-            }
-            keep(here, &mut best);
-        }
-    }
-    let mut cur = best?;
-    let mut steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
-    while steps.iter().any(|d| *d > MIN_STEP) {
-        let mut moved = false;
-        for k in 0..3 {
-            for sign in [-1.0, 1.0] {
-                let c = cur.circle;
-                let zt = c.zc - c.r;
-                let (mut xc, mut zc, mut zt2) = (c.xc, c.zc, zt);
-                match k {
-                    0 => xc += sign * steps[0],
-                    1 => zc += sign * steps[1],
-                    _ => zt2 += sign * steps[2],
-                }
-                tried += 1;
-                if let Some(t) = evaluate(sec, &Circle { xc, zc, r: zc - zt2 }, s, s.method) {
-                    if t.f < cur.f - 1e-9 {
-                        cur = t;
-                        moved = true;
-                    }
+                if let Some(t) = evaluate(sec, &Circle { xc, zc, r: zc - zt }, s, s.method) {
+                    here = here.min(t.f);
+                    keep_lower(if t.direction > 0.0 { left } else { right }, t);
                 }
             }
-        }
-        if !moved {
-            for d in steps.iter_mut() {
-                *d *= 0.5;
+            if here.is_finite() {
+                grid.push([xc, zc, here]);
             }
         }
     }
-    let critical = refine_through_crossings(sec, s, cur, &mut tried);
-    Some(Outcome { critical, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
+    let steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
+    let mut minima = [None, None];
+    for pair in starts {
+        for (start, best) in pair.into_iter().zip(&mut minima) {
+            if let Some(t) = start {
+                keep_lower(best, refine(sec, s, t, steps, &mut tried));
+            }
+        }
+    }
+    let [left, right] = minima;
+    let critical = left.iter().chain(&right).min_by(|a, b| a.f.total_cmp(&b.f))?.clone();
+    Some(Outcome { critical, left, right, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
 }
 
 #[cfg(test)]
