@@ -18,20 +18,17 @@ struct Column<'a> {
 }
 
 fn editor_tracking(words: &[String], joined: &str) -> bool {
-    if matches!(joined, "createdus" | "lastedite") || words.iter().any(|w| matches!(w.as_str(),
+    if matches!(joined, "createdus" | "lastedite" | "lastediteduser" | "createduser" | "editeduser" | "modifieduser" | "misajourpar") || words.iter().any(|w| matches!(w.as_str(),
         "user" | "creator" | "editor" | "author" | "username" | "auteur" | "bewerker" | "ersteller"
         | "bearbeiter" | "benutzer" | "usuario" | "utilisateur")) {
         return true;
     }
-    let actions = ["creat", "edit", "chang", "modif", "updat", "insert", "enter", "record", "inspect",
+    let Some((agent, before)) = words.split_last() else { return false };
+    if !matches!(agent.as_str(), "by" | "door" | "par" | "por" | "von" | "durch" | "av" | "af" | "userid") { return false; }
+    let actions = ["creat", "edit", "chang", "modif", "updat", "insert", "enter", "record", "inspect", "check",
         "gemaakt", "bewerkt", "gewijzigd", "ingevoerd", "gemeten", "gecontroleerd", "erstellt", "erfasst",
         "geandert", "bearbeitet", "cread", "actualizad", "editad", "cree", "misajour", "modifie", "approuve"];
-    ["by", "door", "par", "por", "von", "durch", "av", "af", "user", "username", "userid"].iter().any(|agent| {
-        let Some(action) = joined.strip_suffix(agent) else { return false };
-        actions.iter().any(|verb| action.contains(verb))
-            || action.len() > 4 && ["ed", "ado", "ido", "ert", "et"].iter().any(|end| action.ends_with(end))
-            || *agent == "door" && action.starts_with("ge") && action.ends_with(['d', 't', 'n'])
-    })
+    before.iter().any(|word| actions.iter().any(|verb| word.starts_with(verb)))
 }
 
 fn personal_details(text: &str) -> bool {
@@ -47,7 +44,7 @@ fn personal_details(text: &str) -> bool {
     let joined = words.concat();
     if editor_tracking(&words, &joined) { return true; }
     let roles = ["aanvrager", "antragsteller", "demandeur", "solicitante", "inspector", "inspecteur", "opzichter",
-        "toezichthouder", "controleur", "prufer", "melder", "persoon", "owner", "contact", "kontakt", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
+        "toezichthouder", "prufer", "persoon", "owner", "contact", "kontakt", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
         "lessee", "lessor", "occupier", "occupant", "customer", "client", "applicant", "tenants", "landlord", "citizen",
         "proprietor", "eigenaar", "landmeter", "telefoon", "rechthebbende", "bewoner", "huurder", "pachter", "gebruiker",
         "klant", "mobiel", "rijksregister", "burgerservice", "eigentuemer", "eigentumer", "mieter", "bewohner", "besitzer",
@@ -55,7 +52,10 @@ fn personal_details(text: &str) -> bool {
         "propietaria", "titular", "dueno", "inquilino", "arrendatario", "correo", "proprietario", "agare", "hyresgast",
         "omistaja", "vlastnik", "tulajdonos", "wlasciciel"];
     let details = ["aannemernaam", "naamaannemer", "firstname", "lastname", "surname", "mailadd", "mailingaddress", "careof", "dateofbirth", "iban",
-        "achternaam", "voornaam", "geboortedatum", "correspondentieadres", "nachname", "vorname", "geburtsdatum", "prenom", "apellido"];
+        "birthdate", "birthday", "givenname", "familyname", "fullname", "achternaam", "voornaam", "roepnaam", "familienaam", "voorletters",
+        "geboortedatum", "gebdatum", "correspondentieadres", "nachname", "vorname", "geburtsdatum", "geburtstag", "familienname",
+        "prenom", "nomdefamille", "nomcomplet", "datedenaissance", "apellido", "nombrecompleto", "fechadenacimiento",
+        "nomecompleto", "datadenascimento", "datadinascita", "cognome", "fornamn", "efternamn", "fodelsedatum"];
     let mut remaining = joined.as_str();
     for word in &words {
         if roles.iter().chain(&details).any(|&role| word.contains(role) || remaining.starts_with(role)) {
@@ -63,7 +63,7 @@ fn personal_details(text: &str) -> bool {
         }
         remaining = &remaining[word.len()..];
     }
-    words.iter().any(|word| word == "mail")
+    words.iter().any(|word| matches!(word.as_str(), "mail" | "dob" | "melder" | "controleur" | "initials" | "initialen" | "initiales" | "iniciales" | "iniciais"))
         || lower.strip_prefix("own").is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
         || ["tax", "national", "steuer", "fiscaal", "ruf", "rekening", "paspoort", "lid", "mitglieds", "abonnee",
             "patient", "verzekerde", "melder"].iter().any(|&prefix| {
@@ -83,7 +83,7 @@ fn has_address(text: &str) -> bool {
         if !text[..at].ends_with(|c: char| c.is_alphanumeric() || "_+-".contains(c)) { return false; }
         let domain = text[at + 1..].split(|c: char| !c.is_alphanumeric() && !".-".contains(c)).next().unwrap_or_default();
         let Some((host, ending)) = domain.trim_end_matches('.').rsplit_once('.') else { return false };
-        host.split('.').all(|part| !part.is_empty()) && ending.chars().count() >= 2 && ending.chars().all(char::is_alphabetic)
+        host.split('.').all(|part| !part.is_empty()) && ending.chars().take_while(|c| c.is_alphabetic()).count() >= 2
     })
 }
 
@@ -525,8 +525,22 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     (info, values, constant)
 }
 
-fn remarks(name: &str) -> bool {
-    tokens(name).iter().any(|word| matches!(word.as_str(),
+fn separate_choice(name: &str) -> bool {
+    let words = tokens(name);
+    if let [.., action, agent] = words.as_slice() {
+        let verb = match agent.as_str() {
+            "by" | "door" => true,
+            "par" => action.len() > 4 && action.ends_with('e'),
+            "por" => action.ends_with("ado") || action.ends_with("ido"),
+            "von" | "durch" => action.len() > 4 && action.ends_with(['t', 'n']),
+            "av" | "af" => action.len() > 6 && (action.ends_with("et") || action.ends_with("ert")),
+            _ => false,
+        };
+        if verb { return true; }
+    }
+    words.iter().any(|word| matches!(word.trim_end_matches(|c: char| c.is_ascii_digit()),
+        "uitvoerder" | "monteur" | "boormeester" | "waarnemer" | "technician" | "foreman" | "engineer" | "supervisor" | "manager" | "projectmanager" |
+        "commentaar" | "notitie" | "notities" | "bijzonderheden" | "memo" | "anmerkung" | "anmerkungen" | "observations" |
         "opmerking" | "opmerkingen" | "toelichting" | "remark" | "remarks" | "comment" | "comments" | "note" | "notes" |
         "bemerkung" | "bemerkungen" | "commentaire" | "commentaires" | "observacion" | "observaciones" | "observacoes"))
 }
@@ -539,15 +553,16 @@ pub(super) fn keep_only(field: &Field, sample: &[Json]) -> Option<form::DraftCol
         count += 1;
         if text.split_whitespace().take(6).count() == 6 { long.insert(text); }
     }
-    let multiple = values.filter_map(Json::as_array).find(|v| !v.is_empty());
-    if long.len() * 2 > count || (count > 0 || multiple.is_some()) && (remarks(&field.name) || field.alias.as_deref().is_some_and(remarks)) {
+    let separate = separate_choice(&field.name) || field.alias.as_deref().is_some_and(separate_choice);
+    if long.len() * 2 > count || separate && values.clone().any(|v| !v.is_null()) {
         return Some(form::DraftColumn {
             choose_separately: true,
             reason: Some(tr("Deze tekst kan namen of telefoonnummers bevatten", "This text may contain names or phone numbers").into()),
             ..Default::default()
         });
     }
-    let examples = samples(&multiple?.iter().filter_map(meaning::text).collect::<Vec<_>>());
+    let multiple = values.filter_map(Json::as_array).find(|v| !v.is_empty())?;
+    let examples = samples(&multiple.iter().filter_map(meaning::text).collect::<Vec<_>>());
     Some(form::DraftColumn {
         multiple: true, choose_separately: looks_like_names(&examples), examples,
         reason: Some(tr("meerdere waarden per object, alleen als bronkolom bewaren", "multiple values per object, keep as a source column only").into()),
