@@ -3491,6 +3491,13 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
     let mut done = Vec::new();
     let net = &mut g.net;
     let numbers = net.pipe_numbers();
+    let pipe_choices = |found: &[usize]| {
+        found.iter().map(|&i| {
+            let l = &net.leidingen[i];
+            let status = drawn_status(ctx, l.bestaand, l.layer_status);
+            format!("LEIDING={} ({} {} {} {})", numbers[i], net.naam_leiding(i), l.stelsel.code(), status.code(), l.label())
+        }).collect::<Vec<_>>().join("; ")
+    };
     let mut pipes: Vec<usize> = match (&w.traject, &w.leiding) {
         (Some(route), _) => design_route(ctx, net, &g.leiding_handles, route)?,
         (_, Some(s)) => {
@@ -3506,11 +3513,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 return Err(t!("LEIDING: geen leiding {} in {} (gebruik van-naar, bijv. P101-P102, of het volgnummer)", "LEIDING: no pipe {} in {} (use from-to, e.g. P101-P102, or its number)", s, net.naam));
             }
             if found.len() > 1 {
-                let choices = found.iter().map(|&i| {
-                    let l = &net.leidingen[i];
-                    let status = drawn_status(ctx, l.bestaand, l.layer_status);
-                    format!("LEIDING={} ({} {} {} {})", numbers[i], net.naam_leiding(i), l.stelsel.code(), status.code(), l.label())
-                }).collect::<Vec<_>>().join("; ");
+                let choices = pipe_choices(&found);
                 return Err(t!("LEIDING={} wijst meerdere leidingen aan. Kies één volgnummer: {}.", "LEIDING={} matches multiple pipes. Choose one number: {}.", s, choices));
             }
             found
@@ -3529,7 +3532,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             return Err(tr("Voeg eerst de put in. Geef STATUS= daarna met PUTNR=.", "Insert the manhole first. Then give STATUS= with PUTNR=.").into());
         }
         let selected = pipes.pop();
-        let mut best: Option<(f64, usize, f64)> = None;
+        let mut candidates = Vec::new();
         for (i, l) in net.leidingen.iter().enumerate() {
             if selected.is_some_and(|j| i != j) {
                 continue;
@@ -3541,16 +3544,25 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             }
             let t = (((at[0] - a[0]) * (b[0] - a[0]) + (at[1] - a[1]) * (b[1] - a[1])) / (len * len)).clamp(0.0, 1.0);
             let d = a.towards(b, t).distance(at);
-            if t > 0.01 && t < 0.99 && best.is_none_or(|x| d < x.0) {
-                best = Some((d, i, t));
+            if t > 0.01 && t < 0.99 {
+                candidates.push((d, i, t));
             }
         }
+        let best = candidates.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0));
         if selected.is_some() && best.is_none_or(|(d, _, _)| d > 5.0) {
             return Err(tr("Geef met INVOEGEN=x,y een punt op de gekozen leiding.", "Give a point on the selected pipe with INVOEGEN=x,y.").into());
         }
         let (d, i, t) = best.ok_or(tr("INVOEGEN: geen leiding om een put in te zetten", "INVOEGEN: no pipe to put a manhole in"))?;
         if d > 5.0 {
             return Err(t!("INVOEGEN: de dichtstbijzijnde leiding ligt {} m verderop", "INVOEGEN: the nearest pipe is {} m away", dec(d, 1)));
+        }
+        let nearest: Vec<_> = candidates.iter().filter(|(distance, _, _)| *distance <= d + 1e-6).map(|&(_, i, _)| i).collect();
+        if nearest.len() > 1 {
+            return Err(t!(
+                "INVOEGEN: meerdere leidingen liggen even dichtbij. Kies één volgnummer: {}.",
+                "INVOEGEN: several pipes are equally close. Choose one number: {}.",
+                pipe_choices(&nearest)
+            ));
         }
         let l = net.leidingen[i].clone();
         let (a, b) = (net.putten[l.van].xy, net.putten[l.naar].xy);
@@ -3564,6 +3576,19 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             let base = net.putten[l.van].naam.clone();
             (1..).map(|k| format!("{base}.{k}")).find(|n| !net.putten.iter().any(|p| p.naam == *n)).unwrap()
         };
+        if let Some(level) = w.bob.filter(|_| l.marked_for_removal() && !l.stelsel.flows_under_pressure()) {
+            let args = api::Args::of_a_line(ctx.opt.typed.as_deref().unwrap_or_default());
+            let insert = args.spelled_without(&["BOB", "RIOOL"]);
+            let sewer = api::quoted(&net.naam);
+            let put = api::quoted(&name);
+            let pipe = api::quoted(&format!("{name}-{}", net.putten[l.naar].naam));
+            let bob = level.map_or_else(|| "AUTO".into(), |z| z.to_string());
+            return Err(t!(
+                "Deze leiding is gemarkeerd voor verwijdering. Voeg eerst de put in en geef daarna de BOB van de uitgaande leiding.\nCIV_RIOOL_BIJWERKEN RIOOL={0} {1}\nCIV_RIOOL_BIJWERKEN RIOOL={0} PUTNR={2} LEIDING={3} BOB={4}",
+                "This pipe is marked for removal. Insert the manhole first, then set the outgoing invert.\nCIV_SEWER_UPDATE RIOOL={0} {1}\nCIV_SEWER_UPDATE RIOOL={0} PUTNR={2} LEIDING={3} BOB={4}",
+                sewer, insert, put, pipe, bob
+            ));
+        }
         let up = &net.putten[l.van];
         let mut p = Put::new(name.clone(), xy, l.stelsel, up.maat.or(Some(standaard_put(l.dn))));
         p.bestaand = false;
@@ -3572,7 +3597,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let new = net.putten.len() - 1;
         let len = a.distance(b);
         let between = l.bob_at(t * len, len);
-        let whole = net.naam_leiding(i);
+        let whole = format!("{} (LEIDING={})", net.naam_leiding(i), numbers[i]);
         let part = |van, naar, bob_van, bob_naar, bob_geschat, length, supply| {
             let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, ..Drawn::new(bobs, length) });
             Leiding { van, naar, bob_van, bob_naar, bob_geschat, keeps_its_end: false, drawn, ..l.clone() }
@@ -3590,7 +3615,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 name, whole, known_level(l.bob_van), known_level(l.bob_naar), name, known_level(between)
             )
         } else {
-            t!("put {} ingevoegd", "manhole {} inserted", name)
+            t!("put {} ingevoegd in leiding {}", "manhole {} inserted in pipe {}", name, whole)
         });
         Some(new)
     } else if let Some(n) = &w.put {
