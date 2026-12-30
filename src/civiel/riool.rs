@@ -2029,7 +2029,7 @@ pub fn lees(doc: &CadDocument, ctx: &Ctx) -> Vec<Gelezen> {
             groups.entry(n).or_default().push(e);
         }
     }
-    groups.into_iter().map(|(naam, es)| lees_net(ctx, naam, &es)).filter(|g| !g.net.putten.is_empty() || !g.handles.is_empty()).collect()
+    groups.into_iter().map(|(naam, es)| lees_net(ctx, naam, &es, [])).filter(|g| !g.net.putten.is_empty() || !g.handles.is_empty()).collect()
 }
 
 struct Moved {
@@ -2146,7 +2146,7 @@ fn identity_on_label(e: &EntityType) -> Option<ObjectId> {
     Some((data_value(e, MANHOLE_ID)?.parse().ok()?, data_value(e, MANHOLE_SOURCE)))
 }
 
-fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
+fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType], junctions: impl IntoIterator<Item = Put>) -> Gelezen {
     let handles: Vec<Handle> = es.iter().map(|e| e.common().handle).collect();
     let mut net = Net { naam, ..Net::default() };
     let mut put_handles = Vec::new();
@@ -2203,6 +2203,12 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         put_handles.push(Some(e.common().handle));
         recorded.push(rec);
         moved.push(is_moved);
+    }
+    for p in junctions {
+        recorded.push(Some(p.xy));
+        moved.push(false);
+        put_handles.push(None);
+        net.putten.push(p);
     }
     let mut leiding_handles = Vec::new();
     let mut by_layer = Vec::new();
@@ -3700,7 +3706,11 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                 let (mut design, mut existing, mut removed) = (0, 0, 0);
                 for (i, p) in net.putten.iter_mut().enumerate() {
                     let system = w.stelsel.filter(|_| follow.contains(&i));
-                    if !whole && w.maat.is_none() && system.is_none() {
+                    let size = w.maat.filter(|_| whole || pipes.iter().any(|&j| {
+                        let l = &net.leidingen[j];
+                        l.van == i || l.naar == i
+                    }));
+                    if !whole && size.is_none() && system.is_none() {
                         continue;
                     }
                     if p.marked_for_removal() {
@@ -3712,9 +3722,9 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
                             existing += 1;
                             continue;
                         }
-                        existing += usize::from(w.maat.is_some());
+                        existing += usize::from(size.is_some());
                     } else {
-                        if let Some(mt) = w.maat {
+                        if let Some(mt) = size {
                             p.maat = Some(mt);
                         }
                         design += 1;
@@ -3765,37 +3775,57 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
     Ok(done)
 }
 
+fn unit_example(key: &str, value: &str, unit: &str) -> Option<String> {
+    let unit = unit.to_ascii_lowercase();
+    let joined = format!("{value}{unit}");
+    match (key, unit.as_str()) {
+        ("OPPERVLAK", "ha" | "m2") if parse_oppervlak(&joined).is_ok() => Some(joined),
+        ("VERHANG", "‰") if parse_verhang(&joined).is_ok() => Some(joined),
+        ("Q", "l/s") | ("DIAMETER", "mm") | ("BOB", "m") if api::num(value).is_ok() => Some(value.into()),
+        ("PUT", "mm") if parse_maat(value).is_ok() => Some(value.into()),
+        _ => None,
+    }
+}
+
 pub fn unexpected_words(line: &str, args: &api::Args) -> Result<String, String> {
     let words = args.words.join(" ");
-    let why = t!("Onverwacht argument «{}».", "Unexpected argument «{}».", words);
+    let mut why = t!("Onverwacht argument «{}».", "Unexpected argument «{}».", words);
     let tokens = api::split(line);
-    if let Some(prefix) = args.str("RIOOL") {
-        let Some(i) = tokens.windows(2).position(|pair| Some(&pair[1]) == args.words.first()) else { return Err(why) };
-        let Some((key, value)) = tokens[i].split_once('=') else { return Err(why) };
+    let mut full = None;
+    let mut rest = BTreeMap::new();
+    let mut units = Vec::new();
+    for group in tokens[1..].chunk_by(|_, next| !next.contains('=')) {
+        let Some((key, value)) = group[0].split_once('=') else { break };
         let key = key.to_ascii_uppercase();
-        if key != "RIOOL" {
-            let unit = words.to_ascii_lowercase();
-            let joined = format!("{value}{unit}");
-            let example: &str = match (key.as_str(), unit.as_str()) {
-                ("OPPERVLAK", "ha" | "m2") if parse_oppervlak(&joined).is_ok() => &joined,
-                ("VERHANG", "‰") if parse_verhang(&joined).is_ok() => &joined,
-                ("Q", "l/s") if args.f64("Q").is_ok() => value,
-                ("PUT", "mm") if parse_maat(value).is_ok() => value,
-                _ => return Err(t!("{} Geef {}={} als één argument. Zet een waarde met spaties tussen aanhalingstekens.", "{} Write {}={} as one argument. Quote a value containing spaces.", why, key, value)),
+        if key == "RIOOL" {
+            if args.str("RIOOL") != Some(value) {
+                return Err(why);
+            }
+            if group.len() > 1 {
+                full = Some(format!("{value} {}", group[1..].join(" ")));
+            }
+        } else if group.len() > 1 {
+            let Some(example) = unit_example(&key, value, &group[1..].join(" ")) else {
+                return Err(t!("{} Geef {}={} als één argument. Zet een waarde met spaties tussen aanhalingstekens.", "{} Write {}={} as one argument. Quote a value containing spaces.", why, key, value));
             };
-            return Err(t!("{} Schrijf de waarde zonder spatie: {}={}", "{} Write the value without a space: {}={}", why, key, example));
+            units.push(format!("{key}={example}"));
+            rest.insert(key, example);
+        } else if key != "ID" {
+            rest.insert(key, value.to_owned());
         }
-        if prefix != value || !tokens[i + 1..].starts_with(&args.words) {
+    }
+    if !units.is_empty() {
+        why = t!("{} Schrijf zonder spatie: {}", "{} Write without a space: {}", why, units.join(" "));
+        if full.is_none() {
             return Err(why);
         }
+        why.push('.');
     }
     let doc = super::document_without_selection(&["riool"], &[])?;
     let names: BTreeSet<_> = doc.model_space_entities().filter_map(|e| data_value(e, "riool")).collect();
-    if let Some(prefix) = args.str("RIOOL") {
-        let full = format!("{prefix} {words}");
+    if let Some(full) = full {
         if let Some(name) = names.iter().find(|name| name.eq_ignore_ascii_case(&full)) {
-            let rest = args.spelled_without(&["ID", "RIOOL"]);
-            let command = format!("{} RIOOL={} {rest}", tokens[0], api::quoted(name));
+            let command = format!("{} RIOOL={} {}", tokens[0], api::quoted(name), api::spelled(&rest));
             return Err(t!("{} Zet de rioolnaam tussen aanhalingstekens:\n{}", "{} Quote the sewer name:\n{}", why, command.trim_end()));
         }
     }
@@ -4614,7 +4644,8 @@ fn leave_out_removals(doc: &CadDocument, ctx: &Ctx, g: &mut Gelezen) -> Vec<Remo
         .filter_map(|&h| doc.get_entity(h))
         .filter(|e| status_of_layer(e) != Some(nlcs::Status::V) || crate::object_data::value(e, "rol") != Some("leiding"))
         .collect();
-    *g = lees_net(ctx, net.naam.clone(), &kept);
+    let junctions = g.returned.iter().filter(|r| connected.contains(&r.manhole)).map(|r| net.putten[r.manhole].clone());
+    *g = lees_net(ctx, net.naam.clone(), &kept, junctions);
     pipes
 }
 

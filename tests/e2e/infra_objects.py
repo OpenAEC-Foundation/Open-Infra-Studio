@@ -1142,6 +1142,21 @@ def gullies_left_by_the_kerb(root):
     assert named == {2.75: 2, 2.35: 2, 2.5: 0}, ("the check names the gullies the kerb moved away from", named)
 
 
+def grading_lines(send, groups, edges_only=False):
+    names = {h: name for name, members in groups.items() for h in members}
+    ids = {}
+    geometry = {}
+    for e in send("query", handles=list(names), detail="full")["entities"]:
+        if e["type"] != "Polyline3D" or (edges_only and "-OG-BREUKLIJN-" not in e["layer"]):
+            continue
+        h = e["handle"]
+        key = (names[h], e["layer"])
+        assert key not in geometry, ("duplicate grading line", key)
+        ids[h] = (key, oi_ids(send, [h])[h])
+        geometry[key] = [tuple(round(v["position"][axis], 6) for axis in "xyz") for v in e["properties"]["vertices"]]
+    return ids, geometry
+
+
 def grading_drawn_again(root):
     with drawing(root) as (send, command):
         on_local_ground(root, command)
@@ -1157,6 +1172,7 @@ def grading_drawn_again(root):
         slope = tagged(send, "grading=S")
         command("CIV_PLATEAU PUNTEN=40,22;50,22;50,28;40,28 PEIL=11 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "c", part=None)
         c = tagged(send, "grading=C")
+        original, _ = grading_lines(send, {"A": a, "K": k, "S": slope, "C": c})
         before = {e["handle"] for e in send("query")["entities"]}
         again = command("CIV_PLATEAU PUNTEN=12,8;23,8;23,18;12,18 PEIL=11.5 TALUD=1:2 NAAM=A", "a_again", part=None)
         k_again = command("CIV_FEATURE_LINE PUNTEN=40,6;50,6;50,26 HOOGTE=MAAIVELD NAAM=K", "k_again", part=None)
@@ -1165,6 +1181,7 @@ def grading_drawn_again(root):
         c_again = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "c_again", part=None)
         now = {e["handle"] for e in send("query")["entities"]}
         a2, b2, k2, s2, c2 = tagged(send, "grading=A"), tagged(send, "grading=B"), tagged(send, "kantlijn=K"), tagged(send, "grading=S"), tagged(send, "grading=C")
+        revised, shape = grading_lines(send, {"A": a2, "K": k2, "S": s2, "C": c2})
         a2_ids = sorted(oi_ids(send, a2).values())
         assert tagged(send, "grading=bouwrijp") == design, "a grading drawn apart changed the design surface"
         for _ in range(4):
@@ -1178,10 +1195,12 @@ def grading_drawn_again(root):
         fresh_s = command("CIV_SLOPE PUNTEN=5,27;30,27 ZIJDE=LINKS NAAR=PEIL PEIL=11 RANDPEIL=10 TALUD=1:2 NAAM=S", "fresh_s", part=None)
         fresh_c = command("CIV_PLATEAU PUNTEN=41,22;51,22;51,28;41,28 PEIL=11.2 TALUD=1:2 NAAM=C SAMENVOEGEN=nee", "fresh_c", part=None)
         drawn = len(send("query")["entities"])
+        _, fresh_shape = grading_lines(send, {n: tagged(send, f"grading={n}") for n in "ASC"} | {"K": tagged(send, "kantlijn=K")})
     old = root / "before-runs.dwg"
     shutil.copy(FIXTURES / "redraw-before-runs-7e3d794.dwg", old)
     with drawing(root, old) as (send, command):
         old_a, old_b, old_c, old_k = (tagged(send, f"{kind}={n}") for kind, n in (("grading", "A"), ("grading", "B"), ("grading", "C"), ("kantlijn", "K")))
+        edges, _ = grading_lines(send, {"A": old_a, "C": old_c, "K": old_k}, edges_only=True)
         old_design = tagged(send, "grading=bouwrijp")
         unrelated = {e["handle"] for e in send("query")["entities"] if fields(send, e["handle"], "OPENINFRA")} - old_a - old_c - old_k - old_design
         old_again = command("CIV_PLATEAU PUNTEN=10,2;20,2;20,8;10,8 PEIL=11.3 TALUD=1:2 NAAM=A", "old_a", part=None)
@@ -1189,12 +1208,22 @@ def grading_drawn_again(root):
         old_k_again = command("CIV_FEATURE_LINE PUNTEN=5,26;30,26;30,29 HOOGTE=MAAIVELD NAAM=K", "old_k", part=None)
         old_now = {e["handle"] for e in send("query")["entities"]}
         new_a, new_b, new_c, new_k = (tagged(send, f"{kind}={n}") for kind, n in (("grading", "A"), ("grading", "B"), ("grading", "C"), ("kantlijn", "K")))
+        kept, points = grading_lines(send, {"A": new_a, "C": new_c, "K": new_k}, edges_only=True)
+        volume = command("CIV_VOLUME_TIN ONTWERP=bouwrijp KAART=nee", "old_volume", part=None)
     print("grading_drawn_again (before runs):", {"a": old_again, "c": old_c_again, "k": old_k_again})
-    assert old_a and old_c and old_k and not (old_a | old_c | old_k) & old_now, ("drawn again from before runs leaves the earlier one", old_a & old_now, old_c & old_now, old_k & old_now)
+    assert edges == kept and (old_a | old_c | old_k) & old_now == edges.keys(), (edges, kept)
+    assert edges.keys() == {old_again["rand"], old_c_again["rand"], old_k_again["kantlijn"]}, edges
+    layer = "N-XX-OG-BREUKLIJN-G"
+    assert points["A", layer] == [(10, 2, 11.3), (20, 2, 11.3), (20, 8, 11.3), (10, 8, 11.3)], points
+    assert points["C", layer] == [(40, 22, 11.3), (50, 22, 11.3), (50, 28, 11.3), (40, 28, 11.3)], points
+    assert points["K", layer] == [(5, 26, 10), (30, 26, 10), (30, 29, 10)], points
+    assert math.isclose(volume["ophogen_m3"], 235.985438, abs_tol=1e-6) and volume["afgraven_m3"] == 0, volume
     assert new_b == old_b and len(new_a) == len(old_a) and len(new_c) == len(old_c) and len(new_k) == len(old_k), (len(old_a), len(new_a), len(old_c), len(new_c), len(old_k), len(new_k))
     assert unrelated <= old_now and len(unrelated) > 100, ("drawn again from before runs removed more", sorted(unrelated - old_now))
     assert old_again.get("ontwerp_niet_vervangen") == "A" and "ontwerp_niet_vervangen" not in old_c_again, (old_again, old_c_again)
-    assert len(now) == drawn and not (a | k | slope | c) & now, ("drawn again adds or leaves entities", drawn, len(now))
+    assert len(now) == drawn and (a | k | slope | c) & now == original.keys(), ("drawn again adds or leaves entities", drawn, len(now))
+    assert len(original) == 7 and revised == original, (original, revised)
+    assert shape == fresh_shape, (shape, fresh_shape)
     assert len(c2) == len(c) and c_again["vervangen"] >= len(c) and c_again["ontwerp_driehoeken"] == fresh_c["ontwerp_driehoeken"], (c_again, fresh_c)
     assert again["vervangen"] >= len(a) and k_again["vervangen"] >= 1 and s_again["vervangen"] >= len(slope), (again, k_again, s_again)
     assert len(s2) == len(slope) and s_again["ontwerp_driehoeken"] == fresh_s["ontwerp_driehoeken"], (s_again, fresh_s)
