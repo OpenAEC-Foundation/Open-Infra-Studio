@@ -8,6 +8,7 @@ use super::as_profiel::Seg;
 use super::terrein::{self, area_centroid, clip_half, clip_to_triangle, m3, minus_triangle, Plane, Tin, P3};
 use super::{api, record, v3, Ctx, Maaiveld, Out};
 use crate::bridge;
+use crate::pointing::{path_order, PathOrder, SAME_POINT_M};
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec, Status};
 
@@ -59,6 +60,13 @@ pub struct Line3 {
     pub pts: Vec<P3>,
     pub closed: bool,
     pub has_z: bool,
+}
+
+impl Line3 {
+    fn constant_level(&self, f: f64) -> Option<f64> {
+        let z = self.pts.first()?[2];
+        self.pts.iter().all(|p| p[2] == z).then_some(z / f)
+    }
 }
 
 fn chords(v: &[(XY, f64, f64)], closed: bool) -> Vec<P3> {
@@ -815,15 +823,6 @@ pub enum Source {
     Selection,
 }
 
-impl Source {
-    fn handle(&self) -> Vec<Handle> {
-        match self {
-            Source::Handle(h) => vec![*h],
-            _ => Vec::new(),
-        }
-    }
-}
-
 fn read_source(ctx: &Ctx, src: &Source, closed: Option<bool>) -> Result<(Line3, Option<EntityType>), String> {
     let (line, e) = match src {
         Source::Points(p) => {
@@ -886,7 +885,7 @@ fn next_name(kind: &str, prefix: &str) -> String {
 fn poly3(pts: &[P3], closed: bool, spec: &LayerSpec, k: f64, data: Option<&ocs_plugin_api::host::ExtendedDataRecord>) -> EntityType {
     let mut p = Polyline3D::from_points(pts.iter().map(|p| v3([p[0], p[1]], p[2])).collect());
     p.flags.closed = closed;
-    let mut e = EntityType::Polyline3D(p);
+    let mut e = EntityType::Polyline3D(p.into());
     let c = e.common_mut();
     c.layer = spec.name.clone();
     c.color = ocs_plugin_api::host::codec::Color::ByLayer;
@@ -999,20 +998,18 @@ pub enum Heights {
 }
 
 pub struct FeatureRequest {
-    pub source: Source,
     pub heights: Heights,
     pub step: f64,
-    pub name: Option<String>,
-    pub closed: Option<bool>,
 }
 
-pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn feature_line(opt: &super::CivielOptions, mut input: LineInput, req: FeatureRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
-    let (line, _) = read_source(&ctx, &req.source, req.closed)?;
+    let line = &input.line;
     let n = line.pts.len();
-    let name = name_or(req.name, "kantlijn", "Kantlijn");
+    let name = input.name.clone();
     let (mut laid_on, mut other_ground) = (UNRECORDED_GROUND, None);
+    let mut fixed = Vec::new();
     let (pts, source): (Vec<P3>, String) = match &req.heights {
         Heights::Surface(c) => {
             progress(tr("Hoogtes van het oppervlak…", "Heights from the surface…").into());
@@ -1022,7 +1019,7 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
                 let pts = drape(&line.pts, line.closed, req.step * f, 0.005 * f, &mut |p| tin.height(p))?;
                 (pts, tr("ontwerpoppervlak (N)", "design surface (N)").into())
             } else {
-                let was = super::LaidOn::indexed("kantlijn", &name)?;
+                let was = super::LaidOn::drawn(input.previous.as_slice())?;
                 let terrains = super::levering::Terrains::of(&doc);
                 let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
                 (laid_on, other_ground) = (ground.recorded(), was.other_ground(&ctx, &ground));
@@ -1037,7 +1034,13 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
             (line.pts.iter().zip(z).map(|(p, z)| [p[0], p[1], z]).collect(), tf!("beginpeil {} m, hellingen {} %", "start level {} m, grades {} %", lvl(*start), g.iter().map(|v| pct(*v)).collect::<Vec<_>>().join("; ")))
         }
         Heights::Levels(raw) => {
-            let lv: Vec<Option<f64>> = parse_levels(raw, n)?.into_iter().map(|z| z.map(|z| z * f)).collect();
+            let mut lv = parse_levels(raw, n)?;
+            for (i, z) in lv.iter_mut().enumerate() {
+                if let Some(level) = z {
+                    fixed.push(("vast_peil", format!("{}:{level}", i + 1)));
+                    *level *= f;
+                }
+            }
             let z = by_levels(&line.pts, &lv)?;
             (line.pts.iter().zip(z).map(|(p, z)| [p[0], p[1], z]).collect(), tr("vaste peilen", "fixed levels").into())
         }
@@ -1050,26 +1053,41 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     };
     let spec = ctx.layer("OG", "BREUKLIJN", Element::G)?;
     let spec_t = ctx.layer("OG", "BREUKLIJN", Element::T)?;
-    let data = feature_data(&name, &source, laid_on, &pts, line.closed, f);
+    let mut data = feature_data(&name, &source, laid_on, &pts, line.closed, f);
+    let mode = match req.heights {
+        Heights::Surface(c) => c.to_string(),
+        Heights::Grades { .. } => "HELLING".into(),
+        Heights::Levels(_) => "PEILEN".into(),
+        Heights::Own => "EIGEN".into(),
+    };
+    data.values.extend(input.data(&ctx, req.step, &[("hoogte", mode)]).values);
+    let levels = bridge::object_data(fixed);
+    if bridge::object_data_bytes(&data) + bridge::object_data_bytes(&levels) <= bridge::OBJECT_DATA_MAX_BYTES {
+        data.values.extend(levels.values);
+    } else {
+        input.reply.push_str(tr(
+            " De vaste peilen passen niet in de objectgegevens. De lijn behoudt haar hoogten. Geef bij een volgende wijziging opnieuw PEILEN=.",
+            " The fixed levels exceed the object data limit. The line keeps its heights. Supply PEILEN= again when revising it."
+        ));
+    }
     let mut out = Out::default();
     out.put(&spec, [poly3(&pts, line.closed, &spec, ctx.k, Some(&data))]);
     let labels = feature_labels(&ctx, &pts, line.closed, &spec_t);
     out.put(&spec_t, labels);
-    let run = super::rerun::key("kantlijn", &name);
+    let run = super::rerun::key("kantlijn-status", &format!("{}:{name}", opt.nlcs.status.code()));
     let earlier = |mut earlier: Vec<Handle>| {
-        if earlier.is_empty() {
-            let index = bridge::index_read();
-            let lines: Vec<Handle> = index.iter().filter(|(k, n, _)| k == "kantlijn" && *n == name).flat_map(|(_, _, hs)| hs.clone()).collect();
-            let keys: Vec<String> = lines.iter().map(|h| api::handle_text(*h)).collect();
-            earlier.extend(index.into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && keys.contains(n)).flat_map(|(_, _, hs)| hs));
-            earlier.extend(lines);
+        if let Some(h) = input.previous.filter(|_| earlier.is_empty()) {
+            let key = api::handle_text(h);
+            earlier.push(h);
+            earlier.extend(bridge::index_read().into_iter().filter(|(k, n, _)| k == "kantlijnlabel" && *n == key).flat_map(|(_, _, hs)| hs));
         }
         Ok(earlier)
     };
-    let (h, _, _) = super::rerun::replace(&name, Some(&run), earlier, || {
-        let handles = out.write_handles(&name)?;
+    let h = input.replace(&run, out, earlier, |handles| {
         let h = *handles.first().ok_or(tr("de kantlijn is niet getekend", "the feature line was not drawn"))?;
-        bridge::index_add("kantlijn", &name, &[h], true);
+        if input.previous != Some(h) {
+            bridge::index_add("kantlijn", &name, &[h], false);
+        }
         bridge::index_add("kantlijnlabel", &api::handle_text(h), &handles[1..], true);
         Ok(h)
     })?;
@@ -1085,7 +1103,7 @@ pub fn feature_line(opt: &super::CivielOptions, req: FeatureRequest, progress: &
     api::note("hoogtes", pts.iter().map(|p| p[2] / f).collect::<Vec<_>>());
     api::note("hellingen_pct", grades(&pts, line.closed));
     api::note("laag", spec.name.clone());
-    Ok(tf!("{name}: {} punten, {} m, {} tot {} m ({source}) — op {}.", "{name}: {} points, {} m, {} to {} m ({source}) — on {}.", pts.len(), dec(len, 1), lvl(lo), lvl(hi), spec.name) + &other_ground.unwrap_or_default())
+    Ok(tf!("{name}: {} punten, {} m, {} tot {} m ({source}) — op {}.", "{name}: {} points, {} m, {} to {} m ({source}) — on {}.", pts.len(), dec(len, 1), lvl(lo), lvl(hi), spec.name) + &input.reply + &other_ground.unwrap_or_default())
 }
 
 #[derive(Clone, Debug)]
@@ -1160,7 +1178,7 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
             v.position.z = q[2];
         }
     }
-    let mut ent = EntityType::Polyline3D(p);
+    let mut ent = EntityType::Polyline3D(p.into());
     let old_pairs = data_pairs(&ent);
     let name = old_pairs.iter().find(|(k, _)| k == "kantlijn").map(|(_, v)| v.clone()).unwrap_or_else(|| "Kantlijn".into());
     let source = old_pairs.iter().find(|(k, _)| k == "bron").map(|(_, v)| v.clone()).unwrap_or_default();
@@ -1227,7 +1245,11 @@ pub fn read_bouwrijp() -> Result<Bouwrijp, String> {
     for chunk in hs.chunks(4) {
         for e in bridge::entities(chunk)?.into_iter().flatten() {
             let part = super::data_value(&e, "deel").and_then(|d| Part::from_code(&d)).unwrap_or(Part::Core);
-            for n in super::data_value(&e, "gradingen").unwrap_or_default().split(';').filter(|s| !s.is_empty()) {
+            let mut list: Vec<&str> = crate::object_data::fields(&e).filter_map(|(k, v)| (k == "gradingnaam").then_some(v)).collect();
+            if list.is_empty() {
+                list.extend(crate::object_data::value(&e, "gradingen").unwrap_or_default().split(';').filter(|s| !s.is_empty()));
+            }
+            for n in list {
                 if !names.iter().any(|x| x == n) {
                     names.push(n.to_string());
                 }
@@ -1252,7 +1274,8 @@ fn write_bouwrijp(ctx: &Ctx, tris: &[Tri], names: &[String], old: &[Handle], lab
         if mb.is_empty() {
             continue;
         }
-        let d = record(&[("terrein", BOUWRIJP.to_string()), ("grading", "bouwrijp".into()), ("deel", part.code().into()), ("gradingen", names.join(";")), ("driehoeken", tris.len().to_string())]);
+        let mut d = record(&[("terrein", BOUWRIJP.to_string()), ("grading", "bouwrijp".into()), ("deel", part.code().into()), ("gradingen", names.join(";")), ("driehoeken", tris.len().to_string())]);
+        d.values.extend(bridge::object_data(names.iter().map(|name| ("gradingnaam", name.clone()))).values);
         out.put(&spec, mb.finish(&spec.name, None, Some(&d)));
     }
     let (handles, _, _) = super::rerun::replace(label, None, |_| Ok(old.to_vec()), || out.write_handles(label))?;
@@ -1268,8 +1291,20 @@ fn add_to_design(ctx: &Ctx, name: &str, tris: &[Tri], join: bool, progress: &dyn
     if ctx.opt.nlcs.status != Status::N {
         return Ok((own_surface(ctx, name, tris, tol)?, 1, None));
     }
-    let (old, handles, names) = read_bouwrijp()?;
+    let (old, handles, mut names) = read_bouwrijp()?;
     let mut kept = own_triangles();
+    for key in kept.keys().filter(|n| n.contains(';') && !names.contains(n)).cloned().collect::<Vec<_>>() {
+        let count = key.split(';').count();
+        if let Some(at) = names.windows(count).position(|parts| parts.join(";") == key) {
+            let mut recovered: Vec<_> = key.split(';').filter(|part| kept.contains_key(*part)).map(str::to_owned).collect();
+            recovered.push(key);
+            if recovered.len() > 1 {
+                let index = bridge::index_read();
+                recovered.sort_by_key(|name| index.iter().position(|(k, n, _)| k == "grading" && n == name).unwrap_or(usize::MAX));
+            }
+            names.splice(at..at + count, recovered);
+        }
+    }
     let again = names.iter().any(|n| n == name);
     let layers: Option<Vec<String>> = (again && names.iter().all(|n| n == name || kept.contains_key(n))).then(|| names.iter().filter(|n| join || *n != name).cloned().collect());
     let unknown = (again && layers.is_none()).then(|| {
@@ -1522,8 +1557,471 @@ pub fn parse_ratio(s: &str) -> Result<f64, String> {
     Ok(n)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LineUse {
+    Feature,
+    Plateau,
+    Slope,
+}
+
+pub struct LineInput {
+    pub args: api::Args,
+    line: Line3,
+    feature: Option<Handle>,
+    grading_edge: bool,
+    projected: bool,
+    previous: Option<Handle>,
+    links: LineLinks,
+    edge: Option<EntityType>,
+    name: String,
+    reply: String,
+}
+
+#[derive(Default)]
+struct LineLinks {
+    line: Option<Handle>,
+    edge: Option<Handle>,
+}
+
+impl LineLinks {
+    fn read(e: &EntityType) -> Self {
+        let handle = |key| super::data_value(e, key).and_then(|h| api::parse_handle(&h).ok());
+        Self { line: handle("bronlijn"), edge: handle("bronrand") }
+    }
+}
+
+struct LineIndex {
+    lines: Vec<EntityType>,
+    original: Option<Handle>,
+    registered_edge: Option<Handle>,
+}
+
+fn indexed_lines(ctx: &Ctx, key: &str, source: Option<&EntityType>) -> Result<LineIndex, String> {
+    let mut heads = std::collections::BTreeMap::new();
+    if key == "grading" {
+        for (run, hs) in super::rerun::runs(key) {
+            let status = run.split(':').nth(1).and_then(Status::from_code);
+            if let Some(h) = hs.first() {
+                heads.insert(*h, status);
+            }
+        }
+    }
+    for (_, _, hs) in bridge::index_read().into_iter().filter(|(k, _, _)| k == key) {
+        for h in hs {
+            heads.entry(h).or_insert(None);
+            if key == "grading" {
+                break;
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    let handles: Vec<_> = heads.keys().copied().collect();
+    for part in handles.chunks(500) {
+        for e in bridge::entities(part)?.into_iter().flatten() {
+            let status = heads[&e.common().handle].or_else(|| Status::from_code(e.common().layer.split('-').next()?));
+            if status.is_some_and(|s| ctx.same_status(s)) {
+                lines.push(e);
+            }
+        }
+    }
+    let registered = source.filter(|e| is_edge(e) && heads.contains_key(&e.common().handle));
+    let original = match registered {
+        Some(edge) => LineLinks::read(edge).line,
+        None => source.map(|e| e.common().handle),
+    };
+    Ok(LineIndex { lines, original, registered_edge: registered.map(|e| e.common().handle) })
+}
+
+fn is_edge(e: &EntityType) -> bool {
+    e.common().layer.contains("-OG-BREUKLIJN-")
+}
+
+fn outline_order(line: &Line3, e: &EntityType, tol: f64) -> Option<PathOrder> {
+    if !is_edge(e) {
+        return None;
+    }
+    let old = line_of(e)?;
+    path_order((&line.pts, line.closed), (&old.pts, old.closed), tol).map(|(order, _)| order)
+}
+
+pub fn slope_side(s: &str) -> Result<f64, String> {
+    match s.to_ascii_uppercase().chars().next() {
+        Some('R') => Ok(1.0),
+        Some('L') => Ok(-1.0),
+        _ => Err(tr("ZIJDE: LINKS of RECHTS", "ZIJDE: LINKS or RECHTS").into()),
+    }
+}
+
+fn earlier_args(e: &EntityType, f: f64, source_has_heights: bool) -> std::collections::BTreeMap<String, String> {
+    let mut args = std::collections::BTreeMap::new();
+    for (field, key) in [
+        ("peil", "PEIL"), ("afschot_pct", "AFSCHOT"), ("afschot_richting", "RICHTING"),
+        ("peilpunt", "PEILPUNT"), ("talud_af", "TALUD_AF"), ("talud_op", "TALUD_OP"),
+        ("zijde", "ZIJDE"), ("doel", "NAAR"), ("breedte", "BREEDTE"), ("richting", "RICHTING"),
+        ("randpeil", "RANDPEIL"), ("talud", "TALUD"), ("reikwijdte", "REIKWIJDTE"),
+        ("stap", "STAP"), ("samenvoegen", "SAMENVOEGEN"), ("schaal", "SCHAAL"),
+    ] {
+        if let Some(value) = super::data_value(e, field) {
+            args.insert(key.to_owned(), value.trim_end_matches('°').to_owned());
+        }
+    }
+    if !source_has_heights && !args.contains_key("STAP") && args.contains_key("ZIJDE") && is_edge(e) {
+        if let Some(z) = line_of(e).and_then(|line| line.constant_level(f)) {
+            args.insert("RANDPEIL".into(), z.to_string());
+        }
+    }
+    args
+}
+
+fn keep_feature_settings(kept: &mut std::collections::BTreeMap<String, String>, args: &api::Args, line: &mut Line3, e: &EntityType, f: f64) -> Result<(), String> {
+    let Some(mut old) = line_of(e) else { return Ok(()) };
+    if args.str("GESLOTEN").is_none() {
+        line.closed |= old.closed;
+    }
+    if let Some(step) = kept.get("STAP").cloned() {
+        kept.insert("TUSSENPUNTEN".into(), step);
+    }
+    if ["HOOGTE", "OPPERVLAK", "PEILEN"].iter().any(|k| args.str(k).is_some()) {
+        return Ok(());
+    }
+    let mode = super::data_value(e, "hoogte").filter(|_| super::data_value(e, "bewerkt").is_none());
+    let editing_grade = args.str("HELLING").is_some() || args.str("START").is_some();
+    if let Some((order, start)) = path_order((&line.pts, line.closed), (&old.pts, old.closed), SAME_POINT_M * f) {
+        if editing_grade {
+            old.pts.rotate_left(start);
+            if order == PathOrder::Reverse {
+                old.pts.reverse();
+            }
+            if line.pts.len() > old.pts.len() {
+                old.pts.push(old.pts[0]);
+            }
+        } else if mode.as_deref() != Some("EIGEN") {
+            line.pts.clone_from(&old.pts);
+        }
+    }
+    if editing_grade || mode.as_deref() == Some("HELLING") {
+        kept.insert("START".into(), (old.pts[0][2] / f).to_string());
+        kept.insert("HELLING".into(), grades(&old.pts, false).iter().map(f64::to_string).collect::<Vec<_>>().join(";"));
+    } else if mode.as_deref() == Some("PEILEN") {
+        let levels = crate::object_data::fields(e).filter_map(|(k, v)| (k == "vast_peil").then_some(v)).collect::<Vec<_>>();
+        if levels.is_empty() {
+            return Err(tr("De vaste peilen zijn niet opgeslagen. Geef opnieuw PEILEN=.", "The fixed levels were not saved. Supply PEILEN= again.").into());
+        }
+        kept.insert("PEILEN".into(), levels.join(";"));
+    } else if mode.as_deref() == Some("EIGEN") {
+        kept.insert("HOOGTE".into(), "EIGEN".into());
+    } else if let Some(surface @ ("N" | "B")) = mode.as_deref() {
+        kept.insert("OPPERVLAK".into(), surface.to_string());
+    } else {
+        kept.insert("PEILEN".into(), old.pts.iter().map(|p| (p[2] / f).to_string()).collect::<Vec<_>>().join(";"));
+    }
+    Ok(())
+}
+
+fn previous_line<'a>(
+    index: &'a LineIndex, key: &str, kind: Option<&str>, given: &api::Args,
+    source: Option<&EntityType>, line: &Line3, tol: f64,
+) -> Result<(Option<&'a EntityType>, LineLinks, String), String> {
+    let requested = given.str("NAAM").filter(|n| !n.trim().is_empty());
+    let side = given.str("ZIJDE").map(slope_side).transpose()?;
+    let handle = source.map(|e| e.common().handle);
+    let original = index.original;
+    let turn = given.str("WISSEL").is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1"));
+    let mut other_side = None;
+    let mut matches = Vec::new();
+    let mut named = None;
+    let mut unlinked = Vec::new();
+    for e in &index.lines {
+        let Some(name) = crate::object_data::value(e, key) else { continue };
+        let same_kind = crate::object_data::value(e, "soort") == kind;
+        let old = super::data_value(e, "stap").is_none();
+        let links = LineLinks::read(e);
+        let order = outline_order(line, e, tol);
+        let same_line = is_edge(e) && Some(e.common().handle) == handle
+            || links.line.is_some() && (links.line == original || links.line == handle)
+            || links.edge.is_some() && links.edge == index.registered_edge
+            || (links.line.is_none() || handle.is_none() || source.is_some_and(is_edge)) && order.is_some();
+        let direction = if order == Some(PathOrder::Reverse) { -1.0 } else { 1.0 };
+        let same_side = side.is_none() || super::data_value(e, "zijde").and_then(|s| slope_side(&s).ok()) == side.map(|s| s * direction);
+        if requested == Some(name) {
+            if !same_kind {
+                return Err(tf!("'{name}' hoort al bij een andere grading. Kies een andere NAAM=.", "'{name}' already belongs to a different grading. Choose another NAAM=."));
+            }
+            if same_line && !same_side {
+                other_side = Some(name);
+            }
+            named = Some(e);
+        }
+        if same_kind && same_side {
+            if same_line {
+                matches.push((name, e));
+            } else if old && handle.is_some() {
+                unlinked.push(name);
+            }
+        }
+    }
+    if let Some(name) = other_side.filter(|_| matches.is_empty() && !turn) {
+        let mut settings = given.spelled_without(&["ID", "WISSEL"]);
+        if let Some(h) = handle.filter(|_| given.str("LIJN").is_none()) {
+            settings.push_str(&format!(" LIJN={}", api::handle_text(h)));
+        }
+        return Err(tf!(
+            "'{name}' ligt aan de andere kant. Kies een andere NAAM= voor een tweede talud. Verplaats '{name}' met:\nCIV_SLOPE {settings} WISSEL=ja",
+            "'{name}' is on the other side. Choose another NAAM= for a second slope. Move '{name}' with:\nCIV_SLOPE {settings} WISSEL=ja"
+        ));
+    }
+    if turn && other_side.is_none() {
+        return Err(tr("Geef bij WISSEL=ja de NAAM= van het talud op deze lijn en de andere ZIJDE=.", "With WISSEL=ja give the NAAM= of the slope on this line and the opposite ZIJDE=.").into());
+    }
+    let mut reply = String::new();
+    let previous = match matches.as_slice() {
+        [] if named.is_none() && !unlinked.is_empty() => {
+            let names = unlinked.join(", ");
+            reply = tf!(" Geen bronlijn bekend voor {names}. Bij een verplaatste lijn: maak ongedaan en geef NAAM=.", " No source line recorded for {names}. If the line moved, undo and give NAAM=.");
+            None
+        }
+        [] => named,
+        [(name, e)] if requested.is_none_or(|n| n == *name) => Some(*e),
+        [(name, _)] if handle.is_none() => return Err(tf!(
+            "Op deze punten ligt al '{name}'. Herzie met NAAM={}. Voor twee objecten op hetzelfde pad: gebruik twee aparte polylijnen. Koppel eerst '{name}' met LIJN= en NAAM= en gebruik de andere polylijn voor de nieuwe naam.",
+            "These points already carry '{name}'. Revise it with NAAM={}. To keep both on this path, use two separate polylines. Link '{name}' to the first with LIJN= and NAAM=, then use the other polyline for the new name.", api::quoted(name)
+        )),
+        [(name, _)] => return Err(tf!(
+            "Op deze lijn ligt al '{name}'. Herzie die met NAAM={} of kies een andere lijn.",
+            "This line already carries '{name}'. Revise it with NAAM={} or choose a different line.", api::quoted(name)
+        )),
+        several => {
+            let names = several.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ");
+            if several.iter().filter(|(n, _)| requested == Some(*n)).count() != 1 {
+                let keys = if kind == Some("talud") { "NAAM=, ZIJDE=" } else { "NAAM=" };
+                return Err(tf!("Op deze lijn liggen {names}. Kies er één met {keys}.", "This line carries {names}. Choose one with {keys}."));
+            }
+            reply = tf!(" Op deze lijn blijven {names} staan.", " The objects on this line remain: {names}.");
+            named
+        }
+    };
+    if other_side.is_some() {
+        reply.push_str(tr(" Het talud is naar de andere kant verplaatst.", " The slope moved to the other side."));
+    }
+    let remembered = previous.map(LineLinks::read).unwrap_or_default();
+    let same_path = previous.is_some_and(|e| outline_order(line, e, tol).is_some());
+    let line = if same_path && source.is_some_and(is_edge) { remembered.line.or(original) } else { original.or(remembered.line) };
+    let neighbour = index.registered_edge.filter(|h| original.is_none() && previous.is_none_or(|e| e.common().handle != *h));
+    let edge = neighbour.or(remembered.edge.filter(|_| same_path || line == remembered.line));
+    Ok((previous, LineLinks { line, edge }, reply))
+}
+
+fn moved(line: &Line3, e: &EntityType, tol: f64) -> bool {
+    let Some(point) = crate::object_data::value(e, "peilpunt_bron") else {
+        return outline_order(line, e, tol).is_none();
+    };
+    let Some((x, y)) = point.split_once(',') else { return true };
+    let [a, b, _] = line.pts[0];
+    !matches!((x.parse::<f64>(), y.parse::<f64>()), (Ok(x), Ok(y)) if (x-a).hypot(y-b) < tol)
+}
+
+pub fn plateau_fall(args: &api::Args) -> Result<Option<(f64, f64)>, String> {
+    let Some(value) = args.str("AFSCHOT") else { return Ok(None) };
+    let (pct, dir) = match value.split_once(';') {
+        Some((a, b)) => (a, Some(b)),
+        None => (value, args.str("RICHTING")),
+    };
+    let pct = number(pct)?;
+    if pct == 0.0 && dir.is_none() {
+        return Ok(None);
+    }
+    let dir = dir.ok_or(tr("AFSCHOT: geef RICHTING=N|NO|O|ZO|Z|ZW|W|NW|<graden>", "AFSCHOT: give RICHTING=N|NE|E|SE|S|SW|W|NW|<degrees>"))?;
+    Ok(Some((pct, parse_bearing(dir)?)))
+}
+
+fn reference_from_edge(ctx: &Ctx, e: &EntityType, bearing: f64) -> Option<XY> {
+    let value = |key| crate::object_data::value(e, key);
+    let level = number(value("peil")?).ok()? * ctx.f;
+    let grade = number(value("afschot_pct")?).ok()? / 100.0;
+    let old = parse_bearing(value("afschot_richting")?.trim_end_matches('°')).ok()?;
+    if grade == 0.0 || (old - bearing).sin().abs() > 1e-10 {
+        return None;
+    }
+    let edge = line_of(e)?;
+    let [x, y, z] = edge.pts[0];
+    let (dx, dy) = old.sin_cos();
+    let offset = (z - level) / grade;
+    let at = [x + dx * offset, y + dy * offset];
+    let agrees = edge.pts.iter().all(|p| {
+        let drop = grade * ((p[0] - at[0]) * dx + (p[1] - at[1]) * dy);
+        (p[2] + drop - level).abs() < 1e-7 * ctx.f
+    });
+    agrees.then(|| ctx.from_drawing(at))
+}
+
+fn keep_level_point(ctx: &Ctx, line: &Line3, e: &EntityType, args: &api::Args, kept: &mut std::collections::BTreeMap<String, String>) -> Result<bool, String> {
+    let from_edge = crate::object_data::value(e, "peilpunt_projectie").is_some()
+        || !kept.contains_key("STAP") && kept.contains_key("PEIL") && kept.contains_key("AFSCHOT");
+    if args.str("PEILPUNT").is_some() || !from_edge && !kept.contains_key("PEILPUNT") {
+        return Ok(false);
+    }
+    let shifted = moved(line, e, 1e-6 * ctx.f);
+    let Some((_, bearing)) = plateau_fall(&args.clone().or(kept))?.filter(|(g, _)| *g != 0.0) else {
+        if shifted || from_edge {
+            kept.remove("PEILPUNT");
+        }
+        return Ok(false);
+    };
+    let name = crate::object_data::value(e, "grading").unwrap_or_default();
+    if shifted {
+        return Err(tf!("De omtrek van '{name}' is verplaatst. Geef PEILPUNT=x,y opnieuw.", "The outline of '{name}' has moved. Give PEILPUNT=x,y again."));
+    }
+    if !from_edge {
+        return Ok(false);
+    }
+    let [x, y] = reference_from_edge(ctx, e, bearing).ok_or_else(|| tf!(
+        "Het peilpunt van '{name}' is niet bekend voor dit afschot. Geef PEILPUNT=x,y.",
+        "The level point of '{name}' is unknown for this fall. Give PEILPUNT=x,y."
+    ))?;
+    kept.insert("PEILPUNT".into(), format!("{x},{y}"));
+    Ok(true)
+}
+
+pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args, use_of_line: LineUse) -> Result<LineInput, String> {
+    let ctx = Ctx::new(opt)?;
+    let closed = match use_of_line {
+        LineUse::Plateau => Some(true),
+        LineUse::Feature => given.str("GESLOTEN").map(|s| matches!(s.to_ascii_lowercase().as_str(), "ja" | "yes" | "true" | "1" | "aan" | "on")),
+        LineUse::Slope => None,
+    };
+    let (mut line, entity) = read_source(&ctx, &source, closed)?;
+    let grading_edge = entity.as_ref().is_some_and(|e| is_edge(e) && crate::object_data::value(e, "grading").is_some());
+    let feature = entity.as_ref().filter(|e| super::data_value(e, "kantlijn").is_some()).map(|e| e.common().handle);
+    let (key, prefix, kind) = match use_of_line {
+        LineUse::Plateau => ("grading", "Plateau", Some("plateau")),
+        LineUse::Slope => ("grading", "Talud", Some("talud")),
+        LineUse::Feature => ("kantlijn", "Kantlijn", None),
+    };
+    let index = indexed_lines(&ctx, key, entity.as_ref())?;
+    let (previous, links, mut reply) = previous_line(&index, key, kind, &given, entity.as_ref(), &line, SAME_POINT_M * ctx.f)?;
+    let mut args = given;
+    let mut projected = false;
+    let name = if let Some(e) = previous {
+        let name = super::data_value(e, key).unwrap_or_default();
+        let own_edge = index.registered_edge == Some(e.common().handle);
+        let mut kept = earlier_args(e, ctx.f, !own_edge && (line.has_z || grading_edge));
+        if grading_edge && index.registered_edge.is_some() && !own_edge {
+            kept.remove("RANDPEIL");
+        }
+        if !kept.contains_key("STAP") {
+            reply.push_str(tr(" Deze oudere tekening bevat niet alle instellingen. Controleer de overgenomen waarden.", " This older drawing lacks some settings. Check the values used."));
+        }
+        if use_of_line == LineUse::Plateau {
+            projected = keep_level_point(&ctx, &line, e, &args, &mut kept)?;
+            if projected {
+                reply.push_str(tr(" Peilpunt afgeleid uit de randhoogten.", " Level point derived from the edge heights."));
+            }
+        }
+        if args.str("TALUD").is_some() {
+            kept.remove("TALUD_AF");
+            kept.remove("TALUD_OP");
+        }
+        if args.str("BREEDTE").or(args.str("AFSTAND")).is_some() {
+            kept.remove("NAAR");
+            kept.remove("BREEDTE");
+        }
+        if outline_order(&line, e, SAME_POINT_M * ctx.f) == Some(PathOrder::Reverse) {
+            if let Some(side) = kept.get_mut("ZIJDE") {
+                *side = if slope_side(side)? > 0.0 { "LINKS" } else { "RECHTS" }.into();
+            }
+        }
+        if use_of_line == LineUse::Feature {
+            keep_feature_settings(&mut kept, &args, &mut line, e, ctx.f)?;
+        }
+        args = args.or(&kept);
+        reply = tf!(" '{name}' is herzien.", " Revised '{name}'.") + &reply;
+        name
+    } else {
+        name_or(args.str("NAAM").map(str::to_owned), key, prefix)
+    };
+    opt.nlcs.scale = args.f64("SCHAAL")?.unwrap_or(opt.nlcs.scale).max(1.0);
+    let edge = previous.filter(|e| is_edge(e) && (feature.is_none() || use_of_line == LineUse::Feature)).cloned();
+    Ok(LineInput { args, line, feature, links, edge, grading_edge, projected, previous: previous.map(|e| e.common().handle), name, reply })
+}
+
+fn single_boundary(run: &str, out: &Out, start: usize) -> Result<Option<EntityType>, String> {
+    let boundary = |e: &EntityType| e.common().layer.contains("-GW-TALUD_TEEN-") || e.common().layer.contains("-GW-TALUD_KRUIN-");
+    let mut new = out.entities().skip(start);
+    let Some(line) = new.next().filter(|e| boundary(e)) else { return Ok(None) };
+    if new.next().is_some_and(boundary) {
+        return Ok(None);
+    }
+    let previous = super::rerun::drawn(run);
+    let Some(members) = previous.get(start..) else { return Ok(None) };
+    let mut old = bridge::entities(&members[..members.len().min(2)])?.into_iter().flatten();
+    let first = old.next().filter(|e| e.common().layer == line.common().layer);
+    Ok(first.filter(|_| !old.any(|e| boundary(&e))))
+}
+
+impl LineInput {
+    fn replace<R>(&self, run: &str, mut out: Out, earlier: impl FnOnce(Vec<Handle>) -> Result<Vec<Handle>, String>, finish: impl FnOnce(Vec<Handle>) -> Result<R, String>) -> Result<R, String> {
+        let name = self.name.as_str();
+        let mut retained: Vec<_> = self.edge.iter().cloned().collect();
+        if self.previous.is_some() {
+            if let Some(old) = single_boundary(run, &out, retained.len())? {
+                retained.push(old);
+            }
+        }
+        let kept: Vec<_> = retained.iter().map(|e| e.common().handle).collect();
+        let earlier = |handles| {
+            let mut old = earlier(handles)?;
+            old.retain(|h| !kept.contains(h));
+            Ok(old)
+        };
+        let updates: Vec<_> = retained.iter().zip(out.layers.iter_mut()).map(|(old, (_, entities))| {
+            let mut new = entities.remove(0);
+            let data = new.common().extended_data.get_record(bridge::XDATA_APP).cloned();
+            *new.common_mut() = old.common().clone();
+            if let Some(data) = data {
+                new.common_mut().extended_data.upsert_record(data);
+            }
+            new
+        }).collect();
+        let mut updated = false;
+        let result = super::rerun::replace(name, Some(run), earlier, || {
+            let mut handles = kept.clone();
+            if !out.is_empty() {
+                handles.extend(out.write_handles(name)?);
+            }
+            if !updates.is_empty() {
+                bridge::update_drawn(name, updates)?;
+                updated = true;
+            }
+            finish(handles)
+        });
+        if let (Err(error), true) = (&result, updated) {
+            bridge::update_drawn(name, retained).map_err(|why| format!("{error}\n{why}"))?;
+        }
+        let (result, drawn, left) = result?;
+        if self.previous.is_some() {
+            api::note("herzien", name);
+        }
+        if !kept.is_empty() {
+            super::rerun::keep(run, &[kept.as_slice(), drawn.as_slice(), left.handles.as_slice()].concat());
+        }
+        Ok(result)
+    }
+
+    fn data(&self, ctx: &Ctx, step: f64, fields: &[(&str, String)]) -> ocs_plugin_api::host::ExtendedDataRecord {
+        let mut pairs = fields.to_vec();
+        if let Some(edge) = self.links.edge {
+            pairs.push(("bronrand", api::handle_text(edge)));
+        }
+        pairs.extend([
+            ("bronlijn", self.links.line.map(api::handle_text).unwrap_or_default()),
+            ("stap", step.to_string()),
+            ("schaal", ctx.opt.nlcs.scale.to_string()),
+        ]);
+        record(&pairs)
+    }
+}
+
 pub struct PlateauRequest {
-    pub source: Source,
     pub level: Option<f64>,
     pub default_level: Option<f64>,
     pub fall: Option<(f64, f64)>,
@@ -1532,7 +2030,6 @@ pub struct PlateauRequest {
     pub fill: f64,
     pub reach: f64,
     pub step: f64,
-    pub name: Option<String>,
     pub join: bool,
 }
 
@@ -1540,14 +2037,13 @@ fn level_text(z: f64) -> String {
     format!("{} m", lvl(z))
 }
 
-pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn plateau(opt: &super::CivielOptions, input: LineInput, req: PlateauRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
-    let (line, e) = read_source(&ctx, &req.source, Some(true))?;
+    let line = &input.line;
     if !line.closed || line.pts.len() < 3 {
         return Err(tr("een plateau heeft een gesloten omtrek nodig: sluit de polylijn (of geef PUNTEN= met minstens drie punten)", "a plateau needs a closed outline: close the polyline (or give PUNTEN= with at least three points)").into());
     }
-    let from_feature = e.as_ref().and_then(|e| super::data_value(e, "kantlijn"));
     let xy: Vec<XY> = line.pts.iter().map(|p| [p[0], p[1]]).collect();
     let (area, centroid) = area_centroid(&xy);
     let reference = req.reference.map(|p| ctx.to_drawing(p)).unwrap_or(centroid);
@@ -1570,9 +2066,9 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         None => return Err(tr("geef het peil van het plateau: PEIL=<m NAP>", "give the level of the plateau: PEIL=<m>").into()),
     }
     progress(tr("Maaiveld rond het plateau…", "Ground around the plateau…").into());
-    let doc = super::document(&["tin"], &req.source.handle())?;
-    let name = name_or(req.name, "grading", "Plateau");
-    let was = super::LaidOn::indexed("grading", &name)?;
+    let doc = super::document(&["tin"], &[])?;
+    let name = input.name.clone();
+    let was = super::LaidOn::drawn(input.previous.as_slice())?;
     let terrains = super::levering::Terrains::of(&doc);
     let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
     let side = if area > 0.0 { 1.0 } else { -1.0 };
@@ -1584,19 +2080,24 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     let missing = g.rays.iter().filter(|r| matches!(r.end, End::Reach | End::NoGround)).count();
     let [ground_source, ground_place] = ground.recorded();
-    let data = record(&[
+    let data = input.data(&ctx, req.step, &[
         ("grading", name.clone()),
+        ("samenvoegen", req.join.to_string()),
         ("soort", "plateau".into()),
-        ("peil", level.map(|z| format!("{z:.3}")).unwrap_or_default()),
-        ("afschot_pct", req.fall.map(|v| format!("{:.3}", v.0)).unwrap_or_default()),
-        ("afschot_richting", req.fall.map(|v| bearing_name(v.1)).unwrap_or_default()),
+        ("peil", level.map(|z| z.to_string()).unwrap_or_default()),
+        ("peilpunt_projectie", if input.projected { "ja".into() } else { String::new() }),
+        ("peilpunt_bron", req.reference.map(|_| format!("{},{}", line.pts[0][0], line.pts[0][1])).unwrap_or_default()),
+        ("peilpunt", req.reference.map(|[x, y]| format!("{x},{y}")).unwrap_or_default()),
+        ("reikwijdte", req.reach.to_string()),
+        ("afschot_pct", req.fall.map(|v| v.0.to_string()).unwrap_or_default()),
+        ("afschot_richting", req.fall.map(|v| v.1.to_degrees().to_string()).unwrap_or_default()),
         ("talud_af", format!("1:{}", req.cut)),
         ("talud_op", format!("1:{}", req.fill)),
         ground_source,
         ground_place,
     ]);
     let mut out = Out::default();
-    let daylight = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], true)), &data, &mut out)?;
+    let daylight = draw_grading(&ctx, &g, input.feature.is_none().then_some((&edge[..], true)), &data, &mut out)?;
     let spec_t = ctx.layer("GW", "HOOGTE_AFWERKHOOGTE", Element::T)?;
     let zc = edge.iter().map(|p| p[2]).sum::<f64>() / edge.len() as f64;
     let ztext = level.map(|z| z * f).unwrap_or(zc);
@@ -1616,15 +2117,11 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
     }
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, ctx.opt.nlcs.status, || {
-        let handles = out.write_handles(&name)?;
-        bridge::index_add("grading", &name, &handles, true);
-        Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
-    })?;
+    let (handles, (tris, gradings, unknown)) = drawn_again(&ctx, &input, out, &g.tris, req.join, progress)?;
     let core_area: f64 = g.tris.iter().filter(|t| t.1 == Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let slope_area: f64 = g.tris.iter().filter(|t| t.1 != Part::Core).map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     api::note("plateau", name.clone());
-    api::note("rand", handles.first().map(|h| api::handle_text(*h)).unwrap_or_default());
+    api::note("rand", input.feature.or_else(|| handles.first().copied()).map(api::handle_text).unwrap_or_default());
     api::note("peil", level);
     api::note("oppervlak_plateau_m2", core_area);
     api::note("oppervlak_talud_m2", slope_area);
@@ -1652,7 +2149,7 @@ pub fn plateau(opt: &super::CivielOptions, req: PlateauRequest, progress: &dyn F
         tris,
         gradings,
         unknown.unwrap_or_default()
-    ) + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
+    ) + &input.reply + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
 }
 
 fn on_ground(ground: &Maaiveld) -> String {
@@ -1660,7 +2157,11 @@ fn on_ground(ground: &Maaiveld) -> String {
     tf!(" Maaiveld: {}.", " Ground: {}.", ground.label())
 }
 
-fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, String>) -> Result<(R, Vec<Handle>, super::rerun::Left), String> {
+type DesignResult = (usize, usize, Option<String>);
+
+fn drawn_again(ctx: &Ctx, input: &LineInput, out: Out, tris: &[Tri], join: bool, progress: &dyn Fn(String)) -> Result<(Vec<Handle>, DesignResult), String> {
+    let name = input.name.as_str();
+    let status = ctx.opt.nlcs.status;
     let run = super::rerun::key("grading", &format!("{}:{name}", status.code()));
     let earlier = |mut earlier: Vec<Handle>| {
         if earlier.is_empty() {
@@ -1679,7 +2180,10 @@ fn drawn_again<R>(name: &str, status: Status, draw: impl FnOnce() -> Result<R, S
         earlier.retain(|h| !shared.contains(h));
         Ok(earlier)
     };
-    super::rerun::replace(name, Some(&run), earlier, draw)
+    input.replace(&run, out, earlier, |handles| {
+        bridge::index_add("grading", name, &handles, true);
+        Ok((handles, add_to_design(ctx, name, tris, join, progress)?))
+    })
 }
 
 fn on_status(layer: &str, status: Status) -> bool {
@@ -1704,29 +2208,30 @@ pub enum SlopeTo {
 }
 
 pub struct SlopeRequest {
-    pub source: Source,
     pub side: f64,
     pub to: SlopeTo,
     pub level: Option<f64>,
     pub step: f64,
-    pub name: Option<String>,
     pub join: bool,
 }
 
-pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn slope(opt: &super::CivielOptions, input: LineInput, req: SlopeRequest, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
-    let (line, e) = read_source(&ctx, &req.source, None)?;
-    let from_feature = e.as_ref().and_then(|e| super::data_value(e, "kantlijn"));
-    let doc = super::document(&["tin"], &req.source.handle())?;
-    let name = name_or(req.name, "grading", "Talud");
-    let was = super::LaidOn::indexed("grading", &name)?;
+    let line = &input.line;
+    let doc = super::document(&["tin"], &[])?;
+    let name = input.name.clone();
+    let was = super::LaidOn::drawn(input.previous.as_slice())?;
     let terrains = super::levering::Terrains::of(&doc);
     let mut ground = Maaiveld::find_again(&ctx, &terrains, &was)?;
     let mut edge = line.pts.clone();
-    let how = if line.has_z {
-        tr("hoogtes van de lijn", "heights of the line").to_string()
-    } else if let Some(z) = req.level {
+    let edge_level = req.level.filter(|_| !line.has_z || input.grading_edge);
+    let how = if (line.has_z || input.grading_edge) && edge_level.is_none() {
+        match line.constant_level(f) {
+            Some(z) => tf!("rand op {} uit de lijn", "edge at {} from the line", level_text(z)),
+            None => tr("hoogtes van de lijn", "heights of the line").to_string(),
+        }
+    } else if let Some(z) = edge_level {
         for p in edge.iter_mut() {
             p[2] = z * f;
         }
@@ -1749,23 +2254,31 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         });
     }
     let [ground_source, ground_place] = ground.recorded();
-    let data = record(&[
+    let mut fields = vec![
         ("grading", name.clone()),
+        ("samenvoegen", req.join.to_string()),
         ("soort", "talud".into()),
+        ("randpeil", edge_level.map(|z| z.to_string()).unwrap_or_default()),
         ("zijde", if req.side > 0.0 { "rechts" } else { "links" }.into()),
         ("naar", what.clone()),
         ground_source,
         ground_place,
-    ]);
+    ];
+    match req.to {
+        SlopeTo::Ground { cut, fill, reach } => fields.extend([
+            ("doel", "MAAIVELD".into()), ("talud_af", cut.to_string()), ("talud_op", fill.to_string()), ("reikwijdte", reach.to_string()),
+        ]),
+        SlopeTo::Width { width, n, up } => fields.extend([
+            ("doel", "AFSTAND".into()), ("breedte", width.to_string()), ("talud", n.to_string()), ("richting", if up { "OP" } else { "AF" }.into()),
+        ]),
+        SlopeTo::Level { z, n } => fields.extend([("doel", "PEIL".into()), ("peil", z.to_string()), ("talud", n.to_string())]),
+    }
+    let data = input.data(&ctx, req.step, &fields);
     let mut out = Out::default();
-    let length = draw_grading(&ctx, &g, from_feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
+    let length = draw_grading(&ctx, &g, input.feature.is_none().then_some((&edge[..], line.closed)), &data, &mut out)?;
     let vol = grading_volume(&ctx, &mut ground, &g.tris);
     ground.confirm()?;
-    let ((handles, (tris, gradings, unknown)), _, _) = drawn_again(&name, ctx.opt.nlcs.status, || {
-        let handles = out.write_handles(&name)?;
-        bridge::index_add("grading", &name, &handles, true);
-        Ok((handles, add_to_design(&ctx, &name, &g.tris, req.join, progress)?))
-    })?;
+    let (handles, (tris, gradings, unknown)) = drawn_again(&ctx, &input, out, &g.tris, req.join, progress)?;
     let slope_area: f64 = g.tris.iter().map(|t| tri_area(&t.0).abs()).sum::<f64>() / (f * f);
     let missing = g.rays.iter().filter(|r| matches!(r.end, End::Reach | End::NoGround)).count();
     api::note("talud", name.clone());
@@ -1789,7 +2302,7 @@ pub fn slope(opt: &super::CivielOptions, req: SlopeRequest, progress: &dyn Fn(St
         vol.map(|(c, fl, _)| tf!("; afgraven {} m³, ophogen {} m³", "; cut {} m³, fill {} m³", m3(c), m3(fl))).unwrap_or_default(),
         if missing > 0 { tf!(" ({missing} taludlijnen zonder aansluiting)", " ({missing} slope lines without daylight)") } else { String::new() },
         unknown.unwrap_or_default(),
-    ) + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
+    ) + &input.reply + &on_ground(&ground) + &was.other_ground(&ctx, &ground).unwrap_or_default())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

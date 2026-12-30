@@ -12,7 +12,7 @@ pub enum ReadFrom {
     #[default]
     Program,
     FormFile(PathBuf),
-    Drawing(String),
+    Drawing { digest: String, shipped: bool },
     Picked(PathBuf),
     Typed { up_to: Nearness, led_to: LedTo },
 }
@@ -42,7 +42,7 @@ impl Reader {
             ReadFrom::Program => Some(Reader::Program(form.id.clone())),
             ReadFrom::FormFile(path) if path.parent().is_some_and(store::is_own_folder) => Some(Reader::Installed(path.file_stem()?.to_str()?.to_owned())),
             ReadFrom::FormFile(path) => Some(Reader::Elsewhere(path.canonicalize().ok()?)),
-            ReadFrom::Drawing(digest) => Some(Reader::Drawing(digest.clone())),
+            ReadFrom::Drawing { digest, .. } => Some(Reader::Drawing(digest.clone())),
             ReadFrom::Picked(_) | ReadFrom::Typed { .. } => None,
         }
     }
@@ -91,17 +91,16 @@ impl Remembered {
     }
 }
 
-fn hand_over(form: &Form, to: &Reader) -> Result<(), String> {
-    own_file::hand_over(form, to)?;
-    near::hand_over(form, to)
-}
-
 pub fn installed_as(id: &str, form: &Form) -> Result<(), String> {
-    hand_over(form, &Reader::Installed(id.to_owned()))
+    let to = Reader::Installed(id.to_owned());
+    own_file::hand_over(form, &to)?;
+    near::hand_over(form, &to)
 }
 
-pub fn drawn_as(digest: String, form: &Form) -> Result<(), String> {
-    hand_over(form, &Reader::Drawing(digest))
+pub fn drawn_as(digest: String, form: &Form) -> Result<Option<crate::bridge::Put>, String> {
+    let to = Reader::Drawing(digest);
+    near::hand_over(form, &to)?;
+    own_file::hand_over(form, &to)
 }
 
 pub fn forget(id: &str) -> Result<(), String> {

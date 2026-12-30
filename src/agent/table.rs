@@ -72,6 +72,7 @@ static ONE_OF: &[(&str, &[&str], &str)] = &[
     ("GIS_INFRA_PLACE", &["at", "path", "connect"], "without them the command waits for clicks in the drawing"),
     ("GIS_SOURCE", &["form", "covering", "stop"], "without them the command opens the panel"),
     ("GIS_Q_SERVER", &["id", "year"], "a server, or a Topotijdreis year"),
+    ("CIV_DESIGN_PROFILE", &["line", "pvis"], "the design line or the points of vertical intersection"),
 ];
 
 pub fn one_of(command: &str) -> Option<(&'static [&'static str], &'static str)> {
@@ -411,8 +412,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_KINDS",
-        doc: "What a source form can say: the kinds of things with their properties, units and terms, the subjects, statuses, techniques, how evidence is written, and the steps from address to saved form. KIND=new gives a filled-in example of a kind of your own, with every key explained.",
-        args: &[k("kind", "KIND", Ty::Text, "new: how to write a kind of your own; or a kind from the list: how that one is written")],
+        doc: "What a source form can say: the kinds of things with their properties, units and terms, the subjects, statuses, techniques, how evidence is written, and the steps from address to saved form. KIND=image gives a complete picture form for an aerial photo or map. KIND=new gives a filled-in example of a kind of your own, with every key explained.",
+        args: &[k("kind", "KIND", Ty::Text, "image for pictures, new for a kind of your own or the name of a listed kind")],
     },
     Cmd {
         name: "GIS_FORM_FIND",
@@ -426,9 +427,12 @@ pub static COMMANDS: &[Cmd] = &[
             req(k("address", "ADDRESS", Ty::Text, "Address, as GIS_FORM_FIND recognised it, or the whole path of a file of your own")),
             k("layer", "LAYER", Ty::Text, "Layer, as GIS_FORM_FIND names it; not needed when the address has only one"),
             k("dataset", "DATASET", Ty::Text, "Page of the dataset at its portal, for its title, owner and terms; not needed when the address itself lies on the portal"),
-            k("crs", "CRS", Ty::Text, "EPSG:code of a file that does not say which coordinate system it is in"),
-            k("kind", "KIND", Ty::Text, "Kind of thing, from GIS_FORM_KINDS, or the path of the file of a kind of your own; not for heights and point clouds, which have none"),
-            req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
+            k("crs", "CRS", Ty::Text, "EPSG:code for a file with no coordinate system, or the system to request for WMS or WMTS"),
+            k("kind", "KIND", Ty::Text, "Kind of thing from GIS_FORM_KINDS or your own kind file. For pictures and heights leave empty or choose aerial, map or heights."),
+            k("style", "STYLE", Ty::Text, "Name of a WMS or WMTS style"),
+            k("matrix_set", "MATRIX_SET", Ty::Text, "Name of a WMTS tile matrix set"),
+            k("max_zoom", "MAX_ZOOM", Ty::Num, "Highest zoom level of an XYZ or TMS source"),
+            k("by", "BY", Ty::Text, "Leave out for personal use. Give the author only when preparing a separate form for independent checking."),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
             k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),
         ],
@@ -450,8 +454,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_SAVE",
-        doc: "Save a checked form, unchanged since its check, to the own sources; from then on the Sources panel offers it to be placed. The kinds of its own come along.",
-        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
+        doc: "Save a personal form with its questions answered, or a checked form unchanged since its check, to the own sources. From then on the Sources panel offers it to be placed. The kinds of its own come along.",
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), k("confirm_units", "CONFIRM_UNITS", Ty::Text, "yes to keep units that disagree with the supplier’s field names after checking them")],
     },
     Cmd {
         name: "GIS_FORM_FILE",
@@ -651,6 +655,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("port", "PORT", Ty::Text, "Connector of that existing instance, default out"),
             k("own", "OWN", Ty::Text, "Connector of the new item that joins it, default in"),
             k("confirm", "CONFIRM", Ty::Bool, "Accept a source conflict"),
+            k("parallel", "PARALLEL", Ty::Bool, "Place an additional instance of the same item on this path"),
             k("parameters", "", Ty::Params, "Numeric parameters with the keys of the catalogue"),
         ],
     },
@@ -721,8 +726,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_DESIGN_PROFILE",
-        doc: "Design (vertical) profile of an axis from PVIs [station, height] with parabolic vertical curves; drawn in its length profile.",
-        args: &[AXIS, req(k("pvis", "PVI", Ty::Pairs, "PVIs [[station, height], …]")), k("curve_length", "BOOG", Ty::Num, "Length of the vertical curves (m)")],
+        doc: "Design profile from either PVIs [station, height] or a line drawn in a long section. The line must lie in the specified alignment’s long section.",
+        args: &[AXIS, LINE, k("pvis", "PVI", Ty::Pairs, "PVIs [[station, height], …]"), k("curve_length", "BOOG", Ty::Num, "Length of the vertical curves (m)")],
     },
     Cmd {
         name: "CIV_CROSS_SECTIONS",
@@ -748,7 +753,7 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_FEATURE_LINE",
-        doc: "3D feature line (object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3').",
+        doc: "3D feature line (object data) from a line or points: heights from the ground (with grade breaks), from a start level and grades per segment (%), or fixed levels at corners ('2.5;;3' or '1:2.5;4:3'). Using the same line revises the feature line and keeps omitted settings.",
         args: &[LINE, POINTS, k("heights", "HOOGTE", Ty::Choice(&["MAAIVELD", "ONTWERP", "EIGEN"]), "Where the heights come from"), k("grade_breaks", "TUSSENPUNTEN", Ty::Bool, "Add grade breaks of the ground"), k("start_level", "START", Ty::Num, "Start level (m)"), k("grades_pct", "HELLING", Ty::Nums, "Grade per segment (%)"), k("levels", "PEILEN", Ty::Text, "Levels at corners, '2.5;;3' or '1:2.5;4:3'"), k("closed", "GESLOTEN", Ty::Bool, "Closed"), NAME],
     },
     Cmd {
@@ -769,13 +774,13 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "CIV_PLATEAU",
-        doc: "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N).",
+        doc: "Building plot plateau from a closed line or points at a level, optionally with a fall (% towards N/NE/E/…/NW or degrees), sloping to the existing ground with separate cut and fill slopes (1:n); joins the combined design surface (N). Using the same line revises the plateau and keeps omitted settings.",
         args: &[LINE, POINTS, k("level", "PEIL", Ty::Num, "Level (m)"), k("fall_pct", "AFSCHOT", Ty::Num, "Fall (%)"), k("fall_direction", "RICHTING", Ty::Text, "Direction of the fall: N, NE, … or degrees"), k("level_point", "PEILPUNT", Ty::Point, "Where the level applies"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("reach", "REIKWIJDTE", Ty::Num, "Search distance for the ground (m)"), NAME, k("join", "SAMENVOEGEN", Ty::Bool, "Join the design surface")],
     },
     Cmd {
         name: "CIV_SLOPE",
-        doc: "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface.",
-        args: &[LINE, POINTS, k("side", "ZIJDE", Ty::Choice(&["LINKS", "RECHTS"]), "Side"), k("to", "NAAR", Ty::Choice(&["MAAIVELD", "AFSTAND", "PEIL"]), "Slope to"), k("slope", "TALUD", Ty::Num, "Slope 1:n"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("width", "BREEDTE", Ty::Num, "Width (m)"), k("level", "PEIL", Ty::Num, "Level (m)"), k("direction", "RICHTING", Ty::Choice(&["OP", "AF"]), "OP: upwards"), k("edge_level", "RANDPEIL", Ty::Num, "Level of the edge (m)"), NAME],
+        doc: "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface. Using the same line and side revises the slope and keeps omitted settings.",
+        args: &[LINE, POINTS, k("side", "ZIJDE", Ty::Choice(&["LINKS", "RECHTS"]), "Side"), k("switch_side", "WISSEL", Ty::Bool, "Move the named slope to the other side"), k("to", "NAAR", Ty::Choice(&["MAAIVELD", "AFSTAND", "PEIL"]), "Slope to"), k("slope", "TALUD", Ty::Num, "Slope 1:n"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("width", "BREEDTE", Ty::Num, "Width (m)"), k("level", "PEIL", Ty::Num, "Level (m)"), k("direction", "RICHTING", Ty::Choice(&["OP", "AF"]), "OP: upwards"), k("edge_level", "RANDPEIL", Ty::Num, "Level of the edge (m)"), NAME],
     },
     Cmd {
         name: "CIV_MASS_HAUL",

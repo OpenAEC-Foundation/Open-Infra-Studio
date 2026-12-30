@@ -464,23 +464,29 @@ impl InteractiveCommand for ProfileCmd {
     }
 }
 
-fn selected_route(host: &mut dyn HostApi) -> Option<Vec<[f64; 2]>> {
+fn selected_route(host: &mut dyn HostApi) -> Result<Option<Vec<[f64; 2]>>, &'static str> {
     use ocs_plugin_api::host::codec::EntityType;
     let sel = host.selection();
     if sel.len() != 1 {
-        return None;
+        return Ok(None);
     }
-    match host.document().get_entity(sel[0])? {
+    let doc = host.document();
+    let Some(line) = doc.get_entity(sel[0]) else { return Ok(None) };
+    let route = match line {
         EntityType::LwPolyline(l) if l.vertices.len() >= 2 => {
             let mut pts: Vec<[f64; 2]> = l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
             if l.is_closed {
                 pts.push(pts[0]);
             }
-            Some(pts)
+            pts
         }
-        EntityType::Line(l) => Some(vec![[l.start.x, l.start.y], [l.end.x, l.end.y]]),
-        _ => None,
+        EntityType::Line(l) => vec![[l.start.x, l.start.y], [l.end.x, l.end.y]],
+        _ => return Ok(None),
+    };
+    if !doc.block_records.get("*Model_Space").is_some_and(|b| b.handle == line.common().owner_handle) {
+        return Err(lang::tr("Kies de profiellijn op het tabblad Model.", "Select the profile line on the Model tab."));
     }
+    Ok(Some(route))
 }
 
 fn ahn_command(host: &mut dyn HostApi, verb: &str) {
@@ -567,12 +573,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
             let doc = bridge::snapshot()?;
-            let opt = nlcs_check::Options { unit_factor: t.unit_factor, ..Default::default() };
             match verb.as_str() {
-                "GIS_NLCS_REPAIR" => {
-                    let r = nlcs_check::check(&doc, &opt);
-                    nlcs_check::repair(&doc, &r.repairs())
-                }
                 "GIS_QUANTITIES" => {
                     let q = hoeveelheden::compute(&doc, t.unit_factor, None).without_annotation();
                     let path = bridge::beside_drawing(lang::tr("hoeveelheden.csv", "quantities.csv"));
@@ -584,7 +585,12 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
                     Ok(lang::tr_format!("Hoeveelheden van {} objecten in {}: {}{}{note}", "Quantities of {} objects in {}: {}{}{note}", q.entities(), path.display(), top.join("; "), if rows.len() > 6 { " …" } else { "" }))
                 }
                 _ => {
+                    let scale = nlcs_check::drawing_scale(&doc, t.unit_factor);
+                    let opt = nlcs_check::Options { unit_factor: t.unit_factor, scale, ..Default::default() };
                     let r = nlcs_check::check(&doc, &opt);
+                    if verb == "GIS_NLCS_REPAIR" {
+                        return nlcs_check::repair(&doc, &r.repairs());
+                    }
                     let path = bridge::beside_drawing(lang::tr("nlcs-controle.md", "nlcs-check.md"));
                     let path = output::write(&path, nlcs_check::markdown(&r, &bridge::drawing_name(), &opt))?;
                     let path = path.display();
@@ -921,6 +927,12 @@ fn server_command(host: &mut dyn HostApi, cmd: &str) {
 fn split_crs(rest: &str) -> (&str, Option<String>) {
     let rest = rest.trim();
     match rest.rsplit_once(char::is_whitespace) {
+        Some((path, code)) if code.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("CRS=")) => {
+            match gis::crs::explicit_code(&code[4..]) {
+                Some(code) => (path.trim_end(), Some(code)),
+                None => (rest, None),
+            }
+        }
         Some((path, code)) if gis::crs::is_code(code) => (path.trim_end(), Some(code.to_string())),
         _ => (rest, None),
     }
@@ -997,15 +1009,18 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let stored = bridge::site();
     let mut site = stored.unwrap_or_else(||Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
-    let at = if rd { 1 } else { 0 };
+    let grid = args.first().is_some_and(|a| a.eq_ignore_ascii_case("XY"));
+    let at = usize::from(rd || grid);
     let (Some(a), Some(b)) = (num(at), num(at + 1)) else {
-        let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE RD <x> <y> [width] [height]");
+        let usage = lang::tr("GIS_SITE <lon> <lat> [breedte] [hoogte] [EPSG:code] of GIS_SITE XY <x> <y> [breedte] [hoogte] EPSG:code of GIS_SITE RD <x> <y> [breedte] [hoogte]", "GIS_SITE <lon> <lat> [width] [height] [EPSG:code] or GIS_SITE XY <x> <y> [width] [height] EPSG:code or GIS_SITE RD <x> <y> [width] [height]");
         bridge::warn(host, &format!("[Open Infra] {usage}"));
         bridge::reply(false, usage);
         return;
     };
-    if !rd && (a.abs() > 180.0 || b.abs() > 90.0) {
-        let msg = lang::tr_format!("GIS_SITE {a} {b}: dat zijn geen lengte- en breedtegraad. Voor RD-coördinaten: GIS_SITE RD {a} {b} …", "GIS_SITE {a} {b}: that is no longitude and latitude. For RD coordinates: GIS_SITE RD {a} {b} …");
+    let code = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:"));
+    let projected = grid || !rd && (a.abs() > 180.0 || b.abs() > 90.0);
+    if projected && code.is_none_or(|c| gis::crs::is_geographic(c)) {
+        let msg = lang::tr_format!("Geef het lokale stelsel: GIS_SITE XY {a} {b} EPSG:<code>.", "Give the local grid: GIS_SITE XY {a} {b} EPSG:<code>.");
         bridge::warn(host, &format!("[Open Infra] {msg}"));
         bridge::reply(false, &msg);
         return;
@@ -1013,7 +1028,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let [old_width, old_height] = site.size_in_metres();
     let width = num(at + 2);
     let height = num(at + 3).or(width).unwrap_or(old_height);
-    if let Some(code) = args.iter().find(|a| a.to_ascii_uppercase().starts_with("EPSG:")) {
+    if let Some(code) = code {
         (site.crs, site.crs_chosen) = (code.to_ascii_uppercase(), true);
     } else if rd {
         (site.crs, site.crs_chosen) = (RD_NEW.into(), true);
@@ -1034,12 +1049,14 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         name.join(" ")
     } else if rd {
         format!("RD {a:.0} {b:.0}")
+    } else if projected {
+        format!("{} {a} {b}", site.crs)
     } else {
         format!("{b:.5} N {a:.5} E")
     };
     let typed: Vec<String> = args.iter().map(|w| w.to_string()).collect();
     bridge::spawn_command(move || {
-        let placed = if rd && site.crs == RD_NEW {
+        let placed = if projected || rd && site.crs == RD_NEW {
             bridge::place(&mut site, Place::Coordinates([a, b]))
         } else {
             let lon_lat = if rd { gis::crs::transform(RD_NEW, "EPSG:4326", [a, b]) } else { Ok([a, b]) };
@@ -1048,7 +1065,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         if let Err(e) = placed {
             return bridge::error(&format!("GIS_SITE: {e}"));
         }
-        if let Some(swapped) = swapped_site(&site, &typed, [a, b], rd) {
+        if let Some(swapped) = swapped_site(&site, &typed, [a, b], rd, projected) {
             return bridge::error(&swapped);
         }
         site.set_size_in_metres(width.unwrap_or(old_width), height);
@@ -1056,15 +1073,15 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
     });
 }
 
-fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool) -> Option<String> {
+fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool, projected: bool) -> Option<String> {
     let typed_in = if in_rd { RD_NEW } else { &site.crs };
-    let other_way = if in_rd { gis::crs::transform(RD_NEW, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
+    let other_way = if in_rd || projected { gis::crs::transform(typed_in, "EPSG:4326", [b, a]).ok()? } else { [b, a] };
     let possible = if in_rd { gis::crs::reaches(typed_in, site.lon, site.lat) } else { gis::crs::comes_near(typed_in, site.lon, site.lat) };
     let swapped = !possible && gis::crs::reaches(typed_in, other_way[0], other_way[1]) || !site.crs_chosen && gis::crs::in_netherlands(other_way[0], other_way[1]);
     let mut meant = typed.to_vec();
-    let first = usize::from(in_rd);
+    let first = usize::from(in_rd || typed.first().is_some_and(|s| s.eq_ignore_ascii_case("XY")));
     meant.swap(first, first + 1);
-    let way_out = if in_rd { String::new() } else {
+    let way_out = if in_rd || projected { String::new() } else {
         let kept: Vec<&str> = typed.iter().map(String::as_str).filter(|w| !w.to_ascii_uppercase().starts_with("EPSG:")).collect();
         format!(". {} GIS_SITE {} EPSG:<code>", lang::tr("Klopt de plek wel, geef dan ook de EPSG-code van het stelsel daar:", "If the place is right, give the EPSG code of the system there as well:"), kept.join(" "))
     };
@@ -1096,14 +1113,17 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
-        let opt = basisdata::NlcsOptions::default();
-        let result = match verb.as_str() {
+        let result = basisdata::NlcsOptions::for_drawing().and_then(|opt| match verb.as_str() {
             "GIS_Q_BGT" => {
                 let cols: Vec<&str> = gis::bgt::GROUPS.iter().filter(|g| g.default_on).flat_map(|g| g.collections.iter().copied()).collect();
                 basisdata::bgt(&site, &cols, &opt, &progress)
             }
             "GIS_Q_BRK" => basisdata::cadastre(&site, &opt, &progress),
-            "GIS_KLIC_IMPORT" => basisdata::klic(&site, std::path::Path::new(&arg), &basisdata::KlicOptions::default()),
+            "GIS_KLIC_IMPORT" => {
+                let mut klic = basisdata::KlicOptions::default();
+                klic.nlcs.scale = opt.scale;
+                basisdata::klic(&site, std::path::Path::new(&arg), &klic)
+            }
             _ => {
                 let mut info = tekenblad::SheetInfo::default();
                 if !arg.is_empty() {
@@ -1111,7 +1131,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 }
                 tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
             }
-        };
+        });
         match result {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("{verb}: {e}")),
@@ -1674,11 +1694,15 @@ impl OpenInfra {
                 let Some(site) = require_site(host) else { return true };
                 site.register_crs();
                 match selected_route(host) {
-                    Some(route) => {
+                    Ok(Some(route)) => {
                         bridge::tell(host, lang::tr("[Open Infra] Profiel langs de geselecteerde lijn.", "[Open Infra] Profile along the selected line."));
                         bridge::start_interactive(host, Box::new(ProfileCmd { route, picking_route: false, site }));
                     }
-                    None => bridge::start_interactive(host, Box::new(ProfileCmd { route: Vec::new(), picking_route: true, site })),
+                    Ok(None) => bridge::start_interactive(host, Box::new(ProfileCmd { route: Vec::new(), picking_route: true, site })),
+                    Err(message) => {
+                        bridge::warn(host, message);
+                        bridge::reply(false, message);
+                    }
                 }
             }
             "GIS_SITE" if typed_bare(cmd) => open(host, ui::Tab::Location),
@@ -1718,21 +1742,6 @@ impl OpenInfra {
                     base_data(host, "GIS_KLIC_IMPORT", arg);
                 }
             }
-            "GIS_RASTER_IMPORT" => {
-                let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
-                let arg = arg.to_string();
-                let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
-                if arg.is_empty() {
-                    bridge::warn(host, &lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
-                    bridge::reply(false, crate::lang::tr("geef een bestand", "give a file"));
-                } else {
-                    bridge::tell(host, "[Open Infra] GIS_RASTER_IMPORT …");
-                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, std::path::Path::new(&arg), chosen.as_deref(), &|_| {}) {
-                        Ok(m) => bridge::info(&m),
-                        Err(e) => bridge::error(&format!("GIS_RASTER_IMPORT: {e}")),
-                    });
-                }
-            }
             "GIS_AREA" | "GIS_POINT_INFO" => {
                 let site = bridge::site().unwrap_or_default();
                 site.register_crs();
@@ -1744,14 +1753,23 @@ impl OpenInfra {
                 }
             }
             "GIS_VEHICLES" | "GIS_LIBRARY" => open(host, ui::Tab::Library),
-            "GIS_FILE" => {
-                let (arg, chosen) = path_and_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
+            "GIS_FILE" | "GIS_RASTER_IMPORT" => {
+                let (rest, last) = split_crs(cmd.split_once(char::is_whitespace).map_or("", |(_, a)| a));
+                let (rest, nodata) = rest.rsplit_once('=').and_then(|(left, value)| {
+                    let (path, key) = left.trim_end().rsplit_once(char::is_whitespace)?;
+                    (key.eq_ignore_ascii_case("NODATA") && !value.contains('"')).then(|| (path.trim_end(), Some(value.trim().to_owned())))
+                }).unwrap_or((rest, None));
+                let (arg, crs) = path_and_crs(rest);
+                let chosen = last.or(crs);
                 let kind = gis::files::kind(std::path::Path::new(arg));
-                if !arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud) {
+                if verb == "GIS_RASTER_IMPORT" && arg.is_empty() {
+                    bridge::warn(host, &lang::tr_format!("[Open Infra] GIS_RASTER_IMPORT <bestand> [EPSG:code] [NODATA=getal|none] ({})", "[Open Infra] GIS_RASTER_IMPORT <file> [EPSG:code] [NODATA=number|none] ({})", gis::rasterbestand::EXTENSIONS.join(", ")));
+                    bridge::reply(false, crate::lang::tr("geef een bestand", "give a file"));
+                } else if verb == "GIS_RASTER_IMPORT" || (!arg.is_empty() && matches!(kind, gis::files::Kind::Raster | gis::files::Kind::PointCloud)) {
                     let Some(site) = require_site_to_read_in(host, chosen.as_deref()) else { return true };
                     let path = std::path::PathBuf::from(arg);
                     bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Importeren", "Importing"), path.display()));
-                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), &|_| {}) {
+                    bridge::spawn_command(move || match gis::rasterbestand::import_path(&site, &path, chosen.as_deref(), nodata.as_deref(), &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("{}: {e}", path.display())),
                     });
@@ -1768,7 +1786,7 @@ impl OpenInfra {
             "GIS_BGT_UPDATE" => {
                 let Some(site) = require_site(host) else { return true };
                 bridge::tell(host, &format!("[Open Infra] {} …", lang::tr("BGT bijwerken", "Updating the BGT")));
-                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::default(), &|_| {}) {
+                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::for_map(), &|_| {}) {
                     Ok(m) => bridge::info(&m),
                     Err(e) => bridge::error(&format!("BGT: {e}")),
                 });
@@ -1833,7 +1851,7 @@ impl OpenInfra {
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=graden] [PAD=x,y;x,y] (geselecteerde lijn of punten); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                      bestanden: GIS_FILE [pad] (venster; vector, raster, puntenwolk), GIS_FILE_IMPORT <pad> [EPSG:code] [SURVEY=beschrijving], \
-                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; GIS_FILE en GIS_RASTER_IMPORT bij hoogterasters: NODATA=0 om ook nullen weg te laten, NODATA=none om alle getallen te behouden of NODATA=none;-9999 om alleen -9999 weg te laten; \
                      import verwijderen: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (alleen wat die import tekende); scripts: ID=<naam> → <config>/OpenCADStudio/open-infra/api/<naam>.json. Oudere Nederlandse opdrachtnamen werken nog als alias.",
                         "[Open Infra] GIS_LOCATION, GIS_AREA, GIS_POINT_INFO, GIS_WMS, GIS_WFS, GIS_OSM, GIS_PDOK, GIS_COORD, GIS_SERVERS; \
                      quick: GIS_Q_AERIAL, GIS_Q_CADASTRE, GIS_Q_AHN, GIS_Q_OSM_MAP, GIS_Q_SATELLITE, GIS_Q_BAG, \
@@ -1851,11 +1869,11 @@ impl OpenInfra {
                      GIS_SWEPT_PATH <id> [interval m] [ACHTERUIT|REVERSE] [KNIK=degrees] [PAD=x,y;x,y] (selected line or points); \
                      GIS_PARKING [HOEK=30..90|LANGS] [KLASSE=openbaar|intensief|nietopenbaar|stalling] [BREEDTE=1..10] [ZIJDE=beide|links|rechts] [LIJN=x,y;x,y] [MET_VEEGPAD=<id>] [VAK=n] [START=1]; \
                      files: GIS_FILE [path] (window; vector, raster, point cloud), GIS_FILE_IMPORT <path> [EPSG:code] [SURVEY=description], \
-                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; \
+                     GIS_RASTER_IMPORT <GeoTIFF/ASC/JPG/PNG+world file/LAS/LAZ/E57/PLY/PTS/XYZ> [EPSG:code]; for height grids with GIS_FILE or GIS_RASTER_IMPORT use NODATA=0 to exclude zeros too, NODATA=none to keep all numbers or NODATA=none;-9999 to exclude only -9999; \
                      remove an import: GIS_IMPORT_REMOVE [<id> | LIST | FOLDERS] (only what that import drew); scripts: ID=<name> → <config>/OpenCADStudio/open-infra/api/<name>.json. Older Dutch command names still work as aliases.",
                     ).to_string()];
                 if settings::things() {
-                    help.push(lang::tr("[Open Infra] Eigen bronnen: GIS_FORM_KINDS legt uit hoe een formulier werkt en noemt de opdrachten.", "[Open Infra] Own sources: GIS_FORM_KINDS explains how a form works and names its commands.").to_string());
+                    help.insert(0, lang::tr("Ik heb een webadres. >GIS_FORM_DRAFT ADDRESS=… maakt een voorstel voor een eigen bron. GIS_FORM_KINDS legt de opdrachten uit.", "I have a web address. >GIS_FORM_DRAFT ADDRESS=… starts a form for my own source. GIS_FORM_KINDS explains the commands.").to_string());
                     help.push(lang::tr_format!("[Open Infra] Open Infra Studio {}, IFCX-schema {}", "[Open Infra] Open Infra Studio {}, IFCX schema {}", MANIFEST.version, things::schema::VERSION));
                 }
                 help.iter().for_each(|line| bridge::tell(host, line));

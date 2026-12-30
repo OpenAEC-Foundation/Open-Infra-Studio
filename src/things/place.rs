@@ -537,10 +537,11 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
     let mut r = record_of(kind, thing, origin);
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
     layers.entry(built.layer.name.clone()).or_insert(built.layer);
+    let body = thing.body.as_ref().map(|body| body.placed(&to, setting.unit_factor)).transpose()?;
     let views = if setting.plan_view.1 {
         Vec::new()
     } else {
-        plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, &|n| r.value(kind, n))
+        plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, body.as_ref(), &|n| r.value(kind, n))
             .into_iter()
             .map(|d| {
                 layers.entry(d.layer.name.clone()).or_insert(d.layer);
@@ -597,6 +598,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
         let fetch_request = || fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, large: request.large, cancelled, progress };
+        let file_modified = own_file::selected(&request.form).as_ref().and_then(own_file::modified);
         let mut delivery = fetch::fetch(fetch_request())?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
@@ -620,6 +622,18 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         if let Some(both) = delivery.two_shapes() {
             report["two_shapes"] = json!(both);
+        }
+        if let Some(twice) = delivery.told_twice() {
+            report["told_twice"] = json!(twice);
+        }
+        if let Some(disagree) = delivery.heights_disagree() {
+            report["heights_disagree"] = json!(disagree);
+        }
+        if let Some(missing) = delivery.not_listed() {
+            report["not_listed"] = json!(missing);
+        }
+        if let Some(filed) = delivery.filed_in_one_square() {
+            report["filed_in_one_square"] = json!(filed);
         }
         if let Some(earlier) = delivery.earlier_companion() {
             report["earlier_companion"] = json!(earlier);
@@ -760,6 +774,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(said) = crate::sources::own_file::said(&request.form) {
             report["reads_own_file"] = json!(said);
         }
+        if let Some(note) = crate::sources::personal::plan_height(&request.form) {
+            report["plan_height"] = json!(note);
+        }
         if let Some(note) = request.form.terms_note() {
             report["terms"] = json!(note);
         }
@@ -776,7 +793,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["use_answered_by"] = json!(answered);
         }
         if things.iter().any(|t| status_of(&t.record) == Status::Unknown) {
-            report["status_unstated"] = json!(tr("Waar de leverancier geen status vermeldt, staat bij het object ‘niet vermeld’ en is het getekend als bestaand.", "Where the supplier states no status, the object says ‘not stated’ and is drawn like an existing one."));
+            let words = outcome.unmapped.iter().filter(|(claim, _)| *claim == "status" || claim.starts_with("status."))
+                .flat_map(|(_, counts)| counts.iter().map(|(word, n)| format!("«{word}» ×{n}"))).take(10).collect::<Vec<_>>();
+            report["status_unstated"] = json!(format!("{} {}", tr("Objecten met een onbekende status zijn getekend als bestaand.", "Objects with unknown status are drawn like existing objects."), words.join(", ")).trim_end());
         }
         let accuracy = request.form.accuracy(layer, transform.accuracy());
         if let Some(caution) = request.form.meaning(layer).and_then(|m| m.quality.as_ref()).and_then(|q| q.statements().into_iter().next()).filter(|_| request.form.subject.is_some_and(crate::sources::form::Subject::draws_lines_of_law)) {
@@ -823,6 +842,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
+            file_modified,
             project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
@@ -1097,7 +1117,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let reader_needed = copies::reader_needed(kinds.iter().chain([&form]));
     puts.extend(kinds.into_iter().map(|(name, entries)| (path(copies::KIND_PATH), name, entries)));
     puts.push((path(copies::FORM_PATH), form.0, form.1));
-    copies::remember_own_file(&p.form, None)?;
+    puts.extend(copies::remember_own_file(&p.form, None)?);
     if !p.plan_view.1 {
         let (name, entries) = view_record(p.plan_view.0, &p.looks);
         puts.push((path(VIEW_PATH), name, entries));
@@ -1259,7 +1279,7 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     let without_area = || layers().flat_map(|l| l["without_area"].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
+    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {
@@ -1416,7 +1436,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
     parts.extend(once("release").into_iter().map(|release| format!("{} {release}", tr("gelezen uit uitgave", "read from release"))));
-    parts.extend(["reads_own_file", "use_answered_by", "terms", "status_unstated", "asks"].into_iter().flat_map(once));
+    parts.extend(["reads_own_file", "use_answered_by", "terms", "plan_height", "status_unstated", "asks"].into_iter().flat_map(once));
     for layer in &layers {
         let named = if layers.len() > 1 { format!("{}: ", called(layer)) } else { String::new() };
         parts.extend(layer["short"].as_array().into_iter().flatten().filter_map(Json::as_str).map(|short| format!("{named}{short}")));

@@ -709,6 +709,7 @@ impl Technique for Reader {
         Ok(Offered {
             objects_in: None,
             sheet: None,
+            pixels: None,
             cell: None,
             name: t.name.clone(),
             title: t.title.clone(),

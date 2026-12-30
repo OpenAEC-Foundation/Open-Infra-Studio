@@ -50,7 +50,7 @@ pub(crate) const MAX_TILE_PX: u32 = 2048;
 pub const MAX_TOTAL_PX: f64 = 64e6;
 const MAX_AERIAL_PX: u64 = 50_000_000;
 
-fn is_photo(name: &str) -> bool {
+pub(crate) fn is_photo(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     ["ortho", "luchtfoto", "lufo", "s2cloud", "sentinel", "satell", "imagery", "bluemarble"].iter().any(|k| n.contains(k))
 }
@@ -97,10 +97,10 @@ pub fn request_crs(layer: &WmsLayer, site_crs: &str) -> String {
 }
 
 pub(crate) fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
-    map_url(&caps.get_map_url, caps.version.starts_with("1.3"), layer, crs, b, w, h, format)
+    map_url(&caps.get_map_url, caps.version.starts_with("1.3"), layer, &caps.styles, crs, b, w, h, format)
 }
 
-pub(super) fn map_url(url: &str, v13: bool, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
+pub(super) fn map_url(url: &str, v13: bool, layer: &str, style: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
     let bb = if v13 && northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
     http::with_params(
         url,
@@ -109,7 +109,7 @@ pub(super) fn map_url(url: &str, v13: bool, layer: &str, crs: &str, b: [f64; 4],
             ("VERSION", if v13 { "1.3.0" } else { "1.1.1" }.into()),
             ("REQUEST", "GetMap".into()),
             ("LAYERS", layer.into()),
-            ("STYLES", String::new()),
+            ("STYLES", style.into()),
             (if v13 { "CRS" } else { "SRS" }, crs.into()),
             ("BBOX", format!("{},{},{},{}", bb[0], bb[1], bb[2], bb[3])),
             ("WIDTH", w.to_string()),
@@ -581,10 +581,16 @@ fn is_a_whole_jpeg(bytes: &[u8]) -> bool {
     false
 }
 
-fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bool) -> Result<RgbaImage, Error> {
-    let bytes = caller.get_image(url)?;
-    if bytes.starts_with(&[0xff, 0xd8]) && !is_a_whole_jpeg(&bytes) {
-        return Err(tr("het beeld kwam onvolledig binnen", "the image arrived incomplete").into());
+pub(crate) fn decode_wms(bytes: Vec<u8>, width: u32, height: u32) -> Result<RgbaImage, String> {
+    use crate::sources::techniques::geotiff;
+    let another_size = || tr("het beeld heeft een andere maat dan gevraagd", "the image has another size than asked").to_string();
+    if geotiff::is_tiff(&bytes) && geotiff::Pixels::from_bytes(&bytes)?.palette {
+        let mut decoder = tiff::decoder::Decoder::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        if decoder.dimensions().map_err(|e| e.to_string())? != (width, height) {
+            return Err(another_size());
+        }
+        let nodata = decoder.get_tag_ascii_string(tiff::tags::Tag::GdalNodata).ok().and_then(|s| s.trim_end_matches('\0').trim().parse().ok());
+        return geotiff::colour::Colours::of(&mut decoder, 0, nodata)?.whole(&mut decoder);
     }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
@@ -593,11 +599,19 @@ fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bo
     limits.max_image_width = Some(width);
     limits.max_image_height = Some(height);
     reader.limits(limits);
-    let another_size = || tr("het beeld heeft een andere maat dan gevraagd", "the image has another size than asked").to_string();
     let img = reader.decode().map_err(|e| if matches!(e, image::ImageError::Limits(_)) { another_size() } else { e.to_string() })?.into_rgba8();
     if img.dimensions() != (width, height) {
-        return Err(another_size().into());
+        return Err(another_size());
     }
+    Ok(img)
+}
+
+fn fetch_wms_tile(caller: &Caller, url: &str, width: u32, height: u32, photo: bool) -> Result<RgbaImage, Error> {
+    let bytes = caller.get_image(url)?;
+    if bytes.starts_with(&[0xff, 0xd8]) && !is_a_whole_jpeg(&bytes) {
+        return Err(tr("het beeld kwam onvolledig binnen", "the image arrived incomplete").into());
+    }
+    let img = decode_wms(bytes, width, height)?;
     if photo && (width > 1 || height > 1) && shows_nothing(&img) {
         return Err(Error::nothing_there(blank_says()));
     }

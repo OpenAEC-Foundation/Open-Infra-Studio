@@ -11,6 +11,8 @@ use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart,
 
 pub const STATUS: &str = "status";
 pub const POSITION: &str = "position";
+use crate::sources::city;
+use crate::things::body::Body;
 use crate::things::kinds::{Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
 use crate::things::units::Unit;
 use crate::things::moment::{self, DateFrom};
@@ -48,6 +50,7 @@ pub struct Thing {
     pub relations: BTreeMap<String, String>,
     pub parts: Vec<Part>,
     pub measured: BTreeMap<String, Option<f64>>,
+    pub body: Option<Body>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -231,7 +234,7 @@ pub(crate) fn number(raw: &Json) -> Option<f64> {
     }.filter(|v: &f64| v.is_finite())
 }
 
-fn figures(raw: &Json) -> Option<(f64, &str)> {
+pub(super) fn figures(raw: &Json) -> Option<(f64, &str)> {
     if let Some(found) = number(raw) {
         return Some((found, ""));
     }
@@ -791,7 +794,7 @@ fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, u
 
 pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String> {
     let meaning = form.meaning(layer)?;
-    identifier(meaning, &meaning.unproven(), |field| feature["properties"][field].clone())
+    identifier(meaning, &meaning.withheld(form), |field| feature["properties"][field].clone())
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
@@ -807,7 +810,7 @@ pub fn identifier_from(parts: &[Json]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, Refusal> {
+fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, Refusal> {
     let Outcome { absent_fields: absent, unmapped, unreadable, no_start, without_area, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
     let mut reader = Reader { props, absent };
@@ -867,7 +870,7 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
         let value = match found {
             Value::Unknown(Reason::Sentinel) if unproven.contains(&format!("properties.{name}.missing")) => Value::Unknown(Reason::Unproven),
             said @ Value::Unknown(Reason::Absent | Reason::Sentinel | Reason::DeclaredEmpty) => said,
-            _ if meaning.property_unproven(unproven, name) || (end.is_some() && start.is_none()) || meaning.definition_unproven(kind, unproven, name) => Value::Unknown(Reason::Unproven),
+            _ if meaning.property_unproven(unproven, name) || (end.is_some() && start.is_none()) || !personal && meaning.definition_unproven(kind, unproven, name) => Value::Unknown(Reason::Unproven),
             value => value,
         };
         if value == Value::Unknown(Reason::Unmapped) {
@@ -917,7 +920,18 @@ fn thing(meaning: &Meaning, unproven: &BTreeSet<String>, kinds: &Kinds, row: usi
     if rings != Rings::default() {
         without_area.push(WithoutArea { object: named_or_row(identifier.as_deref(), row), rings });
     }
-    Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured })
+    let body = kind.has_a_body().then(|| body_in_3d(meaning, kind, &properties, &feature[city::BODY])).flatten();
+    Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured, body })
+}
+
+fn body_in_3d(meaning: &Meaning, kind: &Kind, properties: &BTreeMap<String, Value>, told: &Json) -> Option<Body> {
+    let measures_it = |(name, source): (&String, &PropertySource)| {
+        let elevation = kind.property(name)?.quantity == Some(Quantity::Elevation) && source.from.as_ref()?.starts_with(city::OF_THE_BODY);
+        let (_, datum) = properties.get(name).filter(|_| elevation)?.number()?;
+        Some((source.unit.as_ref()?.to_si(), datum?))
+    };
+    let (metres, datum) = meaning.properties.iter().find_map(measures_it)?;
+    Body::read(told, metres, Some(datum))
 }
 
 fn sameness(thing: &Thing) -> String {
@@ -930,7 +944,7 @@ fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
 
 pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Result<Outcome, String> {
     let meaning = form.meaning(layer).ok_or_else(|| format!("{layer} · {}", tr("geen betekenis voor deze laag", "no meaning for this layer")))?;
-    let unproven = meaning.unproven();
+    let unproven = meaning.withheld(form);
     if form.delivery != form::Delivery::Objects {
         return Err(tr("Deze bron levert geen objecten.", "This source does not deliver objects.").into());
     }
@@ -941,7 +955,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     let mut seen = BTreeSet::new();
     let mut alike = BTreeSet::new();
     for (row, feature) in features.iter().enumerate() {
-        match thing(meaning, &unproven, kinds, row, feature, &mut outcome, || super::fetch::kept(form, layer, feature)) {
+        match thing(meaning, form.personal, &unproven, kinds, row, feature, &mut outcome, || super::fetch::kept(form, layer, feature)) {
             Ok(thing) => {
                 if !alike.insert(sameness(&thing)) {
                     outcome.copies += 1;
@@ -962,7 +976,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     if (meaning.start.is_none() || unproven.contains("start")) && possible.iter().any(|k| ends_mapped(meaning, k)) && !outcome.unproven.iter().any(|u| u == "start") {
         outcome.unproven.push("start".into());
     }
-    for kind in &possible {
+    for kind in possible.iter().filter(|_| !form.personal) {
         if !kind.geometry_defined.is_empty() && (!meaning.evidence.contains_key("geometry") || unproven.contains("geometry")) && !outcome.unproven.iter().any(|u| u == "geometry") {
             outcome.unproven.push("geometry".into());
         }

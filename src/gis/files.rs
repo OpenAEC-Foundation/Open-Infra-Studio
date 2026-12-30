@@ -99,22 +99,53 @@ pub fn read(path: &Path, layer: Option<&str>) -> Result<FileData, String> {
     read_in(path, layer, Source::default())
 }
 
-pub(crate) fn geojson_default(bounds: Option<[f64; 4]>, project: Option<(&str, [f64; 4])>) -> Statement {
-    let Some([x0, y0, x1, y1]) = bounds else { return Ok(Some("EPSG:4326".into())) };
-    let fits = |area| vector::inside([x0, y0], area) && vector::inside([x1, y1], area);
-    if fits([-180.0, -90.0, 180.0, 90.0]) {
-        return Ok(Some("EPSG:4326".into()));
+#[derive(Default)]
+pub(crate) struct GeoJsonRange {
+    degrees: Option<(usize, XY)>,
+    outside: Option<(usize, XY)>,
+    counts: [usize; 2],
+    bounds: Option<[f64; 4]>,
+}
+
+impl GeoJsonRange {
+    pub(crate) fn point(&mut self, feature: usize, [x, y]: XY) {
+        if x.abs() <= 180.0 && y.abs() <= 90.0 {
+            self.degrees.get_or_insert((feature, [x, y]));
+            self.counts[0] += 1;
+            return;
+        }
+        self.outside.get_or_insert((feature, [x, y]));
+        self.counts[1] += 1;
+        let b = self.bounds.get_or_insert([x, y, x, y]);
+        *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
     }
-    if let Some((code, _)) = project.filter(|(code, area)| !crs::is_geographic(code) && fits(*area)) {
-        return Ok(Some(code.to_owned()));
+
+    pub(crate) fn system(&self, project: Option<(&str, [f64; 4])>) -> Statement {
+        let Some(outside) = self.outside else { return Ok(Some("EPSG:4326".into())) };
+        if let Some(point) = self.degrees {
+            let stray = if self.counts[0] == 1 && self.counts[1] > 1 { point } else { outside };
+            return Err(Unresolved { stray: Some(stray), ..Default::default() });
+        }
+        let fits = project.zip(self.bounds).filter(|((code, area), [x0, y0, x1, y1])| {
+            !crs::is_geographic(code) && vector::inside([*x0, *y0], *area) && vector::inside([*x1, *y1], *area)
+        });
+        if let Some(((code, _), _)) = fits {
+            return Ok(Some(code.to_owned()));
+        }
+        Err(Unresolved { outside_degrees: true, ..Default::default() })
     }
-    Err(Unresolved { outside_degrees: true, ..Default::default() })
 }
 
 pub(crate) fn read_for_project(path: &Path, layer: Option<&str>, chosen: Option<&str>, site: &super::site::Site) -> Result<FileData, String> {
     let mut data = read_in(path, layer, Source { chosen, fallback: Some(&site.crs) })?;
-    if data.format == "GeoJSON" && data.source_crs.is_some() {
-        match geojson_default(data.bounds(), Some((&site.crs, site.bbox()))) {
+    if data.format == "GeoJSON" && data.source_crs.is_some() && chosen.is_none() {
+        let mut range = GeoJsonRange::default();
+        for (i, f) in data.features.iter().enumerate() {
+            for &p in f.points.iter().chain(f.lines.iter().flat_map(|(line, _)| line)) {
+                range.point(i + 1, p);
+            }
+        }
+        match range.system(Some((&site.crs, site.bbox()))) {
             Ok(code) => data.source_crs = code,
             Err(said) => {
                 data.source_crs = None;
@@ -188,7 +219,7 @@ fn north_first(srs_name: &str, wfs_1_1: bool) -> bool {
 fn horizontal_name(name: &str) -> Option<&str> {
     if let Some(pair) = name.strip_prefix("URN:OGC:DEF:CRS,CRS:") {
         let Some((plan, height)) = pair.split_once(",CRS:") else { return (!pair.contains(',')).then_some(pair) };
-        return crs::is_vertical(&epsg_from_name(height)?).then_some(plan);
+        return (!height.is_empty() && !height.contains(',') && epsg_from_name(height).is_none_or(|c| crs::known(&c).is_none() || crs::is_vertical(&c))).then_some(plan);
     }
     Some(name.split_once('+').filter(|(_, height)| height.bytes().all(|c| c.is_ascii_digit())).map_or(name, |(plan, _)| plan))
 }
@@ -197,8 +228,11 @@ pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
     let name = name.trim().trim_end_matches('/').to_ascii_uppercase();
     let name = horizontal_name(&name)?;
     let last = name.rsplit([':', '/', '#']).next()?;
-    if matches!(last, "CRS84" | "CRS84H") || name == "CRS:84" {
+    if last == "CRS84" || name == "CRS:84" {
         return Some("EPSG:4326".into());
+    }
+    if last == "CRS84H" {
+        return Some("EPSG:4979".into());
     }
     if name.split([':', '/']).any(|s| s == "ESRI") && !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
         return Some(format!("ESRI:{last}"));
@@ -227,15 +261,77 @@ pub struct Unresolved {
     pub name: String,
     pub metres_per_unit: Option<f64>,
     outside_degrees: bool,
+    stray: Option<(usize, XY)>,
+    explanation: Option<String>,
+    candidates: Vec<&'static str>,
+    different_units: bool,
 }
 
 impl Unresolved {
     pub(crate) fn named(name: Option<String>, metres_per_unit: Option<f64>) -> Unresolved {
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| tr("een eigen stelsel zonder naam", "an own system without a name").to_owned());
-        Unresolved { name, metres_per_unit, outside_degrees: false }
+        let mut candidates = crs::codes_for_name(&name);
+        if candidates.len() < 2 { candidates.clear(); }
+        Unresolved { name, metres_per_unit, candidates, ..Default::default() }
+    }
+
+    pub(crate) fn ambiguous(name: &str, candidates: Vec<&'static str>) -> Self {
+        Self { candidates, name: name.to_owned(), ..Default::default() }
+    }
+
+    pub(crate) fn conflicting(first: &str, other: &str, unit: f64) -> Self {
+        let label = |code: &str| match crs::known(code) {
+            Some(info) if !crs::is_code(code) => info.name,
+            _ => code.to_owned(),
+        };
+        let (first_name, other_name) = (label(first), label(other));
+        Self {
+            explanation: Some(crate::lang::tr_format!(
+                "de omschrijvingen van «{first_name}» en «{other_name}» spreken elkaar tegen.",
+                "the definitions of «{first_name}» and «{other_name}» disagree."
+            )),
+            metres_per_unit: Some(unit),
+            different_units: !crs::counts_in(first, unit) || !crs::counts_in(other, unit),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn local_numbers(name: &str, unit: f64) -> Self {
+        Self {
+            explanation: Some(crate::lang::tr_format!(
+                "«{name}» is geen kaartprojectie. De getallen lijken lokale coördinaten. Controleer de ligging.",
+                "«{name}» does not specify a map projection. These look like local site coordinates. Check the position."
+            )),
+            metres_per_unit: Some(unit),
+            ..Default::default()
+        }
     }
 
     pub(crate) fn reason(&self, file: &str) -> String {
+        if let Some(reason) = &self.explanation { return format!("{file}: {reason}"); }
+        if let Some((feature, [x, y])) = self.stray {
+            if x.abs() > 180.0 || y.abs() > 90.0 {
+                return crate::lang::tr_format!(
+                    "GeoJSON: object {feature} bevat ({x}, {y}), buiten het bereik van lengte- en breedtegraden. Andere punten passen wel. Controleer de coördinaten in het bestand.",
+                    "GeoJSON: feature {feature} contains ({x}, {y}), outside the range of longitude and latitude. Other points fit. Check the coordinates in the file."
+                );
+            }
+            return crate::lang::tr_format!(
+                "{file}: controleer object {feature} op ({x}, {y}). Alleen dit punt past binnen het bereik van lengte- en breedtegraden.",
+                "{file}: check feature {feature} at ({x}, {y}). Only this point fits the range of longitude and latitude."
+            );
+        }
+        if let [one] = self.candidates.as_slice() {
+            return crate::lang::tr_format!("{}: «{}» bepaalt het stelsel niet. De coördinaten passen bij {}.", "{}: «{}» does not identify a system. The coordinates fit {}.", file, self.name, one);
+        }
+        if !self.candidates.is_empty() {
+            let mut choices = self.candidates.iter().take(5).filter_map(|code| crs::known(code))
+                .map(|c| format!("{} ({})", c.name, c.code)).collect::<Vec<_>>().join(", ");
+            if self.candidates.len() > 5 {
+                choices.push_str(&crate::lang::tr_format!(", en nog {}", ", and {} more", self.candidates.len() - 5));
+            }
+            return crate::lang::tr_format!("{}: bij «{}» passen meerdere stelsels: {}.", "{}: «{}» matches several systems: {}.", file, self.name, choices);
+        }
         if self.outside_degrees {
             return format!("{file}: {}", tr("de coördinaten kunnen geen lengte- en breedtegraden zijn en passen niet in het projectgebied.", "the coordinates cannot be longitude and latitude and do not fit the project area."));
         }
@@ -243,12 +339,15 @@ impl Unresolved {
     }
 
     pub(crate) fn question(&self, file: &str, typed: Option<&str>, project: &str) -> String {
+        if let (Some(line), [one]) = (typed, self.candidates.as_slice()) {
+            return format!("{} {} {line} {one}", self.reason(file), tr("Klopt dit? Dan:", "If correct, run:"));
+        }
         format!("{} {}.{}", unread_warning(file, self), tr("of zet de code achter het bestand: EPSG:code", "or put its code behind the file: EPSG:code"), self.if_it_is_the_project(typed, project))
     }
 
     pub(crate) fn if_it_is_the_project(&self, typed: Option<&str>, project: &str) -> String {
         let counts_alike = self.metres_per_unit.is_none_or(|metres| super::crs::counts_in(project, metres));
-        if !counts_alike || !super::crs::is_code(project) {
+        if !counts_alike || self.different_units || !super::crs::is_code(project) {
             return String::new();
         }
         match typed {
@@ -287,9 +386,8 @@ pub(crate) fn unread_warning(file: &str, said: &Unresolved) -> String {
 
 pub(crate) fn named_system(name: &str) -> Statement {
     let name = name.trim();
-    let code = match name.to_ascii_uppercase().as_str() {
-        "RD" | "RIJKSDRIEHOEK" | "RIJKSDRIEHOEKSSTELSEL" | "NETHERLANDS-RDNEW" => Some("EPSG:28992".into()),
-        "RD/NAP" => Some("EPSG:7415".into()),
+    let upper = name.to_ascii_uppercase();
+    let code = match upper.as_str() {
         "URN:ADV:CRS:DE_DHHN2016_NH" => Some("EPSG:7837".into()),
         _ if name.contains('[') => crs_from_wkt(name),
         _ => epsg_from_name(name)
@@ -1008,7 +1106,50 @@ fn gml_geometry<'a, 'i>(node: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>,
     Ok(recognized)
 }
 
-pub(crate) fn xml_system(xml: &str) -> Result<(Option<String>, bool), Unresolved> {
+#[derive(Default, Debug)]
+pub(crate) struct Reference {
+    pub code: Option<String>,
+    pub north: bool,
+    pub height: Option<String>,
+}
+
+impl Reference {
+    pub(crate) fn for_city(mut self) -> Self {
+        self.code = self.code.map(|c| crs::without_height(&c));
+        self
+    }
+}
+
+pub(crate) fn height_code(name: &str) -> Option<String> {
+    match name.trim().to_ascii_uppercase().as_str() {
+        "PL-KRON86-NH" => Some("EPSG:9650".into()),
+        "PL-EVRF2007-NH" => Some("EPSG:9651".into()),
+        _ => named_system(name).ok().flatten().filter(|c| crs::is_vertical(c)),
+    }
+}
+
+pub(crate) fn height_note(height: &str) -> String {
+    let name = height_code(height).filter(|code| code == height || !height.contains(code)).map_or_else(|| height.to_owned(), |code| {
+        if code == height { crs::known(height).map_or(code, |c| format!("{} ({})", c.name, c.code)) } else { format!("{height} ({code})") }
+    });
+    crate::lang::tr_format!("Hoogtestelsel «{name}»: hoogten overgenomen zonder omrekening van het peil.", "Height system «{name}»: heights taken as supplied, without a datum conversion.")
+}
+
+fn named_height(name: &str) -> Option<String> {
+    let upper = name.to_ascii_uppercase();
+    let height = if let Some(pair) = upper.strip_prefix("URN:OGC:DEF:CRS,CRS:") {
+        let (_, height) = pair.split_once(",CRS:")?;
+        &name[name.len() - height.len()..]
+    } else if upper.starts_with("URN:ADV:CRS:") {
+        name.split_once('*')?.1
+    } else {
+        let (_, height) = name.split_once('+')?;
+        return height.parse::<u32>().ok().map(|number| format!("EPSG:{number}"));
+    };
+    Some(height_code(height).unwrap_or_else(|| height.to_owned()))
+}
+
+pub(crate) fn xml_system(xml: &str, keep_heights: bool) -> Result<Reference, Unresolved> {
     use quick_xml::{events::Event, Reader};
     let mut reader = Reader::from_str(xml);
     let mut names = Vec::new();
@@ -1026,34 +1167,45 @@ pub(crate) fn xml_system(xml: &str) -> Result<(Option<String>, bool), Unresolved
             _ => {}
         }
     }
-    gml_system(names.iter().map(String::as_str))
+    gml_system(names.iter().map(String::as_str), keep_heights)
 }
 
-fn gml_system<'a>(names: impl Iterator<Item = &'a str>) -> Result<(Option<String>, bool), Unresolved> {
+fn gml_system<'a>(names: impl Iterator<Item = &'a str>, keep_heights: bool) -> Result<Reference, Unresolved> {
     let mut seen = std::collections::HashSet::new();
-    let mut system: Option<String> = None;
-    let mut vertical = None;
-    let mut north = false;
+    let mut system = Reference::default();
     for name in names.filter(|name| seen.insert(*name)) {
         let Some(code) = named_system(name)? else { continue };
-        if crs::is_vertical(&code) {
-            vertical = Some(name);
-            continue;
+        let vertical = crs::is_vertical(&code);
+        let height = if vertical { Some(code.clone()) } else {
+            crs::vertical_part(&code).map(str::to_owned).or_else(|| named_height(name))
+        };
+        if let Some(height) = height {
+            match &mut system.height {
+                Some(first) if *first != height && keep_heights => return Err(Unresolved::named(Some(format!("{first}, {height}")), None)),
+                Some(first) if !first.split(", ").any(|s| s == height) => first.push_str(&format!(", {height}")),
+                None => system.height = Some(height),
+                _ => {}
+            }
         }
-        if let Some(first) = &system {
+        if vertical { continue; }
+        if let Some(first) = &system.code {
             if crs::without_height(first) != crs::without_height(&code) {
                 let unit = crs::metres_per_unit(first).map(|m| if crs::counts_in(&code, m) { m } else { f64::NAN });
                 return Err(Unresolved::named(Some(format!("{first}, {code}")), unit));
             }
         } else {
-            north = north_first(name, false);
-            system = Some(code);
+            system.north = north_first(name, false);
+            system.code = Some(code);
         }
     }
-    if let (None, Some(name)) = (&system, vertical) {
-        return Err(Unresolved::named(Some(name.to_owned()), None));
+    if system.code.is_none() && system.height.is_some() {
+        return Err(Unresolved::named(system.height, None));
     }
-    Ok((system, north))
+    Ok(system)
+}
+
+pub(crate) fn city_reference(name: &str) -> Result<Reference, Unresolved> {
+    gml_system(std::iter::once(name), true).map(Reference::for_city)
 }
 
 pub fn gml(text: &str) -> Result<FileData, String> {
@@ -1065,7 +1217,9 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     let names = doc.descendants().filter_map(|n| n.attribute("srsName"));
-    let system = gml_system(names).map(|(code, _)| code);
+    let reference = gml_system(names, false);
+    let height = reference.as_ref().ok().and_then(|r| r.height.clone());
+    let system = reference.map(|reference| reference.code);
     let mut ids = std::collections::HashMap::new();
     for n in doc.descendants().filter(|n| n.is_element()) {
         if let Some(id) = n.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| matches!(ns, "http://www.opengis.net/gml" | "http://www.opengis.net/gml/3.2"))) {
@@ -1122,6 +1276,9 @@ pub fn gml_in(text: &str, source: Source) -> Result<FileData, String> {
         }
     }
     let skipped = warnings.len();
+    if let Some(height) = height {
+        warnings.push(crate::lang::tr_format!("Hoogtestelsel «{height}»: alleen de ligging is ingelezen.", "Height system «{height}»: only horizontal coordinates were imported."));
+    }
     Ok(FileData { format: "GML", features, warnings, skipped, source_crs, ..Default::default() }.with_system(system))
 }
 
@@ -1246,6 +1403,13 @@ fn coordinate_pair(cols: &[String], first: &[&str], second: &[&str]) -> Option<(
                 second.iter().find_map(|b| at(&format!("{}{b}{}", &name[..s], &name[e..]))).filter(|j| *j != i).map(|j| (i, j))
             })
         })
+    }).or_else(|| {
+        let mut pairs = lower.iter().enumerate().filter_map(|(i, name)| {
+            let prefix = name.strip_suffix('x')?;
+            (first.contains(&"x") && prefix.ends_with(|c: char| c.is_ascii_digit())).then_some((i, at(&format!("{prefix}y"))?))
+        });
+        let pair = pairs.next()?;
+        pairs.next().is_none().then_some(pair)
     })
 }
 
@@ -1399,25 +1563,33 @@ pub(crate) fn csv_with_coordinates(header: &str) -> bool {
 }
 
 pub fn csv(text: &str) -> Result<FileData, String> {
-    csv_preferring(text, false)
+    csv_preferring(text, false, None)
 }
 
-pub fn csv_preferring(text: &str, projected: bool) -> Result<FileData, String> {
+pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>) -> Result<FileData, String> {
     let head = text.lines().find(|line| !line.trim().is_empty()).ok_or("CSV: empty file")?;
     let sep = [';', '\t', ','].into_iter().max_by_key(|s| head.matches(*s).count()).unwrap_or(',');
     let mut warnings = Vec::new();
     let mut records = csv_records(text, sep, &mut warnings).into_iter();
     let (_, head) = records.next().ok_or("CSV: empty file")?;
     let cols: Vec<String> = head.into_iter().map(|c| c.trim().trim_start_matches('\u{feff}').to_string()).collect();
-    let pair = match (coordinate_pair(&cols, LONGITUDE, LATITUDE), coordinate_pair(&cols, EASTING, NORTHING)) {
-        (_, Some((x, y))) if projected => Some((x, y, false)),
-        (Some((x, y)), _) => Some((x, y, true)),
-        (None, Some((x, y))) => Some((x, y, false)),
-        (None, None) => None,
+    let named = |name: &str| {
+        let mut found = cols.iter().enumerate().filter(|(_, c)| c.eq_ignore_ascii_case(name));
+        match (found.next(), found.next()) {
+            (Some((i, _)), None) => Ok(i),
+            _ => Err(format!("CSV · «{name}» · {} X=… Y=… · {}", crate::lang::tr("kies een unieke kolom met", "choose a unique column with"), cols.join(", "))),
+        }
     };
-    let shape = wkt_column(&cols);
+    let pair = match (columns, coordinate_pair(&cols, LONGITUDE, LATITUDE), coordinate_pair(&cols, EASTING, NORTHING)) {
+        (Some([x, y]), _, _) => Some((named(x)?, named(y)?, false)),
+        (_, _, Some((x, y))) if projected => Some((x, y, false)),
+        (_, Some((x, y)), _) => Some((x, y, true)),
+        (_, None, Some((x, y))) => Some((x, y, false)),
+        (_, None, None) => None,
+    };
+    let shape = wkt_column(&cols).filter(|_| columns.is_none());
     if pair.is_none() && shape.is_none() {
-        return Err(format!("CSV: no coordinate columns (x/y, easting/northing, lon/lat or a WKT geometry) in {}", cols.join(", ")));
+        return Err(format!("CSV: no coordinate columns (x/y, easting/northing, lon/lat or a WKT geometry) in {}. GIS_FORM_DRAFT … X=<column> Y=<column> CRS=EPSG:<code>", cols.join(", ")));
     }
     let geographic = pair.is_some_and(|(_, _, g)| g);
     let mut beyond_degrees = false;

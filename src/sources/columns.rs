@@ -1,0 +1,470 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value as Json;
+
+use super::fetch::Field;
+use super::form::{AnswerChoice, Axis, Meaning, PropertySource, Question, StatusMapping, StatusSource};
+use super::personal::{ask, choice, optional, status_choices, unit_question};
+use super::{draft, form, meaning, propose};
+use crate::lang::tr;
+use crate::things::kinds::{tokens, Kind, Plan, Property, Quantity, Section, Shape, ValueType};
+use crate::things::units::{self, Unit};
+
+struct Column<'a> {
+    field: &'a Field,
+    values: Vec<String>,
+    unique: bool,
+    z: bool,
+}
+
+pub(super) fn private(field: &Field) -> bool {
+    let words = format!("{} {} {}", field.name, field.alias.as_deref().unwrap_or_default(), field.description.as_deref().unwrap_or_default()).to_lowercase();
+    let roles = tokens(&words);
+    ["owner", "contact", "surveyor", "phone", "mobile", "email", "eigenaar", "landmeter", "telefoon", "proprietaire", "eigentuemer",
+        "eigentumer", "holder", "taxpayer", "titular", "wlasciciel", "własciciel"].iter().any(|w| roles.iter().any(|role| role.contains(w)))
+        || roles.iter().any(|t| matches!(t.as_str(), "tel" | "fax" | "person"))
+}
+
+fn long_number(s: &str) -> bool {
+    (10..=15).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn samples(values: &[String]) -> Vec<String> {
+    values.iter().filter(|v| !v.contains('@') && v.chars().count() <= 48).take(3)
+        .map(|v| if long_number(v) { format!("{}…{}", &v[..3], &v[v.len()-3..]) } else { v.clone() }).collect()
+}
+
+fn label(kind: &Kind, name: &str) -> bool {
+    kind.plan.iter().any(|plan| matches!(plan, Plan::Label { text, .. } if text.contains(&format!("{{{name}}}"))))
+}
+
+fn levels(rows: &[Json]) -> Vec<String> {
+    fn visit(coordinates: &Json, out: &mut Vec<String>) {
+        let Some(items) = coordinates.as_array() else { return };
+        if items.first().is_some_and(Json::is_number) {
+            if let Some(z) = items.get(2).and_then(meaning::number) {
+                out.push(z.to_string());
+            }
+        } else {
+            for part in items { visit(part, out); }
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows { visit(&row["geometry"]["coordinates"], &mut out); }
+    out
+}
+
+fn unit_in_values(property: &Property, values: &[String]) -> Option<Unit> {
+    let mut found = None;
+    for value in values {
+        let raw = Json::from(value.as_str());
+        let (_, word) = meaning::figures(&raw)?;
+        if word.is_empty() { return None; }
+        let unit = Unit::known(&word.to_ascii_lowercase()).filter(|u| u.is_called(word) && property.reads(u)).or_else(||
+            units::named(word).into_iter().find(|u| u.is_called(word) && property.reads(u)))?;
+        if found.as_ref().is_some_and(|other| !unit.means(other)) { return None; }
+        found = Some(unit);
+    }
+    found
+}
+
+fn code(value: &str) -> bool {
+    value.len() <= 40 && value.chars().any(|c| c.is_ascii_digit())
+        && value.chars().all(|c| c.is_alphanumeric() || "/-_.".contains(c))
+        && !value.contains("://")
+        && !value.parse::<f64>().is_ok_and(|v| v.fract() != 0.0)
+        && (value.len() < 7 || crate::things::moment::iso(value).is_none())
+}
+
+fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool {
+    let numbers = values.iter().filter_map(|s| meaning::figures(&Json::from(s.as_str())).map(|(n, _)| n)).collect::<Vec<_>>();
+    if numbers.is_empty() || numbers.len() * 2 < values.len() { return false; }
+    let Some([low, high]) = property.possible else { return true };
+    let fits = |u: &Unit| numbers.iter().any(|n| (low..=high).contains(&property.from_unit(u, *n)));
+    match unit {
+        Some(u) => fits(u),
+        None => super::personal::units(property.quantity).iter().filter_map(|s| Unit::known(s)).any(|u| property.reads(&u) && fits(&u)),
+    }
+}
+
+struct Candidate {
+    named: bool,
+    rank: usize,
+    certain: bool,
+    answer: AnswerChoice,
+}
+
+impl Column<'_> {
+    fn candidate(&self, kind: &Kind, name: &str, property: &Property) -> Option<Candidate> {
+        let field = self.field;
+        let values = &self.values;
+        let quantity = property.quantity;
+        let said = propose::Said::of(field, &[]);
+        let groups = property.groups(name);
+        let matched = groups.iter().filter(|g| !said.meets(g).is_empty()).count();
+        let numeric = property.value_type() == ValueType::Number;
+        let number = name == "number";
+        let named = tokens(&field.name);
+        let joined = named.join("");
+        let compound = match groups.as_slice() {
+            [a, b] => a.iter().any(|first| b.iter().any(|last| joined.strip_prefix(first) == Some(last.as_str()) || joined.strip_prefix(last) == Some(first.as_str()))),
+            _ => false,
+        };
+        let full = matched == groups.len() || compound;
+        let level_hint = quantity == Some(Quantity::Elevation) && groups.len() > 1 && (said.suggests(&groups[0])
+            || groups[1].iter().any(|direction| joined.strip_prefix(direction)
+                .is_some_and(|rest| rest.len() >= 4 && "elevation".starts_with(rest))));
+        let exact = joined == name.replace('_', "");
+        let technical = matches!(joined.as_str(), "id" | "gid" | "objectid" | "fid" | "oid" | "globalid");
+        let primary = matches!(&kind.section, Some(Section::Mark { level: Some(level), .. }) if level == name);
+        if technical || !said.meets(&property.against).is_empty() || property.value_type() == ValueType::Table { return None; }
+        if self.z && quantity != Some(Quantity::Elevation) { return None; }
+        if matches!(quantity, Some(Quantity::Area | Quantity::Length)) && [&field.name, field.alias.as_ref().unwrap_or(&field.name)].iter().any(|s| {
+            s.contains("()") || tokens(s).iter().any(|w| matches!(w.as_str(), "shape" | "geom" | "geometry"))
+        }) { return None; }
+        let unit = if numeric { propose::unit(field, property).map(|p| p.0).or_else(|| unit_in_values(property, values)) } else { None };
+        let mut certain = full && (exact || matched > 1 || named.len() == 1 || unit.is_some());
+        let mut rank = (if compound { groups.len() } else { matched }) * 10 + usize::from(full) * 10 + usize::from(exact) * 10 + usize::from(unit.is_some());
+        if self.z { rank = 0; } else if primary { rank += 1; }
+        if number {
+            if !values.iter().all(|v| code(v)) { return None; }
+            if values.iter().all(|v| v.chars().any(|c| c.is_alphabetic())) { rank += 4; }
+            if named.iter().any(|w| w == "id") { rank = rank.saturating_sub(2); }
+            if !self.unique && (!full || values.len() < 2) { return None; }
+            if field.description.as_deref().is_some_and(|s| tokens(s).iter().any(|w| w == "address")) { return None; }
+            rank += usize::from(self.unique) * 25;
+            if values.iter().all(|v| v.chars().all(|c| c.is_ascii_digit() || c == '/')) { rank += 3; }
+            if values.iter().all(|v| v.contains(['/', '-']) || long_number(v)) { rank += 8; }
+            certain = full && self.unique && !values.iter().any(|v| long_number(v)) && (exact || tokens(&kind.kind).iter().any(|word| joined.contains(word)));
+        } else if numeric {
+            if !measures(property, values, unit.as_ref()) { return None; }
+            if unit.is_none() && !exact && !self.unique && values.len() == 1
+                && named.iter().any(|word| !groups.iter().flatten().any(|w| w == word)) {
+                certain = false;
+            }
+            if quantity == Some(Quantity::Area) && unit.is_none() && named.iter().any(|w| w == "size") { return None; }
+            if !full && !self.z {
+                let partial = matched > 0 && groups.last().is_some_and(|g| !said.meets(g).is_empty());
+                let one_level = primary && kind.properties.values().filter(|p| p.quantity == quantity).count() == 1;
+                let measured = unit.is_some() && quantity == Some(Quantity::Length) && groups.len() > 1;
+                if !level_hint && !partial && !one_level && !measured { return None; }
+                if property.end.is_some() && !level_hint || !partial && named.iter().any(|w| matches!(w.as_str(), "code" | "id" | "length")) { return None; }
+            }
+            if !self.z {
+                rank += usize::from(self.unique) * 2 + usize::from(values.iter().any(|v| v.parse::<f64>().is_ok_and(|f| f.fract() != 0.)));
+            }
+            if full && property.end.is_some() && !tokens(name).last().is_some_and(|t| named.contains(t)) { rank = rank.saturating_sub(1); }
+            if compound && matched < groups.len() { certain = false; }
+            if quantity == Some(Quantity::Elevation) && joined.contains("depth") { certain = false; rank = rank.saturating_sub(5); }
+            if !full && !level_hint && quantity == Some(Quantity::Elevation) && groups.len() > 1 && matched > 0 && !self.z
+                && kind.properties.values().any(|p| p.quantity == quantity && p.end.is_some()) { return None; }
+            if quantity == Some(Quantity::Area) && !property.defined.is_empty() { certain = false; }
+            if self.z { certain = false; }
+        } else if property.value_type() == ValueType::Term {
+            let known = values.iter().filter(|v| propose::term(v, property).is_some()).count();
+            if !full && (known == 0 || values.len() > 12 || known < values.len() || values.iter().any(|v| v.contains(char::is_whitespace))) { return None; }
+            if known == 0 && !exact && !joined.contains(&name.replace('_', "")) && !groups.iter().flatten().any(|word| named.contains(word) && word.len() > 4) { return None; }
+            rank += usize::from(known > 0) * 5;
+            certain = full && (known > 0 || joined.contains(&name.replace('_', ""))) && values.len().saturating_sub(known) < 8;
+        } else if property.value_type() == ValueType::Text {
+            if property.tells_a_date() && (!exact || !values.iter().all(|v| crate::things::moment::iso(v).is_some())) { return None; }
+            if label(kind, name) && values.iter().any(|v| v.contains('@')) { return None; }
+            if !full {
+                if !label(kind, name) || !tokens(&kind.kind).iter().any(|w| joined.contains(w)) || values.iter().any(|s| s.contains(char::is_whitespace) || s.contains('@') || s.chars().any(|c| c.is_ascii_digit())) { return None; }
+            } else {
+                certain = true;
+            }
+        } else if property.value_type() == ValueType::Date {
+            if !full || !values.iter().all(|v| crate::things::moment::iso(v).is_some()) { return None; }
+        } else { return None; }
+        let answer = self.binding(kind, name, property, unit);
+        Some(Candidate { named: !self.z && (full || level_hint), rank, certain, answer })
+    }
+
+    fn binding(&self, kind: &Kind, name: &str, property: &Property, unit: Option<Unit>) -> AnswerChoice {
+        let field = self.field;
+        let values = &self.values;
+        let quantity = property.quantity;
+        let numeric = property.value_type() == ValueType::Number;
+        let caption = match &field.alias {
+            Some(alias) if !alias.eq_ignore_ascii_case(&field.name) => format!("{} ({alias})", field.name),
+            _ => field.name.clone(),
+        };
+        let mut answer = choice(if self.z { "z".into() } else { format!("field:{}", field.name) }, caption);
+        answer.samples = samples(values);
+        let mut source = PropertySource { from: (!self.z).then(|| field.name.clone()), geometry: self.z.then_some(Axis::Z), unit, ..Default::default() };
+        if property.value_type() == ValueType::Date { source.date = Some(crate::things::moment::DateFrom::Iso); }
+        let claim = format!("properties.{name}");
+        let title = draft::property_name(kind, name);
+        if numeric {
+            if quantity == Some(Quantity::Number) && property.unit.is_none() { source.unit = Some(property.own_unit().clone()); }
+            if source.unit.is_none() {
+                answer.then.push(unit_question(&claim, &answer.label, quantity, &answer.samples, true));
+            }
+            if quantity == Some(Quantity::Elevation) {
+                answer.then.push(super::personal::datum_question(&claim, &title));
+            }
+        }
+        if property.value_type() == ValueType::Term {
+            for v in values.iter().filter(|v| !meaning::says_unknown(v)) {
+                if let Some(t) = propose::term(v, property) {
+                    source.map.insert(v.clone(), t);
+                } else {
+                    let choices = property.terms.iter().map(|t| choice(t, draft::term_name(property, t))).collect();
+                    answer.then.push(ask(format!("{claim}.map.{v}"), format!("{title} · {} «{v}»?", tr("Wat betekent", "What does this mean")), optional(choices)));
+                }
+            }
+        }
+        answer.source = Some(Box::new(source));
+        answer
+    }
+}
+
+fn status_value(field: &Field, value: &str) -> Option<crate::things::record::Status> {
+    propose::status(field.labels.get(value).map_or(value, String::as_str))
+}
+
+fn status_choice(field: &Field, values: Vec<(String, usize)>, sample: &[Json]) -> AnswerChoice {
+    let mut rule = StatusMapping { field: field.name.clone(), map: BTreeMap::new(), optional: false };
+    let mut answer = choice(format!("field:{}", field.name), &field.name);
+    answer.samples = samples(&values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>());
+    for (v, count) in values {
+        if let Some(state) = status_value(field, &v) {
+            rule.map.insert(v, state);
+            continue;
+        }
+        let gone = form::tells_gone(&field.name, &v);
+        let mut choices = status_choices();
+        if gone { choices.retain(|c| c.value == "gone" || c.value == "unknown"); }
+        for c in &mut choices {
+            if c.value == "unknown" && (gone || propose::says_gone(&v)) {
+                c.label = tr("Weet ik niet, sla deze objecten over", "I don't know, skip these objects").into();
+            } else if c.value != "gone" { continue; }
+            let value = sample.iter().map(|row| &row["properties"][&field.name]).find(|r| meaning::text(r).as_ref() == Some(&v)).cloned().or_else(|| Some(Json::from(v.as_str())));
+            c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value });
+        }
+        answer.then.push(ask(format!("status.{v}"), format!("{} · «{v}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
+    }
+    answer.status = Some(rule);
+    answer
+}
+
+fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) {
+    let mut candidates = Vec::new();
+    for field in fields.iter() {
+        let words = tokens(&format!("{} {}", field.name, field.alias.as_deref().unwrap_or_default()));
+        let named = words.iter().any(|w| propose::STATUS_FIELDS.contains(&w.as_str()));
+        let values = draft::counted(sample, &field.name, &[]);
+        if values.iter().all(|(v, _)| v.contains("://") || crate::things::moment::iso(v).is_some() && v.len() >= 8) { continue; }
+        let gone = values.iter().any(|(v, _)| form::tells_gone(&field.name, v) || propose::says_gone(v));
+        let known = values.iter().filter(|(v, _)| status_value(field, v).is_some()).count();
+        let codes = (2..=6).contains(&values.len()) && values.len() < sample.len() && values.iter().all(|(v, _)| v.len() == 1 && v.chars().all(char::is_alphabetic));
+        if values.is_empty() || !(named || gone || codes || known >= 2 && known * 2 >= values.len()) { continue; }
+        let exact = propose::STATUS_FIELDS.contains(&field.name.to_lowercase().as_str());
+        let score = usize::from(named) + usize::from(exact) + usize::from(gone) * 5 + usize::from(known > 0) * 2;
+        candidates.push((score, field, values));
+    }
+    candidates.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
+    let Some((score, ..)) = candidates.first() else { return };
+    let certain = *score > 0 && candidates.get(1).is_none_or(|(second, ..)| second < score);
+    let mut fields = Vec::new();
+    for (_, field, values) in candidates {
+        let mut answer = status_choice(field, values, sample);
+        if certain && answer.then.len() < 8 {
+            meaning.status = answer.status.take().map(StatusSource::Field);
+            questions.extend(answer.then);
+            return;
+        }
+        fields.push(answer);
+    }
+    questions.push(ask("status", tr("Welke kolom geeft de status?", "Which column gives the status?"), optional(fields)));
+}
+
+fn reference(field: &str, fields: &[Field], sample: &[Json]) -> Option<String> {
+    let stem = field.split('_').next()?;
+    let codes = fields.iter().filter(|f| f.name != field && f.name.split('_').next() == Some(stem))
+        .flat_map(|f| sample.iter().filter_map(|row| row["properties"][&f.name].as_str()))
+        .filter(|s| s.to_ascii_uppercase().contains("EPSG"))
+        .map(crate::gis::crs::normalize).filter(|s| crate::gis::crs::is_vertical(s)).collect::<BTreeSet<_>>();
+    (codes.len() == 1).then(|| codes.into_iter().next().unwrap())
+}
+
+fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, String)> {
+    let mut sorted = numbers.iter().copied().filter(|z| z.is_finite() && !asked.iter().any(|(v, _)| v == z)).collect::<Vec<_>>();
+    sorted.sort_by(f32::total_cmp);
+    for value in [*sorted.first()?, *sorted.last()?] {
+        let count = sorted.iter().filter(|&&z| z == value).count();
+        if count < 2 { continue; }
+        let rest = if value == sorted[0] { &sorted[count..] } else { &sorted[..sorted.len()-count] };
+        let (lo, hi) = (*rest.first()?, *rest.last()?);
+        if hi > lo && (value - lo).abs().min((value - hi).abs()) > 5.0 * (hi - lo) {
+            return Some((value, format!("{value} {} {count} {} {lo} {} {hi}.",
+                tr("komt", "occurs"), tr("keer voor. De overige waarden liggen tussen", "times. The other values range from"), tr("en", "to"))));
+        }
+    }
+    None
+}
+
+impl form::DraftColumn {
+    pub(super) fn sample_range(&self) -> Option<String> {
+        let [mut lo, mut hi] = self.range?;
+        for &(value, _) in &self.markers {
+            lo = lo.min(value);
+            hi = hi.max(value);
+        }
+        Some(if lo == hi {
+            format!("{} {lo}", tr("Alleen", "Only"))
+        } else {
+            format!("{} {lo} … {hi}", tr("Bereik", "Range"))
+        })
+    }
+}
+
+fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form::DraftColumn) {
+    let claim = format!("properties.{name}");
+    if let Some(range) = info.sample_range() {
+        answer.label.push_str(&format!(" · {range}"));
+        for q in &mut answer.then {
+            q.ask.push_str(&format!(" · {range}."));
+            q.seen.push(form::Evidence::words(format!("{field} ({range})"), "sample"));
+        }
+    }
+    let datum = answer.then.iter().position(|q| q.claim.ends_with(".datum"));
+    if let Some((value, notice)) = &info.isolated {
+        if let Some(i) = datum.or_else(|| answer.then.iter().position(|q| q.claim.ends_with(".unit"))) {
+            let q = &mut answer.then[i];
+            q.ask.push_str(&format!(" {notice} {} empty={value}.", tr("Leeg laten? Voeg toe", "To leave it blank, append")));
+            for mut option in q.choices.clone().into_iter().filter(|c| c.value != "unknown") {
+                option.value.push_str(&format!(" empty={value}"));
+                option.label.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
+                q.choices.push(option);
+            }
+        }
+    } else if let Some(i) = datum {
+        answer.then[i].ask.push_str(tr(" Is een waarde een leegcode? Voeg dan empty=<waarde> toe.",
+            " If a value means no measurement, append empty=<value>."));
+    }
+    for &(value, count) in &info.markers {
+        let mut q = super::personal::empty_question(&format!("{claim}.missing.{value}"), field, value, count);
+        if let Some([lo, hi]) = info.range {
+            q.ask.push_str(&format!(" {} {lo} {} {hi}.", tr("De overige waarden liggen tussen", "The other values range from"), tr("en", "to")));
+        }
+        answer.then.push(q);
+    }
+}
+
+pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
+    let info = form.draft_columns.get(field).filter(|c| !c.private)?;
+    let f = Field { name: field.into(), alias: info.alias.clone(), ..Field::default() };
+    if private(&f) { return None; }
+    if claim == "status" { return Some(status_choice(&f, info.codes.clone(), &[])); }
+    let kind = form.kinds.get(form.meaning.as_ref()?.kind.as_deref()?)?;
+    let name = claim.strip_prefix("properties.")?;
+    let property = kind.property(name)?;
+    if property.value_type() == ValueType::Table || !property.sum_of.is_empty() { return None; }
+    let column = Column { field: &f, unique: false, values: info.codes.iter().map(|(v, _)| v.clone()).collect(), z: false };
+    let unit = if property.quantity.is_some() { propose::unit(&f, property).map(|p| p.0) } else { None };
+    let mut answer = column.binding(kind, name, property, unit);
+    if property.value_type() == ValueType::Number { measurements(&mut answer, name, field, info); }
+    Some(answer)
+}
+
+pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) -> BTreeMap<String, form::DraftColumn> {
+    let mut available = BTreeMap::new();
+    let mut by_property = BTreeMap::<String, Vec<Candidate>>::new();
+    let z = Field { name: tr("Z-coördinaat", "Z coordinate").into(), ..Field::default() };
+    let coordinates = levels(sample);
+    let include_z = !coordinates.is_empty() && matches!(kind.shape, Shape::Point | Shape::Line);
+    let columns = fields.iter().map(|f| {
+        let all = sample.iter().filter_map(|row| meaning::text(&row["properties"][&f.name])).collect();
+        (f, all, false)
+    });
+    for (f, all, geometry) in columns.chain(include_z.then_some((&z, coordinates, true))) {
+        let mut seen = BTreeSet::new();
+        let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
+        let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
+        let markers = crate::gis::terrain::likely_empty(&numbers);
+        let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
+            None => Some([z, z]),
+            Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
+        });
+        let isolated = isolated_value(&numbers, &markers);
+        let codes = if values.len() <= 40 && values.iter().all(|v| v.len() <= 8 && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) {
+            values.iter().map(|v| (v.clone(), all.iter().filter(|s| *s == v).count())).collect()
+        } else { Vec::new() };
+        let empty = values.iter().all(|v| meaning::says_unknown(v));
+        let info = available.entry(f.name.clone()).or_insert_with(|| form::DraftColumn {
+            alias: f.alias.clone(), private: false, codes, markers, range, isolated,
+            reason: empty.then(|| tr("geen waarden", "no values").to_string()),
+        });
+        if empty { continue; }
+        let column = Column { field: f, unique: values.len() == sample.len(), values, z: geometry };
+        let mut matches: Vec<_> = kind.properties.iter().filter_map(|(name, property)| Some((name, column.candidate(kind, name, property)?))).collect();
+        let Some(best) = matches.iter().map(|(_, c)| (c.named, c.rank)).max() else { continue };
+        matches.retain(|(_, c)| (c.named, c.rank) == best);
+        for (name, c) in &mut matches {
+            if let Some(property) = kind.property(name).filter(|p| p.value_type() == ValueType::Number) {
+                if property.quantity == Some(Quantity::Elevation) {
+                    if let Some(code) = reference(&f.name, fields, sample) {
+                        c.answer.source.as_mut().unwrap().datum = Some(code);
+                        c.answer.then.retain(|q| !q.claim.ends_with(".datum"));
+                    }
+                }
+                measurements(&mut c.answer, name, &f.name, info);
+                if !c.certain && all.len() > 1 && column.values.len() == 1 {
+                    c.answer.samples = vec![format!("{} ×{}", column.values[0], all.len())];
+                }
+            }
+        }
+        if matches.len() == 1 {
+            let (name, candidate) = matches.remove(0);
+            by_property.entry(name.clone()).or_default().push(candidate);
+        } else {
+            let numeric = matches.iter().any(|(name, _)| kind.property(name).is_some_and(|p| p.value_type() == ValueType::Number));
+            let choices = matches.into_iter().map(|(name, mut c)| {
+                c.answer.value = format!("property:{name}");
+                c.answer.label = draft::property_name(kind, name);
+                c.answer
+            }).collect();
+            let id = if geometry { "geometry.z".to_owned() } else { format!("column.{}", f.name) };
+            let field = &f.name;
+            let mut text = tr("Wat geeft «{}» aan?", "What does «{}» represent?").replace("{}", field);
+            if let Some(range) = info.sample_range().filter(|_| numeric) { text.push_str(&format!(" {range}.")); }
+            questions.push(ask(id, text, optional(choices)));
+        }
+    }
+    for (name, mut candidates) in by_property {
+        candidates.sort_by_key(|c| std::cmp::Reverse(c.rank));
+        if candidates.iter().any(|c| c.certain) && kind.property(&name).is_some_and(|p| p.quantity == Some(Quantity::Elevation)) {
+            candidates.retain(|c| c.certain || c.answer.value == "z");
+        }
+        if candidates.len() == 1 && candidates[0].certain {
+            let mut answer = candidates.remove(0).answer;
+            meaning.properties.insert(name, *answer.source.take().unwrap());
+            questions.extend(answer.then);
+        } else {
+            let title = draft::property_name(kind, &name);
+            let mut choices = optional(candidates.into_iter().map(|c| c.answer).collect());
+            if name == "number" {
+                choices.last_mut().unwrap().label = tr("Geen van deze, laat het nummer leeg", "None of these, leave the number blank").into();
+            }
+            questions.push(ask(format!("properties.{name}"), format!("{} «{title}»?", tr("Welke kolom geeft", "Which column gives")), choices));
+        }
+    }
+    remove_assigned(questions, meaning);
+    status(fields, sample, meaning, questions);
+    available.remove(&z.name);
+    available
+}
+
+
+pub(super) fn remove_assigned(questions: &mut Vec<Question>, meaning: &Meaning) {
+    questions.retain_mut(|other| {
+        if other.choices.iter().all(|c| c.source.is_none()) { return true; }
+        other.choices.retain(|c| {
+            let name = other.claim.strip_prefix("properties.").or_else(|| c.value.strip_prefix("property:"));
+            !name.is_some_and(|n| meaning.properties.contains_key(n))
+        });
+        other.choices.iter().any(|c| c.source.is_some())
+    });
+}

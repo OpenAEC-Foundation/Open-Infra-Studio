@@ -70,7 +70,7 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
             Geom::Line(pts) => {
                 let v: Vec<Vector3> = pts.iter().filter_map(to).collect();
                 if v.len() >= 2 {
-                    ents.push(EntityType::Polyline3D(Polyline3D::from_points(v)));
+                    ents.push(EntityType::Polyline3D(Polyline3D::from_points(v).into()));
                 }
             }
             Geom::Polygon(rings) => {
@@ -79,7 +79,7 @@ pub fn import(site: &Site, path: &std::path::Path, unit_factor: f64) -> Result<S
                     if v.len() >= 3 {
                         let mut pl = Polyline3D::from_points(v);
                         pl.flags.closed = true;
-                        ents.push(EntityType::Polyline3D(pl));
+                        ents.push(EntityType::Polyline3D(pl.into()));
                     }
                 }
             }

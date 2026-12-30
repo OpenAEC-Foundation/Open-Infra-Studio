@@ -169,9 +169,15 @@ impl Error {
     }
 
     fn answered(status: u16, url: &str, body: &str) -> Error {
+        let host = host_of(url);
+        let overloaded = matches!(status, 502..=504);
+        let answer = match status {
+            _ if overloaded => crate::lang::tr_format!("{host} is nu te druk of even niet bereikbaar (HTTP {status}); probeer het later opnieuw", "{host} is too busy or cannot be reached right now (HTTP {status}); try again later"),
+            _ => crate::lang::tr_format!("HTTP {status} van {host}", "HTTP {status} from {host}"),
+        };
         let says = |detail: String| match detail.trim() {
-            "" => crate::lang::tr_format!("HTTP {status} van {}", "HTTP {status} from {}", host_of(url)),
-            detail => crate::lang::tr_format!("HTTP {status} van {} — {detail}", "HTTP {status} from {} — {detail}", host_of(url)),
+            "" => answer.clone(),
+            detail => format!("{answer} — {detail}"),
         };
         let body = body.trim_start_matches('\u{feff}').trim_start();
         let explained = service_error(body);
@@ -188,7 +194,7 @@ impl Error {
             retry_after: None,
             silence: Duration::ZERO,
             markup: markup && !["api key", "api-key", "apikey"].iter().any(|key| detail.to_ascii_lowercase().contains(key)),
-            said: says(detail),
+            said: if overloaded && markup { answer } else { says(detail) },
         }
     }
 
@@ -457,7 +463,14 @@ impl Place {
     }
 
     pub fn is_the_file_of(&self, other: &Place) -> bool {
-        self.path == other.path
+        self.path == other.path || self.id().is_some_and(|id| Some(id) == other.id())
+    }
+
+    pub fn id(&self) -> Option<FileId> {
+        let file = self.open().ok()?;
+        let (volume, index) = file_id(&file)?;
+        let created = file.metadata().ok()?.created().ok();
+        Some(FileId { volume, index, created })
     }
 
     pub fn open(&self) -> std::io::Result<std::fs::File> {
@@ -471,6 +484,32 @@ impl Place {
         }
         Ok(file)
     }
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+pub struct FileId {
+    volume: u64,
+    index: u64,
+    created: Option<std::time::SystemTime>,
+}
+
+#[cfg(unix)]
+fn file_id(file: &std::fs::File) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let data = file.metadata().ok()?;
+    (data.ino() != 0).then_some((data.dev(), data.ino()))
+}
+
+#[cfg(windows)]
+fn file_id(file: &std::fs::File) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    let mut data = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut data) } == 0 {
+        return None;
+    }
+    let index = (u64::from(data.nFileIndexHigh) << 32) | u64::from(data.nFileIndexLow);
+    (index != 0).then_some((u64::from(data.dwVolumeSerialNumber), index))
 }
 
 #[cfg(target_os = "linux")]
@@ -1187,7 +1226,7 @@ pub fn download(url: &str, wanted: &dyn Fn(u64, Option<u64>) -> bool) -> Result<
 
 pub fn decode_text(body: Vec<u8>) -> String {
     match String::from_utf8(body) {
-        Ok(s) => s,
+        Ok(s) => s.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(s),
         Err(e) => {
             let text: String = e.into_bytes().iter().map(|b| *b as char).collect();
             match text.find("?>").filter(|_| text.starts_with("<?xml")) {

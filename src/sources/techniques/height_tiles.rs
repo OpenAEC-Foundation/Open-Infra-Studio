@@ -169,7 +169,7 @@ impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
         let form = server.form;
         let Some(Encoding::Rgb24(encoding)) = &form.encoding else {
-            return Err(Fault::Failed(format!("encoding · {}", tr("hoogtetegels hebben encoding.rgb24 nodig: hoe de kleur een hoogte is", "height tiles need encoding.rgb24: how the colour is a height"))));
+            return Err(Fault::Failed(format!("encoding · {}", tr("Vul voor hoogtetegels signed, scale en offset in onder encoding.rgb24 in het formulier volgens de leverancier. Is dit een gewone kaart? Herhaal GIS_FORM_DRAFT met KIND=map.", "For height tiles, enter the supplier’s signed, scale and offset values under encoding.rgb24 in the form. For an ordinary map, repeat GIS_FORM_DRAFT with KIND=map."))));
         };
         if !(form.url.contains("{z}") && form.url.contains("{x}") && (form.url.contains("{y}") || form.url.contains("{-y}"))) {
             return Err(Fault::Failed(format!("url · {}", tr("een tegeladres met {z}, {x} en {y}", "a tile address with {z}, {x} and {y}"))));
@@ -194,9 +194,12 @@ impl Technique for Reader {
 
     fn recognise(&self, address: &str, _: Option<&Answer>) -> Option<(String, Option<String>)> {
         let lower = address.to_ascii_lowercase();
-        let tiles = address.contains("{z}") && address.contains("{x}") && (address.contains("{y}") || address.contains("{-y}"));
-        let heights = ["dem", "terrain", "elevation", "terrarium", "height", "hoogte"].iter().any(|w| lower.contains(w));
-        (tiles && heights).then(|| (address.to_owned(), Some("tiles".to_owned())))
+        let heights = lower.split(|c: char| !c.is_alphabetic()).any(|word| {
+            let name = word.strip_suffix("tiles").unwrap_or(word);
+            let name = name.strip_suffix("rgb").unwrap_or(name);
+            matches!(name, "dem" | "terrain" | "elevation" | "terrarium" | "height" | "hoogte")
+        });
+        (super::xyz::is_template(address) && heights).then(|| (address.to_owned(), Some(super::xyz::TILES.to_owned())))
     }
 
     fn offer(&self, server: &Server, _: Option<&Area>) -> Result<Vec<Offered>, Fault> {

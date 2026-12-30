@@ -345,7 +345,7 @@ fn cad_fields(e: &EntityType, site: &Site, f: f64, props: &mut BTreeMap<String, 
         }
         EntityType::Insert(i) => {
             let scale = [i.x_scale(), i.y_scale(), i.z_scale()];
-            if crate::civiel::landmeten::survey_block_shape(&i.block_name).is_some() {
+            if crate::basisdata::known_symbol(&i.block_name) {
                 Some(json!({"schaal": scale, "hoek": deg(i.rotation), "schaal_per_meter": scale.map(|s| s / f)}))
             } else {
                 (scale != [1.0, 1.0, 1.0] || i.rotation != 0.0).then(|| json!({"schaal": scale, "hoek": deg(i.rotation)}))
@@ -1264,7 +1264,7 @@ mod tests {
         let mut t = ocs_plugin_api::host::codec::entities::Text::with_value("A", Vector3::new(1.0, 1.0, 0.0)).with_height(2.0);
         t.common.layer = "N-WE-VH-GESLOTENVERHARDING_ASFALT-T".into();
         t.common.color = Color::Index(1);
-        let _ = d.add_entity(EntityType::Text(t));
+        let _ = d.add_entity(EntityType::Text(t.into()));
         let plain = features(&d, &s, 1.0, &Options::default());
         assert!(plain.iter().all(|f| !f.props.contains_key(CAD_EXTRA) && !f.props.contains_key("teksthoogte")), "{plain:?}");
         let full = features(&d, &s, 1.0, &Options { round_trip: true, ..Default::default() });
@@ -1544,7 +1544,7 @@ mod tests {
         p.common_mut().layer = "MIJN-LAAG".into();
         p.common_mut().extended_data.add_record(crate::bridge::object_data([("cad_extra", "inspection complete".to_string()), ("put", "P-12".to_string())]));
         d.add_entity(p).unwrap();
-        let mut t = EntityType::Text(ocs_plugin_api::host::codec::entities::Text::with_value("Duiker", Vector3::new(5.0, 2.0, 0.0)).with_height(0.75));
+        let mut t = EntityType::Text(ocs_plugin_api::host::codec::entities::Text::with_value("Duiker", Vector3::new(5.0, 2.0, 0.0)).with_height(0.75).into());
         t.common_mut().layer = "MIJN-LAAG".into();
         t.common_mut().extended_data.add_record(crate::bridge::object_data([("teksthoogte", "gemeten".to_string()), ("teksthoek", "noord".to_string())]));
         d.add_entity(t).unwrap();

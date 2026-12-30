@@ -55,11 +55,13 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         step.unclear_in_draft = Some(Default::default());
     }
     Form {
+        draft_columns: Default::default(),
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,
         read_from: spot.own.clone().map_or_else(|| ReadFrom::typed(up_to), ReadFrom::Picked),
         own_file: false,
+        personal: false,
         form: 1,
         id: slug(spot.url.split("://").nth(1).unwrap_or(&spot.url).split('/').next().unwrap_or("source")),
         revision: 1,
@@ -90,12 +92,14 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         catalogue: None,
         find,
         answer: None,
+        csv_columns: None,
         encoding: None,
         crs: None,
         cell: None,
         delivery: match techniques::find(spot.technique) {
             _ if spot.technique == techniques::POINTS => Delivery::Points,
             Ok(technique) if technique.grids().is_some() => Delivery::Heights,
+            Ok(technique) if technique.pictures().is_some() => Delivery::Image,
             _ => Delivery::Objects,
         },
         meaning: None,
@@ -124,7 +128,9 @@ pub fn choose_layer(form: &mut Form, offered: &Offered, here: Option<&Area>) {
     if form.name.get("en").is_none_or(|n| n.trim().is_empty()) && !offered.title.is_empty() {
         form.name.insert("en".into(), offered.title.clone());
     }
-    form.request_crs = here.and_then(|h| techniques::find(&form.technique).ok()?.request_crs(offered, h));
+    if let Some(area) = here {
+        form.request_crs = techniques::find(&form.technique).ok().and_then(|technique| technique.request_crs(offered, area));
+    }
     if form.coverage.is_none() {
         form.coverage = offered.extent.map(globe::rolled).filter(|[w, s, e, n]| w != e && s < n && [w, e].iter().all(|x| (-180.0..=180.0).contains(*x)) && *s >= -90.0 && *n <= 90.0)
             .map(|bbox| crate::sources::form::Coverage { bbox });

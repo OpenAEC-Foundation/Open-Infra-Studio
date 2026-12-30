@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use ocs_plugin_api::host::codec::types::Vector3;
-use ocs_plugin_api::host::codec::{Color, EntityType, Handle};
+use ocs_plugin_api::host::codec::{objects::ObjectType, CadDocument, Color, EntityType, Handle};
 
 use crate::beside::{self, Sheet, Shows};
 use crate::bridge;
@@ -28,9 +28,9 @@ fn label() -> &'static str {
 }
 
 impl Table {
-    fn count(at: [f64; 2], selected: Option<&HashSet<Handle>>) -> Result<Table, String> {
+    fn count(doc: &CadDocument, at: [f64; 2], selected: Option<&HashSet<Handle>>) -> Result<Table, String> {
         let unit = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.unit_factor;
-        let counted = hoeveelheden::compute(&bridge::snapshot()?, unit, selected);
+        let counted = hoeveelheden::compute(doc, unit, selected);
         let rows = hoeveelheden::per_object(&counted);
         let k = crate::basisdata::NlcsOptions::default().scale / 1000.0 * unit;
         Ok(Table { layers: hoeveelheden::table(&rows, &counted.looks(), at, k, "XX"), rows: rows.len(), left_out: hoeveelheden::left_out_per_object(&counted) })
@@ -55,7 +55,7 @@ impl Table {
 pub(crate) fn place(at: [f64; 2]) -> Result<String, String> {
     let selected: HashSet<Handle> = bridge::selection()?.into_iter().collect();
     let whole_drawing = selected.is_empty();
-    let table = Table::count(at, (!whole_drawing).then_some(&selected))?;
+    let table = Table::count(&bridge::snapshot()?, at, (!whole_drawing).then_some(&selected))?;
     let rows = table.rows;
     let left_out = table.left_out.as_ref().map(|said| format!(" {said}.")).unwrap_or_default();
     if rows == 0 {
@@ -134,7 +134,8 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
         let said = Counted { said_to_lag_behind: true, ..counted.clone() };
         return Ok(if counted.said_to_lag_behind { Follows::Matches } else { Follows::LagsBehind(Sheet { shows: Shows::Quantities(said), ..sheet.clone() }) });
     };
-    let now = Table::count(at, None)?;
+    let doc = bridge::snapshot()?;
+    let now = Table::count(&doc, at, None)?;
     if words(there) == words(now.drawn()) {
         let as_told = now.left_out == counted.left_out;
         let said = Counted { left_out: now.left_out.clone(), ..counted.clone() };
@@ -143,7 +144,17 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
     let former: Vec<(Handle, String)> = there.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect();
     bridge::refuse_locked(label(), &former.iter().map(|(_, layer)| layer.clone()).collect::<Vec<_>>())?;
     let left_out = now.left_out.clone();
-    let placed = now.place(true)?;
+    let space = there[0].common().owner_handle;
+    let block = doc.block_records.iter().find(|b| b.handle == space);
+    let placed = match block {
+        Some(b) if b.name.eq_ignore_ascii_case("*Model_Space") => now.place(true)?,
+        _ => {
+            let Some(ObjectType::Layout(layout)) = block.and_then(|b| doc.objects.get(&b.layout)) else {
+                return Err(tr("de plaats van de staat is onbekend", "could not find the layout of the bill").into());
+            };
+            bridge::on_layout(&layout.name, || now.place(true))?
+        }
+    };
     bridge::remove_drawn(label(), &former)?;
     Ok(Follows::CountedAgain(placed, left_out))
 }
@@ -193,7 +204,7 @@ mod tests {
         let table = |x: f64, y: f64| {
             let mut line = EntityType::Line(Line::from_points(Vector3::new(x, y, 0.0), Vector3::new(x + 95.0, y, 0.0)));
             line.common_mut().layer = "B-XX-AL-X-G".into();
-            let mut count = EntityType::Text(Text::with_value("142", Vector3::new(x + 1.0, y - 1.5, 0.0)).with_height(1.25));
+            let mut count = EntityType::Text(Text::with_value("142", Vector3::new(x + 1.0, y - 1.5, 0.0)).with_height(1.25).into());
             (count.common_mut().layer, count.common_mut().color) = ("B-XX-AL-X-T".into(), Color::Index(7));
             [line, count]
         };

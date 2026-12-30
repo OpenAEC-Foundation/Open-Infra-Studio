@@ -70,7 +70,7 @@ fn what_it_asks(form: &Form) -> BTreeSet<String> {
 fn whence(form: &Form) -> String {
     match &form.read_from {
         ReadFrom::Program => tr("hoort bij het programma", "comes with the program").into(),
-        ReadFrom::Drawing(_) => tr("kwam mee met deze tekening", "came with this drawing").into(),
+        ReadFrom::Drawing { .. } => tr("kwam mee met deze tekening", "came with this drawing").into(),
         ReadFrom::FormFile(path) | ReadFrom::Picked(path) => path.display().to_string(),
         ReadFrom::Typed { .. } => tr("getypt adres", "typed address").into(),
     }
@@ -105,7 +105,7 @@ pub fn routes(form: &Form) -> Routes {
 }
 
 pub fn is_from_somebody_else(form: &Form) -> bool {
-    matches!(form.read_from, ReadFrom::FormFile(_) | ReadFrom::Drawing(_)) && !Permitted::of(form).is_made_here(form) && !is_supplied(form)
+    matches!(form.read_from, ReadFrom::FormFile(_) | ReadFrom::Drawing { .. }) && !Permitted::of(form).is_made_here(form) && !is_supplied(form)
 }
 
 pub fn hosts(form: &Form) -> BTreeSet<String> {
@@ -161,7 +161,7 @@ pub fn allow(forms: &[&Form], host: &str) -> Result<String, String> {
         match found {
             Nearness::Internet => return Err(format!("{host} · {}", tr("dit is een gewoon adres op internet; daar is geen toestemming voor nodig", "this is an ordinary address on the internet; it needs no permission"))),
             Nearness::ThisComputer if !asker.made_here => {
-                return Err(format!("{host} · {}", tr("dit adres wijst naar deze computer zelf. Dat mag alleen een formulier dat je hier zelf maakte (GIS_FORM_DRAFT ADDRESS=…).", "this address points at this computer itself. Only a form you made here yourself (GIS_FORM_DRAFT ADDRESS=…) may do that.")));
+                return Err(format!("{host} · {}", tr("dit adres wijst naar deze computer zelf. Dat mag alleen een formulier dat je hier zelf maakte (>GIS_FORM_DRAFT ADDRESS=…).", "this address points at this computer itself. Only a form you made here yourself (>GIS_FORM_DRAFT ADDRESS=…) may do that.")));
             }
             found => permit(&asker, &host, found)?,
         }

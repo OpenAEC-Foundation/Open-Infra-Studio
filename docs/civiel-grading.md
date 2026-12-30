@@ -41,7 +41,7 @@ A 3D polyline on `N-…-OG-BREUKLIJN-G` (status N unless `STATUS=` is given), wi
 | `CIV_FEATURE_LINE_POINT KANTLIJN=<h> BIJ=x,y [Z=<m>]` | A height point on the line at the foot of `x,y`, at `Z` or interpolated. On a corner it sets that corner's level. |
 | `CIV_FEATURE_LINE_GRADE KANTLIJN=<h> VAN=<n> TOT=<n> [HELLING=<%>]` | Constant grade between two corners: from the first at the given grade, or straight between the two levels. |
 
-A feature line drawn again with the same `NAAM=` replaces the earlier one and its labels. It keeps its identity.
+Use the original line or the feature line itself to revise the feature line and its labels in the same status. A design feature line can share a source and name with an existing feature line. It keeps its name, handle and omitted settings. For example, after `CIV_FEATURE_LINE LIJN=97 PEILEN=4;4;4`, `CIV_FEATURE_LINE LIJN=97 PEILEN=5;5;5` raises the same three corners. Use a separate source line for another feature line. Repeating the same points with `PUNTEN=` also revises the feature line. Give its `NAAM=` if the points moved. When you reverse the points and change only `START=`, the grades run in reverse order with opposite signs. If you give only `HELLING=`, the level at the new first point becomes the start level.
 
 The labels are redrawn after each edit, and the object data gets `bewerkt=` with the last change. If the host refuses the change in place, the line is drawn anew and the JSON returns its new handle.
 
@@ -79,8 +79,8 @@ A slope from an open (or closed) line on one side:
 
 | Argument | Meaning |
 |---|---|
-| `LIJN=` / `PUNTEN=` / selection | The edge. A feature line or 3D line keeps its heights; a 2D line gets `RANDPEIL=<m>`, or the ground's height at its corners. |
-| `ZIJDE=RECHTS` (default) / `LINKS` | Looking along the line. |
+| `LIJN=` / `PUNTEN=` / selection | The edge. A feature line or 3D line keeps its heights. You can set `RANDPEIL=<m>` on a grading edge or a 2D line. On another grading’s edge, the current edge heights take precedence over a remembered level. Give `RANDPEIL=` again to override them. A 2D line otherwise follows the ground at its corners. |
+| `ZIJDE=RECHTS` / `LINKS` | Looking along the line. A new slope defaults to the right. When one slope exists, omitting the side revises it. When both sides have slopes, choose one by side or name. To move a named slope to the free side, give its `NAAM=`, the new `ZIJDE=` and `WISSEL=ja`. |
 | `NAAR=MAAIVELD` (default) | To the ground, with `TALUD_AF` / `TALUD_OP` (or `TALUD`). |
 | `NAAR=AFSTAND BREEDTE=<m> TALUD=1:n [RICHTING=OP]` | Over a fixed width, down (default) or up. |
 | `NAAR=PEIL PEIL=<m> TALUD=1:n` | To a level, up or down as needed. |
@@ -96,6 +96,10 @@ All gradings join one design surface: meshes on `N-…-OG-TRIANGULATIE-G` with o
 | **Cut slope** | the lowest | the new one | the lowest |
 
 So a fill slope only raises what it runs over and a cut slope only lowers it: the fill slope of a higher plot runs onto a lower neighbour until it is below that plot's level. The result has no T-junctions, so its contours (`CIV_CONTOURS OPPERVLAK=N`), height analysis (`CIV_ELEVATION_ANALYSIS OPPERVLAK=N`) and volumes work as on any TIN. The object index keeps the surface under `bouwrijp` and `tin`/`N`. With `SAMENVOEGEN=nee` a grading becomes a surface of its own.
+
+Run `CIV_PLATEAU` or `CIV_SLOPE` again on the original line or the grading’s own edge to change it. The command keeps the name and omitted settings within the same status. If the source moves and the plateau had an explicit level point, give `PEILPUNT=x,y` again so the fall starts at the intended location. For example, after `CIV_PLATEAU LIJN=97 PEIL=5 TALUD=1:2 NAAM=Kavel`, run `CIV_PLATEAU LIJN=97 PEIL=4` to lower Kavel with the same slopes. The reply names the grading it revised.
+
+Each line has room for one plateau and one slope per side in the same status. A different name on an occupied line or side is refused. For two objects on the same outline, draw two separate polylines. If the first object came from `PUNTEN=`, link it to the first polyline using its `NAAM=` and `LIJN=`, then use the other polyline for the second object. A copied edge in a different place is a separate source. Start a stepped slope on the toe or crest of the previous slope. After changing the upper slope, run the lower slope command again on that toe or crest. If the boundary splits into several lines, identify the lower slope by name. You can switch between the original line, its edge and `PUNTEN=` with the same vertices. The comparison uses plan coordinates within 0.000001 m. If the points moved, give the same `NAAM=` to revise a grading. Older drawings have no source handle. The command checks the whole edge in plan and warns when settings are missing. If several old gradings share the edge, choose by name. The others still contribute to the surface.
 
 A plateau or slope drawn again with the same `NAAM=` and status replaces the earlier one, in one undo step: its lines, hatching, texts and triangles. It keeps its identity. In the design surface it takes the earlier one's place in the order. The drawing keeps each grading's own triangles (XRecord `OPENINFRA/GRADINGS`), and the surface is laid again from them. The result is the same as when the gradings had been drawn so from the start. Drawn again with `SAMENVOEGEN=nee`, its own surface is replaced and the design surface stays as it was; one that was in the design surface leaves it. A grading of the same name on another status is another grading: an existing plateau `P` (`STATUS=B`) and a design plateau `P` (status N) both stay, and drawing one again leaves the other as it is, also when the existing one was replaced by a later survey and moved to V. The design surface is the design's: a grading on another status than N is always a surface of its own and never joins it.
 

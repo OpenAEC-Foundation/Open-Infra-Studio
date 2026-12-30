@@ -1,7 +1,6 @@
 import json
 import re
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode
@@ -214,7 +213,7 @@ def made_here(form, path, root):
 
 class Replay:
     def __init__(self, cap=20):
-        self.cap, self.delay, self.sources, self.pages = cap, 0.0, {}, 0
+        self.cap, self.silent_page, self.sources, self.pages = cap, None, {}, 0
         replay = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -223,6 +222,9 @@ class Replay:
                 name, _, path = unquote(target).lstrip("/").partition("/")
                 source = replay.sources.get(name)
                 status, body, headers = source.answer(replay, f"http://{replay.host}/{name}", "/" + path, dict(parse_qsl(raw, keep_blank_values=True))) if source else (404, {}, {})
+                if replay.pages == replay.silent_page:
+                    self.connection.recv(1)
+                    return
                 data = json.dumps(body).encode()
                 self.send_response(status)
                 for k, v in {"Content-Type": "application/json", "Content-Length": str(len(data)), **headers}.items():
@@ -239,7 +241,6 @@ class Replay:
 
     def paged(self):
         self.pages += 1
-        time.sleep(self.delay)
 
     def form(self, form, name, source, folder):
         self.sources[name] = source

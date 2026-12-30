@@ -2,18 +2,6 @@ use super::crs;
 use super::files::epsg_from_wkt;
 use super::site::Site;
 
-const MAPGUIDE: &[(&str, &str)] = &[
-    ("LL84", "EPSG:4326"),
-    ("WGS84.PSEUDOMERCATOR", "EPSG:3857"),
-    ("AMERSFOORT.RD-NEW", "EPSG:28992"),
-    ("RD-NEW", "EPSG:28992"),
-    ("BELGE72.LAMBERT72", "EPSG:31370"),
-    ("BELGE-LAMBERT-72", "EPSG:31370"),
-    ("BRITISHNATGRID", "EPSG:27700"),
-    ("CH1903PLUS.LV95", "EPSG:2056"),
-    ("RGF93.LAMBERT-93", "EPSG:2154"),
-];
-
 pub fn epsg_from_definition(def: &str) -> Option<String> {
     let up = def.to_ascii_uppercase();
     if let Some(i) = up.find("<NAMESPACE>EPSG CODE</NAMESPACE>") {
@@ -33,20 +21,11 @@ pub fn epsg_from_definition(def: &str) -> Option<String> {
             }
         }
     }
-    if up.contains("PROJCS[") || up.contains("GEOGCS[") || up.contains("PROJCRS[") {
+    if ["PROJCS[", "GEOGCS[", "PROJCRS[", "GEOGCRS[", "GEODCRS[", "COMPOUNDCRS["].iter().any(|tag| up.contains(tag)) {
         return epsg_from_wkt(def);
     }
     let id = up.split("COORDINATESYSTEM ID=\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or(up.trim());
-    if let Some((_, c)) = MAPGUIDE.iter().find(|(n, _)| *n == id) {
-        return Some((*c).into());
-    }
-    let utm = |prefix: &str, base: u32| -> Option<String> {
-        let rest = id.strip_prefix(prefix)?;
-        let zone: u32 = rest.trim_end_matches(['N', 'S']).parse().ok()?;
-        let south = rest.ends_with('S');
-        Some(format!("EPSG:{}", if south { base + 100 } else { base } + zone))
-    };
-    utm("UTM84-", 32600).or_else(|| utm("ETRS89.UTM-", 25800))
+    crs::code_for_name(id)
 }
 
 fn epsg_number(code: &str) -> Option<u32> {
@@ -57,14 +36,10 @@ fn mapguide_name(code: &str) -> String {
     let Some(n) = epsg_number(code) else {
         return code.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '-' }).collect();
     };
+    if let Some((alias, _)) = crs::FILE_NAMES.iter().find(|(_, key)| *key == code) {
+        return (*alias).into();
+    }
     match n {
-        28992 => "Amersfoort.RD-New".into(),
-        31370 => "Belge72.Lambert72".into(),
-        27700 => "BritishNatGrid".into(),
-        2056 => "CH1903Plus.LV95".into(),
-        2154 => "RGF93.Lambert-93".into(),
-        3857 => "WGS84.PseudoMercator".into(),
-        4326 => "LL84".into(),
         32601..=32660 => format!("UTM84-{}N", n - 32600),
         32701..=32760 => format!("UTM84-{}S", n - 32700),
         25801..=25860 => format!("ETRS89.UTM-{}N", n - 25800),
@@ -188,7 +163,10 @@ impl GeoLocation {
 }
 
 pub fn site_from(g: &GeoLocation, unit_factor: f64) -> Result<Site, String> {
-    let code = epsg_from_definition(&g.definition).ok_or("GEODATA: coordinate system not recognised")?;
+    let code = epsg_from_definition(&g.definition).ok_or_else(|| {
+        let name = g.definition.split_once("CoordinateSystem id=\"").and_then(|(_, id)| id.split('"').next()).unwrap_or(&g.definition);
+        super::files::Unresolved::named(Some(name.to_string()), None).reason("GEODATA")
+    })?;
     crs::ensure(&code)?;
     let tilt = g.north[0].atan2(g.north[1]).abs();
     if g.north != [0.0, 0.0] && tilt > 1e-6 {

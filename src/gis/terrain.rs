@@ -472,6 +472,38 @@ pub fn heights_at(lon: f64, lat: f64) -> Option<Spot> {
     Some(Spot { source: src.short.clone(), datum: src.datum(), nap: src.in_nap(), ground, surface })
 }
 
+pub(crate) fn likely_empty(z: &[f32]) -> Vec<(f32, usize)> {
+    let mut markers = Vec::<(f32, usize)>::new();
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut zeros, mut measured) = (0usize, 0usize);
+    for &value in z {
+        if !value.is_finite() {
+            continue;
+        }
+        if value.abs() >= 1e30 || value == -999.0 || matches!(value.abs(), 9999.0 | 32767.0 | 32768.0 | 65535.0 | 99999.0 | 999999.0) {
+            if let Some((_, count)) = markers.iter_mut().find(|(marker, _)| *marker == value) {
+                *count += 1;
+            } else {
+                markers.push((value, 1));
+            }
+        } else {
+            low = low.min(value);
+            high = high.max(value);
+            zeros += usize::from(value == 0.0);
+            measured += 1;
+        }
+    }
+    if measured == 0 {
+        return markers;
+    }
+    let gap = (high - low).max(500.0);
+    markers.retain(|&(value, _)| low - value > gap || value - high > gap);
+    if zeros >= 3 && zeros >= measured.div_ceil(100) && zeros < measured {
+        markers.push((0.0, zeros));
+    }
+    markers
+}
+
 #[derive(Clone, Debug)]
 pub struct Grid {
     pub x0: f64,

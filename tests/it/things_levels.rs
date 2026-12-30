@@ -31,7 +31,7 @@ fn ground(doc: &mut CadDocument, west: f64, east: f64, height: f64) {
     let mut mesh = Mesh::new();
     mesh.vertices = [[west, -10.0], [east, -10.0], [east, 10.0], [west, 10.0]].iter().map(|p| Vector3::new(p[0], p[1], height)).collect();
     mesh.faces = [[0, 1, 2], [0, 2, 3]].iter().map(|t| MeshFace::new(t.to_vec())).collect();
-    let mut e = EntityType::Mesh(mesh);
+    let mut e = EntityType::Mesh(mesh.into());
     e.common_mut().layer = "B-XX-OG-TRIANGULATIE-G".into();
     e.common_mut().extended_data.add_record(open_infra::bridge::object_data([("oi.height.v1.datum", DATUM.to_string())].into_iter()));
     doc.add_entity(e).unwrap();

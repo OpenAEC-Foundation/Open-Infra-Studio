@@ -24,7 +24,7 @@ pub trait Portal: Sync {
         None
     }
     fn next(&self) -> &'static str {
-        "GIS_FORM_DRAFT ADDRESS=<url with a technique> DATASET=<page> LAYER=<layer> KIND=<kind> BY=<who fills it in> starts the form; GIS_FORM_FIND ADDRESS=<url> names the layers of an address first"
+        ">GIS_FORM_DRAFT ADDRESS=<url with a technique> DATASET=<page> LAYER=<layer> KIND=<kind> BY=<who fills it in> starts the form; >GIS_FORM_FIND ADDRESS=<url> names the layers of an address first"
     }
 }
 

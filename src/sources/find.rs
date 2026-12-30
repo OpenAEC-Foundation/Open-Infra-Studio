@@ -40,11 +40,17 @@ pub struct Found {
     filed: Option<String>,
     #[serde(skip)]
     pub otherwise: Vec<(String, String)>,
+    #[serde(skip)]
+    pub square: Option<[f64; 4]>,
 }
 
 impl Found {
     pub fn at(url: String, otherwise: Vec<(String, String)>) -> Found {
         Found { url, otherwise, ..Found::default() }
+    }
+
+    pub fn filling(self, square: [f64; 4]) -> Found {
+        Found { square: Some(square), ..self }
     }
 
     pub fn dated(&self) -> &str {
@@ -337,6 +343,7 @@ impl Step {
             tiles: None,
             find: Vec::new(),
             answer: None,
+            csv_columns: None,
             catalogue: None,
             encoding: None,
             cell: None,
@@ -412,7 +419,7 @@ impl Look {
         let filed = http::is_signed(&url).then(|| {
             if is_one_of_many { format!("{}#{}", http::without_the_signature(&url), short(&format!("{extent:?}{}", without_signed_links(row)))) } else { String::new() }
         });
-        Ok(Some(Found { url, extent, margin, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null }, otherwise: Vec::new() }))
+        Ok(Some(Found { url, extent, margin, crs, newest, filed, row: if self.row_is_asked_from { row.clone() } else { Json::Null }, otherwise: Vec::new(), square: None }))
     }
 
     fn in_answer(&self, json: &Json, base: &str, own: &str, unlinked: &mut Option<Fault>) -> Result<Vec<Found>, Fault> {

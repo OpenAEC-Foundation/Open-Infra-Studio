@@ -1,5 +1,5 @@
 use ocs_plugin_api::host::codec::{
-    entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment},
+    entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment, Viewport},
     Circle, Color, EntityType, LwPolyline, Text, Vector2, Vector3,
 };
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -31,6 +31,25 @@ pub(crate) fn feature_data(feature: &Feature) -> ExtendedDataRecord {
     crate::bridge::object_data(pairs.take(40))
 }
 
+pub(crate) fn viewport(c: XY, [width, height]: XY, target: XY, view_height: f64, twist: f64, layer: &str, data: &ExtendedDataRecord) -> EntityType {
+    let mut vp = Viewport::new();
+    vp.center = Vector3::new(c[0], c[1], 0.0);
+    vp.width = width;
+    vp.height = height;
+    vp.view_target = Vector3::new(target[0], target[1], 0.0);
+    vp.view_center = Vector3::new(0.0, 0.0, 0.0);
+    vp.view_direction = Vector3::new(0.0, 0.0, 1.0);
+    vp.view_height = view_height;
+    vp.twist_angle = twist;
+    vp.custom_scale = vp.height / vp.view_height;
+    vp.status.locked = true;
+    let mut e = EntityType::Viewport(Box::new(vp));
+    let cm = e.common_mut();
+    cm.layer = layer.to_string();
+    cm.extended_data.add_record(data.clone());
+    e
+}
+
 pub fn images(site: &Site, placed: &[PlacedImage], layer: &str, unit_factor: f64, fade: u8) -> Vec<EntityType> {
     placed
         .iter()
@@ -47,7 +66,7 @@ pub fn images(site: &Site, placed: &[PlacedImage], layer: &str, unit_factor: f64
             );
             img.fade = fade.min(90);
             img.set_transparent(p.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")));
-            on_layer(EntityType::RasterImage(img), layer)
+            on_layer(EntityType::RasterImage(img.into()), layer)
         })
         .collect()
 }
@@ -172,6 +191,11 @@ pub(crate) fn marker(p: XY, layer: &str, radius: f64, data: Option<&ExtendedData
     styled(EntityType::Circle(Circle::from_center_radius(Vector3::new(p[0], p[1], 0.0), radius)), layer, 1.0, data)
 }
 
+pub(crate) fn symbol(at: XY, block: &str, scale: f64, layer: &str, data: Option<&ExtendedDataRecord>) -> EntityType {
+    let insert = ocs_plugin_api::host::codec::entities::Insert::new(block, Vector3::new(at[0], at[1], 0.0)).with_scale(scale, scale, scale);
+    styled(EntityType::Insert(insert.into()), layer, 1.0, data)
+}
+
 pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: Option<&ExtendedDataRecord>) -> EntityType {
     let p = Vector3::new(at[0], at[1], 0.0);
     let mut t = Text::with_value(value.to_string(), p).with_height(height);
@@ -179,7 +203,7 @@ pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: 
     t.horizontal_alignment = TextHorizontalAlignment::Center;
     t.vertical_alignment = TextVerticalAlignment::Middle;
     t.alignment_point = Some(p);
-    styled(EntityType::Text(t), layer, 1.0, data)
+    styled(EntityType::Text(t.into()), layer, 1.0, data)
 }
 
 pub const POINT_MARKER_RADIUS: f64 = 0.25;

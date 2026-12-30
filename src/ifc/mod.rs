@@ -393,7 +393,7 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
         }
         EntityType::RasterImage(_) => Err("kaartbeeld (raster)"),
         EntityType::Hatch(_) => Err("arcering"),
-        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() => Ok(Geo::point(p(&i.insert_point))),
+        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() || crate::basisdata::is_bgt_symbol(&i.block_name) => Ok(Geo::point(p(&i.insert_point))),
         EntityType::Insert(_) => Err("blokverwijzing"),
         EntityType::Viewport(_) => Err("viewport"),
         EntityType::Dimension(_) => Err("maatvoering"),
@@ -1580,7 +1580,7 @@ impl<'a, W: Write> Exporter<'a, W> {
 
     fn prepare_things(&mut self, opt: &Options, report: &mut Report, heights: &mut HeightReferences) -> io::Result<Vec<things_ifc::Element>> {
         let doc = self.src.doc;
-        let (found, unread) = things_ifc::gather(doc.model_space_entities().filter(|e| opt.only.as_ref().is_none_or(|s| s.contains(&e.common().handle))), &self.ids);
+        let (found, unread) = things_ifc::gather(doc.model_space_entities().filter(|e| opt.only.as_ref().is_none_or(|s| s.contains(&e.common().handle))), &crate::things::body::Models::among(doc.model_space_entities()), &self.ids);
         if unread > 0 {
             *report.things_skipped.entry(crate::lang::tr("onleesbaar record", "unreadable record").into()).or_insert(0) += unread;
         }
@@ -1682,6 +1682,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let value = match &p.value {
                 Some(Measure::Length(v)) => format!("IFCLENGTHMEASURE({})", real(*v)),
                 Some(Measure::Area(v)) => format!("IFCAREAMEASURE({})", real(*v)),
+                Some(Measure::Volume(v)) => format!("IFCVOLUMEMEASURE({})", real(*v)),
                 Some(Measure::Angle(v)) => format!("IFCPLANEANGLEMEASURE({})", real(*v)),
                 Some(Measure::Number(v)) => format!("IFCREAL({})", real(*v)),
                 Some(Measure::Text(t)) => format!("IFCTEXT({})", text(t)),
@@ -2461,7 +2462,7 @@ pub mod tests {
         if let Some((r, g, b)) = rgb {
             m.common.color = Color::Rgb { r, g, b };
         }
-        EntityType::Mesh(m)
+        EntityType::Mesh(m.into())
     }
 
     fn line3(pts: &[[f64; 3]]) -> EntityType {
@@ -2469,7 +2470,7 @@ pub mod tests {
         for q in pts {
             p.add_vertex(Vector3::new(q[0], q[1], q[2]));
         }
-        EntityType::Polyline3D(p)
+        EntityType::Polyline3D(p.into())
     }
 
     pub fn sample() -> CadDocument {
@@ -2517,14 +2518,14 @@ pub mod tests {
         add(on(EntityType::Point(pt), &nl("OG", "HOOGTEPUNT", Element::S, Status::B), &[("hoogte_nap", "1.250")]));
         add(on(lw(&[[0.0, 40.0], [60.0, 42.0], [120.0, 41.0]], false, 2.0), &nl("OG", "HOOGTELIJN_MAJOR", Element::G, Status::B), &[("hoogte_nap", "2.000")]));
         let label = Text::with_value("Grote Kerk \u{2014} Dordrecht".to_string(), Vector3::new(30.0, 32.0, 0.0)).with_height(2.0);
-        add(on(EntityType::Text(label), &nl("OG", "HOOGTEPUNT", Element::T, Status::B), &[]));
+        add(on(EntityType::Text(label.into()), &nl("OG", "HOOGTEPUNT", Element::T, Status::B), &[]));
         add(on(lw(&[[0.0, -2.0], [100.0, -2.0], [100.0, 2.0], [0.0, 2.0]], true, 0.0), &nl("VH", "GESLOTENVERHARDING_ASFALT", Element::G, Status::B), &[("bron", "BGT"), ("lokaal_id", "G0505.1234")]));
         add(on(lw(&[[40.0, -0.1], [45.0, -0.1], [45.0, 0.1], [40.0, 0.1]], true, 0.0), &nl("VW", "MARKERING", Element::G, Status::B), &[("bron", "BGT")]));
         let dtm = nl("OG", "DTM", Element::G, Status::B);
         add(on(mesh(&[[0.0, 0.0, 1.0], [10.0, 0.0, 1.0], [10.0, 10.0, 1.1]], &[&[0, 1, 2]], Some((90, 120, 60))), &dtm, &[("bron", "AHN + luchtfoto PDOK")]));
         add(on(mesh(&[[0.0, 0.0, 1.0], [10.0, 10.0, 1.1], [0.0, 10.0, 1.0]], &[&[0, 1, 2]], Some((120, 120, 120))), &dtm, &[("bron", "AHN + luchtfoto PDOK")]));
         add(on(lw(&[[0.0, 60.0], [50.0, 70.0]], false, 0.0), "GIS-OSM-WEGEN", &[("highway", "residential")]));
-        add(on(EntityType::RasterImage(RasterImage::with_size("luchtfoto.png", Vector3::new(0.0, 0.0, 0.0), 100.0, 100.0, 100.0, 100.0)), "GIS-LUCHTFOTO", &[]));
+        add(on(EntityType::RasterImage(RasterImage::with_size("luchtfoto.png", Vector3::new(0.0, 0.0, 0.0), 100.0, 100.0, 100.0, 100.0).into()), "GIS-LUCHTFOTO", &[]));
         add(on(line3(&[[0.0, 12.0, 10.0], [100.0, 12.0, 11.9]]), &nl("GW", "TALUD_TEEN", Element::G, Status::N), &[("corridor", "Corridor A1"), ("as", "A1")]));
         add(on(mesh(&[[0.0, -4.0, 1.0], [100.0, -4.0, 1.0], [100.0, -8.0, 0.5]], &[&[0, 1, 2]], None), &nl("GW", "ONTGRAVINGSVAK-WERK", Element::G, Status::N), &[]));
         doc
@@ -2668,10 +2669,10 @@ pub mod tests {
     fn survey_symbols_parcels_and_water_analyses() {
         use ocs_plugin_api::host::codec::entities::Insert;
         let mut doc = CadDocument::new();
-        let tree = on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(10.0, 5.0, 1.5))), &nl("GR", "BOOM", Element::S, Status::B), &[("code", "SBM"), ("soort", "Eik")]);
-        let gully = on(EntityType::Insert(Insert::new("OI_SYMBOOL_KOLK", Vector3::new(12.0, 5.0, 1.5))), &nl("RI", "GWA_KOLK", Element::S, Status::B), &[("code", "SSK")]);
-        let hydrant = on(EntityType::Insert(Insert::new("OI_SYMBOOL_BRANDKRAAN", Vector3::new(14.0, 5.0, 1.5))), &nl("KL", "WATER_BRANDLEIDING_BRANDHYDRANT", Element::S, Status::B), &[("code", "SBKR")]);
-        let vehicle = on(EntityType::Insert(Insert::new("OI_CAR_TOP", Vector3::new(0.0, 0.0, 0.0))), "OI-VOERTUIGEN", &[("vehicle", "car")]);
+        let tree = on(EntityType::Insert(Insert::new("OI_SYMBOOL_BOOM", Vector3::new(10.0, 5.0, 1.5)).into()), &nl("GR", "BOOM", Element::S, Status::B), &[("code", "SBM"), ("soort", "Eik")]);
+        let gully = on(EntityType::Insert(Insert::new("OI_SYMBOOL_KOLK", Vector3::new(12.0, 5.0, 1.5)).into()), &nl("RI", "GWA_KOLK", Element::S, Status::B), &[("code", "SSK")]);
+        let hydrant = on(EntityType::Insert(Insert::new("OI_SYMBOOL_BRANDKRAAN", Vector3::new(14.0, 5.0, 1.5)).into()), &nl("KL", "WATER_BRANDLEIDING_BRANDHYDRANT", Element::S, Status::B), &[("code", "SBKR")]);
+        let vehicle = on(EntityType::Insert(Insert::new("OI_CAR_TOP", Vector3::new(0.0, 0.0, 0.0)).into()), "OI-VOERTUIGEN", &[("vehicle", "car")]);
         let parcel = on(lw(&[[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], true, 0.0), &nl("KG", "GRENS_PERCEEL", Element::G, Status::N), &[("perceel", "P1"), ("oppervlakte_m2", "400.00")]);
         let catchment = on(lw(&[[0.0, 0.0], [30.0, 0.0], [30.0, 30.0]], true, 0.0), "OI-STROOMGEBIED", &[("stroomgebied", "SG1"), ("oppervlakte_m2", "450.0")]);
         let pond = on(lw(&[[1.0, 1.0], [3.0, 1.0], [3.0, 3.0]], true, 0.0), "OI-PLAS", &[("plas", "1"), ("volume_m3", "0.40")]);
@@ -2727,7 +2728,7 @@ pub mod tests {
         let mut doc = CadDocument::new();
         let bro = [("bron", "BRO CPT"), ("bro_id", "CPT000000012345")];
         let text = Text::with_value("CPT000000012345".to_string(), Vector3::new(50.0, 52.0, 0.0)).with_height(1.0);
-        let label = doc.add_entity(on(EntityType::Text(text), &nl("MO", "ONDERZOEK_SONDERING", Element::T, Status::B), &bro)).unwrap();
+        let label = doc.add_entity(on(EntityType::Text(text.into()), &nl("MO", "ONDERZOEK_SONDERING", Element::T, Status::B), &bro)).unwrap();
         for (top, bottom, soil) in [(1.2, -3.0, "zand"), (-3.0, -8.5, "klei")] {
             let stratum = mesh(&[[50.0, 50.0, top], [50.5, 50.0, top], [50.5, 50.0, bottom], [50.0, 50.0, bottom]], &[&[0, 1, 2, 3]], None);
             let data: Vec<(&str, &str)> = bro.iter().copied().chain([("grondsoort", soil)]).collect();
@@ -2841,10 +2842,10 @@ pub mod tests {
         let label = [("label", "stationering"), ("bron", "1A"), ("vingerafdruk", "0123456789abcdef")];
         let frame = lw(&[[0.0, 0.0], [600.0, 0.0], [600.0, 300.0], [0.0, 300.0]], true, 0.0);
         doc.add_entity(on(frame, &nl("AL", "TEKENBLADGRENS", Element::G, Status::N), &sheet)).unwrap();
-        doc.add_entity(on(EntityType::Text(Text::with_value("BLAD 1 VAN 2".to_string(), Vector3::new(5.0, 290.0, 0.0))), &nl("AL", "TEKENBLADGRENS", Element::T, Status::N), &sheet)).unwrap();
-        doc.add_entity(on(EntityType::Text(Text::with_value("AANSLUITLIJN 0+500".to_string(), Vector3::new(500.0, 50.0, 0.0))), &nl("AL", "BLADVERWIJZING_AS", Element::T, Status::N), &sheet)).unwrap();
+        doc.add_entity(on(EntityType::Text(Text::with_value("BLAD 1 VAN 2".to_string(), Vector3::new(5.0, 290.0, 0.0)).into()), &nl("AL", "TEKENBLADGRENS", Element::T, Status::N), &sheet)).unwrap();
+        doc.add_entity(on(EntityType::Text(Text::with_value("AANSLUITLIJN 0+500".to_string(), Vector3::new(500.0, 50.0, 0.0)).into()), &nl("AL", "BLADVERWIJZING_AS", Element::T, Status::N), &sheet)).unwrap();
         doc.add_entity(on(lw(&[[100.0, -2.5], [100.0, 2.5]], false, 0.0), &nl("AM", "KILOMETRERING", Element::G, Status::N), &label)).unwrap();
-        doc.add_entity(on(EntityType::Text(Text::with_value("0+100".to_string(), Vector3::new(100.0, 4.0, 0.0))), &nl("AM", "KILOMETRERING", Element::T, Status::N), &label)).unwrap();
+        doc.add_entity(on(EntityType::Text(Text::with_value("0+100".to_string(), Vector3::new(100.0, 4.0, 0.0)).into()), &nl("AM", "KILOMETRERING", Element::T, Status::N), &label)).unwrap();
         let site = sample_site();
         let src = Source { doc: &doc, f: 1.0, site: Some(&site), name: "bladen.dwg".into(), drawing: Default::default() };
         let run = |opt: &Options| {

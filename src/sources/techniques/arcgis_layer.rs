@@ -252,6 +252,7 @@ impl Technique for Reader {
         Ok(Offered {
             objects_in: None,
             sheet: None,
+            pixels: None,
             cell: None,
             name: server.layer.name.clone(),
             title: layer["name"].as_str().unwrap_or_default().to_owned(),

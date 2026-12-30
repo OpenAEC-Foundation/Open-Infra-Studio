@@ -86,7 +86,7 @@ impl Probe {
         let tiles = self.form.as_ref().and_then(|f| f.tiles.as_ref());
         Ok(match self.kind.as_str() {
             "wfs" | "wms" if layer.is_empty() => ("layers", with_params(url, &[("service", self.kind.to_uppercase()), ("request", "GetCapabilities".into())])),
-            "wms" => ("image", raster::map_url(url, true, layer, code, self.bounds(code)?, 64, 64, "image/png")),
+            "wms" => ("image", raster::map_url(url, true, layer, tiles.and_then(|t| t.style.as_deref()).unwrap_or_default(), code, self.bounds(code)?, 64, 64, "image/png")),
             "wfs" => {
                 let b = self.bounds(code)?;
                 let area = if self.form.as_ref().is_some_and(|f| f.axis_order == AxisOrder::EastNorth) {

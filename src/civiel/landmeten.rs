@@ -962,7 +962,6 @@ fn symbol_block(name: &str) -> (String, String) {
 
 pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
-    use ocs_plugin_api::host::TableOperation;
     let (shape, block) = symbol_block(name);
     if !crate::bridge::block_exists(&block) {
         let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
@@ -987,9 +986,7 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
                 e
             })
             .collect();
-        let handles = crate::bridge::add_entities_handles(&format!("Open Infra: {block}"), geometry)?;
-        crate::bridge::change_table(TableOperation::BlockCreate { name: block.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
-        crate::bridge::change_table(TableOperation::BlockModify { name: block.clone(), description: None, explodable: None, scale_uniformly: Some(true) })?;
+        crate::bridge::create_symbol(&block, description, geometry)?;
     }
     Ok(block)
 }
@@ -1039,7 +1036,7 @@ fn draw_codes_from(
             refs.for_calculation()?.write(&mut pairs);
             let mut pl = Polyline3D::from_points(pts.iter().map(|p| v3(ctx.to_drawing([p[0], p[1]]), p[2] * f)).collect());
             pl.flags.closed = fig.closed;
-            EntityType::Polyline3D(pl)
+            EntityType::Polyline3D(pl.into())
         } else {
             n.planar += 1;
             let xy: Vec<_> = pts.iter().map(|p| ctx.to_drawing([p[0], p[1]])).collect();
@@ -1074,7 +1071,7 @@ fn draw_codes_from(
         };
         let at = ctx.to_drawing([p.e, p.n]);
         let ins = Insert::new(block, v3(at, p.z.unwrap_or(0.0) * f)).with_scale(ctx.k, ctx.k, ctx.k);
-        let mut e = EntityType::Insert(ins);
+        let mut e = EntityType::Insert(ins.into());
         let attrs = attributes(def, params);
         let mut pairs: Vec<(&str, String)> = vec![("code", def.code.clone()), ("omschrijving", def.omschrijving.clone()), ("puntnummer", p.name.clone())];
         pairs.extend(attrs.iter().map(|(k, v)| (k.as_str(), v.clone())));

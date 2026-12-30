@@ -360,7 +360,7 @@ mod tests {
             let mut m = Mesh::new();
             m.vertices = vec![Vector3::new(0.0, 0.0, z), Vector3::new(10.0, 0.0, z), Vector3::new(0.0, 10.0, z + 1.0)];
             m.faces = vec![MeshFace::new(vec![0, 1, 2])];
-            let mut e = EntityType::Mesh(m);
+            let mut e = EntityType::Mesh(m.into());
             e.common_mut().layer = layer.to_string();
             e.common_mut().extended_data.add_record(record(data));
             e

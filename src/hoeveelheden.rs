@@ -1409,7 +1409,11 @@ fn fills<'a>(entities: impl Iterator<Item = &'a EntityType> + Clone, is_symbol: 
 }
 
 fn is_symbol(e: &EntityType, element: &str, klic_detail: bool, fields: &BTreeMap<String, String>) -> bool {
-    element == "S" || Part::of(e) == Some(Part::Symbol) || klic_detail && matches!(e, EntityType::Circle(_)) || fields.get("rol").is_some_and(|role| role == "put")
+    element == "S"
+        || matches!(e, EntityType::Insert(i) if crate::basisdata::is_bgt_symbol(&i.block_name))
+        || Part::of(e) == Some(Part::Symbol)
+        || klic_detail && matches!(e, EntityType::Circle(_))
+        || fields.get("rol").is_some_and(|role| role == "put")
 }
 
 fn labels_an_object(e: &EntityType, element: &str) -> bool {
@@ -1837,7 +1841,7 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
     let mut t = Vec::new();
     let p = |x: f64, y: f64| Vector3::new(at[0] + x * k, at[1] - y * k, 0.0);
     let mut text = |x: f64, y: f64, s: &str, mm: f64, right: bool| {
-        let mut e = EntityType::Text(Text::with_value(s, p(x, y)).with_height(mm * k));
+        let mut e = EntityType::Text(Text::with_value(s, p(x, y)).with_height(mm * k).into());
         if let EntityType::Text(tx) = &mut e {
             tx.horizontal_alignment = if right { ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Right } else { ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left };
             tx.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
@@ -1978,7 +1982,7 @@ mod tests {
             e.common_mut().extended_data.add_record(crate::bridge::object_data([(field, id.to_string())]));
             e
         };
-        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
+        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new().into());
         let (roofs, walls) = ("B-WE-OG-BEBOUWING-G", "B-WE-OG-BEBOUWING_HOOFDGEBOUW-G");
         let mut doc = CadDocument::new();
         for (id, layers) in [("0505100000000001", [roofs, walls, walls]), ("0505100000000002", [walls, roofs, walls])] {
@@ -2245,10 +2249,10 @@ mod tests {
     fn what_is_drawn_in_parts_has_the_perimeter_and_the_length_of_the_whole() {
         let block = |[x0, y0, x1, y1]: [f64; 4]| vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         let hatch = |rings: &[[f64; 4]]| EntityType::Hatch(Box::new(crate::plannen::hatch(&rings.iter().map(|ring| block(*ring)).collect::<Vec<_>>(), true, 1.0)));
-        let solid = EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(4.0, 0.0, 0.0), Vector3::new(0.0, 3.0, 0.0), Vector3::new(4.0, 3.0, 0.0)));
+        let solid = EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(4.0, 0.0, 0.0), Vector3::new(0.0, 3.0, 0.0), Vector3::new(4.0, 3.0, 0.0)).into());
         let triangle = |corners: [[f64; 2]; 3]| {
             let [first, second, third] = corners.map(|[x, y]| Vector3::new(x, y, 0.0));
-            EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(first, second, third, third))
+            EntityType::Solid(ocs_plugin_api::host::codec::entities::Solid::new(first, second, third, third).into())
         };
         let ring = |around: [f64; 4]| crate::emit::polylines(&[(block(around), true)], "0", 1.0, None).remove(0);
         let with_a_hole = |[outer, hole]: [Vec<[f64; 2]>; 2]| {
@@ -2260,7 +2264,7 @@ mod tests {
             };
             vec![marked(outer, Part::Outline(area)), marked(hole, Part::Hole(area))]
         };
-        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new());
+        let body = || EntityType::Mesh(ocs_plugin_api::host::codec::entities::Mesh::new().into());
         let (paving, kerb, building) = ("N-WE-VH-OPENVERHARDING_TEGEL", "N-WE-VH-KANTOPSLUITING_TROTTOIRBAND", "N-WE-OG-BEBOUWING");
         let cases = [
             ("two hatches that share an outline", paving, vec![(square(0.0), "G"), (hatch(&[[0.0, 0.0, 4.0, 10.0]]), "A"), (hatch(&[[4.0, 0.0, 10.0, 10.0]]), "A")], (0.0, 40.0, 100.0), "m²"),

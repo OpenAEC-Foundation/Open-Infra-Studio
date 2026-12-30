@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 import csv, glob, os, sys
 
-import xlrd
-
 
 def rows(path):
     out = []
@@ -25,6 +23,7 @@ def write(path, header, data):
 
 
 def main(src, dst):
+    import xlrd
     os.makedirs(dst, exist_ok=True)
     objs = []
     for p in sorted(glob.glob(os.path.join(src, "obj", "*.csv"))):
@@ -68,5 +67,28 @@ def main(src, dst):
     write(os.path.join(dst, "bgt.tsv"), keep, data)
 
 
+def symbols(src, dst):
+    import pathlib
+    import zipfile
+    src, dst = pathlib.Path(src), pathlib.Path(dst)
+    table = (dst / "bgt.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    with zipfile.ZipFile(dst / "bgt-symbols.zip", "w") as archive:
+        for line in table:
+            _, number, _, name = line.split("\t")[-4:]
+            if int(number) <= 0:
+                continue
+            path = src / (number + ".dxf")
+            data = path.read_text(encoding="utf-8").splitlines()
+            pairs = [(int(k), v) for k, v in zip(data[::2], data[1::2])]
+            start = pairs.index((2, "ENTITIES")) + 1
+            end = pairs.index((0, "ENDSEC"), start)
+            body = "".join(f"{k}\n{v}\n" for k, v in pairs[start:end] if k not in (5, 330, 360) and k < 1000)
+            dxf = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n" + body + "0\nENDSEC\n0\nEOF\n"
+            archive.writestr(zipfile.ZipInfo(name + ".dxf"), dxf, compress_type=zipfile.ZIP_DEFLATED)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    if sys.argv[1] == "--symbols":
+        symbols(sys.argv[2], sys.argv[3])
+    else:
+        main(sys.argv[1], sys.argv[2])

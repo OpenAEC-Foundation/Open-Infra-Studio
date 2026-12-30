@@ -106,8 +106,7 @@ fn map_summary(site: &Site, aerial: bool, image: &raster::PlacedImage, rest: &st
     let what = if aerial { tr("Luchtfoto op", "Aerial photo at") } else { tr("Kaart op", "Map at") };
     let unit = crate::gis::crs::metres_per_unit(&site.crs).unwrap_or(1.0);
     let east = if crate::gis::crs::is_geographic(&site.crs) { unit * site.lat.to_radians().cos() } else { unit };
-    let placed = format!("{what} {} m/px. {rest}", raster::image_resolution(image, [east, unit]));
-    [Some(placed), bridge::image_apart_from_drawing()].into_iter().flatten().collect::<Vec<_>>().join(" ")
+    format!("{what} {} m/px. {} {rest}", raster::image_resolution(image, [east, unit]), bridge::picture_folder_notice(&image.path))
 }
 
 fn wms_summary(server: &MapServer, layer: &str, result: &WmsImport) -> String {
@@ -427,7 +426,7 @@ pub fn geo_origin(site: &Site, scale: f64) -> Result<String, String> {
         EntityType::Circle(Circle::from_center_radius(Vector3::new(p[0], p[1], 0.0), r)),
         EntityType::Text(
             Text::with_value(format!("GIS-basispunt {}  X {:.3}  Y {:.3}", site.crs, site.origin_e, site.origin_n), Vector3::new(p[0] + 2.2 * r, p[1] + 0.4 * r, 0.0))
-                .with_height(text_height),
+                .with_height(text_height).into(),
         ),
     ];
     for e in &mut ents {

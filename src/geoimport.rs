@@ -778,7 +778,7 @@ impl Builder<'_> {
             let source = Builder { site: &from.site, f: from.unit_factor, site_unit: source_unit, shape_unit: source_unit, shift: &still, back: &still, exact: true, from: None, version: self.version, feat: &feat, extra: self.extra.clone(), text_m: self.text_m, rounding_m: self.rounding_m };
             let entity = georest::shaped(self.rest(), source.entity(&mut |_| true).map(|(e, _)| e))?;
             let (k, turn) = self.local();
-            let unscaled = kept_block.as_deref().is_some_and(|b| crate::civiel::landmeten::survey_block_shape(b).is_none());
+            let unscaled = kept_block.as_deref().is_some_and(|b| !crate::basisdata::known_symbol(b));
             let units = if unscaled { 1.0 } else { self.f * self.shape_unit / from.units_per_crs_unit() };
             let moved = georest::placing(source.at(anchor.unwrap_or(p)), self.at(p), units * k, turn);
             Some(Placed { entity, block: kept_block.clone(), moved })
@@ -833,15 +833,15 @@ impl Builder<'_> {
                 if !name.is_empty() && block(name) {
                     let (k, gamma) = self.local();
                     let s = &shape["schaal"];
-                    let survey = crate::civiel::landmeten::survey_block_shape(name).is_some();
+                    let known = crate::basisdata::known_symbol(name);
                     let per_m = &shape["schaal_per_meter"];
                     let scale = |i: usize| {
-                        let own = per_m[i].as_f64().filter(|v| survey && *v != 0.0).map(|v| v * self.f);
+                        let own = per_m[i].as_f64().filter(|v| known && *v != 0.0).map(|v| v * self.f);
                         own.or_else(|| s[i].as_f64().filter(|v| *v != 0.0)).unwrap_or(1.0) * k
                     };
                     let mut ins = Insert::new(name, p).with_scale(scale(0), scale(1), scale(2));
                     ins.rotation = Self::rad(&shape["hoek"]).unwrap_or(0.0) + gamma;
-                    return Some((EntityType::Insert(ins), Some(name.to_string())));
+                    return Some((EntityType::Insert(ins.into()), Some(name.to_string())));
                 }
                 EntityType::Circle(Circle::from_center_radius(p, 0.25 * self.text_m * self.f))
             }
@@ -855,7 +855,7 @@ impl Builder<'_> {
                     return self.hatch(&Value::Null).map(|e| (e, None));
                 }
                 let c = |i: usize| self.at(r[i.min(r.len() - 1)]);
-                EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)))
+                EntityType::Solid(Solid::new(c(0), c(1), c(3), c(2)).into())
             }
             _ if matches!(g, Geom::Point(_) | Geom::Point2D(_)) => EntityType::Point(Point::at(self.at(point(g)?))),
             _ => self.polyline(shape)?,
@@ -904,7 +904,7 @@ impl Builder<'_> {
             for v in &mut pl.vertices {
                 v.layer = self.prop("laag").unwrap_or("").to_string();
             }
-            Some(EntityType::Polyline3D(pl))
+            Some(EntityType::Polyline3D(pl.into()))
         }
     }
 
@@ -982,7 +982,7 @@ impl Builder<'_> {
         let mut el = Ellipse::from_center_axes(c, Vector3::new(v(0), v(1), v(2)), shape["verhouding"].as_f64()?);
         el.start_parameter = Self::rad(&shape["start"]).unwrap_or(0.0);
         el.end_parameter = Self::rad(&shape["eind"]).unwrap_or(2.0 * PI);
-        Some(EntityType::Ellipse(el))
+        Some(EntityType::Ellipse(el.into()))
     }
 
     fn text(&self, shape: &Value) -> Option<EntityType> {
@@ -1046,7 +1046,7 @@ impl Builder<'_> {
         if let Some(s) = style {
             t.style = s.to_string();
         }
-        Some(EntityType::Text(t))
+        Some(EntityType::Text(t.into()))
     }
 
     fn hatch(&self, shape: &Value) -> Option<EntityType> {
