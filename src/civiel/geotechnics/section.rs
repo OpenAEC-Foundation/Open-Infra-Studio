@@ -181,9 +181,12 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let sec = Section::new(&surface, columns, units.clone(), phreatic.clone(), req.load, sub.base());
     progress(tf!("Kritieke cirkel zoeken ({})…", "Searching the critical circle ({})…", req.method.label()));
     let search = Search { method: req.method, min_depth: req.min_depth, ..Search::default() };
-    let main = stability::search(&sec, &search).ok_or_else(|| tr("geen geldige glijcirkel gevonden (doorsnede te kort of te vlak?)", "no valid slip circle found (section too short or too flat?)").to_string())?;
     let other_method = if req.method == Method::Bishop { Method::Fellenius } else { Method::Bishop };
-    let other = stability::search(&sec, &Search { method: other_method, ..search });
+    let (main, other) = std::thread::scope(|scope| {
+        let other = scope.spawn(|| stability::search(&sec, &Search { method: other_method, ..search }));
+        (stability::search(&sec, &search), other.join().unwrap())
+    });
+    let main = main.ok_or_else(|| tr("geen geldige glijcirkel gevonden (doorsnede te kort of te vlak?)", "no valid slip circle found (section too short or too flat?)").to_string())?;
     let crit = main.critical.clone();
     let cut = stability::slices(&sec, &crit.circle, search.slices).ok_or("slices")?;
     let other_same = stability::factor(&cut, other_method).map(|r| r.0);

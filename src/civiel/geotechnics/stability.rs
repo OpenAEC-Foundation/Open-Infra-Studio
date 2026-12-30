@@ -490,20 +490,25 @@ pub fn factor(cut: &Cut, method: Method) -> Option<(f64, f64)> {
     match method {
         Method::Fellenius => Some((f0, dir)),
         Method::Bishop => {
+            let mut terms = Vec::with_capacity(slices.len());
+            for s in slices {
+                let a = dir * s.alpha.to_radians();
+                let t = s.phi.to_radians().tan();
+                let sin = a.sin();
+                let toe = (sin - s.b / (2.0 * cut.radius)).min(0.0);
+                let toe_cos = (1.0 - toe * toe).max(0.0).sqrt();
+                let vertical = if cut.submerged { weight(s) } else { s.w + s.water.downward - s.u * s.b };
+                let strength = s.c * s.b + vertical.max(0.0) * t;
+                terms.push((strength, a.cos(), sin * t, toe_cos, toe * t));
+            }
             let mut f = f0.max(0.05);
             for _ in 0..200 {
                 let mut num = 0.0;
-                for s in slices {
-                    let a = dir * s.alpha.to_radians();
-                    let t = s.phi.to_radians().tan();
-                    let sin = a.sin();
-                    let toe = sin - s.b / (2.0 * cut.radius);
-                    if toe < 0.0 && (1.0 - toe * toe).max(0.0).sqrt() + toe * t / f < 0.2 {
+                for &(strength, cos, friction, toe_cos, toe_friction) in &terms {
+                    if toe_cos + toe_friction / f < 0.2 {
                         return None;
                     }
-                    let m = a.cos() + sin * t / f;
-                    let vertical = if cut.submerged { weight(s) } else { s.w + s.water.downward - s.u * s.b };
-                    num += (s.c * s.b + vertical.max(0.0) * t) / m;
+                    num += strength / (cos + friction / f);
                 }
                 let next = num / d;
                 if (next - f).abs() < 1e-7 {
