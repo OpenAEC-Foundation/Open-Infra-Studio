@@ -14,7 +14,7 @@ pub(super) fn next(form: &Form, path: &std::path::Path) -> String {
         return "edit the file; then >GIS_FORM_CHECK FORM=<id> BY=<somebody else>".into();
     }
     let Some(q) = form.questions.first() else { return format!(">GIS_FORM_SAVE FORM=\"{}\"", path.display()) };
-    let answer = if q.choices.is_empty() { tr("<antwoord>", "<answer>") } else { tr("<keuze>", "<choice>") };
+    let answer = if q.choices.is_empty() || q.claim == "levels.datum" { tr("<antwoord>", "<answer>") } else { tr("<keuze>", "<choice>") };
     format!(">GIS_FORM_SAVE FORM={} QUESTION=\"{}\" ANSWER={answer}", form.id, q.claim.replace('"', "\"\""))
 }
 
@@ -117,6 +117,7 @@ pub(super) fn prepare(form: &mut Form, _sample: &[Json], _project: &Area) {
         };
         form.questions.push(question);
     }
+    levels(form, true, true);
 }
 
 fn needs_start(form: &Form) -> bool {
@@ -133,8 +134,85 @@ fn invalid() -> String {
     tr("Kies een getoond antwoord op een open vraag.", "Choose one of the answers shown for an open question.").into()
 }
 
+fn picks_field(q: &Question) -> bool {
+    q.choices.iter().any(|c| c.source.is_some() || c.status.is_some())
+}
+
+fn levels(form: &mut Form, unit: bool, datum: bool) {
+    if form.delivery != Delivery::Objects || !form.personal { return; }
+    form.questions.sort_by_key(|q| !picks_field(q));
+    if form.questions.first().is_some_and(picks_field) { return; }
+    let Some(m) = &form.meaning else { return };
+    let Some(kind) = m.kind.as_deref().and_then(|id| form.kinds.get(id)) else { return };
+    for (part, collect) in [("unit", unit), ("datum", datum)] {
+        if !collect { continue; }
+        let level = |q: &Question| {
+            let (name, suffix) = q.claim.strip_prefix("properties.")?.split_once('.')?;
+            if suffix != part || kind.property(name)?.quantity != Some(Quantity::Elevation) { return None; }
+            let source = m.properties.get(name)?;
+            Some(source.from.as_deref().unwrap_or("Z"))
+        };
+        let fields = form.questions.iter().filter_map(level).collect::<Vec<_>>();
+        if fields.len() < 2 { continue; }
+        let names = fields.join(", ");
+        let mut common = if part == "unit" {
+            unit_question("levels", &names, Some(Quantity::Elevation), &[], true)
+        } else {
+            let mut q = datum_question("levels", &names);
+            q.choices.push(choice("unknown", tr("Weet ik niet, zonder hoogtepeil", "I don't know, no height reference")));
+            q
+        };
+        for field in fields {
+            if let Some((_, notice)) = form.draft_columns.get(field).and_then(|f| f.isolated.as_ref()) {
+                common.ask.push_str(&format!(" {field} · {notice} {}", tr("Kies per kolom om een leegcode op te geven.", "Choose different for each to specify an empty value.")));
+            }
+        }
+        let mut separate = choice("different", tr("Per kolom kiezen", "Different for each"));
+        let mut at = form.questions.len();
+        for q in std::mem::take(&mut form.questions) {
+            if level(&q).is_some() {
+                at = at.min(form.questions.len());
+                separate.then.push(q);
+            } else {
+                form.questions.push(q);
+            }
+        }
+        common.choices.push(separate);
+        form.questions.insert(at, common);
+    }
+}
+
 pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     if !form.personal || form.check.is_some() || value.trim().is_empty() { return Err(invalid()); }
+    let choosing = form.questions.iter().any(picks_field) || value.starts_with("field:");
+    let mut unit = choosing;
+    let mut datum = choosing;
+    let mut targets = vec![claim.to_string()];
+    let mut updated = form.clone();
+    for q in std::mem::take(&mut updated.questions) {
+        if !matches!(q.claim.as_str(), "levels.unit" | "levels.datum") {
+            updated.questions.push(q);
+            continue;
+        }
+        let separate = q.choices.into_iter().find(|c| c.value == "different").ok_or_else(invalid)?;
+        if claim == q.claim {
+            targets.clear();
+            if value != "different" {
+                targets.extend(separate.then.iter().map(|q| q.claim.clone()));
+            }
+        } else if !separate.then.iter().any(|q| q.claim == claim) {
+            unit |= q.claim == "levels.unit";
+            datum |= q.claim == "levels.datum";
+        }
+        updated.questions.extend(separate.then);
+    }
+    for target in targets { apply(&mut updated, &target, value)?; }
+    levels(&mut updated, unit, datum);
+    *form = updated;
+    Ok(())
+}
+
+fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     let index = form.questions.iter().position(|q| q.claim == claim);
     if index.is_none() && value == "yes" {
         if let Some((name, marker)) = claim.strip_prefix("properties.").and_then(|s| s.split_once(".missing.")) {
