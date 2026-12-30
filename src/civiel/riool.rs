@@ -1256,16 +1256,62 @@ impl Net {
         }
     }
 
+    fn replaced_pipes(&self) -> Vec<bool> {
+        fn reachable(next: &[Vec<usize>], mut pending: Vec<usize>) -> Vec<bool> {
+            let mut seen = vec![false; next.len()];
+            while let Some(at) = pending.pop() {
+                if !std::mem::replace(&mut seen[at], true) {
+                    pending.extend_from_slice(&next[at]);
+                }
+            }
+            seen
+        }
+
+        let mut removed = vec![Vec::new(); self.putten.len()];
+        let mut upstream = vec![Vec::new(); self.putten.len()];
+        let mut retained = vec![Vec::new(); self.putten.len()];
+        let mut old = Vec::new();
+        for (i, l) in self.leidingen.iter().enumerate() {
+            if l.layer_status == Some(nlcs::Status::V) {
+                removed[l.van].push(l.naar);
+                upstream[l.naar].push(l.van);
+                old.push((i, l));
+            } else {
+                retained[l.van].push(l.naar);
+            }
+        }
+        let mut replaced = vec![false; self.leidingen.len()];
+        for start in 0..self.putten.len() {
+            if removed[start].is_empty() || retained[start].is_empty() {
+                continue;
+            }
+            let before = reachable(&removed, vec![start]);
+            let after = reachable(&retained, vec![start]);
+            let joins = (0..self.putten.len()).filter(|&p| p != start && before[p] && after[p]).collect();
+            let rejoins = reachable(&upstream, joins);
+            for &(i, l) in &old {
+                replaced[i] |= before[l.van] && rejoins[l.naar];
+            }
+        }
+        replaced
+    }
+
     pub fn pad(&self, from: Option<usize>, to: Option<usize>) -> Result<Vec<usize>, String> {
         if self.leidingen.is_empty() {
             return Err(tr("het riool heeft geen leidingen", "the sewer has no pipes").into());
         }
-        let stays = |l: &Leiding| l.layer_status != Some(nlcs::Status::V);
-        let retained: HashSet<_> = self.leidingen.iter().filter(|l| stays(l)).map(|l| (l.van, l.naar)).collect();
-        let mut best: Vec<_> = self.leidingen.iter().map(|l| {
-            let replaced = !stays(l) && retained.contains(&(l.van, l.naar));
-            (if replaced { f64::NEG_INFINITY } else { f64::NAN }, None)
-        }).collect();
+        let replaced = self.replaced_pipes();
+        self.profile_path(from, to, &replaced).or_else(|why| {
+            if (from.is_some() || to.is_some()) && replaced.contains(&true) {
+                self.profile_path(from, to, &vec![false; self.leidingen.len()])
+            } else {
+                Err(why)
+            }
+        })
+    }
+
+    fn profile_path(&self, from: Option<usize>, to: Option<usize>, replaced: &[bool]) -> Result<Vec<usize>, String> {
+        let mut best: Vec<_> = replaced.iter().map(|&skip| (if skip { f64::NEG_INFINITY } else { f64::NAN }, None)).collect();
         fn longest(net: &Net, i: usize, from: Option<usize>, best: &mut Vec<(f64, Option<usize>)>, depth: usize) -> f64 {
             if !best[i].0.is_nan() {
                 return best[i].0;
@@ -4075,6 +4121,16 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     api::note("lengte", len);
     api::note("plaats", json!([at[0], at[1]]));
     api::note("kader", hs.first().map(|h| handle_text(*h)).unwrap_or_default());
+    let shown: HashSet<_> = path.iter().copied().collect();
+    let omitted: Vec<_> = g.net.leidingen.iter().enumerate()
+        .filter(|(i, l)| l.layer_status == Some(nlcs::Status::V) && !shown.contains(i))
+        .map(|(i, _)| g.net.naam_leiding(i)).collect();
+    let left_out = (!omitted.is_empty()).then(|| t!(
+        " Niet in dit profiel, te verwijderen: {}.",
+        " Marked for removal and omitted from this profile: {}.",
+        first_few(&omitted)
+    )).unwrap_or_default();
+    api::note("weggelaten_te_verwijderen", omitted);
     let other_ground = ground.other_ground(&g).map(|why| t!(" Let op: {}.", " Note: {}.", why)).unwrap_or_default();
     Ok(t!(
         "Lengteprofiel {} ({} – {}, {} putten, {} m, maaiveld {}): {} elementen.",
@@ -4086,7 +4142,7 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
         dec(len, 1),
         ground.label(),
         hs.len()
-    ) + &other_ground)
+    ) + &left_out + &other_ground)
 }
 
 #[derive(Clone, Debug, Default)]
