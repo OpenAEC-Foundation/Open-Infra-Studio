@@ -351,6 +351,7 @@ fn status_choice(field: &Field, values: &[(Json, usize)]) -> AnswerChoice {
             continue;
         }
         let gone = form::tells_gone(&field.name, &v);
+        if answer.then.len() >= 40 && !gone && !propose::says_gone(&v) { continue; }
         let mut choices = status_choices();
         if gone { choices.retain(|c| c.value == "gone" || c.value == "unknown"); }
         for c in &mut choices {
@@ -371,7 +372,7 @@ fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &
     for field in fields.iter() {
         let words = tokens(&format!("{} {}", field.name, field.alias.as_deref().unwrap_or_default()));
         let named = words.iter().any(|w| propose::STATUS_FIELDS.contains(&w.as_str()));
-        let values = draft::counted(sample, &field.name, &[]);
+        let values = draft::by_frequency(sample, &field.name, &[]);
         if values.iter().all(|(v, _)| v.contains("://") || crate::things::moment::iso(v).is_some() && v.len() >= 8) { continue; }
         let gone = values.iter().any(|(v, _)| form::tells_gone(&field.name, v) || propose::says_gone(v));
         let known = values.iter().filter(|(v, _)| status_value(field, v).is_some()).count();
@@ -508,7 +509,7 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool)
     }
     let (mut info, _, _) = observations(&column, &sample, &all, false);
     if as_status && info.codes.is_empty() {
-        let mut values = draft::counted(&sample, field, &[]);
+        let mut values = draft::by_frequency(&sample, field, &[]);
         values.retain(|(v, _)| !v.contains("://") && !long_number(v));
         info.codes = codes(field, values, &sample);
     }
