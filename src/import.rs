@@ -299,10 +299,7 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
-    let (mut service, narrowed) = crate::gis::http::service_identity(&result.address);
-    if ft.name == "urbisvector:Buildings" && service == "geoservices-vector.irisnet.be/geoserver/urbisvector/wfs" {
-        service = "geoservices-urbis.irisnet.be/geoserver/urbisvector/wfs".into();
-    }
+    let (service, narrowed) = servers::wfs_identity(&result.address, &ft.name);
     let topic = asked_of(&ft.name, narrowed);
     let names = bridge::ImportNames::read(&group, Some((&service, &topic)))?;
     let delivery = Delivery { service: Service::Named(service), asked: vec![topic], complete: result.is_complete(), ..Delivery::placed(result.placement.position(&result.data_crs, &site.crs)) };

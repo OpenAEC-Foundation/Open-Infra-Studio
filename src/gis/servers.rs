@@ -79,6 +79,7 @@ pub struct WorldPreset {
     #[serde(default)]
     pub category: String,
     pub url: String,
+    pub formerly: Option<String>,
     #[serde(default)]
     pub default_layer: String,
     #[serde(default)]
@@ -102,6 +103,19 @@ pub struct WorldPreset {
 pub fn world() -> &'static [WorldPreset] {
     static W: std::sync::OnceLock<Vec<WorldPreset>> = std::sync::OnceLock::new();
     W.get_or_init(|| serde_json::from_str(include_str!("../../assets/servers/world.json")).unwrap_or_default())
+}
+
+pub(crate) fn wfs_identity(address: &str, layer: &str) -> (String, Option<String>) {
+    use super::http::service_identity;
+    let (service, narrowed) = service_identity(address);
+    for preset in world().iter().filter(|w| w.kind == ServerKind::Wfs && w.default_layer == layer) {
+        if let Some(former) = &preset.formerly {
+            if service_identity(&preset.url).0 == service {
+                return (service_identity(former).0, narrowed);
+            }
+        }
+    }
+    (service, narrowed)
 }
 
 pub fn country(id: &str) -> Option<&'static str> {
