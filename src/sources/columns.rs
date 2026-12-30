@@ -142,6 +142,10 @@ impl Column<'_> {
             certain = full && self.unique && !values.iter().any(|v| long_number(v)) && (exact || tokens(&kind.kind).iter().any(|word| joined.contains(word)));
         } else if numeric {
             if !measures(property, values, unit.as_ref()) { return None; }
+            if unit.is_none() && !exact && !self.unique && values.len() == 1
+                && named.iter().any(|word| !groups.iter().flatten().any(|w| w == word)) {
+                certain = false;
+            }
             if quantity == Some(Quantity::Area) && unit.is_none() && named.iter().any(|w| w == "size") { return None; }
             if !full && !self.z {
                 let partial = matched > 0 && groups.last().is_some_and(|g| !said.meets(g).is_empty());

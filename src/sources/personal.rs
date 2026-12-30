@@ -292,7 +292,10 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
             else if source.band.is_some() || kind.and_then(|k| k.property(name)).is_some_and(|p| p.quantity == Some(Quantity::Elevation)) {
                 line.push_str(tr(" · zonder hoogtepeil", " · without height reference"));
             }
-            for (word, term) in &source.map { line.push_str(&format!(" · {word} = {term}")); }
+            for (word, term) in &source.map {
+                let label = kind.and_then(|k| k.property(name)).map_or_else(|| term.clone(), |p| draft::term_name(p, term));
+                line.push_str(&format!(" · {word} = {label}"));
+            }
             for value in source.missing.iter().filter_map(|m| m.marker()).filter_map(meaning::text) {
                 line.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
             }

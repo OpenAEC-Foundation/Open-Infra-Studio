@@ -2312,7 +2312,11 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
         "GIS_FORM_SAVE" => format!("{} {} {}", text("form"), tr("staat bij de eigen bronnen:", "is with the own sources:"), text("saved"))
             + &if data["personal"] == true { format!(" · {}", text("notice")) } else { String::new() }
             + &if count("reads_from") == 0 { String::new() } else { format!(". {} {}", tr("Het leest van:", "It reads from:"), data["reads_from"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ")) }
-            + &format!("\n{} >GIS_SOURCE FORM={}", tr("Teken met", "Draw it with"), text("form")),
+            + &format!("\n{} >GIS_SOURCE FORM={}", tr("Teken met", "Draw it with"), text("form"))
+            + &if data["personal"] == true {
+                tr("\nAntwoord verbeteren? Herhaal >GIS_FORM_DRAFT met FORM={} erbij, bewaar opnieuw en controleer de wijzigingen met >GIS_UPDATE.",
+                   "\nTo correct an answer, repeat >GIS_FORM_DRAFT with FORM={} added, save again and review the changes with >GIS_UPDATE.").replace("{}", &text("form"))
+            } else { String::new() },
         "GIS_FORM_FILE" => {
             let effect = if data["drawing_changed"] == true {
                 tr("De tekening bevat nu een koppeling die je ongedaan kunt maken. Het pad blijft op deze computer.", "The drawing now has a file link you can undo. The path stays on this computer.")
