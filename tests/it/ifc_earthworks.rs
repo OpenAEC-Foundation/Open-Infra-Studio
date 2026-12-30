@@ -30,7 +30,7 @@ fn mesh(points: &[[f64; 3]], triangles: &[[usize; 3]]) -> EntityType {
         .iter()
         .map(|t| MeshFace::new(t.to_vec()))
         .collect();
-    EntityType::Mesh(mesh)
+    EntityType::Mesh(mesh.into())
 }
 
 fn add_road(doc: &mut CadDocument, design: &[[f64; 3]; 4]) {
@@ -316,7 +316,7 @@ fn a_design_surface_exported_alone_keeps_its_course_global_ids() {
         for x in [0., 50., 100.] {
             line.add_vertex(Vector3::new(x, -o, *z));
         }
-        add(&mut doc, EntityType::Polyline3D(line), layer, if j == 3 { &data[..] } else { &[] });
+        add(&mut doc, EntityType::Polyline3D(line.into()), layer, if j == 3 { &data[..] } else { &[] });
     }
     let courses = |ifc: &str| products(ifc, "IFCCOURSE");
     let whole = courses(&exported(&doc, None).0);

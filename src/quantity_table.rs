@@ -193,7 +193,7 @@ mod tests {
         let table = |x: f64, y: f64| {
             let mut line = EntityType::Line(Line::from_points(Vector3::new(x, y, 0.0), Vector3::new(x + 95.0, y, 0.0)));
             line.common_mut().layer = "B-XX-AL-X-G".into();
-            let mut count = EntityType::Text(Text::with_value("142", Vector3::new(x + 1.0, y - 1.5, 0.0)).with_height(1.25));
+            let mut count = EntityType::Text(Text::with_value("142", Vector3::new(x + 1.0, y - 1.5, 0.0)).with_height(1.25).into());
             (count.common_mut().layer, count.common_mut().color) = ("B-XX-AL-X-T".into(), Color::Index(7));
             [line, count]
         };

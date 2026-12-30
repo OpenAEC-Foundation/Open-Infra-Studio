@@ -214,7 +214,7 @@ impl Piece {
 
 fn drawn_on_its_point(entity: &EntityType) -> Option<EntityType> {
     let EntityType::Text(text) = entity else { return None };
-    crate::emit::text_on_its_point(text).map(EntityType::Text)
+    crate::emit::text_on_its_point(text).map(|t| EntityType::Text(t.into()))
 }
 
 fn shape(entity: &EntityType) -> Option<u64> {

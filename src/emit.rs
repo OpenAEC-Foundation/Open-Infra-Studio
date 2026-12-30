@@ -47,7 +47,7 @@ pub fn images(site: &Site, placed: &[PlacedImage], layer: &str, unit_factor: f64
             );
             img.fade = fade.min(90);
             img.set_transparent(p.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")));
-            on_layer(EntityType::RasterImage(img), layer)
+            on_layer(EntityType::RasterImage(img.into()), layer)
         })
         .collect()
 }
@@ -179,7 +179,7 @@ pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: 
     t.horizontal_alignment = TextHorizontalAlignment::Center;
     t.vertical_alignment = TextVerticalAlignment::Middle;
     t.alignment_point = Some(p);
-    styled(EntityType::Text(t), layer, 1.0, data)
+    styled(EntityType::Text(t.into()), layer, 1.0, data)
 }
 
 pub const POINT_MARKER_RADIUS: f64 = 0.25;

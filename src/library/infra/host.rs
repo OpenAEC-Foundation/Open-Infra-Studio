@@ -592,7 +592,7 @@ fn drawing_entity(geometry: Primitive, u: f64, metres_per_unit: f64, group: &str
             if points.iter().any(|v| (v[2] - points[0][2]).abs() > 1e-10) {
                 let mut poly = Polyline3D::from_points(points.into_iter().map(v3).collect());
                 poly.flags.closed = closed;
-                EntityType::Polyline3D(poly)
+                EntityType::Polyline3D(poly.into())
             } else {
                 let mut poly = LwPolyline::new();
                 poly.elevation = points[0][2] * u;

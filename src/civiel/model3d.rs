@@ -100,7 +100,7 @@ impl MeshBuilder {
         self.done
             .into_iter()
             .map(|m| {
-                let mut e = EntityType::Mesh(m);
+                let mut e = EntityType::Mesh(m.into());
                 let c = e.common_mut();
                 c.layer = layer.to_string();
                 c.color = color.unwrap_or(Color::ByLayer);
@@ -1349,7 +1349,7 @@ fn object_3d(
         for l in open.iter().filter(|l| l.len() >= 2) {
             let along: Vec<Option<Vector3>> = densify(l, step, false).into_iter().map(|p| ground.at(p).map(|z| v3(p, z * f))).collect();
             for pts in along.split(Option::is_none).filter(|pts| pts.len() >= 2) {
-                let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().flatten().copied().collect()));
+                let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().flatten().copied().collect()).into());
                 let c = e.common_mut();
                 c.layer = layer.name.clone();
                 c.color = colour.unwrap_or(Color::ByLayer);
@@ -1393,7 +1393,7 @@ fn object_3d(
             }
             out.put(layer, m.finish(&layer.name, colour, Some(d)));
         }
-        let mut e = EntityType::Polyline3D(Polyline3D::from_points(vec![v3(*p, z), v3(*p, z + if collection == "vegetatieobject_punt" { 0.35 * h } else { h })]));
+        let mut e = EntityType::Polyline3D(Polyline3D::from_points(vec![v3(*p, z), v3(*p, z + if collection == "vegetatieobject_punt" { 0.35 * h } else { h })]).into());
         let c = e.common_mut();
         c.layer = layer.name.clone();
         c.color = if colour.is_some() { Color::Rgb { r: 96, g: 74, b: 56 } } else { Color::ByLayer };
@@ -2167,9 +2167,9 @@ pub fn klic3d(opt: &super::CivielOptions, file: &crate::klic_file::KlicFile, sca
 mod tests {
     use super::*;
 
-    fn mesh_of(m: MeshBuilder) -> Mesh {
+    fn mesh_of(m: MeshBuilder) -> Box<Mesh> {
         match m.finish("TEST", None, None).into_iter().next() {
-            Some(EntityType::Mesh(mesh)) => mesh,
+            Some(EntityType::Mesh(mesh)) => mesh.into(),
             _ => panic!("no mesh"),
         }
     }

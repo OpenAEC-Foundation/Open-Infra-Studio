@@ -1039,7 +1039,7 @@ fn draw_codes_from(
             refs.for_calculation()?.write(&mut pairs);
             let mut pl = Polyline3D::from_points(pts.iter().map(|p| v3(ctx.to_drawing([p[0], p[1]]), p[2] * f)).collect());
             pl.flags.closed = fig.closed;
-            EntityType::Polyline3D(pl)
+            EntityType::Polyline3D(pl.into())
         } else {
             n.planar += 1;
             let xy: Vec<_> = pts.iter().map(|p| ctx.to_drawing([p[0], p[1]])).collect();
@@ -1074,7 +1074,7 @@ fn draw_codes_from(
         };
         let at = ctx.to_drawing([p.e, p.n]);
         let ins = Insert::new(block, v3(at, p.z.unwrap_or(0.0) * f)).with_scale(ctx.k, ctx.k, ctx.k);
-        let mut e = EntityType::Insert(ins);
+        let mut e = EntityType::Insert(ins.into());
         let attrs = attributes(def, params);
         let mut pairs: Vec<(&str, String)> = vec![("code", def.code.clone()), ("omschrijving", def.omschrijving.clone()), ("puntnummer", p.name.clone())];
         pairs.extend(attrs.iter().map(|(k, v)| (k.as_str(), v.clone())));

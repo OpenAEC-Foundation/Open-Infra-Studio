@@ -589,7 +589,7 @@ fn stale(doc: &CadDocument) -> Result<Stale, String> {
         if t.value != words {
             let mut t = t.clone();
             t.value = words;
-            out.labels.push(EntityType::Text(t));
+            out.labels.push(EntityType::Text(t.into()));
             *out.by_kind.entry(shown(kind)).or_default() += 1;
         }
     }

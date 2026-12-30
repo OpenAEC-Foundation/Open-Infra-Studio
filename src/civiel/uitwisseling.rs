@@ -569,9 +569,9 @@ mod tests {
         let axis = put(&mut doc, EntityType::LwPolyline(lw), "B-GR-AM-AS-G", &[("as", "As 1"), ("beginstation", "100")]);
         put(&mut doc, EntityType::LwPolyline(LwPolyline::new()), "B-GR-AM-AS-G", &[("ontwerpprofiel", "Ontwerpprofiel As 1"), ("as", "As 1"), ("pvi", "0:1.5;40:2.5;80:1.5"), ("boog_m", "20")]);
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 53_000.0, 1500.0), Vector3::new(90_000.0, 53_000.0, 1500.0)]);
-        let edge = put(&mut doc, EntityType::Polyline3D(line), "N-GR-VH-GESLOTENVERHARDING_ASFALT-G", &[]);
+        let edge = put(&mut doc, EntityType::Polyline3D(line.into()), "N-GR-VH-GESLOTENVERHARDING_ASFALT-G", &[]);
         let line = Polyline3D::from_points(vec![Vector3::new(10_000.0, 50_000.0, 1600.0), Vector3::new(90_000.0, 50_000.0, 1600.0)]);
-        let axis3 = put(&mut doc, EntityType::Polyline3D(line), "N-GR-AM-AS-G", &[("corridor", "Corridor As 1"), ("as", "As 1"), ("sjabloon", "weg")]);
+        let axis3 = put(&mut doc, EntityType::Polyline3D(line.into()), "N-GR-AM-AS-G", &[("corridor", "Corridor As 1"), ("as", "As 1"), ("sjabloon", "weg")]);
         let index = vec![("tin".to_string(), "B".to_string(), vec![tin]), ("corridor".to_string(), "Corridor As 1".to_string(), vec![edge, axis3])];
         let existing = super::super::levering::Ground::read(&doc, &['B']).unwrap();
         let mut existing = Some(existing);

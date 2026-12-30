@@ -599,7 +599,7 @@ mod tests {
         layer(&mut doc, "B-XX-VH-GESLOTENVERHARDING_ASFALT-Q", 7, 25, "CONTINUOUS");
         line(&mut doc, "0", Color::ByLayer);
         for (h, c) in [(1.25, Color::Index(7)), (2.0, Color::ByLayer)] {
-            let mut t = EntityType::Text(Text::with_value("x", Vector3::new(0.0, 0.0, 0.0)).with_height(h));
+            let mut t = EntityType::Text(Text::with_value("x", Vector3::new(0.0, 0.0, 0.0)).with_height(h).into());
             t.common_mut().layer = good.name.clone();
             t.common_mut().color = c;
             if h == 1.25 {
@@ -656,7 +656,7 @@ mod tests {
         sample.common_mut().extended_data.add_record(crate::bridge::object_data([("bron", "tekenblad".to_string())]));
         let _ = doc.add_entity(sample.clone());
         let stroke = doc.add_entity(stroke).unwrap();
-        let mut text = EntityType::Text(Text::with_value("LEGENDA", Vector3::new(0.0, 0.0, 0.0)).with_height(2.0));
+        let mut text = EntityType::Text(Text::with_value("LEGENDA", Vector3::new(0.0, 0.0, 0.0)).with_height(2.0).into());
         text.common_mut().layer = legend.name.clone();
         let _ = doc.add_entity(text);
         let road = nlcs::layer(nlcs::object_by_name("VH", "GESLOTENVERHARDING_ASFALT").unwrap(), nlcs::Status::B, "XX", nlcs::Element::G);

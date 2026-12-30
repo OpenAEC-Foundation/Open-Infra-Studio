@@ -885,7 +885,7 @@ fn next_name(kind: &str, prefix: &str) -> String {
 fn poly3(pts: &[P3], closed: bool, spec: &LayerSpec, k: f64, data: Option<&ocs_plugin_api::host::ExtendedDataRecord>) -> EntityType {
     let mut p = Polyline3D::from_points(pts.iter().map(|p| v3([p[0], p[1]], p[2])).collect());
     p.flags.closed = closed;
-    let mut e = EntityType::Polyline3D(p);
+    let mut e = EntityType::Polyline3D(p.into());
     let c = e.common_mut();
     c.layer = spec.name.clone();
     c.color = ocs_plugin_api::host::codec::Color::ByLayer;
@@ -1178,7 +1178,7 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
             v.position.z = q[2];
         }
     }
-    let mut ent = EntityType::Polyline3D(p);
+    let mut ent = EntityType::Polyline3D(p.into());
     let old_pairs = data_pairs(&ent);
     let name = old_pairs.iter().find(|(k, _)| k == "kantlijn").map(|(_, v)| v.clone()).unwrap_or_else(|| "Kantlijn".into());
     let source = old_pairs.iter().find(|(k, _)| k == "bron").map(|(_, v)| v.clone()).unwrap_or_default();

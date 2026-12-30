@@ -84,7 +84,7 @@ pub fn insert_entity(v: &Vehicle, view: View, block: &str, at: [f64; 2], rotatio
     if mirror {
         ins.set_x_scale(-1.0);
     }
-    let mut e = EntityType::Insert(ins);
+    let mut e = EntityType::Insert(ins.into());
     let c = e.common_mut();
     c.layer = layer().into();
     c.color = Color::ByLayer;
@@ -150,7 +150,7 @@ pub fn catalogue(list: &[&'static Vehicle], view: View, origin: [f64; 2], progre
         tx.horizontal_alignment = if left { TextHorizontalAlignment::Left } else { TextHorizontalAlignment::Center };
         tx.vertical_alignment = TextVerticalAlignment::Middle;
         tx.alignment_point = Some(at);
-        let mut e = EntityType::Text(tx);
+        let mut e = EntityType::Text(tx.into());
         e.common_mut().layer = text_layer.into();
         e
     };
