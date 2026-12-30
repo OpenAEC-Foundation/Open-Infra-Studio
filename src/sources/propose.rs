@@ -268,6 +268,11 @@ const STATUS_WORDS: &[(Status, &[&str])] = &[
     (Status::Temporary, &["temporary", "temp", "provisional", "interim", "tijdelijk", "tijdelijke", "temporaire", "provisoire", "temporaer", "voruebergehend", "provisorisch", "temporal", "provisional", "temporaneo", "provvisorio"]),
 ];
 
+const IN_USE: &[&[&str]] = &[
+    &["in", "service"], &["in", "use"], &["in", "gebruik"], &["in", "bedrijf"], &["in", "betrieb"],
+    &["en", "service"], &["en", "servicio"], &["en", "uso"], &["in", "esercizio"], &["in", "uso"],
+];
+
 const OUT_OF_USE: &[&[&str]] = &[
     &["not", "in", "use"], &["out", "of", "use"], &["not", "in", "service"], &["out", "of", "service"], &["disused"], &["abandoned"], &["decommissioned"],
     &["buiten", "gebruik"], &["buitengebruik"], &["buiten", "dienst"], &["stillgelegt"], &["ausser", "betrieb"], &["hors", "service"], &["abandonne"], &["fuera", "de", "servicio"],
@@ -283,6 +288,9 @@ pub fn status(value: &str) -> Option<Status> {
         return None;
     }
     let parts = tokens(value);
+    if IN_USE.iter().any(|phrase| parts.as_slice() == *phrase) {
+        return Some(Status::Existing);
+    }
     if OUT_OF_USE.iter().any(|phrase| parts.as_slice() == *phrase) {
         return Some(Status::Disused);
     }
