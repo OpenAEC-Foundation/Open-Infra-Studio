@@ -293,25 +293,27 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
         let Some(best) = matches.iter().map(|(_, c)| (c.named, c.rank)).max() else { continue };
         matches.retain(|(_, c)| (c.named, c.rank) == best);
         for (name, c) in &mut matches {
-            if kind.property(name).is_some_and(|p| p.quantity == Some(Quantity::Elevation)) {
-                if let Some(code) = reference(&f.name, fields, sample) {
-                    c.answer.source.as_mut().unwrap().datum = Some(code);
-                    c.answer.then.retain(|q| !q.claim.ends_with(".datum"));
+            if let Some(property) = kind.property(name).filter(|p| p.value_type() == ValueType::Number) {
+                if property.quantity == Some(Quantity::Elevation) {
+                    if let Some(code) = reference(&f.name, fields, sample) {
+                        c.answer.source.as_mut().unwrap().datum = Some(code);
+                        c.answer.then.retain(|q| !q.claim.ends_with(".datum"));
+                    }
                 }
-                let heights = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).collect::<Vec<_>>();
+                let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).collect::<Vec<_>>();
                 if let Some(q) = c.answer.then.iter_mut().find(|q| q.claim.ends_with(".datum")) {
-                    let bounds = heights.iter().copied().filter(|z| z.is_finite()).fold(None::<[f32; 2]>, |bounds, z| match bounds {
+                    let bounds = numbers.iter().copied().filter(|z| z.is_finite()).fold(None::<[f32; 2]>, |bounds, z| match bounds {
                         None => Some([z, z]),
                         Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
                     });
                     if let Some([lo, hi]) = bounds.filter(|[lo, hi]| lo != hi) {
-                        let count = |z| heights.iter().filter(|&&v| v == z).count();
+                        let count = |z| numbers.iter().filter(|&&v| v == z).count();
                         q.ask.push_str(&format!(" {} {lo} (×{}) – {hi} (×{}). {}",
                             tr("Bereik", "Range"), count(lo), count(hi),
                             tr("Is een waarde een leegcode? Voeg dan empty=<waarde> toe.", "If a value means no measurement, append empty=<value>.")));
                     }
                 }
-                for (value, count) in crate::gis::terrain::likely_empty(&heights) {
+                for (value, count) in crate::gis::terrain::likely_empty(&numbers) {
                     c.answer.then.push(super::personal::empty_question(&format!("properties.{name}.missing.{value}"), &f.name, value, count));
                 }
             }
