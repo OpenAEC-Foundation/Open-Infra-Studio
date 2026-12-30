@@ -11,7 +11,7 @@ use crate::hoeveelheden::{above, drawn_table, table_size, Column, Line, TABLE_TE
 use crate::lang::{tr, tr_format};
 use crate::nlcs::LayerSpec;
 use crate::quantity_table::{corner, look, pen};
-use crate::things::views::make_way::{hold_as_a_group, tie_together};
+use crate::things::views::make_way::{hold_as_a_group, lie_where_it_lay, tie_together};
 
 const CLASSES: usize = 6;
 const UNKNOWN: (u8, u8, u8) = (150, 150, 150);
@@ -181,9 +181,9 @@ impl Drawn<'_> {
     fn placed(&self, doc: &CadDocument, stood: Option<(Stood, bool)>) -> Result<Placed, String> {
         let k = scale();
         let above = above(TABLE_TEXT) * k;
-        let put_by_hand = stood.as_ref().filter(|(_, by_hand)| *by_hand).map(|(stood, _)| stood.corner);
+        let size = table_size(&self.title, &self.columns, &self.lines, TABLE_TEXT).map(|mm| mm * k);
+        let put_by_hand = stood.as_ref().filter(|(stood, by_hand)| *by_hand && !beside::would_cover_more_of_yours(doc, &stood.handles, beside::hanging_from([stood.corner[0], stood.corner[1] + above], size))).map(|(stood, _)| stood.corner);
         let free = || {
-            let size = table_size(&self.title, &self.columns, &self.lines, TABLE_TEXT).map(|mm| mm * k);
             let stood = stood.map(|(stood, _)| Stood { corner: [stood.corner[0], stood.corner[1] + above], ..stood });
             beside::free_spot(doc, size, unit_factor(), stood).map(|[x, y]| [x, y - above])
         };
@@ -260,6 +260,7 @@ fn replace(doc: &CadDocument, label: &str, repaint: Repaint, is_former: impl Fn(
                 *handles = bridge::add_entities_handles(label, entities.clone())?;
                 hold_as_a_group(&entities, handles)?;
                 let there: Vec<EntityType> = bridge::entities(handles)?.into_iter().flatten().collect();
+                lie_where_it_lay(&there, &going);
                 kept.push(Sheet::new((new.shows)(new.told(place, &there)), handles));
             }
             bridge::update_on_imported_layers(label, after)?;

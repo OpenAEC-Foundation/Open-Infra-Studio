@@ -5513,6 +5513,15 @@ fn model_space_is_in_front() -> bool {
     target().and_then(|t| system_variable(&t, "CTAB")).is_none_or(|tab| matches!(tab, HostSettingValue::Text(tab) if tab.eq_ignore_ascii_case("Model")))
 }
 
+pub(crate) fn handles_of_every_import() -> HashSet<Handle> {
+    let just_drawn = STEP_DREW.with(|drawn| drawn.borrow().clone());
+    ImportRecord::all().iter().flat_map(ImportRecord::handles).chain(just_drawn).collect()
+}
+
+pub(crate) fn handles_on_the_sheets() -> HashSet<Handle> {
+    ImportRecord::all().iter().filter(|import| import.source == SHEET_GROUP).flat_map(ImportRecord::handles).collect()
+}
+
 fn drawing_was_empty_before_this_step() -> bool {
     if STEP_REMOVED_WHAT_STOOD.get() {
         return false;

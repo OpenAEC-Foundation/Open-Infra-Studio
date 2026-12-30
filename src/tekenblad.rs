@@ -112,6 +112,10 @@ pub(crate) fn is_a_frame(e: &EntityType) -> bool {
     layer.contains("TEKENBLAD_KADER") || layer.contains("TEKENBLAD_DEELKADER")
 }
 
+pub(crate) fn is_a_coordinate_cross(e: &EntityType) -> bool {
+    e.common().layer.contains("COORDINAATPUNT") && !matches!(e, EntityType::Text(_))
+}
+
 pub(crate) fn column_of(sheet: &[EntityType]) -> Option<SheetColumn> {
     let widest = |layer: &str| {
         let boxes = sheet.iter().filter(|part| part.common().layer.contains(layer)).map(|part| part.as_entity().bounding_box());
@@ -788,14 +792,14 @@ fn coordinate_crosses(s: &mut Sheet, site: &Site, scale: f64, f: f64, ma: &Area)
     for e in labels_x {
         let (x, _) = paper(e, lo[1]);
         if x > ma.x0 + 8.0 && x < ma.x1 - 8.0 {
-            s.text("COORDINAATPUNT", x, ma.y0 + 3.0, &format!("X {e:.0}"), 1.8, false);
+            s.text("COORDINAATPUNT", x, ma.y0 - 3.0, &format!("X {e:.0}"), 1.8, false);
         }
     }
     let mut n = (lo[1] / step).ceil() * step;
     while n <= hi[1] {
         let (_, y) = paper(lo[0], n);
         if y > ma.y0 + 6.0 && y < ma.y1 - 6.0 {
-            s.text("COORDINAATPUNT", ma.x0 + 2.0, y + 2.0, &format!("Y {n:.0}"), 1.8, true);
+            s.text("COORDINAATPUNT", ma.x0 - 8.0, y, &format!("Y {n:.0}"), 1.8, false);
         }
         n += step;
     }

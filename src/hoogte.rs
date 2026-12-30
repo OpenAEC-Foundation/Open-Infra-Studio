@@ -131,6 +131,9 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
+    fn put_first(&mut self, spec: &LayerSpec, e: impl IntoIterator<Item = EntityType>) {
+        self.layers.insert(0, (spec.clone(), e.into_iter().collect()));
+    }
     fn refresh(self, label: &str, group: &str, credit: &str, asked: String, only_labelled: Option<String>, o: &NlcsOptions, area: vector::Rect, position: crs::Position) -> Result<bridge::Refreshed, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
@@ -360,6 +363,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
 
 const TEXT_MM: f64 = 2.5;
 const TITLE_MM: f64 = 3.5;
+const HEADING_MM: f64 = 12.5;
 const ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM: f64 = 5.0;
 const EXAGGERATIONS: [f64; 4] = [1.0, 2.0, 5.0, 10.0];
 
@@ -439,7 +443,6 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     };
 
     let (x0, x1, y0, y1) = (at[0] - head, gx(length), at[1], gy(top));
-    out.put(&frame, vec![emit::paper_under([x0, y0, x1, y1 + 11.5 * k], &frame.name)]);
     out.put(&frame, pl(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame));
     for r in 1..=band_rows {
         let y = y0 + r as f64 * row;
@@ -520,7 +523,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     bridged.iter_mut().for_each(|e| e.common_mut().linetype = GUESSED.into());
     out.put(&ground, bridged);
     let title = format!("{} {name} – {name}'", tr("Lengteprofiel", "Longitudinal profile"));
-    out.put(&frame_t, vec![txt([x0, y1 + 9.0 * k], &title, TITLE_MM, 0.0, &frame_t, true)]);
+    out.put(&frame_t, vec![txt([x0 + TEXT_MM * k, y1 + 8.0 * k], &title, TITLE_MM, 0.0, &frame_t, true)]);
     let sub = format!(
         "{} ({} {} m){} · {} · {} {:.1} m",
         src.model_label(),
@@ -537,7 +540,10 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     );
     let sub = sub.with_decimal_mark();
     let sub = if has_a_gap { format!("{sub} · {}", GroundLine::dashed_says()) } else { sub };
-    out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub, TEXT_MM, 0.0, &frame_t, true)]);
+    out.put(&frame_t, vec![txt([x0 + TEXT_MM * k, y1 + 3.0 * k], &sub, TEXT_MM, 0.0, &frame_t, true)]);
+
+    let heading = [crate::hoeveelheden::heading_width(&title, TITLE_MM, TEXT_MM).max(crate::hoeveelheden::heading_width(&sub, TEXT_MM, TEXT_MM)) * k, HEADING_MM * k];
+    out.put_first(&frame, emit::papers_under([x0, y0, x1, y1], heading, &frame.name));
 
     let aside = out.clear_of_the_others()?;
     let beside_the_map = out.as_a_profile();

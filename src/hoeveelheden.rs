@@ -971,7 +971,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             *only_words.entry(object).or_insert(true) &= matches!(e, EntityType::Text(_) | EntityType::MText(_));
         }
     }
-    let mut rows: BTreeMap<(String, String, String, String), Row> = BTreeMap::new();
+    let mut rows: BTreeMap<(String, String, String), Row> = BTreeMap::new();
     let area = crate::bridge::site().map(|s| s.drawing_rect(f));
     let (mut past_edge, mut on_another) = (0, 0);
     let mut counted = areas::Counted::default();
@@ -992,8 +992,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             _ => looks.status_word(stated),
         }.to_string();
         let rules = rules(kind);
-        let form = s.record.origin.as_ref().map(|origin| origin.form.clone()).unwrap_or_default();
-        let row_key = (layer.to_string(), kind.kind.clone(), status.clone(), form);
+        let row_key = (layer.to_string(), kind.kind.clone(), status.clone());
         let row = rows.entry(row_key.clone()).or_insert_with(|| Row {
             layer: layer.to_string(),
             status,
@@ -1024,20 +1023,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             }
         }
     }
-    Things { rows: named_after_their_source(rows, &kinds), past_edge, on_another, drawn, sources, buildings }
-}
-
-fn named_after_their_source(mut rows: BTreeMap<(String, String, String, String), Row>, kinds: &Kinds) -> Vec<Row> {
-    let mut sources: HashMap<String, HashSet<String>> = HashMap::new();
-    for (_, kind, _, form) in rows.keys() {
-        sources.entry(kind.clone()).or_default().insert(form.clone());
-    }
-    let language = tr("nl", "en");
-    for ((.., form), row) in rows.iter_mut().filter(|((_, kind, ..), _)| sources[kind].len() > 1) {
-        let form = crate::things::copies::form_here(form, kinds).ok().flatten();
-        row.material = form.and_then(|form| form.label.get(language).or_else(|| form.label.get("en")).cloned()).unwrap_or_default();
-    }
-    rows.into_values().collect()
+    Things { rows: rows.into_values().collect(), past_edge, on_another, drawn, sources, buildings }
 }
 
 type Ring = Vec<([f64; 2], f64)>;
@@ -1902,8 +1888,11 @@ const LONGEST_NAME: usize = 60;
 
 pub(crate) fn table_size(title: &str, columns: &[Column], rows: &[Line], letter: f64) -> [f64; 2] {
     let swatches = if rows.iter().any(|row| row.colour.is_some()) { SWATCHES * letter } else { 0.0 };
-    let title = title.chars().count() as f64 * LETTER_WIDTH * larger_text_class(letter) + 2.0 * letter;
-    [(column_widths(columns, rows, letter).iter().sum::<f64>() + swatches).max(title), (rows.len() as f64 + 1.0) * ROW * letter + above(letter)]
+    [(column_widths(columns, rows, letter).iter().sum::<f64>() + swatches).max(heading_width(title, larger_text_class(letter), letter)), (rows.len() as f64 + 1.0) * ROW * letter + above(letter)]
+}
+
+pub(crate) fn heading_width(words: &str, letter: f64, margin: f64) -> f64 {
+    words.chars().count() as f64 * LETTER_WIDTH * letter + 2.0 * margin
 }
 
 pub(crate) fn above(letter: f64) -> f64 {
@@ -1981,9 +1970,10 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
         EntityType::Line(e)
     };
     let across = [0.0, row_h, bottom].map(|y| line(p(0.0, y), p(width, y)));
-    let [covers, _] = table_size(title, columns, rows, letter);
-    let ([left, low], [right, high]) = ([p(0.0, bottom).x, p(0.0, bottom).y], [p(covers, 0.0).x, p(0.0, -above(letter)).y]);
-    let paper = crate::emit::paper_under([left, low, right, high], &lines.name);
+    let covers = width + if rows.iter().any(|row| row.colour.is_some()) { SWATCHES * letter } else { 0.0 };
+    let (low, high) = (p(0.0, bottom), p(covers, 0.0));
+    let heading = [heading_width(title, larger_text_class(letter), letter) * k, above(letter) * k];
+    let papers = crate::emit::papers_under([low.x, low.y, high.x, high.y], heading, &lines.name);
     let swatches = rows.iter().enumerate().filter_map(|(at, row)| Some((at, row.colour?))).map(|(at, colour)| {
         let y = (at as f64 + 1.5) * row_h;
         let ends = [width + 0.2 * SWATCHES * letter, width + 0.95 * SWATCHES * letter].map(|x| p(x, y)).map(|end| [end.x, end.y]);
@@ -1994,7 +1984,7 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
         crate::coloured::make_a_swatch(&mut swatch, colour);
         swatch
     });
-    let g = std::iter::once(paper).chain(across).chain(edges.iter().map(|x| line(p(*x, 0.0), p(*x, bottom)))).chain(swatches).collect();
+    let g = papers.into_iter().chain(across).chain(edges.iter().map(|x| line(p(*x, 0.0), p(*x, bottom)))).chain(swatches).collect();
     vec![(lines.clone(), g), (texts, t)]
 }
 

@@ -1164,7 +1164,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let road_lines = crate::hoeveelheden::RoadLines::of(doc, fr.f, &|_| true);
         for e in doc.model_space_entities() {
             let h = e.common().handle;
-            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) || (things_on && things_ifc::is_thing(e)) {
+            if opt.only.as_ref().is_some_and(|s| !s.contains(&h)) || crate::compare::is_overlay(e) || crate::things::views::make_way::is_paper_under_a_table(e) || (things_on && things_ifc::is_thing(e)) {
                 continue;
             }
             if opt.only.is_none() && crate::civiel::levering::superseded_by(e).is_some() {

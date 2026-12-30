@@ -206,7 +206,12 @@ pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: 
     styled(EntityType::Text(t.into()), layer, 1.0, data)
 }
 
-pub fn paper_under([x0, y0, x1, y1]: [f64; 4], layer: &str) -> EntityType {
+pub fn papers_under(table: [f64; 4], [heading_width, heading_height]: [f64; 2], layer: &str) -> [EntityType; 2] {
+    let [left, _, _, top] = table;
+    [table, [left, top, left + heading_width, top + heading_height]].map(|area| paper_under(area, layer))
+}
+
+fn paper_under([x0, y0, x1, y1]: [f64; 4], layer: &str) -> EntityType {
     let mut paper = on_layer(EntityType::Wipeout(Wipeout::rectangular(Vector3::new(x0, y0, 0.0), x1 - x0, y1 - y0)), layer);
     paper.common_mut().color = PAPER;
     paper

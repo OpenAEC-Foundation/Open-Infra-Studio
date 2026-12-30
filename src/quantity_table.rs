@@ -7,7 +7,7 @@ use crate::beside::{self, Sheet, Shows};
 use crate::bridge;
 use crate::hoeveelheden;
 use crate::lang::{tr, tr_format};
-use crate::things::views::make_way::{hold_as_a_group, tie_together};
+use crate::things::views::make_way::{hold_as_a_group, lie_where_it_lay, tie_together};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Counted {
@@ -46,20 +46,21 @@ impl Table {
         self.layers.iter().flat_map(|(_, drawn)| drawn)
     }
 
-    fn place(self, whole_drawing: bool, makes_way_from: Option<&[EntityType]>) -> Result<Placed, String> {
+    fn place(self, whole_drawing: bool, former: &[EntityType], in_model_space: bool) -> Result<Placed, String> {
         let mut entities = Vec::new();
         for (spec, drawn) in self.layers {
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(drawn);
         }
         tie_together(&mut entities, label());
-        let aside = makes_way_from.map(|former| beside::clear_of_the_others(former, &entities)).transpose()?.flatten();
+        let aside = if in_model_space { beside::clear_of_the_others(former, &entities)? } else { None };
         if let Some(by) = aside {
             entities = beside::moved(entities, by);
         }
         let handles = bridge::add_entities_handles(label(), entities.clone())?;
         hold_as_a_group(&entities, &handles)?;
         let there: Vec<EntityType> = bridge::entities(&handles)?.into_iter().flatten().collect();
+        lie_where_it_lay(&there, former);
         let counted = Counted { whole_drawing, as_drawn: look(&there), said_to_lag_behind: false, left_out: self.left_out };
         Ok(Placed { sheet: Sheet::new(Shows::Quantities(counted), &handles), aside: aside.is_some() })
     }
@@ -75,7 +76,7 @@ pub(crate) fn place(at: [f64; 2]) -> Result<String, String> {
         return Err(format!("{}.{left_out}", tr("geen objecten of elementen op NLCS-lagen", "no objects and nothing on NLCS layers")).trim_end_matches('.').into());
     }
     let aside = bridge::with_import_undo(label(), || {
-        let Placed { sheet, aside } = table.place(whole_drawing, Some(&[]))?;
+        let Placed { sheet, aside } = table.place(whole_drawing, &[], true)?;
         beside::placed(sheet).map(|()| aside)
     })?;
     let moved = if aside { format!(" {}", beside::told_that_it_moved()) } else { String::new() };
@@ -165,12 +166,12 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
     let space = there[0].common().owner_handle;
     let block = doc.block_records.iter().find(|b| b.handle == space);
     let placed = match block {
-        Some(b) if b.name.eq_ignore_ascii_case("*Model_Space") => now.place(true, Some(there))?,
+        Some(b) if b.name.eq_ignore_ascii_case("*Model_Space") => now.place(true, there, true)?,
         _ => {
             let Some(ObjectType::Layout(layout)) = block.and_then(|b| doc.objects.get(&b.layout)) else {
                 return Err(tr("de plaats van de staat is onbekend", "could not find the layout of the bill").into());
             };
-            bridge::on_layout(&layout.name, || now.place(true, None))?
+            bridge::on_layout(&layout.name, || now.place(true, there, false))?
         }
     };
     bridge::remove_drawn(label(), &former)?;
