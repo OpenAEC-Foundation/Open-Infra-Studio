@@ -29,8 +29,12 @@ pub fn selected(form: &Form) -> Option<Place> {
 }
 
 pub fn modified(place: &Place) -> Option<u128> {
-    let time = place.open().ok()?.metadata().ok()?.modified().ok()?;
-    Some(time.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
+    let time = |file: &Place| file.open().ok()?.metadata().ok()?.modified().ok();
+    let shapes = time(place)?;
+    let table = super::techniques::file::companion(&place.name(), "dbf")
+        .and_then(|name| place.companion(Path::new(&name).extension()?).ok());
+    let latest = table.as_ref().and_then(time).map_or(shapes, |dbf| shapes.max(dbf));
+    Some(latest.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
 }
 
 pub fn said(form: &Form) -> Option<String> {
@@ -230,12 +234,20 @@ impl Choice {
             }
             Place::beside(folder, file.file_name()?.to_str()?).ok()
         };
-        if let Some(relative) = &self.relative {
-            return beside(&here.ancestors().nth(relative.up)?.join(&relative.down));
+        if let Some(folder) = self.relative.as_ref().and_then(|relative| Some(here.ancestors().nth(relative.up)?.join(&relative.down))) {
+            if Some(folder.as_path()) == file.parent() {
+                return None;
+            }
+            if let Some(other) = beside(&folder) {
+                return Some(other);
+            }
         }
         let parent = file.parent()?;
         let source = parent.canonicalize().unwrap_or_else(|_| parent.to_owned());
         for parent in here.ancestors().take_while(|p| !source.starts_with(p)) {
+            if let Some(other) = beside(&parent.join("data")) {
+                return Some(other);
+            }
             for root in source.ancestors() {
                 if let Some(other) = beside(&parent.join(source.strip_prefix(root).ok()?)) {
                     return Some(other);
@@ -258,28 +270,36 @@ fn choose(reader: &Reader, name: &str, place: Place, pointed: bool) -> Result<Op
     let folder = drawing_folder();
     choice.relative = folder.as_deref().and_then(|here| Relative::to(here, choice.place.path()));
     choice.file_id = choice.place.id();
+    if pointed && folder.as_deref().and_then(|here| choice.other_file(here)).is_some() {
+        choice.joined_in = folder.clone();
+    }
     let fresh = choice.written()?;
-    let outside = pointed && folder.is_some() && choice.relative.as_ref().is_none_or(|path| path.up > 0);
     choice.joined_in = folder.clone();
     let joined = choice.written()?;
     let location = |mark| choice.location(folder.as_deref()?, mark);
     let key = |mark| format!("{}:file:{mark}", reader.key());
     let current = mark_of(digest);
+    let mark = Uuid::new_v4();
+    let address = location(mark);
+    let outside = pointed && folder.is_some() && (address.is_none() || choice.relative.as_ref().is_some_and(|path| path.up > 0));
     let mut record = None;
     CHOICES.change(|all| {
+        let confirmed = |id| all.get(&key(id)).and_then(|old| serde_json::from_value::<Choice>(old.clone()).ok())
+            .is_some_and(|old| old.place.path() == choice.place.path());
+        if let Some(current) = current.as_ref().filter(|current| confirmed(current.id)) {
+            all.insert(key(current.id), joined);
+            return;
+        }
         let unknown = current.filter(|mark| !all.contains_key(&key(mark.id)));
         if let Some(mark) = &unknown {
             let same_location = mark.location.is_some() && mark.location == location(mark.id);
-            let confirmed = |id| all.get(&key(id)).and_then(|old| serde_json::from_value::<Choice>(old.clone()).ok())
-                .is_some_and(|old| old.place.path() == choice.place.path());
             if same_location || (outside && mark.previous.iter().copied().any(confirmed)) {
                 all.insert(key(mark.id), joined);
                 return;
             }
         }
-        let mark = Uuid::new_v4();
         let mut entries = vec![XRecordEntry::string(1, mark.to_string())];
-        entries.extend(location(mark).map(|location| XRecordEntry::string(1, location)));
+        entries.extend(address.map(|location| XRecordEntry::string(1, location)));
         if let Some(old) = unknown.filter(|_| outside) {
             let previous = std::iter::once(old.id).chain(old.previous).take(MAX_PREVIOUS_MARKS);
             entries.extend(previous.map(|id| XRecordEntry::string(2, id.to_string())));

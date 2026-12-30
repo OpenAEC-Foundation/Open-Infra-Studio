@@ -254,7 +254,7 @@ fn fault(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn companion(shapefile: &str, ending: &str) -> Option<String> {
+pub(in crate::sources) fn companion(shapefile: &str, ending: &str) -> Option<String> {
     let path = &shapefile[..shapefile.find(['?', '#']).unwrap_or(shapefile.len())];
     let (stem, written) = path.rsplit_once('.').filter(|(_, written)| written.eq_ignore_ascii_case("shp"))?;
     let ending = if written == "SHP" { ending.to_ascii_uppercase() } else { ending.to_owned() };
