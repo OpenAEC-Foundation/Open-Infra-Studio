@@ -124,7 +124,7 @@ impl TileGrid {
         let (at, limited) = fitting_level(&levels, resolution / pitch, max_tiles);
         let (level, range) = levels[at];
         let tiles = range.available.count();
-        Ok(TilePlan { pitch: level.resolution * pitch, tiles, pixels: tiles * u64::from(level.tile[0]) * u64::from(level.tile[1]), limited })
+        Ok(TilePlan { pitch: level.resolution * pitch, canvas_tiles: range.extent.count(), tiles, pixels: tiles * u64::from(level.tile[0]) * u64::from(level.tile[1]), limited })
     }
 }
 
@@ -151,13 +151,14 @@ pub fn finest_here(caller: &Caller, grid: &TileGrid, site: &Site) -> Result<f64,
 
 fn fitting_level(levels: &[(&Level, TileWindow)], resolution: f64, max_tiles: u32) -> (usize, bool) {
     let wanted = levels.iter().position(|(l, _)| l.resolution <= resolution * 1.001).unwrap_or(levels.len() - 1);
-    let fits = |i: &usize| levels[*i].1.available.count() <= u64::from(max_tiles);
+    let fits = |i: &usize| levels[*i].1.extent.count() <= u64::from(max_tiles);
     let fitting = (0..=wanted).rev().find(fits).unwrap_or(0);
     (fitting, fitting < wanted)
 }
 
 pub struct TilePlan {
     pub pitch: f64,
+    pub canvas_tiles: u64,
     pub tiles: u64,
     pub pixels: u64,
     pub limited: bool,
@@ -221,21 +222,22 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
             Err(Stop::Refused(e)) => return best.map(|(_, result)| result).ok_or(e),
         }
         let bbox = level.bbox(&range);
-        let covered = coverage(canvas.dimensions(), bbox, b, |x, y| match grid.blank_is_missing {
+        let in_grid = coverage(canvas.dimensions(), bbox, b, |x, y| match grid.blank_is_missing {
             true => canvas.get_pixel(x, y)[3] > 0,
             false => delivered[(y / level.tile[1] * nx + x / level.tile[0]) as usize],
         });
+        let covered = in_grid * grid_share(bbox, b);
         let tiled = Tiled { canvas, crs: grid.crs.clone(), bbox, pixel: level.resolution, covered, lacking: i < fitting, broke: broke.clone() };
-        if covered >= 1.0 {
+        if in_grid >= 1.0 {
             return Ok(tiled);
         }
         let better = match best.as_ref() {
-            Some((share, _)) => covered > share + 0.01,
-            None => covered > 0.0,
+            Some((share, _)) => in_grid > share + 0.01,
+            None => in_grid > 0.0,
         };
         if better {
             first = first.min(level.resolution);
-            best = Some((covered, tiled));
+            best = Some((in_grid, tiled));
         }
         if i == 0 {
             break;
@@ -247,6 +249,14 @@ pub fn fetch(caller: &Caller, placement: &Placement, site: &Site, grid: TileGrid
         Some((_, result)) => Ok(Tiled { broke, ..result }),
         None => Err(tr("De tegeldienst heeft geen tegels voor dit gebied.", "The tile service has no tiles for this area.").into()),
     }
+}
+
+fn grid_share(bbox: [f64; 4], area: [f64; 4]) -> f64 {
+    let fraction = |lo: usize, hi: usize| {
+        let span = area[hi] - area[lo];
+        if span > 0.0 { (area[hi].min(bbox[hi]) - area[lo].max(bbox[lo])).max(0.0) / span } else { 1.0 }
+    };
+    fraction(0, 2) * fraction(1, 3)
 }
 
 fn coverage((w, h): (u32, u32), bbox: [f64; 4], area: [f64; 4], filled: impl Fn(u32, u32) -> bool) -> f64 {
