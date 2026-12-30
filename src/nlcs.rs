@@ -86,7 +86,7 @@ pub fn parse_layer(name: &str) -> Result<LayerName, String> {
     if group_name(group).is_empty() {
         return Err(crate::lang::tr_format!("hoofdgroep '{group}' bestaat niet", "main group '{group}' does not exist"));
     }
-    let element = parts[parts.len() - 1].to_string();
+    let element = element_code(parts[parts.len() - 1]).to_string();
     let object = parts[3..parts.len() - 1].join("-");
     Ok(LayerName { status, discipline: discipline.into(), group: group.into(), object, element })
 }
@@ -106,8 +106,15 @@ pub fn is_sheet_layer(name: &str) -> bool {
     matches!(discipline, "AL" | "ZZ") || group == "AL" || (group == "ZZ" && !boundary)
 }
 
+pub(crate) fn element_code(element: &str) -> &str {
+    match element {
+        "T18" | "T25" | "T30" | "T35" | "T50" | "T70" => "T",
+        _ => element,
+    }
+}
+
 fn is_label(parts: &[&str]) -> bool {
-    parts.len() >= 5 && ANNOTATION_ELEMENTS.contains(&parts[parts.len() - 1])
+    parts.len() >= 5 && ANNOTATION_ELEMENTS.contains(&element_code(parts[parts.len() - 1]))
 }
 
 pub fn is_klic_detail(layer: &str, data: &BTreeMap<String, String>) -> bool {
@@ -398,6 +405,7 @@ struct BgtRule {
     criteria: Vec<String>,
     nlcs_object: u32,
     symbol: Option<u32>,
+    block: Option<&'static str>,
 }
 
 fn bgt_rules() -> &'static Vec<BgtRule> {
@@ -415,10 +423,25 @@ fn bgt_rules() -> &'static Vec<BgtRule> {
                     criteria: c[1..13].iter().map(|v| norm(v)).filter(|v| !v.is_empty()).collect(),
                     nlcs_object: c[13].parse().ok()?,
                     symbol: c[14].parse().ok().filter(|s: &u32| *s > 0),
+                    block: c.get(16).copied().filter(|name| !name.is_empty() && *name != "-"),
                 })
             })
             .collect()
     })
+}
+
+pub(crate) fn bgt_block(symbol: u32) -> Option<&'static str> {
+    bgt_rules().iter().find(|r| r.symbol == Some(symbol))?.block
+}
+
+pub(crate) fn bgt_symbol_label(block: &str) -> Option<String> {
+    let rule = bgt_rules().iter().find(|r| r.block == Some(block))?;
+    Some(humanize(rule.criteria.last().unwrap_or(&rule.object)))
+}
+
+pub(crate) fn is_bgt_block(name: &str) -> bool {
+    static BLOCKS: OnceLock<std::collections::HashSet<&str>> = OnceLock::new();
+    BLOCKS.get_or_init(|| bgt_rules().iter().filter_map(|r| r.block).collect()).contains(name)
 }
 
 fn norm(v: &str) -> String {

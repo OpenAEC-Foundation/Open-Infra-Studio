@@ -191,6 +191,11 @@ pub(crate) fn marker(p: XY, layer: &str, radius: f64, data: Option<&ExtendedData
     styled(EntityType::Circle(Circle::from_center_radius(Vector3::new(p[0], p[1], 0.0), radius)), layer, 1.0, data)
 }
 
+pub(crate) fn symbol(at: XY, block: &str, scale: f64, layer: &str, data: Option<&ExtendedDataRecord>) -> EntityType {
+    let insert = ocs_plugin_api::host::codec::entities::Insert::new(block, Vector3::new(at[0], at[1], 0.0)).with_scale(scale, scale, scale);
+    styled(EntityType::Insert(insert.into()), layer, 1.0, data)
+}
+
 pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: Option<&ExtendedDataRecord>) -> EntityType {
     let p = Vector3::new(at[0], at[1], 0.0);
     let mut t = Text::with_value(value.to_string(), p).with_height(height);

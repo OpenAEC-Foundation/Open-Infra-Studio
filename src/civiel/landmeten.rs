@@ -962,7 +962,6 @@ fn symbol_block(name: &str) -> (String, String) {
 
 pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
     use ocs_plugin_api::host::codec::{Circle, Color, LineWeight, LwPolyline, Vector2, Vector3};
-    use ocs_plugin_api::host::TableOperation;
     let (shape, block) = symbol_block(name);
     if !crate::bridge::block_exists(&block) {
         let description = t!("Open Infra meetsymbool {shape} (papiermillimeters)", "Open Infra survey symbol {shape} (paper millimetres)");
@@ -987,9 +986,7 @@ pub(crate) fn ensure_symbol(name: &str) -> Result<String, String> {
                 e
             })
             .collect();
-        let handles = crate::bridge::add_entities_handles(&format!("Open Infra: {block}"), geometry)?;
-        crate::bridge::change_table(TableOperation::BlockCreate { name: block.clone(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
-        crate::bridge::change_table(TableOperation::BlockModify { name: block.clone(), description: None, explodable: None, scale_uniformly: Some(true) })?;
+        crate::bridge::create_symbol(&block, description, geometry)?;
     }
     Ok(block)
 }
