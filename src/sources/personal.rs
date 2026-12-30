@@ -5,7 +5,7 @@ use super::form::{self, AnswerChoice, Delivery, Form, Question, StatusSource};
 use super::forms::question;
 use super::{draft, meaning};
 use crate::lang::tr;
-use crate::things::kinds::Quantity;
+use crate::things::kinds::{Quantity, ValueType};
 use crate::things::record::Status;
 use crate::things::units::Unit;
 
@@ -152,9 +152,13 @@ fn levels(form: &mut Form, unit: bool, datum: bool) {
             let source = m.properties.get(name)?;
             Some(source.from.as_deref().unwrap_or("Z"))
         };
-        let fields = form.questions.iter().filter_map(level).collect::<Vec<_>>();
+        let fields = form.questions.iter().filter_map(|q| {
+            let field = level(q)?;
+            let caption = q.seen.iter().find(|e| e.at == "sample").map_or(field, |e| e.says.as_str());
+            Some((field, caption))
+        }).collect::<Vec<_>>();
         if fields.len() < 2 { continue; }
-        let names = fields.join(", ");
+        let names = fields.iter().map(|(_, caption)| *caption).collect::<Vec<_>>().join(", ");
         let mut common = if part == "unit" {
             unit_question("levels", &names, Some(Quantity::Elevation), &[], true)
         } else {
@@ -162,7 +166,7 @@ fn levels(form: &mut Form, unit: bool, datum: bool) {
             q.choices.push(choice("unknown", tr("Weet ik niet, zonder hoogtepeil", "I don't know, no height reference")));
             q
         };
-        for field in fields {
+        for (field, _) in fields {
             if let Some((_, notice)) = form.draft_columns.get(field).and_then(|f| f.isolated.as_ref()) {
                 common.ask.push_str(&format!(" {field} · {notice} {}", tr("Kies per kolom om een leegcode op te geven.", "Choose different for each to specify an empty value.")));
             }
@@ -402,24 +406,31 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
         let kind = m.kind.as_deref().and_then(|id| form.kinds.get(id));
         for (name, source) in &m.properties {
             let Some(field) = source.from.as_deref().or(source.geometry.map(|_| "Z")).or(source.band.map(|_| tr("hoogteband", "height band"))) else { continue };
+            let property = kind.and_then(|k| k.property(name));
+            let column = source.from.as_ref().and_then(|f| form.draft_columns.get(f));
             let title = kind.map_or_else(|| name.clone(), |kind| draft::property_name(kind, name));
             let mut line = format!("{title} ← {field}");
-            if source.unit.is_none() && kind.and_then(|k| k.property(name)).is_some_and(|p| p.quantity.is_some()) {
+            if source.unit.is_none() && property.is_some_and(|p| p.quantity.is_some()) {
                 line.push_str(tr(" (eenheid nog onbekend)", " (unit not yet known)"));
             }
             if let Some(unit) = &source.unit { line.push_str(&format!(" ({unit})")); }
             if let Some(datum) = &source.datum { line.push_str(&format!(" {datum}")); }
-            else if source.band.is_some() || kind.and_then(|k| k.property(name)).is_some_and(|p| p.quantity == Some(Quantity::Elevation)) {
+            else if source.band.is_some() || property.is_some_and(|p| p.quantity == Some(Quantity::Elevation)) {
                 line.push_str(tr(" · zonder hoogtepeil", " · without height reference"));
             }
+            if property.is_some_and(|p| p.value_type() == ValueType::Number) {
+                if let Some(range) = column.and_then(form::DraftColumn::sample_range) {
+                    line.push_str(&format!(" · {range}"));
+                }
+            }
             for (word, term) in &source.map {
-                let label = kind.and_then(|k| k.property(name)).map_or_else(|| term.clone(), |p| draft::term_name(p, term));
+                let label = property.map_or_else(|| term.clone(), |p| draft::term_name(p, term));
                 line.push_str(&format!(" · {word} = {label}"));
             }
             for value in source.missing.iter().filter_map(|m| m.marker()).filter_map(meaning::text) {
                 line.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
             }
-            if let Some((value, notice)) = form.draft_columns.get(field).and_then(|f| f.isolated.as_ref()) {
+            if let Some((value, notice)) = column.and_then(|f| f.isolated.as_ref()) {
                 let pending = form.questions.iter().any(|q| q.claim == format!("properties.{name}.datum") || q.claim == format!("properties.{name}.unit"));
                 if !pending && !source.missing.iter().flat_map(|m| m.marker()).filter_map(meaning::number).any(|v| v as f32 == *value) {
                     line.push_str(&format!(" · {notice} {} >GIS_FORM_SAVE FORM={} QUESTION=\"properties.{name}.missing.{value}\" ANSWER=yes",

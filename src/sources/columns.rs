@@ -305,8 +305,30 @@ fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, Strin
     None
 }
 
+impl form::DraftColumn {
+    pub(super) fn sample_range(&self) -> Option<String> {
+        let [mut lo, mut hi] = self.range?;
+        for &(value, _) in &self.markers {
+            lo = lo.min(value);
+            hi = hi.max(value);
+        }
+        Some(if lo == hi {
+            format!("{} {lo}", tr("Alleen", "Only"))
+        } else {
+            format!("{} {lo} … {hi}", tr("Bereik", "Range"))
+        })
+    }
+}
+
 fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form::DraftColumn) {
     let claim = format!("properties.{name}");
+    if let Some(range) = info.sample_range() {
+        answer.label.push_str(&format!(" · {range}"));
+        for q in &mut answer.then {
+            q.ask.push_str(&format!(" · {range}."));
+            q.seen.push(form::Evidence::words(format!("{field} ({range})"), "sample"));
+        }
+    }
     let datum = answer.then.iter().position(|q| q.claim.ends_with(".datum"));
     if let Some((value, notice)) = &info.isolated {
         if let Some(i) = datum.or_else(|| answer.then.iter().position(|q| q.claim.ends_with(".unit"))) {
@@ -398,6 +420,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
             let (name, candidate) = matches.remove(0);
             by_property.entry(name.clone()).or_default().push(candidate);
         } else {
+            let numeric = matches.iter().any(|(name, _)| kind.property(name).is_some_and(|p| p.value_type() == ValueType::Number));
             let choices = matches.into_iter().map(|(name, mut c)| {
                 c.answer.value = format!("property:{name}");
                 c.answer.label = draft::property_name(kind, name);
@@ -405,7 +428,8 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
             }).collect();
             let id = if geometry { "geometry.z".to_owned() } else { format!("column.{}", f.name) };
             let field = &f.name;
-            let text = tr("Wat geeft «{}» aan?", "What does «{}» represent?").replace("{}", field);
+            let mut text = tr("Wat geeft «{}» aan?", "What does «{}» represent?").replace("{}", field);
+            if let Some(range) = info.sample_range().filter(|_| numeric) { text.push_str(&format!(" {range}.")); }
             questions.push(ask(id, text, optional(choices)));
         }
     }
