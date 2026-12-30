@@ -244,7 +244,7 @@ fn projected([x, y]: [f64; 2], system: &str) -> Option<Hit> {
     Some(hit)
 }
 
-fn coordinates(q: &str, system: &str) -> Option<Vec<Hit>> {
+fn lookup(q: &str, system: &str, addresses: impl FnOnce(&str) -> Result<Vec<Hit>, String>) -> Result<Vec<Hit>, String> {
     use Axis::*;
     let text = q.trim().to_ascii_lowercase().replace(['º', '˚'], "°").replace(['′', '’', '‘'], "'").replace(['″', '”', '“'], "\"").replace("''", "\"");
     let rd = text.strip_prefix("rd").filter(|s| !s.starts_with(char::is_alphabetic));
@@ -253,7 +253,7 @@ fn coordinates(q: &str, system: &str) -> Option<Vec<Hit>> {
     let mut labels = input.split(|c: char| !c.is_alphabetic());
     if !input.contains(separator) || !input.contains(|c: char| c.is_ascii_digit())
         || labels.any(|w| !matches!(w, "" | "x" | "y" | "lat" | "lon" | "n" | "s" | "z" | "e" | "o" | "w")) {
-        return None;
+        return addresses(q);
     }
     let mut hits = Vec::new();
     let mut add = |hit: Hit| {
@@ -265,7 +265,7 @@ fn coordinates(q: &str, system: &str) -> Option<Vec<Hit>> {
         if grouped && !input.contains('.') {
             continue;
         }
-        for (i, sep) in input.match_indices(separator) {
+        for (i, sep) in input.rmatch_indices(separator) {
             let Some((first, a)) = component(&input[..i], grouped) else { continue };
             let Some((second, b)) = component(&input[i + sep.len()..], grouped) else { continue };
             let orders = [([a, b], first, second), ([b, a], second, first)];
@@ -293,28 +293,31 @@ fn coordinates(q: &str, system: &str) -> Option<Vec<Hit>> {
             }
         }
     }
-    if hits.is_empty() {
-        let road = text.strip_prefix(['n', 'e', 's', 'w', 'o', 'z']);
-        if road.is_some_and(|s| s.chars().all(|c| c.is_ascii_digit() || c.is_whitespace())) {
-            return None;
-        }
+    let road = text.strip_prefix(['n', 'e', 's', 'w', 'o', 'z']);
+    if road.is_some_and(|s| s.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | ','))) {
+        let mut places = match addresses(q) {
+            Err(_) if !hits.is_empty() => return Ok(hits),
+            result => result?,
+        };
+        places.extend(hits);
+        return Ok(places);
     }
-    Some(hits)
+    Ok(hits)
 }
 
 pub fn suggest(q: &str, system: &str) -> Result<Vec<Hit>, String> {
-    if let Some(hits) = coordinates(q, system) {
-        return Ok(hits);
-    }
-    let mut hits = pdok(q, 10)?;
-    rank(&mut hits, q);
-    Ok(tidy(relevant(hits, q), 8, q))
+    lookup(q, system, |q| {
+        let mut hits = pdok(q, 10)?;
+        rank(&mut hits, q);
+        Ok(tidy(relevant(hits, q), 8, q))
+    })
 }
 
 pub fn search(q: &str, system: &str) -> Result<Vec<Hit>, String> {
-    if let Some(hits) = coordinates(q, system) {
-        return Ok(hits);
-    }
+    lookup(q, system, addresses)
+}
+
+fn addresses(q: &str) -> Result<Vec<Hit>, String> {
     let (nl, world) = std::thread::scope(|s| {
         let a = s.spawn(|| pdok(q, 8));
         let b = s.spawn(|| nominatim(q));
@@ -453,10 +456,6 @@ mod tests {
         let rd = &search("104885 425320", "EPSG:28992").unwrap()[0];
         assert!((rd.lat - 51.8143).abs() < 0.001 && (rd.lon - 4.6604).abs() < 0.001, "{rd:?}");
         assert_eq!(rd.kind, "coördinaat");
-        assert!(coordinates("Dordrecht", "EPSG:28992").is_none());
-        assert!(coordinates("10001", "EPSG:3857").is_none());
-        assert!(coordinates("N 201", "EPSG:28992").is_none());
-        assert!(coordinates("N 201 12", "EPSG:28992").is_none());
         let rd_in_another_grid = search("RD 104.885,00; 425.320,00", "EPSG:3857").unwrap();
         assert_eq!(rd_in_another_grid.len(), 1);
         assert_eq!(rd_in_another_grid[0].projected, rd.projected);
@@ -466,6 +465,19 @@ mod tests {
         let dms = search("4°39′36″E 51°48′50.4″N", "EPSG:3857").unwrap();
         assert_eq!(dms.len(), 1);
         assert!((dms[0].lat - h.lat).abs() < 1e-10 && (dms[0].lon - h.lon).abs() < 1e-10);
+    }
+
+    #[test]
+    fn a_road_with_a_hectometre_is_also_found_when_it_looks_like_coordinates() {
+        let road = |q: &str| Ok(vec![Hit::new(q.into(), String::new(), "weg", 5.8, 52.3, "PDOK", "nl")]);
+        for q in ["Dordrecht", "10001", "N 201", "N201 12,5"] {
+            let hits = lookup(q, "EPSG:28992", road).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].source, "PDOK");
+        }
+        let hits = lookup("N50 12.3", "EPSG:28992", road).unwrap();
+        assert_eq!(hits[0].source, "PDOK");
+        assert_eq!((hits[1].lat, hits[1].lon), (50.0, 12.3));
     }
 
     #[test]
