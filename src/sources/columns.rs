@@ -520,7 +520,13 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     let mut seen = BTreeSet::new();
     let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
     if !geometry && values.iter().filter(|v| sensitive_text(v)).count() * 2 > values.len() {
-        return (form::DraftColumn { sensitive: true, ..Default::default() }, values, false);
+        let heading = tokens(&f.name);
+        let classes = values.len() > 1 && values.iter().all(|v| v.split_once(' ').is_some_and(|(word, code)| {
+            code.len() == 1 && code.starts_with(char::is_uppercase) && heading.contains(&word.to_lowercase())
+        }));
+        if !classes {
+            return (form::DraftColumn { sensitive: true, text_only: true, ..Default::default() }, values, false);
+        }
     }
     let numbers = if padded_codes(&values) { Vec::new() } else {
         all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>()
@@ -538,7 +544,7 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     let empty = values.iter().all(|v| meaning::says_unknown(v));
     let constant = numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]);
     let info = form::DraftColumn {
-        number: None, alias: f.alias.clone(), private: false, multiple: false, sensitive: false, examples: samples(&values), codes, labels, markers, range, isolated,
+        number: None, alias: f.alias.clone(), private: false, multiple: false, sensitive: false, text_only: false, examples: samples(&values), codes, labels, markers, range, isolated,
         reason: empty.then(|| tr("geen waarden", "no values").to_string()),
     };
     (info, values, constant)

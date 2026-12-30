@@ -98,10 +98,19 @@ fn properties(form: &Form, field: &str, info: &DraftColumn) -> Option<Question> 
     let kind = form.kinds.get(m.kind.as_deref()?)?;
     let mut choices = Vec::new();
     let values = &info.examples;
-    if values.is_empty() || columns::coordinate(&tokens(field), values) { return None; }
+    if !info.selectable(field) || !info.text_only && (values.is_empty() || columns::coordinate(&tokens(field), values)) { return None; }
     let dates = values.iter().all(|v| v.len() >= 8 && crate::things::moment::iso(v).is_some());
     for (name, p) in &kind.properties {
         if m.properties.contains_key(name) { continue; }
+        if info.text_only {
+            if p.value_type() == ValueType::Text && name != "number" && !name.ends_with("_year") && !p.tells_a_date() {
+                let mut option = choice(format!("property:{name}"), draft::property_name(kind, name));
+                option.source = Some(Box::new(super::form::PropertySource { from: Some(field.into()), ..Default::default() }));
+                option.samples.push(columns::caution().into());
+                choices.push(option);
+            }
+            continue;
+        }
         if dates && !p.tells_a_date() && !name.ends_with("_year") && p.value_type() != ValueType::Date { continue; }
         let fits = match p.value_type() {
             ValueType::Number => info.range.is_some() && columns::measures(p, values, None),

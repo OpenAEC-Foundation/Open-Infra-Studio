@@ -1436,6 +1436,8 @@ pub struct DraftColumn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[serde(alias = "choose_separately")]
     pub sensitive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
