@@ -1,0 +1,188 @@
+use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+
+use super::{bounds, terrein::{area_centroid, Plane, Tin, VertexJoin}, tr, P3, XY};
+use crate::gis::vector::{segment_distance, Rect};
+
+pub(super) struct Boundary {
+    ring: Vec<XY>,
+    bottom: f64,
+    step: f64,
+    rows: Vec<Vec<usize>>,
+    margin: f64,
+    precision: f64,
+    pub area: f64,
+}
+
+fn xy(p: P3) -> XY {
+    [p[0], p[1]]
+}
+
+fn cross(a: XY, b: XY, p: XY) -> f64 {
+    (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+}
+
+fn invalid() -> String {
+    tr("GEBIED: kies een gesloten omtrek die zichzelf niet snijdt", "GEBIED: choose a closed outline that does not cross itself").into()
+}
+
+impl Boundary {
+    pub fn new(mut ring: Vec<XY>, margin: f64, units: f64) -> Result<Self, String> {
+        ring.dedup();
+        if ring.first() == ring.last() {
+            ring.pop();
+        }
+        let area = area_centroid(&ring).0.abs();
+        if !area.is_finite() || area == 0.0 {
+            return Err(invalid());
+        }
+        let [_, bottom, _, top] = bounds(&ring);
+        let count = ring.len().min(512);
+        let step = (top - bottom) / count as f64;
+        let mut outline = Self { ring, bottom, step, rows: vec![Vec::new(); count], margin, precision: 1e-8 * units, area };
+        let n = outline.ring.len();
+        for i in 0..n {
+            let [a, b] = outline.edge(i);
+            let rect = bounds(&[a, b]);
+            for (j, [c, d]) in outline.overlapping(rect) {
+                if j + 1 == i || (i + 1) % n == j {
+                    continue;
+                }
+                if cross(a, b, c) * cross(a, b, d) <= 0.0 && cross(c, d, a) * cross(c, d, b) <= 0.0 {
+                    return Err(invalid());
+                }
+            }
+            for row in outline.row(rect[1])..=outline.row(rect[3]) {
+                outline.rows[row].push(i);
+            }
+        }
+        Ok(outline)
+    }
+
+    fn row(&self, y: f64) -> usize {
+        (((y - self.bottom) / self.step) as usize).min(self.rows.len() - 1)
+    }
+
+    fn edge(&self, i: usize) -> [XY; 2] {
+        [self.ring[i], self.ring[(i + 1) % self.ring.len()]]
+    }
+
+    fn overlapping(&self, [x, y, u, v]: Rect) -> impl Iterator<Item = (usize, [XY; 2])> + '_ {
+        let start = self.row(y);
+        (start..=self.row(v)).flat_map(move |row| {
+            self.rows[row].iter().filter_map(move |&i| {
+                let [a, b] = self.edge(i);
+                let low = a[1].min(b[1]);
+                (a[0].min(b[0]) <= u && a[0].max(b[0]) >= x && low <= v && a[1].max(b[1]) >= y
+                    && (row == start || self.row(low) == row)).then_some((i, [a, b]))
+            })
+        })
+    }
+
+    pub fn includes(&self, p: P3) -> bool {
+        let [x, y] = xy(p);
+        let mut inside = false;
+        for &i in &self.rows[self.row(y)] {
+            let [a, b] = self.edge(i);
+            if y < a[1].min(b[1]) || y > a[1].max(b[1]) || x > a[0].max(b[0]) {
+                continue;
+            }
+            let side = cross(a, b, [x, y]);
+            if side == 0.0 && x >= a[0].min(b[0]) {
+                return true;
+            }
+            if (a[1] > y) != (b[1] > y) && (side > 0.0) == (b[1] > a[1]) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
+    pub fn near(&self, p: P3) -> bool {
+        let [x, y] = xy(p);
+        let m = self.margin;
+        self.overlapping([x - m, y - m, x + m, y + m]).any(|(_, [a, b])| segment_distance([x, y], a, b) <= m)
+    }
+
+    pub fn cut(&self, faces: &[[P3; 3]], limit: usize) -> Result<Option<Tin>, String> {
+        let mut out = Vec::with_capacity(faces.len());
+        for &face in faces {
+            let mut pieces = self.overlapping(bounds(&face.map(xy))).filter_map(|(_, edge)| clip(edge, face, self.precision)).peekable();
+            if pieces.peek().is_none() {
+                if self.includes(centre(face)) {
+                    out.push(face);
+                }
+            } else {
+                self.split(face, pieces, &mut out)?;
+            }
+            if out.len() > limit {
+                return Ok(None);
+            }
+        }
+        Tin::joined(&out, VertexJoin::Micrometre).map(Some).ok_or_else(|| tr("geen terrein binnen de omtrek", "no terrain inside the boundary").into())
+    }
+
+    fn split(&self, face: [P3; 3], pieces: impl Iterator<Item = [P3; 2]>, out: &mut Vec<[P3; 3]>) -> Result<(), String> {
+        let mut mesh = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
+        let mut points = Vec::new();
+        let insert = |mesh: &mut ConstrainedDelaunayTriangulation<Point2<f64>>, points: &mut Vec<P3>, p: P3| {
+            let id = mesh.insert(Point2::new(p[0], p[1])).map_err(|_| invalid())?;
+            if id.index() == points.len() {
+                points.push(p);
+            }
+            Ok::<_, String>(id)
+        };
+        for p in face {
+            insert(&mut mesh, &mut points, p)?;
+        }
+        for [a, b] in pieces {
+            let i = insert(&mut mesh, &mut points, a)?;
+            let j = insert(&mut mesh, &mut points, b)?;
+            if i != j && mesh.try_add_constraint(i, j).is_empty() {
+                return Err(invalid());
+            }
+        }
+        for part in mesh.inner_faces() {
+            let t = part.vertices().map(|v| points[v.index()]);
+            if self.includes(centre(t)) && !(0..3).any(|i| {
+                let (a, b) = (xy(face[i]), xy(face[(i + 1) % 3]));
+                let eps = self.precision * (a[0] - b[0]).hypot(a[1] - b[1]);
+                t.iter().all(|&p| cross(a, b, xy(p)).abs() <= eps)
+            }) {
+                out.push(t);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn centre([a, b, c]: [P3; 3]) -> P3 {
+    [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, 0.0]
+}
+
+fn clip([a, b]: [XY; 2], face: [P3; 3], precision: f64) -> Option<[P3; 2]> {
+    let plane = Plane::of(face);
+    let mut ends = [[a[0], a[1], plane.z(a)], [b[0], b[1], plane.z(b)]];
+    let mut range = [0.0, 1.0];
+    for i in 0..3 {
+        let (p, q, r) = (face[i], face[(i + 1) % 3], face[(i + 2) % 3]);
+        let (p, q) = if p < q { (p, q) } else { (q, p) };
+        let sign = cross(xy(p), xy(q), xy(r)).signum();
+        let (u, v) = (sign * cross(xy(p), xy(q), a), sign * cross(xy(p), xy(q), b));
+        if u <= 0.0 && v <= 0.0 {
+            return None;
+        }
+        if u > 0.0 && v > 0.0 {
+            continue;
+        }
+        let t = u / (u - v);
+        let j = usize::from(v <= 0.0);
+        if (j == 0 && t >= range[0]) || (j == 1 && t <= range[1]) {
+            range[j] = t;
+            let (s, e) = (cross(a, b, xy(p)), cross(a, b, xy(q)));
+            let f = (s / (s - e)).clamp(0.0, 1.0);
+            let length = (p[0] - q[0]).hypot(p[1] - q[1]);
+            ends[j] = if f * length <= precision { p } else if (1.0 - f) * length <= precision { q } else { [0, 1, 2].map(|k| p[k] + f * (q[k] - p[k])) };
+        }
+    }
+    (range[0] < range[1] && xy(ends[0]) != xy(ends[1])).then_some(ends)
+}

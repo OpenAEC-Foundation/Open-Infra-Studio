@@ -144,66 +144,6 @@ impl Tin {
         Ok(Tin::assemble(pts, triangles))
     }
 
-    pub(super) fn footprint(ring: &[XY]) -> Result<Tin, String> {
-        let invalid = || tr("GEBIED: kies een gesloten omtrek die zichzelf niet snijdt", "GEBIED: choose a closed outline that does not cross itself").to_string();
-        let origin = ring.first().ok_or_else(invalid)?;
-        let coords: Vec<_> = ring.iter().flat_map(|p| [p[0] - origin[0], p[1] - origin[1]]).collect();
-        let indices = earcutr::earcut(&coords, &[], 2).map_err(|_| invalid())?;
-        let triangles: Vec<_> = indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
-        let area = area_centroid(ring).0.abs();
-        let covered: f64 = triangles.iter().map(|t| area_centroid(&t.map(|i| ring[i])).0.abs()).sum();
-        if area == 0.0 || (covered - area).abs() > area * 1e-8 {
-            return Err(invalid());
-        }
-        Ok(Self::assemble(ring.iter().map(|p| [p[0], p[1], 0.0]).collect(), triangles))
-    }
-
-    pub(super) fn cut_by(&self, footprint: &Tin, limit: usize) -> Result<Option<Tin>, String> {
-        let mut faces = Vec::new();
-        let mut add = |piece: &[XY], face: usize, _: usize| {
-            let plane = Plane::of(self.corners(face));
-            let at = |p: XY| [p[0], p[1], plane.z(p)];
-            for pair in piece[1..].windows(2) {
-                let t = [piece[0], pair[0], pair[1]].map(at);
-                if area2(t[0], t[1], t[2]) > 0.0 {
-                    faces.push(t);
-                }
-            }
-            faces.len() > limit
-        };
-        let ring = &footprint.points;
-        let convex = (0..ring.len()).all(|i| area2(ring[i], ring[(i + 1) % ring.len()], ring[(i + 2) % ring.len()]) >= 0.0);
-        let full = if convex {
-            let (eps, min_area) = overlay_eps(self, footprint);
-            let inside: Vec<_> = self.points.iter().map(|p| footprint.height([p[0], p[1]]).is_some()).collect();
-            self.triangles.iter().enumerate().any(|(i, t)| {
-                let corners = xy3(self.corners(i));
-                if t.iter().all(|&j| inside[j]) {
-                    return add(&corners, i, 0);
-                }
-                let mut piece = corners.to_vec();
-                for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                    let side = left_of([a[0], a[1]], [b[0], b[1]]);
-                    if corners.iter().any(|&p| side(p) < -eps) {
-                        piece = clip_half(&piece, eps, side);
-                        if piece.len() < 3 {
-                            return false;
-                        }
-                    }
-                }
-                area_centroid(&piece).0 > min_area && add(&piece, i, 0)
-            })
-        } else {
-            any_overlay(self, footprint, add)
-        };
-        if full {
-            return Ok(None);
-        }
-        let mut result = Self::joined(&faces, VertexJoin::Micrometre).ok_or(tr("geen terrein binnen de omtrek", "no terrain inside the boundary"))?;
-        result.reference = self.reference.clone();
-        Ok(Some(result))
-    }
-
     pub(super) fn plan_area(&self) -> f64 {
         self.triangles.iter().map(|t| {
             let [a, b, c] = t.map(|i| self.points[i]);

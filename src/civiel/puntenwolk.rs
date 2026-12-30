@@ -5,6 +5,7 @@ macro_rules! trf {
 }
 pub(crate) use trf;
 
+mod boundary;
 pub mod dunnen;
 pub mod grondfilter;
 
@@ -14,6 +15,7 @@ use std::path::PathBuf;
 
 use ocs_plugin_api::host::codec::EntityType;
 
+use self::boundary::Boundary;
 use self::dunnen::{CellGrid, P3};
 use self::grondfilter::Smrf;
 use super::api::{self, Args};
@@ -392,32 +394,6 @@ fn terrain_ring(e: &EntityType, f: f64, limit: usize) -> Option<Vec<XY>> {
     Some(ring)
 }
 
-struct Boundary {
-    footprint: terrein::Tin,
-    margin: f64,
-}
-
-impl Boundary {
-    fn new(mut ring: Vec<XY>, margin: f64) -> Result<Self, String> {
-        if terrein::area_centroid(&ring).0 < 0.0 {
-            ring.reverse();
-        }
-        Ok(Self { footprint: terrein::Tin::footprint(&ring)?, margin })
-    }
-
-    fn includes(&self, p: P3) -> bool {
-        self.footprint.height([p[0], p[1]]).is_some()
-    }
-
-    fn near(&self, p: P3) -> bool {
-        let xy = [p[0], p[1]];
-        self.footprint.triangles_near(xy.map(|x| x - self.margin), xy.map(|x| x + self.margin)).into_iter().any(|t| {
-            let corners = self.footprint.corners(t).map(|p| [p[0], p[1]]);
-            (0..3).any(|i| crate::gis::vector::segment_distance(xy, corners[i], corners[(i + 1) % 3]) <= self.margin)
-        })
-    }
-}
-
 pub fn crs_source(from: &str) -> &'static str {
     match from {
         "bestand" => tr("bestand", "file"),
@@ -501,7 +477,7 @@ fn ground_points(
             return true;
         }
         read += u64::from(inside);
-        if c == Some(2) {
+        if inside && c == Some(2) {
             class2 += 1;
         }
         grid.add(p, edition, klassen.wanted(c));
@@ -540,7 +516,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
         None => v.cel,
     };
     let margin = v.gat.max(3.0 * cel) * f;
-    let boundary = polygon.map(|ring| Boundary::new(ring, margin)).transpose()?;
+    let boundary = polygon.map(|ring| Boundary::new(ring, margin, f)).transpose()?;
     let read_rect = match (rect, &boundary) {
         (Some([x, y, u, v]), Some(_)) => Some([x - margin, y - margin, u + margin, v + margin]),
         _ => rect,
@@ -554,7 +530,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     let (points, editions): (Vec<P3>, Vec<Option<Edition>>) = g.points.into_iter().unzip();
     bron.use_points_of(editions.into_iter().flatten());
     let inside = points.iter().filter(|&&p| boundary.as_ref().is_none_or(|b| b.includes(p))).count();
-    if points.len() < 3 {
+    if inside < 3 {
         return Err(bron.too_few(trf!(
             "{} {} in het gebied ({}): te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO).",
             "{} {} in the area ({}): too few for a terrain (choose other KLASSEN or KLASSEN=AUTO).",
@@ -566,17 +542,16 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     progress(trf!("Driehoeken kiezen uit {} {}…", "Choosing triangles from {} {}…", points.len(), v.klassen.points(g.filtered)));
     let gap = if v.gat > 0.0 { v.gat.max(3.0 * g.cell) * f } else { 0.0 };
     let limit = v.max_driehoeken;
-    let mut budget = match &boundary {
-        Some(b) => limit.saturating_sub(b.footprint.points.len() + 4 * limit.isqrt()).max(limit / 2),
-        None => limit,
-    };
+    let mut budget = limit;
     let (mut tin, capped, max_error) = loop {
         let t = dunnen::greedy_tin(&points, v.tol * f, budget, gap).map_err(|why| why + &counts)?;
         let faces: Vec<_> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
-        let tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
-        let Some(b) = &boundary else { break (tin, t.capped, t.max_error) };
-        if let Some(cut) = tin.cut_by(&b.footprint, limit).map_err(|why| why + &counts)? {
-            break (cut, t.capped, t.max_error);
+        let Some(b) = &boundary else {
+            let tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
+            break (tin, t.capped, t.max_error);
+        };
+        if let Some(cut) = b.cut(&faces, limit).map_err(|why| why + &counts)? {
+            break (cut, t.capped || budget < limit, t.max_error);
         }
         if budget <= 8 {
             return Err(trf!("De omtrek vergt meer dan {limit} driehoeken. Verhoog MAX of kies een kleiner gebied.", "The boundary needs more than {limit} triangles. Increase MAX or choose a smaller area.") + &counts);
@@ -585,10 +560,13 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     };
     let mut cut = String::new();
     if let Some(b) = &boundary {
-        let wanted = b.footprint.plan_area();
+        let wanted = b.area;
         let covered = tin.plan_area();
         api::note("oppervlakte_m2", covered / (f * f));
         cut.push_str(tr(" Het terrein is langs de omtrek afgeknipt.", " The terrain was cut at the boundary."));
+        if budget < limit {
+            cut.push_str(tr(" Voor de omtrek is het terrein verder uitgedund om binnen MAX te blijven.", " The terrain was thinned further to keep the boundary within MAX."));
+        }
         if points.len() > inside {
             cut.push_str(&trf!(" Aantal steunpunten buiten de omtrek: {}.", " Outside points used for the boundary: {}.", points.len() - inside));
         }
