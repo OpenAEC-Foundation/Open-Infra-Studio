@@ -59,7 +59,7 @@ pub(super) fn refresh(form: &mut Form) {
         if used.contains(field) || !info.selectable(field) || !info.sensitive && info.reason.is_some() && info.examples.is_empty() { continue; }
         let mut option = choice("", field);
         if info.sensitive {
-            option.samples.push(tr("Deze tekst kan namen of telefoonnummers bevatten.", "This text may contain names or phone numbers.").into());
+            option.samples.push(columns::caution().into());
         } else {
             if let Some(why) = &info.reason { option.samples.push(why.clone()); }
             option.samples.extend(info.examples.iter().take(2).cloned());

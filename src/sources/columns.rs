@@ -384,9 +384,9 @@ fn status_choice(field: &Field, values: &[(Json, usize)]) -> AnswerChoice {
     answer
 }
 
-fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) {
+fn status(fields: &[Field], available: &BTreeMap<String, form::DraftColumn>, sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) {
     let mut candidates = Vec::new();
-    for field in fields.iter() {
+    for field in fields.iter().filter(|f| !available.get(&f.name).is_some_and(|info| info.sensitive)) {
         let words = tokens(&format!("{} {}", field.name, field.alias.as_deref().unwrap_or_default()));
         let named = words.iter().any(|w| propose::STATUS_FIELDS.contains(&w.as_str()));
         let values = draft::by_frequency(sample, &field.name, &[]);
@@ -492,6 +492,10 @@ fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form:
     }
 }
 
+pub(super) fn caution() -> &'static str {
+    tr("Deze tekst kan namen of telefoonnummers bevatten.", "This text may contain names or phone numbers.")
+}
+
 fn sensitive_text(value: &str) -> bool {
     let mut words = value.split_whitespace();
     let count = words.clone().count();
@@ -503,6 +507,9 @@ fn sensitive_text(value: &str) -> bool {
 fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (form::DraftColumn, Vec<String>, bool) {
     let mut seen = BTreeSet::new();
     let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
+    if !geometry && values.iter().filter(|v| sensitive_text(v)).count() * 2 > all.len() {
+        return (form::DraftColumn { sensitive: true, ..Default::default() }, values, false);
+    }
     let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
     let markers = crate::gis::terrain::likely_empty(&numbers);
     let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
@@ -549,18 +556,14 @@ fn sensitive_heading(name: &str) -> bool {
 
 pub(super) fn keep_only(field: &Field, sample: &[Json]) -> Option<form::DraftColumn> {
     let values = sample.iter().map(|row| &row["properties"][&field.name]);
-    let mut count = 0;
-    let mut phrases = BTreeSet::new();
-    for text in values.clone().flat_map(|v| v.as_array().map_or_else(|| std::slice::from_ref(v), Vec::as_slice))
-        .filter_map(Json::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-        count += 1;
-        if sensitive_text(text) { phrases.insert(text); }
-    }
     let caution = sensitive_heading(&field.name) || field.alias.as_deref().is_some_and(sensitive_heading);
-    if phrases.len() * 2 > count || caution && values.clone().any(|v| !v.is_null()) {
+    if caution && values.clone().any(|v| !v.is_null()) {
         return Some(form::DraftColumn { sensitive: true, ..Default::default() });
     }
     let multiple = values.filter_map(Json::as_array).find(|v| !v.is_empty())?;
+    if multiple.iter().filter_map(Json::as_str).any(sensitive_text) {
+        return Some(form::DraftColumn { multiple: true, sensitive: true, ..Default::default() });
+    }
     let examples = samples(&multiple.iter().filter_map(meaning::text).collect::<Vec<_>>());
     Some(form::DraftColumn {
         multiple: true, examples,
@@ -696,6 +699,13 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
         }
         let column = Column { field: f, unique: values.len() == sample.len(), values, z: geometry };
         let mut matches: Vec<_> = kind.properties.iter().filter_map(|(name, property)| Some((name, column.candidate(kind, name, property)?))).collect();
+        if info.sensitive {
+            matches.retain(|(name, c)| c.named && kind.property(name).is_some_and(|p| p.value_type() == ValueType::Text));
+            for (_, c) in &mut matches {
+                c.certain = false;
+                c.answer.samples = vec![caution().into()];
+            }
+        }
         if column.values.len() == 1 && all.len() > 1 {
             matches.retain(|(name, _)| !label(kind, name) || !fields.iter().any(|other| other.name.eq_ignore_ascii_case(name) && other.name != f.name));
         }
@@ -761,7 +771,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
         }
     }
     remove_assigned(questions, meaning);
-    status(fields, sample, meaning, questions);
+    status(fields, &available, sample, meaning, questions);
     available.remove(&z.name);
     available
 }
