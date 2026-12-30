@@ -557,6 +557,10 @@ impl Leiding {
         self.bestaand && self.existing_by_status
     }
 
+    fn marked_for_removal(&self) -> bool {
+        self.layer_status == Some(nlcs::Status::V)
+    }
+
     fn keeps_its_inverts(&self) -> bool {
         self.bestaand || self.stelsel.flows_under_pressure() && self.bobs().is_some()
     }
@@ -959,9 +963,14 @@ impl Net {
             || self.leidingen.iter().enumerate().any(|(i, l)| !l.keeps_its_inverts() && l.grond_onvolledig && self.given_levels(i).iter().any(Option::is_none))
     }
 
+    fn fixed_start(&self, i: usize) -> Option<f64> {
+        let l = &self.leidingen[i];
+        if l.marked_for_removal() { l.bob_van } else { self.putten[l.van].bob_vast }
+    }
+
     fn given_levels(&self, i: usize) -> [Option<f64>; 2] {
         let l = &self.leidingen[i];
-        if l.keeps_its_end { [self.putten[l.van].bob_vast, l.bob_naar] } else { l.bob_gegeven }
+        if l.keeps_its_end { [self.fixed_start(i), l.bob_naar] } else { l.bob_gegeven }
     }
 
     fn supply(&self, i: usize) -> Option<f64> {
@@ -982,13 +991,22 @@ impl Net {
 
     fn stays_as_drawn(&self, i: usize) -> bool {
         let l = &self.leidingen[i];
-        let Some(drawn) = l.drawn.as_ref().filter(|d| d.on_same_ground && !d.named && !d.lay_again) else { return false };
+        let Some(drawn) = l.drawn.as_ref().filter(|d| !d.named && !d.lay_again) else { return false };
+        if (drawn.length - self.lengte(i)).abs() > SAME_LEVEL_M {
+            return false;
+        }
+        if l.marked_for_removal() {
+            return true;
+        }
+        if !drawn.on_same_ground {
+            return false;
+        }
         let (start, supply) = (drawn.bobs.0, self.supply(i));
         let same_start = self.putten[l.van].bob_vast.is_none_or(|z| (z - start).abs() <= SAME_LEVEL_M);
         let was_led_by_supply = drawn.supply.is_some_and(|z| z <= start + SAME_LEVEL_M);
         let still_flows_in = supply.is_none_or(|z| z >= start - SAME_LEVEL_M);
         let same_supply = same(drawn.supply, supply, SAME_LEVEL_M) || (still_flows_in && !was_led_by_supply);
-        (drawn.length - self.lengte(i)).abs() <= SAME_LEVEL_M && same_start && same_supply
+        same_start && same_supply
     }
 
     fn kept_with_too_little_cover(&self) -> Option<String> {
@@ -996,7 +1014,7 @@ impl Net {
             .volgorde()
             .unwrap_or_default()
             .into_iter()
-            .filter(|i| self.stays_as_drawn(*i))
+            .filter(|i| !self.leidingen[*i].marked_for_removal() && self.stays_as_drawn(*i))
             .filter_map(|i| {
                 let l = &self.leidingen[i];
                 let drawn = l.drawn.as_ref()?;
@@ -1048,7 +1066,7 @@ impl Net {
             let slope = l.verhang_min.max(0.0);
             let stays = self.stays_as_drawn(i);
             let [given_start, mut given_end] = if stays { [l.bob_van, l.bob_naar] } else { self.given_levels(i) };
-            let fixed = self.putten[van].bob_vast.filter(|v| given_start.is_none_or(|z| same(Some(z), Some(*v), SAME_LEVEL_M)));
+            let fixed = self.fixed_start(i).filter(|v| given_start.is_none_or(|z| same(Some(z), Some(*v), SAME_LEVEL_M)));
             if let Some(v) = fixed {
                 if let Some(c) = from_in {
                     if v > c + 1e-4 {
@@ -2481,7 +2499,7 @@ fn read_cover_when_laid(text: &str) -> Option<([Option<f64>; 3], Option<usize>)>
 fn leiding_record(net: &Net, i: usize, number: usize, auto: bool, reference: &HeightReference) -> ExtendedDataRecord {
     let l = &net.leidingen[i];
     let cover = net.cover_at_ends_and_least(i, &l.grond);
-    let kept = l.drawn.as_ref().filter(|_| net.stays_as_drawn(i)).and_then(|d| Some((d.cover?, d.ground_parts)));
+    let kept = l.drawn.as_ref().filter(|d| d.on_same_ground && net.stays_as_drawn(i)).and_then(|d| Some((d.cover?, d.ground_parts)));
     let (laid_cover, laid_parts) = kept.unwrap_or((cover, l.grond_delen));
     let [cover_van, cover_naar, least_cover] = cover.map(|c| c.map(m).unwrap_or_default());
     let len = net.lengte(i);
@@ -3332,14 +3350,11 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
     if let Some(elsewhere) = named.filter(|_| named_here.as_ref().is_some_and(Vec::is_empty)) {
         return Err(t!("leiding {} begint of eindigt niet bij put {}", "pipe {} does not start or end at manhole {}", net.naam_leiding(elsewhere[0]), name));
     }
-    let design_is_named = named_here.as_ref().is_some_and(|here| here.iter().any(|i| !net.leidingen[*i].bestaand));
-    let has_design = net.outgoing(put).any(|i| !net.leidingen[i].bestaand && !net.leidingen[i].stelsel.flows_under_pressure());
-    let is_meant = |i: &usize| {
-        let l = &net.leidingen[*i];
-        match &named_here {
-            Some(here) => here.contains(i) || design_is_named && !l.bestaand,
-            None => !has_design || !l.bestaand || l.layer_status != Some(nlcs::Status::V),
-        }
+    let active_design = |i: &usize| !net.leidingen[*i].bestaand && !net.leidingen[*i].marked_for_removal();
+    let design_is_named = named_here.as_ref().is_some_and(|here| here.iter().any(active_design));
+    let is_meant = |i: &usize| match &named_here {
+        Some(here) => here.contains(i) || design_is_named && active_design(i),
+        None => !net.leidingen[*i].marked_for_removal(),
     };
     let (pressed, by_gravity): (Vec<usize>, Vec<usize>) = net.outgoing(put).filter(is_meant).partition(|i| net.leidingen[*i].stelsel.flows_under_pressure());
     let open_starts: Vec<usize> = by_gravity.iter().copied().filter(|i| net.leidingen[*i].bestaand && (net.leidingen[*i].estimated()[0] || net.leidingen[*i].bob_van.is_none())).collect();
@@ -3350,6 +3365,13 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
         .filter(|i| net.leidingen[*i].estimated()[1] || by_gravity.is_empty() && (net.leidingen[*i].bob_naar.is_none() || named_here.is_some()))
         .collect();
     if level.is_some() && by_gravity.is_empty() && open_ends.is_empty() {
+        if named.is_none() && net.outgoing(put).any(|i| net.leidingen[i].marked_for_removal() && !net.leidingen[i].stelsel.flows_under_pressure()) {
+            return Err(t!(
+                "Bij put {} beginnen alleen te verwijderen vrijvervalleidingen. Geef ook LEIDING=<volgnummer> om er een te wijzigen.",
+                "Only gravity pipes marked for removal start at manhole {}. Include LEIDING=<number> to edit one.",
+                name
+            ));
+        }
         return Err(t!(
             "BOB= legt de leiding die onder vrij verval bij een put begint, en bij put {} begint er geen: geef de put waar de leiding begint",
             "BOB= lays the gravity pipe that starts at a manhole, and none starts at manhole {}: give the manhole where the pipe starts",
@@ -3369,7 +3391,7 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
         }
     }
     let becomes_a_design = |i: &usize| level.is_some() && !open_starts.contains(i) && !same(net.leidingen[*i].bob_van, level, SAME_LEVEL_M);
-    let lays_a_design = by_gravity.iter().any(|i| !net.leidingen[*i].bestaand || becomes_a_design(i));
+    let lays_a_design = by_gravity.iter().any(|i| !net.leidingen[*i].marked_for_removal() && (!net.leidingen[*i].bestaand || becomes_a_design(i)));
     let was = net.putten[put].bob_vast;
     if named_here.is_none() || lays_a_design {
         net.putten[put].bob_vast = level;
@@ -3390,8 +3412,11 @@ fn fix_invert(net: &mut Net, put: usize, level: Option<f64>, named: Option<&[usi
             None if l.keeps_its_end => l.keeps_its_end = false,
             Some(z) if !l.bestaand && meets_an_existing_pipe => l.bob_gegeven = [level, l.bob_naar.filter(|end| *end < z)],
             None if l.bestaand => kept.push(i),
-            _ if was.is_none_or(|z| level.map(m) == Some(m(z))) => continue,
+            _ if !l.marked_for_removal() && was.is_none_or(|z| level.map(m) == Some(m(z))) => continue,
             _ => {}
+        }
+        if l.marked_for_removal() && !l.bestaand {
+            l.bob_van = level;
         }
         if let Some(drawn) = &mut l.drawn {
             drawn.lay_again = true;
@@ -3478,12 +3503,14 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
     let mut pipes: Vec<usize> = match (&w.traject, &w.leiding) {
         (Some(route), _) => design_route(ctx, net, &g.leiding_handles, route)?,
         (_, Some(s)) => {
-            let found: Vec<usize> = (0..net.leidingen.len())
-                .filter(|i| {
-                    let name = net.naam_leiding(*i);
-                    name.eq_ignore_ascii_case(s) || s.parse::<usize>().ok() == Some(numbers[*i]) || net.putten[net.leidingen[*i].van].naam.eq_ignore_ascii_case(s)
-                })
-                .collect();
+            let by_number = s.parse::<usize>().ok().and_then(|n| numbers.iter().position(|&v| v == n));
+            let found = if let Some(i) = by_number {
+                vec![i]
+            } else {
+                (0..net.leidingen.len()).filter(|&i| {
+                    net.naam_leiding(i).eq_ignore_ascii_case(s) || net.putten[net.leidingen[i].van].naam.eq_ignore_ascii_case(s)
+                }).collect()
+            };
             if found.is_empty() {
                 return Err(t!("LEIDING: geen leiding {} in {} (gebruik van-naar, bijv. P101-P102, of het volgnummer)", "LEIDING: no pipe {} in {} (use from-to, e.g. P101-P102, or its number)", s, net.naam));
             }
@@ -3576,7 +3603,9 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
             }
         }
     }
-    if !pipes.is_empty() && sets_a_pipe {
+    if w.leiding.is_some() && w.status.is_none() && pipes.len() == 1 {
+        done.push(t!("gekozen leiding {}", "selected pipe {}", net.naam_leiding(pipes[0])));
+    } else if !pipes.is_empty() && sets_a_pipe {
         done.push(t!("{} leiding(en) aangepast", "{} pipe(s) changed", pipes.len()));
     }
     if sets_a_pipe && put.is_none() && w.leiding.is_none() && !existing.is_empty() {
@@ -3637,7 +3666,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         }
     }
     done.extend(existing.into_iter().filter(|i| !net.leidingen[*i].bestaand).map(|i| {
-        let measured = net.leidingen[i].bobs().map_or_else(|| tr("onbekend", "unknown").into(), |(van, naar)| format!("{} / {}", nap(van, 3), nap(naar, 3)));
+        let measured = net.leidingen[i].drawn.as_ref().map(|d| d.bobs).or_else(|| net.leidingen[i].bobs()).map_or_else(|| tr("onbekend", "unknown").into(), |(van, naar)| format!("{} / {}", nap(van, 3), nap(naar, 3)));
         t!("leiding {} is nu ontwerp in plaats van bestaand (gemeten BOB {})", "pipe {} is now design instead of existing (measured invert {})", net.naam_leiding(i), measured)
     }));
     if let Some(r) = w.referentie {
