@@ -277,6 +277,22 @@ fn reference(field: &str, fields: &[Field], sample: &[Json]) -> Option<String> {
     (codes.len() == 1).then(|| codes.into_iter().next().unwrap())
 }
 
+fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, String)> {
+    let mut sorted = numbers.iter().copied().filter(|z| z.is_finite() && !asked.iter().any(|(v, _)| v == z)).collect::<Vec<_>>();
+    sorted.sort_by(f32::total_cmp);
+    for value in [*sorted.first()?, *sorted.last()?] {
+        let count = sorted.iter().filter(|&&z| z == value).count();
+        if count < 2 { continue; }
+        let rest = if value == sorted[0] { &sorted[count..] } else { &sorted[..sorted.len()-count] };
+        let (lo, hi) = (*rest.first()?, *rest.last()?);
+        if hi > lo && (value - lo).abs().min((value - hi).abs()) > 5.0 * (hi - lo) {
+            return Some((value, format!("{value} {} {count} {} {lo} {} {hi}.",
+                tr("komt", "occurs"), tr("keer voor. De overige waarden liggen tussen", "times. The other values range from"), tr("en", "to"))));
+        }
+    }
+    None
+}
+
 pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) {
     let mut by_property = BTreeMap::<String, Vec<Candidate>>::new();
     let z = Field { name: tr("Z-coördinaat", "Z coordinate").into(), ..Field::default() };
@@ -303,19 +319,25 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
                     }
                 }
                 let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).collect::<Vec<_>>();
-                if let Some(q) = c.answer.then.iter_mut().find(|q| q.claim.ends_with(".datum")) {
-                    let bounds = numbers.iter().copied().filter(|z| z.is_finite()).fold(None::<[f32; 2]>, |bounds, z| match bounds {
-                        None => Some([z, z]),
-                        Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
-                    });
-                    if let Some([lo, hi]) = bounds.filter(|[lo, hi]| lo != hi) {
-                        let count = |z| numbers.iter().filter(|&&v| v == z).count();
-                        q.ask.push_str(&format!(" {} {lo} (×{}) – {hi} (×{}). {}",
-                            tr("Bereik", "Range"), count(lo), count(hi),
-                            tr("Is een waarde een leegcode? Voeg dan empty=<waarde> toe.", "If a value means no measurement, append empty=<value>.")));
+                let markers = crate::gis::terrain::likely_empty(&numbers);
+                let datum = c.answer.then.iter().position(|q| q.claim.ends_with(".datum"));
+                if let Some((value, notice)) = isolated_value(&numbers, &markers) {
+                    if let Some(i) = datum.or_else(|| c.answer.then.iter().position(|q| q.claim.ends_with(".unit"))) {
+                        let q = &mut c.answer.then[i];
+                        q.ask.push_str(&format!(" {notice} {} empty={value}.", tr("Leeg laten? Voeg toe", "To leave it blank, append")));
+                        for mut option in q.choices.clone().into_iter().filter(|c| c.value != "unknown") {
+                            option.value.push_str(&format!(" empty={value}"));
+                            option.label.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
+                            q.choices.push(option);
+                        }
+                    } else {
+                        meaning.evidence.insert(format!("properties.{name}.missing.{value}"), form::Evidence::words(notice, &f.name));
                     }
+                } else if let Some(i) = datum {
+                    c.answer.then[i].ask.push_str(tr(" Is een waarde een leegcode? Voeg dan empty=<waarde> toe.",
+                        " If a value means no measurement, append empty=<value>."));
                 }
-                for (value, count) in crate::gis::terrain::likely_empty(&numbers) {
+                for (value, count) in markers {
                     c.answer.then.push(super::personal::empty_question(&format!("properties.{name}.missing.{value}"), &f.name, value, count));
                 }
             }

@@ -135,6 +135,17 @@ fn invalid() -> String {
 
 pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     if !form.personal || form.check.is_some() || value.trim().is_empty() { return Err(invalid()); }
+    if let Some((name, marker)) = claim.strip_prefix("properties.").and_then(|s| s.split_once(".missing.")) {
+        let m = form.meaning.as_mut().ok_or_else(invalid)?;
+        if let Some(evidence) = m.evidence.get(claim) {
+            let source = m.properties.get_mut(name).filter(|s| s.from.as_ref() == Some(&evidence.at)).ok_or_else(invalid)?;
+            if value != "yes" { return Err(invalid()); }
+            let z = marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?;
+            source.missing.push(form::Missing::Value(z.into()));
+            m.evidence.remove(claim);
+            return Ok(());
+        }
+    }
     let index = form.questions.iter().position(|q| q.claim == claim).ok_or_else(invalid)?;
     let q = &form.questions[index];
     let value = match value {
@@ -180,17 +191,20 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
                 form.questions.retain(|q| !q.claim.starts_with(&prefix) && (q.claim != "start" || start));
                 return Ok(());
             }
-            "unit" => source.unit = Some(Unit::known(value).ok_or_else(invalid)?),
-            "datum" => {
+            "unit" | "datum" => {
                 let (datum, marker) = match value.split_once(" empty=") {
                     Some((datum, marker)) if form.delivery == Delivery::Objects => (datum, Some(marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?)),
                     _ => (value, None),
                 };
-                source.datum = if form.delivery == Delivery::Objects && matches!(datum, "unknown" | "none") { None } else {
+                if part == "unit" {
+                    source.unit = Some(Unit::known(datum).ok_or_else(invalid)?);
+                } else if form.delivery == Delivery::Objects && matches!(datum, "unknown" | "none") {
+                    source.datum = None;
+                } else {
                     let code = crate::gis::crs::normalize(datum);
                     if !crate::gis::crs::is_vertical(&code) { return Err(tr("Geef een verticale EPSG-code.", "Give a vertical EPSG code.").into()); }
-                    Some(code)
-                };
+                    source.datum = Some(code);
+                }
                 if let Some(z) = marker {
                     source.missing.push(form::Missing::Value(z.into()));
                     let answered = format!("properties.{name}.missing.{z}");
@@ -298,6 +312,13 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
             }
             for value in source.missing.iter().filter_map(|m| m.marker()).filter_map(meaning::text) {
                 line.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
+            }
+            let prefix = format!("properties.{name}.missing.");
+            for (claim, evidence) in &m.evidence {
+                if form.personal && claim.starts_with(&prefix) && evidence.at == field {
+                    line.push_str(&format!(" · {} {} >GIS_FORM_SAVE FORM={} QUESTION=\"{claim}\" ANSWER=yes",
+                        evidence.says, tr("Leeg laten?", "Leave it blank?"), form.id));
+                }
             }
             lines.push(line);
         }
