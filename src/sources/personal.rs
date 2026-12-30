@@ -407,14 +407,14 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
         let mut groups = std::collections::BTreeMap::<&str, Vec<&str>>::new();
         for (field, info) in &form.draft_columns {
             if used.contains(field) { continue; }
-            let reason = if info.private { tr("persoonsgegevens", "personal data") }
+            let reason = if !info.selectable(field) { tr("persoonsgegevens", "personal data") }
                 else { info.reason.as_deref().unwrap_or(tr("geen zekere koppeling", "no clear match")) };
             groups.entry(reason).or_default().push(field);
         }
         if !groups.is_empty() {
             let grouped = groups.into_iter().map(|(why, fields)| format!("{why} ({})", fields.join(", "))).collect::<Vec<_>>().join(" · ");
             lines.push(format!("{} · {grouped}", tr("Niet gebruikt", "Not used")));
-            if form.draft_columns.iter().any(|(f, c)| !c.private && !used.contains(f)) {
+            if form.draft_columns.iter().any(|(f, c)| c.selectable(f) && !used.contains(f)) {
                 lines.push(format!("{} >GIS_FORM_SAVE FORM={} QUESTION=properties.{} ANSWER=field:{}", tr("Zelf kiezen", "Choose a field"), form.id,
                     tr("<eigenschap>", "<property>"), tr("<kolom>", "<column>")));
             }

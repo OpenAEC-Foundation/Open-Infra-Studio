@@ -17,12 +17,20 @@ struct Column<'a> {
     z: bool,
 }
 
+fn personal_details(name: &str, alias: Option<&str>, description: Option<&str>) -> bool {
+    let words = tokens(&format!("{name} {} {}", alias.unwrap_or_default(), description.unwrap_or_default()));
+    let lamp = words.iter().any(|w| w == "lamp");
+    words.iter().any(|word| match word.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "owner" | "contact" | "surveyor" | "phone" | "mobile" | "email" | "tel" | "fax" | "person" | "eigenaar" | "landmeter"
+        | "telefoon" | "proprietaire" | "eigentuemer" | "eigentumer" | "taxpayer" | "titular" | "wlasciciel" | "własciciel"
+        | "grantor" | "grantee" | "lessee" | "lessor" | "tenant" | "rechthebbende" | "bewoner" | "huurder" => true,
+        "holder" => !lamp,
+        _ => false,
+    }) || words.windows(2).any(|pair| pair[0] == "own" && (pair[1] == "name" || pair[1].starts_with("addr")))
+}
+
 pub(super) fn private(field: &Field) -> bool {
-    let words = format!("{} {} {}", field.name, field.alias.as_deref().unwrap_or_default(), field.description.as_deref().unwrap_or_default()).to_lowercase();
-    let roles = tokens(&words);
-    ["owner", "contact", "surveyor", "phone", "mobile", "email", "eigenaar", "landmeter", "telefoon", "proprietaire", "eigentuemer",
-        "eigentumer", "holder", "taxpayer", "titular", "wlasciciel", "własciciel"].iter().any(|w| roles.iter().any(|role| role.contains(w)))
-        || roles.iter().any(|t| matches!(t.as_str(), "tel" | "fax" | "person"))
+    personal_details(&field.name, field.alias.as_deref(), field.description.as_deref())
 }
 
 fn long_number(s: &str) -> bool {
@@ -309,6 +317,10 @@ fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, Strin
 }
 
 impl form::DraftColumn {
+    pub(crate) fn selectable(&self, name: &str) -> bool {
+        !self.private && !personal_details(name, self.alias.as_deref(), None)
+    }
+
     pub(super) fn sample_range(&self) -> Option<String> {
         let [mut lo, mut hi] = self.range?;
         for &(value, _) in &self.markers {
@@ -357,9 +369,8 @@ fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form:
 }
 
 pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
-    let info = form.draft_columns.get(field).filter(|c| !c.private)?;
+    let info = form.draft_columns.get(field).filter(|c| c.selectable(field))?;
     let f = Field { name: field.into(), alias: info.alias.clone(), labels: info.labels.clone(), ..Field::default() };
-    if private(&f) { return None; }
     if claim == "status" { return (!info.codes.is_empty()).then(|| status_choice(&f, &info.codes)); }
     let kind = form.kinds.get(form.meaning.as_ref()?.kind.as_deref()?)?;
     let name = claim.strip_prefix("properties.")?;
