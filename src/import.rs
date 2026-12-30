@@ -299,8 +299,9 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
-    let (service, narrowed) = servers::wfs_identity(&result.address, &ft.name);
+    let (mut service, narrowed) = crate::gis::http::service_identity(&result.address);
     let topic = asked_of(&ft.name, narrowed);
+    servers::original_wfs_service(&mut service, &topic);
     let names = bridge::ImportNames::read(&group, Some((&service, &topic)))?;
     let delivery = Delivery { service: Service::Named(service), asked: vec![topic], complete: result.is_complete(), ..Delivery::placed(result.placement.position(&result.data_crs, &site.crs)) };
     let (layer, group) = names.web(&layer, &group)?;

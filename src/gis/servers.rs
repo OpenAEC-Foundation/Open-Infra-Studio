@@ -105,17 +105,15 @@ pub fn world() -> &'static [WorldPreset] {
     W.get_or_init(|| serde_json::from_str(include_str!("../../assets/servers/world.json")).unwrap_or_default())
 }
 
-pub(crate) fn wfs_identity(address: &str, layer: &str) -> (String, Option<String>) {
+pub(crate) fn original_wfs_service(service: &mut String, layer: &str) {
     use super::http::service_identity;
-    let (service, narrowed) = service_identity(address);
     for preset in world().iter().filter(|w| w.kind == ServerKind::Wfs && w.default_layer == layer) {
-        if let Some(former) = &preset.formerly {
-            if service_identity(&preset.url).0 == service {
-                return (service_identity(former).0, narrowed);
-            }
+        let Some(former) = &preset.formerly else { continue };
+        if service_identity(&preset.url).0 == *service {
+            *service = service_identity(former).0;
+            return;
         }
     }
-    (service, narrowed)
 }
 
 pub fn country(id: &str) -> Option<&'static str> {

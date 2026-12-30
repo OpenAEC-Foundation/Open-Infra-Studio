@@ -68,6 +68,7 @@ impl Probe {
     fn system(&self) -> &str {
         if let Some(f) = &self.form {
             return f.request_crs.as_deref().unwrap_or(match self.kind.as_str() {
+                "wms" if f.delivery == Delivery::Heights => f.crs.as_deref().unwrap_or(&self.crs),
                 "ogcapi_features" | "opendatasoft" | "socrata" => WORLD,
                 _ => &self.crs,
             });
