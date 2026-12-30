@@ -210,7 +210,7 @@ pub fn is_legend_sample(e: &EntityType) -> bool {
 pub(crate) const DEFAULT_WEIGHT: LineWeight = LineWeight::Value(25);
 
 fn in_legend(name: &str) -> bool {
-    !name.contains("-AL-") && !name.ends_with("-T")
+    !name.contains("-AL-") && !name.rsplit_once('-').is_some_and(|(_, element)| nlcs::element_code(element) == "T")
 }
 
 fn is_a_standard_layer(name: &str) -> bool {

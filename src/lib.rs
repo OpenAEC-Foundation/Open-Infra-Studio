@@ -567,7 +567,7 @@ fn nlcs_command(host: &mut dyn HostApi, verb: &str) {
         let result = || -> Result<String, String> {
             let t = bridge::target().ok_or(lang::tr("geen tekening actief", "no active drawing"))?;
             let doc = bridge::snapshot()?;
-            let opt = nlcs_check::Options { unit_factor: t.unit_factor, ..Default::default() };
+            let opt = nlcs_check::Options { unit_factor: t.unit_factor, scale: basisdata::NlcsOptions::for_map().scale, ..Default::default() };
             match verb.as_str() {
                 "GIS_NLCS_REPAIR" => {
                     let r = nlcs_check::check(&doc, &opt);
@@ -1102,14 +1102,18 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
-        let opt = basisdata::NlcsOptions::default();
+        let opt = basisdata::NlcsOptions::for_map();
         let result = match verb.as_str() {
             "GIS_Q_BGT" => {
                 let cols: Vec<&str> = gis::bgt::GROUPS.iter().filter(|g| g.default_on).flat_map(|g| g.collections.iter().copied()).collect();
                 basisdata::bgt(&site, &cols, &opt, &progress)
             }
             "GIS_Q_BRK" => basisdata::cadastre(&site, &opt, &progress),
-            "GIS_KLIC_IMPORT" => basisdata::klic(&site, std::path::Path::new(&arg), &basisdata::KlicOptions::default()),
+            "GIS_KLIC_IMPORT" => {
+                let mut klic = basisdata::KlicOptions::default();
+                klic.nlcs.scale = opt.scale;
+                basisdata::klic(&site, std::path::Path::new(&arg), &klic)
+            }
             _ => {
                 let mut info = tekenblad::SheetInfo::default();
                 if !arg.is_empty() {
@@ -1768,7 +1772,7 @@ impl OpenInfra {
             "GIS_BGT_UPDATE" => {
                 let Some(site) = require_site(host) else { return true };
                 bridge::tell(host, &format!("[Open Infra] {} …", lang::tr("BGT bijwerken", "Updating the BGT")));
-                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::default(), &|_| {}) {
+                bridge::spawn_command(move || match bijwerken::bgt_update(&site, &basisdata::NlcsOptions::for_map(), &|_| {}) {
                     Ok(m) => bridge::info(&m),
                     Err(e) => bridge::error(&format!("BGT: {e}")),
                 });

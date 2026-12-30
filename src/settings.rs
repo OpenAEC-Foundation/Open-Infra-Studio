@@ -21,6 +21,17 @@ pub(crate) fn things() -> bool {
         || std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).is_some_and(|settings| settings["things"] == true)
 }
 
+pub(crate) fn map_scale() -> Option<f64> {
+    let settings: Value = serde_json::from_slice(&std::fs::read(path()).ok()?).ok()?;
+    settings["map_scale"].as_f64()
+}
+
+pub(crate) fn save_map_scale(scale: f64) -> Result<(), String> {
+    update(&path(), |settings| {
+        settings.insert("map_scale".into(), scale.into());
+    })
+}
+
 fn lock_imports(settings: &Value) -> bool {
     settings["lock_imported_layers"].as_bool().unwrap_or(true)
 }

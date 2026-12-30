@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use ocs_plugin_api::host::codec::EntityType;
@@ -29,7 +29,17 @@ impl Default for NlcsOptions {
     }
 }
 
+pub(crate) const MAP_SCALES: [f64; 7] = [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0];
+
 impl NlcsOptions {
+    pub(crate) fn for_map() -> Self {
+        let mut options = Self::default();
+        if let Some(scale) = crate::settings::map_scale().filter(|s| MAP_SCALES.contains(s)) {
+            options.scale = scale;
+        }
+        options
+    }
+
     fn delivery(&self, area: Rect, asked: Vec<String>, position: crs::Position) -> bridge::Delivery {
         bridge::Delivery { asked, labels: self.labels, area: Some(area), clipped: self.clip, ..bridge::Delivery::placed(position) }
     }
@@ -46,11 +56,12 @@ fn target() -> Result<Target, String> {
 pub(crate) struct Batch {
     entities: Vec<EntityType>,
     layers: BTreeMap<String, LayerSpec>,
+    symbols: BTreeSet<&'static str>,
 }
 
 impl Batch {
     pub(crate) fn new() -> Self {
-        Self { entities: Vec::new(), layers: BTreeMap::new() }
+        Self { entities: Vec::new(), layers: BTreeMap::new(), symbols: BTreeSet::new() }
     }
 
     pub(crate) fn push(&mut self, spec: &LayerSpec, ents: Vec<EntityType>) {
@@ -61,24 +72,31 @@ impl Batch {
         self.entities.extend(ents);
     }
 
+    fn prepare(&self) -> Result<(), String> {
+        for spec in self.layers.values() {
+            bridge::ensure_nlcs_layer(spec);
+        }
+        ensure_label_styles(&self.entities)?;
+        for symbol in &self.symbols {
+            ensure_bgt_symbol(symbol)?;
+        }
+        Ok(())
+    }
+
     fn refresh(self, label: &str, group: &str, credit: String, delivery: &bridge::Delivery) -> Result<(bridge::Refreshed, usize), String> {
         if self.entities.is_empty() {
             return Ok((bridge::refresh_import(label, group, self.entities, delivery)?, 0));
         }
-        let refreshed = bridge::credited(label, [credit], || bridge::with_import_undo(label, || {
-            for spec in self.layers.values() {
-                bridge::ensure_nlcs_layer(spec);
-            }
-            bridge::refresh_import(label, group, self.entities, delivery)
-        }))?;
-        Ok((refreshed, self.layers.len()))
+        bridge::credited(label, [credit], || bridge::with_import_undo(label, || {
+            self.prepare()?;
+            let refreshed = bridge::refresh_import(label, group, self.entities, delivery)?;
+            Ok((refreshed, self.layers.len()))
+        }))
     }
 
     pub(crate) fn write_with(self, label: &str, group: &str, credit: String, asked: Vec<String>, position: crs::Position, finish: impl FnOnce(&mut bridge::ImportLayers) -> Result<(), String>) -> Result<(bridge::Refreshed, usize), String> {
         bridge::credited(label, [credit], || bridge::with_import_layers(label, Some(group), |layers| {
-            for spec in self.layers.values() {
-                bridge::ensure_nlcs_layer(spec);
-            }
+            self.prepare()?;
             layers.asks(&asked);
             let written = layers.write_entities(self.entities, position)?;
             finish(layers)?;
@@ -198,8 +216,78 @@ pub(crate) fn bgt_place_with(
     Ok(written.tell(bgt_summary(data, written.in_drawing(), layers, unmapped)))
 }
 
-pub(crate) fn bgt_marker(opt: &NlcsOptions, unit_factor: f64) -> f64 {
-    opt.paper(0.5, unit_factor)
+pub(crate) fn ensure_label_styles(entities: &[EntityType]) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for entity in entities {
+        let EntityType::Text(t) = entity else { continue };
+        if t.style.starts_with("NLCS-ISO-M") && seen.insert(&t.style) {
+            ensure_text_style(&t.style, t.height)?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_text_style(name: &str, height: f64) -> Result<(), String> {
+    use ocs_plugin_api::host::{TableOperation, TextStyleConfig};
+    let config = TextStyleConfig {
+        name: name.into(),
+        height: Some(height),
+        font_file: Some("NLCS-ISO.ttf".into()),
+        true_type_font: Some("NLCS-ISO".into()),
+        ..Default::default()
+    };
+    match bridge::change_table(TableOperation::TextStyleCreate { config }) {
+        Ok(_) => Ok(()),
+        Err(e) if e.contains("already exists") => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+const POINT_WITHOUT_SYMBOL: &str = "OI_SYMBOOL_KRUIS";
+
+pub(crate) fn bgt_symbol(id: Option<u32>, opt: &NlcsOptions, f: f64) -> (&'static str, f64) {
+    let name = id.and_then(nlcs::bgt_block).unwrap_or(POINT_WITHOUT_SYMBOL);
+    let scale = if name.ends_with("-SO") || name == POINT_WITHOUT_SYMBOL { opt.paper(1.0, f) } else { f };
+    (name, scale)
+}
+
+pub(crate) fn is_bgt_symbol(name: &str) -> bool {
+    name == POINT_WITHOUT_SYMBOL || nlcs::is_bgt_block(name)
+}
+
+pub(crate) fn known_symbol(name: &str) -> bool {
+    nlcs::is_bgt_block(name) || crate::civiel::landmeten::survey_block_shape(name).is_some()
+}
+
+pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
+    use ocs_plugin_api::host::codec::{Color, DxfReader, LineWeight};
+    use std::io::{Cursor, Read};
+
+    if name == POINT_WITHOUT_SYMBOL {
+        return crate::civiel::landmeten::ensure_symbol("kruis").map(|_| ());
+    }
+    if bridge::block_exists(name) {
+        return Ok(());
+    }
+    let mut archive = zip::ZipArchive::new(Cursor::new(include_bytes!("../assets/nlcs/bgt-symbols.zip"))).map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    archive.by_name(&format!("{name}.dxf")).map_err(|e| format!("{name}: {e}"))?.read_to_end(&mut data).map_err(|e| e.to_string())?;
+    let doc = DxfReader::from_reader(Cursor::new(data)).and_then(DxfReader::read).map_err(|e| format!("{name}: {e}"))?;
+    let mut geometry: Vec<_> = doc.model_space_entities().cloned().collect();
+    if geometry.iter().any(|e| matches!(e, EntityType::Text(_) | EntityType::AttributeDefinition(_))) {
+        ensure_text_style("NLCS-ISO", 0.0)?;
+    }
+    for e in &mut geometry {
+        if let EntityType::AttributeDefinition(definition) = e {
+            definition.default_value.clear();
+        }
+        let c = e.common_mut();
+        *c = Default::default();
+        c.layer = "0".into();
+        c.color = Color::ByBlock;
+        c.line_weight = LineWeight::ByBlock;
+    }
+    bridge::create_symbol(name, format!("NLCS 5.0.2 — {name}"), geometry)
 }
 
 pub(crate) const STREET_NAMES: &str = "openbareruimtelabel";
@@ -259,16 +347,26 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                     continue;
                 }
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
-                let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
                 let street = collection == STREET_NAMES;
-                let mm = if street { STREET_NAME_MM } else { 1.8 };
+                let mm = if street || opt.status == Status::N { STREET_NAME_MM } else { 1.8 };
+                let code = format!("{:.0}", mm * 10.0);
+                let mut spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
+                spec.name.push_str(&code);
+                let style = format!("NLCS-ISO-M{}-T{code}", opt.scale);
+                let height = opt.paper(mm, f);
                 let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
                 pairs.push(("nlcs", obj.id.to_string()));
                 let d = record(opt.object_data, pairs);
                 let ents = pts
                     .into_iter()
                     .filter(|p| !street || names.finds_room(&text, *p))
-                    .map(|p| emit::text(p, &text, opt.paper(mm, f), emit::readable(angle), &spec.name, d.as_ref()))
+                    .map(|p| {
+                        let mut e = emit::text(p, &text, height, emit::readable(angle), &spec.name, d.as_ref());
+                        if let EntityType::Text(t) = &mut e {
+                            t.style.clone_from(&style);
+                        }
+                        e
+                    })
                     .collect();
                 batch.push(&spec, ents);
                 if batch.entities.len() > before {
@@ -276,7 +374,8 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                 }
                 continue;
             }
-            let id = nlcs::bgt_lookup(collection, &feat.props).map(|(id, _)| id).or_else(|| nlcs::bgt_default(collection));
+            let mapping = nlcs::bgt_lookup(collection, &feat.props);
+            let id = mapping.map(|(id, _)| id).or_else(|| nlcs::bgt_default(collection));
             let Some(obj) = id.and_then(nlcs::object) else {
                 unmapped += 1;
                 continue;
@@ -290,7 +389,9 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
             }
             if !points.is_empty() {
                 let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::S);
-                batch.push(&spec, emit::markers(&points, &spec.name, bgt_marker(opt, f), d.as_ref()));
+                let (block, scale) = bgt_symbol(mapping.and_then(|(_, symbol)| symbol), opt, f);
+                batch.symbols.insert(block);
+                batch.push(&spec, points.into_iter().map(|p| emit::symbol(p, block, scale, &spec.name, d.as_ref())).collect());
             }
             if batch.entities.len() > before {
                 prepared.extend(key);

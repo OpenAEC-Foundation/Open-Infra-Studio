@@ -1407,6 +1407,13 @@ pub(crate) fn change_table(operation: TableOperation) -> Result<Handle, String> 
     }
 }
 
+pub(crate) fn create_symbol(block: &str, description: String, geometry: Vec<EntityType>) -> Result<(), String> {
+    let handles = add_entities_handles(&format!("Open Infra: {block}"), geometry)?;
+    change_table(TableOperation::BlockCreate { name: block.into(), entities: handles, base_point: [0.0, 0.0, 0.0], erase_originals: true, description: Some(description) })?;
+    change_table(TableOperation::BlockModify { name: block.into(), description: None, explodable: None, scale_uniformly: Some(true) })?;
+    Ok(())
+}
+
 pub fn block_exists(name: &str) -> bool {
     let op = TableOperation::BlockModify { name: name.to_string(), description: None, explodable: None, scale_uniformly: None };
     match request(PluginRequest::TableOperation { operation: op }) {
@@ -4275,6 +4282,13 @@ pub(crate) fn entities_together(handles: &[Handle]) -> Result<Vec<Option<EntityT
 fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
     use std::borrow::Cow;
 
+    if let EntityType::Insert(i) = entity {
+        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_bgt_block(&i.block_name) {
+            let mut symbol = i.clone();
+            symbol.attributes.clear();
+            return Cow::Owned(EntityType::Insert(symbol));
+        }
+    }
     let EntityType::Text(text) = entity else { return Cow::Borrowed(entity) };
     let anchor = crate::emit::text_anchor(text);
     if anchor == text.insertion_point {

@@ -148,12 +148,26 @@ impl Look {
     }
 }
 
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum Form {
+    Marker,
+    Entity(Discriminant<EntityType>),
+}
+
+fn marker(entity: &EntityType) -> Option<[f64; 2]> {
+    match entity {
+        EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+        EntityType::Insert(i) if crate::basisdata::is_bgt_symbol(&i.block_name) => Some([i.insert_point.x, i.insert_point.y]),
+        _ => None,
+    }
+}
+
 struct Piece {
     print: u64,
     shape: u64,
     print_on_its_point: Option<u64>,
     shape_on_its_point: Option<u64>,
-    form: Discriminant<EntityType>,
+    form: Form,
     kind: Option<String>,
     of_a_map: bool,
     id: Option<String>,
@@ -172,7 +186,7 @@ impl Piece {
             print_on_its_point: on_its_point.as_ref().map(geometry_print),
             shape: shape(entity).unwrap_or(print),
             shape_on_its_point: on_its_point.as_ref().and_then(shape),
-            form: std::mem::discriminant(entity),
+            form: if marker(entity).is_some() { Form::Marker } else { Form::Entity(std::mem::discriminant(entity)) },
             of_a_map: map.is_some(),
             kind: value_of(entity, &KINDS).or_else(|| map.map(|map| map.variant())),
             id: value_of(entity, &IDS)
@@ -223,7 +237,10 @@ fn shape(entity: &EntityType) -> Option<u64> {
     let mm = |at: f64| (at * 1e3).round() as i64;
     let mut hash = std::hash::DefaultHasher::new();
     match entity {
-        EntityType::Circle(circle) => ("circle", mm(circle.center.x), mm(circle.center.y)).hash(&mut hash),
+        EntityType::Circle(_) | EntityType::Insert(_) => {
+            let [x, y] = marker(entity)?;
+            ("marker", mm(x), mm(y)).hash(&mut hash);
+        }
         EntityType::Text(text) => {
             let at = crate::emit::text_anchor(text);
             ("text", &text.value, mm(at.x), mm(at.y)).hash(&mut hash);
@@ -250,7 +267,7 @@ pub(crate) fn outline(entity: &EntityType) -> Option<Vec<[f64; 2]>> {
         EntityType::Line(line) => vec![[line.start.x, line.start.y], [line.end.x, line.end.y]],
         EntityType::LwPolyline(line) => line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
         EntityType::Polyline3D(line) => line.vertices.iter().map(|v| [v.position.x, v.position.y]).collect(),
-        EntityType::Circle(circle) => vec![[circle.center.x, circle.center.y]],
+        EntityType::Circle(_) | EntityType::Insert(_) => vec![marker(entity)?],
         EntityType::Text(text) => {
             let at = crate::emit::point_beside_text(text).unwrap_or_else(|| crate::emit::text_anchor(text));
             vec![[at.x, at.y]]
@@ -462,15 +479,15 @@ fn by_handle(listed: &BTreeMap<String, String>) -> HashMap<Handle, &str> {
 fn claim_older_looks(earlier: &mut [Earlier], arriving: &[Piece], delivery: &Delivery) {
     const UNSCALED: f64 = 1.0;
     let mixes_scales = delivery.one_object_around.is_some();
-    let pens: HashSet<(Discriminant<EntityType>, &str)> = arriving.iter().map(|piece| (piece.form, piece.look.pen.as_str())).collect();
-    let mut scales: HashMap<(usize, Discriminant<EntityType>), HashMap<u64, usize>> = HashMap::new();
+    let pens: HashSet<(Form, &str)> = arriving.iter().map(|piece| (piece.form, piece.look.pen.as_str())).collect();
+    let mut scales: HashMap<(usize, Form), HashMap<u64, usize>> = HashMap::new();
     for old in earlier.iter().filter(|old| old.drawn_as.is_none()) {
         *scales.entry((old.record, old.piece.form)).or_default().entry(old.piece.look.scale.to_bits()).or_default() += 1;
     }
-    let usual: HashMap<(usize, Discriminant<EntityType>), u64> = scales.into_iter()
+    let usual: HashMap<(usize, Form), u64> = scales.into_iter()
         .filter_map(|(key, counted)| Some((key, counted.into_iter().max_by_key(|(scale, n)| (*n, *scale))?.0)))
         .collect();
-    let forms: HashSet<Discriminant<EntityType>> = arriving.iter().map(|piece| piece.form).collect();
+    let forms: HashSet<Form> = arriving.iter().map(|piece| piece.form).collect();
     for old in earlier.iter_mut().filter(|old| old.drawn_as.is_none()) {
         let own_pen = forms.contains(&old.piece.form) && !pens.contains(&(old.piece.form, old.piece.look.pen.as_str()));
         let own_scale = usual.get(&(old.record, old.piece.form)).is_some_and(|scale| *scale != old.piece.look.scale.to_bits())
@@ -656,7 +673,7 @@ struct Rule<'a> {
     entities: &'a [EntityType],
     arriving: &'a [Piece],
     delivery: &'a Delivery,
-    varieties: HashSet<(Discriminant<EntityType>, Option<&'a str>, &'a str)>,
+    varieties: HashSet<(Form, Option<&'a str>, &'a str)>,
     linked: &'a HashSet<Handle>,
     old: Vec<Old>,
     new: Vec<New>,
@@ -1037,8 +1054,8 @@ impl<'a> Rule<'a> {
     }
 
     fn not_delivered(&mut self) -> bool {
-        let kinds: HashSet<(&Option<String>, Discriminant<EntityType>)> = self.arriving.iter().map(|piece| (&piece.kind, piece.form)).collect();
-        let maps: HashSet<Discriminant<EntityType>> = self.arriving.iter().filter(|piece| piece.of_a_map).map(|piece| piece.form).collect();
+        let kinds: HashSet<(&Option<String>, Form)> = self.arriving.iter().map(|piece| (&piece.kind, piece.form)).collect();
+        let maps: HashSet<Form> = self.arriving.iter().filter(|piece| piece.of_a_map).map(|piece| piece.form).collect();
         let mut kept_for_incomplete = false;
         let reached: Vec<Reach> = self.earlier.iter().map(|old| self.delivery.area.map_or(Reach::Inside, |area| reach(&old.now, area))).collect();
         let at_the_edge: HashSet<ObjectKey> = self.earlier.iter().zip(&reached).filter(|(old, reached)| **reached != Reach::Inside && old.piece.text.is_none() && outline(&old.now).is_some()).filter_map(|(old, _)| old.piece.key()).collect();

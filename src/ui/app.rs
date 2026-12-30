@@ -848,7 +848,7 @@ struct ControlePage {
 
 impl Default for ControlePage {
     fn default() -> Self {
-        Self { scale: 500.0, text_heights: true, empty_layers: true, job: None, report: None, open: None, repair: None, bronhouder: String::new(), as_built: false, mutation: None }
+        Self { scale: NlcsOptions::for_map().scale, text_heights: true, empty_layers: true, job: None, report: None, open: None, repair: None, bronhouder: String::new(), as_built: false, mutation: None }
     }
 }
 
@@ -925,7 +925,7 @@ struct NlcsPage {
 
 impl Default for NlcsPage {
     fn default() -> Self {
-        let o = NlcsOptions::default();
+        let o = NlcsOptions::for_map();
         Self {
             status: o.status,
             discipline: o.discipline,
@@ -2876,8 +2876,13 @@ impl App {
                 });
                 ui.label(tr("Schaal", "Scale"));
                 egui::ComboBox::from_id_salt("nlcs_scale").selected_text(format!("1:{}", self.nlcs.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0] {
-                        ui.selectable_value(&mut self.nlcs.scale, sc, format!("1:{sc}"));
+                    for sc in basisdata::MAP_SCALES {
+                        if ui.selectable_value(&mut self.nlcs.scale, sc, format!("1:{sc}")).changed() {
+                            self.controle.scale = sc;
+                            if let Err(e) = crate::settings::save_map_scale(sc) {
+                                self.err(e);
+                            }
+                        }
                     }
                 });
                 ui.end_row();
@@ -3128,7 +3133,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(tr("Schaal", "Scale"));
                 egui::ComboBox::from_id_salt("ahn_scale").selected_text(format!("1:{}", o.nlcs.scale)).show_ui(ui, |ui| {
-                    for sc in [100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0] {
+                    for sc in basisdata::MAP_SCALES {
                         ui.selectable_value(&mut o.nlcs.scale, sc, format!("1:{sc}"));
                     }
                 });
