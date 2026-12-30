@@ -186,8 +186,8 @@ pub(crate) fn bgt_from_window(site: &Site, data: &[(String, Vec<Feature>)], opt:
     let mut result = bgt_place(site, data, opt)?;
     if let Some(old) = omitted.iter().filter_map(|e| bgt_scale_index(e, f)).map(|i| MAP_SCALES[i]).find(|s| *s != opt.scale) {
         result.push_str(&crate::lang::tr_format!(
-            " BGT-punten uit niet-geselecteerde groepen blijven op schaal 1:{old}.",
-            " BGT points in groups you left out stay at 1:{old}."
+            " De overgeslagen BGT-punten blijven op schaal 1:{old} totdat u hun groepen in GIS_BGT aanvinkt en opnieuw importeert.",
+            " BGT points in omitted groups stay at 1:{old} until you select those groups in GIS_BGT and import again."
         ));
     }
     Ok(result)
