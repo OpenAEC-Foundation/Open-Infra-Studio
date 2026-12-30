@@ -174,6 +174,23 @@ pub struct Water {
 }
 
 impl Water {
+    pub fn banks(&self, surface: &[[f64; 2]]) -> Option<[Bank; 2]> {
+        let start = self.faces.first()?.left[0];
+        let end = self.faces.last()?.right[0];
+        let crest = surface.iter().filter(|p| start < p[0] && p[0] < end).max_by(|a, b| a[1].total_cmp(&b[1]))?[0];
+        let (left, right) = self.faces.split_at(self.faces.partition_point(|f| f.right[0] <= crest));
+        let bank = |faces: &[WetFace], [x, z, depth]: [f64; 3]| {
+            let mut range = [z, z];
+            for face in faces {
+                for [_, ground, d] in [face.left, face.right] {
+                    range = [range[0].min(ground + d), range[1].max(ground + d)];
+                }
+            }
+            (depth == 0.0).then_some(Bank { shore: [x, z], range })
+        };
+        Some([bank(left, left.last()?.right)?, bank(right, right.first()?.left)?])
+    }
+
     pub fn new(surface: &[[f64; 2]], line: Vec<[f64; 2]>) -> Self {
         let mut xs: Vec<_> = surface.iter().map(|p| p[0]).collect();
         if let (Some(&a), Some(&b)) = (xs.first(), xs.last()) {
@@ -210,6 +227,11 @@ impl Water {
         }
         Self { line, faces, levels: (low <= high).then_some([low, high]) }
     }
+}
+
+pub struct Bank {
+    pub shore: [f64; 2],
+    pub range: [f64; 2],
 }
 
 #[derive(Clone, Debug, Serialize)]

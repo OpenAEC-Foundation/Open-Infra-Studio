@@ -72,6 +72,30 @@ fn plan_points(ctx: &Ctx, doc: &CadDocument, place: &Place, step: f64) -> Result
     }
 }
 
+fn one_bank(surface: &[XY], water: &[XY], [x, z]: XY, direction: f64) -> String {
+    let distance = |at: f64| (at - x) * direction;
+    let mut bottom = z;
+    let mut slope = 0.0_f64;
+    for &[at, ground] in surface {
+        let run = distance(at);
+        if run > 1e-8 && ground < z {
+            bottom = bottom.min(ground);
+            slope = slope.min((ground - z) / run);
+        }
+    }
+    let mut points: Vec<_> = water.iter().copied().filter(|p| distance(p[0]) < -1e-8).collect();
+    points.push([x, z]);
+    if slope < 0.0 {
+        points.push([x + direction * (bottom - z) / slope, bottom]);
+    }
+    let end = if direction > 0.0 { surface.last() } else { surface.first() }.unwrap()[0];
+    if (points.last().unwrap()[0] - end).abs() > 1e-8 {
+        points.push([end, bottom]);
+    }
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    points.iter().map(|[a, b]| format!("{a}:{b}")).collect::<Vec<_>>().join(";")
+}
+
 pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
@@ -279,11 +303,32 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         Phreatic::Level(z) => tf!("freatisch vlak {}", "phreatic level {}", nap(*z, 2)),
         Phreatic::Points(_) => tr("freatische lijn opgegeven", "phreatic line given").to_string(),
     };
-    let outer = match levels {
+    let mut outer = match levels {
         Some([lo, hi]) if hi - lo < 1e-9 => tf!("buitenwater {} m", "external water {} m", nap(lo, 2)),
         Some([lo, hi]) => tf!("buitenwater {} tot {} m", "external water {} to {} m", nap(lo, 2), nap(hi, 2)),
         None => tr("geen buitenwater", "no external water").to_string(),
     };
+    let mut warning = String::new();
+    let banks = sec.phreatic.banks(&surface);
+    if let Some([left, right]) = &banks {
+        let level = |[lo, hi]: XY| if hi - lo < 1e-9 { nap(lo, 2) } else { format!("{}…{}", nap(lo, 2), nap(hi, 2)) };
+        outer = tf!("buitenwater aan beide kanten, links {} m en rechts {} m", "external water on both sides, left {} m and right {} m", level(left.range), level(right.range));
+    }
+    if let (Phreatic::Level(_), Some([left, right])) = (&req.phreatic, banks) {
+        let args = api::Args::of_a_line(opt.typed.as_deref().unwrap_or_default());
+        let options = args.spelled_without(&["ID", "FREATISCH", "LIJN", "AS", "STATION", "LINKS", "RECHTS", "PLAATS"]);
+        let handle = api::handle_text(line);
+        let place = match req.place {
+            Place::Line(_) => format!("LIJN={handle}"),
+            Place::Axis { station, left, right, .. } => format!("AS={handle} STATION={station} LINKS={left} RECHTS={right}"),
+        };
+        let command = |shore, direction| format!("CIV_SLOPE_STABILITY {place} {options} FREATISCH={}", one_bank(&surface, &phreatic, shore, direction));
+        warning = tf!(
+            "Let op, {}. Ook het water aan de overkant steunt het talud. De voorbeelden gaan uit van een lege sloot of rivier aan de overkant en een uitgelekte dijk. Hoger grondwater in de dijk kan de veiligheidsfactor verlagen.\nAlleen links\n{}\nAlleen rechts\n{}\n",
+            "The calculation includes {}. Water on the far side also supports the slope. The examples assume an empty ditch or river on the far side and a drained dike. Higher groundwater in the dike can lower the safety factor.\nLeft only\n{}\nRight only\n{}\n",
+            outer, command(left.shore, 1.0), command(right.shore, -1.0)
+        );
+    }
     let other_text = match (other_same, other.as_ref()) {
         (Some(o), Some(m)) => tf!("{} op deze cirkel {}, minimum {}", "{} on this circle {}, minimum {}", other_method.label(), num(o, 2), num(m.critical.f, 2)),
         _ => String::new(),
@@ -325,8 +370,9 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     if let Subsoil::Model(m) = &sub {
         api::note("soil_model", m.name.clone());
     }
+    let water_note = if warning.is_empty() { format!("{outer} · ") } else { String::new() };
     Ok(format!(
-        "{title} — {} {} {}, {} {} {}; {outer} · {} · {} {}. {}",
+        "{warning}{title} — {} {} {}, {} {} {}; {water_note}{} · {} {}. {}",
         tr("cirkel middelpunt", "circle centre"),
         num(c.xc, 1),
         nap(c.zc, 1),
