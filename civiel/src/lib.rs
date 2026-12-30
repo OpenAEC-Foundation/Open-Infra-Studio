@@ -1360,8 +1360,7 @@ impl BuiltinPlugin for OpenInfraCiviel {
 
 fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::agent::Call>) -> bool {
     let cmd = open_infra::commands::normalise(cmd);
-    let verb = cmd.split_whitespace().next().unwrap_or("").to_string();
-    if !verb.starts_with("CIV_") {
+    if !cmd.starts_with("CIV_") {
         return false;
     }
     ui::set_product(ui::Product::Civiel);
@@ -1371,8 +1370,8 @@ fn dispatch_line(host: &mut dyn HostApi, cmd: &str, call: Option<&open_infra::ag
         Some(c) => Some(api::Reply::Job(c.job.clone())),
         None => args.id().map(api::Reply::Script),
     };
-    if let Err(e) = run(host, &verb, &args, id.clone()) {
-        refuse(host, id, &verb, e);
+    if let Err(e) = run(host, &cmd, &args, id.clone()) {
+        refuse(host, id, cmd.split_whitespace().next().unwrap_or_default(), e);
     }
     true
 }
@@ -1451,8 +1450,9 @@ fn named_handles(args: &Args, key: &str) -> Result<Vec<(String, ocs_plugin_api::
         .collect()
 }
 
-fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<(), String> {
+fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -> Result<(), String> {
     bridge::require_work_folder()?;
+    let verb = cmd.split_whitespace().next().unwrap_or_default();
     let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
     let scripted = !args.is_empty() || id.is_some();
     let base = civiel::settings();
@@ -2108,6 +2108,11 @@ fn run(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) 
                 }
             };
             job(host, tr("Riool ontwerpen", "Design sewer"), id, move |p| riool::ontwerp(&o, input, design, p));
+        }
+        "CIV_SEWER_UPDATE" | "CIV_SEWER_PROFILE" | "CIV_SEWER_CHECK" | "CIV_SEWER_EXPORT" if !args.words.is_empty() => {
+            let args = args.clone();
+            let line = cmd.to_owned();
+            job(host, verb, id, move |_| riool::unexpected_words(&line, &args));
         }
         "CIV_SEWER_UPDATE" => {
             let (mut o, exaggeration) = keeping_profile_scale(riool::BIJWERKEN_ARGS)?;
