@@ -453,8 +453,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     api::note("slip_to_right", serde_json::json!(main.right));
     let mut directions = String::new();
     if sec.surface.windows(2).any(|p| p[0][1] + 1e-8 < p[1][1]) && sec.surface.windows(2).any(|p| p[0][1] > p[1][1] + 1e-8) {
-        let factor = |trial: &Option<stability::Trial>| trial.as_ref().map_or_else(|| tr("geen cirkel gevonden", "no circle found").to_string(), |t| num(t.f, 3));
-        directions = tf!(" · F naar links {}, naar rechts {}", " · F sliding left {}, sliding right {}", factor(&main.left), factor(&main.right));
+        directions = tf!(" · F naar links {}, naar rechts {}", " · F sliding left {}, sliding right {}", direction_factor(&main.left), direction_factor(&main.right));
     }
     let water_note = if warning.is_empty() { format!("{outer} · ") } else { String::new() };
     if sec.surface.windows(2).any(|p| (p[1][1] - p[0][1]).abs().atan2(p[1][0] - p[0][0]).to_degrees() >= 80.0 - 1e-8) {
@@ -476,6 +475,14 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         tr("elementen", "entities"),
         disclaimer()
     ))
+}
+
+pub fn direction_factor(trial: &Option<stability::Trial>) -> String {
+    match trial {
+        None => tr("geen cirkel gevonden", "no circle found").into(),
+        Some(t) if t.f > 10.0 => tr("boven 10", "above 10").into(),
+        Some(t) => num(t.f, 3),
+    }
 }
 
 fn interp(line: &[[f64; 2]], x: f64) -> f64 {
