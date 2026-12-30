@@ -336,7 +336,7 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
                     continue;
                 };
                 if let Some(block) = block {
-                    if !symbols.iter().any(|(_, s)| s.block == block) {
+                    if !symbols.iter().any(|(l, s)| s.block == block && l.name.eq_ignore_ascii_case(&name)) {
                         symbols.push((pen, Symbol::new(block, source)));
                     }
                 } else if !layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
@@ -374,7 +374,7 @@ fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>)
         return Vec::new();
     }
     let symbol = match e {
-        EntityType::Insert(i) if crate::basisdata::is_bgt_symbol(&i.block_name) => Some(i.block_name.clone()),
+        EntityType::Insert(i) if nlcs::is_bgt_block(&i.block_name) => Some(i.block_name.clone()),
         _ => None,
     };
     let mut layers = Vec::new();
@@ -1149,8 +1149,10 @@ fn abbreviate(words: &[char], letters: usize) -> Vec<char> {
 fn legend(s: &mut Sheet, drawn: &[Layer], symbols: &[(Layer, Symbol)], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
     let mut rows: Vec<_> = drawn.iter().map(|l| (l, None, legend_key(&l.name))).collect();
     rows.extend(symbols.iter().map(|(layer, symbol)| {
-        let name = nlcs::bgt_symbol_label(&symbol.block).unwrap_or_else(|| crate::lang::tr("Meetkruis", "Survey cross").into());
-        (layer, Some(symbol), ("BGT".into(), name, Default::default()))
+        let name = nlcs::bgt_symbol_label(&symbol.block).unwrap_or_else(|| symbol.block.clone());
+        let (group, object, parts) = legend_key(&layer.name);
+        let key = if group == OTHER_LAYERS { (group, format!("{object} – {name}"), parts) } else { ("BGT".into(), name, parts) };
+        (layer, Some(symbol), key)
     }));
     rows.sort_by(|(la, _, ka), (lb, _, kb)| (&ka.0, &ka.1, &la.name).cmp(&(&kb.0, &kb.1, &lb.name)));
     rows.dedup_by(|a, b| a.1.is_none() && b.1.is_none() && a.0.name.eq_ignore_ascii_case(&b.0.name));
