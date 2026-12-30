@@ -54,8 +54,7 @@ const MAP_H: f32 = 360.0;
 const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
 
 fn plot_scales() -> &'static [f64] {
-    const SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
-    if crate::settings::things() { SCALES } else { &SCALES[..6] }
+    if crate::settings::things() { tekenblad::PLOT_SCALES } else { &tekenblad::PLOT_SCALES[..6] }
 }
 
 fn fonts_with_arrows() -> egui::FontDefinitions {

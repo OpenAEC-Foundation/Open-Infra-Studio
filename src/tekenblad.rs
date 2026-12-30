@@ -80,6 +80,7 @@ fn today() -> String {
     chrono::Local::now().format("%d-%m-%Y").to_string()
 }
 
+pub(crate) const PLOT_SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
 const PAPERS: &[(&str, f64, f64)] = &[("A3", 420.0, 297.0), ("A2", 594.0, 420.0), ("A1", 841.0, 594.0), ("A0", 1189.0, 841.0)];
 const STRIP: f64 = 185.0;
 const TITLE_H: f64 = 88.0;
@@ -597,22 +598,33 @@ fn nice(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
-fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -> Result<String, String> {
+fn new_layout() -> Result<String, String> {
     let mut number = 1;
-    let (name, previous) = loop {
+    loop {
         let name = if number == 1 { "GIS".to_owned() } else { format!("GIS {number}") };
         match bridge::change_table(TableOperation::LayoutCreate { name: name.clone() }) {
-            Ok(_) => break (name, None),
-            Err(e) if e.ends_with("already exists") => {}
+            Ok(_) => return Ok(name),
+            Err(e) if e.ends_with("already exists") => number += 1,
             Err(e) => return Err(e),
         }
-        let views = bridge::query(serde_json::json!({"layout": name, "type": "VIEWPORT", "xdata_app": bridge::XDATA_APP}))?;
-        let same_sheet = views.into_iter().find(|e| {
-            crate::object_data::value(e, "blad") == Some(bridge::SHEET_GROUP)
-                && crate::object_data::value(e, "gebied").and_then(bridge::corners_read).is_some_and(|old| bridge::are_around_each_other(area, old))
-        });
-        if same_sheet.is_some() { break (name, same_sheet); }
-        number += 1;
+    }
+}
+
+fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -> Result<String, String> {
+    let views = bridge::query(serde_json::json!({"type": "VIEWPORT", "xdata_app": bridge::XDATA_APP}))?;
+    let previous = views.into_iter().find(|e| {
+        crate::object_data::value(e, "blad") == Some(bridge::SHEET_GROUP)
+            && crate::object_data::value(e, "gebied").and_then(bridge::corners_read).is_some_and(|old| bridge::are_around_each_other(area, old))
+    });
+    let name = if let Some(view) = &previous {
+        use ocs_plugin_api::host::codec::objects::ObjectType;
+        let doc = bridge::snapshot()?;
+        doc.objects.values().find_map(|o| match o {
+            ObjectType::Layout(l) if l.block_record == view.common().owner_handle => Some(l.name.clone()),
+            _ => None,
+        }).ok_or(crate::lang::tr("Het tabblad van het tekenblad is niet gevonden.", "Could not find the drawing sheet’s layout tab."))?
+    } else {
+        new_layout()?
     };
     bridge::change_table(TableOperation::LayoutSetPage { name: name.clone(), paper_size: Some([ph, pw]), rotation: Some(90), scale: Some([1.0, 1.0]) })?;
     bridge::change_table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
@@ -689,6 +701,19 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
         crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
     };
     msg.push_str(&crate::lang::tr_format!(" Tabblad {layout}.", " Layout tab {layout}."));
+    let [width, height] = site.drawing_size_in_metres();
+    let [map_width, map_height] = [ma.x1 - ma.x0, ma.y1 - ma.y0].map(|mm| mm * opt.scale / 1000.0);
+    if width > map_width || height > map_height {
+        use crate::lang::DecimalMark;
+        let needed = (width / map_width).max(height / map_height) * opt.scale;
+        let scale = PLOT_SCALES.iter().copied().find(|&s| s >= needed).unwrap_or_else(|| needed.ceil());
+        let shown = [map_width, map_height].map(fmt_m).join(" × ").with_decimal_mark();
+        let project = [width, height].map(fmt_m).join(" × ").with_decimal_mark();
+        msg.push_str(&crate::lang::tr_format!(
+            " Het kaartvlak is {shown} m, dus kies 1:{scale} om het hele project van {project} m te tonen.",
+            " The map covers {shown} m, so choose 1:{scale} to show the full {project} m project."
+        ));
+    }
     msg = refreshed.tell(msg) + &taken_in;
     for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
         msg.push(' ');

@@ -262,6 +262,8 @@ fn run_workbench(rx: Receiver<Message>) {
                     workbench: &mut workbench, rx: &rx, question: &mut question, is_small: false, opening: true,
                     #[cfg(windows)]
                     display: None,
+                    #[cfg(windows)]
+                    resize_from: None,
                 }))
             }),
         );
@@ -289,6 +291,8 @@ struct Window<'a> {
     opening: bool,
     #[cfg(windows)]
     display: Option<(Option<f32>, Option<egui::Vec2>)>,
+    #[cfg(windows)]
+    resize_from: Option<egui::Vec2>,
 }
 
 #[cfg(windows)]
@@ -349,7 +353,11 @@ impl eframe::App for Window<'_> {
         #[cfg(windows)]
         {
             let display = ctx.input(|i| (i.viewport().native_pixels_per_point, i.viewport().monitor_size));
-            if self.display.replace(display) != Some(display) || activate {
+            let resized = self.resize_from.is_some_and(|size| size != ctx.viewport_rect().size());
+            if resized {
+                self.resize_from = None;
+            }
+            if self.display.replace(display) != Some(display) || activate || resized {
                 place_window(_frame, activate);
             }
         }
@@ -375,6 +383,10 @@ impl eframe::App for Window<'_> {
             let (size, at_least) = if is_small { (property::SIZE, property::AT_LEAST) } else { (WORKBENCH, WORKBENCH_AT_LEAST) };
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::MinInnerSize(at_least.into()));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size.into()));
+            #[cfg(windows)]
+            {
+                self.resize_from = Some(ui.ctx().viewport_rect().size());
+            }
         }
     }
 }
