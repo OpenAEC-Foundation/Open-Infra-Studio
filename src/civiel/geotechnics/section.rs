@@ -323,9 +323,13 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
             Place::Axis { station, left, right, .. } => format!("AS={handle} STATION={station} LINKS={left} RECHTS={right}"),
         };
         let command = |shore, direction| format!("CIV_SLOPE_STABILITY {place} {options} FREATISCH={}", one_bank(&surface, &phreatic, shore, direction));
+        let origin = match req.place {
+            Place::Line(_) => tr("links is het begin van je lijn", "left is the start of your line"),
+            Place::Axis { .. } => tr("kijk in de richting van oplopende kilometrering", "look in the direction of increasing station"),
+        };
         warning = tf!(
-            "Let op, {}. Ook het water aan de overkant steunt het talud. De voorbeelden gaan uit van een lege sloot of rivier aan de overkant en een uitgelekte dijk. Hoger grondwater in de dijk kan de veiligheidsfactor verlagen.\nAlleen links\n{}\nAlleen rechts\n{}\n",
-            "The calculation includes {}. Water on the far side also supports the slope. The examples assume an empty ditch or river on the far side and a drained dike. Higher groundwater in the dike can lower the safety factor.\nLeft only\n{}\nRight only\n{}\n",
+            "Deze F geldt voor {}. Met water aan één kant kan F veel lager zijn. Reken dat door met een van deze regels ({origin}). Ze nemen aan dat het grondwater in een rechte lijn zakt naar het laagste maaiveld aan de andere kant. Hoger grondwater kan F verlagen.\nAlleen links\n{}\nAlleen rechts\n{}\n",
+            "This F is for {}. With water on one side only it can be much lower. To calculate that, run one of these lines ({origin}). They assume groundwater falling in a straight line to the lowest ground on the other side. Higher groundwater can lower F.\nLeft only\n{}\nRight only\n{}\n",
             outer, command(left.shore, 1.0), command(right.shore, -1.0)
         );
     }

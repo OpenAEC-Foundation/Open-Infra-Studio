@@ -315,8 +315,15 @@ A single level applies across the whole section. On a dike with a river
 on the left and a low polder on the right, `FREATISCH=5` can put 5 m of
 water on the polder too. That water supports the inner slope. When water
 stands on both sides of the crest, the reply and the section label give
-both levels. If you specified a single level, the reply suggests commands
-for water on one side at a time.
+both levels. The reported factor includes support on both sides. With
+water on only one side it can be much lower. If you specified a single
+level, run either command in the reply to try water on one side. Left is
+the start of the section line. On an alignment, look towards increasing
+station.
+
+On a section of a Waal dike with the river at +4.50 m NAP, the Bishop
+factor was 1.72 with water on both sides and 1.27 with water only on the
+river side. The difference depends on the section and groundwater line.
 
 For example, take a section from x = 0 to 70 m with ground at 0 m on both
 sides. The dike rises from (15, 0) to (27, 6), stays level to (32, 6) and
