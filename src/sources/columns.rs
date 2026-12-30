@@ -531,7 +531,7 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     let empty = values.iter().all(|v| meaning::says_unknown(v));
     let constant = numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]);
     let info = form::DraftColumn {
-        alias: f.alias.clone(), private: false, multiple: false, sensitive: false, examples: samples(&values), codes, labels, markers, range, isolated,
+        number: None, alias: f.alias.clone(), private: false, multiple: false, sensitive: false, examples: samples(&values), codes, labels, markers, range, isolated,
         reason: empty.then(|| tr("geen waarden", "no values").to_string()),
     };
     (info, values, constant)
@@ -582,7 +582,9 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool)
     let Some(area) = &form.draft_sample else { return Ok(()) };
     let (column, sample) = super::forms::column_sample(form, area, field)?;
     if private(&column, &sample) { return Err(super::personal::private_column(field)); }
-    if let Some(info) = keep_only(&column, &sample) {
+    let number = form.draft_columns.get(field).and_then(|c| c.number);
+    if let Some(mut info) = keep_only(&column, &sample) {
+        info.number = number;
         form.draft_columns.insert(field.to_owned(), info);
         return Ok(());
     }
@@ -592,6 +594,7 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool)
             "No values in «{field}». Choose another column or draft the form again."));
     }
     let (mut info, _, _) = observations(&column, &sample, &all, false);
+    info.number = number;
     if as_status && info.codes.is_empty() {
         let mut values = draft::by_frequency(&sample, field, &[]);
         values.retain(|(v, _)| !v.contains("://") && !long_number(v));

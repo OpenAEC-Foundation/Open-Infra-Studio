@@ -1108,6 +1108,10 @@ fn other_kinds(form: &Form) -> String {
 }
 
 fn answer_draft(id: &str, args: &Args) -> Result<Json, Failed> {
+    if !args.words.is_empty() {
+        return Err(failed(tr("Gebruik komma's tussen kolomnummers, bijvoorbeeld 3,5,8. Zet een antwoord met spaties tussen dubbele aanhalingstekens.",
+            "Separate column numbers with commas, for example 3,5,8. Put an answer with spaces in double quotes.")));
+    }
     let (Some(claim), Some(value)) = (args.str("QUESTION"), args.str("ANSWER")) else {
         return Err(failed(format!("GIS_FORM_SAVE FORM={id} QUESTION=… ANSWER=…")));
     };

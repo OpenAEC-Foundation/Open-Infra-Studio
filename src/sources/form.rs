@@ -1423,6 +1423,8 @@ pub struct Question {
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct DraftColumn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -51,7 +51,13 @@ pub(super) fn prepare(form: &mut Form) {
 
 pub(super) fn refresh(form: &mut Form) {
     if !form.personal || form.delivery != Delivery::Objects || form.draft_columns.is_empty() { return; }
-    form.questions.retain(|q| q.claim != "extra");
+    if let Some(at) = form.questions.iter().position(|q| q.claim == "extra") {
+        for c in form.questions.remove(at).choices {
+            if let Some(info) = form.draft_columns.get_mut(&c.label) {
+                if let Ok(number) = c.value.parse() { info.number = Some(number); }
+            }
+        }
+    }
     if form.meaning.as_ref().is_none_or(|m| m.keep.is_some()) { return; }
     let used = super::personal::offered(form);
     let mut choices = Vec::new();
@@ -67,9 +73,11 @@ pub(super) fn refresh(form: &mut Form) {
         choices.push((priority(field, info), option));
     }
     if choices.is_empty() { return; }
-    choices.sort_by_key(|(rank, _)| *rank);
-    let mut choices = choices.into_iter().enumerate().map(|(i, (_, mut c))| {
-        c.value = (i + 1).to_string();
+    choices.sort_by_key(|(rank, c)| (form.draft_columns[&c.label].number.unwrap_or(usize::MAX), *rank));
+    let mut last = form.draft_columns.values().filter_map(|c| c.number).max().unwrap_or(0);
+    let mut choices = choices.into_iter().map(|(_, mut c)| {
+        let info = form.draft_columns.get_mut(&c.label).unwrap();
+        c.value = info.number.get_or_insert_with(|| { last += 1; last }).to_string();
         c
     }).collect::<Vec<_>>();
     choices.insert(0, choice("map", tr("Kies eerst een eigenschap voor de gekozen kolommen", "Choose a property for the selected columns first")));

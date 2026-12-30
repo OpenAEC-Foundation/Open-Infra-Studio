@@ -125,7 +125,7 @@ fn forget_unused(form: &mut Form) {
     let offered = offered(form);
     for (field, info) in &mut form.draft_columns {
         if !offered.contains(field) {
-            *info = form::DraftColumn { private: !info.selectable(field), reason: info.reason.take(), ..Default::default() };
+            *info = form::DraftColumn { number: info.number, private: !info.selectable(field), reason: info.reason.take(), ..Default::default() };
         }
     }
 }
