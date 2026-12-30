@@ -343,6 +343,7 @@ impl Step {
             tiles: None,
             find: Vec::new(),
             answer: None,
+            csv_columns: None,
             catalogue: None,
             encoding: None,
             cell: None,

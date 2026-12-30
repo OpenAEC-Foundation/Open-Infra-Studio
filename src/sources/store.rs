@@ -162,7 +162,13 @@ pub fn from_file(path: &Path) -> Result<Form, String> {
 
 pub fn pointed_at(path: &Path) -> Result<(Form, Option<String>), String> {
     let (form, text) = read_with_its_kinds(path)?;
-    let said = crate::sources::forms::why_not_checked(&form, &text).map(|why| format!("{} · {}. {why}", form.id, tr("door jou aangewezen, niet nagekeken", "pointed at by you, not checked")));
+    if form.personal {
+        if let Some(why) = why_not_finished(&form, &text, true) {
+            return Err(why);
+        }
+        return Ok((form, None));
+    }
+    let said = crate::sources::forms::why_not_checked(&form, &text).map(|why| format!("{} · {}. {why}", form.id, Form::personal_mark()));
     Ok((form, said))
 }
 
@@ -222,6 +228,10 @@ fn revision_after(before: Option<&Form>, form: &Form) -> u32 {
 fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result<(Saved, bool), String> {
     let here = kinds();
     let before = std::fs::read_to_string(&path).ok().and_then(|text| form_file::stored(&text, &here).ok());
+    if form.personal && (is_shipped(&form.id) || path.exists() && before.as_ref().is_none_or(|old| !old.personal)
+        || !finished && file(&form.id, true)?.exists() && open(&form.id).ok().is_none_or(|(old, _)| !old.personal)) {
+        return Err(format!("{} · {}", form.id, tr("kies een andere naam voor je persoonlijke bron", "choose another name for your personal source")));
+    }
     let (settled, mut said) = settle(form, &here, before.as_slice())?;
     let revision = if finished { revision_after(before.as_ref(), &settled) } else { form.revision };
     if revision != form.revision {
@@ -236,17 +246,25 @@ fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result
     Ok((Saved { form: Form { revision, ..if as_written { form.clone() } else { settled } }, path, kinds, said }, as_written))
 }
 
-pub(super) fn save_checked(form: &Form, text: &str) -> Result<Saved, String> {
+pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
     let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
-    if as_written {
+    if saved.form.personal && !saved.form.draft_columns.is_empty() {
+        saved.form.draft_columns.clear();
+        write(&saved.path, &saved.form)?;
+    } else if as_written {
         write_bytes(&saved.path, text.as_bytes())?;
+    } else if saved.form.personal {
+        write(&saved.path, &saved.form)?;
     } else {
         saved.form.check.get_or_insert_default().kinds = saved.form.digests_of_its_kinds();
         let mut document = serde_json::to_value(&saved.form).map_err(|e| e.to_string())?;
         document["check"]["digest"] = form_file::digest_of(&document).into();
         write(&saved.path, &document)?;
     }
-    let _ = std::fs::remove_file(file(&form.id, false)?);
+    let draft = file(&form.id, false)?;
+    if !form.personal || std::fs::read_to_string(&draft).is_ok_and(|draft| draft == text) {
+        let _ = std::fs::remove_file(draft);
+    }
     reader::installed_as(&form.id, form)?;
     Ok(saved)
 }
@@ -265,6 +283,24 @@ pub(super) fn is_own_folder(folder: &Path) -> bool {
 
 pub(super) fn is_installed(path: &Path) -> bool {
     path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| folder(true).canonicalize().is_ok_and(|installed| installed == parent))
+}
+
+pub(super) fn answer_draft(id: &str, claim: &str, value: &str) -> Result<(Form, PathBuf), String> {
+    let path = file(id, false)?;
+    let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
+    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?;
+    if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
+    super::personal::answer(&mut form, claim, value)?;
+    write(&path, &form)?;
+    Ok((form, path))
+}
+
+pub(super) fn personal_draft(id: &str) -> Option<PathBuf> {
+    let path = file(id, false).ok()?;
+    if !path.is_file() || !file(id, true).ok()?.is_file() {
+        return None;
+    }
+    open(id).ok()?.0.personal.then_some(path)
 }
 
 pub fn path_of(id: &str) -> Result<PathBuf, String> {

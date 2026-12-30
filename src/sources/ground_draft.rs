@@ -96,7 +96,7 @@ fn digits_in(name: &str) -> Vec<(usize, &str)> {
     runs
 }
 
-fn heights_seen(form: &Form, key: Option<&str>, area: &Area, cancelled: &dyn Fn() -> bool) -> Result<Option<Seen>, Fault> {
+fn heights_seen(form: &mut Form, key: Option<&str>, area: &Area, cancelled: &dyn Fn() -> bool) -> Result<Option<Seen>, Fault> {
     let server = Server::new(form, &form.layers[0], key, cancelled).within(Some(area.clone()));
     let mut coverage = server.coverage()?;
     let own = coverage.crs();
@@ -106,11 +106,29 @@ fn heights_seen(form: &Form, key: Option<&str>, area: &Area, cancelled: &dyn Fn(
     let (x, y) = ((w + e) / 2.0, (s + n) / 2.0);
     let half = |side: f64| (side / 2.0).min(CELLS * cell);
     let raws = server.heights(coverage.as_mut(), [x - half(e - w), y - half(n - s), x + half(e - w), y + half(n - s)], cell)?;
-    Ok(height_range(&raws, cell, &own).map(|says| Seen { says: vec![says], classes: Vec::new() }))
+    Ok(height_range(form, &raws, cell, &own).map(|says| Seen { says: vec![says], classes: Vec::new() }))
 }
 
-pub(super) fn height_range(raws: &[super::heights::Raw], cell: f64, own: &str) -> Option<String> {
+pub(super) fn height_range(form: &mut Form, raws: &[super::heights::Raw], cell: f64, own: &str) -> Option<String> {
     let known: Vec<f32> = raws.iter().flat_map(|raw| &raw.z).copied().filter(|z| z.is_finite()).collect();
+    let markers = crate::gis::terrain::likely_empty(&known);
+    if !markers.is_empty() && form.encoding.is_none() {
+        let values = markers.iter().map(|(z, count)| format!("{z} ×{count}")).collect::<Vec<_>>().join(", ");
+        let empty: Vec<f64> = markers.iter().filter(|(z, _)| *z != 0.0).map(|(z, _)| f64::from(*z)).collect();
+        let zero = if markers.iter().any(|(z, _)| *z == 0.0) {
+            tr(" Nul telt als hoogte. Is nul leeg, zet dan ook 0 in de lijst.", " Zero counts as a height. If zero means empty, add 0 to the list.")
+        } else { "" };
+        form.encoding = Some(form::Encoding::Band(form::BandEncoding { index: 1, scale: 1.0, offset: 0.0, nodata: Some(form::Empty::Several(empty)) }));
+        if form.personal {
+            for (value, count) in markers {
+                form.questions.push(super::personal::empty_question(&format!("encoding.band.nodata.{value}"), tr("hoogte", "height"), value, count));
+            }
+        } else {
+            form.questions.push(question("encoding.band.nodata", format!("{} {values}. {}{zero}",
+                tr("Welke waarden betekenen dat er niets is gemeten?", "Which values mean nothing was measured?"),
+                tr("Controleer de lijst encoding.band.nodata. Haal echte hoogtes eruit.", "Check the list in encoding.band.nodata. Remove any real heights from it.")), Vec::new()));
+        }
+    }
     let range = known.iter().copied().reduce(f32::min).zip(known.iter().copied().reduce(f32::max));
     range.map(|(lowest, highest)| format!("{} {}, {} {cell} {own}, {} {lowest:.2} … {highest:.2} ({})", known.len(), tr("hoogtes", "heights"), tr("cel", "cell"), tr("van", "from"), tr("in de eenheid van de leverancier", "in the supplier's unit")))
 }
@@ -130,7 +148,7 @@ fn asks(form: &mut Form, seen: &Seen, described: &Offered) {
     questions.push(question("properties.height", if is_cloud {
         tr("Welke woorden van de leverancier zeggen dat dit hoogtes van gemeten punten zijn? Zet ze in meaning.evidence[\"properties.height\"].", "Which words of the supplier say that these are heights of measured points? Put them in meaning.evidence[\"properties.height\"].")
     } else {
-        tr("Wat voor hoogtes zijn dit: de grond zelf, of de bovenkant van gebouwen en bomen? Zet de woorden van de leverancier in meaning.evidence[\"properties.height\"], en meaning.model op terrain of surface met hetzelfde bewijs bij model.", "What are these heights: the ground itself, or the top of buildings and trees? Put the supplier's words in meaning.evidence[\"properties.height\"], and meaning.model to terrain or surface with the same evidence at model.")
+        tr("Wat voor hoogtes zijn dit: de grond zelf, of de bovenkant van gebouwen en bomen? Zet de woorden van de leverancier in meaning.evidence[\"properties.height\"], en meaning.model op ground of surface met hetzelfde bewijs bij model.", "What are these heights: the ground itself, or the top of buildings and trees? Put the supplier's words in meaning.evidence[\"properties.height\"], and set meaning.model to ground or surface with the same evidence at model.")
     }, from_the_supplier(&["height", "elevation", "terrain", "surface", "hoogte", "höhe", "altitude"])));
     let sorted: Vec<&u8> = seen.classes.iter().filter(|number| ![0, 1].contains(*number)).collect();
     if is_cloud && !sorted.is_empty() {
@@ -231,7 +249,12 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         let seen = if is_there { tr("Het blad ernaast bestaat:", "The sheet beside it exists:") } else { tr("Het blad ernaast is er niet; dit kan de rand zijn, of het patroon klopt niet:", "The sheet beside it is not there; this may be the edge, or the pattern does not hold:") };
         let single = std::mem::replace(&mut form.url, template);
         form.tiles = Some(form::Tiles { span: Some(span), ..Default::default() });
-        form.questions.push(question("tiles", format!("{} {span}. {seen} {beside}. {} {single}", tr("De naam van het bestand noemt zijn hoek, dus url leest nu elk blad: {west} en {south} zijn de hoek, tiles.span de breedte", "The name of the file gives its corner, so url now reads every sheet: {west} and {south} are the corner, tiles.span is the width"), tr("Klopt dat? Anders terug naar dit ene bestand, zonder tiles:", "Is that so? If not, back to this one file, without tiles:")), Vec::new()));
+        if form.personal {
+            form.questions.push(super::personal::ask("tiles", format!("{seen} {beside} · {}", tr("Welke bladen wil je gebruiken?", "Which sheets should be used?")), vec![
+                super::personal::choice("all", tr("Alle bladen", "All sheets")), super::personal::choice(&single, &single)]));
+        } else {
+            form.questions.push(question("tiles", format!("{} {span}. {seen} {beside}. {} {single}", tr("De naam van het bestand noemt zijn hoek, dus url leest nu elk blad: {west} en {south} zijn de hoek, tiles.span de breedte", "The name of the file gives its corner, so url now reads every sheet: {west} and {south} are the corner, tiles.span is the width"), tr("Klopt dat? Anders terug naar dit ene bestand, zonder tiles:", "Is that so? If not, back to this one file, without tiles:")), Vec::new()));
+        }
     } else {
         let catalogue = spot.catalogue.as_ref();
         let title = catalogue.and_then(|catalogue| catalogue.title.clone()).unwrap_or_else(|| described.title.clone());
@@ -251,7 +274,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     let seen = match sample {
         Some(says) => Ok(Some(Seen { says: vec![says], classes: Vec::new() })),
         None if form.delivery == Delivery::Points => points_seen(&form, &area, cancelled),
-        _ => heights_seen(&form, key.as_deref(), &area, cancelled),
+        _ => heights_seen(&mut form, key.as_deref(), &area, cancelled),
     };
     let seen = match seen {
         Err(Fault::Failed(said)) if spot.catalogue.as_ref().is_some_and(|catalogue| catalogue.is_a_layer) => {
@@ -264,7 +287,9 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     let seen = seen.ok_or_else(|| failed(format!("{} {}.{there}", tr("De leverancier heeft niets in", "The supplier has nothing in"), as_given(&area))))?;
     let of_the_layer = spot.catalogue.as_ref().filter(|catalogue| catalogue.is_a_layer).and_then(|catalogue| catalogue.title.as_deref());
     let of_the_file = described.title.rsplit('/').next().filter(|title| !title.is_empty()).unwrap_or(&described.name);
-    form.id = store::free(&draft::slug(of_the_layer.unwrap_or(of_the_file)));
+    let name = of_the_layer.unwrap_or(of_the_file);
+    form.name.entry("en".into()).or_insert_with(|| name.to_owned());
+    form.id = store::free(&draft::slug(name));
     if let Some(id) = args.str("FORM") {
         if store::is_shipped(id) {
             return Err(failed(format!("{id} · {} FORM={}", tr("deze bron zit al in het programma; geef het nieuwe formulier een eigen naam, bijvoorbeeld", "this source already comes with the program; give the new form a name of its own, such as"), store::free(id))));
@@ -279,13 +304,14 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     } else {
         technique.owner_says(&form, &fetch::caller(&form, key.as_deref()).to_any_page())
     };
-    if form.delivery == Delivery::Image {
+    if !form.personal && form.delivery == Delivery::Image {
         image_draft::from_owner(&mut form, &owner);
     }
-    let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier);
+    let earlier = store::open(&form.id).ok().map(|(earlier, _)| earlier).filter(|earlier| !form.personal || earlier.personal && earlier.url == form.url);
     let existing_terms = earlier.as_ref().and_then(|earlier| earlier.terms.clone());
     let needs_terms = existing_terms.is_none();
     form.terms = existing_terms.or(form.terms);
+    super::forms::licence(&mut form, about, &described, &owner);
     form.own_file = spot.own.is_some() && earlier.as_ref().is_some_and(|earlier| earlier.own_file);
     form.provider = earlier.as_ref().and_then(|earlier| earlier.provider.clone()).or(form.provider).or_else(|| words("publisher"));
     form.subject.get_or_insert(Subject::Height);
@@ -317,8 +343,12 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         asks(&mut form, &seen, &described);
         form.questions.push(question("check.expect.values", tr("Zoek voor drie plekken in check.sample de hoogte op langs een andere weg dan dit programma, zoals de kaart van de leverancier, en zet ze in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <hoogte in meters>, \"tolerance\": 0.05}. De plek staat in het stelsel van check.sample.", "Look up the height at three places within check.sample by another way than this program, such as the supplier's own viewer, and put them in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <height in metres>, \"tolerance\": 0.05}. The place is in the system of check.sample."), Vec::new()));
     }
-    form.check = Some(Check { sample: Some(lays_out(&area, &own).map_err(failed)?), ..Check::default() });
+    let sample = lays_out(&area, &own).map_err(failed)?;
+    if !form.personal {
+        form.check = Some(Check { sample: Some(sample.clone()), ..Check::default() });
+    }
     draft::finish_search(&mut form);
+    super::personal::prepare(&mut form, &[], here.as_ref().unwrap_or(&area));
     let store::Saved { form, path, .. } = store::keep(&form).map_err(failed)?;
     Ok(json!({
         "form": form.id,
@@ -326,18 +356,21 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         "technique": form.technique,
         "url": form.url,
         "find": form.find,
+        "encoding": form.encoding,
         "tiles": form.tiles,
         "crs": own,
         "questions": form.questions,
+        "summary": super::personal::summary(&form),
         "meaning": form.meaning,
         "terms_first": terms_seen(&described, &owner, dataset),
-        "sample": {"area": form.check.as_ref().and_then(|check| check.sample.as_ref()), "says": seen.says, "classes": seen.classes},
+        "personal": form.personal, "notice": form.terms_note(),
+        "sample": {"area": sample, "says": seen.says, "classes": seen.classes},
         "delivery": form.delivery,
         "subject": form.subject,
         "finest": form.finest,
         "attribution": form.attribution,
         "coverage": form.coverage,
         "kind": tr("niet nodig voor beelden, hoogtes en puntenwolken", "not needed for images, heights or point clouds"),
-        "next": "edit the file; then >GIS_FORM_CHECK FORM=<id> BY=<somebody else>",
+        "next": super::personal::next(&form, &path),
     }))
 }
