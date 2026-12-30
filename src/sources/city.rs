@@ -14,6 +14,15 @@ pub const HIGHEST: &str = "body.highest";
 pub const CEILING: &str = "body.ceiling";
 pub const VOLUME: &str = "body.volume";
 
+pub(super) fn measurement(field: &str) -> Option<&'static str> {
+    match field {
+        LOWEST => Some("lowest point"),
+        HIGHEST => Some("highest point"),
+        CEILING => Some("underside above passage"),
+        _ => None,
+    }
+}
+
 pub const MEASURED: [&str; 4] = [LOWEST, HIGHEST, CEILING, VOLUME];
 
 const ROLES: [(Part, &str); 5] = [(Part::Roof, "roof"), (Part::Wall, "wall"), (Part::Ground, "ground"), (Part::Ceiling, "ceiling"), (Part::Any, "other")];

@@ -1236,7 +1236,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 notes.push(format!("{form_id}: {}", if meaning_of.proven_stable() {
                     tr("objecten zijn op inhoud en plaats gevolgd, omdat deze uitgave van het formulier een ander kenmerk gebruikt dan de tekening bewaart", "objects were followed by content and place, because this revision of the form uses another identifier than the drawing keeps")
                 } else {
-                    tr("objecten zijn op inhoud en plaats gevolgd, omdat het formulier geen vast kenmerk belooft", "objects were followed by content and place, because the form promises no lasting identifier")
+                    tr("zonder vast nummer vergelijken we plaats en inhoud. Bekijk de overige objecten door de bron in een tweede tekening te plaatsen", "without a stable number we compare position and content. To inspect unmatched objects, place the source in a second drawing")
                 }));
             }
             if c.repeated > 0 {

@@ -432,7 +432,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("style", "STYLE", Ty::Text, "Name of a WMS or WMTS style"),
             k("matrix_set", "MATRIX_SET", Ty::Text, "Name of a WMTS tile matrix set"),
             k("max_zoom", "MAX_ZOOM", Ty::Num, "Highest zoom level of an XYZ or TMS source"),
-            req(k("by", "BY", Ty::Text, "Who fills in the form; somebody else checks it")),
+            k("by", "BY", Ty::Text, "Leave out for personal use. Give the author only when preparing a separate form for independent checking."),
             k("form", "FORM", Ty::Text, "Id of the new form; default from the layer's title"),
             k("area", "AREA", Ty::Text, "Sample area minx,miny,maxx,maxy[,EPSG:code]; default the project area, else a small area in the middle of the layer"),
         ],
@@ -454,8 +454,8 @@ pub static COMMANDS: &[Cmd] = &[
     },
     Cmd {
         name: "GIS_FORM_SAVE",
-        doc: "Save a checked form, unchanged since its check, to the own sources; from then on the Sources panel offers it to be placed. The kinds of its own come along.",
-        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file"))],
+        doc: "Save a personal form with its questions answered, or a checked form unchanged since its check, to the own sources. From then on the Sources panel offers it to be placed. The kinds of its own come along.",
+        args: &[req(k("form", "FORM", Ty::Text, "Id of an own source, or the path of a form file")), k("confirm_units", "CONFIRM_UNITS", Ty::Text, "yes to keep units that disagree with the supplier’s field names after checking them")],
     },
     Cmd {
         name: "GIS_FORM_FILE",

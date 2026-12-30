@@ -288,7 +288,10 @@ fn in_rows(address: &str, ask: Option<String>, rows: &[Json], path: Option<Strin
         (only, alternatives)
     } else { (Vec::new(), Vec::new()) };
     let newest = if is_chosen_by_name { None } else { sampled.iter().filter(|row| link.leads_somewhere(row)).find_map(|row| newest_of(row)) };
-    let step = Step { ask, rows: path, only, newest, link: link.path, extent, next, ..Step::default() };
+    let crs = if path.as_deref() == Some("features") && extent.is_some() && !json["crs"].is_null() {
+        crate::gis::files::geojson_system(&json["crs"]).ok()?
+    } else { None };
+    let step = Step { ask, rows: path, only, newest, link: link.path, extent, next, crs, ..Step::default() };
     Some(Catalogue { url: address.to_owned(), technique: link.technique, find: vec![step], lies, other_files, other_rows, may_hold_more: may_hold_more.filter(|_| !is_chosen_by_name), ..Catalogue::default() })
 }
 
@@ -321,6 +324,15 @@ fn in_answer(address: &str, json: &Json) -> Option<Catalogue> {
     lists_in(json, "", DEEPEST - 1, &mut lists);
     let in_a_list = lists.into_iter().find_map(|(path, rows)| in_rows(address, ask.clone(), rows, Some(path).filter(|path| !path.is_empty()), json));
     in_a_list.or_else(|| in_rows(address, ask.clone(), std::slice::from_ref(json), None, json))
+}
+
+pub fn linked_index(caller: &Caller, address: &str, xml: &str) -> Option<Catalogue> {
+    let feed = Shape::Xml.rows(xml, address).ok()?;
+    let link = at(&feed, "link[rel=index].href").or_else(|| at(&feed, "entry.link[rel=index].href"))?;
+    let index = http::joined(address, link.as_str()?)?;
+    let fetched = caller.get_start(&index, &[("Accept", "application/geo+json, application/json")], 8 << 20).ok()?;
+    let json: Json = serde_json::from_slice(&fetched.body).ok()?;
+    in_answer(&index, &json).filter(Catalogue::says_where_files_lie)
 }
 
 pub fn index(address: &str, shape: Shape, json: &Json) -> Option<Catalogue> {
