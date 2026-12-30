@@ -144,6 +144,7 @@ fn in_a_key(text: &str) -> String {
 }
 
 struct Now {
+    omitted: Vec<String>,
     kept: Vec<Json>,
     left: Vec<Json>,
     outcome: meaning::Outcome,
@@ -944,8 +945,9 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let metres_per_unit = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
             let first_crs = deliveries.iter().filter_map(|d| here.headers.get(d)).map(|h| h.crs.clone()).find(|c| !c.is_empty()).unwrap_or_else(|| crs_new.clone());
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
-            let read_now = |(kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
+            let read_now = |(mut kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
                 let clock = Instant::now();
+                let omitted = crate::sources::personal::omit_addresses(&form, layer, &mut kept);
                 let mut outcome = meaning::objects(&form, layer, &form.kinds, &kept)?;
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
@@ -963,7 +965,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 if let Some(shortfall) = placement.shortfall(&site.crs) {
                     return Err(format!("{form_id} · {shortfall}"));
                 }
-                Ok(Now { kept, left, outcome, placement, transform, rounded, news })
+                Ok(Now { omitted, kept, left, outcome, placement, transform, rounded, news })
             };
             if old_list.iter().any(Old::number_lost) {
                 numbers_under_another_name(&mut old_list, &read_now((features.clone(), Vec::new()), &mut timings)?, &meaning_of.identifier, tol);
@@ -1039,7 +1041,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 }
                 notes.push(format!("{form_id}: {} {}.", tr("de bron geeft hier nu bij geen enkel object een waarde voor:", "the source now gives no value for any object here for:"), absent_fields.iter().map(String::as_str).collect::<Vec<_>>().join(", ")));
             }
-            let Compared { now: Now { kept: kept_features, left, outcome, placement, transform, rounded, news }, found: mut c } = looked;
+            let Compared { now: Now { omitted, kept: kept_features, left, outcome, placement, transform, rounded, news }, found: mut c } = looked;
+            notes.extend(omitted.into_iter().map(|said| format!("{form_id}: {said}")));
             for (i, _, d) in &mut c.pairs {
                 for (name, old, _) in &mut d.properties {
                     *old = old_list[*i].supplied.properties.get(name).cloned();

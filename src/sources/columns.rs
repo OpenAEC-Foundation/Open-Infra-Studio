@@ -59,9 +59,29 @@ fn personal_details(text: &str) -> bool {
         })
 }
 
+fn has_address(text: &str) -> bool {
+    text.match_indices('@').any(|(at, _)| {
+        let local = &text[..at];
+        let domain = &text[at + 1..];
+        local.ends_with(|c: char| c.is_alphanumeric() || "_+-".contains(c))
+            && domain.split_once('.').is_some_and(|(host, rest)| {
+                !host.is_empty() && host.chars().all(|c| c.is_alphanumeric() || c == '-') && rest.starts_with(char::is_alphanumeric)
+            })
+    })
+}
+
+pub(super) fn contains_address(value: &Json) -> bool {
+    match value {
+        Json::String(text) => has_address(text),
+        Json::Array(values) => values.iter().any(contains_address),
+        Json::Object(fields) => fields.values().any(contains_address),
+        _ => false,
+    }
+}
+
 pub(super) fn private(field: &Field, sample: &[Json]) -> bool {
     personal_details(&field.name) || field.alias.as_deref().is_some_and(personal_details) || field.description.as_deref().is_some_and(personal_details)
-        || sample.iter().any(|row| row["properties"][&field.name].as_str().is_some_and(|v| v.contains('@')))
+        || sample.iter().any(|row| contains_address(&row["properties"][&field.name]))
 }
 
 fn long_number(s: &str) -> bool {
@@ -69,7 +89,7 @@ fn long_number(s: &str) -> bool {
 }
 
 pub(super) fn samples(values: &[String]) -> Vec<String> {
-    values.iter().filter(|v| !v.contains('@') && !v.contains("://") && v.chars().count() <= 48).take(3)
+    values.iter().filter(|v| !has_address(v) && !v.contains("://") && v.chars().count() <= 48).take(3)
         .map(|v| if long_number(v) { format!("{}…{}", &v[..3], &v[v.len()-3..]) } else { v.clone() }).collect()
 }
 
@@ -161,7 +181,7 @@ impl Column<'_> {
     fn candidate(&self, kind: &Kind, name: &str, property: &Property) -> Option<Candidate> {
         let field = self.field;
         let values = &self.values;
-        if values.iter().any(|v| v.contains("://") || v.contains('@')) { return None; }
+        if values.iter().any(|v| v.contains("://") || has_address(v)) { return None; }
         let quantity = property.quantity;
         let said = propose::Said::of(field, &[]);
         let groups = property.groups(name);
@@ -249,9 +269,9 @@ impl Column<'_> {
                 v.parse::<i32>().is_ok_and(|n| (1000..=2200).contains(&n)) || v.len() >= 8 && crate::things::moment::iso(v).is_some());
             let numbered = name == "code" && self.unique && values.iter().all(|v| code(v) && v.chars().any(char::is_alphabetic));
             if !year && property.tells_a_date() && (!full || !values.iter().all(|v| crate::things::moment::iso(v).is_some()) && epoch(values).is_none()) { return None; }
-            if label(kind, name) && (values.iter().any(|v| v.contains('@')) || !exact && values.iter().all(|v| v.parse::<f64>().is_ok())) { return None; }
+            if label(kind, name) && !exact && values.iter().all(|v| v.parse::<f64>().is_ok()) { return None; }
             if !full && !year && !numbered {
-                if !label(kind, name) || !tokens(&kind.kind).iter().any(|w| joined.contains(w)) || values.iter().any(|s| s.contains(char::is_whitespace) || s.contains('@') || s.chars().any(|c| c.is_ascii_digit())) { return None; }
+                if !label(kind, name) || !tokens(&kind.kind).iter().any(|w| joined.contains(w)) || values.iter().any(|s| s.contains(char::is_whitespace) || s.chars().any(|c| c.is_ascii_digit())) { return None; }
             } else {
                 certain = full && (!property.tells_a_date() || exact);
             }
@@ -464,7 +484,7 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
         Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
     });
     let isolated = isolated_value(&numbers, &markers);
-    let codes = if !geometry && values.len() <= 40 && values.iter().all(|v| v.chars().count() <= 48 && !v.contains('@') && !v.contains("://") && !long_number(v)) {
+    let codes = if !geometry && values.len() <= 40 && values.iter().all(|v| v.chars().count() <= 48 && !has_address(v) && !v.contains("://") && !long_number(v)) {
         codes(&f.name, draft::counted(sample, &f.name, &[]), sample)
     } else { Vec::new() };
     let labels = values.iter().filter_map(|v| Some((v.clone(), f.labels.get(v)?.clone()))).collect();

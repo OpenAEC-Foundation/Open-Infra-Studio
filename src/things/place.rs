@@ -680,6 +680,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
+        let omitted = crate::sources::personal::omit_addresses(&request.form, layer, &mut delivery.features);
+        if !omitted.is_empty() { report["omitted_values"] = json!(omitted); }
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         report["measured_series"] = json!(measured.lines());
         report["without_area"] = json!(outcome.left_without_area());
@@ -1290,8 +1292,8 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
-    let without_area = || layers().flat_map(|l| l["without_area"].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
+    let notes = |key: &'static str| layers().flat_map(move |l| l[key].as_array().into_iter().flatten()).filter_map(Json::as_str);
+    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {
