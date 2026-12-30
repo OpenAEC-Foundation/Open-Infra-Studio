@@ -113,7 +113,7 @@ pub(super) fn code(value: &str) -> bool {
         && (value.len() < 7 || crate::things::moment::iso(value).is_none())
 }
 
-fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool {
+pub(super) fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool {
     let numbers = values.iter().filter_map(|s| meaning::figures(&Json::from(s.as_str())).map(|(n, _)| n)).collect::<Vec<_>>();
     if numbers.is_empty() || numbers.len() * 2 < values.len() { return false; }
     let Some([low, high]) = property.possible.or(property.plausible) else { return true };
@@ -124,13 +124,13 @@ fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool
     }
 }
 
-fn coordinate(words: &[String], values: &[String]) -> bool {
+pub(super) fn coordinate(words: &[String], values: &[String]) -> bool {
     let Some(axis) = words.iter().find(|w| matches!(w.as_str(), "lat" | "latitude" | "lon" | "lng" | "longitude")) else { return false };
     let limit = if axis.starts_with("lat") { 90. } else { 180. };
     values.iter().all(|v| v.parse::<f64>().is_ok_and(|n| n.abs() <= limit))
 }
 
-fn identifier_only(words: &[String]) -> bool {
+pub(super) fn identifier_only(words: &[String]) -> bool {
     let name = words.concat();
     let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
     matches!(stem, "id" | "gid" | "objectid" | "fid" | "oid" | "globalid" | "gmlid" | "gmlidentifier")

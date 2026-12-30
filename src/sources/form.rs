@@ -1411,6 +1411,8 @@ pub struct AnswerChoice {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<AnswerChoice>,
     pub claim: String,

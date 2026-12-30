@@ -439,6 +439,18 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
     (count.into_iter().max_by_key(|(_, n)| *n).map(|(d, _)| d), missing)
 }
 
+pub(crate) fn source_columns(form: &Form, layer: &str, feature: &Json) -> serde_json::Map<String, Json> {
+    let Some(fields) = form.meaning(layer).filter(|_| form.personal).and_then(|m| m.keep.as_ref()) else { return Default::default() };
+    fields.iter().map(|field| (field.clone(), feature["properties"][field].clone())).collect()
+}
+
+pub(crate) fn origin_details(form: &Form, layer: &str, feature: &Json) -> serde_json::Map<String, Json> {
+    let columns = source_columns(form, layer, feature);
+    let mut more = serde_json::Map::new();
+    if !columns.is_empty() { more.insert("columns".into(), Json::Object(columns)); }
+    more
+}
+
 pub(crate) fn record_of(kind: &Kind, thing: &Thing, origin: Origin) -> Record {
     let mut r = Record::new(&kind.id());
     r.status.push((Layer::Supplied, thing.status));
@@ -713,7 +725,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
             let content = content(&request.form, layer, &feature);
-            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: Default::default() };
+            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: origin_details(&request.form, layer, &feature) };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {

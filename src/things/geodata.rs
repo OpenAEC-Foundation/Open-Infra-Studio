@@ -164,6 +164,10 @@ fn fields(id: Uuid, record: &Record, kinds: &Kinds, delivery: Option<&things_ifc
         add(&mut out, Field::text(role, &title, Some(to)));
     }
     add(&mut out, Field::text("values_from", tr("Herkomst van de waarden", "Where the values come from"), Some(said.join("; "))));
+    for (name, value) in record.source_columns() {
+        let cell = Cell::from_source(value);
+        add(&mut out, Field { key: name.clone(), title: name.clone(), unit: String::new(), numeric: matches!(cell, Some(Cell::Number(_))), value: cell });
+    }
     out
 }
 

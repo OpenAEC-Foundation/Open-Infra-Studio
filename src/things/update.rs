@@ -1128,6 +1128,12 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let t = &here.things[old_list[*i].index];
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
+                let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row]);
+                for (name, old) in r.source_columns() {
+                    let new = columns.remove(name).unwrap_or_default();
+                    if old != &new { d.columns.push((name.clone(), old.clone(), new)); }
+                }
+                d.columns.extend(columns.into_iter().map(|(key, value)| (key, Json::Null, value)));
                 d.properties.retain(|(property, _, _)| !r.unread(property, Layer::Supplied));
                 let (after, stuck) = here.in_the_kind(&with_taken(r, &d), &news[*j].kind, &news[*j].properties);
                 let stuck: Vec<(String, Layer, Value)> = stuck.into_iter().filter(|(_, layer, _)| *layer != Layer::Supplied).collect();
@@ -1305,7 +1311,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 }
                 if it.what == What::New {
                     beyond.push(j);
-                } else if !it.difference.properties.is_empty() || !it.difference.relations.is_empty() || it.difference.status.is_some() {
+                } else if !it.difference.columns.is_empty() || !it.difference.properties.is_empty() || !it.difference.relations.is_empty() || it.difference.status.is_some() {
                     it.difference.moved = None;
                     it.conflicts.retain(|c| c.property != change::SHAPE);
                     it.shape_stays = true;
@@ -1480,6 +1486,7 @@ fn item_json(here: &Here, it: &Item) -> Json {
         "relations": it.difference.relations.iter().map(|(role, old, new)| json!({"role": role, "old": old, "new": new})).collect::<Vec<_>>(),
         "status": it.difference.status,
         "quality": it.difference.quality,
+        "source_columns": it.difference.columns,
         "moved": it.difference.moved,
         "model": it.difference.model,
         "own": it.own,
@@ -1562,6 +1569,9 @@ fn item_line(here: &Here, it: &Item) -> String {
             }
             if let Some((a, b)) = it.difference.status {
                 parts.push(format!("{} {} → {}", tr("status", "status"), said(kind, change::STATUS, Some(&status_value(a))), said(kind, change::STATUS, Some(&status_value(b)))));
+            }
+            for (name, old, new) in &it.difference.columns {
+                parts.push(format!("{} · {name} {old} → {new}", tr("Bron", "Source")));
             }
             if let Some((a, b)) = &it.difference.quality {
                 let word = |w: &Option<String>| w.clone().unwrap_or_else(|| tr("niets", "nothing").to_owned());
@@ -1929,7 +1939,7 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
         source: t.identifier.clone().or_else(|| meaning::id(&g.features[t.row]["id"])),
         version: t.version.clone(),
         quality: t.quality.clone(),
-        more: Default::default(),
+        more: place::origin_details(&g.form, &g.layer, &g.features[t.row]),
     }
 }
 
@@ -2041,12 +2051,20 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     if let Some(old) = reshape.then(|| unset(&mut r, change::SHAPE, Layer::Corrected)).flatten() {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Corrected, old: Some(old), new: None });
     }
-    if patch.is_empty() && keeps_its_kind && !reshape && !it.difference.model && it.difference.quality.is_none() {
+    if patch.is_empty() && keeps_its_kind && !reshape && !it.difference.model && it.difference.columns.is_empty() && it.difference.quality.is_none() {
         return Ok(None);
     }
     if reshape || (whole && !it.shape_stays) {
         let (delivery, row) = rows.row(gi, j, g.bounds_of(id, j));
-        r.origin = Some(origin_of(g, j, delivery, row));
+        let mut origin = origin_of(g, j, delivery, row);
+        if !whole {
+            origin.more = r.origin.take().map(|o| o.more).unwrap_or_default();
+        }
+        r.origin = Some(origin);
+    } else if whole && !it.difference.columns.is_empty() {
+        if let Some(origin) = &mut r.origin {
+            origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row]);
+        }
     }
     if reshape {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });

@@ -1616,7 +1616,7 @@ fn listed(listing: &Listing, search: Option<&str>) -> Json {
 }
 
 pub(super) fn question(claim: impl Into<String>, ask: impl Into<String>, seen: Vec<Evidence>) -> Question {
-    Question { claim: claim.into(), ask: ask.into(), seen, choices: Vec::new() }
+    Question { multiple: false, claim: claim.into(), ask: ask.into(), seen, choices: Vec::new() }
 }
 
 const LISTED: usize = 40;
@@ -2301,12 +2301,23 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
             for q in data["questions"].as_array().into_iter().flatten() {
                 let Some(ask) = q["ask"].as_str() else { continue };
                 lines.push(format!("{} · {ask}", q["claim"].as_str().unwrap_or_default()));
+                let mut row = String::new();
                 for choice in q["choices"].as_array().into_iter().flatten() {
                     let value = choice["value"].as_str().unwrap_or_default();
                     let name = choice["label"].as_str().filter(|s| *s != value).map(|name| format!(" · {name}")).unwrap_or_default();
                     let samples = choice["samples"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ");
-                    lines.push(format!("  ANSWER={}{name}  {samples}", crate::civiel::api::quoted(value)).trim_end().to_owned());
+                    if q["multiple"] == true && value.parse::<usize>().is_ok() {
+                        let item = format!("{value}{name}  {samples}");
+                        if !row.is_empty() && row.chars().count() + item.chars().count() > 90 {
+                            lines.push(std::mem::take(&mut row));
+                        }
+                        row.push_str(if row.is_empty() { "  " } else { "   |   " });
+                        row.push_str(item.trim_end());
+                    } else {
+                        lines.push(format!("  ANSWER={}{name}  {samples}", crate::civiel::api::quoted(value)).trim_end().to_owned());
+                    }
                 }
+                if !row.is_empty() { lines.push(row); }
             }
             lines.push(text("next"));
             lines.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")

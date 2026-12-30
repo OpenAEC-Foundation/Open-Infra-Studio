@@ -126,6 +126,17 @@ pub enum Cell {
     Text(String),
 }
 
+impl Cell {
+    pub fn from_source(value: &Json) -> Option<Cell> {
+        match value {
+            Json::Null => None,
+            Json::String(text) => Some(Cell::Text(text.clone())),
+            Json::Number(n) if n.as_f64().is_some_and(|x| x.abs() < 2f64.powi(53)) => n.as_f64().map(Cell::Number),
+            _ => Some(Cell::Text(value.to_string())),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase", tag = "type", content = "value")]
 pub enum Value {
@@ -208,6 +219,10 @@ pub enum Read {
 }
 
 impl Record {
+    pub fn source_columns(&self) -> impl Iterator<Item = (&String, &Json)> {
+        self.origin.iter().filter_map(|o| o.more.get("columns")?.as_object()).flatten()
+    }
+
     pub fn new(kind: &str) -> Record {
         Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new(), kept: BTreeMap::new() }
     }

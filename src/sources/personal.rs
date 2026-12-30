@@ -108,8 +108,11 @@ fn catalogue_question(form: &Form, q: Question) -> Question {
     Question { ask: text.into(), choices, ..q }
 }
 
-fn offered(form: &Form) -> std::collections::BTreeSet<String> {
+pub(super) fn offered(form: &Form) -> std::collections::BTreeSet<String> {
     let mut fields = form.meaning.as_ref().map(form::Meaning::fields_read).unwrap_or_default();
+    for q in form.questions.iter().filter(|q| q.multiple) {
+        fields.extend(q.choices.iter().filter(|c| c.value.parse::<usize>().is_ok()).map(|c| c.label.clone()));
+    }
     for choice in form.questions.iter().flat_map(|q| &q.choices) {
         if let Some(source) = &choice.source { fields.extend(source.fields()); }
         if let Some(status) = &choice.status { fields.insert(status.field.clone()); }
@@ -171,6 +174,7 @@ pub(super) fn prepare(form: &mut Form, sample: &[Json], _project: &Area) {
                 "Each value occurs once here. Which column identifies the same object on a later update?"), optional(choices)));
         }
     }
+    super::remaining::prepare(form);
     forget_unused(form);
 }
 
@@ -247,6 +251,12 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     let mut datum = choosing;
     let mut targets = vec![claim.to_string()];
     let mut updated = form.clone();
+    if claim == "extra" {
+        super::remaining::answer(&mut updated, value)?;
+        forget_unused(&mut updated);
+        *form = updated;
+        return Ok(());
+    }
     for q in std::mem::take(&mut updated.questions) {
         if !matches!(q.claim.as_str(), "levels.unit" | "levels.datum") {
             updated.questions.push(q);
@@ -266,6 +276,7 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     }
     for target in targets { apply(&mut updated, &target, value)?; }
     levels(&mut updated, unit, datum);
+    super::remaining::refresh(&mut updated);
     forget_unused(&mut updated);
     *form = updated;
     Ok(())
@@ -463,7 +474,10 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
             .map(|c| format!(" · {}", c.examples.join(", "))).unwrap_or_default();
         if !m.identifier.is_empty() {
             let keys = m.identifier.iter().map(|key| format!("{key}{}", example(key))).collect::<Vec<_>>();
-            lines.push(format!("{} ← {}", tr("Sleutel voor updates", "Update key"), keys.join(" + ")));
+            let title = if m.proven_stable() { tr("Sleutel voor updates", "Update key") } else {
+                tr("Kenmerk bij de bron (updates vergelijken ook plaats en inhoud)", "Source identifier (updates also compare location and content)")
+            };
+            lines.push(format!("{title} ← {}", keys.join(" + ")));
         }
         if let Some(model) = m.model {
             lines.push(match model {
@@ -478,6 +492,9 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
             }.into());
         }
         let used = offered(form);
+        if let Some(fields) = m.keep.as_ref().filter(|names| !names.is_empty()) {
+            lines.push(format!("{} · {}", tr("Extra bronkolommen", "Extra source columns"), fields.join(", ")));
+        }
         let mut groups = std::collections::BTreeMap::<&str, Vec<&str>>::new();
         for (field, info) in &form.draft_columns {
             if used.contains(field) { continue; }
