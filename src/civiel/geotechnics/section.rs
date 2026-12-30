@@ -381,6 +381,12 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         directions = tf!(" · F naar links {}, naar rechts {}", " · F sliding left {}, sliding right {}", factor(&main.left), factor(&main.right));
     }
     let water_note = if warning.is_empty() { format!("{outer} · ") } else { String::new() };
+    if sec.surface.windows(2).any(|p| (p[1][1] - p[0][1]).abs().atan2(p[1][0] - p[0][0]).to_degrees() >= 80.0 - 1e-8) {
+        warning.push_str(tr(
+            "Bij een bijna verticale wand is de glijcirkelmethode onbetrouwbaar. Controleer de stabiliteit met een andere methode.\n",
+            "The circular slip method is unreliable for nearly vertical faces. Check stability with another method.\n",
+        ));
+    }
     Ok(format!(
         "{warning}{title}{directions} — {} {} {}, {} {} {}; {water_note}{} · {} {}. {}",
         tr("cirkel middelpunt", "circle centre"),

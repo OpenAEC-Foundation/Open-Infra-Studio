@@ -217,6 +217,11 @@ CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
   (`OPPERVLAK=AUTO`). It can also be made to follow only one of them.
 - **The soil.** It comes from the model every 0.5 m, as above.
 
+The circular slip method is unreliable for nearly vertical faces. Check
+these with another method. The reply warns from 80° on the sampled ground
+because a short face can appear flatter between samples. For example, an
+85° face 4 m high measured 83.8° between the closest sample points.
+
 ### Factor of safety
 
 The slip surfaces are circular, in effective stresses. Let α be the signed
