@@ -27,7 +27,7 @@ use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::detail::StandsThere;
 use crate::sources::fetch::{self, Area, Fault};
-use crate::sources::form::{Form, Identity, Part};
+use crate::sources::form::{Form, Identity, Meaning, Part, PropertySource};
 use crate::sources::rounded::Rounded;
 use crate::sources::{city, meaning, own_file, series};
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
@@ -1074,8 +1074,13 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     let original = here.things[old_list[*i].index].record.as_ref().and_then(|r| r.origin.as_ref())
                         .and_then(|o| here.form(&o.form)).and_then(|f| f.meaning(layer));
                     d.properties.retain(|(name, before, after)| {
-                        let Some(field) = measured_from_body(&meaning_of, name) else { return true };
-                        before.is_none() || after.is_none() || original.and_then(|m| measured_from_body(m, name)) != Some(field)
+                        let Some(mapping) = measured_from_body(&meaning_of, name) else { return true };
+                        if original.and_then(|m| m.properties.get(name)) != Some(mapping) { return true; }
+                        match (before, after) {
+                            (Some(Value::Number(_)), Some(Value::Number(_))) => false,
+                            (Some(Value::Elevation(a)), Some(Value::Elevation(b))) => a.datum() != b.datum(),
+                            _ => true,
+                        }
                     });
                 }
                 d.properties.retain(|(property, _, _)| !series::not_read_now(&meaning_of, feature, property));
@@ -1986,8 +1991,8 @@ impl Rows {
     }
 }
 
-fn measured_from_body<'a>(meaning: &'a crate::sources::form::Meaning, property: &str) -> Option<&'a str> {
-    meaning.properties.get(property)?.from.as_deref().filter(|from| city::MEASURED.contains(from))
+fn measured_from_body<'a>(meaning: &'a Meaning, property: &str) -> Option<&'a PropertySource> {
+    meaning.properties.get(property).filter(|source| source.from.as_deref().is_some_and(|field| city::MEASURED.contains(&field)))
 }
 
 #[allow(clippy::too_many_arguments)]
