@@ -105,13 +105,26 @@ fn crosses(path: &[Footprint], polygons: &[Vec<Vec<P>>]) -> bool {
     !over(path, &edges).is_empty() || path.iter().flat_map(|f| f.corners).any(|p| polygons.iter().any(|polygon| is_inside(p, polygon)))
 }
 
+fn spans_path(path: &[Footprint], model: &body::Model, metres: f64) -> bool {
+    let floor = over(path, &model.floor);
+    let Some(low) = floor.iter().map(|p| p[2]).reduce(f64::min) else { return true };
+    let supports: Vec<_> = model.floor.iter().flatten().copied().filter(|p| low - p[2] >= A_WAY_THROUGH * metres).collect();
+    let hull = crate::civiel::puntenwolk::dunnen::hull(&supports);
+    hull.len() >= 3 && hull.iter().zip(hull.iter().cycle().skip(1)).all(|(&i, &j)| {
+        let [x, y, _] = supports[i];
+        let (dx, dy) = (supports[j][0] - x, supports[j][1] - y);
+        let tolerance = TOUCHES * metres * dx.hypot(dy);
+        floor.iter().all(|p| dx * (p[1] - y) - dy * (p[0] - x) >= -tolerance)
+    })
+}
+
 fn meeting<'g>(path: &[Footprint], building: &Shown, metres: f64, ground: impl FnOnce() -> Option<&'g Ground>) -> Option<Meeting> {
     let Geometry::Areas(polygons) = &building.geometry else { return None };
     let Some(model) = &building.model else { return crosses(path, polygons).then_some(Meeting::RunsInto) };
     let foot = model.triangles.iter().flatten().map(|p| p[2]).reduce(f64::min)?;
     let over = over(path, &model.triangles);
     let free = (over.iter().map(|p| p[2]).reduce(f64::min)? - foot) / metres;
-    if free < A_WAY_THROUGH {
+    if free < A_WAY_THROUGH || !spans_path(path, model, metres) {
         return Some(Meeting::RunsInto);
     }
     let from_the_ground = ground().filter(|g| matches!(g.level(model.datum), Level::At(_))).and_then(|g| above_ground(&over, g, metres));
@@ -235,7 +248,7 @@ mod tests {
         triangles.extend(faced(11.2, [20.0, -3.0, 30.0, 3.0]));
         triangles.extend(faced(16.0, [20.0, -20.0, 30.0, 20.0]));
         let building = |model| Shown { id: Uuid::nil(), stored: Uuid::nil(), record: crate::things::record::Record::new("building@3"), geometry: Geometry::Areas(vec![outline.clone()]), length: 0.0, area: 0.0, model };
-        let model = Some(Arc::new(Model { datum: None, triangles }));
+        let model = Some(Arc::new(Model { datum: None, triangles, floor: Vec::new() }));
         let met = |y: f64, model: &Option<Arc<Model>>| {
             let s = drive(v, &[[0.0, y], [50.0, y]], 0.1, 0.0).unwrap();
             met_by(v, &s, &[building(model.clone())], 1.0, || None).pop().map(|m| m.how)

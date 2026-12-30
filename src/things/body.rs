@@ -99,6 +99,16 @@ impl Body {
         Some(body)
     }
 
+    pub fn same_within(&self, other: &Body, metres_per_unit: f64, tolerance: f64) -> bool {
+        self.datum == other.datum && self.faces.len() == other.faces.len() && self.faces.iter().zip(&other.faces).all(|((role, a), (other_role, b))| {
+            role == other_role && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
+                a.len() == b.len() && a.iter().zip(b).all(|(p, q)| {
+                    (p[0] - q[0]).abs() * metres_per_unit <= tolerance && (p[1] - q[1]).abs() * metres_per_unit <= tolerance && (p[2] - q[2]).abs() <= tolerance
+                })
+            })
+        })
+    }
+
     pub fn stands_as(&self, shown: &[EntityType]) -> bool {
         let mut bodies = shown.iter().filter(|e| is_body(e)).peekable();
         bodies.peek().is_some() && bodies.all(|e| print_of(e) == Some(self.print.as_str()))
@@ -156,6 +166,7 @@ pub fn triangles(e: &EntityType) -> Vec<[[f64; 3]; 3]> {
 pub struct Model {
     pub datum: Option<Datum>,
     pub triangles: Vec<[[f64; 3]; 3]>,
+    pub floor: Vec<[[f64; 3]; 3]>,
 }
 
 impl Model {
@@ -167,7 +178,8 @@ impl Model {
             }
         }
         let datum = datum_of(distinct.first()?);
-        Some(Model { datum, triangles: distinct.into_iter().flat_map(triangles).collect() })
+        let floor = distinct.iter().filter(|e| role_of(e) == Role::Ground).flat_map(|e| triangles(e)).collect();
+        Some(Model { datum, triangles: distinct.into_iter().flat_map(triangles).collect(), floor })
     }
 
     pub fn corners(&self, metres: f64) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {

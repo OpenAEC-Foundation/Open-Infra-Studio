@@ -97,17 +97,26 @@ impl Index {
         let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
         let (start, end) = name.split_once('*').unwrap_or((name, ""));
         let from = names.partition_point(|n| n.as_str() < start);
-        let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
+        let mut found: Vec<_> = names[from..].iter().take_while(|n| n.starts_with(start))
             .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
-            .map(|n| format!("{folder}/{n}")).collect();
+            .map(String::as_str).collect();
         if found.is_empty() {
             self.without.push(name.to_owned());
         }
-        found.reverse();
-        if server.form.technique == "file" {
-            found.truncate(1);
+        if server.form.technique == "file" && found.len() > 1 {
+            let mut newest = std::collections::BTreeMap::new();
+            for file in found {
+                let (before, after, version) = crate::sources::catalogue::edition_of(file, start.len() + 1)
+                    .filter(|(before, _, _)| before.len() < file.len() - end.len())
+                    .unwrap_or((file, "", String::new()));
+                let entry = newest.entry((before, after)).or_insert_with(|| (String::new(), file));
+                if version > entry.0 {
+                    *entry = (version, file);
+                }
+            }
+            found = newest.into_values().map(|(_, file)| file).collect();
         }
-        Ok(found)
+        Ok(found.into_iter().rev().map(|n| format!("{folder}/{n}")).collect())
     }
 }
 
