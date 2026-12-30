@@ -14,7 +14,7 @@ fn technical(field: &str) -> bool {
         || ["edit", "created", "creation", "modified", "updated", "lastedit"].iter().any(|prefix| joined.starts_with(prefix))
 }
 
-fn useful(field: &str, info: &DraftColumn) -> bool {
+pub(super) fn useful(field: &str, info: &DraftColumn) -> bool {
     !technical(field) && !columns::coordinate(&tokens(field), &info.examples) && !info.alias.as_deref().is_some_and(technical) && !info.examples.is_empty()
 }
 
@@ -48,13 +48,8 @@ pub(super) fn prepare(form: &mut Form) {
 pub(super) fn refresh(form: &mut Form) {
     if !form.personal || form.delivery != Delivery::Objects || form.draft_columns.is_empty() { return; }
     form.questions.retain(|q| q.claim != "extra");
-    let Some(m) = form.meaning.as_ref().filter(|m| m.keep.is_none()) else { return };
-    let mut used = super::personal::offered(form);
-    for id in &m.identifier {
-        if !m.fields_told().contains(id) && !form.questions.iter().flat_map(|q| &q.choices).any(|c| c.source.as_ref().is_some_and(|s| s.fields().contains(id))) {
-            used.remove(id);
-        }
-    }
+    if form.meaning.as_ref().is_none_or(|m| m.keep.is_some()) { return; }
+    let used = super::personal::offered(form);
     let mut choices = Vec::new();
     let mut total = 0;
     for (i, (field, info)) in form.draft_columns.iter().enumerate() {
@@ -72,12 +67,17 @@ pub(super) fn refresh(form: &mut Form) {
     let mut choices = choices.into_iter().map(|(_, c)| c).collect::<Vec<_>>();
     let example = choices[0].value.clone();
     choices.insert(0, choice("map", tr("Kies eerst een eigenschap voor de gekozen kolommen", "Choose a property for the selected columns first")));
-    if total > 0 {
+    if total > 1 {
         choices.insert(0, choice("all", format!("{} ({total})", tr("Alle bruikbare kolommen", "All useful columns"))));
     }
+    let pick = if total > 1 {
+        tr("Kies nummers met komma’s, all of none.", "Pick numbers separated by commas, all or none.")
+    } else {
+        tr("Kies kolomnummers of none.", "Pick column numbers or none.")
+    };
     let mut question = ask("extra", crate::lang::tr_format!(
-        "Welke andere kolommen wil je bewaren? Kies nummers met komma’s, all of none. Met map,{example} kies je eerst een eigenschap voor kolom {example}.",
-        "Which other columns do you want to keep? Pick numbers separated by commas, all or none. Use map,{example} to choose a property for column {example} first."), choices);
+        "Welke andere kolommen wil je bewaren? {pick} Met map,{example} kies je eerst een eigenschap voor kolom {example}.",
+        "Which other columns do you want to keep? {pick} Use map,{example} to choose a property for column {example} first."), choices);
     question.multiple = true;
     form.questions.push(question);
 }
@@ -120,7 +120,7 @@ pub(super) fn answer(form: &mut Form, value: &str) -> Result<(), String> {
     let mut selected = value.split(',').map(str::trim).collect::<BTreeSet<_>>();
     let map = selected.remove("map");
     let all = selected.remove("all");
-    if all && !q.choices.iter().any(|c| c.value == "all") || map && (all || selected.is_empty()) || value != "none" && selected.contains("none") {
+    if map && (all || selected.is_empty()) || value != "none" && selected.contains("none") {
         return Err(invalid());
     }
     if value == "none" { selected.clear(); }
@@ -138,7 +138,7 @@ pub(super) fn answer(form: &mut Form, value: &str) -> Result<(), String> {
             kept.push(field.clone());
         }
     }
-    if !selected.is_empty() { return Err(invalid()); }
+    if !selected.is_empty() || all && kept.is_empty() { return Err(invalid()); }
     if map {
         refresh(form);
     } else {
