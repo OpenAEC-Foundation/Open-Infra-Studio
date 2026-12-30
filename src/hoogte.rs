@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 use ocs_plugin_api::host::codec::{EntityType, Handle, Line, Vector3};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
-use crate::beside::{self, Sheet, Shows};
+use crate::beside::{self, Landed, Sheet, Shows};
 use crate::basisdata::{rd_bbox, NlcsOptions};
 use crate::bridge;
 use crate::civiel::api::with_notes;
@@ -131,9 +131,6 @@ impl Out {
             None => self.layers.push((spec.clone(), e)),
         }
     }
-    fn put_first(&mut self, spec: &LayerSpec, e: impl IntoIterator<Item = EntityType>) {
-        self.layers.insert(0, (spec.clone(), e.into_iter().collect()));
-    }
     fn refresh(self, label: &str, group: &str, credit: &str, asked: String, only_labelled: Option<String>, o: &NlcsOptions, area: vector::Rect, position: crs::Position) -> Result<bridge::Refreshed, bridge::ImportError> {
         bridge::credited(label, [credit.to_owned()], || {
             let mut all = Vec::new();
@@ -145,13 +142,11 @@ impl Out {
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
-    fn clear_of_the_others(&mut self) -> Result<bool, String> {
+    fn clear_of_the_others(&mut self) -> Result<Landed, String> {
         let drawn: Vec<EntityType> = self.layers.iter().flat_map(|(_, drawn)| drawn).cloned().collect();
-        let aside = beside::clear_of_the_others(&[], &drawn)?;
-        if let Some(by) = aside {
-            self.layers.iter_mut().for_each(|(_, drawn)| *drawn = beside::moved(std::mem::take(drawn), by));
-        }
-        Ok(aside.is_some())
+        let (by, landed) = beside::clear_of_the_others(&[], &drawn)?;
+        self.layers.iter_mut().for_each(|(_, drawn)| *drawn = beside::moved(std::mem::take(drawn), by));
+        Ok(landed)
     }
     fn as_a_profile(&mut self) -> usize {
         let of_the_profile = record(&[("rol", "profiel".into())]);
@@ -363,7 +358,6 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
 
 const TEXT_MM: f64 = 2.5;
 const TITLE_MM: f64 = 3.5;
-const HEADING_MM: f64 = 12.5;
 const ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM: f64 = 5.0;
 const EXAGGERATIONS: [f64; 4] = [1.0, 2.0, 5.0, 10.0];
 
@@ -542,10 +536,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     let sub = if has_a_gap { format!("{sub} · {}", GroundLine::dashed_says()) } else { sub };
     out.put(&frame_t, vec![txt([x0 + TEXT_MM * k, y1 + 3.0 * k], &sub, TEXT_MM, 0.0, &frame_t, true)]);
 
-    let heading = [crate::hoeveelheden::heading_width(&title, TITLE_MM, TEXT_MM).max(crate::hoeveelheden::heading_width(&sub, TEXT_MM, TEXT_MM)) * k, HEADING_MM * k];
-    out.put_first(&frame, emit::papers_under([x0, y0, x1, y1], heading, &frame.name));
-
-    let aside = out.clear_of_the_others()?;
+    let landed = out.clear_of_the_others()?;
     let beside_the_map = out.as_a_profile();
     let d = record(&[("bron", src.label()), ("profiel", format!("{name}-{name}'")), ("lengte_m", format!("{length:.2}"))]);
     out.put(&section, emit::polylines(&[(route.to_vec(), false)], &section.name, k, Some(&d)));
@@ -577,9 +568,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         src.datum(),
         tr("elementen", "entities")
     );
-    if aside {
-        msg.push_str(&format!(" {}", beside::told_that_it_moved()));
-    }
+    msg.push_str(landed.said());
     if let Some(caveat) = src.claim().caveat() {
         msg.push_str(&format!(" {}: {caveat}.", src.label()));
     }

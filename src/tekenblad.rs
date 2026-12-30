@@ -478,6 +478,7 @@ fn outline(e: &EntityType) -> Option<Outline> {
         }
         EntityType::Spline(s) => lines(vec![spline_points(s)]),
         EntityType::Hatch(h) => area(hatch_rings(h).into_iter().map(|ring| ocs(h.normal, ring)).collect()),
+        EntityType::Text(text) => area(vec![around_the_letters(text)]),
         EntityType::Solid(s) => {
             let c = [s.first_corner, s.second_corner, s.fourth_corner, s.third_corner, s.first_corner];
             area(vec![ocs(s.normal, c.iter().map(v3).collect())])
@@ -491,6 +492,32 @@ fn outline(e: &EntityType) -> Option<Outline> {
             area(vec![vec![[x[0], x[1]], [x[2], x[1]], [x[2], x[3]], [x[0], x[3]], [x[0], x[1]]]])
         }
     }
+}
+
+fn around_the_letters(text: &ocs_plugin_api::host::codec::Text) -> Vec<XY> {
+    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment as Across, TextVerticalAlignment as Up};
+    let wide = letter_widths(&text.value) * text.height * text.width_factor;
+    let left = match text.horizontal_alignment {
+        Across::Left | Across::Aligned | Across::Fit => 0.0,
+        Across::Center | Across::Middle => -wide / 2.0,
+        Across::Right => -wide,
+    };
+    let low = match text.vertical_alignment {
+        Up::Baseline | Up::Bottom => 0.0,
+        Up::Middle => -text.height / 2.0,
+        Up::Top => -text.height,
+    };
+    let (at, (sin, cos)) = (emit::text_anchor(text), text.rotation.sin_cos());
+    let corners = [[left, low], [left + wide, low], [left + wide, low + text.height], [left, low + text.height], [left, low]];
+    corners.map(|[x, y]| [at.x + x * cos - y * sin, at.y + x * sin + y * cos]).to_vec()
+}
+
+pub(crate) fn touches(e: &EntityType, [x0, y0, x1, y1]: [f64; 4]) -> bool {
+    outline(e).is_some_and(|drawn| drawn.touches(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]))
+}
+
+pub(crate) fn extent(e: &EntityType) -> Option<[f64; 4]> {
+    outline(e)?.paths.iter().flatten().map(|[x, y]| [*x, *y, *x, *y]).reduce(bridge::union)
 }
 
 fn spline_points(s: &ocs_plugin_api::host::codec::entities::Spline) -> Vec<XY> {
@@ -731,7 +758,6 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
         }
         let refreshed = bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })?;
         let taken_in = boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default();
-        crate::things::views::beneath::papers_stay_above_what_came_later();
         let layout = print_layout(label, [pw, ph], origin, k, rect)?;
         Ok((refreshed, taken_in, layout))
     })?;
@@ -774,20 +800,29 @@ fn coordinate_crosses(s: &mut Sheet, site: &Site, scale: f64, f: f64, ma: &Area)
         ((d[0] - origin[0]) / k, (d[1] - origin[1]) / k)
     };
     let (lo, hi) = (site.from_drawing(s.at(ma.x0, ma.y0), f), site.from_drawing(s.at(ma.x1, ma.y1), f));
+    let tables = crate::beside::the_map();
+    let runs_through_a_table = |x: f64, y: f64| {
+        let ([west, south], [east, north]) = (s.at(x - arm, y - arm), s.at(x + arm, y + arm));
+        tables.iter().any(|table| crate::beside::overlaps(*table, [west, south, east, north]))
+    };
+    let mut crosses = Vec::new();
     let mut e = (lo[0] / step).ceil() * step;
     let mut labels_x = Vec::new();
     while e <= hi[0] {
         let mut n = (lo[1] / step).ceil() * step;
         while n <= hi[1] {
             let (x, y) = paper(e, n);
-            if x - arm > ma.x0 && x + arm < ma.x1 && y - arm > ma.y0 && y + arm < ma.y1 {
-                s.poly("COORDINAATPUNT", &[(x - arm, y), (x + arm, y)], false);
-                s.poly("COORDINAATPUNT", &[(x, y - arm), (x, y + arm)], false);
+            if x - arm > ma.x0 && x + arm < ma.x1 && y - arm > ma.y0 && y + arm < ma.y1 && !runs_through_a_table(x, y) {
+                crosses.push((x, y));
             }
             n += step;
         }
         labels_x.push(e);
         e += step;
+    }
+    for (x, y) in crosses {
+        s.poly("COORDINAATPUNT", &[(x - arm, y), (x + arm, y)], false);
+        s.poly("COORDINAATPUNT", &[(x, y - arm), (x, y + arm)], false);
     }
     for e in labels_x {
         let (x, _) = paper(e, lo[1]);

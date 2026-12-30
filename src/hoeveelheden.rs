@@ -1473,7 +1473,7 @@ fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
         Some("put") => told("afmeting").filter(|size| size.starts_with(|first: char| first.is_ascii_digit())).map(|size| if size.contains('x') { format!("{} mm", size.replace('x', "×")) } else { format!("Ø{size} mm") }).unwrap_or_default(),
         _ => String::new(),
     };
-    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| nlcs::humanize(&named.object));
+    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| crate::words::plain_name(&named.object));
     if size.is_empty() { size } else { format!("{object} – {size}") }
 }
 
@@ -1970,10 +1970,6 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
         EntityType::Line(e)
     };
     let across = [0.0, row_h, bottom].map(|y| line(p(0.0, y), p(width, y)));
-    let covers = width + if rows.iter().any(|row| row.colour.is_some()) { SWATCHES * letter } else { 0.0 };
-    let (low, high) = (p(0.0, bottom), p(covers, 0.0));
-    let heading = [heading_width(title, larger_text_class(letter), letter) * k, above(letter) * k];
-    let papers = crate::emit::papers_under([low.x, low.y, high.x, high.y], heading, &lines.name);
     let swatches = rows.iter().enumerate().filter_map(|(at, row)| Some((at, row.colour?))).map(|(at, colour)| {
         let y = (at as f64 + 1.5) * row_h;
         let ends = [width + 0.2 * SWATCHES * letter, width + 0.95 * SWATCHES * letter].map(|x| p(x, y)).map(|end| [end.x, end.y]);
@@ -1984,7 +1980,7 @@ pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f
         crate::coloured::make_a_swatch(&mut swatch, colour);
         swatch
     });
-    let g = papers.into_iter().chain(across).chain(edges.iter().map(|x| line(p(*x, 0.0), p(*x, bottom)))).chain(swatches).collect();
+    let g = across.into_iter().chain(edges.iter().map(|x| line(p(*x, 0.0), p(*x, bottom)))).chain(swatches).collect();
     vec![(lines.clone(), g), (texts, t)]
 }
 

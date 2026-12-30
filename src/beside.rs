@@ -103,6 +103,9 @@ pub(crate) fn covered(e: &EntityType) -> Option<Rect> {
     if matches!(e, EntityType::Viewport(_) | EntityType::Ray(_) | EntityType::XLine(_)) {
         return None;
     }
+    if matches!(e, EntityType::Text(_)) {
+        return crate::tekenblad::extent(e);
+    }
     let bounds = e.as_entity().bounding_box();
     let rect = [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y];
     rect.iter().all(|v| v.is_finite()).then_some(rect)
@@ -112,11 +115,15 @@ fn around(a: Rect, b: Rect) -> Rect {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
+fn with_air([x0, y0, x1, y1]: Rect, air: f64) -> Rect {
+    [x0 - air, y0 - air, x1 + air, y1 + air]
+}
+
 fn shared(a: Rect, b: Rect) -> f64 {
     (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
 }
 
-fn overlaps(a: Rect, b: Rect) -> bool {
+pub(crate) fn overlaps(a: Rect, b: Rect) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
@@ -254,6 +261,10 @@ pub(crate) struct Stood {
     pub(crate) handles: HashSet<Handle>,
 }
 
+pub(crate) fn the_map() -> Vec<Rect> {
+    other_sheets(&HashSet::new())
+}
+
 fn other_sheets(gone: &HashSet<Handle>) -> Vec<Rect> {
     let stays = |sheet: &Sheet| !sheet.handles.iter().any(|handle| gone.contains(&Handle::from(*handle)));
     sheets().iter().filter(|sheet| stays(sheet)).filter_map(|sheet| sheet.parts().ok()?.iter().filter_map(covered).reduce(around)).collect()
@@ -287,56 +298,95 @@ fn part_of_a_sheet(frames: &[Rect], stood: Rect) -> Option<Rect> {
         .min_by(|a, b| size(a).total_cmp(&size(b)))
 }
 
-fn newly_covered(drawing: &CadDocument, yours: &[Rect], before: Rect, now: Rect) -> Option<Rect> {
-    let grows_off_its_sheet = || part_of_a_sheet(&frames(drawing), before).is_some_and(|part| around(part, before) == part && around(part, now) != part);
-    yours.iter().copied().filter(|there| overlaps(now, *there) && !overlaps(before, *there)).reduce(around).or_else(|| grows_off_its_sheet().then_some(now))
+fn grows_into_its_sheet(drawing: &CadDocument, stood: Rect, now: Rect) -> bool {
+    let of_a_sheet = bridge::handles_on_the_sheets();
+    let off_its_part = part_of_a_sheet(&frames(drawing), stood).is_some_and(|part| around(part, stood) == part && around(part, now) != part);
+    let stands_there = |e: &EntityType| of_a_sheet.contains(&e.common().handle) && !crate::tekenblad::is_a_frame(e) && !crate::tekenblad::is_a_coordinate_cross(e);
+    off_its_part || drawing.model_space_entities().filter(|e| stands_there(e)).filter_map(covered).any(|there| overlaps(now, there) && !overlaps(stood, there))
 }
 
-fn cut_through(drawing: &CadDocument, papers: &[Rect]) -> Option<Rect> {
+fn grows_over_something(drawing: &CadDocument, former: &HashSet<Handle>, stood: Rect, now: Rect) -> bool {
     let imported = bridge::handles_of_every_import();
-    let is_cut = |there: &Rect| papers.iter().any(|paper| overlaps(*paper, *there)) && !papers.iter().any(|paper| around(*paper, *there) == *paper);
-    let is_text = |e: &EntityType| matches!(e, EntityType::Text(_) | EntityType::MText(_)) && imported.contains(&e.common().handle) && tie_of(e).is_none();
-    drawing.model_space_entities().filter(|e| is_text(e)).filter_map(covered).filter(is_cut).reduce(around)
+    let is_yours = |e: &EntityType| !former.contains(&e.common().handle) && !imported.contains(&e.common().handle) && tie_of(e).is_none();
+    lands_on_something(now, Some(stood), &other_sheets(former), None)
+        || drawing.model_space_entities().any(|e| is_yours(e) && crate::tekenblad::touches(e, now) && !crate::tekenblad::touches(e, stood))
+}
+
+fn names_it_runs_through(drawing: &CadDocument, table: &[EntityType], air: f64) -> Option<Rect> {
+    let imported = bridge::handles_of_every_import();
+    let (words, lines): (Vec<_>, Vec<_>) = table.iter().partition(|e| matches!(e, EntityType::Text(_)));
+    let takes: Vec<Rect> = lines.into_iter().filter_map(covered).reduce(around).into_iter().chain(words.into_iter().filter_map(covered))
+        .map(|taken| with_air(taken, air)).collect();
+    let is_a_name = |e: &EntityType| matches!(e, EntityType::Text(_) | EntityType::MText(_)) && imported.contains(&e.common().handle) && tie_of(e).is_none();
+    drawing.model_space_entities().filter(|e| is_a_name(e) && takes.iter().any(|taken| crate::tekenblad::touches(e, *taken))).filter_map(covered).reduce(around)
 }
 
 pub(crate) fn hanging_from([x, top]: XY, size: XY) -> Rect {
     [x, top - size[1], x + size[0], top]
 }
 
-pub(crate) fn would_cover_more_of_yours(drawing: &CadDocument, former: &HashSet<Handle>, now: Rect) -> bool {
-    let stood = drawing.model_space_entities().filter(|e| former.contains(&e.common().handle)).filter_map(covered).reduce(around);
-    stood.is_some_and(|stood| newly_covered(drawing, &your_work_and_your_sheets(drawing, former), stood, now).is_some())
+fn covered_by(drawing: &CadDocument, parts: &HashSet<Handle>) -> Option<Rect> {
+    drawing.model_space_entities().filter(|e| parts.contains(&e.common().handle)).filter_map(covered).reduce(around)
 }
 
-pub(crate) fn clear_of_the_others(before: &[EntityType], new: &[EntityType]) -> Result<Option<XY>, String> {
+pub(crate) fn put_by_hand(drawing: &CadDocument, former: &HashSet<Handle>, now: Rect) -> Landed {
+    match covered_by(drawing, former) {
+        Some(stood) if grows_over_something(drawing, former, stood, now) => Landed::OverSomething,
+        _ => Landed::WhereAsked,
+    }
+}
+
+const STAYS: XY = [0.0; 2];
+
+fn beside_its_former_place(drawing: &CadDocument, former: &HashSet<Handle>, stood: Rect, now: Rect, must_leave: bool, unit_factor: f64) -> Option<(XY, Landed)> {
+    let map = bridge::site().map(|site| site.drawing_rect(unit_factor));
+    let was_put_on_the_map = map.is_some_and(|map| around(map, stood) == map);
+    let has_to_move = must_leave || lands_on_something(now, Some(stood), &other_sheets(former), map) || grows_into_its_sheet(drawing, stood, now);
+    if was_put_on_the_map || !has_to_move {
+        return Some((STAYS, if grows_over_something(drawing, former, stood, now) { Landed::OverSomething } else { Landed::WhereAsked }));
+    }
+    match on_its_sheet(drawing, former, stood, now, unit_factor) {
+        OnItsSheet::Moves(by) => Some((by, Landed::Aside)),
+        OnItsSheet::NoRoom => Some((STAYS, Landed::OverSomething)),
+        OnItsSheet::NotOnOne => None,
+    }
+}
+
+pub(crate) fn clear_of_the_others(before: &[EntityType], new: &[EntityType]) -> Result<(XY, Landed), String> {
     let of = |parts: &[EntityType]| parts.iter().filter_map(covered).reduce(around);
-    let (stood, Some(now)) = (of(before), of(new)) else { return Ok(None) };
+    let (stood, Some(now)) = (of(before), of(new)) else { return Ok((STAYS, Landed::WhereAsked)) };
     let unit_factor = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let gone: HashSet<Handle> = before.iter().map(|e| e.common().handle).collect();
     let (sheets, map) = (other_sheets(&gone), bridge::site().map(|site| site.drawing_rect(unit_factor)));
     let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
+    let apart = SheetColumn::APART_MM * scale(unit_factor);
+    let mut names = None;
+    if let Some(stood) = stood {
+        if let Some(kept) = beside_its_former_place(&drawing, &gone, stood, now, false, unit_factor) {
+            return Ok(kept);
+        }
+    } else {
+        let lies_on_the_map = map.is_some_and(|map| around(map, now) == map);
+        names = if lies_on_the_map { None } else { names_it_runs_through(&drawing, new, apart / 2.0) };
+        if names.is_none() && !lands_on_something(now, None, &sheets, map) {
+            return Ok((STAYS, Landed::WhereAsked));
+        }
+        if let OnItsSheet::Moves(by) = on_its_sheet(&drawing, &gone, now, now, unit_factor) {
+            return Ok((by, Landed::Aside));
+        }
+    }
     let yours = your_work_and_your_sheets(&drawing, &gone);
-    let papers = |parts: &[EntityType]| parts.iter().filter(|e| matches!(e, EntityType::Wipeout(_))).filter_map(covered).collect::<Vec<_>>();
-    let lies_on_the_map = map.is_some_and(|map| around(map, now) == map);
-    let cut_text = if lies_on_the_map || !papers(before).is_empty() { None } else { cut_through(&drawing, &papers(new)) };
-    let covered_now = stood.and_then(|stood| newly_covered(&drawing, &yours, stood, now)).into_iter().chain(cut_text).reduce(around);
-    if covered_now.is_none() && !lands_on_something(now, stood, &sheets, map) {
-        return Ok(None);
-    }
     let drawn: Vec<Rect> = drawing.model_space_entities().filter(|e| !gone.contains(&e.common().handle)).filter_map(covered).collect();
-    match on_its_sheet(&drawing, &gone, stood.unwrap_or(now), now, unit_factor) {
-        OnItsSheet::Moves(by) => return Ok(Some(by)),
-        OnItsSheet::NoRoom if stood.is_some() => return Ok(None),
-        _ => {}
-    }
     let is_free = |spot: Rect| {
         let on_the_map = map.is_some_and(|map| around(map, spot) == map);
-        !lands_on_something(spot, None, &sheets, map) && !yours.iter().any(|there| overlaps(spot, *there)) && (on_the_map || !drawn.iter().any(|there| overlaps(spot, *there)))
+        let is_clear_of = |all: &[Rect]| !all.iter().any(|there| overlaps(with_air(spot, apart / 2.0), *there));
+        !lands_on_something(spot, None, &sheets, map) && is_clear_of(&yours) && (on_the_map || is_clear_of(&drawn))
     };
-    let in_the_way: Vec<Rect> = sheets.iter().copied().chain(map).chain(covered_now).collect();
+    let in_the_way: Vec<Rect> = sheets.iter().copied().chain(map).chain(names).collect();
     let size = [now[2] - now[0], now[3] - now[1]];
-    Ok(nearest_way_out(now, &in_the_way, SheetColumn::APART_MM * scale(unit_factor), is_free)
-        .or_else(|| nearest_free_spot(&drawing, size, unit_factor, &gone).map(|[left, top]| [left - now[0], top - now[3]])))
+    let way = nearest_way_out(now, &in_the_way, apart, is_free)
+        .or_else(|| nearest_free_spot(&drawing, size, unit_factor, &gone).map(|[left, top]| [left - now[0], top - now[3]]));
+    Ok(way.map_or((STAYS, Landed::OverSomething), |by| (by, Landed::Aside)))
 }
 
 enum OnItsSheet {
@@ -356,15 +406,15 @@ fn on_its_sheet(drawing: &CadDocument, gone: &HashSet<Handle>, stood: Rect, now:
     if stood_on_the_map {
         taken.extend(your_work_and_your_sheets(drawing, gone));
     } else {
-        taken.extend(drawing.model_space_entities().filter(|e| counts(e)).filter_map(covered).chain(map));
+        taken.extend(map.into_iter().chain(drawing.model_space_entities().filter(|e| counts(e)).filter_map(covered)));
     }
     taken.retain(|there| overlaps(part, *there));
     let step = SheetColumn::APART_MM * scale(unit_factor);
     let apart = step / 2.0;
     let is_free = |[x, y]: &XY| {
         let spot = [now[0] + x, now[1] + y, now[2] + x, now[3] + y];
-        let with_air = [spot[0] - apart, spot[1] - apart, spot[2] + apart, spot[3] + apart];
-        around(part, with_air) == part && (!stood_on_the_map || on_the_map(spot)) && !taken.iter().any(|there| overlaps(with_air, *there))
+        let takes = with_air(spot, apart);
+        around(part, takes) == part && (!stood_on_the_map || on_the_map(spot)) && !taken.iter().any(|there| overlaps(takes, *there))
     };
     let steps = |low: usize, high: usize| {
         let least = ((part[low] - now[low]) / step).floor() as i64;
@@ -386,25 +436,34 @@ fn nearest_way_out(from: Rect, in_the_way: &[Rect], gap: f64, is_free: impl Fn(R
     ways.into_iter().find(|[x, y]| is_free([from[0] + x, from[1] + y, from[2] + x, from[3] + y]))
 }
 
-pub(crate) fn told_that_it_moved() -> &'static str {
-    tr("Op die plek stond al iets. Daarom staat het op de dichtstbijzijnde vrije plek.", "Something stood in that place already, so it was put in the nearest free place.")
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Landed {
+    WhereAsked,
+    Aside,
+    OverSomething,
 }
 
-pub(crate) fn free_spot(drawing: &CadDocument, size: XY, unit_factor: f64, stood: Option<Stood>) -> Option<XY> {
-    let gone = stood.as_ref().map(|stood| stood.handles.clone()).unwrap_or_default();
-    if let Some([x, y]) = stood.map(|stood| stood.corner) {
-        let again = hanging_from([x, y], size);
-        if SheetColumn::standing(unit_factor).is_none_or(|column| column.leaves_clear(again)) && !other_sheets(&gone).iter().any(|there| overlaps(again, *there)) && !would_cover_more_of_yours(drawing, &gone, again) {
-            return Some([x, y]);
-        }
-        let before = drawing.model_space_entities().filter(|e| gone.contains(&e.common().handle)).filter_map(covered).reduce(around);
-        match on_its_sheet(drawing, &gone, before.unwrap_or(again), again, unit_factor) {
-            OnItsSheet::Moves(by) => return Some([x + by[0], y + by[1]]),
-            OnItsSheet::NoRoom => return Some([x, y]),
-            OnItsSheet::NotOnOne => {}
+impl Landed {
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Landed::WhereAsked => "",
+            Landed::Aside => tr(" Op die plek stond al iets. Daarom staat het op de dichtstbijzijnde vrije plek.", " Something stood in that place already, so it was put in the nearest free place."),
+            Landed::OverSomething => tr(" De tabel is groter geworden en blijft op zijn plek staan. Hij ligt nu over iets anders heen of over de rand van het blad.", " The table takes more room now and stays in its place, so it runs across something else or across the edge of the sheet."),
         }
     }
-    nearest_free_spot(drawing, size, unit_factor, &gone)
+}
+
+pub(crate) fn free_spot(drawing: &CadDocument, size: XY, unit_factor: f64, stood: Option<Stood>) -> Option<(XY, Landed)> {
+    let gone = stood.as_ref().map(|stood| stood.handles.clone()).unwrap_or_default();
+    let Some([x, y]) = stood.map(|stood| stood.corner) else {
+        return nearest_free_spot(drawing, size, unit_factor, &gone).map(|spot| (spot, Landed::WhereAsked));
+    };
+    let again = hanging_from([x, y], size);
+    let on_the_column = SheetColumn::standing(unit_factor).is_some_and(|column| !column.leaves_clear(again));
+    match beside_its_former_place(drawing, &gone, covered_by(drawing, &gone).unwrap_or(again), again, on_the_column, unit_factor) {
+        Some((by, landed)) => Some(([x + by[0], y + by[1]], landed)),
+        None => nearest_free_spot(drawing, size, unit_factor, &gone).map(|spot| (spot, Landed::Aside)),
+    }
 }
 
 fn nearest_free_spot(drawing: &CadDocument, size: XY, unit_factor: f64, gone: &HashSet<Handle>) -> Option<XY> {

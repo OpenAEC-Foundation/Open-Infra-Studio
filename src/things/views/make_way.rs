@@ -21,14 +21,6 @@ pub fn tie_of(e: &EntityType) -> Option<&str> {
     }
 }
 
-pub fn is_paper_under_a_table(e: &EntityType) -> bool {
-    matches!(e, EntityType::Wipeout(_)) && tie_of(e).is_some()
-}
-
-pub fn is_drawn_with(e: &EntityType, other: &EntityType) -> bool {
-    tie_of(e).is_some_and(|tie| Some(tie) == tie_of(other))
-}
-
 pub fn hold_as_a_group(drawn: &[EntityType], handles: &[Handle]) -> Result<(), String> {
     let Some(tie) = drawn.iter().find_map(tie_of) else { return Ok(()) };
     let members = drawn.iter().zip(handles).filter(|(e, _)| tie_of(e) == Some(tie)).map(|(_, handle)| *handle).collect();

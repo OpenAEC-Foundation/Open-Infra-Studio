@@ -4,7 +4,7 @@ use ocs_plugin_api::host::codec::entities::Mesh;
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
 use super::{decimals_that_matter, matched, nothing_matches, Matched, Object, Objects, Property, Question, Swatch, Value};
-use crate::beside::{self, FoundItsPlace, Sheet, Shows, Stood};
+use crate::beside::{self, FoundItsPlace, Landed, Sheet, Shows, Stood};
 use crate::bridge::{self, ImportRecord};
 use crate::coloured;
 use crate::hoeveelheden::{above, drawn_table, table_size, Column, Line, TABLE_TEXT};
@@ -175,6 +175,7 @@ struct Drawn<'a> {
 struct Placed {
     layers: Vec<(LayerSpec, Vec<EntityType>)>,
     place: Option<FoundItsPlace>,
+    landed: Landed,
 }
 
 impl Drawn<'_> {
@@ -182,17 +183,23 @@ impl Drawn<'_> {
         let k = scale();
         let above = above(TABLE_TEXT) * k;
         let size = table_size(&self.title, &self.columns, &self.lines, TABLE_TEXT).map(|mm| mm * k);
-        let put_by_hand = stood.as_ref().filter(|(stood, by_hand)| *by_hand && !beside::would_cover_more_of_yours(doc, &stood.handles, beside::hanging_from([stood.corner[0], stood.corner[1] + above], size))).map(|(stood, _)| stood.corner);
+        let put_by_hand = stood.as_ref().filter(|(_, by_hand)| *by_hand).map(|(stood, _)| stood.corner);
+        let mut landed = match &stood {
+            Some((Stood { corner: [x, y], handles }, true)) if self.at.is_none() => beside::put_by_hand(doc, handles, beside::hanging_from([*x, y + above], size)),
+            _ => Landed::WhereAsked,
+        };
         let free = || {
             let stood = stood.map(|(stood, _)| Stood { corner: [stood.corner[0], stood.corner[1] + above], ..stood });
-            beside::free_spot(doc, size, unit_factor(), stood).map(|[x, y]| [x, y - above])
+            let ([x, y], now) = beside::free_spot(doc, size, unit_factor(), stood)?;
+            landed = now;
+            Some([x, y - above])
         };
         let at = self.at.or(put_by_hand);
         let place = at.is_none();
         let at = at.or_else(free).ok_or(tr("geef AT=x,y: de tekening is leeg", "give AT=x,y: the drawing is empty"))?;
         let mut layers = drawn_table(&self.title, &self.columns, &self.lines, at, k, TABLE_TEXT, "XX");
         tie_together(layers.iter_mut().flat_map(|(_, drawn)| drawn), &self.title);
-        Ok(Placed { layers, place: if place { FoundItsPlace::at(at) } else { None } })
+        Ok(Placed { layers, place: if place { FoundItsPlace::at(at) } else { None }, landed })
     }
 
     fn told(&self, place: Option<FoundItsPlace>, there: &[EntityType]) -> Told {
@@ -245,13 +252,14 @@ fn replace(doc: &CadDocument, label: &str, repaint: Repaint, is_former: impl Fn(
     let placed = new.as_ref().map(|new| new.placed(doc, stood)).transpose()?;
     let touched: BTreeSet<String> = repaint.after.iter().chain(&going).map(|e| e.common().layer.clone())
         .chain(placed.iter().flat_map(|placed| placed.layers.iter().map(|(spec, _)| spec.name.clone()))).collect();
+    let landed = placed.as_ref().map_or("", |placed| placed.landed.said());
     let mut left = 0;
     bridge::with_import_undo(label, || {
         bridge::refuse_locked(label, &touched.into_iter().collect::<Vec<_>>())?;
         let Repaint { before, after } = repaint;
         let mut handles = Vec::new();
         let draw = |handles: &mut Vec<Handle>| {
-            if let (Some(new), Some(Placed { layers, place })) = (&new, placed) {
+            if let (Some(new), Some(Placed { layers, place, .. })) = (&new, placed) {
                 let mut entities = Vec::new();
                 for (spec, drawn) in layers {
                     bridge::ensure_nlcs_layer(&spec);
@@ -286,7 +294,7 @@ fn replace(doc: &CadDocument, label: &str, repaint: Repaint, is_former: impl Fn(
     })?;
     let yours = if changed_by_the_user { tr(" Wat er stond hebt u aangepast; dat blijft staan.", " You changed what stood there; that stays.") } else { "" };
     let rest = if left > 0 { tr_format!(" {left} delen van wat er stond konden niet weg; vraag het nog eens.", " {left} parts of what stood there could not be removed; ask again.") } else { String::new() };
-    Ok(format!("{yours}{rest}"))
+    Ok(format!("{landed}{yours}{rest}"))
 }
 
 pub(super) fn uncoloured(doc: &CadDocument) -> Result<String, String> {
