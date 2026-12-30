@@ -303,8 +303,19 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     Ok(())
 }
 
+fn unassign(form: &mut Form, name: &str) -> Result<(), String> {
+    form.meaning.as_mut().and_then(|m| m.properties.remove(name)).ok_or_else(invalid)?;
+    let prefix = format!("properties.{name}.");
+    let start = needs_start(form);
+    form.questions.retain(|q| !q.claim.starts_with(&prefix) && (q.claim != "start" || start));
+    Ok(())
+}
+
 fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     let index = form.questions.iter().position(|q| q.claim == claim);
+    if index.is_none() && value == "none" {
+        if let Some(name) = claim.strip_prefix("properties.") { return unassign(form, name); }
+    }
     if index.is_none() && value == "yes" {
         if let Some((name, marker)) = claim.strip_prefix("properties.").and_then(|s| s.split_once(".missing.")) {
             let source = form.meaning.as_mut().and_then(|m| m.properties.get_mut(name)).ok_or_else(invalid)?;
@@ -382,13 +393,7 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
         let properties = &mut m.as_mut().ok_or_else(invalid)?.properties;
         let source = properties.get_mut(name).ok_or_else(invalid)?;
         match part {
-            "unit" if omit => {
-                properties.remove(name);
-                let prefix = format!("properties.{name}.");
-                let start = needs_start(form);
-                form.questions.retain(|q| !q.claim.starts_with(&prefix) && (q.claim != "start" || start));
-                return Ok(());
-            }
+            "unit" if omit => return unassign(form, name),
             "unit" | "datum" => {
                 let (datum, marker) = match value.split_once(" empty=") {
                     Some((datum, marker)) if form.delivery == Delivery::Objects => (datum, Some(marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?)),

@@ -202,7 +202,8 @@ impl Column<'_> {
         let quantity = property.quantity;
         let said = propose::Said::of(field, &[]);
         let groups = property.groups(name);
-        let matched = groups.iter().filter(|g| !said.meets(g).is_empty()).count();
+        let text = property.value_type() == ValueType::Text;
+        let matched = groups.iter().filter(|g| said.meets(g).iter().any(|(_, strength)| !text || *strength == 2)).count();
         let numeric = property.value_type() == ValueType::Number;
         let number = name == "number";
         let named = tokens(&field.name);
@@ -211,7 +212,7 @@ impl Column<'_> {
             [a, b] => a.iter().any(|first| b.iter().any(|last| joined.strip_prefix(first) == Some(last.as_str()) || joined.strip_prefix(last) == Some(first.as_str()))),
             _ => false,
         };
-        let full = matched == groups.len() || compound;
+        let full = matched == groups.len() || !text && compound;
         let short_measure = groups.first().is_some_and(|group| group.iter().any(|w| w.len() == 2 && joined.len() >= 5 && joined.ends_with(w)));
         let level_hint = quantity == Some(Quantity::Elevation) && groups.len() > 1 && (short_measure || said.suggests(&groups[0])
             || groups[1].iter().any(|direction| joined.strip_prefix(direction)
@@ -281,20 +282,25 @@ impl Column<'_> {
             if known == 0 && !familiar && !exact && !groups.iter().flatten().any(|w| w.len() >= 4 && joined.ends_with(w)) && !joined.contains(&name.replace('_', "")) && !groups.iter().flatten().any(|word| named.contains(word) && word.len() > 4) { return None; }
             rank += usize::from(known > 0) * 5;
             certain = full && (known > 0 || joined.contains(&name.replace('_', ""))) && values.len().saturating_sub(known) < 8;
-        } else if property.value_type() == ValueType::Text {
+        } else if text {
             let year = name.ends_with("_year") && values.len() > 1 && values.iter().all(|v|
                 v.parse::<i32>().is_ok_and(|n| (1000..=2200).contains(&n)) || v.len() >= 8 && crate::things::moment::iso(v).is_some());
             let numbered = name == "code" && self.unique && values.iter().all(|v| code(v) && v.chars().any(char::is_alphabetic));
             if !year && property.tells_a_date() && (!full || !values.iter().all(|v| crate::things::moment::iso(v).is_some()) && epoch(values).is_none()) { return None; }
             if label(kind, name) && !exact && values.iter().all(|v| v.parse::<f64>().is_ok()) { return None; }
             if !full && !year && !numbered {
-                if !label(kind, name) || !tokens(&kind.kind).iter().any(|w| joined.contains(w)) || values.iter().any(|s| s.contains(char::is_whitespace) || s.chars().any(|c| c.is_ascii_digit())) { return None; }
+                if !label(kind, name) || !tokens(&kind.kind).iter().any(|w| named.contains(w)) || values.iter().any(|s| s.contains(char::is_whitespace) || s.chars().any(|c| c.is_ascii_digit())) { return None; }
             } else {
                 certain = full && (!property.tells_a_date() || exact);
             }
         } else if property.value_type() == ValueType::Date {
             if !full || !values.iter().all(|v| crate::things::moment::iso(v).is_some()) { return None; }
         } else { return None; }
+        if text && certain {
+            let object = tokens(&kind.kind);
+            certain = named.iter().chain(tokens(field.alias.as_deref().unwrap_or_default()).iter())
+                .all(|word| object.contains(word) || groups.iter().any(|group| group.contains(word)));
+        }
         let answer = self.binding(kind, name, property, unit);
         Some(Candidate { named: !self.z && (full || level_hint), rank, certain, answer })
     }
@@ -499,15 +505,16 @@ pub(super) fn caution() -> &'static str {
 fn sensitive_text(value: &str) -> bool {
     let mut words = value.split_whitespace();
     let count = words.clone().count();
-    count >= 6 || (2..=3).contains(&count) && words.all(|word| {
-        word.starts_with(char::is_uppercase) && word.chars().all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’' | '.' | ','))
+    count >= 6 || (2..=5).contains(&count) && words.all(|word| {
+        matches!(word, "de" | "van" | "der" | "den" | "von" | "di" | "da" | "du")
+            || word.starts_with(char::is_uppercase) && word.chars().all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’' | '.' | ','))
     })
 }
 
 fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (form::DraftColumn, Vec<String>, bool) {
     let mut seen = BTreeSet::new();
     let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
-    if !geometry && values.iter().filter(|v| sensitive_text(v)).count() * 2 > all.len() {
+    if !geometry && values.iter().filter(|v| sensitive_text(v)).count() * 2 > values.len() {
         return (form::DraftColumn { sensitive: true, ..Default::default() }, values, false);
     }
     let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
@@ -532,8 +539,7 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
 
 fn sensitive_heading(name: &str) -> bool {
     let words = tokens(name);
-    if words.first().is_some_and(|s| s == "door")
-        || matches!(words.concat().as_str(), "fullname" | "nomcomplet" | "nombrecompleto" | "nomecompleto" | "volledigenaam" | "projectmanager") {
+    if matches!(words.concat().as_str(), "fullname" | "nomcomplet" | "nombrecompleto" | "nomecompleto" | "volledigenaam" | "projectmanager") {
         return true;
     }
     if let [.., action, agent] = words.as_slice() {
