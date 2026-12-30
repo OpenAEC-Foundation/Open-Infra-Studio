@@ -495,6 +495,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
             let (found, unit) = match written(&raw, property, source.unit.as_ref()) {
                 Some((_, Some(unit))) if source.unit.as_ref().is_some_and(|stated| !stated.means(&unit)) => return Value::Unknown(Reason::Conflict),
                 Some((_, Some(_))) if source.is_packed() => return Value::Unknown(Reason::Conflict),
+                Some((found, Some(_))) if marked(&Json::from(found)) => return Value::Unknown(Reason::Sentinel),
                 Some((found, unit)) => (source.unpacked(found), unit.or_else(|| source.unit.clone())),
                 None => return Value::Unknown(Reason::Unreadable),
             };

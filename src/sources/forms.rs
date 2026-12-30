@@ -1483,6 +1483,20 @@ pub(super) fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form
     Ok(answer)
 }
 
+pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result<(Field, Vec<Json>), String> {
+    let source = Form { meaning: None, ..form.clone() };
+    let layer = source.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?;
+    let area = Area { bbox: sample.area, crs: sample.crs.clone() };
+    let key = store::key_at(&source.url);
+    let server = Server::new(&source, layer, key.as_deref(), &|| false).within(Some(area.clone()));
+    let described = server.describe().map_err(|f| f.says())?;
+    let column = described.fields.into_iter().find(|f| f.name == field).unwrap_or_else(|| Field { name: field.into(), ..Field::default() });
+    let delivery = fetched(Request { form: &source, layer: &layer.name, together: &Together::default(), area,
+        key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled: &|| false, progress: &|_| {} }).map_err(|f| f.says())?;
+    if let Some(why) = delivery.nothing_here() { return Err(why.to_string()); }
+    Ok((column, delivery.features))
+}
+
 fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
     let delivery = fetch::fetch(request)?;
     let locked = delivery.short.iter().find_map(|short| match short {
@@ -1723,7 +1737,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             continue;
         };
         let Some(field) = fields.iter().find(|f| f.name == found.field) else { continue };
-        if number && d.sample.iter().map(|row| &row["properties"][&field.name]).filter(|v| !meaning::blank(v)).any(|v| meaning::number(v).is_none()) {
+        if number && !d.sample.iter().any(|row| meaning::figures(&row["properties"][&field.name]).is_some()) {
             continue;
         }
         let mut source = PropertySource { from: Some(field.name.clone()), ..PropertySource::default() };
@@ -2041,11 +2055,10 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     let dataset = dataset.or_else(|| portals::holding(&caller, address));
     let (spot, mut form) = started(spot, up_to, cancelled)?;
     form.crs = args.str("CRS").map(str::to_owned);
-    form.csv_columns = match (args.str("X"), args.str("Y")) {
-        (None, None) => None,
-        (Some(x), Some(y)) if !x.eq_ignore_ascii_case(y) && form.technique == "file" => Some([x.to_owned(), y.to_owned()]),
-        _ => return Err(failed(tr("Geef twee verschillende CSV-kolommen met X=… Y=…", "Give two different CSV columns with X=… Y=…"))),
-    };
+    form.csv_columns = crate::gis::files::csv_columns(args.str("X"), args.str("Y")).map_err(failed)?;
+    if form.csv_columns.is_some() && form.technique != "file" {
+        return Err(failed(tr("X= en Y= zijn voor een CSV-bestand.", "X= and Y= are for a CSV file.")));
+    }
     form.filled_by = by.map(str::to_owned);
     form.personal = by.is_none();
     let given = args.str("AREA").map(|text| Area::given(text, here.as_ref())).transpose().map_err(failed)?;

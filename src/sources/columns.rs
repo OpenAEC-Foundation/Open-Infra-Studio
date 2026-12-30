@@ -17,12 +17,49 @@ struct Column<'a> {
     z: bool,
 }
 
+fn personal_details(text: &str) -> bool {
+    let lower = text.trim().to_lowercase();
+    if matches!(lower.as_str(), "ownership" | "ownership_code" | "ownership code" | "ownershipcode" | "own_type"
+        | "lamp_holder" | "lamp holder" | "lampholder" | "fuse_holder" | "fuse holder" | "fuseholder" | "holder_type"
+        | "contactor" | "contact_breaker" | "emaille" | "mobile_pump") {
+        return false;
+    }
+    let split = text.replace(|c: char| c.is_ascii_digit(), " ");
+    let words = tokens(&split);
+    let folded = tokens(&split.to_lowercase());
+    let joined = words.concat();
+    let roles = ["owner", "contact", "kontakt", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
+        "lessee", "lessor", "occupier", "occupant", "customer", "client", "applicant", "tenants", "landlord", "citizen",
+        "proprietor", "eigenaar", "landmeter", "telefoon", "rechthebbende", "bewoner", "huurder", "pachter", "gebruiker",
+        "klant", "mobiel", "rijksregister", "burgerservice", "eigentuemer", "eigentumer", "mieter", "bewohner", "besitzer",
+        "ansprechpartner", "telefon", "handy", "proprietaire", "locataire", "courriel", "propietario",
+        "propietaria", "titular", "dueno", "inquilino", "arrendatario", "correo", "proprietario", "agare", "hyresgast",
+        "omistaja", "vlastnik", "tulajdonos", "wlasciciel"];
+    let details = ["firstname", "lastname", "surname", "mailadd", "mailingaddress", "careof", "dateofbirth", "iban",
+        "achternaam", "voornaam", "geboortedatum", "correspondentieadres", "nachname", "vorname", "geburtsdatum", "prenom", "apellido"];
+    let mut remaining = joined.as_str();
+    for word in &words {
+        if roles.iter().chain(&details).any(|&role| word.contains(role) || remaining.starts_with(role)) {
+            return true;
+        }
+        remaining = &remaining[word.len()..];
+    }
+    lower.strip_prefix("own").is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+        || ["tax", "national", "steuer", "fiscaal", "ruf", "rekening", "paspoort", "lid", "mitglieds", "abonnee",
+            "patient", "verzekerde", "melder"].iter().any(|&prefix| {
+            joined.strip_prefix(prefix).is_some_and(|rest| matches!(rest, "nr" | "no" | "number" | "nummer" | "id" | "identifier"))
+        })
+        || words.windows(2).any(|pair| pair[0] == "own" && (matches!(pair[1].as_str(), "name" | "nm" | "nme" | "city") || pair[1].starts_with("addr")))
+        || words.iter().chain(&folded).chain([&joined]).any(|word| {
+            word == "owname" || word.starts_with("ownname") || word.starts_with("ownaddr")
+                || ["tel", "fax", "person", "tenant", "resident", "cust", "cell", "gsm", "bsn", "ssn", "ejer", "eier", "kunden", "ausweis"].iter().any(|&role| {
+                    matches!(word.strip_prefix(role), Some("" | "name" | "naam" | "nme" | "addr" | "address" | "nr" | "no" | "number" | "nummer"))
+                })
+        })
+}
+
 pub(super) fn private(field: &Field) -> bool {
-    let words = format!("{} {} {}", field.name, field.alias.as_deref().unwrap_or_default(), field.description.as_deref().unwrap_or_default()).to_lowercase();
-    let roles = tokens(&words);
-    ["owner", "contact", "surveyor", "phone", "mobile", "email", "eigenaar", "landmeter", "telefoon", "proprietaire", "eigentuemer",
-        "eigentumer", "holder", "taxpayer", "titular", "wlasciciel", "własciciel"].iter().any(|w| roles.iter().any(|role| role.contains(w)))
-        || roles.iter().any(|t| matches!(t.as_str(), "tel" | "fax" | "person"))
+    personal_details(&field.name) || field.alias.as_deref().is_some_and(personal_details) || field.description.as_deref().is_some_and(personal_details)
 }
 
 fn long_number(s: &str) -> bool {
@@ -83,7 +120,7 @@ fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool
     let fits = |u: &Unit| numbers.iter().any(|n| (low..=high).contains(&property.from_unit(u, *n)));
     match unit {
         Some(u) => fits(u),
-        None => super::personal::units(property.quantity).iter().filter_map(|s| Unit::known(s)).any(|u| property.reads(&u) && fits(&u)),
+        None => super::personal::units(property).iter().filter_map(|s| Unit::known(s)).any(|u| property.reads(&u) && fits(&u)),
     }
 }
 
@@ -138,10 +175,6 @@ impl Column<'_> {
             certain = full && self.unique && !values.iter().any(|v| long_number(v)) && (exact || tokens(&kind.kind).iter().any(|word| joined.contains(word)));
         } else if numeric {
             if !measures(property, values, unit.as_ref()) { return None; }
-            if unit.is_none() && !exact && !self.unique && values.len() == 1
-                && named.iter().any(|word| !groups.iter().flatten().any(|w| w == word)) {
-                certain = false;
-            }
             if quantity == Some(Quantity::Area) && unit.is_none() && named.iter().any(|w| w == "size") { return None; }
             if !full && !self.z {
                 let partial = matched > 0 && groups.last().is_some_and(|g| !said.meets(g).is_empty());
@@ -199,7 +232,7 @@ impl Column<'_> {
         if numeric {
             if quantity == Some(Quantity::Number) && property.unit.is_none() { source.unit = Some(property.own_unit().clone()); }
             if source.unit.is_none() {
-                answer.then.push(unit_question(&claim, &answer.label, quantity, &answer.samples, true));
+                answer.then.push(unit_question(&claim, &answer.label, &super::personal::units(property), &answer.samples, true));
             }
             if quantity == Some(Quantity::Elevation) {
                 answer.then.push(super::personal::datum_question(&claim, &title));
@@ -224,11 +257,19 @@ fn status_value(field: &Field, value: &str) -> Option<crate::things::record::Sta
     propose::status(field.labels.get(value).map_or(value, String::as_str))
 }
 
-fn status_choice(field: &Field, values: Vec<(String, usize)>, sample: &[Json]) -> AnswerChoice {
+fn codes(field: &str, values: Vec<(String, usize)>, sample: &[Json]) -> Vec<(Json, usize)> {
+    values.into_iter().filter_map(|(v, count)| {
+        let raw = sample.iter().map(|row| &row["properties"][field]).find(|r| meaning::text(r).as_ref() == Some(&v))?;
+        Some((raw.clone(), count))
+    }).collect()
+}
+
+fn status_choice(field: &Field, values: &[(Json, usize)]) -> AnswerChoice {
     let mut rule = StatusMapping { field: field.name.clone(), map: BTreeMap::new(), optional: false };
     let mut answer = choice(format!("field:{}", field.name), &field.name);
-    answer.samples = samples(&values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>());
-    for (v, count) in values {
+    answer.samples = samples(&values.iter().filter_map(|(v, _)| meaning::text(v)).collect::<Vec<_>>());
+    for (raw, count) in values {
+        let Some(v) = meaning::text(raw) else { continue };
         if let Some(state) = status_value(field, &v) {
             rule.map.insert(v, state);
             continue;
@@ -240,8 +281,7 @@ fn status_choice(field: &Field, values: Vec<(String, usize)>, sample: &[Json]) -
             if c.value == "unknown" && (gone || propose::says_gone(&v)) {
                 c.label = tr("Weet ik niet, sla deze objecten over", "I don't know, skip these objects").into();
             } else if c.value != "gone" { continue; }
-            let value = sample.iter().map(|row| &row["properties"][&field.name]).find(|r| meaning::text(r).as_ref() == Some(&v)).cloned().or_else(|| Some(Json::from(v.as_str())));
-            c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value });
+            c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value: Some(raw.clone()) });
         }
         answer.then.push(ask(format!("status.{v}"), format!("{} · «{v}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
     }
@@ -269,7 +309,7 @@ fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &
     let certain = *score > 0 && candidates.get(1).is_none_or(|(second, ..)| second < score);
     let mut fields = Vec::new();
     for (_, field, values) in candidates {
-        let mut answer = status_choice(field, values, sample);
+        let mut answer = status_choice(field, &codes(&field.name, values, sample));
         if certain && answer.then.len() < 8 {
             meaning.status = answer.status.take().map(StatusSource::Field);
             questions.extend(answer.then);
@@ -306,6 +346,10 @@ fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, Strin
 }
 
 impl form::DraftColumn {
+    pub(crate) fn selectable(&self, name: &str) -> bool {
+        !self.private && !personal_details(name) && !self.alias.as_deref().is_some_and(personal_details)
+    }
+
     pub(super) fn sample_range(&self) -> Option<String> {
         let [mut lo, mut hi] = self.range?;
         for &(value, _) in &self.markers {
@@ -353,16 +397,52 @@ fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form:
     }
 }
 
+fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (form::DraftColumn, Vec<String>, bool) {
+    let mut seen = BTreeSet::new();
+    let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
+    let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
+    let markers = crate::gis::terrain::likely_empty(&numbers);
+    let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
+        None => Some([z, z]),
+        Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
+    });
+    let isolated = isolated_value(&numbers, &markers);
+    let codes = if !geometry && values.len() <= 40 && values.iter().all(|v| v.chars().count() <= 48 && !v.contains('@') && !v.contains("://") && !long_number(v)) {
+        codes(&f.name, draft::counted(sample, &f.name, &[]), sample)
+    } else { Vec::new() };
+    let labels = values.iter().filter_map(|v| Some((v.clone(), f.labels.get(v)?.clone()))).collect();
+    let empty = values.iter().all(|v| meaning::says_unknown(v));
+    let constant = numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]);
+    let info = form::DraftColumn {
+        alias: f.alias.clone(), private: false, codes, labels, markers, range, isolated,
+        reason: empty.then(|| tr("geen waarden", "no values").to_string()),
+    };
+    (info, values, constant)
+}
+
+pub(super) fn read_selected(form: &mut form::Form, field: &str) -> Result<(), String> {
+    let Some(area) = &form.draft_sample else { return Ok(()) };
+    let (column, sample) = super::forms::column_sample(form, area, field)?;
+    if private(&column) { return Err(super::personal::private_column(field)); }
+    let all = sample.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect::<Vec<_>>();
+    if all.is_empty() {
+        return Err(crate::lang::tr_format!("Geen waarden in «{field}». Kies een andere kolom of maak het formulier opnieuw.",
+            "No values in «{field}». Choose another column or draft the form again."));
+    }
+    let (info, _, _) = observations(&column, &sample, &all, false);
+    form.draft_columns.insert(field.to_owned(), info);
+    Ok(())
+}
+
 pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
-    let info = form.draft_columns.get(field).filter(|c| !c.private)?;
-    let f = Field { name: field.into(), alias: info.alias.clone(), ..Field::default() };
-    if private(&f) { return None; }
-    if claim == "status" { return Some(status_choice(&f, info.codes.clone(), &[])); }
+    let info = form.draft_columns.get(field).filter(|c| c.selectable(field))?;
+    let f = Field { name: field.into(), alias: info.alias.clone(), labels: info.labels.clone(), ..Field::default() };
+    if claim == "status" { return (!info.codes.is_empty()).then(|| status_choice(&f, &info.codes)); }
     let kind = form.kinds.get(form.meaning.as_ref()?.kind.as_deref()?)?;
     let name = claim.strip_prefix("properties.")?;
     let property = kind.property(name)?;
     if property.value_type() == ValueType::Table || !property.sum_of.is_empty() { return None; }
-    let column = Column { field: &f, unique: false, values: info.codes.iter().map(|(v, _)| v.clone()).collect(), z: false };
+    let column = Column { field: &f, unique: false, values: info.codes.iter().filter_map(|(v, _)| meaning::text(v)).collect(), z: false };
     let unit = if property.quantity.is_some() { propose::unit(&f, property).map(|p| p.0) } else { None };
     let mut answer = column.binding(kind, name, property, unit);
     if property.value_type() == ValueType::Number { measurements(&mut answer, name, field, info); }
@@ -380,24 +460,9 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
         (f, all, false)
     });
     for (f, all, geometry) in columns.chain(include_z.then_some((&z, coordinates, true))) {
-        let mut seen = BTreeSet::new();
-        let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
-        let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
-        let markers = crate::gis::terrain::likely_empty(&numbers);
-        let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
-            None => Some([z, z]),
-            Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
-        });
-        let isolated = isolated_value(&numbers, &markers);
-        let codes = if values.len() <= 40 && values.iter().all(|v| v.len() <= 8 && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) {
-            values.iter().map(|v| (v.clone(), all.iter().filter(|s| *s == v).count())).collect()
-        } else { Vec::new() };
-        let empty = values.iter().all(|v| meaning::says_unknown(v));
-        let info = available.entry(f.name.clone()).or_insert_with(|| form::DraftColumn {
-            alias: f.alias.clone(), private: false, codes, markers, range, isolated,
-            reason: empty.then(|| tr("geen waarden", "no values").to_string()),
-        });
-        if empty { continue; }
+        let (info, values, constant) = observations(f, sample, &all, geometry);
+        let info = available.entry(f.name.clone()).or_insert(info);
+        if info.reason.is_some() { continue; }
         let column = Column { field: f, unique: values.len() == sample.len(), values, z: geometry };
         let mut matches: Vec<_> = kind.properties.iter().filter_map(|(name, property)| Some((name, column.candidate(kind, name, property)?))).collect();
         let Some(best) = matches.iter().map(|(_, c)| (c.named, c.rank)).max() else { continue };
@@ -411,7 +476,10 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
                     }
                 }
                 measurements(&mut c.answer, name, &f.name, info);
-                if !c.certain && all.len() > 1 && column.values.len() == 1 {
+                if constant {
+                    c.certain = false;
+                }
+                if all.len() > 1 && column.values.len() == 1 {
                     c.answer.samples = vec![format!("{} ×{}", column.values[0], all.len())];
                 }
             }

@@ -2187,12 +2187,14 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             host,
             tr("[Open Infra — Riolering] CIV_SEWER [LIJN=<handle> | PUNTEN=x,y;x,y;… | selectie | klikken] [STELSEL=DWA|HWA|GWA|ITR] [DIAMETER=mm] [MATERIAAL=beton|PVC|PP|PE|gres] \
              [DEKKING=m] [VERHANG=1:250|4 (‰)] [BOB=m NAP|AUTO] [PUT=800|800x1000] [PUTNR=P101] [NAAM=] [OMKEREN=ja] [MAAIVELD=AUTO|ONTWERP|AHN]; \
-             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 | TRAJECT=DWA:P101;P102;P103] [DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=] [INVOEGEN=x,y]; \
+             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 | TRAJECT=DWA:P101;P102;P103] [DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=|STELSEL=]; \
+             CIV_SEWER_UPDATE [RIOOL=] INVOEGEN=x,y [LEIDING=2] [PUTNR=P105] [PUT=1000] [BOB=m] [MAAIVELD=m]. BOB= en MAAIVELD= gelden voor de nieuwe put. Geef bij een te verwijderen leiding BOB= achteraf met PUTNR= en LEIDING=. \
              CIV_SEWER_UPDATE RIOOL=West [LEIDING=P101-P102 | PUTNR=P102] STATUS=V (te verwijderen) of STATUS=B (bestaand). Zonder LEIDING= of PUTNR= geldt dit voor het hele riool. \
              CIV_SEWER_PROFILE [RIOOL=] [VAN=] [NAAR=] [PLAATS=x,y]; CIV_SEWER_CHECK [RIOOL=] [Q=l/s | OPPERVLAK=m² of ha [REGEN=l/s/ha] | INWONERS=] [PUTAFSTAND=] [VRIJ=] [RUWHEID=mm]; \
              CIV_SEWER_EXPORT [RIOOL=] [FORMAAT=GWSW|CSV|HYDX] [PAD=]; CIV_SEWER_IMPORT <pad.orox.ttl>; CIV_SEWER_GWSW [NAAM=].", "[Open Infra — Sewers] CIV_SEWER [LIJN=<handle> | PUNTEN=x,y;x,y;… | selection | clicks] [STELSEL=DWA|HWA|GWA|ITR] [DIAMETER=mm] [MATERIAAL=beton|PVC|PP|PE|gres] \
              [DEKKING=m] [VERHANG=1:250|4 (‰)] [BOB=m NAP|AUTO] [PUT=800|800x1000] [PUTNR=P101] [NAAM=] [OMKEREN=ja] [MAAIVELD=AUTO|ONTWERP|AHN]; \
-             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 | TRAJECT=DWA:P101;P102;P103] [DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=] [INVOEGEN=x,y]; \
+             CIV_SEWER_UPDATE [RIOOL=] [PUTNR= BOB=|MAAIVELD=|PUT=] [LEIDING=P101-P102 | TRAJECT=DWA:P101;P102;P103] [DIAMETER=|MATERIAAL=|VERHANG=|DEKKING=|STELSEL=]; \
+             CIV_SEWER_UPDATE [RIOOL=] INVOEGEN=x,y [LEIDING=2] [PUTNR=P105] [PUT=1000] [BOB=m] [MAAIVELD=m]. BOB= and MAAIVELD= apply to the new manhole. For a pipe marked for removal, set BOB= afterwards with PUTNR= and LEIDING=. \
              CIV_SEWER_UPDATE RIOOL=West [LEIDING=P101-P102 | PUTNR=P102] STATUS=V (to be removed) or STATUS=B (existing). Omit LEIDING= and PUTNR= to change the whole sewer. \
              CIV_SEWER_PROFILE [RIOOL=] [VAN=] [NAAR=] [PLAATS=x,y]; CIV_SEWER_CHECK [RIOOL=] [Q=l/s | OPPERVLAK=m² or ha [REGEN=l/s/ha] | INWONERS=] [PUTAFSTAND=] [VRIJ=] [RUWHEID=mm]; \
              CIV_SEWER_EXPORT [RIOOL=] [FORMAAT=GWSW|CSV|HYDX] [PAD=]; CIV_SEWER_IMPORT <path.orox.ttl>; CIV_SEWER_GWSW [NAAM=]."),
@@ -2281,9 +2283,11 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
         "CIV_HELP" => {
             bridge::tell(host, open_infra::lang::tr(
                 "[Open Infra — Civiel] Puntenwolk: CIV_TIN BRON=PUNTENWOLK [BESTAND=las/laz/e57/ply/pts/xyz] [EPSG:code] [EDITIE=AHN5|AHN4] [GEBIED=x,y;x,y] [KLASSEN=2;9|AUTO] [CEL=0.5] [TOL=0.10] [MAX=200000] [GAT=2] [HELLING=0.3] [VENSTER=18]; \
+                 GEBIED knipt het terrein langs de omtrek. KLASSEN=2;9 gebruikt alleen 2 en 9. AUTO kiest het grondfilter. Zonder KLASSEN neemt het grondfilter over als klasse 2 ontbreekt. \
                  CIV_LONG_PROFILE / CIV_CROSS_SECTIONS AS= BRON=PUNTENWOLK [STROOK=1] [BESTAND=] [KLASSEN=]; CIV_PROFILES_UPDATE [CONTROLE] (profielen van een gewijzigde as of maaiveld opnieuw); \
                  CIV_MESH [GEBIED=x,y;x,y] [BESTAND=] [ZMIN=] [ZMAX=] [KLASSEN=] [VOXEL=] [GAT=1] [MAX=400000] [SOORT=kunstwerk|brug|viaduct|tunnel|sluis|steiger|pijler|landhoofd|kademuur] [ZIJDE=BOVEN|MIDDEN|x,y,z] [NAAM=].",
                 "[Open Infra — Civil] Point clouds: CIV_TIN BRON=PUNTENWOLK [BESTAND=las/laz/e57/ply/pts/xyz] [EPSG:code] [EDITIE=AHN5|AHN4] [GEBIED=x,y;x,y] [KLASSEN=2;9|AUTO] [CEL=0.5] [TOL=0.10] [MAX=200000] [GAT=2] [HELLING=0.3] [VENSTER=18]; \
+                 GEBIED cuts the terrain at the boundary. KLASSEN=2;9 uses only 2 and 9. AUTO runs the ground filter. Omit KLASSEN to use the filter when class 2 is missing. \
                  CIV_LONG_PROFILE / CIV_CROSS_SECTIONS AS= BRON=PUNTENWOLK [STROOK=1] [BESTAND=] [KLASSEN=]; \
                  CIV_MESH [GEBIED=x,y;x,y] [BESTAND=] [ZMIN=] [ZMAX=] [KLASSEN=] [VOXEL=] [GAT=1] [MAX=400000] [SOORT=kunstwerk|brug|viaduct|tunnel|sluis|steiger|pijler|landhoofd|kademuur] [ZIJDE=BOVEN|MIDDEN|x,y,z] [NAAM=].",
             ));

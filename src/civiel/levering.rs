@@ -929,7 +929,7 @@ pub struct Composite {
 impl Composite {
     fn of(top_first: &[&Delivery], area: Option<[f64; 4]>) -> Option<Composite> {
         let (faces, from_delivery) = layered(top_first, area);
-        let (tin, kept) = Tin::from_faces_kept(&faces)?;
+        let (tin, kept) = Tin::from_faces_kept(&faces, super::terrein::VertexJoin::Micrometre)?;
         let mut part_of: HashMap<usize, usize> = HashMap::new();
         let mut parts: Vec<Part> = Vec::new();
         let from = kept

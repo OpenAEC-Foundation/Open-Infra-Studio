@@ -95,29 +95,49 @@ pub struct Options {
     pub edition: Edition,
     pub spacing: f64,
     pub classes: Option<Vec<u8>>,
+    pub include_noise: bool,
     pub colouring: Colouring,
     pub all_points: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { edition: Edition::default(), spacing: 0.25, classes: None, colouring: Colouring::default(), all_points: false }
+        Self { edition: Edition::default(), spacing: 0.25, classes: None, include_noise: false, colouring: Colouring::default(), all_points: false }
     }
 }
 
 pub const POINT_LIMIT: u64 = 8_000_000;
 
+fn marked_noise(class: u8) -> bool {
+    matches!(class, 7 | 18)
+}
+
 impl Options {
+    pub fn select_classes(&mut self, value: &str) -> Result<(), &'static str> {
+        let all = value.eq_ignore_ascii_case("ALL");
+        self.classes = if all {
+            None
+        } else {
+            let classes = value.split([';', ',']).map(|s| s.trim().parse::<u8>()).collect::<Result<Vec<_>, _>>()
+                .map_err(|_| crate::lang::tr("KLASSEN: geef klassen zoals 2;9 of ALL voor alle klassen.", "KLASSEN: give classes such as 2;9 or ALL for all classes."))?;
+            Some(classes)
+        };
+        self.include_noise = all;
+        Ok(())
+    }
+
     pub fn keeps_class(&self, class: u8) -> bool {
-        self.classes.as_ref().is_none_or(|classes| classes.contains(&class))
+        let noise = marked_noise(class);
+        self.classes.as_ref().map_or(!noise, |classes| classes.contains(&class)) || noise && self.include_noise
     }
 
     pub fn has_selected_classes(&self) -> bool {
-        self.classes.as_ref().is_none_or(|classes| !classes.is_empty())
+        self.include_noise || self.classes.as_ref().is_none_or(|classes| !classes.is_empty())
     }
 }
 
 pub struct Cloud {
+    pub excluded_noise: u64,
     pub editions: Editions,
     pub xyz: Vec<[f64; 3]>,
     pub class: Vec<u8>,
@@ -126,6 +146,16 @@ pub struct Cloud {
     pub spacing: f64,
     pub tiles: usize,
     pub missing_tiles: usize,
+}
+
+impl Cloud {
+    pub fn noise_note(&self) -> Option<String> {
+        let n = self.excluded_noise;
+        (n > 0).then(|| crate::lang::tr_format!(
+            "Er zijn {n} punten overgeslagen die AHN als ruis markeert (klasse 7 of 18). Alle klassen ophalen met GIS_POINT_CLOUD KLASSEN=ALL",
+            "Skipped {n} points marked as noise by AHN (class 7 or 18). To include all classes, run GIS_POINT_CLOUD KLASSEN=ALL"
+        ))
+    }
 }
 
 pub(crate) struct RangeReader {
@@ -484,6 +514,9 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
     let read = Editions(tiles.iter().map(|tile| tile.edition).collect());
     let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, p.spacing, &fetched, progress, visit))?;
     if cloud.xyz.is_empty() {
+        if let Some(note) = cloud.noise_note() {
+            return Err(note);
+        }
         return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", read.name()));
     }
     cloud.spacing = p.spacing;
@@ -491,12 +524,15 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
 }
 
 fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String>) -> Result<Cloud, String> {
-    let mut cloud = Cloud { editions: Editions::default(), xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, tiles: 0, missing_tiles: 0 };
+    let mut cloud = Cloud { excluded_noise: 0, editions: Editions::default(), xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, tiles: 0, missing_tiles: 0 };
     let mut rgb: Vec<[u8; 3]> = Vec::new();
     let mut any_rgb = false;
     let pass = stream(&mut |edition, s| {
         let class = s.class.unwrap_or(0);
         if !opt.keeps_class(class) {
+            if marked_noise(class) {
+                cloud.excluded_noise += 1;
+            }
             return true;
         }
         cloud.editions.extend([edition]);

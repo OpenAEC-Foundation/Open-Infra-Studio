@@ -139,10 +139,12 @@ fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
     let sys = family(&kind, &term(f.props.get("stelseltype")));
     let kind = kind.to_ascii_lowercase();
     let mat = material(&term(f.props.get("materiaal_leiding")));
-    let width = f.props.get("breedte_leiding").and_then(|v| v.as_f64()).filter(|w| *w > 0.0).map(|w| w.round() as i64);
     let mut out = Vec::new();
     match collection {
         "beheerleiding" => {
+            let mm = |key: &str| f.props.get(key)?.as_f64().map(|size| size.round() as i64).filter(|n| *n > 0);
+            let (width, height) = (mm("breedte_leiding"), mm("hoogte_leiding"));
+            let shape = term(f.props.get("vorm_leiding")).to_ascii_lowercase();
             let base = match sys {
                 "DRAINAGE" => "DRAINAGE_DRAIN".to_string(),
                 "PERSLEIDING" | "VACUUMLEIDING" => sys.to_string(),
@@ -152,8 +154,15 @@ fn nlcs_candidates(collection: &str, f: &Feature) -> Vec<String> {
             let own = own_pipe_object(&kind).into_iter().flat_map(|object| families.iter().map(move |family| format!("{family}_{object}")));
             for base in own.chain([base]) {
                 if let Some(m) = mat {
-                    if let Some(w) = width {
-                        out.push(format!("{base}_{m}_{w}"));
+                    if shape.starts_with("ei") {
+                        if let (Some(w), Some(h)) = (width, height) {
+                            out.push(format!("{base}_{m}_EI_{w}X{h}"));
+                        }
+                        out.push(format!("{base}_{m}_EI"));
+                    } else if shape.starts_with("rond") || shape.is_empty() && (height.is_none() || height == width) {
+                        if let Some(w) = width {
+                            out.push(format!("{base}_{m}_{w}"));
+                        }
                     }
                     out.push(format!("{base}_{m}"));
                 }
