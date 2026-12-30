@@ -293,6 +293,12 @@ fn coordinates(q: &str, system: &str) -> Option<Vec<Hit>> {
             }
         }
     }
+    if hits.is_empty() {
+        let road = text.strip_prefix(['n', 'e', 's', 'w', 'o', 'z']);
+        if road.is_some_and(|s| s.chars().all(|c| c.is_ascii_digit() || c.is_whitespace())) {
+            return None;
+        }
+    }
     Some(hits)
 }
 
@@ -449,6 +455,8 @@ mod tests {
         assert_eq!(rd.kind, "coördinaat");
         assert!(coordinates("Dordrecht", "EPSG:28992").is_none());
         assert!(coordinates("10001", "EPSG:3857").is_none());
+        assert!(coordinates("N 201", "EPSG:28992").is_none());
+        assert!(coordinates("N 201 12", "EPSG:28992").is_none());
         let rd_in_another_grid = search("RD 104.885,00; 425.320,00", "EPSG:3857").unwrap();
         assert_eq!(rd_in_another_grid.len(), 1);
         assert_eq!(rd_in_another_grid[0].projected, rd.projected);
