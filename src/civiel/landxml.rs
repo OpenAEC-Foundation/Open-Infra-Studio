@@ -417,7 +417,7 @@ fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &
         doubtful.extend(triangle.into_iter().filter(|id| two_places.contains_key(id)).map(str::to_string));
         unknown.extend(triangle.into_iter().filter(|id| !corners.contains_key(id)).map(str::to_string));
         if let [Some(a), Some(b), Some(c)] = triangle.map(|id| corners.get(id)) {
-            let mut place = [a, b, c].map(|p| p.map(|v| (v * 1000.0).round() as i64));
+            let mut place = [*a, *b, *c].map(super::terrein::vertex_key);
             place.sort_unstable();
             if place[0] == place[1] || place[1] == place[2] {
                 flat += 1;
@@ -1378,7 +1378,7 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> Result<String, St
             }
             x.push_str(&format!("      <Definition surfType=\"TIN\" area2DSurf=\"{}\" elevMin=\"{}\" elevMax=\"{}\">\n        <Pnts>\n", n4(s.area()), n4(lo), n4(hi)));
             for (i, p) in s.points.iter().enumerate() {
-                x.push_str(&format!("          <P id=\"{}\">{}</P>\n", i + 1, nez(*p)));
+                x.push_str(&format!("          <P id=\"{}\">{} {} {}</P>\n", i + 1, p[1], p[0], p[2]));
             }
             x.push_str("        </Pnts>\n        <Faces>\n");
             for t in &s.triangles {

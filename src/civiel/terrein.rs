@@ -73,6 +73,10 @@ impl Index {
     }
 }
 
+pub(super) fn vertex_key(p: P3) -> [i64; 3] {
+    p.map(|x| (x * 1_000_000.0).round() as i64)
+}
+
 fn area2(a: P3, b: P3, c: P3) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
 }
@@ -123,6 +127,48 @@ impl Tin {
         Ok(Tin::assemble(pts, triangles))
     }
 
+    pub(super) fn footprint(ring: &[XY]) -> Result<Tin, String> {
+        let invalid = || tr("GEBIED: kies een gesloten omtrek die zichzelf niet snijdt", "GEBIED: choose a closed outline that does not cross itself").to_string();
+        let origin = ring.first().ok_or_else(invalid)?;
+        let coords: Vec<_> = ring.iter().flat_map(|p| [p[0] - origin[0], p[1] - origin[1]]).collect();
+        let indices = earcutr::earcut(&coords, &[], 2).map_err(|_| invalid())?;
+        let triangles: Vec<_> = indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+        let area = area_centroid(ring).0.abs();
+        let covered: f64 = triangles.iter().map(|t| area_centroid(&t.map(|i| ring[i])).0.abs()).sum();
+        if area == 0.0 || (covered - area).abs() > area * 1e-8 {
+            return Err(invalid());
+        }
+        Ok(Self::assemble(ring.iter().map(|p| [p[0], p[1], 0.0]).collect(), triangles))
+    }
+
+    pub(super) fn cut_by(&self, footprint: &Tin, limit: usize) -> Result<Tin, String> {
+        let mut faces = Vec::new();
+        let too_many = any_overlay(self, footprint, |piece, face, _| {
+            let plane = Plane::of(self.corners(face));
+            let at = |p: XY| [p[0], p[1], plane.z(p)];
+            for pair in piece[1..].windows(2) {
+                let t = [piece[0], pair[0], pair[1]].map(at);
+                if area2(t[0], t[1], t[2]) > 0.0 {
+                    faces.push(t);
+                }
+            }
+            faces.len() > limit
+        });
+        if too_many {
+            return Err(tr_format!("De omtrek vergt meer dan {limit} driehoeken. Verhoog MAX of kies een kleiner gebied.", "The boundary needs more than {limit} triangles. Increase MAX or choose a smaller area."));
+        }
+        let mut result = Self::from_faces(&faces).ok_or(tr("geen terrein binnen de omtrek", "no terrain inside the boundary"))?;
+        result.reference = self.reference.clone();
+        Ok(result)
+    }
+
+    pub(super) fn plan_area(&self) -> f64 {
+        self.triangles.iter().map(|t| {
+            let [a, b, c] = t.map(|i| self.points[i]);
+            area2(a, b, c) / 2.0
+        }).sum()
+    }
+
     pub fn cut_to(&self, rect: [f64; 4]) -> Option<Tin> {
         let mut faces = Vec::with_capacity(self.triangles.len());
         for t in 0..self.triangles.len() {
@@ -152,13 +198,12 @@ impl Tin {
 
     pub(crate) fn from_faces_kept(faces: &[[P3; 3]]) -> Option<(Tin, Vec<usize>)> {
         let mut points = Vec::new();
-        let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
+        let mut ids = HashMap::new();
         let mut triangles = Vec::with_capacity(faces.len());
         let mut kept = Vec::with_capacity(faces.len());
         for (i, f) in faces.iter().enumerate() {
             let t = f.map(|p| {
-                let key = ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64, (p[2] * 1000.0).round() as i64);
-                *ids.entry(key).or_insert_with(|| {
+                *ids.entry(vertex_key(p)).or_insert_with(|| {
                     points.push(p);
                     points.len() - 1
                 })
@@ -446,7 +491,7 @@ pub(super) fn draw_referenced(
     let d = record(&pairs);
     let faces = ctx.layer("OG", "TRIANGULATIE", Element::G)?;
     let border = ctx.layer("OG", "GRENS", Element::G)?;
-    let mut m = super::model3d::MeshBuilder::default();
+    let mut m = super::model3d::MeshBuilder::terrain();
     for t in &tin.triangles {
         let [a, b, c] = t.map(|i| tin.points[i]);
         m.tri(a, b, c);

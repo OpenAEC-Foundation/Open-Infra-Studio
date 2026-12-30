@@ -19,7 +19,8 @@ pub type P3 = [f64; 3];
 #[derive(Default)]
 pub struct MeshBuilder {
     verts: Vec<P3>,
-    index: HashMap<(i64, i64, i64, i64), usize>,
+    index: HashMap<([i64; 3], i64), usize>,
+    terrain: bool,
     group: i64,
     faces: Vec<[usize; 4]>,
     done: Vec<Mesh>,
@@ -29,8 +30,13 @@ const NO: usize = usize::MAX;
 const MAX_VERTS: usize = 100_000;
 
 impl MeshBuilder {
+    pub(super) fn terrain() -> Self {
+        Self { terrain: true, ..Self::default() }
+    }
+
     fn vertex(&mut self, p: P3) -> usize {
-        let key = ((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64, (p[2] * 1000.0).round() as i64, self.group);
+        let place = if self.terrain { super::terrein::vertex_key(p) } else { p.map(|v| (v * 1000.0).round() as i64) };
+        let key = (place, self.group);
         if let Some(i) = self.index.get(&key) {
             return *i;
         }
