@@ -17,6 +17,18 @@ struct Column<'a> {
     z: bool,
 }
 
+fn editor_tracking(words: &[String], joined: &str) -> bool {
+    if words.iter().any(|w| matches!(w.as_str(), "user" | "creator" | "editor" | "author" | "username"
+        | "auteur" | "bewerker" | "maker" | "ersteller" | "bearbeiter" | "benutzer" | "usuario" | "utilisateur")) {
+        return true;
+    }
+    let actions = ["creat", "edit", "chang", "modif", "updat", "insert", "enter", "record", "inspect",
+        "gemaakt", "aangemaakt", "bewerkt", "gewijzigd", "ingevoerd", "erstellt", "geandert", "bearbeitet",
+        "cread", "actualizad", "editad", "cree", "misajour", "modifie"];
+    let recorded = ["by", "user", "username", "userid", "door", "von", "por", "par"];
+    actions.iter().any(|action| joined.contains(action)) && recorded.iter().any(|end| joined.ends_with(end))
+}
+
 fn personal_details(text: &str) -> bool {
     let lower = text.trim().to_lowercase();
     if matches!(lower.as_str(), "ownership" | "ownership_code" | "ownership code" | "ownershipcode" | "own_type"
@@ -28,7 +40,8 @@ fn personal_details(text: &str) -> bool {
     let words = tokens(&split);
     let folded = tokens(&split.to_lowercase());
     let joined = words.concat();
-    let roles = ["owner", "contact", "kontakt", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
+    if editor_tracking(&words, &joined) { return true; }
+    let roles = ["aanvrager", "inspector", "owner", "contact", "kontakt", "surveyor", "phone", "mobile", "email", "holder", "taxpayer", "grantor", "grantee",
         "lessee", "lessor", "occupier", "occupant", "customer", "client", "applicant", "tenants", "landlord", "citizen",
         "proprietor", "eigenaar", "landmeter", "telefoon", "rechthebbende", "bewoner", "huurder", "pachter", "gebruiker",
         "klant", "mobiel", "rijksregister", "burgerservice", "eigentuemer", "eigentumer", "mieter", "bewohner", "besitzer",
