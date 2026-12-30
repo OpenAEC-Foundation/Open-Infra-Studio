@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use ocs_plugin_api::host::codec::entities::{ExtendedEntityData, ImageDisplayFlags, Insert, RasterImage};
 use ocs_plugin_api::host::codec::objects::ObjectType;
@@ -8,6 +9,7 @@ use ocs_plugin_api::host::DrawOrderPlacement;
 
 use super::View;
 use crate::basisdata::is_bgt_symbol;
+use crate::lang::{tr, tr_format};
 use crate::{bridge, identity};
 
 type Rect = [f64; 4];
@@ -53,13 +55,24 @@ fn within(a: Rect, b: Rect) -> Rect {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
 }
 
+fn shared(a: Rect, b: Rect) -> f64 {
+    let [x0, y0, x1, y1] = within(a, b);
+    (x1 - x0).max(0.0) * (y1 - y0).max(0.0)
+}
+
 fn touch(a: Rect, b: Rect) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
+#[derive(Default)]
+struct Contents {
+    covers: Option<Rect>,
+    ground: Vec<Rect>,
+}
+
 struct Blocks<'a> {
     drawing: Option<&'a CadDocument>,
-    known: HashMap<String, Option<Rect>>,
+    known: HashMap<String, Rc<Contents>>,
 }
 
 impl<'a> Blocks<'a> {
@@ -72,8 +85,7 @@ impl<'a> Blocks<'a> {
         let record = drawing.block_records.get(name)?;
         let is_drawn = |e: &&EntityType| !matches!(e, EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::AttributeDefinition(_));
         let parts: Vec<_> = record.entity_handles.iter().filter_map(|handle| drawing.get_entity(*handle)).filter(is_drawn).collect();
-        let is_a_reference = record.flags.is_xref || record.flags.is_xref_overlay;
-        (!is_a_reference || !parts.is_empty()).then_some(parts)
+        (!self.is_a_reference(name) || !parts.is_empty()).then_some(parts)
     }
 
     fn base(&self, name: &str) -> Vector3 {
@@ -84,26 +96,56 @@ impl<'a> Blocks<'a> {
         }
     }
 
-    fn covers(&mut self, name: &str) -> Option<Rect> {
+    fn is_a_reference(&self, name: &str) -> bool {
+        self.drawing.and_then(|drawing| drawing.block_records.get(name)).is_some_and(|record| record.flags.is_xref || record.flags.is_xref_overlay)
+    }
+
+    fn contents(&mut self, name: &str) -> Rc<Contents> {
         if let Some(known) = self.known.get(name) {
-            return *known;
+            return known.clone();
         }
-        self.known.insert(name.to_owned(), None);
-        let covers = match self.parts(name) {
-            Some(parts) => parts.into_iter().filter_map(|part| self.covered(part)).reduce(around),
-            None => Some(EVERYWHERE),
-        };
-        self.known.insert(name.to_owned(), covers);
-        covers
+        self.known.insert(name.to_owned(), Rc::default());
+        let contents = Rc::new(match self.parts(name) {
+            Some(parts) => Contents {
+                covers: parts.iter().filter_map(|part| self.covered(part)).reduce(around),
+                ground: parts.iter().flat_map(|part| self.ground(part)).collect(),
+            },
+            None => Contents { covers: Some(EVERYWHERE), ground: Vec::new() },
+        });
+        self.known.insert(name.to_owned(), contents.clone());
+        contents
     }
 
     fn covered(&mut self, e: &EntityType) -> Option<Rect> {
         match e {
-            EntityType::Insert(insert) if self.drawing.is_some() || !is_bgt_symbol(&insert.block_name) => match self.covers(&insert.block_name) {
+            EntityType::Insert(insert) if self.drawing.is_some() || !is_bgt_symbol(&insert.block_name) => match self.contents(&insert.block_name).covers {
                 Some(drawn) => Some(placed(insert, drawn, self.base(&insert.block_name))),
                 None => covered(e),
             },
             _ => covered(e),
+        }
+    }
+
+    fn ground(&mut self, e: &EntityType) -> Vec<Rect> {
+        let is_on = |layer: &str| self.drawing.is_some_and(|drawing| drawing.layers.get(layer).is_none_or(|layer| layer.is_visible()));
+        if e.common().invisible || !is_on(&e.common().layer) {
+            return Vec::new();
+        }
+        match e {
+            EntityType::Insert(insert) => self.contents(&insert.block_name).ground.iter().map(|drawn| placed(insert, *drawn, self.base(&insert.block_name))).collect(),
+            EntityType::RasterImage(photo) if !photo.flags.contains(ImageDisplayFlags::SHOW_IMAGE) => Vec::new(),
+            EntityType::RasterImage(_) => covered(e).into_iter().collect(),
+            _ if is_opaque(e) => covered(e).into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn name(&self, e: &EntityType) -> Option<String> {
+        match e {
+            EntityType::Insert(insert) if self.is_a_reference(&insert.block_name) => Some(tr_format!("de gekoppelde tekening \"{}\"", "the attached drawing \"{}\"", insert.block_name)),
+            EntityType::Insert(insert) => Some(tr_format!("het blok \"{}\"", "the block \"{}\"", insert.block_name)),
+            EntityType::RasterImage(photo) => Some(tr_format!("de foto \"{}\"", "the photo \"{}\"", photo.file_path.rsplit(['/', '\\']).next().unwrap_or_default())),
+            _ => None,
         }
     }
 
@@ -149,10 +191,35 @@ impl Order {
     }
 }
 
-fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<(Vec<Handle>, Vec<Handle>)> {
+fn told_to_lie_over(names: &[String]) -> String {
+    const NAMED: usize = 3;
+    let more = if names.len() > NAMED { format!(" (+{})", names.len() - NAMED) } else { String::new() };
+    let names = names[..names.len().min(NAMED)].join(", ") + &more;
+    tr_format!("De nieuwe vlakken liggen geheel of voor een deel onder {names}. Zo zie je ze wel: selecteer wat erover ligt, typ DRAWORDER en druk twee keer op Enter.", "The new fills lie wholly or partly beneath {names}. To see them, select what lies over them, type DRAWORDER and press Enter twice.")
+}
+
+fn told_not_to_be_checked() -> String {
+    tr("Niet nagekeken in deze grote tekening: of de nieuwe vlakken onder een gekoppelde tekening of een foto liggen.", "Not checked in this large drawing: whether the new fills lie beneath an attached drawing or a photo.").to_owned()
+}
+
+struct Beneath {
+    fills: Vec<Handle>,
+    work: Vec<Handle>,
+    told: Option<String>,
+}
+
+fn covers_a_part(ground: &[Rect], fills: &[Rect]) -> bool {
+    const TO_NOTICE: f64 = 0.01;
+    let filled: f64 = fills.iter().map(|fill| shared(*fill, *fill)).sum();
+    let hidden: f64 = ground.iter().flat_map(|there| fills.iter().map(|fill| shared(*there, *fill))).sum();
+    hidden > TO_NOTICE * filled
+}
+
+fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<Beneath> {
     let fills: Vec<&EntityType> = drawn.entities().filter(|e| new.contains(&e.common().handle) && (is_a_fill(e) || is_opaque(e))).collect();
     let space = fills.first()?.common().owner_handle;
-    let area = fills.iter().filter_map(|e| covered(e)).reduce(around)?;
+    let filled: Vec<Rect> = fills.iter().filter_map(|e| covered(e)).collect();
+    let area = filled.iter().copied().reduce(around)?;
     let others: Vec<&EntityType> = drawn.entities().filter(|e| !new.contains(&e.common().handle) && e.common().owner_handle == space).collect();
     let needs_the_whole_drawing = |e: &&EntityType| matches!(e, EntityType::RasterImage(_)) || matches!(e, EntityType::Insert(insert) if !is_bgt_symbol(&insert.block_name));
     let whole = if others.iter().any(needs_the_whole_drawing) { bridge::small_drawing() } else { None };
@@ -166,15 +233,37 @@ fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<(Vec<H
         let seen = within(there, area);
         order.as_ref().is_some_and(|order| photos.iter().any(|(place, photo)| order.place(e) < *place && within(seen, *photo) == seen))
     };
-    let work: Vec<Handle> = standing.iter().filter(|(e, there)| !blocks.is_ground(e) && !is_hidden(e, *there)).map(|(e, _)| e.common().handle).collect();
-    (!work.is_empty()).then(|| (fills.iter().map(|e| e.common().handle).collect(), work))
+    let work: Vec<&EntityType> = standing.iter().filter(|(e, there)| !blocks.is_ground(e) && !is_hidden(e, *there)).map(|(e, _)| *e).collect();
+    if work.is_empty() {
+        return None;
+    }
+    let told = match &order {
+        Some(order) => {
+            let lowest = work.iter().map(|e| order.place(e)).min();
+            let covering: Vec<&EntityType> = standing.iter().map(|(e, _)| *e).filter(|e| Some(order.place(e)) >= lowest && covers_a_part(&blocks.ground(e), &filled)).collect();
+            let names: BTreeSet<String> = covering.into_iter().filter_map(|e| blocks.name(e)).collect();
+            (!names.is_empty()).then(|| told_to_lie_over(&Vec::from_iter(names)))
+        }
+        None => standing.iter().any(|(e, _)| needs_the_whole_drawing(e)).then(told_not_to_be_checked),
+    };
+    let handles = |all: &[&EntityType]| all.iter().map(|e| e.common().handle).collect();
+    Some(Beneath { fills: handles(&fills), work: handles(&work), told })
+}
+
+fn lay(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<String> {
+    let Beneath { fills, work, told } = beneath_the_work(new, drawn)?;
+    if let Err(why) = bridge::set_draw_order(fills, DrawOrderPlacement::Under(work)) {
+        bridge::push_info(&tr_format!("Getekend, maar de vlakken liggen nog boven je eigen werk: {why}. Kies je eigen werk en typ DRAWORDER, Front.", "Drawn, but the fills still lie above your own work: {why}. Select your own work and type DRAWORDER, Front."));
+        crate::civiel::api::note("tekenvolgorde_overgeslagen", why);
+        return None;
+    }
+    told
 }
 
 pub fn lay_fills_beneath(new: &HashSet<Handle>, drawn: &CadDocument) {
-    let Some((fills, work)) = beneath_the_work(new, drawn) else { return };
-    if let Err(why) = bridge::set_draw_order(fills, DrawOrderPlacement::Under(work)) {
-        bridge::push_info(&crate::lang::tr_format!("Getekend, maar de vlakken liggen nog boven je eigen werk: {why}. Kies je eigen werk en typ DRAWORDER, Front.", "Drawn, but the fills still lie above your own work: {why}. Select your own work and type DRAWORDER, Front."));
-        crate::civiel::api::note("tekenvolgorde_overgeslagen", why);
+    if let Some(told) = lay(new, drawn) {
+        bridge::push_info(&told);
+        crate::civiel::api::note("vlakken_liggen_onder", told);
     }
 }
 
@@ -184,6 +273,6 @@ pub fn lay_written_fills_beneath<'a>(written: impl Iterator<Item = (&'a EntityTy
         return;
     }
     if let Some(drawn) = bridge::view_once_free() {
-        lay_fills_beneath(&fills, &drawn);
+        lay(&fills, &drawn);
     }
 }
