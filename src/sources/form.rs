@@ -1419,6 +1419,24 @@ pub struct Question {
     pub seen: Vec<Evidence>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct DraftColumn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codes: Vec<(String, usize)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<(f32, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolated: Option<(f32, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f32; 2]>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Form {
@@ -1496,6 +1514,8 @@ pub struct Form {
     pub filled_by: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<Question>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub draft_columns: BTreeMap<String, DraftColumn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1712,7 +1732,7 @@ impl Form {
     }
 
     pub fn reads_as(&self) -> String {
-        let bare = Form { revision: 0, check: None, filled_by: None, questions: Vec::new(), ..self.naming_exact_kinds() };
+        let bare = Form { revision: 0, check: None, filled_by: None, questions: Vec::new(), draft_columns: BTreeMap::new(), ..self.naming_exact_kinds() };
         super::form_file::digest_of(&serde_json::to_value(&bare).unwrap_or_default())
     }
 

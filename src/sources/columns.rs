@@ -177,6 +177,15 @@ impl Column<'_> {
         } else if property.value_type() == ValueType::Date {
             if !full || !values.iter().all(|v| crate::things::moment::iso(v).is_some()) { return None; }
         } else { return None; }
+        let answer = self.binding(kind, name, property, unit);
+        Some(Candidate { named: !self.z && (full || level_hint), rank, certain, answer })
+    }
+
+    fn binding(&self, kind: &Kind, name: &str, property: &Property, unit: Option<Unit>) -> AnswerChoice {
+        let field = self.field;
+        let values = &self.values;
+        let quantity = property.quantity;
+        let numeric = property.value_type() == ValueType::Number;
         let caption = match &field.alias {
             Some(alias) if !alias.eq_ignore_ascii_case(&field.name) => format!("{} ({alias})", field.name),
             _ => field.name.clone(),
@@ -207,12 +216,37 @@ impl Column<'_> {
             }
         }
         answer.source = Some(Box::new(source));
-        Some(Candidate { named: !self.z && (full || level_hint), rank, certain, answer })
+        answer
     }
 }
 
 fn status_value(field: &Field, value: &str) -> Option<crate::things::record::Status> {
     propose::status(field.labels.get(value).map_or(value, String::as_str))
+}
+
+fn status_choice(field: &Field, values: Vec<(String, usize)>, sample: &[Json]) -> AnswerChoice {
+    let mut rule = StatusMapping { field: field.name.clone(), map: BTreeMap::new(), optional: false };
+    let mut answer = choice(format!("field:{}", field.name), &field.name);
+    answer.samples = samples(&values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>());
+    for (v, count) in values {
+        if let Some(state) = status_value(field, &v) {
+            rule.map.insert(v, state);
+            continue;
+        }
+        let gone = form::tells_gone(&field.name, &v);
+        let mut choices = status_choices();
+        if gone { choices.retain(|c| c.value == "gone" || c.value == "unknown"); }
+        for c in &mut choices {
+            if c.value == "unknown" && (gone || propose::says_gone(&v)) {
+                c.label = tr("Weet ik niet, sla deze objecten over", "I don't know, skip these objects").into();
+            } else if c.value != "gone" { continue; }
+            let value = sample.iter().map(|row| &row["properties"][&field.name]).find(|r| meaning::text(r).as_ref() == Some(&v)).cloned().or_else(|| Some(Json::from(v.as_str())));
+            c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value });
+        }
+        answer.then.push(ask(format!("status.{v}"), format!("{} · «{v}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
+    }
+    answer.status = Some(rule);
+    answer
 }
 
 fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) {
@@ -235,32 +269,12 @@ fn status(fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &
     let certain = *score > 0 && candidates.get(1).is_none_or(|(second, ..)| second < score);
     let mut fields = Vec::new();
     for (_, field, values) in candidates {
-        let mut rule = StatusMapping { field: field.name.clone(), map: BTreeMap::new(), optional: false };
-        let mut answer = choice(format!("field:{}", field.name), &field.name);
-        answer.samples = samples(&values.iter().map(|(v, _)| v.clone()).collect::<Vec<_>>());
-        for (v, count) in values {
-            if let Some(state) = status_value(field, &v) {
-                rule.map.insert(v, state);
-                continue;
-            }
-            let gone = form::tells_gone(&field.name, &v);
-            let mut choices = status_choices();
-            if gone { choices.retain(|c| c.value == "gone" || c.value == "unknown"); }
-            for c in &mut choices {
-                if c.value == "unknown" && (gone || propose::says_gone(&v)) {
-                    c.label = tr("Weet ik niet, sla deze objecten over", "I don't know, skip these objects").into();
-                } else if c.value != "gone" { continue; }
-                let value = sample.iter().map(|row| &row["properties"][&field.name]).find(|r| meaning::text(r).as_ref() == Some(&v)).cloned();
-                c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value });
-            }
-            answer.then.push(ask(format!("status.{v}"), format!("{} · «{v}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
-        }
+        let mut answer = status_choice(field, values, sample);
         if certain && answer.then.len() < 8 {
-            meaning.status = Some(StatusSource::Field(rule));
+            meaning.status = answer.status.take().map(StatusSource::Field);
             questions.extend(answer.then);
             return;
         }
-        answer.status = Some(rule);
         fields.push(answer);
     }
     questions.push(ask("status", tr("Welke kolom geeft de status?", "Which column gives the status?"), optional(fields)));
@@ -291,7 +305,50 @@ fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, Strin
     None
 }
 
-pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) {
+fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form::DraftColumn) {
+    let claim = format!("properties.{name}");
+    let datum = answer.then.iter().position(|q| q.claim.ends_with(".datum"));
+    if let Some((value, notice)) = &info.isolated {
+        if let Some(i) = datum.or_else(|| answer.then.iter().position(|q| q.claim.ends_with(".unit"))) {
+            let q = &mut answer.then[i];
+            q.ask.push_str(&format!(" {notice} {} empty={value}.", tr("Leeg laten? Voeg toe", "To leave it blank, append")));
+            for mut option in q.choices.clone().into_iter().filter(|c| c.value != "unknown") {
+                option.value.push_str(&format!(" empty={value}"));
+                option.label.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
+                q.choices.push(option);
+            }
+        }
+    } else if let Some(i) = datum {
+        answer.then[i].ask.push_str(tr(" Is een waarde een leegcode? Voeg dan empty=<waarde> toe.",
+            " If a value means no measurement, append empty=<value>."));
+    }
+    for &(value, count) in &info.markers {
+        let mut q = super::personal::empty_question(&format!("{claim}.missing.{value}"), field, value, count);
+        if let Some([lo, hi]) = info.range {
+            q.ask.push_str(&format!(" {} {lo} {} {hi}.", tr("De overige waarden liggen tussen", "The other values range from"), tr("en", "to")));
+        }
+        answer.then.push(q);
+    }
+}
+
+pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
+    let info = form.draft_columns.get(field).filter(|c| !c.private)?;
+    let f = Field { name: field.into(), alias: info.alias.clone(), ..Field::default() };
+    if private(&f) { return None; }
+    if claim == "status" { return Some(status_choice(&f, info.codes.clone(), &[])); }
+    let kind = form.kinds.get(form.meaning.as_ref()?.kind.as_deref()?)?;
+    let name = claim.strip_prefix("properties.")?;
+    let property = kind.property(name)?;
+    if property.value_type() == ValueType::Table || !property.sum_of.is_empty() { return None; }
+    let column = Column { field: &f, unique: false, values: info.codes.iter().map(|(v, _)| v.clone()).collect(), z: false };
+    let unit = if property.quantity.is_some() { propose::unit(&f, property).map(|p| p.0) } else { None };
+    let mut answer = column.binding(kind, name, property, unit);
+    if property.value_type() == ValueType::Number { measurements(&mut answer, name, field, info); }
+    Some(answer)
+}
+
+pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &mut Meaning, questions: &mut Vec<Question>) -> BTreeMap<String, form::DraftColumn> {
+    let mut available = BTreeMap::new();
     let mut by_property = BTreeMap::<String, Vec<Candidate>>::new();
     let z = Field { name: tr("Z-coördinaat", "Z coordinate").into(), ..Field::default() };
     let coordinates = levels(sample);
@@ -303,7 +360,22 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
     for (f, all, geometry) in columns.chain(include_z.then_some((&z, coordinates, true))) {
         let mut seen = BTreeSet::new();
         let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
-        if values.is_empty() || values.iter().all(|v| meaning::says_unknown(v)) { continue; }
+        let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
+        let markers = crate::gis::terrain::likely_empty(&numbers);
+        let range = numbers.iter().copied().filter(|z| !markers.iter().any(|(v, _)| v == z)).fold(None::<[f32; 2]>, |bounds, z| match bounds {
+            None => Some([z, z]),
+            Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
+        });
+        let isolated = isolated_value(&numbers, &markers);
+        let codes = if values.len() <= 40 && values.iter().all(|v| v.len() <= 8 && v.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())) {
+            values.iter().map(|v| (v.clone(), all.iter().filter(|s| *s == v).count())).collect()
+        } else { Vec::new() };
+        let empty = values.iter().all(|v| meaning::says_unknown(v));
+        let info = available.entry(f.name.clone()).or_insert_with(|| form::DraftColumn {
+            alias: f.alias.clone(), private: false, codes, markers, range, isolated,
+            reason: empty.then(|| tr("geen waarden", "no values").to_string()),
+        });
+        if empty { continue; }
         let column = Column { field: f, unique: values.len() == sample.len(), values, z: geometry };
         let mut matches: Vec<_> = kind.properties.iter().filter_map(|(name, property)| Some((name, column.candidate(kind, name, property)?))).collect();
         let Some(best) = matches.iter().map(|(_, c)| (c.named, c.rank)).max() else { continue };
@@ -316,27 +388,9 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
                         c.answer.then.retain(|q| !q.claim.ends_with(".datum"));
                     }
                 }
-                let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).collect::<Vec<_>>();
-                let markers = crate::gis::terrain::likely_empty(&numbers);
-                let datum = c.answer.then.iter().position(|q| q.claim.ends_with(".datum"));
-                if let Some((value, notice)) = isolated_value(&numbers, &markers) {
-                    if let Some(i) = datum.or_else(|| c.answer.then.iter().position(|q| q.claim.ends_with(".unit"))) {
-                        let q = &mut c.answer.then[i];
-                        q.ask.push_str(&format!(" {notice} {} empty={value}.", tr("Leeg laten? Voeg toe", "To leave it blank, append")));
-                        for mut option in q.choices.clone().into_iter().filter(|c| c.value != "unknown") {
-                            option.value.push_str(&format!(" empty={value}"));
-                            option.label.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
-                            q.choices.push(option);
-                        }
-                    } else {
-                        meaning.evidence.insert(format!("properties.{name}.missing.{value}"), form::Evidence::words(notice, &f.name));
-                    }
-                } else if let Some(i) = datum {
-                    c.answer.then[i].ask.push_str(tr(" Is een waarde een leegcode? Voeg dan empty=<waarde> toe.",
-                        " If a value means no measurement, append empty=<value>."));
-                }
-                for (value, count) in markers {
-                    c.answer.then.push(super::personal::empty_question(&format!("properties.{name}.missing.{value}"), &f.name, value, count));
+                measurements(&mut c.answer, name, &f.name, info);
+                if !c.certain && all.len() > 1 && column.values.len() == 1 {
+                    c.answer.samples = vec![format!("{} ×{}", column.values[0], all.len())];
                 }
             }
         }
@@ -375,6 +429,8 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
     }
     remove_assigned(questions, meaning);
     status(fields, sample, meaning, questions);
+    available.remove(&z.name);
+    available
 }
 
 

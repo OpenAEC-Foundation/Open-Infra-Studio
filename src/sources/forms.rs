@@ -1670,7 +1670,13 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
                 }
             }
         }
-        fields.retain(|field| !super::columns::private(field));
+        fields.retain(|field| {
+            let private = super::columns::private(field);
+            if private && d.form.personal {
+                d.form.draft_columns.insert(field.name.clone(), form::DraftColumn { private, ..Default::default() });
+            }
+            !private
+        });
         if d.sample.iter().any(|row| row.get(super::city::BODY).is_some()) {
             for field in &mut fields {
                 if let Some(alias) = super::city::measurement(&field.name) {
@@ -1687,12 +1693,13 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
     let form = &mut d.form;
     let personal = form.personal;
     let mut questions = Vec::new();
-    let meaning = draft::meaning_mut(form);
+    let meaning = form.meaning.get_or_insert_with(Default::default);
     meaning.kind = Some(kind.kind.clone());
     meaning.evidence.insert("kind".into(), Evidence::words(d.described.title.clone(), "layer"));
     let mut taken: Vec<String> = Vec::new();
     if personal {
-        super::columns::propose(kind, &fields, &d.sample, meaning, &mut questions);
+        let columns = super::columns::propose(kind, &fields, &d.sample, meaning, &mut questions);
+        form.draft_columns.extend(columns);
         taken.extend(meaning.fields_read());
     }
     let to_document = if personal { Vec::new() } else { draft::shown_properties(kind) };

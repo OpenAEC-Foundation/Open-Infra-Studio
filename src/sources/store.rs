@@ -248,7 +248,10 @@ fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result
 
 pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
     let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
-    if as_written {
+    if saved.form.personal && !saved.form.draft_columns.is_empty() {
+        saved.form.draft_columns.clear();
+        write(&saved.path, &saved.form)?;
+    } else if as_written {
         write_bytes(&saved.path, text.as_bytes())?;
     } else if saved.form.personal {
         write(&saved.path, &saved.form)?;

@@ -55,6 +55,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
         step.unclear_in_draft = Some(Default::default());
     }
     Form {
+        draft_columns: Default::default(),
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,

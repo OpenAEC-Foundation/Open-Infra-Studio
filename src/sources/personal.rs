@@ -135,26 +135,27 @@ fn invalid() -> String {
 
 pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     if !form.personal || form.check.is_some() || value.trim().is_empty() { return Err(invalid()); }
-    if let Some((name, marker)) = claim.strip_prefix("properties.").and_then(|s| s.split_once(".missing.")) {
-        let m = form.meaning.as_mut().ok_or_else(invalid)?;
-        if let Some(evidence) = m.evidence.get(claim) {
-            let source = m.properties.get_mut(name).filter(|s| s.from.as_ref() == Some(&evidence.at)).ok_or_else(invalid)?;
-            if value != "yes" { return Err(invalid()); }
-            let z = marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?;
-            source.missing.push(form::Missing::Value(z.into()));
-            m.evidence.remove(claim);
+    let index = form.questions.iter().position(|q| q.claim == claim);
+    if index.is_none() && value == "yes" {
+        if let Some((name, marker)) = claim.strip_prefix("properties.").and_then(|s| s.split_once(".missing.")) {
+            let source = form.meaning.as_mut().and_then(|m| m.properties.get_mut(name)).ok_or_else(invalid)?;
+            let info = source.from.as_ref().and_then(|f| form.draft_columns.get(f)).ok_or_else(invalid)?;
+            let (z, _) = info.isolated.as_ref().filter(|(z, _)| z.to_string() == marker).ok_or_else(invalid)?;
+            source.missing.push(form::Missing::Value((*z as f64).into()));
             return Ok(());
         }
     }
-    let index = form.questions.iter().position(|q| q.claim == claim).ok_or_else(invalid)?;
-    let q = &form.questions[index];
+    let choices = index.map_or(&[][..], |i| form.questions[i].choices.as_slice());
     let value = match value {
-        "unknown" if q.choices.iter().any(|c| c.value == "none") => "none",
-        "none" if q.choices.iter().any(|c| c.value == "unknown") => "unknown",
+        "unknown" if choices.iter().any(|c| c.value == "none") => "none",
+        "none" if choices.iter().any(|c| c.value == "unknown") => "unknown",
         _ => value,
     };
-    let choice = q.choices.iter().find(|c| c.value == value);
-    if choice.is_none() && !q.choices.is_empty() { return Err(invalid()); }
+    let shown = choices.iter().find(|c| c.value == value);
+    let typed = if shown.is_none() && (index.is_none() || !choices.is_empty()) {
+        Some(super::columns::typed(form, claim, value.strip_prefix("field:").unwrap_or(value)).ok_or_else(invalid)?)
+    } else { None };
+    let choice = shown.or(typed.as_ref());
     let mut next = choice.map(|c| c.then.clone()).unwrap_or_default();
     let m = &mut form.meaning;
     let omit = matches!(value, "none" | "unknown");
@@ -162,7 +163,7 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     if let Some(source) = choice.and_then(|c| c.source.as_deref()) {
         let name = claim.strip_prefix("properties.").or_else(|| value.strip_prefix("property:")).ok_or_else(invalid)?;
         let properties = &mut m.as_mut().ok_or_else(invalid)?.properties;
-        if properties.contains_key(name) { return Err(invalid()); }
+        if properties.contains_key(name) && typed.is_none() { return Err(invalid()); }
         properties.insert(name.into(), source.clone());
         if needs_start(form) && !form.questions.iter().any(|q| q.claim == "start") { next.push(start_question()); }
     } else if let Some(status) = choice.and_then(|c| c.status.clone()) {
@@ -221,6 +222,7 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
             _ => return Err(invalid()),
         }
     } else if claim.starts_with("find") {
+        let q = &form.questions[index.ok_or_else(invalid)?];
         let index = claim.strip_prefix("find[").and_then(|s| s.split_once(']')).and_then(|(i, _)| i.parse().ok()).unwrap_or_else(|| form.find.len().saturating_sub(1));
         let step = form.find.get_mut(index).ok_or_else(invalid)?;
         match claim {
@@ -246,7 +248,13 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
             _ => return Err(invalid()),
         }
     }
-    form.questions.splice(index..=index, next);
+    if let Some(index) = index {
+        form.questions.splice(index..=index, next);
+    } else {
+        let prefix = format!("{claim}.");
+        form.questions.retain(|q| !q.claim.starts_with(&prefix));
+        form.questions.extend(next);
+    }
     if let Some(m) = &form.meaning {
         super::columns::remove_assigned(&mut form.questions, m);
     }
@@ -293,6 +301,26 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
                 form::StartAt::LastVertex => tr("De lijn begint bij het laatste punt.", "The line starts at the last vertex."),
             }.into());
         }
+        let mut used = m.fields_read();
+        for choice in form.questions.iter().flat_map(|q| &q.choices) {
+            if let Some(field) = choice.source.as_ref().and_then(|s| s.from.as_ref()) { used.insert(field.clone()); }
+            if let Some(status) = &choice.status { used.insert(status.field.clone()); }
+        }
+        let mut groups = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+        for (field, info) in &form.draft_columns {
+            if used.contains(field) { continue; }
+            let reason = if info.private { tr("persoonsgegevens", "personal data") }
+                else { info.reason.as_deref().unwrap_or(tr("geen zekere koppeling", "no clear match")) };
+            groups.entry(reason).or_default().push(field);
+        }
+        if !groups.is_empty() {
+            let grouped = groups.into_iter().map(|(why, fields)| format!("{why} ({})", fields.join(", "))).collect::<Vec<_>>().join(" · ");
+            lines.push(format!("{} · {grouped}", tr("Niet gebruikt", "Not used")));
+            if form.draft_columns.iter().any(|(f, c)| !c.private && !used.contains(f)) {
+                lines.push(format!("{} >GIS_FORM_SAVE FORM={} QUESTION=properties.{} ANSWER=field:{}", tr("Zelf kiezen", "Choose a field"), form.id,
+                    tr("<eigenschap>", "<property>"), tr("<kolom>", "<column>")));
+            }
+        }
         let kind = m.kind.as_deref().and_then(|id| form.kinds.get(id));
         for (name, source) in &m.properties {
             let Some(field) = source.from.as_deref().or(source.geometry.map(|_| "Z")).or(source.band.map(|_| tr("hoogteband", "height band"))) else { continue };
@@ -313,11 +341,11 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
             for value in source.missing.iter().filter_map(|m| m.marker()).filter_map(meaning::text) {
                 line.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
             }
-            let prefix = format!("properties.{name}.missing.");
-            for (claim, evidence) in &m.evidence {
-                if form.personal && claim.starts_with(&prefix) && evidence.at == field {
-                    line.push_str(&format!(" · {} {} >GIS_FORM_SAVE FORM={} QUESTION=\"{claim}\" ANSWER=yes",
-                        evidence.says, tr("Leeg laten?", "Leave it blank?"), form.id));
+            if let Some((value, notice)) = form.draft_columns.get(field).and_then(|f| f.isolated.as_ref()) {
+                let pending = form.questions.iter().any(|q| q.claim == format!("properties.{name}.datum") || q.claim == format!("properties.{name}.unit"));
+                if !pending && !source.missing.iter().flat_map(|m| m.marker()).filter_map(meaning::number).any(|v| v as f32 == *value) {
+                    line.push_str(&format!(" · {notice} {} >GIS_FORM_SAVE FORM={} QUESTION=\"properties.{name}.missing.{value}\" ANSWER=yes",
+                        tr("Leeg laten?", "Leave it blank?"), form.id));
                 }
             }
             lines.push(line);
