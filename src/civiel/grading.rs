@@ -1903,8 +1903,9 @@ pub fn prepare(opt: &mut super::CivielOptions, source: Source, given: api::Args,
     let mut projected = false;
     let name = if let Some(e) = previous {
         let name = super::data_value(e, key).unwrap_or_default();
-        let mut kept = earlier_args(e, ctx.f, line.has_z || grading_edge);
-        if grading_edge && index.registered_edge.is_some_and(|h| h != e.common().handle) {
+        let own_edge = index.registered_edge == Some(e.common().handle);
+        let mut kept = earlier_args(e, ctx.f, !own_edge && (line.has_z || grading_edge));
+        if grading_edge && index.registered_edge.is_some() && !own_edge {
             kept.remove("RANDPEIL");
         }
         if !kept.contains_key("STAP") {
