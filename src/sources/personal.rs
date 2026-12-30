@@ -181,11 +181,21 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
                 return Ok(());
             }
             "unit" => source.unit = Some(Unit::known(value).ok_or_else(invalid)?),
-            "datum" if value == "unknown" => source.datum = None,
             "datum" => {
-                let code = crate::gis::crs::normalize(value);
-                if !crate::gis::crs::is_vertical(&code) { return Err(tr("Geef een verticale EPSG-code.", "Give a vertical EPSG code.").into()); }
-                source.datum = Some(code);
+                let (datum, marker) = match value.split_once(" empty=") {
+                    Some((datum, marker)) if source.band.is_none() => (datum, Some(marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?)),
+                    _ => (value, None),
+                };
+                source.datum = if matches!(datum, "unknown" | "none") { None } else {
+                    let code = crate::gis::crs::normalize(datum);
+                    if !crate::gis::crs::is_vertical(&code) { return Err(tr("Geef een verticale EPSG-code.", "Give a vertical EPSG code.").into()); }
+                    Some(code)
+                };
+                if let Some(z) = marker {
+                    source.missing.push(form::Missing::Value(z.into()));
+                    let answered = format!("properties.{name}.missing.{z}");
+                    form.questions.retain(|q| q.claim != answered);
+                }
             }
             _ if part.starts_with("missing.") => {
                 let marker = part[8..].parse::<f64>().map_err(|_| invalid())?;

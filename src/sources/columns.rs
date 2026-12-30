@@ -285,6 +285,18 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
                     c.answer.then.retain(|q| !q.claim.ends_with(".datum"));
                 }
                 let heights = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).collect::<Vec<_>>();
+                if let Some(q) = c.answer.then.iter_mut().find(|q| q.claim.ends_with(".datum")) {
+                    let bounds = heights.iter().copied().filter(|z| z.is_finite()).fold(None::<[f32; 2]>, |bounds, z| match bounds {
+                        None => Some([z, z]),
+                        Some([lo, hi]) => Some([lo.min(z), hi.max(z)]),
+                    });
+                    if let Some([lo, hi]) = bounds.filter(|[lo, hi]| lo != hi) {
+                        let count = |z| heights.iter().filter(|&&v| v == z).count();
+                        q.ask.push_str(&format!(" {} {lo} (×{}) – {hi} (×{}). {}",
+                            tr("Bereik", "Range"), count(lo), count(hi),
+                            tr("Is een waarde een leegcode? Voeg dan empty=<waarde> toe.", "If a value means no measurement, append empty=<value>.")));
+                    }
+                }
                 for (value, count) in crate::gis::terrain::likely_empty(&heights) {
                     c.answer.then.push(super::personal::empty_question(&format!("properties.{name}.missing.{value}"), &f.name, value, count));
                 }
