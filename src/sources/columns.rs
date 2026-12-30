@@ -505,16 +505,30 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     let empty = values.iter().all(|v| meaning::says_unknown(v));
     let constant = numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]);
     let info = form::DraftColumn {
-        alias: f.alias.clone(), private: false, examples: samples(&values), codes, labels, markers, range, isolated,
+        alias: f.alias.clone(), private: false, multiple: false, examples: samples(&values), codes, labels, markers, range, isolated,
         reason: empty.then(|| tr("geen waarden", "no values").to_string()),
     };
     (info, values, constant)
+}
+
+pub(super) fn multiple(field: &str, sample: &[Json]) -> Option<form::DraftColumn> {
+    let values = sample.iter().find_map(|row| row["properties"][field].as_array().filter(|v| !v.is_empty()))?;
+    let examples = samples(&values.iter().filter_map(meaning::text).collect::<Vec<_>>());
+    Some(form::DraftColumn {
+        multiple: true, examples,
+        reason: Some(tr("meerdere waarden per object, alleen als bronkolom bewaren", "multiple values per object, keep as a source column only").into()),
+        ..Default::default()
+    })
 }
 
 pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool) -> Result<(), String> {
     let Some(area) = &form.draft_sample else { return Ok(()) };
     let (column, sample) = super::forms::column_sample(form, area, field)?;
     if private(&column, &sample) { return Err(super::personal::private_column(field)); }
+    if let Some(info) = multiple(field, &sample) {
+        form.draft_columns.insert(field.to_owned(), info);
+        return Ok(());
+    }
     let all = sample.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect::<Vec<_>>();
     if all.is_empty() {
         return Err(crate::lang::tr_format!("Geen waarden in «{field}». Kies een andere kolom of maak het formulier opnieuw.",
@@ -531,7 +545,7 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool)
 }
 
 pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<AnswerChoice> {
-    let info = form.draft_columns.get(field).filter(|c| c.selectable(field))?;
+    let info = form.draft_columns.get(field).filter(|c| c.selectable(field) && !c.multiple)?;
     let f = Field { name: field.into(), alias: info.alias.clone(), labels: info.labels.clone(), ..Field::default() };
     if claim == "status" { return (!info.codes.is_empty()).then(|| status_choice(&f, &info.codes)); }
     let kind = form.kinds.get(form.meaning.as_ref()?.kind.as_deref()?)?;

@@ -1686,8 +1686,12 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
         }
         fields.retain(|field| {
             let private = super::columns::private(field, &d.sample);
-            if private && d.form.personal {
-                d.form.draft_columns.insert(field.name.clone(), form::DraftColumn { private, ..Default::default() });
+            if d.form.personal {
+                let excluded = if private { Some(form::DraftColumn { private, ..Default::default() }) } else { super::columns::multiple(&field.name, &d.sample) };
+                if let Some(info) = excluded {
+                    d.form.draft_columns.insert(field.name.clone(), info);
+                    return false;
+                }
             }
             !private
         });
