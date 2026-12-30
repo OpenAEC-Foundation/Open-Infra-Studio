@@ -1837,7 +1837,8 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             tr("Zet start op first_vertex, last_vertex of {field, map}, met de woorden van de leverancier. Meet het ook: liggen de beginwaarden bij het eerste punt van de lijn? Zonder start blijven waarden bij een eind onbekend.", "Set start to first_vertex, last_vertex or {field, map}, with the supplier's words. Measure it too: do the start values sit at the line's first vertex? Without start, values at an end stay unknown.")),
             sentences(&d.described.said, &["direction", "flow", "upstream", "downstream", "digiti", "stroom", "richting", "amont", "aval", "sens"]).into_iter().map(|s| Evidence::words(s, "layer")).collect()));
     }
-    match propose::identifier(&fields, &d.sample, d.described.identifier.as_deref()) {
+    let declared = d.described.identifier.as_deref().filter(|&name| fields.iter().any(|f| f.name == name));
+    match propose::identifier(&fields, &d.sample, declared) {
         Some(found) => {
             if let Some(field) = fields.iter().find(|f| f.name == found.field) {
                 meaning.evidence.insert("identifier".into(), field_evidence(field));
@@ -1845,7 +1846,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             meaning.identifier = vec![found.field];
         }
         None if fetch::numbered(&d.sample) => {
-            let named = d.described.identifier.as_deref().unwrap_or(form::OWN_ID);
+            let named = declared.unwrap_or(form::OWN_ID);
             meaning.evidence.insert("identifier".into(), Evidence::words(named, format!("field {named}")));
             meaning.identifier = vec![form::OWN_ID.into()];
         }
