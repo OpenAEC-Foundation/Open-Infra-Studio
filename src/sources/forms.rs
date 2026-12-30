@@ -1687,7 +1687,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
         fields.retain(|field| {
             let private = super::columns::private(field, &d.sample);
             if d.form.personal {
-                let excluded = if private { Some(form::DraftColumn { private, ..Default::default() }) } else { super::columns::multiple(&field.name, &d.sample) };
+                let excluded = if private { Some(form::DraftColumn { private, ..Default::default() }) } else { super::columns::keep_only(field, &d.sample) };
                 if let Some(info) = excluded {
                     d.form.draft_columns.insert(field.name.clone(), info);
                     return false;

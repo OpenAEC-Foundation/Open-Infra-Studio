@@ -53,7 +53,7 @@ pub(super) fn refresh(form: &mut Form) {
     let mut choices = Vec::new();
     let mut total = 0;
     for (i, (field, info)) in form.draft_columns.iter().enumerate() {
-        if used.contains(field) || !info.selectable(field) || info.reason.is_some() && info.examples.is_empty() { continue; }
+        if used.contains(field) || !info.selectable(field) || !info.choose_separately && info.reason.is_some() && info.examples.is_empty() { continue; }
         let mut option = choice((i + 1).to_string(), field);
         if let Some(why) = &info.reason { option.samples.push(why.clone()); }
         let ordinary = useful(field, info);

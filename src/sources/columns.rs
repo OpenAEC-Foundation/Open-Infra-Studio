@@ -525,9 +525,29 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     (info, values, constant)
 }
 
-pub(super) fn multiple(field: &str, sample: &[Json]) -> Option<form::DraftColumn> {
-    let values = sample.iter().find_map(|row| row["properties"][field].as_array().filter(|v| !v.is_empty()))?;
-    let examples = samples(&values.iter().filter_map(meaning::text).collect::<Vec<_>>());
+fn remarks(name: &str) -> bool {
+    tokens(name).iter().any(|word| matches!(word.as_str(),
+        "opmerking" | "opmerkingen" | "toelichting" | "remark" | "remarks" | "comment" | "comments" | "note" | "notes" |
+        "bemerkung" | "bemerkungen" | "commentaire" | "commentaires" | "observacion" | "observaciones" | "observacoes"))
+}
+
+pub(super) fn keep_only(field: &Field, sample: &[Json]) -> Option<form::DraftColumn> {
+    let values = sample.iter().map(|row| &row["properties"][&field.name]);
+    let mut count = 0;
+    let mut long = BTreeSet::new();
+    for text in values.clone().filter_map(Json::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        count += 1;
+        if text.split_whitespace().take(6).count() == 6 { long.insert(text); }
+    }
+    let multiple = values.filter_map(Json::as_array).find(|v| !v.is_empty());
+    if long.len() * 2 > count || (count > 0 || multiple.is_some()) && (remarks(&field.name) || field.alias.as_deref().is_some_and(remarks)) {
+        return Some(form::DraftColumn {
+            choose_separately: true,
+            reason: Some(tr("Deze tekst kan namen of telefoonnummers bevatten", "This text may contain names or phone numbers").into()),
+            ..Default::default()
+        });
+    }
+    let examples = samples(&multiple?.iter().filter_map(meaning::text).collect::<Vec<_>>());
     Some(form::DraftColumn {
         multiple: true, choose_separately: looks_like_names(&examples), examples,
         reason: Some(tr("meerdere waarden per object, alleen als bronkolom bewaren", "multiple values per object, keep as a source column only").into()),
@@ -539,7 +559,7 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool)
     let Some(area) = &form.draft_sample else { return Ok(()) };
     let (column, sample) = super::forms::column_sample(form, area, field)?;
     if private(&column, &sample) { return Err(super::personal::private_column(field)); }
-    if let Some(info) = multiple(field, &sample) {
+    if let Some(info) = keep_only(&column, &sample) {
         form.draft_columns.insert(field.to_owned(), info);
         return Ok(());
     }
