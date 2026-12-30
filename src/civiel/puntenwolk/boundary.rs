@@ -1,6 +1,7 @@
-use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+use spade::{ConstrainedDelaunayTriangulation, HasPosition, Point2, Triangulation};
 
-use super::{bounds, terrein::{area_centroid, Plane, Tin, VertexJoin}, tr, P3, XY};
+use super::terrein::{area_centroid, Plane, Tin, VertexJoin};
+use super::{bounds, tr, P3, XY};
 use crate::gis::vector::{segment_distance, Rect};
 
 pub(super) struct Boundary {
@@ -11,6 +12,21 @@ pub(super) struct Boundary {
     margin: f64,
     precision: f64,
     pub area: f64,
+}
+
+pub(super) enum Cut {
+    Terrain(Tin),
+    Excess(usize),
+}
+
+struct Corner(P3);
+
+impl HasPosition for Corner {
+    type Scalar = f64;
+
+    fn position(&self) -> Point2<f64> {
+        Point2::new(self.0[0], self.0[1])
+    }
 }
 
 fn xy(p: P3) -> XY {
@@ -81,13 +97,10 @@ impl Boundary {
     pub fn includes(&self, p: P3) -> bool {
         let [x, y] = xy(p);
         let mut inside = false;
-        for &i in &self.rows[self.row(y)] {
-            let [a, b] = self.edge(i);
-            if y < a[1].min(b[1]) || y > a[1].max(b[1]) || x > a[0].max(b[0]) {
-                continue;
-            }
+        let eps = self.precision;
+        for (_, [a, b]) in self.overlapping([x - eps, y - eps, f64::MAX, y + eps]) {
             let side = cross(a, b, [x, y]);
-            if side == 0.0 && x >= a[0].min(b[0]) {
+            if x >= a[0].min(b[0]) - eps && side.abs() <= eps * (a[0] - b[0]).hypot(a[1] - b[1]) {
                 return true;
             }
             if (a[1] > y) != (b[1] > y) && (side > 0.0) == (b[1] > a[1]) {
@@ -103,7 +116,7 @@ impl Boundary {
         self.overlapping([x - m, y - m, x + m, y + m]).any(|(_, [a, b])| segment_distance([x, y], a, b) <= m)
     }
 
-    pub fn cut(&self, faces: &[[P3; 3]], limit: usize) -> Result<Option<Tin>, String> {
+    pub fn cut(&self, faces: &[[P3; 3]], limit: usize) -> Result<Cut, String> {
         let mut out = Vec::with_capacity(faces.len());
         for &face in faces {
             let mut pieces = self.overlapping(bounds(&face.map(xy))).filter_map(|(_, edge)| clip(edge, face, self.precision)).peekable();
@@ -114,35 +127,31 @@ impl Boundary {
             } else {
                 self.split(face, pieces, &mut out)?;
             }
-            if out.len() > limit {
-                return Ok(None);
+            if out.len() > limit + limit / 2 {
+                break;
             }
         }
-        Tin::joined(&out, VertexJoin::Micrometre).map(Some).ok_or_else(|| tr("geen terrein binnen de omtrek", "no terrain inside the boundary").into())
+        if out.len() > limit {
+            return Ok(Cut::Excess(out.len() - limit));
+        }
+        Tin::joined(&out, VertexJoin::Micrometre).map(Cut::Terrain).ok_or_else(|| tr("geen terrein binnen de omtrek", "no terrain inside the boundary").into())
     }
 
     fn split(&self, face: [P3; 3], pieces: impl Iterator<Item = [P3; 2]>, out: &mut Vec<[P3; 3]>) -> Result<(), String> {
-        let mut mesh = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
-        let mut points = Vec::new();
-        let insert = |mesh: &mut ConstrainedDelaunayTriangulation<Point2<f64>>, points: &mut Vec<P3>, p: P3| {
-            let id = mesh.insert(Point2::new(p[0], p[1])).map_err(|_| invalid())?;
-            if id.index() == points.len() {
-                points.push(p);
-            }
-            Ok::<_, String>(id)
-        };
+        let mut mesh = ConstrainedDelaunayTriangulation::<Corner>::new();
+        let insert = |mesh: &mut ConstrainedDelaunayTriangulation<Corner>, p| mesh.insert(Corner(p)).map_err(|_| invalid());
         for p in face {
-            insert(&mut mesh, &mut points, p)?;
+            insert(&mut mesh, p)?;
         }
         for [a, b] in pieces {
-            let i = insert(&mut mesh, &mut points, a)?;
-            let j = insert(&mut mesh, &mut points, b)?;
+            let i = insert(&mut mesh, a)?;
+            let j = insert(&mut mesh, b)?;
             if i != j && mesh.try_add_constraint(i, j).is_empty() {
                 return Err(invalid());
             }
         }
         for part in mesh.inner_faces() {
-            let t = part.vertices().map(|v| points[v.index()]);
+            let t = part.vertices().map(|v| v.data().0);
             if self.includes(centre(t)) && !(0..3).any(|i| {
                 let (a, b) = (xy(face[i]), xy(face[(i + 1) % 3]));
                 let eps = self.precision * (a[0] - b[0]).hypot(a[1] - b[1]);
@@ -181,7 +190,13 @@ fn clip([a, b]: [XY; 2], face: [P3; 3], precision: f64) -> Option<[P3; 2]> {
             let (s, e) = (cross(a, b, xy(p)), cross(a, b, xy(q)));
             let f = (s / (s - e)).clamp(0.0, 1.0);
             let length = (p[0] - q[0]).hypot(p[1] - q[1]);
-            ends[j] = if f * length <= precision { p } else if (1.0 - f) * length <= precision { q } else { [0, 1, 2].map(|k| p[k] + f * (q[k] - p[k])) };
+            ends[j] = if f * length <= precision {
+                p
+            } else if (1.0 - f) * length <= precision {
+                q
+            } else {
+                [0, 1, 2].map(|k| p[k] + f * (q[k] - p[k]))
+            };
         }
     }
     (range[0] < range[1] && xy(ends[0]) != xy(ends[1])).then_some(ends)

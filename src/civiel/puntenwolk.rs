@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use ocs_plugin_api::host::codec::EntityType;
 
-use self::boundary::Boundary;
+use self::boundary::{Boundary, Cut};
 use self::dunnen::{CellGrid, P3};
 use self::grondfilter::Smrf;
 use super::api::{self, Args};
@@ -550,13 +550,14 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
             let tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
             break (tin, t.capped, t.max_error);
         };
-        if let Some(cut) = b.cut(&faces, limit).map_err(|why| why + &counts)? {
-            break (cut, t.capped || budget < limit, t.max_error);
-        }
+        let excess = match b.cut(&faces, limit).map_err(|why| why + &counts)? {
+            Cut::Terrain(cut) => break (cut, t.capped || budget < limit, t.max_error),
+            Cut::Excess(n) => n,
+        };
         if budget <= 8 {
             return Err(trf!("De omtrek vergt meer dan {limit} driehoeken. Verhoog MAX of kies een kleiner gebied.", "The boundary needs more than {limit} triangles. Increase MAX or choose a smaller area.") + &counts);
         }
-        budget = (budget * 4 / 5).min(t.triangles.len() * 4 / 5);
+        budget = budget.min(faces.len()).saturating_sub(excess.max(budget / 20)).max(budget / 2);
     };
     let mut cut = String::new();
     if let Some(b) = &boundary {
