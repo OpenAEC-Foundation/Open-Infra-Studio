@@ -39,7 +39,7 @@ CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EPSG:code] [EDITIE=
 | `KLASSEN` | Ground and water, with automatic filtering if ground is missing | A numeric list uses only those ASPRS classes. `AUTO` runs the ground filter. |
 | `CEL` | 0.5 m | Thinning cell: one point per cell. |
 | `TOL` | 0.10 m | Vertical tolerance of the TIN: every kept ground point lies within it. |
-| `MAX` | 200,000 | Maximum number of triangles. If cutting at the boundary needs more, increase this limit or choose a smaller area. |
+| `MAX` | 200,000 | Maximum number of triangles in the finished terrain. The command keeps room for the cut and thins the terrain further if needed. |
 | `GAT` | 2 m | A triangle with a part farther than this from any ground point is left out, so buildings and other gaps stay holes (at least three cells). `GAT=0` keeps every triangle. |
 | `HELLING`, `VENSTER` | 0.3, 18 m | Ground filter: slope still ground, largest window (see below). |
 
@@ -55,7 +55,7 @@ The command reports how many points it read per class. If the file contains wate
 
 If you omit `KLASSEN`, the command uses ground (2) and water (9). When it finds no ground points, it automatically runs the ground filter on the lowest returns and says so in the result. A typed list never triggers that fallback.
 
-The six corners above make an L. The terrain follows the inward corner even when a triangle crosses it. To reach a boundary between measurements, the command reads nearby points up to `GAT` or three cells away, whichever is greater. It interpolates each new edge height on the triangle it cuts. Counts for the area exclude those outside measurements. The result reports incomplete coverage where the data ends or a gap remains. A circle or curved polyline is approximated by short straight edges.
+The six corners above make an L. The terrain follows the inward corner even when a triangle crosses it. To reach a boundary between measurements, the command reads nearby points up to `GAT` or three cells away, whichever is greater. It interpolates each new edge height on the triangle it cuts. Counts for the area exclude those outside measurements. The result reports incomplete coverage where the data ends or a gap remains. A circle or curved polyline is approximated by short straight edges. A low `MAX` can make these edges longer. If the outline alone needs more triangles than the limit allows, raise `MAX` or simplify the outline.
 
 ### How it works
 

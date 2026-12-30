@@ -73,8 +73,25 @@ impl Index {
     }
 }
 
-pub(super) fn vertex_key(p: P3) -> [i64; 3] {
-    p.map(|x| (x * 1_000_000.0).round() as i64)
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) enum VertexJoin {
+    #[default]
+    Millimetre,
+    Micrometre,
+}
+
+impl VertexJoin {
+    pub(super) fn key(self, p: P3) -> [i64; 3] {
+        let scale = match self {
+            Self::Millimetre => 1000.0,
+            Self::Micrometre => 1_000_000.0,
+        };
+        p.map(|x| (x * scale).round() as i64)
+    }
+
+    pub(super) fn of(e: &EntityType) -> Self {
+        if crate::object_data::value(e, TERRAIN_ID).is_some() { Self::Micrometre } else { Self::Millimetre }
+    }
 }
 
 fn area2(a: P3, b: P3, c: P3) -> f64 {
@@ -141,9 +158,9 @@ impl Tin {
         Ok(Self::assemble(ring.iter().map(|p| [p[0], p[1], 0.0]).collect(), triangles))
     }
 
-    pub(super) fn cut_by(&self, footprint: &Tin, limit: usize) -> Result<Tin, String> {
+    pub(super) fn cut_by(&self, footprint: &Tin, limit: usize) -> Result<Option<Tin>, String> {
         let mut faces = Vec::new();
-        let too_many = any_overlay(self, footprint, |piece, face, _| {
+        let mut add = |piece: &[XY], face: usize, _: usize| {
             let plane = Plane::of(self.corners(face));
             let at = |p: XY| [p[0], p[1], plane.z(p)];
             for pair in piece[1..].windows(2) {
@@ -153,13 +170,38 @@ impl Tin {
                 }
             }
             faces.len() > limit
-        });
-        if too_many {
-            return Err(tr_format!("De omtrek vergt meer dan {limit} driehoeken. Verhoog MAX of kies een kleiner gebied.", "The boundary needs more than {limit} triangles. Increase MAX or choose a smaller area."));
+        };
+        let ring = &footprint.points;
+        let convex = (0..ring.len()).all(|i| area2(ring[i], ring[(i + 1) % ring.len()], ring[(i + 2) % ring.len()]) >= 0.0);
+        let full = if convex {
+            let (eps, min_area) = overlay_eps(self, footprint);
+            let inside: Vec<_> = self.points.iter().map(|p| footprint.height([p[0], p[1]]).is_some()).collect();
+            self.triangles.iter().enumerate().any(|(i, t)| {
+                let corners = xy3(self.corners(i));
+                if t.iter().all(|&j| inside[j]) {
+                    return add(&corners, i, 0);
+                }
+                let mut piece = corners.to_vec();
+                for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                    let side = left_of([a[0], a[1]], [b[0], b[1]]);
+                    if corners.iter().any(|&p| side(p) < -eps) {
+                        piece = clip_half(&piece, eps, side);
+                        if piece.len() < 3 {
+                            return false;
+                        }
+                    }
+                }
+                area_centroid(&piece).0 > min_area && add(&piece, i, 0)
+            })
+        } else {
+            any_overlay(self, footprint, add)
+        };
+        if full {
+            return Ok(None);
         }
-        let mut result = Self::from_faces(&faces).ok_or(tr("geen terrein binnen de omtrek", "no terrain inside the boundary"))?;
+        let mut result = Self::joined(&faces, VertexJoin::Micrometre).ok_or(tr("geen terrein binnen de omtrek", "no terrain inside the boundary"))?;
         result.reference = self.reference.clone();
-        Ok(result)
+        Ok(Some(result))
     }
 
     pub(super) fn plan_area(&self) -> f64 {
@@ -193,17 +235,21 @@ impl Tin {
     }
 
     pub fn from_faces(faces: &[[P3; 3]]) -> Option<Tin> {
-        Self::from_faces_kept(faces).map(|(tin, _)| tin)
+        Self::joined(faces, VertexJoin::Millimetre)
     }
 
-    pub(crate) fn from_faces_kept(faces: &[[P3; 3]]) -> Option<(Tin, Vec<usize>)> {
+    pub(super) fn joined(faces: &[[P3; 3]], join: VertexJoin) -> Option<Tin> {
+        Self::from_faces_kept(faces, join).map(|(tin, _)| tin)
+    }
+
+    pub(super) fn from_faces_kept(faces: &[[P3; 3]], join: VertexJoin) -> Option<(Tin, Vec<usize>)> {
         let mut points = Vec::new();
         let mut ids = HashMap::new();
         let mut triangles = Vec::with_capacity(faces.len());
         let mut kept = Vec::with_capacity(faces.len());
         for (i, f) in faces.iter().enumerate() {
             let t = f.map(|p| {
-                *ids.entry(vertex_key(p)).or_insert_with(|| {
+                *ids.entry(join.key(p)).or_insert_with(|| {
                     points.push(p);
                     points.len() - 1
                 })
@@ -219,15 +265,17 @@ impl Tin {
     pub(crate) fn read<'a>(entities: impl Iterator<Item = &'a EntityType>) -> Result<Option<Tin>, String> {
         let mut references = HeightReferences::default();
         let mut faces = Vec::new();
+        let mut join = VertexJoin::Micrometre;
         for e in entities {
             let triangles = triangles_of(e);
             if !triangles.is_empty() {
+                if matches!(VertexJoin::of(e), VertexJoin::Millimetre) { join = VertexJoin::Millimetre; }
                 references.include(e);
                 faces.extend(triangles);
             }
         }
         let reference = references.for_calculation()?;
-        Ok(Tin::from_faces(&faces).map(|mut tin| {
+        Ok(Tin::joined(&faces, join).map(|mut tin| {
             tin.reference = reference;
             tin
         }))

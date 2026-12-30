@@ -366,13 +366,13 @@ pub fn closed_ring(e: &EntityType) -> Option<Vec<XY>> {
     }
 }
 
-fn terrain_ring(e: &EntityType, f: f64) -> Option<Vec<XY>> {
+fn terrain_ring(e: &EntityType, f: f64, limit: usize) -> Option<Vec<XY>> {
     use super::as_profiel::Seg;
     let mut ring = Vec::new();
     let mut add = |segment: Seg| {
         let steps = match segment {
             Seg::Arc { r, sweep, .. } => {
-                let step = (0.0008 * f / r).sqrt().min(0.01);
+                let step = (0.0008 * f / r).sqrt().min(0.01).max(std::f64::consts::TAU / (limit / 3) as f64);
                 (sweep.abs() / step).ceil().clamp(1.0, 8192.0) as usize
             }
             _ => 1,
@@ -393,14 +393,16 @@ fn terrain_ring(e: &EntityType, f: f64) -> Option<Vec<XY>> {
 }
 
 struct Boundary {
-    ring: Vec<XY>,
     footprint: terrein::Tin,
     margin: f64,
 }
 
 impl Boundary {
-    fn new(ring: Vec<XY>, margin: f64) -> Result<Self, String> {
-        Ok(Self { footprint: terrein::Tin::footprint(&ring)?, ring, margin })
+    fn new(mut ring: Vec<XY>, margin: f64) -> Result<Self, String> {
+        if terrein::area_centroid(&ring).0 < 0.0 {
+            ring.reverse();
+        }
+        Ok(Self { footprint: terrein::Tin::footprint(&ring)?, margin })
     }
 
     fn includes(&self, p: P3) -> bool {
@@ -408,8 +410,10 @@ impl Boundary {
     }
 
     fn near(&self, p: P3) -> bool {
-        self.ring.iter().zip(self.ring.iter().cycle().skip(1)).any(|(&a, &b)| {
-            crate::gis::vector::segment_distance([p[0], p[1]], a, b) <= self.margin
+        let xy = [p[0], p[1]];
+        self.footprint.triangles_near(xy.map(|x| x - self.margin), xy.map(|x| x + self.margin)).into_iter().any(|t| {
+            let corners = self.footprint.corners(t).map(|p| [p[0], p[1]]);
+            (0..3).any(|i| crate::gis::vector::segment_distance(xy, corners[i], corners[(i + 1) % 3]) <= self.margin)
         })
     }
 }
@@ -525,7 +529,7 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
     let bron = Bron::open(&ctx, &v.invoer)?;
-    let polygon = area_with(&ctx, &v.gebied, |e| terrain_ring(e, f))?;
+    let polygon = area_with(&ctx, &v.gebied, |e| terrain_ring(e, f, v.max_driehoeken))?;
     let rect = match (&polygon, &v.invoer) {
         (Some(p), _) => Some(bounds(p)),
         (None, Invoer::Ahn(_)) => ctx.site.as_ref().map(|s| s.drawing_rect(f)),
@@ -561,12 +565,26 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     }
     progress(trf!("Driehoeken kiezen uit {} {}…", "Choosing triangles from {} {}…", points.len(), v.klassen.points(g.filtered)));
     let gap = if v.gat > 0.0 { v.gat.max(3.0 * g.cell) * f } else { 0.0 };
-    let t = dunnen::greedy_tin(&points, v.tol * f, v.max_driehoeken, gap).map_err(|why| why + &counts)?;
-    let faces: Vec<[P3; 3]> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
-    let mut tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
+    let limit = v.max_driehoeken;
+    let mut budget = match &boundary {
+        Some(b) => limit.saturating_sub(b.footprint.points.len() + 4 * limit.isqrt()).max(limit / 2),
+        None => limit,
+    };
+    let (mut tin, capped, max_error) = loop {
+        let t = dunnen::greedy_tin(&points, v.tol * f, budget, gap).map_err(|why| why + &counts)?;
+        let faces: Vec<_> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
+        let tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
+        let Some(b) = &boundary else { break (tin, t.capped, t.max_error) };
+        if let Some(cut) = tin.cut_by(&b.footprint, limit).map_err(|why| why + &counts)? {
+            break (cut, t.capped, t.max_error);
+        }
+        if budget <= 8 {
+            return Err(trf!("De omtrek vergt meer dan {limit} driehoeken. Verhoog MAX of kies een kleiner gebied.", "The boundary needs more than {limit} triangles. Increase MAX or choose a smaller area.") + &counts);
+        }
+        budget = (budget * 4 / 5).min(t.triangles.len() * 4 / 5);
+    };
     let mut cut = String::new();
     if let Some(b) = &boundary {
-        tin = tin.cut_by(&b.footprint, v.max_driehoeken).map_err(|why| why + &counts)?;
         let wanted = b.footprint.plan_area();
         let covered = tin.plan_area();
         api::note("oppervlakte_m2", covered / (f * f));
@@ -606,8 +624,8 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     api::note("klassen", v.klassen.label());
     api::note("cel_m", g.cell);
     api::note("tol_m", v.tol);
-    api::note("max_fout_m", t.max_error / f);
-    api::note("begrensd", t.capped);
+    api::note("max_fout_m", max_error / f);
+    api::note("begrensd", capped);
     if g.pass.tiles > 0 {
         api::note("tegels", g.pass.tiles);
         api::note("opgehaald_mb", g.pass.bytes as f64 / 1e6);
@@ -625,8 +643,8 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     })?;
     let handles = &drawn.drawn;
     let written = handles.len();
-    let capped = if t.capped {
-        trf!(", begrensd op {} driehoeken: grootste afwijking {} m", ", capped at {} triangles: largest deviation {} m", v.max_driehoeken, fmt((t.max_error / f * 100.0).round() / 100.0))
+    let capped = if capped {
+        trf!(", begrensd op {} driehoeken: grootste afwijking {} m", ", capped at {} triangles: largest deviation {} m", v.max_driehoeken, fmt((max_error / f * 100.0).round() / 100.0))
     } else {
         String::new()
     };

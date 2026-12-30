@@ -5,7 +5,7 @@ use ocs_plugin_api::host::codec::EntityType;
 
 use super::as_profiel::{Alignment, Seg};
 use super::landmeten::SurveyPoint;
-use super::terrein::{area_centroid, Tin, P3};
+use super::terrein::{area_centroid, Tin, VertexJoin, P3};
 use super::uitwisseling::map_segment;
 use crate::gis::site::{Metric, Site};
 use super::{record, Ctx, Out};
@@ -19,6 +19,7 @@ use super::puntenwolk::trf;
 
 #[derive(Debug, Default)]
 pub struct LandXml {
+    join: VertexJoin,
     pub unit: f64,
     pub elevation_unit: Option<f64>,
     pub stated_systems: Vec<String>,
@@ -376,7 +377,7 @@ fn first_few<T: AsRef<str>>(items: &[T], between: &str) -> String {
     }
 }
 
-fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoints<'a, 'i>) -> Result<(Vec<[P3; 3]>, Vec<String>), String> {
+fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &NamedPoints<'a, 'i>, join: VertexJoin) -> Result<(Vec<[P3; 3]>, Vec<String>), String> {
     use crate::lang::tr;
     let def = child(surf, "Definition").ok_or(tr("er staan geen driehoeken in (Definition)", "it holds no triangles (Definition)"))?;
     let mut corners: HashMap<&str, P3> = HashMap::new();
@@ -417,7 +418,7 @@ fn visible_triangles<'a, 'i>(surf: roxmltree::Node<'a, 'i>, unit: f64, points: &
         doubtful.extend(triangle.into_iter().filter(|id| two_places.contains_key(id)).map(str::to_string));
         unknown.extend(triangle.into_iter().filter(|id| !corners.contains_key(id)).map(str::to_string));
         if let [Some(a), Some(b), Some(c)] = triangle.map(|id| corners.get(id)) {
-            let mut place = [*a, *b, *c].map(super::terrein::vertex_key);
+            let mut place = [*a, *b, *c].map(|p| join.key(p));
             place.sort_unstable();
             if place[0] == place[1] || place[1] == place[2] {
                 flat += 1;
@@ -686,7 +687,9 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     if local(&root) != "LandXML" {
         return Err(crate::lang::tr("geen LandXML-bestand", "not a LandXML file").into());
     }
-    let mut out = LandXml { unit: 1.0, dates: file_dates(root), ..Default::default() };
+    let by_open_infra = child(root, "Application").is_some_and(|program| program.attribute("name") == Some("Open Infra"));
+    let join = if by_open_infra { VertexJoin::Micrometre } else { VertexJoin::Millimetre };
+    let mut out = LandXml { join, unit: 1.0, dates: file_dates(root), ..Default::default() };
     if let Some(units) = child(root, "Units") {
         if let Some(u) = units.children().find(|c| c.is_element()) {
             out.unit = unit_of(u.attribute("linearUnit").unwrap_or("meter"))?;
@@ -719,7 +722,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
     }
     for surf in root.descendants().filter(|n| n.is_element() && local(n) == "Surface") {
         let name = surf.attribute("name");
-        let (faces, notes) = match visible_triangles(surf, unit, &points) {
+        let (faces, notes) = match visible_triangles(surf, unit, &points, join) {
             Ok(read) => read,
             Err(error) => {
                 out.warnings.push(trf!("oppervlak {} overgeslagen: {}", "surface {} skipped: {}", name.unwrap_or(crate::lang::tr("zonder naam", "without a name")), error));
@@ -735,7 +738,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         out.surface_dates.push(surface_dates(surf, &out.dates));
         out.surfaces.push((name, faces));
     }
-    let by_open_infra = child(root, "Application").is_some_and(|program| program.attribute("name") == Some("Open Infra"));
     for al in root.descendants().filter(|n| n.is_element() && local(n) == "Alignment") {
         let parsed = (|| -> Result<(), String> {
         let geom = child(al, "CoordGeom").ok_or(crate::lang::tr("er staat geen lijn in (CoordGeom)", "it holds no line (CoordGeom)"))?;
@@ -886,7 +888,7 @@ fn surfaces_of(ctx: &Ctx, x: &LandXml, design: &[String]) -> Vec<(String, Tin, b
             })).collect();
             let is_design = design.iter().any(|n| n.eq_ignore_ascii_case(name)) || x.proposed.contains(name);
             let dates = x.surface_dates.get(i).cloned().unwrap_or_else(|| x.dates.clone());
-            Tin::from_faces(&d).map(|t| (name.clone(), t, is_design, dates))
+            Tin::joined(&d, x.join).map(|t| (name.clone(), t, is_design, dates))
         })
         .collect()
 }
