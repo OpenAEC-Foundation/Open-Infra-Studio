@@ -15,7 +15,7 @@ fn technical(field: &str) -> bool {
 }
 
 pub(super) fn useful(field: &str, info: &DraftColumn) -> bool {
-    !technical(field) && !columns::coordinate(&tokens(field), &info.examples) && !info.alias.as_deref().is_some_and(technical) && !info.examples.is_empty()
+    !info.choose_separately && !technical(field) && !columns::coordinate(&tokens(field), &info.examples) && !info.alias.as_deref().is_some_and(technical) && !info.examples.is_empty()
 }
 
 pub(super) fn prepare(form: &mut Form) {
