@@ -81,7 +81,7 @@ fn measures(property: &Property, values: &[String], unit: Option<&Unit>) -> bool
     let fits = |u: &Unit| numbers.iter().any(|n| (low..=high).contains(&property.from_unit(u, *n)));
     match unit {
         Some(u) => fits(u),
-        None => ["m", "cm", "mm", "ft", "in", "km", "1"].iter().filter_map(|s| Unit::known(s)).any(|u| property.reads(&u) && fits(&u)),
+        None => super::personal::units(property.quantity).iter().filter_map(|s| Unit::known(s)).any(|u| property.reads(&u) && fits(&u)),
     }
 }
 
@@ -316,8 +316,11 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
             questions.extend(answer.then);
         } else {
             let title = draft::property_name(kind, &name);
-            let choices = candidates.into_iter().map(|c| c.answer).collect();
-            questions.push(ask(format!("properties.{name}"), format!("{} «{title}»?", tr("Welke kolom geeft", "Which column gives")), optional(choices)));
+            let mut choices = optional(candidates.into_iter().map(|c| c.answer).collect());
+            if name == "number" {
+                choices.last_mut().unwrap().label = tr("Geen van deze, laat het nummer leeg", "None of these, leave the number blank").into();
+            }
+            questions.push(ask(format!("properties.{name}"), format!("{} «{title}»?", tr("Welke kolom geeft", "Which column gives")), choices));
         }
     }
     remove_assigned(questions, meaning);

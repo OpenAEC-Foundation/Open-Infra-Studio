@@ -27,8 +27,7 @@ pub(super) fn ask(claim: impl Into<String>, text: impl Into<String>, choices: Ve
 }
 
 pub(super) fn optional(mut choices: Vec<AnswerChoice>) -> Vec<AnswerChoice> {
-    choices.push(choice("none", tr("Geen van deze", "None of these")));
-    choices.push(choice("unknown", tr("Weet ik niet, laat weg", "I don't know, leave it out")));
+    choices.push(choice("none", tr("Geen van deze, laat leeg", "None of these, leave blank")));
     choices
 }
 
@@ -46,17 +45,21 @@ pub(super) fn status_choices() -> Vec<AnswerChoice> {
 }
 
 pub(super) fn unit_question(claim: &str, title: &str, quantity: Option<Quantity>, samples: &[String], optional: bool) -> Question {
-    let units: &[&str] = match quantity {
-        Some(Quantity::Length | Quantity::Elevation) => &["m", "cm", "mm", "km", "in", "ft", "us-ft"],
-        Some(Quantity::Area) => &["m2", "ha", "km2", "ft2", "acre"],
-        Some(Quantity::Flow) => &["m3/s", "m3/h", "l/s"],
-        Some(Quantity::Angle) => &["deg", "gon", "rad"],
-        _ => &["1", "%"],
-    };
-    let mut choices: Vec<_> = units.iter().map(|&u| choice(u, u)).collect();
+    let mut choices: Vec<_> = units(quantity).iter().map(|&u| choice(u, u)).collect();
     if optional { choices.push(choice("unknown", tr("Weet ik niet, laat de meting weg", "I don't know, omit the measurement"))); }
     let examples = samples.join(", ");
     ask(format!("{claim}.unit"), format!("{} «{title}»? {examples}", tr("Welke eenheid gebruikt", "Which unit does the supplier use for")), choices)
+}
+
+pub(super) fn units(quantity: Option<Quantity>) -> &'static [&'static str] {
+    match quantity {
+        Some(Quantity::Length | Quantity::Elevation) => &["m", "cm", "mm", "km", "in", "ft", "us-ft"],
+        Some(Quantity::Area) => &["m2", "ha", "km2", "ft2", "acre"],
+        Some(Quantity::Volume) => &["m3", "l", "ft3"],
+        Some(Quantity::Flow) => &["m3/s", "m3/h", "l/s"],
+        Some(Quantity::Angle) => &["deg", "gon", "rad"],
+        _ => &["1", "%"],
+    }
 }
 
 pub(super) fn datum_question(claim: &str, title: &str) -> Question {
@@ -134,6 +137,11 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     if !form.personal || form.check.is_some() || value.trim().is_empty() { return Err(invalid()); }
     let index = form.questions.iter().position(|q| q.claim == claim).ok_or_else(invalid)?;
     let q = &form.questions[index];
+    let value = match value {
+        "unknown" if q.choices.iter().any(|c| c.value == "none") => "none",
+        "none" if q.choices.iter().any(|c| c.value == "unknown") => "unknown",
+        _ => value,
+    };
     let choice = q.choices.iter().find(|c| c.value == value);
     if choice.is_none() && !q.choices.is_empty() { return Err(invalid()); }
     let mut next = choice.map(|c| c.then.clone()).unwrap_or_default();
@@ -262,6 +270,18 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
                 line.push_str(&format!(" · {value} = {}", tr("leeg", "empty")));
             }
             lines.push(line);
+        }
+        if let Some(kind) = kind.filter(|k| k.has_a_body()) {
+            let ready = m.properties.iter().any(|(name, source)| {
+                source.from.as_deref().is_some_and(|s| s.starts_with(super::city::OF_THE_BODY))
+                    && kind.property(name).is_some_and(|p| p.quantity == Some(Quantity::Elevation))
+                    && source.datum.is_some() && source.unit.is_some()
+            });
+            lines.push(if ready {
+                tr("De tekening toont de omtrek en de beschikbare 3D-vlakken.", "The drawing shows the outline and any available 3D surfaces.")
+            } else {
+                tr("Alleen de omtrek. Voor de 3D-vlakken is een hoogte uit het 3D-model nodig met eenheid en hoogtepeil.", "Outline only. To draw 3D surfaces, select a level from the 3D model with its unit and vertical datum.")
+            }.into());
         }
         let status = |s| crate::things::views::status_word(s, draft::language());
         match &m.status {

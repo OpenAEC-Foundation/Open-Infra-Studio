@@ -1671,6 +1671,13 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             }
         }
         fields.retain(|field| !super::columns::private(field));
+        if d.sample.iter().any(|row| row.get(super::city::BODY).is_some()) {
+            for field in &mut fields {
+                if let Some(alias) = super::city::measurement(&field.name) {
+                    field.alias = Some(alias.into());
+                }
+            }
+        }
         fields
     };
     let centre = crate::gis::crs::Transformer::new(&d.area.crs, "EPSG:4326").and_then(|t| {
