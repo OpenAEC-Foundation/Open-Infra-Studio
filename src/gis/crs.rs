@@ -64,6 +64,7 @@ struct Crs {
     areas: &'static str,
     proj: &'static str,
     horizontal: &'static str,
+    vertical: Option<&'static str>,
     axes: &'static str,
     degrees_per_unit: f64,
     metres_per_height_unit: Option<f64>,
@@ -238,11 +239,11 @@ impl Table {
                     let degrees_per_unit = if kind == Kind::Geographic { tidy(number(unit).to_degrees()) } else { 1.0 };
                     let three = *letter == "g3";
                     let metres_per_height_unit = if kind == Kind::Vertical { optional(unit) } else { three.then_some(1.0) };
-                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
+                    table.crs.insert(key, Crs { kind, name, datum, areas, proj, horizontal: "", vertical: None, axes, degrees_per_unit, metres_per_height_unit, deprecated: *flag == "d", three });
                 }
                 ["K", key, name, horizontal, vertical, areas, flag] => {
                     let metres_per_height_unit = table.crs.get(vertical).and_then(|v| v.metres_per_height_unit);
-                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
+                    table.crs.insert(key, Crs { kind: Kind::Compound, name, datum: "", areas, proj: "", horizontal, vertical: Some(vertical), axes: "", degrees_per_unit: 1.0, metres_per_height_unit, deprecated: *flag == "d", three: false });
                 }
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
@@ -393,7 +394,7 @@ pub fn register_wkt(wkt: &str) -> Option<String> {
     Projection::from_proj4(&proj4, 1.0).ok()?;
     let frame = if proj4.contains("+towgs84=") { None } else { Some(frame_of(wkt)?) };
     let mut hasher = std::hash::DefaultHasher::new();
-    std::hash::Hash::hash(&proj4, &mut hasher);
+    std::hash::Hash::hash(&(&proj4, frame), &mut hasher);
     let code = format!("{name} [{:08x}]", std::hash::Hasher::finish(&hasher) as u32);
     register(CrsInfo { code: code.clone(), name, region: tr("bestand", "file").into(), proj4 });
     if let Some(frame) = frame {
@@ -447,6 +448,14 @@ fn find(code: &str) -> Option<(&'static str, &'static Crs)> {
         .or_else(|| is_web_mercator(&code).then(|| t.crs("EPSG:3857")).flatten())
 }
 
+pub(crate) fn explicit_code(value: &str) -> Option<String> {
+    let number = match value.split_once(':') {
+        Some((_, number)) if is_code(value) => number,
+        _ => value,
+    };
+    (number.len() >= 4 && number.bytes().all(|b| b.is_ascii_digit())).then(|| normalize(value))
+}
+
 pub fn is_code(word: &str) -> bool {
     word.split_once(':').is_some_and(|(authority, _)| ["EPSG", "ESRI"].iter().any(|known| known.eq_ignore_ascii_case(authority)))
 }
@@ -460,6 +469,18 @@ pub fn without_height(code: &str) -> String {
         Some((_, crs)) if matches!(crs.kind, Kind::Compound) => crs.horizontal.to_owned(),
         _ => normalize(code),
     }
+}
+
+pub fn is_above_the_ellipsoid(code: &str) -> bool {
+    find(code).is_some_and(|(_, crs)| crs.three)
+}
+
+pub fn above_the_ellipsoid(code: &str) -> Option<String> {
+    let name = known(code).filter(|_| is_above_the_ellipsoid(code))?.name;
+    Some(crate::lang::tr_format!(
+        "De hoogten in {name} tellen vanaf de ellipsoïde, niet vanaf zeeniveau. Ze zijn overgenomen zoals ze in het bestand staan en kunnen tientallen meters schelen met NAP of een ander landelijk hoogtestelsel.",
+        "The heights in {name} count from the ellipsoid, not from sea level. They were taken as they stand in the file and can be tens of metres off from a national height system."
+    ))
 }
 
 pub fn builtin_list() -> Vec<CrsInfo> {
@@ -574,10 +595,18 @@ pub fn comes_near(code: &str, lon: f64, lat: f64) -> bool {
     any_area(code, |a| a.within_one_width(lon, lat))
 }
 
-fn any_area(code: &str, holds: impl Fn(&Area) -> bool) -> bool {
-    let Some((_, crs)) = find(code) else { return true };
+fn areas_of(code: &str) -> impl Iterator<Item = &'static Area> {
     let t = table();
-    let mut areas = t.horizontal(crs).areas.split(',').filter_map(|a| a.parse::<usize>().ok()).filter_map(|a| t.areas.get(a)).peekable();
+    let ids = find(code).map_or("", |(_, crs)| t.horizontal(crs).areas);
+    ids.split(',').filter_map(|a| a.parse::<usize>().ok()).filter_map(|a| t.areas.get(a))
+}
+
+pub(crate) fn area_at(code: &str, lon: f64, lat: f64) -> f64 {
+    areas_of(code).filter(|a| a.contains(lon, lat)).map(Area::size).fold(f64::INFINITY, f64::min)
+}
+
+fn any_area(code: &str, holds: impl Fn(&Area) -> bool) -> bool {
+    let mut areas = areas_of(code).peekable();
     areas.peek().is_none() || areas.any(holds)
 }
 
@@ -620,31 +649,142 @@ fn name_key(name: &str) -> String {
     name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_").to_uppercase()
 }
 
-pub fn code_for_name(name: &str) -> Option<String> {
-    static INDEX: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+fn state_plane_name(name: &str) -> Option<String> {
+    let (zone, suffix) = name.strip_prefix("NAD_1983_StatePlane_")?.split_once("_FIPS_")?;
+    let (_, unit) = suffix.split_once('_')?;
+    let unit = match unit {
+        "Feet" | "Ft_US" => "US Survey Foot",
+        "Feet_Intl" | "Ft_Intl" => "International Foot",
+        _ => return None,
+    };
+    Some(format!("NAD83 {} State Plane {unit}", zone.replace('_', " ")))
+}
+
+pub(super) const FILE_NAMES: &[(&str, &str)] = &[
+    ("LL84", "EPSG:4326"),
+    ("WGS84.PseudoMercator", "EPSG:3857"),
+    ("Amersfoort.RD-New", RD_NEW),
+    ("Belge72.Lambert72", "EPSG:31370"),
+    ("BritishNatGrid", "EPSG:27700"),
+    ("CH1903Plus.LV95", "EPSG:2056"),
+    ("RGF93.Lambert-93", "EPSG:2154"),
+    ("BELGE-LAMBERT-72", "EPSG:31370"),
+    ("RD-NEW", RD_NEW),
+    ("RD", RD_NEW),
+    ("Rijksdriehoek", RD_NEW),
+    ("Rijksdriehoeksstelsel", RD_NEW),
+    ("Netherlands-RDNew", RD_NEW),
+    ("RD/NAP", "EPSG:7415"),
+    ("RD New + NAP", "EPSG:7415"),
+    ("Amersfoort / RD New + NAP", "EPSG:7415"),
+    ("Belgian Lambert 72 + TAW", "EPSG:6190"),
+];
+
+pub(crate) fn file_key(name: &str) -> String {
+    name.split(|c: char| c.is_whitespace() || "-_+/,.".contains(c))
+        .filter(|s| !s.eq_ignore_ascii_case("en") && !s.eq_ignore_ascii_case("and"))
+        .collect::<String>().to_ascii_uppercase()
+}
+
+pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
+    let name = name.trim();
+    if let Some((label, id)) = name.strip_suffix(')').and_then(|n| n.rsplit_once('(')).filter(|(_, id)| is_code(id.trim())) {
+        let Some((code, _)) = explicit_code(id.trim()).as_deref().and_then(find) else { return Vec::new() };
+        let named = codes_for_name(label);
+        return if named.is_empty() || named.contains(&code) { vec![code] } else { Vec::new() };
+    }
+    type Entry = (&'static str, &'static str);
+    static INDEX: OnceLock<HashMap<String, Vec<Entry>>> = OnceLock::new();
+    let t = table();
     let index = INDEX.get_or_init(|| {
-        let t = table();
-        let rank = |code: &'static str, alias: bool| {
-            let crs = &t.crs[code];
-            let kind = match crs.kind {
-                Kind::Projected | Kind::Geographic if !crs.three => 0,
-                Kind::Projected | Kind::Geographic | Kind::Compound => 1,
-                Kind::Geocentric | Kind::Vertical => 2,
-            };
-            let number: u64 = code.rsplit(':').next().and_then(|n| n.parse().ok()).unwrap_or(u64::MAX);
-            (crs.deprecated, !code.starts_with("EPSG:"), kind, alias, number)
-        };
-        let names = t.crs.iter().map(|(code, crs)| (crs.name, *code, false));
-        let aliases = t.aliases.iter().filter(|(_, code)| t.crs.contains_key(code)).map(|(alias, code)| (*alias, *code, true));
-        let mut index: HashMap<String, (&'static str, (bool, bool, u8, bool, u64))> = HashMap::new();
-        for (name, code, alias) in names.chain(aliases) {
-            let candidate = (code, rank(code, alias));
-            index.entry(name_key(name)).and_modify(|best| if candidate.1 < best.1 { *best = candidate }).or_insert(candidate);
+        let mut index: HashMap<String, Vec<Entry>> = HashMap::new();
+        let names = t.crs.iter().map(|(code, crs)| (crs.name, *code));
+        for (name, code) in names.chain(t.aliases.iter().copied()) {
+            if !t.crs.contains_key(code) { continue; }
+            index.entry(name_key(name)).or_default().push((name, code));
+            if let Some(plane) = state_plane_name(name) {
+                index.entry(name_key(&plane)).or_default().push((name, code));
+            }
         }
-        index.into_iter().map(|(key, (code, _))| (key, code)).collect()
+        index
     });
     let key = name_key(name);
-    index.get(&key).or_else(|| index.get(key.strip_prefix("GCS_")?)).map(|c| c.to_string())
+    let lookup = |key: &str| index.get(key).or_else(|| index.get(key.strip_prefix("GCS_")?));
+    let entries = lookup(&key).or_else(|| {
+        (key.starts_with("NAD83_") && key.contains("_STATE_PLANE_")).then(|| lookup(&key.replace("_ZONE_", "_"))).flatten()
+    });
+    static SPELLINGS: OnceLock<HashMap<String, Entry>> = OnceLock::new();
+    let spellings = SPELLINGS.get_or_init(|| FILE_NAMES.iter().map(|&(alias, code)| (file_key(alias), (alias, code))).collect());
+    if let Some(&(alias, code)) = spellings.get(&file_key(name)) {
+        if alias.eq_ignore_ascii_case(name) || !entries.is_some_and(|list| list.iter().any(|(s, _)| s.eq_ignore_ascii_case(name))) {
+            return vec![code];
+        }
+    }
+    let Some(entries) = entries else { return Vec::new() };
+    let rank = |&(spelling, code): &Entry| {
+        let c = &t.crs[code];
+        (c.kind == Kind::Vertical, !spelling.eq_ignore_ascii_case(name), c.deprecated, c.three || c.kind == Kind::Geocentric, !c.name.eq_ignore_ascii_case(name))
+    };
+    let best = entries.iter().map(rank).min().unwrap();
+    let mut codes: Vec<_> = entries.iter().filter(|e| rank(e) == best).map(|e| e.1).collect();
+    let first = &t.crs[codes[0]];
+    if first.deprecated && first.kind == Kind::Projected {
+        codes.extend(entries.iter().filter_map(|&(_, code)| {
+            let other = &t.crs[code];
+            (!other.deprecated && other.kind == first.kind && other.datum == first.datum && other.proj != first.proj).then_some(code)
+        }));
+    }
+    codes.sort_unstable();
+    codes.dedup();
+    codes
+}
+
+pub fn code_for_name(name: &str) -> Option<String> {
+    let upper = name.trim().to_ascii_uppercase();
+    for (prefix, base) in [("UTM84-", 32600), ("ETRS89.UTM-", 25800)] {
+        if let Some(rest) = upper.strip_prefix(prefix) {
+            let south = rest.ends_with('S');
+            let zone = rest.strip_suffix(['N', 'S']).unwrap_or(rest).parse::<u32>().ok()?;
+            if base == 25800 && (south || !(28..=37).contains(&zone)) { return None; }
+            return (1..=60).contains(&zone).then(|| format!("EPSG:{}", base + zone + if south { 100 } else { 0 }));
+        }
+    }
+    match codes_for_name(name).as_slice() {
+        [one] => Some(one.to_string()),
+        _ => None,
+    }
+}
+
+pub(crate) fn same_plane(a: &str, b: &str, points: impl Iterator<Item = XY>) -> bool {
+    if a == b { return true; }
+    if let (Some((_, a)), Some((_, b))) = (find(a), find(b)) {
+        return a.kind == Kind::Projected && b.kind == Kind::Projected && a.datum == b.datum && !a.proj.is_empty() && a.proj == b.proj;
+    }
+    let unit = plane_unit_in_metres(a);
+    if !counts_in(b, unit) || known_frame(a).zip(known_frame(b)).is_none_or(|(x, y)| x != y) { return false; }
+    let (Ok(from), Ok(to)) = (Projection::of(a), Projection::of(b)) else { return false };
+    let mut points = points.peekable();
+    points.peek().is_some() && points.all(|p| {
+        from.inverse(p.map(|v| v / unit)).and_then(|ll| to.forward(ll)).is_ok_and(|q| {
+            (p[0] - q[0] * unit).hypot(p[1] - q[1] * unit) < 0.001
+        })
+    })
+}
+
+pub(crate) fn covers_metres(code: &str, mut points: impl Iterator<Item = XY>) -> bool {
+    let Ok(projection) = Projection::of(code) else { return true };
+    let unit = plane_unit_in_metres(code);
+    points.all(|p| projection.inverse(p.map(|x| x / unit)).is_ok_and(|[x, y]| reaches(code, x, y)))
+}
+
+pub(crate) fn planes_on(datum: &str) -> Vec<&'static str> {
+    let Some((_, base)) = find(datum) else { return Vec::new() };
+    if base.kind != Kind::Geographic { return Vec::new(); }
+    let mut codes: Vec<_> = table().crs.iter().filter_map(|(&code, c)| {
+        (c.kind == Kind::Projected && !c.deprecated && c.datum == base.datum).then_some(code)
+    }).collect();
+    codes.sort_unstable();
+    codes
 }
 
 pub fn is_web_mercator(code: &str) -> bool {
@@ -682,6 +822,20 @@ pub fn northing_first(code: &str) -> bool {
 
 pub fn is_geographic(code: &str) -> bool {
     known(code).is_some_and(|i| i.proj4.contains("+proj=longlat") || i.proj4.contains("+proj=latlong"))
+}
+
+pub fn step_in_metres(code: &str, at: [f64; 2], north_first: bool) -> [f64; 2] {
+    const RADIUS: f64 = 6_378_137.0;
+    const FLATTENED: f64 = 0.006_694_38;
+    if !is_geographic(code) {
+        return [1.0, 1.0];
+    }
+    let radians = find(code).map_or(1.0, |(_, crs)| table().horizontal(crs).degrees_per_unit).to_radians();
+    let latitude = at[usize::from(!north_first)] * radians;
+    let round = 1.0 - FLATTENED * latitude.sin().powi(2);
+    let north = radians * RADIUS * (1.0 - FLATTENED) / round.powf(1.5);
+    let east = radians * RADIUS / round.sqrt() * latitude.cos();
+    if north_first { [north, east] } else { [east, north] }
 }
 
 fn half_steps_in_metres(steps: [f64; 2], latitude: f64, code: &str) -> f64 {
@@ -737,6 +891,10 @@ pub fn plane_unit_in_metres(code: &str) -> f64 {
             unit
         }
     })
+}
+
+pub(crate) fn vertical_part(code: &str) -> Option<&'static str> {
+    find(code)?.1.vertical
 }
 
 pub fn stated_height_unit(system: &str) -> Option<f64> {

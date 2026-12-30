@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use super::citygml::corners;
 use super::downloads::{side_by_side, still_wanted, CONNECTIONS};
 
 pub const API: &str = "https://api.3dbag.nl/latest/features/collections/pand/items";
@@ -165,7 +166,7 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<Page, String> {
     let scale: Vec<f64> = t["scale"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![1.0; 3]);
     let shift: Vec<f64> = t["translate"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_else(|| vec![0.0; 3]);
     if scale.len() != 3 || shift.len() != 3 {
-        return Err(crate::lang::tr("3D BAG: onbekende transformatie", "3D BAG: unknown transformation").into());
+        return Err(crate::lang::tr("onbekende transformatie", "unknown transformation").into());
     }
     let mut buildings = Vec::new();
     for f in doc["features"].as_array().into_iter().flatten() {
@@ -188,7 +189,7 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<Page, String> {
             b.roof = a["b3_z_dak_70p"].as_f64();
             b.attributes = a.clone();
         }
-        let ring = |r: &Value| -> Vec<[f64; 3]> { r.as_array().into_iter().flatten().filter_map(|i| verts.get(i.as_u64()? as usize).copied()).collect() };
+        let ring = |r: &Value| -> Vec<[f64; 3]> { corners(r.as_array().into_iter().flatten().filter_map(|i| verts.get(i.as_u64()? as usize).copied()).collect()) };
         for g in objects.values().flat_map(|o| o["geometry"].as_array().into_iter().flatten()) {
             let footprint = g["lod"].as_str() == Some("0");
             if !footprint && g["lod"].as_str() != Some(lod.code()) {
@@ -244,7 +245,7 @@ pub fn parse_page(doc: &Value, lod: Lod) -> Result<Page, String> {
 pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) -> Result<Found, String> {
     let page = |index: usize| -> Result<_, String> {
         let url = format!("{API}?bbox={:.2},{:.2},{:.2},{:.2}&offset={}&limit={OBJECTS_PER_PAGE}", bbox[0], bbox[1], bbox[2], bbox[3], index * OBJECTS_PER_PAGE + 1);
-        let doc = super::http::get_json(&url).map_err(|e| format!("3D BAG: {e}"))?;
+        let doc = super::http::get_json(&url)?;
         parse_page(&doc, lod)
     };
     let mut pages = BTreeMap::new();
@@ -270,6 +271,57 @@ pub fn fetch(bbox: [f64; 4], lod: Lod, max: usize, progress: &dyn Fn(String)) ->
     let cut = buildings.len() > max || asked < offered;
     buildings.truncate(max);
     Ok(Found { buildings, cut, edition })
+}
+
+fn left_out_between(ends: [usize; 2], holes: &[usize], pts: &[[f64; 3]]) -> Vec<usize> {
+    const OFF_THE_LINE: f64 = 2e-3;
+    let [i, j] = ends;
+    let start = holes.iter().copied().filter(|h| *h <= i).max().unwrap_or(0);
+    let end = holes.iter().copied().find(|h| *h > i).unwrap_or(pts.len());
+    if !(start..end).contains(&j) {
+        return Vec::new();
+    }
+    let (a, b, n) = (pts[i], pts[j], end - start);
+    let way = [0, 1, 2].map(|k| b[k] - a[k]);
+    let length2 = way.iter().map(|c| c * c).sum::<f64>();
+    let is_between = |p: &usize| {
+        let from = [0, 1, 2].map(|k| pts[*p][k] - a[k]);
+        let along = (0..3).map(|k| from[k] * way[k]).sum::<f64>() / length2;
+        let off = (0..3).map(|k| (from[k] - way[k] * along).powi(2)).sum::<f64>().sqrt();
+        (0.0..=1.0).contains(&along) && off <= OFF_THE_LINE
+    };
+    let walked = |step: usize| (1..n).map(|k| start + (i - start + k * step) % n).take_while(|k| *k != j).collect::<Vec<_>>();
+    let mut ways = [walked(1), walked(n - 1)];
+    ways.sort_by_key(Vec::len);
+    ways.into_iter().find(|path| path.iter().all(is_between)).unwrap_or_default()
+}
+
+struct Triangle {
+    corners: [usize; 3],
+    left_out: [Vec<usize>; 3],
+}
+
+fn with_every_corner(idx: &[usize], holes: &[usize], pts: &[[f64; 3]]) -> Vec<[usize; 3]> {
+    let sides = |t: &[usize]| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]];
+    let edges: std::collections::HashSet<[usize; 2]> = idx.chunks_exact(3).flat_map(sides).collect();
+    let mut left: Vec<Triangle> = idx.chunks_exact(3).map(|t| Triangle {
+        corners: [t[0], t[1], t[2]],
+        left_out: sides(t).map(|[a, b]| if edges.contains(&[b, a]) { Vec::new() } else { left_out_between([a, b], holes, pts) }),
+    }).collect();
+    let mut out = Vec::with_capacity(left.len());
+    while let Some(Triangle { corners, mut left_out }) = left.pop() {
+        let Some(k) = left_out.iter().position(|points| !points.is_empty()) else {
+            out.push(corners);
+            continue;
+        };
+        let [a, b, across] = [k, (k + 1) % 3, (k + 2) % 3].map(|i| corners[i]);
+        let mut take = |i: usize| std::mem::take(&mut left_out[i % 3]);
+        let (mut onward, to_across, from_across) = (take(k), take(k + 1), take(k + 2));
+        let p = onward.remove(0);
+        left.push(Triangle { corners: [a, p, across], left_out: [Vec::new(), Vec::new(), from_across] });
+        left.push(Triangle { corners: [p, b, across], left_out: [onward, to_across, Vec::new()] });
+    }
+    out
 }
 
 pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
@@ -309,7 +361,16 @@ pub fn triangulate(surface: &Surface) -> Vec<[[f64; 3]; 3]> {
         *c -= if i % 2 == 0 { ou } else { ov };
     }
     match earcutr::earcut(&flat, &holes, 2) {
-        Ok(idx) => idx.chunks_exact(3).map(|t| [pts[t[0]], pts[t[1]], pts[t[2]]]).collect(),
+        Ok(idx) => {
+            let turned = |corners: &mut dyn Iterator<Item = usize>| {
+                let c: Vec<usize> = corners.collect();
+                (0..c.len()).map(|k| (c[k], c[(k + 1) % c.len()])).map(|(p, q)| flat[2 * p] * flat[2 * q + 1] - flat[2 * q] * flat[2 * p + 1]).sum::<f64>()
+            };
+            let outside = turned(&mut (0..holes.first().copied().unwrap_or(pts.len())));
+            let inside: f64 = idx.chunks_exact(3).map(|t| turned(&mut t.iter().copied())).sum();
+            let is_turned = (outside < 0.0) != (inside < 0.0);
+            with_every_corner(&idx, &holes, &pts).into_iter().map(|[a, b, c]| if is_turned { [a, c, b] } else { [a, b, c] }.map(|i| pts[i])).collect()
+        }
         Err(_) => Vec::new(),
     }
 }
@@ -346,6 +407,9 @@ mod tests {
         let tris = triangulate(&roof);
         let filled: f64 = tris.iter().map(|t| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0).sum();
         assert!((filled - 96.0).abs() < 1e-9, "{filled}");
+        let doubled: Surface = vec![vec![[0.0, 0.0, 6.0], [10.0, 0.0, 6.0], [10.0, 0.0, 6.0], [10.0, 5.0, 6.0], [10.0, 10.0, 6.0], [0.0, 10.0, 6.0], [0.0, 0.0, 6.0], [0.0, 0.0, 6.0]]];
+        let filled: f64 = triangulate(&doubled).iter().map(|t| area(&vec![t.to_vec()])).sum();
+        assert!((filled - 100.0).abs() < 1e-9, "{filled}");
         let doc: Value = serde_json::from_str(
             r#"{"numberMatched":2,"metadata":{"transform":{"scale":[1,1,1],"translate":[0,0,0]}},"links":[{"rel":"self","href":"https://api.3dbag.nl/v20261215/features"}],
             "features":[{"vertices":[[0,0,1],[4,0,1],[4,3,1]],"CityObjects":{"a":{"type":"Building","attributes":{"b3_extrusie":"skip","b3_z_maaiveld":1.0},"geometry":[{"type":"MultiSurface","lod":"0","boundaries":[[[0,1,2]]]}]}}},

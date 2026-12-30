@@ -129,6 +129,15 @@ impl Datum {
         (whole(name) && whole(whose) && text.len() <= LONGEST_NAME && spaced(text) == text && Datum::coded(name).is_none()).then(|| Datum::named(text)).flatten()
     }
 
+    pub(crate) fn resembles_code(text: &str) -> bool {
+        if !text.is_ascii() || !text.ends_with(|c: char| c.is_ascii_digit()) { return false; }
+        let name = key(text);
+        table().codes.keys().any(|known| {
+            known.len() == name.len() && known.ends_with(|c: char| c.is_ascii_digit())
+                && known.bytes().zip(name.bytes()).filter(|(a, b)| a != b).count() == 1
+        })
+    }
+
     pub fn coded(text: &str) -> Option<Datum> {
         let mentioned = text.to_ascii_uppercase().split("EPSG:").nth(1).and_then(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok());
         let named = || {

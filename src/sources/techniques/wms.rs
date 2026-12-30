@@ -75,6 +75,7 @@ struct Grid {
     caps: WmsCaps,
     layer: String,
     crs: String,
+    request_crs: String,
     format: String,
     cell: Option<f64>,
     band: u32,
@@ -107,7 +108,7 @@ impl Coverage for Grid {
     fn read(&mut self, server: &Server, b: [f64; 4], cell: f64) -> Result<Vec<Raw>, Fault> {
         let (w, h) = (((b[2] - b[0]) / cell).round().max(1.0) as usize, ((b[3] - b[1]) / cell).round().max(1.0) as usize);
         let asked = lattice(b, w, h);
-        let url = raster::get_map_url(&self.caps, &self.layer, &self.crs, b, w as u32, h as u32, &self.format);
+        let url = raster::get_map_url(&self.caps, &self.layer, &self.request_crs, b, w as u32, h as u32, &self.format);
         let fetched = server.get(&url)?;
         if !geotiff::is_tiff(&fetched.body) {
             let body = http::decode_text(fetched.body);
@@ -135,8 +136,15 @@ impl Grids for Reader {
         let crs = server.form.crs.clone().ok_or_else(|| Fault::Failed(format!("crs · {}", tr("een WMS zegt niet in welk stelsel de hoogtes liggen; noem het in het formulier", "a WMS does not say which CRS holds the heights; name it in the form"))))?;
         let format = numeric(&caps, server.form.tiles.as_ref().and_then(|t| t.format.as_deref()))
             .ok_or_else(|| Fault::Failed(format!("WMS · {}", tr("de dienst levert geen GeoTIFF, dus geen hoogtegetallen", "the service offers no GeoTIFF, so no height numbers"))))?;
+        let layer = caps.resolve_layer(Some(&server.layer.name), "")?;
+        let requested = server.form.request_crs.as_deref().unwrap_or(&crs);
+        let (identifier, transform) = raster::wms_crs(&layer.crs, requested);
+        if transform != raster::wms_transform(&crs) {
+            return Err(format!("{} · {requested}", layer.name).into());
+        }
         Ok(Box::new(Grid {
             layer: server.layer.name.clone(),
+            request_crs: identifier.to_owned(),
             cell: heights::stated_cell(server.form, &crs),
             crs,
             format,
@@ -148,16 +156,18 @@ impl Grids for Reader {
     }
 }
 
-fn legend(xml: &str, name: &str, caps: &WmsCaps) -> Option<String> {
+fn legend(xml: &str, name: &str, style: &str, caps: &WmsCaps) -> Option<String> {
     let doc = xmldoc::parse(xml, true).ok()?;
     let layer = doc.descendants().find(|n| n.tag_name().name() == "Layer" && n.children().any(|c| c.tag_name().name() == "Name" && c.text().map(str::trim) == Some(name)))?;
-    let given = layer.children().filter(|c| c.tag_name().name() == "Style")
-        .flat_map(|s| s.descendants().filter(|n| n.tag_name().name() == "LegendURL"))
+    let selected = layer.ancestors().filter(|n| n.tag_name().name() == "Layer")
+        .flat_map(|n| n.children().filter(|c| c.tag_name().name() == "Style"))
+        .find(|s| style.is_empty() || s.children().any(|c| c.tag_name().name() == "Name" && c.text().map(str::trim) == Some(style)));
+    let given = selected.into_iter().flat_map(|s| s.descendants().filter(|n| n.tag_name().name() == "LegendURL"))
         .flat_map(|l| l.descendants().filter(|n| n.tag_name().name() == "OnlineResource"))
         .find_map(|o| o.attributes().find(|a| a.name() == "href").map(|a| a.value().to_owned()));
     given.or_else(|| xml.contains("GetLegendGraphic").then(|| http::with_params(&caps.get_map_url, &[
         ("SERVICE", "WMS".into()), ("VERSION", caps.version.clone()), ("REQUEST", "GetLegendGraphic".into()),
-        ("LAYER", name.into()), ("FORMAT", "image/png".into()), ("SLD_VERSION", "1.1.0".into()),
+        ("LAYER", name.into()), ("STYLE", style.into()), ("FORMAT", "image/png".into()), ("SLD_VERSION", "1.1.0".into()),
     ])))
 }
 
@@ -205,7 +215,9 @@ impl Pictures for Reader {
         let partial = layer.bbox.filter(|b| beyond(*b, "EPSG:4326", asked.site)).map(|_| Note::Partial);
         let missing = (result.missing.len() > result.nothing_there).then(|| Note::PartMissing { why: tr("de leverancier antwoordde twee keer niet goed.", "the supplier failed to answer properly twice.").into() });
         let notes = gaps.into_iter().chain(partial).chain(missing).collect();
-        Ok(Pictured { images: vec![result.image], legends: names.iter().filter_map(|n| legend(&xml, n, &caps)).collect(), notes })
+        let styles = caps.styles.split(',').chain(std::iter::repeat(""));
+        let legends = names.iter().zip(styles).filter_map(|(n, style)| legend(&xml, n, style.trim(), &caps)).collect();
+        Ok(Pictured { images: vec![result.image], legends, notes })
     }
 }
 

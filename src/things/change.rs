@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::{json, Value as Json};
 use uuid::Uuid;
 
+use super::body;
 use super::journal::{self, Cause, Change, Journal, Listed, Patch, ThingChange};
 use super::kinds::{with_unit, Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
@@ -321,12 +322,15 @@ fn adopted_says(adopted: &[(&'static str, Uuid)]) -> String {
     format!("{}: {}", tr("Eerst opgenomen als nieuw object", "First taken in as a new object"), each.join(", "))
 }
 
-fn went_with_copy(d: &Drawing, from: Uuid, placed: &views::plan::Placed) -> Vec<Handle> {
-    let theirs: Vec<&EntityType> = match d.thing(&from) {
-        Ok(o) => o.views.iter().filter_map(|h| d.entity(h)).collect(),
-        Err(_) => d.doc.entities().filter(|e| crate::identity::view_of(e).is_some_and(|(of, _)| of == from)).collect(),
+fn standing_on_the_copy(d: &Drawing, from: Uuid, placed: &views::plan::Placed) -> Vec<Handle> {
+    let original = d.thing(&from).ok();
+    let its_place = original.and_then(|o| super::behind::placed(o.parts.iter().filter_map(|p| d.entity(&p.handle))));
+    let theirs: Vec<&EntityType> = match original {
+        Some(o) => o.views.iter().filter_map(|h| d.entity(h)).collect(),
+        None => d.doc.entities().filter(|e| crate::identity::view_of(e).is_some_and(|(of, _)| of == from)).collect(),
     };
-    theirs.into_iter().filter(|e| plan_view(e) && views::plan::went_with(e, placed)).map(|e| e.common().handle).collect()
+    let stands_on = |e: &EntityType, placed: &views::plan::Placed| views::plan::stands_on(e, placed, views::plan::anchor(placed));
+    theirs.into_iter().filter(|e| plan_view(e) && stands_on(e, placed) && !its_place.as_ref().is_some_and(|its| stands_on(e, its))).map(|e| e.common().handle).collect()
 }
 
 fn plan_view(e: &EntityType) -> bool {
@@ -387,14 +391,16 @@ fn rewrite(d: &Drawing, t: &Thing, change: impl FnOnce(&mut Record, &Kind) -> Re
             match views::plan::placed_of(&drawn).filter(|_| !frozen) {
                 Some(placed) => {
                     let mut removes: Vec<Handle> = t.views.iter().filter_map(|h| d.entity(h)).filter(|e| plan_view(e)).map(|e| e.common().handle).collect();
-                    removes.extend(went_with_copy(d, from, &placed));
+                    removes.extend(standing_on_the_copy(d, from, &placed));
                     let replaced = removes.iter().filter_map(|h| d.doc.get_entity(*h)).find(|e| crate::identity::marks_of(e).is_some_and(|m| !m.hand));
-                    let mut fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, &|n| r.value(&kind, n));
+                    let mut fresh = views::plan::views(&kind, &looks, t.id, plan, status, &placed, None, &|n| r.value(&kind, n));
                     for (label, before) in fresh.iter_mut().map(|v| &mut v.entity).filter(|e| crate::identity::marks_of(e).is_some()).zip(replaced) {
                         *label = views::spots::lowered(label, views::spots::lines_below(before, label));
                     }
                     layers.extend(fresh.iter().map(|v| v.layer.clone()));
-                    (Vec::new(), fresh.into_iter().map(|v| v.entity).collect(), removes)
+                    let models: Vec<EntityType> = removes.iter().filter_map(|h| d.doc.get_entity(*h)).filter(|e| body::is_body(e) && !body::left_behind(e, &placed)).map(|e| views::plan::handed_over(e, t.id, &placed)).collect();
+                    removes.retain(|h| !models.iter().any(|e| e.common().handle == *h));
+                    (models, fresh.into_iter().map(|v| v.entity).collect(), removes)
                 }
                 None => (Vec::new(), Vec::new(), Vec::new()),
             }
@@ -980,7 +986,7 @@ fn let_go(d: &Drawing, t: &Thing) -> Write {
         base_rev = 0;
         let drawn: Vec<(u32, Option<shape::Ring>, EntityType)> = t.parts.iter().filter_map(|p| d.entity(&p.handle).map(|e| (p.part, p.ring, e.clone()))).collect();
         if let Some(placed) = views::plan::placed_of(&drawn) {
-            removes.extend(went_with_copy(d, from, &placed));
+            removes.extend(standing_on_the_copy(d, from, &placed));
         }
     }
     let entities = t

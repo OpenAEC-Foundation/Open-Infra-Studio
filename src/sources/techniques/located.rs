@@ -34,9 +34,13 @@ impl Locator {
                 return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
             }
         }
-        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None });
+        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None, without: Vec::new() });
         let origin = form.tiles.as_ref().and_then(|t| t.origin).unwrap_or_default();
         Ok(Some(Locator::Pattern { template: url.clone(), otherwise, span, origin, index, is_wanted }))
+    }
+
+    pub fn not_listed(&self) -> Vec<String> {
+        if let Locator::Pattern { index: Some(index), .. } = self { index.without.clone() } else { Vec::new() }
     }
 
     pub fn places(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<Found>, Fault> {
@@ -57,10 +61,12 @@ impl Locator {
                 let mut places = Vec::new();
                 for j in rows {
                     for i in columns.clone() {
-                        let filled = |template: &str| fill(template, x0 + i as f64 * span, y0 + j as f64 * span, span);
+                        let (west, south) = (x0 + i as f64 * span, y0 + j as f64 * span);
+                        let filled = |template: &str| fill(template, west, south, span);
+                        let here = |url: String, otherwise| Found::at(url, otherwise).filling([west, south, west + span, south + span]);
                         match index {
-                            Some(index) => places.extend(index.find(server, &filled(template), *is_wanted)?.into_iter().map(|url| Found::at(url, Vec::new()))),
-                            None => places.push(Found::at(filled(template), otherwise.iter().map(|(name, other)| (name.clone(), filled(other))).collect())),
+                            Some(index) => places.extend(index.find(server, &filled(template), *is_wanted)?.into_iter().map(|url| here(url, Vec::new()))),
+                            None => places.push(here(filled(template), otherwise.iter().map(|(name, other)| (name.clone(), filled(other))).collect())),
                         }
                     }
                 }
@@ -73,6 +79,7 @@ impl Locator {
 pub struct Index {
     url: String,
     names: Option<Vec<String>>,
+    without: Vec<String>,
 }
 
 impl Index {
@@ -93,6 +100,9 @@ impl Index {
         let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
             .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
             .map(|n| format!("{folder}/{n}")).collect();
+        if found.is_empty() {
+            self.without.push(name.to_owned());
+        }
         found.reverse();
         Ok(found)
     }

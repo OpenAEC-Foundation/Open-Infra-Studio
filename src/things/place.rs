@@ -537,10 +537,11 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
     let mut r = record_of(kind, thing, origin);
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
     layers.entry(built.layer.name.clone()).or_insert(built.layer);
+    let body = thing.body.as_ref().map(|body| body.placed(&to, setting.unit_factor)).transpose()?;
     let views = if setting.plan_view.1 {
         Vec::new()
     } else {
-        plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, &|n| r.value(kind, n))
+        plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, body.as_ref(), &|n| r.value(kind, n))
             .into_iter()
             .map(|d| {
                 layers.entry(d.layer.name.clone()).or_insert(d.layer);
@@ -597,6 +598,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
         let fetched = Instant::now();
         let fetch_request = || fetch::Request { form: &request.form, layer, together: &together, area: request.area.clone(), key: None, most: None, large: request.large, cancelled, progress };
+        let file_modified = own_file::selected(&request.form).as_ref().and_then(own_file::modified);
         let mut delivery = fetch::fetch(fetch_request())?;
         *timings.entry("fetch_ms").or_default() += fetched.elapsed().as_millis() as u64;
         if cancelled() {
@@ -620,6 +622,18 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         if let Some(both) = delivery.two_shapes() {
             report["two_shapes"] = json!(both);
+        }
+        if let Some(twice) = delivery.told_twice() {
+            report["told_twice"] = json!(twice);
+        }
+        if let Some(disagree) = delivery.heights_disagree() {
+            report["heights_disagree"] = json!(disagree);
+        }
+        if let Some(missing) = delivery.not_listed() {
+            report["not_listed"] = json!(missing);
+        }
+        if let Some(filed) = delivery.filed_in_one_square() {
+            report["filed_in_one_square"] = json!(filed);
         }
         if let Some(earlier) = delivery.earlier_companion() {
             report["earlier_companion"] = json!(earlier);
@@ -823,6 +837,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             updated: delivery.updated.clone().unwrap_or_default(),
             said: originals::Said::of(request.form.meaning(layer)),
             layer: layer.to_string(),
+            file_modified,
             project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
         deliveries.push(Delivered { delivery: id, header, things, report });
@@ -1259,7 +1274,7 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     let without_area = || layers().flat_map(|l| l["without_area"].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
+    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {

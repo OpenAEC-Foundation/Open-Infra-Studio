@@ -11,6 +11,7 @@ use crate::datum::Datum;
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
+use crate::things::body::Model;
 use crate::things::datums::{self, Converted, Place};
 use crate::things::ground::{self, level_of, rise, Foot, Ground, Lacking, Level, Under};
 use crate::things::kinds::{Base, Footprint, Kind, Kinds, Plan, Quantity, Section};
@@ -113,6 +114,10 @@ impl Cut {
 
     pub fn length(&self) -> f64 {
         *self.starts.last().unwrap_or(&0.0)
+    }
+
+    fn through(&self, model: &Model) -> Vec<Vec<XY>> {
+        self.segments().filter(|(.., len)| *len > 0.0).flat_map(|(a, b, start, _)| model.cut(a, b).into_iter().map(move |line| line.into_iter().map(|[d, z]| [start + d, z]).collect())).collect()
     }
 
     fn at(&self, d: f64) -> XY {
@@ -389,6 +394,36 @@ fn point_vertical<'a>(shown: &'a Shown, kind: &'a Kind, cut: Vertical, frame: &F
     let item = Item { shown, kind, at: d, marks, label: Some(([d, peak], words, true)), hatch: Vec::new(), measured: json!({"d": d, "base": base, "top": peak, "height": height, "crown": crown_size, "on_ground": on_ground, "spans": spans, "projected": projected}), on_ground };
     let note = (crown.is_some() && crown_size.is_none()).then(|| Listed { shown, kind, at: d, reason: frame.missing(&kind.property_name(crown.map_or("", String::as_str), l.language), &Level::Unknown), drawn: true });
     (Some(item), note)
+}
+
+impl Frame {
+    fn can_cut(&self, shown: &Shown) -> bool {
+        self.datum.is_some() && shown.model.as_ref().is_some_and(|m| m.datum == self.datum)
+    }
+}
+
+fn modelled<'a>(shown: &'a Shown, kind: &'a Kind, spans: &[(f64, f64)], frame: &Frame, line: &Cut) -> Outcome<'a> {
+    let metres = frame.looks.unit_factor;
+    let cut: Vec<Vec<XY>> = shown.model.iter().flat_map(|model| line.through(model)).map(|l| l.into_iter().map(|[d, z]| [d, z / metres]).collect()).collect();
+    let (mut marks, mut hatch) = (Vec::new(), Vec::new());
+    for mut outline in cut.iter().cloned() {
+        let closes = outline.len() > 3 && distance(outline[0], outline[outline.len() - 1]) < 1e-3;
+        if closes {
+            outline.pop();
+            hatch.push(outline.clone());
+        }
+        marks.push(if closes { Mark::Closed(outline) } else { Mark::Line(outline) });
+    }
+    let zs = || cut.iter().flatten().map(|p| p[1]);
+    let (base, peak) = (zs().fold(f64::INFINITY, f64::min), zs().fold(f64::NEG_INFINITY, f64::max));
+    let at = spans[0].0;
+    if marks.is_empty() {
+        return (None, Some(Listed { shown, kind, at, reason: frame.looks.words("het model in 3D raakt de snijlijn niet", "the 3D model does not meet the section line").into(), drawn: false }));
+    }
+    let middle = spans.iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map_or(at, |(a, b)| (a + b) / 2.0);
+    let label = Some(([middle, peak], frame.level_text(peak), false));
+    let measured = json!({"spans": spans, "base": base, "top": peak, "model": true, "on_ground": false});
+    (Some(Item { shown, kind, at, marks, label, hatch, measured, on_ground: false }), None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -796,7 +831,8 @@ fn facts(hits: &[Hit], ground: u64) -> u64 {
             (Reached::Crossing(c) | Reached::Mark(Reach::Crossing(c)), _) => format!("{:.3} {:.6}", c.d, c.along),
             _ => String::new(),
         };
-        format!("{} {} {} {place}", shown.id, kind.id(), shown.record.rev)
+        let model = shown.model.as_ref().map(|m| format!(" {}", m.triangles.len())).unwrap_or_default();
+        format!("{} {} {} {place}{model}", shown.id, kind.id(), shown.record.rev)
     })).wrapping_add(ground)
 }
 
@@ -818,10 +854,9 @@ pub(crate) fn met<'a>(view: &Stored, shown: impl IntoIterator<Item = &'a Shown>,
 fn datums_of<'a>(of: impl Iterator<Item = (&'a Shown, &'a Kind)>) -> BTreeMap<Datum, usize> {
     let mut datums = BTreeMap::new();
     for (s, kind) in of {
-        for name in kind.section.iter().flat_map(|section| elevations(section, kind)) {
-            if let Some(d) = datum_of(&s.record, kind, &name) {
-                *datums.entry(d).or_default() += 1;
-            }
+        let named = kind.section.iter().flat_map(|section| elevations(section, kind)).filter_map(|name| datum_of(&s.record, kind, &name));
+        for d in named.chain(s.model.as_ref().and_then(|model| model.datum)) {
+            *datums.entry(d).or_default() += 1;
         }
     }
     datums
@@ -832,10 +867,11 @@ fn most_used(datums: &BTreeMap<Datum, usize>) -> Option<Datum> {
 }
 
 impl Frame {
-    fn seen<'a>(&self, hit: Hit<'a>, ground: Option<&Ground>, open: f64) -> Outcome<'a> {
+    fn seen<'a>(&self, line: &Cut, hit: Hit<'a>, ground: Option<&Ground>, open: f64) -> Outcome<'a> {
         let Hit { shown, kind, section, reached } = hit;
         match (section, reached) {
             (Section::PointVertical { top, bottom, crown, base, .. }, Reached::Point(cut)) => point_vertical(shown, kind, cut, self, top, bottom.as_ref(), crown.as_ref(), *base, ground),
+            (Section::AreaExtrusion { .. }, Reached::Spans(spans)) if self.can_cut(shown) => modelled(shown, kind, &spans, self, line),
             (Section::AreaExtrusion { bottom, top, base }, Reached::Spans(spans)) => area_extrusion(shown, kind, &spans, self, bottom, top, open, *base, ground),
             (Section::LineCircle { invert, cover, base, .. }, Reached::Crossing(c)) => line_circle(shown, kind, &c, self, invert.as_ref(), cover.as_ref(), *base, ground),
             (Section::LineBox { bottom, top, height, width, base }, Reached::Crossing(c)) => line_box(shown, kind, &c, self, bottom, top, height.as_ref(), width.as_ref(), *base, ground),
@@ -869,7 +905,7 @@ pub fn cut(view: Uuid, spec: &Spec, shown: &[Shown], kinds: &Kinds, looks: Looks
     let mut items: Vec<Item> = Vec::new();
     let mut listed: Vec<Listed> = Vec::new();
     for hit in hits {
-        let (item, note) = frame.seen(hit, ground, open);
+        let (item, note) = frame.seen(&line, hit, ground, open);
         items.extend(item);
         listed.extend(note);
     }
@@ -1101,7 +1137,7 @@ impl Tracer<'_> {
                 untraced.push(self.untraced(shown, kind, at, self.looks.words("het maaiveld in de tekening noemt geen peil", "the ground in the drawing names no height datum").to_string()));
                 continue;
             }
-            let (item, note) = frame.seen(hit, self.ground, open);
+            let (item, note) = frame.seen(&line, hit, self.ground, open);
             if let Some(n) = note.filter(|n| !n.drawn) {
                 untraced.push(self.untraced(shown, kind, n.at, n.reason));
             }

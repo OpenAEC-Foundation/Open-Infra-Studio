@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
+use crate::datum::Datum;
 use crate::gis::crs::{self, Accuracy, Placement, Transformer};
 use crate::gis::secret::Secret;
 use crate::gis::{downloads, globe, http, vector};
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
 use crate::sources::{heights, image, meaning, near, own_file, store, techniques};
 use crate::things::kinds::Shape;
@@ -201,9 +202,19 @@ pub enum Note {
         nameless: u64,
     },
     TwoShapes { objects: Vec<String> },
+    ToldTwice { objects: Vec<ToldTwice> },
+    NotListed { files: Vec<String> },
+    HeightsDisagree { form: String, file: String },
+    FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
     SheetOrder { says: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ToldTwice {
+    pub number: String,
+    pub taken_from: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -323,6 +334,49 @@ impl Delivery {
                 objects.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})")))),
             _ => None,
         })
+    }
+
+    pub fn told_twice(&self) -> Option<String> {
+        let objects = self.notes.iter().find_map(|note| if let Note::ToldTwice { objects } = note { Some(objects) } else { None })?;
+        let named: Vec<String> = objects.iter().map(|told| format!("{} ({})", told.number.replace('\u{1f}', "/"), told.taken_from)).collect();
+        Some(format!("{} {}.",
+            tr("De leverancier levert hetzelfde object in twee bestanden, niet precies gelijk. Geplaatst is dat uit het bestand dat op naam het eerst komt:", "The supplier delivers the same object in two files, not quite alike. Placed is the one from the file that comes first by name:"),
+            meaning::some_of(&named, named.len())))
+    }
+
+    pub fn heights_disagree(&self) -> Option<String> {
+        let (form, file) = self.notes.iter().find_map(|note| if let Note::HeightsDisagree { form, file } = note { Some((form, file)) } else { None })?;
+        let called = |code: &str| {
+            let name = crs::known(code).map_or_else(|| code.to_owned(), |known| format!("{} ({})", known.name, known.code));
+            if crs::is_above_the_ellipsoid(code) { format!("{name}, {}", tr("boven de ellipsoïde", "above the ellipsoid")) } else { name }
+        };
+        Some(tr_format!(
+            "Volgens het formulier staan de hoogten in {}, volgens het bestand in {}. Een van de twee klopt niet. De hoogten zijn niet omgerekend en staan in de tekening zoals het formulier ze noemt.",
+            "The form says the heights are in {}, the file says {}. One of the two is wrong. The heights were not converted and stand in the drawing as the form names them.",
+            called(form), called(file)
+        ))
+    }
+
+    pub fn not_listed(&self) -> Option<String> {
+        let files = self.notes.iter().find_map(|note| if let Note::NotListed { files } = note { Some(files) } else { None })?;
+        Some(format!("{} {}.",
+            tr("Een deel van dit gebied ligt in een vierkant dat niet in de index van de leverancier staat; wat daar staat, ontbreekt:", "Part of this area lies in a square that the supplier's index does not list; what stands there is missing:"),
+            meaning::some_of(files, files.len())))
+    }
+
+    pub fn filed_in_one_square(&self) -> Option<String> {
+        const NAMED: usize = 3;
+        let (looked_metres, absent, too_many) = self.notes.iter().find_map(|note| match note {
+            Note::FiledInOneSquare { looked_metres, absent, too_many } => Some((looked_metres.round(), absent, *too_many)),
+            _ => None,
+        })?;
+        if too_many {
+            return Some(tr("De leverancier zet elk object in één vierkant. Voor de vierkanten ernaast is dit gebied te groot; aan de rand kunnen objecten ontbreken die daar staan.", "The supplier files each object in one square. This area is too large to read the squares beside it as well; at the edge, objects filed there can be missing.").to_owned());
+        }
+        let looked = tr_format!("De leverancier zet elk object in één vierkant. De vierkanten tot {looked_metres} m om het gebied zijn meegelezen; een object dat vanuit een vierkant verderop tot hier reikt, kan ontbreken.", "The supplier files each object in one square. The squares up to {looked_metres} m around the area were read too; an object that reaches here from a square further away can be missing.");
+        let named = absent.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+        let more = absent.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})"));
+        Some(if absent.is_empty() { looked } else { format!("{looked} {} {named}{more}.", tr("Hier ernaast heeft de leverancier geen bestand:", "Beside the area the supplier has no file:")) })
     }
 
     pub fn sheet_order(&self) -> Option<&str> {
@@ -1050,8 +1104,18 @@ impl<'a> Server<'a> {
     }
 
     pub fn number_of(&self, feature: &Json) -> Option<String> {
-        let parts: Option<Vec<String>> = self.numbered_by().iter().map(|f| meaning::text(&feature["properties"][f])).collect();
+        let value = |field: &String| meaning::text(if field == form::OWN_ID { &feature["id"] } else { &feature["properties"][field] });
+        let parts: Option<Vec<String>> = self.numbered_by().iter().map(value).collect();
         parts.filter(|parts| !parts.is_empty()).map(|parts| parts.join("\u{1f}"))
+    }
+
+    pub fn height_systems(&self) -> BTreeSet<String> {
+        let stated = self.form.meaning(&self.layer.name).into_iter().flat_map(|meaning| meaning.properties.values()).filter_map(|property| property.datum.as_deref());
+        stated.filter_map(|datum| Datum::written(datum)?.code()).map(|code| format!("EPSG:{code}")).collect()
+    }
+
+    pub fn numbers_by_own_id(&self) -> bool {
+        self.numbered_by().iter().any(|field| field == form::OWN_ID)
     }
 
     fn known_as(&self, feature: &Json) -> String {
@@ -1073,7 +1137,7 @@ impl<'a> Server<'a> {
         let unused = [
             ("delivery", form.delivery != form::Delivery::Objects),
             ("layers[].asset", !self.layer.asset.is_empty()),
-            ("tiles", form.tiles.is_some() && !form.names_come_from_a_list()),
+            ("tiles", form.tiles.is_some() && !form.names_come_from_a_list() && !form.is_a_grid_of_files()),
             ("catalogue", form.catalogue.is_some() && form.technique != "parquet"),
             ("find", !form.find.is_empty() && form.technique != "file"),
             ("encoding", form.encoding.is_some()),
@@ -1778,7 +1842,8 @@ impl Run<'_> {
         };
         let (first, id) = (known.at, known.called.clone());
         let held = &mut self.features[first];
-        if *held == feature && !self.crowded.contains(&number) {
+        let rounded_anew = known.answer != self.answers && crate::sources::city::is_the_same_but_for_rounding(held, &feature);
+        if (*held == feature || rounded_anew) && !self.crowded.contains(&number) {
             known.answer = self.answers;
             self.duplicates += 1;
             return id;
