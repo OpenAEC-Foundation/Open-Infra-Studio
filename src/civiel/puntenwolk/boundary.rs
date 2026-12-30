@@ -43,8 +43,9 @@ fn invalid() -> String {
 
 impl Boundary {
     pub fn new(mut ring: Vec<XY>, margin: f64, units: f64) -> Result<Self, String> {
-        ring.dedup();
-        if ring.first() == ring.last() {
+        let close = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.001 * units;
+        ring.dedup_by(|a, b| close(*a, *b));
+        while ring.len() > 1 && close(ring[0], ring[ring.len() - 1]) {
             ring.pop();
         }
         let area = area_centroid(&ring).0.abs();
@@ -176,11 +177,13 @@ fn clip([a, b]: [XY; 2], face: [P3; 3], precision: f64) -> Option<[P3; 2]> {
         let (p, q, r) = (face[i], face[(i + 1) % 3], face[(i + 2) % 3]);
         let (p, q) = if p < q { (p, q) } else { (q, p) };
         let sign = cross(xy(p), xy(q), xy(r)).signum();
+        let length = (p[0] - q[0]).hypot(p[1] - q[1]);
+        let eps = precision * length;
         let (u, v) = (sign * cross(xy(p), xy(q), a), sign * cross(xy(p), xy(q), b));
-        if u <= 0.0 && v <= 0.0 {
+        if u <= eps && v <= eps {
             return None;
         }
-        if u > 0.0 && v > 0.0 {
+        if u >= -eps && v >= -eps {
             continue;
         }
         let t = u / (u - v);
@@ -189,7 +192,6 @@ fn clip([a, b]: [XY; 2], face: [P3; 3], precision: f64) -> Option<[P3; 2]> {
             range[j] = t;
             let (s, e) = (cross(a, b, xy(p)), cross(a, b, xy(q)));
             let f = (s / (s - e)).clamp(0.0, 1.0);
-            let length = (p[0] - q[0]).hypot(p[1] - q[1]);
             ends[j] = if f * length <= precision {
                 p
             } else if (1.0 - f) * length <= precision {
