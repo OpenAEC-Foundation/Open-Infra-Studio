@@ -2,7 +2,7 @@ use spade::{ConstrainedDelaunayTriangulation, HasPosition, Point2, Triangulation
 
 use super::terrein::{area_centroid, Plane, Tin, VertexJoin};
 use super::{bounds, tr, P3, XY};
-use crate::gis::vector::{segment_distance, Rect};
+use crate::gis::vector::{inside, segment_distance, Rect};
 
 pub(super) struct Boundary {
     ring: Vec<XY>,
@@ -38,18 +38,18 @@ fn cross(a: XY, b: XY, p: XY) -> f64 {
 }
 
 fn invalid() -> String {
-    tr("GEBIED: kies een gesloten omtrek die zichzelf niet snijdt", "GEBIED: choose a closed outline that does not cross itself").into()
+    tr("GEBIED: kies een gesloten omtrek met een oppervlakte", "GEBIED: choose a closed outline that encloses an area").into()
 }
 
 impl Boundary {
-    pub fn new(mut ring: Vec<XY>, margin: f64, units: f64) -> Result<Self, String> {
+    pub fn new(mut ring: Vec<XY>, margin: f64, units: f64, coordinates: impl Fn(XY) -> XY) -> Result<Self, String> {
         let close = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.001 * units;
         ring.dedup_by(|a, b| close(*a, *b));
         while ring.len() > 1 && close(ring[0], ring[ring.len() - 1]) {
             ring.pop();
         }
         let area = area_centroid(&ring).0.abs();
-        if !area.is_finite() || area == 0.0 {
+        if !area.is_finite() || ring.len() < 3 {
             return Err(invalid());
         }
         let [_, bottom, _, top] = bounds(&ring);
@@ -64,13 +64,23 @@ impl Boundary {
                 if j + 1 == i || (i + 1) % n == j {
                     continue;
                 }
-                if cross(a, b, c) * cross(a, b, d) <= 0.0 && cross(c, d, a) * cross(c, d, b) <= 0.0 {
-                    return Err(invalid());
+                let (s, t) = (cross(a, b, c), cross(a, b, d));
+                if s * t <= 0.0 && cross(c, d, a) * cross(c, d, b) <= 0.0 {
+                    let at = if s == t {
+                        [c, d].into_iter().find(|&p| inside(p, rect)).unwrap_or(a)
+                    } else {
+                        [0, 1].map(|k| c[k] + s / (s - t) * (d[k] - c[k]))
+                    };
+                    let [x, y] = coordinates(at);
+                    return Err(trf!("GEBIED: de omtrek kruist of raakt zichzelf bij {:.3}, {:.3}", "GEBIED: the outline crosses or touches itself near {:.3}, {:.3}", x, y));
                 }
             }
             for row in outline.row(rect[1])..=outline.row(rect[3]) {
                 outline.rows[row].push(i);
             }
+        }
+        if area == 0.0 {
+            return Err(invalid());
         }
         Ok(outline)
     }
@@ -171,7 +181,8 @@ fn centre([a, b, c]: [P3; 3]) -> P3 {
 
 fn clip([a, b]: [XY; 2], face: [P3; 3], precision: f64) -> Option<[P3; 2]> {
     let plane = Plane::of(face);
-    let mut ends = [[a[0], a[1], plane.z(a)], [b[0], b[1], plane.z(b)]];
+    let corners = [[a[0], a[1], plane.z(a)], [b[0], b[1], plane.z(b)]];
+    let mut ends = corners;
     let mut range = [0.0, 1.0];
     for i in 0..3 {
         let (p, q, r) = (face[i], face[(i + 1) % 3], face[(i + 2) % 3]);
@@ -180,8 +191,15 @@ fn clip([a, b]: [XY; 2], face: [P3; 3], precision: f64) -> Option<[P3; 2]> {
         let length = (p[0] - q[0]).hypot(p[1] - q[1]);
         let eps = precision * length;
         let (u, v) = (sign * cross(xy(p), xy(q), a), sign * cross(xy(p), xy(q), b));
-        if u <= eps && v <= eps {
+        if u < -eps && v < -eps {
             return None;
+        }
+        if u <= eps && v <= eps {
+            let mut touching = corners.into_iter().filter(|&corner| {
+                xy(corner) != xy(p) && xy(corner) != xy(q) && segment_distance(xy(corner), xy(p), xy(q)) <= precision
+            });
+            let first = touching.next()?;
+            return Some([first, touching.next().unwrap_or(first)]);
         }
         if u >= -eps && v >= -eps {
             continue;

@@ -516,7 +516,8 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
         None => v.cel,
     };
     let margin = v.gat.max(3.0 * cel) * f;
-    let boundary = polygon.map(|ring| Boundary::new(ring, margin, f)).transpose()?;
+    let coordinates = |p| if v.gebied.is_some() { ctx.from_drawing(p) } else { p };
+    let boundary = polygon.map(|ring| Boundary::new(ring, margin, f, coordinates)).transpose()?;
     let read_rect = match (rect, &boundary) {
         (Some([x, y, u, v]), Some(_)) => Some([x - margin, y - margin, u + margin, v + margin]),
         _ => rect,
