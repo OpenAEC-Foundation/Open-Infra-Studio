@@ -235,7 +235,9 @@ Write θ = sign(D)·α.
   F = Σ [(c'·b + max(0, W + V − u·b)·tan φ') / m_θ] / |D|,  m_θ = cos θ + sin θ·tan φ'/F
 
   It is solved by iteration from the Fellenius value until |ΔF| < 10⁻⁷. A
-  circle with m_θ < 0.2 at either edge of any slice is rejected, after Whitman, R.V. &
+  circle is rejected if m_θ < 0.2 at a slice edge where the base slopes
+  against the sliding direction, on the toe side of the arc. On that side
+  the two terms in m_θ can cancel. See Whitman, R.V. &
   Bailey, W.A. 1967, "Use of computers for slope stability analysis",
   *J. Soil Mech. Found. Div.* ASCE 93(SM4), 475–498.
 
@@ -288,8 +290,9 @@ the water farther leaves the factor unchanged.
 The calculation puts slice edges at changes of ground slope, the edges of
 a surcharge, shorelines, bends in the water line and changes in the soil
 column. It also splits the slip arc where it crosses a soil layer boundary
-or the water line. A thin band of weak clay at the base of a slice can
-then contribute its own strength even when it occupies a very short arc.
+or the water line. A band of weak clay at least 0.2 m thick can then
+contribute its own strength even when it occupies a very short arc.
+Thinner layers are merged with a neighbour before the search.
 
 Each remaining arc is divided into equal angles, each at most one fiftieth
 of the angle of the full slip arc. This gives at least 50 slices and

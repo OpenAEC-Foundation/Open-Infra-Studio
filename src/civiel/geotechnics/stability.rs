@@ -497,9 +497,8 @@ pub fn factor(cut: &Cut, method: Method) -> Option<(f64, f64)> {
                     let a = dir * s.alpha.to_radians();
                     let t = s.phi.to_radians().tan();
                     let sin = a.sin();
-                    let half = s.b / (2.0 * cut.radius);
-                    let edge = |x: f64| (1.0 - x * x).max(0.0).sqrt() + x * t / f;
-                    if edge(sin - half).min(edge(sin + half)) < 0.2 {
+                    let toe = sin - s.b / (2.0 * cut.radius);
+                    if toe < 0.0 && (1.0 - toe * toe).max(0.0).sqrt() + toe * t / f < 0.2 {
                         return None;
                     }
                     let m = a.cos() + sin * t / f;
