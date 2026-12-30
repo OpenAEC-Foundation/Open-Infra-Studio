@@ -117,7 +117,9 @@ impl Column<'_> {
             _ => false,
         };
         let full = matched == groups.len() || compound;
-        let level_hint = quantity == Some(Quantity::Elevation) && groups.len() > 1 && said.suggests(&groups[0]);
+        let level_hint = quantity == Some(Quantity::Elevation) && groups.len() > 1 && (said.suggests(&groups[0])
+            || groups[1].iter().any(|direction| joined.strip_prefix(direction)
+                .is_some_and(|rest| rest.len() >= 4 && "elevation".starts_with(rest))));
         let exact = joined == name.replace('_', "");
         let technical = matches!(joined.as_str(), "id" | "gid" | "objectid" | "fid" | "oid" | "globalid");
         let primary = matches!(&kind.section, Some(Section::Mark { level: Some(level), .. }) if level == name);
