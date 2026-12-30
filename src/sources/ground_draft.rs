@@ -148,7 +148,7 @@ fn asks(form: &mut Form, seen: &Seen, described: &Offered) {
     questions.push(question("properties.height", if is_cloud {
         tr("Welke woorden van de leverancier zeggen dat dit hoogtes van gemeten punten zijn? Zet ze in meaning.evidence[\"properties.height\"].", "Which words of the supplier say that these are heights of measured points? Put them in meaning.evidence[\"properties.height\"].")
     } else {
-        tr("Wat voor hoogtes zijn dit: de grond zelf, of de bovenkant van gebouwen en bomen? Zet de woorden van de leverancier in meaning.evidence[\"properties.height\"], en meaning.model op terrain of surface met hetzelfde bewijs bij model.", "What are these heights: the ground itself, or the top of buildings and trees? Put the supplier's words in meaning.evidence[\"properties.height\"], and meaning.model to terrain or surface with the same evidence at model.")
+        tr("Wat voor hoogtes zijn dit: de grond zelf, of de bovenkant van gebouwen en bomen? Zet de woorden van de leverancier in meaning.evidence[\"properties.height\"], en meaning.model op ground of surface met hetzelfde bewijs bij model.", "What are these heights: the ground itself, or the top of buildings and trees? Put the supplier's words in meaning.evidence[\"properties.height\"], and set meaning.model to ground or surface with the same evidence at model.")
     }, from_the_supplier(&["height", "elevation", "terrain", "surface", "hoogte", "höhe", "altitude"])));
     let sorted: Vec<&u8> = seen.classes.iter().filter(|number| ![0, 1].contains(*number)).collect();
     if is_cloud && !sorted.is_empty() {

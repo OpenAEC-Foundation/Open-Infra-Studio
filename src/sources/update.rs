@@ -389,7 +389,10 @@ pub fn compare(old: &[Supplied], new: &[Supplied], stable: bool, tolerance: f64)
         old_left.retain(|i| !joined_old.contains(i));
         new_left.retain(|j| !joined_new.contains(j));
     }
-    c.unmatched_new = new_left;
+    for &j in &new_left {
+        let contested = old_left.iter().any(|&i| same_kind(&old[i], &new[j]) && near(&old[i], &new[j]));
+        if contested { c.unmatched_new.push(j) } else { c.added.push(j) }
+    }
     c.unmatched_old = old_left;
     c.pairs.sort_by_key(|(i, ..)| *i);
     c
