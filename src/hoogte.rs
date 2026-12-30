@@ -1,4 +1,3 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use ocs_plugin_api::host::codec::{EntityType, Handle, Line, Vector3};
@@ -17,6 +16,9 @@ use crate::gis::terrain::{self, Model, Source, Station};
 use crate::gis::vector;
 use crate::lang::{self, tr, tr_format, DecimalMark};
 use crate::nlcs::{self, Element, LayerSpec};
+use crate::things::ground::GroundLine;
+use crate::things::views::make_way::{hold_as_a_group, tie_together};
+use crate::things::views::GUESSED;
 
 #[derive(Clone, Debug)]
 pub struct AhnOptions {
@@ -28,7 +30,7 @@ pub struct AhnOptions {
     pub contour_cell: f64,
     pub smooth: bool,
     pub step: f64,
-    pub exaggeration: f64,
+    pub exaggeration: Option<f64>,
     pub surface: bool,
     pub cloud: pointcloud::Options,
 }
@@ -44,7 +46,7 @@ impl Default for AhnOptions {
             contour_cell: 1.0,
             smooth: true,
             step: 1.0,
-            exaggeration: 10.0,
+            exaggeration: None,
             surface: false,
             cloud: pointcloud::Options::default(),
         }
@@ -140,11 +142,20 @@ impl Out {
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
+    fn clear_of_the_others(&mut self) -> Result<bool, String> {
+        let drawn: Vec<EntityType> = self.layers.iter().flat_map(|(_, drawn)| drawn).cloned().collect();
+        let aside = beside::clear_of_the_others(&[], &drawn)?;
+        if let Some(by) = aside {
+            self.layers.iter_mut().for_each(|(_, drawn)| *drawn = beside::moved(std::mem::take(drawn), by));
+        }
+        Ok(aside.is_some())
+    }
     fn as_a_profile(&mut self) -> usize {
         let of_the_profile = record(&[("rol", "profiel".into())]);
         let drawn: Vec<&mut EntityType> = self.layers.iter_mut().flat_map(|(_, drawn)| drawn).collect();
         let count = drawn.len();
         drawn.into_iter().for_each(|e| e.common_mut().extended_data.upsert_record(of_the_profile.clone()));
+        tie_together(self.layers.iter_mut().flat_map(|(_, drawn)| drawn), tr("lengteprofiel", "longitudinal profile"));
         count
     }
     fn write(self, label: &str, credit: &str) -> Result<Vec<Handle>, bridge::ImportError> {
@@ -154,7 +165,9 @@ impl Out {
                 ensure_layer(&spec);
                 all.extend(e);
             }
-            bridge::add_entities_handles(label, all)
+            let handles = bridge::add_entities_handles(label, all.clone())?;
+            hold_as_a_group(&all, &handles)?;
+            Ok(handles)
         })
         .map_err(|message| bridge::ImportError { message, left_output: true })
     }
@@ -345,10 +358,10 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     ) + &src.gaps_said(&grid))))
 }
 
-static PROFILES: AtomicUsize = AtomicUsize::new(0);
 const TEXT_MM: f64 = 2.5;
 const TITLE_MM: f64 = 3.5;
 const ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM: f64 = 5.0;
+const EXAGGERATIONS: [f64; 4] = [1.0, 2.0, 5.0, 10.0];
 
 fn letter(n: usize) -> String {
     let mut s = String::new();
@@ -361,6 +374,16 @@ fn letter(n: usize) -> String {
     s
 }
 
+fn free_letter() -> String {
+    let marked: Vec<String> = bridge::view().map(|doc| doc.entities().filter_map(far_end_of_a_cut).collect()).unwrap_or_default();
+    (0..).map(letter).find(|name| !marked.contains(name)).unwrap_or_default()
+}
+
+fn far_end_of_a_cut(e: &EntityType) -> Option<String> {
+    let EntityType::Text(text) = e else { return None };
+    text.value.trim().strip_suffix('\'').filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase())).map(str::to_string)
+}
+
 pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let f = target_factor()?;
     let src = Source::for_site(site, Model::Ground)?;
@@ -371,15 +394,15 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     progress(tr("Profiel tekenen…", "Drawing the profile…").into());
     let o = &opt.nlcs;
     let k = o.scale / 1000.0 * f;
-    let v = opt.exaggeration.max(1.0);
-    let name = letter(PROFILES.fetch_add(1, Ordering::Relaxed));
+    let name = free_letter();
     let zs: Vec<f64> = stations.iter().flat_map(|s| [s.ground, s.surface]).flatten().collect();
     let (zmin, zmax) = zs.iter().fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(*z), b.max(*z)));
+    let length = stations.last().map(|s| s.chainage).unwrap_or(0.0);
+    let v = opt.exaggeration.map_or_else(|| fitting_exaggeration(length, zmax - zmin), |v| v.max(1.0));
     let text_row = 4.0 * k / f;
     let hstep = nice_step(((zmax - zmin) / 6.0).max(text_row / v));
     let base = (zmin / hstep).floor() * hstep - hstep;
     let top = (zmax / hstep).ceil() * hstep + hstep;
-    let length = stations.last().map(|s| s.chainage).unwrap_or(0.0);
     let band_rows = if with_surface { 3 } else { 2 };
     let row = 14.0 * k;
     let band = band_rows as f64 * row;
@@ -388,7 +411,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         rows.push(format!("{} (m {})", tr("Oppervlak", "Surface"), top.datum()));
     }
     let longest = rows.iter().map(|title| title.chars().count()).max().unwrap_or(0) as f64;
-    let head = (2.0 + longest * TEXT_MM * crate::hoeveelheden::WIDTH_OF_A_LETTER + ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM).max(42.0) * k;
+    let head = (2.0 + longest * TEXT_MM * crate::hoeveelheden::LETTER_WIDTH + ROOM_FOR_A_NUMBER_ON_ITS_SIDE_MM).max(42.0) * k;
     let at = [at[0] + head, at[1]];
     let gx = |ch: f64| at[0] + ch * f;
     let gy = |z: f64| at[1] + band + (z - base) * v * f;
@@ -416,6 +439,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     };
 
     let (x0, x1, y0, y1) = (at[0] - head, gx(length), at[1], gy(top));
+    out.put(&frame, vec![emit::paper_under([x0, y0, x1, y1 + 11.5 * k], &frame.name)]);
     out.put(&frame, pl(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true, &frame));
     for r in 1..=band_rows {
         let y = y0 + r as f64 * row;
@@ -481,29 +505,20 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         }
         for (s, r) in values {
             let y = y0 + band - (r as f64 + 0.5) * row;
-            out.put(&frame_t, vec![txt([x - 1.0 * k, y], &s, TEXT_MM, rot, &frame_t, false)]);
+            out.put(&frame_t, vec![txt([x - (TEXT_MM / 2.0 + 0.6) * k, y], &s, TEXT_MM, rot, &frame_t, false)]);
         }
     }
-    let mut add_line = |pick: fn(&Station) -> Option<f64>, spec: &LayerSpec| {
-        let mut run: Vec<XY> = Vec::new();
-        let flush = |run: &mut Vec<XY>, out: &mut Out| {
-            if run.len() > 1 {
-                out.put(spec, emit::polylines(&[(std::mem::take(run), false)], &spec.name, k, None));
-            }
-            run.clear();
-        };
-        for s in &stations {
-            match pick(s) {
-                Some(z) => run.push([gx(s.chainage), gy(z)]),
-                None => flush(&mut run, &mut out),
-            }
-        }
-        flush(&mut run, &mut out);
-    };
-    add_line(|s| s.ground, &ground);
+    let along = |pick: fn(&Station) -> Option<f64>| GroundLine::through(stations.iter().map(|s| (s.chainage, pick(s))));
+    let on_paper = |runs: Vec<Vec<XY>>| -> Vec<(Vec<XY>, bool)> { runs.into_iter().map(|run| (run.into_iter().map(|[chainage, z]| [gx(chainage), gy(z)]).collect(), false)).collect() };
+    let GroundLine { measured, guessed } = along(|s| s.ground);
+    out.put(&ground, emit::polylines(&on_paper(measured), &ground.name, k, None));
     if with_surface {
-        add_line(|s| s.surface, &surface);
+        out.put(&surface, emit::polylines(&on_paper(along(|s| s.surface).measured), &surface.name, k, None));
     }
+    let has_a_gap = !guessed.is_empty();
+    let mut bridged = emit::polylines(&on_paper(guessed), &ground.name, k, None);
+    bridged.iter_mut().for_each(|e| e.common_mut().linetype = GUESSED.into());
+    out.put(&ground, bridged);
     let title = format!("{} {name} – {name}'", tr("Lengteprofiel", "Longitudinal profile"));
     out.put(&frame_t, vec![txt([x0, y1 + 9.0 * k], &title, TITLE_MM, 0.0, &frame_t, true)]);
     let sub = format!(
@@ -520,8 +535,11 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         tr("lengte", "length"),
         length
     );
-    out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub.with_decimal_mark(), TEXT_MM, 0.0, &frame_t, true)]);
+    let sub = sub.with_decimal_mark();
+    let sub = if has_a_gap { format!("{sub} · {}", GroundLine::dashed_says()) } else { sub };
+    out.put(&frame_t, vec![txt([x0, y1 + 4.0 * k], &sub, TEXT_MM, 0.0, &frame_t, true)]);
 
+    let aside = out.clear_of_the_others()?;
     let beside_the_map = out.as_a_profile();
     let d = record(&[("bron", src.label()), ("profiel", format!("{name}-{name}'")), ("lengte_m", format!("{length:.2}"))]);
     out.put(&section, emit::polylines(&[(route.to_vec(), false)], &section.name, k, Some(&d)));
@@ -535,6 +553,9 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     }
     let label = format!("{} {name}", tr("Lengteprofiel", "Longitudinal profile"));
     let n = bridge::with_import_undo(&label, || {
+        if has_a_gap {
+            bridge::ensure_linetype(GUESSED);
+        }
         let handles = out.write(&label, src.attribution()).map_err(String::from)?;
         beside::placed(Sheet::new(Shows::Profile(name.clone()), &handles[..beside_the_map]))?;
         Ok(handles.len())
@@ -550,6 +571,9 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         src.datum(),
         tr("elementen", "entities")
     );
+    if aside {
+        msg.push_str(&format!(" {}", beside::told_that_it_moved()));
+    }
     if let Some(caveat) = src.claim().caveat() {
         msg.push_str(&format!(" {}: {caveat}.", src.label()));
     }
@@ -557,6 +581,11 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
         msg.push_str(&format!(" {missing} {}", tr("stations zonder maaiveldhoogte (gebouwen, water).", "stations without a ground height (buildings, water).")));
     }
     Ok(with_notes(msg))
+}
+
+fn fitting_exaggeration(length: f64, relief: f64) -> f64 {
+    let wanted = length / 8.0;
+    EXAGGERATIONS.into_iter().find(|v| relief * v >= wanted).unwrap_or(EXAGGERATIONS[EXAGGERATIONS.len() - 1])
 }
 
 fn nice_step(v: f64) -> f64 {

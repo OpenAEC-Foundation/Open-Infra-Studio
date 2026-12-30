@@ -7,10 +7,11 @@ use super::{decimals_that_matter, matched, nothing_matches, Matched, Object, Obj
 use crate::beside::{self, FoundItsPlace, Sheet, Shows, Stood};
 use crate::bridge::{self, ImportRecord};
 use crate::coloured;
-use crate::hoeveelheden::{column_widths, drawn_table, Column, Line, ROW_MM};
+use crate::hoeveelheden::{above, drawn_table, table_size, Column, Line, TABLE_TEXT};
 use crate::lang::{tr, tr_format};
 use crate::nlcs::LayerSpec;
 use crate::quantity_table::{corner, look, pen};
+use crate::things::views::make_way::{hold_as_a_group, tie_together};
 
 const CLASSES: usize = 6;
 const UNKNOWN: (u8, u8, u8) = (150, 150, 150);
@@ -178,19 +179,20 @@ struct Placed {
 
 impl Drawn<'_> {
     fn placed(&self, doc: &CadDocument, stood: Option<(Stood, bool)>) -> Result<Placed, String> {
-        const ABOVE_MM: f64 = 8.0;
-        const SWATCHES_MM: f64 = 10.0;
         let k = scale();
+        let above = above(TABLE_TEXT) * k;
         let put_by_hand = stood.as_ref().filter(|(_, by_hand)| *by_hand).map(|(stood, _)| stood.corner);
         let free = || {
-            let size = [(column_widths(&self.columns, &self.lines).iter().sum::<f64>() + SWATCHES_MM) * k, ((self.lines.len() as f64 + 1.0) * ROW_MM + ABOVE_MM) * k];
-            let stood = stood.map(|(stood, _)| Stood { corner: [stood.corner[0], stood.corner[1] + ABOVE_MM * k], ..stood });
-            beside::free_spot(doc, size, unit_factor(), stood).map(|[x, y]| [x, y - ABOVE_MM * k])
+            let size = table_size(&self.title, &self.columns, &self.lines, TABLE_TEXT).map(|mm| mm * k);
+            let stood = stood.map(|(stood, _)| Stood { corner: [stood.corner[0], stood.corner[1] + above], ..stood });
+            beside::free_spot(doc, size, unit_factor(), stood).map(|[x, y]| [x, y - above])
         };
         let at = self.at.or(put_by_hand);
         let place = at.is_none();
         let at = at.or_else(free).ok_or(tr("geef AT=x,y: de tekening is leeg", "give AT=x,y: the drawing is empty"))?;
-        Ok(Placed { layers: drawn_table(&self.title, &self.columns, &self.lines, at, k, "XX"), place: if place { FoundItsPlace::at(at) } else { None } })
+        let mut layers = drawn_table(&self.title, &self.columns, &self.lines, at, k, TABLE_TEXT, "XX");
+        tie_together(layers.iter_mut().flat_map(|(_, drawn)| drawn), &self.title);
+        Ok(Placed { layers, place: if place { FoundItsPlace::at(at) } else { None } })
     }
 
     fn told(&self, place: Option<FoundItsPlace>, there: &[EntityType]) -> Told {
@@ -255,7 +257,8 @@ fn replace(doc: &CadDocument, label: &str, repaint: Repaint, is_former: impl Fn(
                     bridge::ensure_nlcs_layer(&spec);
                     entities.extend(drawn);
                 }
-                *handles = bridge::add_entities_handles(label, entities)?;
+                *handles = bridge::add_entities_handles(label, entities.clone())?;
+                hold_as_a_group(&entities, handles)?;
                 let there: Vec<EntityType> = bridge::entities(handles)?.into_iter().flatten().collect();
                 kept.push(Sheet::new((new.shows)(new.told(place, &there)), handles));
             }

@@ -1,5 +1,6 @@
 pub mod beneath;
 pub mod ifc;
+pub mod make_way;
 pub mod plan;
 pub mod quantity;
 pub mod section;
@@ -416,9 +417,10 @@ pub fn level(value: f64, language: &str) -> String {
 }
 
 pub const DISUSED: &str = "DISUSED";
+pub const GUESSED: &str = "GUESSED";
 
 pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
-    name.eq_ignore_ascii_case(DISUSED).then(|| vec![2.0, -1.5])
+    [DISUSED, GUESSED].iter().any(|known| name.eq_ignore_ascii_case(known)).then(|| vec![2.0, -1.5])
 }
 
 pub fn number_of(property: &Property, stored: f64, language: &str) -> String {

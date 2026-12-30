@@ -773,7 +773,7 @@ fn convert(doc: &CadDocument, site: &Site, unit_factor: f64, opt: &Options, elli
         if !opt.annotation && crate::nlcs::is_sheet_entity(&c.layer, &data) {
             continue;
         }
-        if !opt.annotation && profielkader::is_profile_graphics(e) {
+        if !opt.annotation && profielkader::is_profile_graphics(e) || crate::things::views::make_way::is_paper_under_a_table(e) {
             continue;
         }
         let g = match e {

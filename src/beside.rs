@@ -253,18 +253,67 @@ pub(crate) struct Stood {
     pub(crate) handles: HashSet<Handle>,
 }
 
+fn other_sheets(gone: &HashSet<Handle>) -> Vec<Rect> {
+    let stays = |sheet: &Sheet| !sheet.handles.iter().any(|handle| gone.contains(&Handle::from(*handle)));
+    sheets().iter().filter(|sheet| stays(sheet)).filter_map(|sheet| sheet.parts().ok()?.iter().filter_map(covered).reduce(around)).collect()
+}
+
+fn lands_on_something(now: Rect, before: Option<Rect>, sheets: &[Rect], map: Option<Rect>) -> bool {
+    const A_TOUCH: f64 = 1e-3;
+    let is_new = |there: Rect| shared(now, there) > before.map_or(0.0, |before| shared(before, there)) + A_TOUCH * shared(now, now);
+    let beside_the_map = map.filter(|map| 2.0 * shared(now, *map) < shared(now, now));
+    sheets.iter().copied().chain(beside_the_map).any(is_new)
+}
+
+pub(crate) fn clear_of_the_others(before: &[EntityType], now: &[EntityType]) -> Result<Option<XY>, String> {
+    let of = |parts: &[EntityType]| parts.iter().filter_map(covered).reduce(around);
+    let (stood, Some(now)) = (of(before), of(now)) else { return Ok(None) };
+    let unit_factor = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let gone: HashSet<Handle> = before.iter().map(|e| e.common().handle).collect();
+    let (sheets, map) = (other_sheets(&gone), bridge::site().map(|site| site.drawing_rect(unit_factor)));
+    if !lands_on_something(now, stood, &sheets, map) {
+        return Ok(None);
+    }
+    let drawing = bridge::view_once_free().ok_or_else(|| tr("de tekening is nu niet te lezen", "the drawing cannot be read right now").to_owned())?;
+    let drawn: Vec<Rect> = drawing.model_space_entities().filter(|e| !gone.contains(&e.common().handle)).filter_map(covered).collect();
+    let is_free = |spot: Rect| {
+        let on_the_map = map.is_some_and(|map| around(map, spot) == map);
+        !lands_on_something(spot, None, &sheets, map) && (on_the_map || !drawn.iter().any(|there| overlaps(spot, *there)))
+    };
+    let in_the_way: Vec<Rect> = sheets.iter().copied().chain(map).collect();
+    let size = [now[2] - now[0], now[3] - now[1]];
+    Ok(nearest_way_out(now, &in_the_way, SheetColumn::APART_MM * scale(unit_factor), is_free)
+        .or_else(|| nearest_free_spot(&drawing, size, unit_factor, &gone).map(|[left, top]| [left - now[0], top - now[3]])))
+}
+
+fn nearest_way_out(from: Rect, in_the_way: &[Rect], gap: f64, is_free: impl Fn(Rect) -> bool) -> Option<XY> {
+    let steps = |low: usize, high: usize| -> Vec<f64> {
+        in_the_way.iter().flat_map(|there| [there[high] + gap - from[low], there[low] - gap - from[high]]).chain([0.0]).collect()
+    };
+    let down = steps(1, 3);
+    let mut ways: Vec<XY> = steps(0, 2).into_iter().flat_map(|x| down.iter().map(move |y| [x, *y])).collect();
+    ways.sort_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+    ways.into_iter().find(|[x, y]| is_free([from[0] + x, from[1] + y, from[2] + x, from[3] + y]))
+}
+
+pub(crate) fn told_that_it_moved() -> &'static str {
+    tr("Op die plek stond al iets. Daarom staat het op de dichtstbijzijnde vrije plek.", "Something stood in that place already, so it was put in the nearest free place.")
+}
+
 pub(crate) fn free_spot(drawing: &CadDocument, size: XY, unit_factor: f64, stood: Option<Stood>) -> Option<XY> {
-    let column = SheetColumn::standing(unit_factor);
     let gone = stood.as_ref().map(|stood| stood.handles.clone()).unwrap_or_default();
     if let Some([x, y]) = stood.map(|stood| stood.corner) {
         let again = [x, y - size[1], x + size[0], y];
-        let others = sheets().iter().filter(|sheet| !sheet.handles.iter().any(|handle| gone.contains(&Handle::from(*handle)))).filter_map(|sheet| sheet.parts().ok()?.iter().filter_map(covered).reduce(around)).collect::<Vec<_>>();
-        if column.as_ref().is_none_or(|column| column.leaves_clear(again)) && !others.iter().any(|there| overlaps(again, *there)) {
+        if SheetColumn::standing(unit_factor).is_none_or(|column| column.leaves_clear(again)) && !other_sheets(&gone).iter().any(|there| overlaps(again, *there)) {
             return Some([x, y]);
         }
     }
+    nearest_free_spot(drawing, size, unit_factor, &gone)
+}
+
+fn nearest_free_spot(drawing: &CadDocument, size: XY, unit_factor: f64, gone: &HashSet<Handle>) -> Option<XY> {
     let there: Vec<&EntityType> = drawing.model_space_entities().filter(|e| !gone.contains(&e.common().handle)).collect();
-    let in_the_column = column.and_then(|column| {
+    let in_the_column = SheetColumn::standing(unit_factor).and_then(|column| {
         let taken: Vec<Rect> = there.iter().filter(|e| !crate::tekenblad::is_a_frame(e)).filter_map(|e| covered(e)).collect();
         column.free_spot(size, &taken)
     });
@@ -292,13 +341,17 @@ struct Move {
 #[derive(Default)]
 pub(crate) struct Way(Vec<Move>);
 
+pub(crate) fn moved(parts: impl IntoIterator<Item = EntityType>, by: XY) -> Vec<EntityType> {
+    parts.into_iter().map(|mut part| {
+        part.as_entity_mut().translate(Vector3::new(by[0], by[1], 0.0));
+        part
+    }).collect()
+}
+
 fn shift(moves: Vec<Move>, label: &str) -> Result<Vec<String>, String> {
     let names = moves.iter().map(|sheet| sheet.name.clone()).collect();
     let went: HashMap<u64, XY> = moves.iter().flat_map(|sheet| sheet.parts.iter().map(|e| (e.common().handle.value(), sheet.by))).collect();
-    let parts = moves.into_iter().flat_map(|Move { parts, by, .. }| parts.into_iter().map(move |mut part| {
-        part.as_entity_mut().translate(Vector3::new(by[0], by[1], 0.0));
-        part
-    })).collect();
+    let parts = moves.into_iter().flat_map(|Move { parts, by, .. }| moved(parts, by)).collect();
     bridge::entity_batches(parts, |batch| bridge::update_drawn(label, batch).map(drop))?;
     let (mut all, mut found_another_place) = (sheets(), false);
     for sheet in &mut all {

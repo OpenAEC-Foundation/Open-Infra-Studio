@@ -727,6 +727,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
         }
         let refreshed = bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })?;
         let taken_in = boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default();
+        crate::things::views::beneath::papers_stay_above_what_came_later();
         let layout = print_layout(label, [pw, ph], origin, k, rect)?;
         Ok((refreshed, taken_in, layout))
     })?;

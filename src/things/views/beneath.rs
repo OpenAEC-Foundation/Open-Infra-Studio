@@ -4,6 +4,7 @@ use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::DrawOrderPlacement;
 
+use super::make_way::{is_drawn_with, is_paper_under_a_table};
 use super::View;
 use crate::{bridge, identity};
 
@@ -65,6 +66,24 @@ pub fn lay_fills_beneath(new: &HashSet<Handle>, drawn: &CadDocument) {
     if let Err(why) = bridge::set_draw_order(fills, placement) {
         bridge::push_info(&crate::lang::tr_format!("Getekend, maar de vlakken liggen nog boven je eigen werk: {why}. Kies je eigen werk en typ DRAWORDER, Front.", "Drawn, but the fills still lie above your own work: {why}. Select your own work and type DRAWORDER, Front."));
         crate::civiel::api::note("tekenvolgorde_overgeslagen", why);
+    }
+}
+
+pub fn papers_stay_above_what_came_later() {
+    let papers: Vec<EntityType> = crate::beside::sheets().iter().filter_map(|sheet| sheet.parts().ok()).flatten().filter(is_paper_under_a_table).collect();
+    if papers.is_empty() {
+        return;
+    }
+    let Some(drawn) = bridge::view_once_free() else { return };
+    let covered_later = papers.iter().filter(|paper| {
+        let area = covered(paper);
+        drawn.model_space_entities().any(|e| e.common().handle > paper.common().handle && !is_drawn_with(e, paper) && covered(e).zip(area).is_some_and(|(there, area)| touch(there, area)))
+    });
+    let tables: Vec<Handle> = covered_later.flat_map(|paper| drawn.model_space_entities().filter(|e| is_drawn_with(e, paper)).map(|e| e.common().handle)).collect();
+    if !tables.is_empty() {
+        if let Err(why) = bridge::set_draw_order(tables, DrawOrderPlacement::Front) {
+            crate::civiel::api::note("tekenvolgorde_overgeslagen", why);
+        }
     }
 }
 

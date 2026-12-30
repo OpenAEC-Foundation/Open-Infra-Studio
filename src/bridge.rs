@@ -2674,6 +2674,7 @@ fn finish_step() -> Result<(), String> {
     if IMPORTED.take() {
         crate::quantity_table::follow();
         crate::by_property::follow();
+        crate::things::views::beneath::papers_stay_above_what_came_later();
     }
     let due = CREDITS_DUE.take();
     if !due.is_empty() {

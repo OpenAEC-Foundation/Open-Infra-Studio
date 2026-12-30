@@ -1,5 +1,5 @@
 use ocs_plugin_api::host::codec::{
-    entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment, Viewport},
+    entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment, Viewport, Wipeout},
     Circle, Color, EntityType, LwPolyline, Text, Vector2, Vector3,
 };
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -205,6 +205,14 @@ pub fn text(at: XY, value: &str, height: f64, rotation: f64, layer: &str, data: 
     t.alignment_point = Some(p);
     styled(EntityType::Text(t.into()), layer, 1.0, data)
 }
+
+pub fn paper_under([x0, y0, x1, y1]: [f64; 4], layer: &str) -> EntityType {
+    let mut paper = on_layer(EntityType::Wipeout(Wipeout::rectangular(Vector3::new(x0, y0, 0.0), x1 - x0, y1 - y0)), layer);
+    paper.common_mut().color = PAPER;
+    paper
+}
+
+const PAPER: Color = Color::Rgb { r: 255, g: 255, b: 255 };
 
 pub const POINT_MARKER_RADIUS: f64 = 0.25;
 const FROM_POINT_TO_ITS_TEXT: f64 = 0.55;
