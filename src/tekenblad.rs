@@ -44,7 +44,7 @@ impl SheetInfo {
     }
 
     fn on_the_sheet(parts: &[EntityType], place: &str) -> Self {
-        let texts: Vec<(XY, &Text)> = parts.iter().filter_map(|e| if let EntityType::Text(text) = e { Some((xy(emit::text_anchor(text)), text)) } else { None }).collect();
+        let texts: Vec<(XY, &Text)> = parts.iter().filter_map(|e| if let EntityType::Text(text) = e { let text: &Text = text; Some((xy(emit::text_anchor(text)), text)) } else { None }).collect();
         let below = |label: [&str; 2], cell: f64, between: &str| -> String {
             let Some(([x, top], named)) = texts.iter().filter(|(_, text)| label.contains(&text.value.as_str())).min_by(|a, b| a.1.height.total_cmp(&b.1.height)) else { return String::new() };
             let mm = named.height / SMALL_TEXT;
@@ -1230,7 +1230,7 @@ pub(crate) mod test_drawing {
     pub(crate) fn symbol(layer: &str, block: &str, at: XY, rotation: f64) -> EntityType {
         let mut i = ocs_plugin_api::host::codec::entities::Insert::new(block, Vector3::new(at[0], at[1], 0.0));
         i.rotation = rotation;
-        let mut e = EntityType::Insert(i);
+        let mut e = EntityType::Insert(i.into());
         e.common_mut().layer = layer.to_string();
         e
     }

@@ -383,7 +383,7 @@ fn lw(pts: &[(XY, f64)], closed: bool, spec: &LayerSpec, k: f64, data: Option<&E
 }
 
 fn poly3(pts: &[P3], spec: &LayerSpec, k: f64) -> EntityType {
-    let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().map(|p| v3([p[0], p[1]], p[2])).collect()));
+    let mut e = EntityType::Polyline3D(Polyline3D::from_points(pts.iter().map(|p| v3([p[0], p[1]], p[2])).collect()).into());
     let c = e.common_mut();
     c.layer = spec.name.clone();
     c.color = Color::ByLayer;

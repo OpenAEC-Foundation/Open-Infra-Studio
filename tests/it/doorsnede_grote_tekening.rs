@@ -148,7 +148,7 @@ fn drawing(queries: bool) -> Drawing {
         let mut f = Face3D::new(v(c[0]), v(c[1]), v(c[2]), v(c[2]));
         f.common.handle = Handle::from(h);
         f.common.layer = "B-OG-TRIANGULATIE-G".into();
-        EntityType::Face3D(f)
+        EntityType::Face3D(f.into())
     };
     let mut point = Point::new();
     point.location = Vector3::new(80.0, 0.5, 1.2);
@@ -300,7 +300,7 @@ fn surveys() -> Drawing {
         outline.common.handle = Handle::from(handle + 1);
         outline.common.layer = "B-XX-OG-GRENS-G".into();
         outline.common.extended_data.add_record(record);
-        out.push(EntityType::Polyline3D(outline));
+        out.push(EntityType::Polyline3D(outline.into()));
         out
     };
     let mut entities = Vec::new();

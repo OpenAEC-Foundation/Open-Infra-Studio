@@ -143,7 +143,7 @@ fn drawing(length: f64, kinds: &[&str], fail_add: bool) -> Arc<Drawing> {
             );
             face.common.layer = "B-OG-TRIANGULATIE-G".into();
             face
-        }))
+        }.into()))
         .unwrap();
     let products: Vec<_> = kinds
         .iter()

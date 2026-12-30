@@ -445,7 +445,7 @@ pub(super) fn draw_referenced(
     for ring in tin.boundary() {
         let mut p = Polyline3D::from_points(ring.iter().map(|p| v3([p[0], p[1]], p[2])).collect());
         p.flags.closed = true;
-        let mut e = EntityType::Polyline3D(p);
+        let mut e = EntityType::Polyline3D(p.into());
         let cm = e.common_mut();
         cm.layer = border.name.clone();
         cm.color = ocs_plugin_api::host::codec::Color::ByLayer;
@@ -1322,7 +1322,7 @@ pub(super) fn volume_surfaces(doc: &CadDocument, against: Against, ground: Optio
 
 pub(super) fn solid(pts: [XY; 4], layer: &str) -> EntityType {
     use ocs_plugin_api::host::codec::entities::Solid;
-    let mut e = EntityType::Solid(Solid::new(v3(pts[0], 0.0), v3(pts[1], 0.0), v3(pts[3], 0.0), v3(pts[2], 0.0)));
+    let mut e = EntityType::Solid(Solid::new(v3(pts[0], 0.0), v3(pts[1], 0.0), v3(pts[3], 0.0), v3(pts[2], 0.0)).into());
     let c = e.common_mut();
     c.layer = layer.to_string();
     c.color = ocs_plugin_api::host::codec::Color::ByLayer;

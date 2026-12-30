@@ -7210,7 +7210,7 @@ mod layer_group_tests {
                 doc.get_entity_mut(drawn[0]).unwrap().common_mut().reactors.push(viewport);
                 let mut pointer = Leader::default();
                 pointer.annotation_handle = drawn[1];
-                (viewport, doc.add_entity(EntityType::Leader(pointer)).unwrap())
+                (viewport, doc.add_entity(EntityType::Leader(pointer.into())).unwrap())
             };
             let import = ImportRecord::all().pop().unwrap();
             let removal = remove_import(&import).unwrap();
@@ -7246,7 +7246,7 @@ mod layer_group_tests {
                 let mut mesh = Mesh::default();
                 mesh.common.layer = "GIS-3D".into();
                 mesh.vertices = (0..500).map(|i| Vector3::new(i as f64, n as f64, 0.0)).collect();
-                EntityType::Mesh(mesh)
+                EntityType::Mesh(mesh.into())
             };
             let drawn = add_imported_entities("CityGML", "CityGML", (0..12).map(mesh).collect()).unwrap();
             let import = ImportRecord::all().pop().unwrap();
@@ -7278,13 +7278,13 @@ mod layer_group_tests {
         mesh.vertices = vec![Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 1.5), Vector3::new(0.0, 1.0, 2.0)];
         let ring = vec![[0.0, 0.0], [12.5, 0.0], [12.5, 7.25], [0.0, 7.25]];
         let drawn = [
-            EntityType::RasterImage(photo),
-            EntityType::Polyline3D(kerb),
-            EntityType::Polyline2D(old_line),
-            EntityType::Insert(Insert::new("boom", Vector3::new(1.0, 2.0, 0.0))),
-            EntityType::Text(text),
+            EntityType::RasterImage(photo.into()),
+            EntityType::Polyline3D(kerb.into()),
+            EntityType::Polyline2D(old_line.into()),
+            EntityType::Insert(Insert::new("boom", Vector3::new(1.0, 2.0, 0.0)).into()),
+            EntityType::Text(text.into()),
             EntityType::Circle(circle),
-            EntityType::Mesh(mesh),
+            EntityType::Mesh(mesh.into()),
             polyline("0", true),
             EntityType::Hatch(Box::new(crate::plannen::hatch(std::slice::from_ref(&ring), false, 1.0))),
         ];
@@ -7312,7 +7312,7 @@ mod layer_group_tests {
         let mut kerb = Polyline3D::from_points(vec![Vector3::new(105_000.0, 425_000.0, 1.0), Vector3::new(105_010.0, 425_000.0, 1.25)]);
         kerb.common.layer = "B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G".into();
         doc.layers.add(ocs_plugin_api::host::codec::Layer::new("B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G")).unwrap();
-        let kinds = vec![polyline("0", false), polyline("0", true), on("0"), EntityType::Text(text), EntityType::MText(Box::new(mtext)), EntityType::Circle(circle), EntityType::Mesh(mesh), EntityType::Polyline3D(kerb)];
+        let kinds = vec![polyline("0", false), polyline("0", true), on("0"), EntityType::Text(text.into()), EntityType::MText(Box::new(mtext)), EntityType::Circle(circle), EntityType::Mesh(mesh.into()), EntityType::Polyline3D(kerb.into())];
         let ring = vec![[0.0, 0.0], [12.5, 0.0], [12.5, 7.25], [0.0, 7.25]];
         let kinds = kinds.into_iter().chain([true, false].map(|patterned| EntityType::Hatch(Box::new(crate::plannen::hatch(std::slice::from_ref(&ring), patterned, 1.0))))).collect::<Vec<_>>();
         let handles: Vec<Handle> = kinds.into_iter().map(|e| doc.add_entity(e).unwrap()).collect();
