@@ -19,13 +19,13 @@ struct Column<'a> {
 
 fn personal_details(name: &str, alias: Option<&str>, description: Option<&str>) -> bool {
     let words = tokens(&format!("{name} {} {}", alias.unwrap_or_default(), description.unwrap_or_default()));
-    let lamp = words.iter().any(|w| w == "lamp");
-    words.iter().any(|word| match word.trim_end_matches(|c: char| c.is_ascii_digit()) {
-        "owner" | "contact" | "surveyor" | "phone" | "mobile" | "email" | "tel" | "fax" | "person" | "eigenaar" | "landmeter"
-        | "telefoon" | "proprietaire" | "eigentuemer" | "eigentumer" | "taxpayer" | "titular" | "wlasciciel" | "własciciel"
-        | "grantor" | "grantee" | "lessee" | "lessor" | "tenant" | "rechthebbende" | "bewoner" | "huurder" => true,
-        "holder" => !lamp,
-        _ => false,
+    words.iter().enumerate().any(|(i, word)| match word.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "tel" | "fax" | "person" | "tenant" => true,
+        "ownership" | "lampholder" => false,
+        "holder" if i > 0 && words[i - 1] == "lamp" => false,
+        word => ["owner", "contact", "surveyor", "phone", "mobile", "email", "eigenaar", "landmeter", "holder",
+            "telefoon", "proprietaire", "eigentuemer", "eigentumer", "taxpayer", "titular", "wlasciciel", "własciciel",
+            "grantor", "grantee", "lessee", "lessor", "rechthebbende", "bewoner", "huurder"].iter().any(|role| word.contains(role)),
     }) || words.windows(2).any(|pair| pair[0] == "own" && (pair[1] == "name" || pair[1].starts_with("addr")))
 }
 
