@@ -1723,7 +1723,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             continue;
         };
         let Some(field) = fields.iter().find(|f| f.name == found.field) else { continue };
-        if number && d.sample.iter().map(|row| &row["properties"][&field.name]).filter(|v| !meaning::blank(v)).any(|v| meaning::number(v).is_none()) {
+        if number && !d.sample.iter().any(|row| meaning::figures(&row["properties"][&field.name]).is_some()) {
             continue;
         }
         let mut source = PropertySource { from: Some(field.name.clone()), ..PropertySource::default() };

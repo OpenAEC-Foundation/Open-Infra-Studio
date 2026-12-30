@@ -138,10 +138,6 @@ impl Column<'_> {
             certain = full && self.unique && !values.iter().any(|v| long_number(v)) && (exact || tokens(&kind.kind).iter().any(|word| joined.contains(word)));
         } else if numeric {
             if !measures(property, values, unit.as_ref()) { return None; }
-            if unit.is_none() && !exact && !self.unique && values.len() == 1
-                && named.iter().any(|word| !groups.iter().flatten().any(|w| w == word)) {
-                certain = false;
-            }
             if quantity == Some(Quantity::Area) && unit.is_none() && named.iter().any(|w| w == "size") { return None; }
             if !full && !self.z {
                 let partial = matched > 0 && groups.last().is_some_and(|g| !said.meets(g).is_empty());
@@ -419,7 +415,10 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], meaning: &
                     }
                 }
                 measurements(&mut c.answer, name, &f.name, info);
-                if !c.certain && all.len() > 1 && column.values.len() == 1 {
+                if numbers.len() > 1 && numbers.iter().all(|n| *n == numbers[0]) {
+                    c.certain = false;
+                }
+                if all.len() > 1 && column.values.len() == 1 {
                     c.answer.samples = vec![format!("{} ×{}", column.values[0], all.len())];
                 }
             }
