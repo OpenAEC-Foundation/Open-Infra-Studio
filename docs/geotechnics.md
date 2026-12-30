@@ -203,7 +203,7 @@ CIV_SOIL_PROFILE [LIJN=<handle>|AS=<handle>] [BRON=sonderingen|boringen|alles]
 ```
 CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
                 [FREATISCH=<m NAP> | FREATISCH=x:z;x:z;…] [BELASTING=kPa:from:to]
-                [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5]
+                [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=left:right]
                 [LAGEN=top:code;… [BASIS=]] [MODEL=] [GROND=] [BRON=] [STRAAL=]
                 [NAAM=] [PLAATS=x,y] [ID=]
 ```
@@ -216,6 +216,15 @@ CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
   where there is one and the existing TIN (B) or AHN elsewhere
   (`OPPERVLAK=AUTO`). It can also be made to follow only one of them.
 - **The soil.** It comes from the model every 0.5 m, as above.
+
+If the governing slip comes within 0.50 m of either end or the base of
+the last layer, the reply warns before giving F. A longer or deeper section
+can yield a lower factor. Where the drawing has ground beyond the affected
+end, the reply offers up to 30 m more. `VERLENG=0:30` adds 30 m at the
+right along the end tangent without moving the drawn line or the origin of
+x. Distances are totals in metres (0 to 500 per end). The water line keeps
+its end levels beyond its outermost points. Check these levels and the soil
+before using the extended result.
 
 The circular slip method is unreliable for nearly vertical faces. Check
 these with another method. The reply warns from 80° on the sampled ground
