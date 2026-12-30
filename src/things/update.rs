@@ -1071,7 +1071,12 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     if matches!(&d.moved, Some(Moved::By(u) | Moved::Reshaped(u)) if u * metres_per_unit <= city::APART_BY_ROUNDING) {
                         d.moved = None;
                     }
-                    d.properties.retain(|(name, _, _)| !measured_from_body(&meaning_of, name));
+                    let original = here.things[old_list[*i].index].record.as_ref().and_then(|r| r.origin.as_ref())
+                        .and_then(|o| here.form(&o.form)).and_then(|f| f.meaning(layer));
+                    d.properties.retain(|(name, before, after)| {
+                        let Some(field) = measured_from_body(&meaning_of, name) else { return true };
+                        before.is_none() || after.is_none() || original.and_then(|m| measured_from_body(m, name)) != Some(field)
+                    });
                 }
                 d.properties.retain(|(property, _, _)| !series::not_read_now(&meaning_of, feature, property));
             }
@@ -1981,8 +1986,8 @@ impl Rows {
     }
 }
 
-fn measured_from_body(meaning: &crate::sources::form::Meaning, property: &str) -> bool {
-    meaning.properties.get(property).and_then(|p| p.from.as_deref()).is_some_and(|from| city::MEASURED.contains(&from))
+fn measured_from_body<'a>(meaning: &'a crate::sources::form::Meaning, property: &str) -> Option<&'a str> {
+    meaning.properties.get(property)?.from.as_deref().filter(|from| city::MEASURED.contains(from))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1996,7 +2001,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let source_wins = |property: &str| wins.wins(&it.key, property);
     let mut patch = Vec::new();
     let whole = !choice.aspects_only();
-    let measured = |p: &str| g.form.meaning(&g.layer).is_some_and(|m| measured_from_body(m, p));
+    let measured = |p: &str| g.form.meaning(&g.layer).and_then(|m| measured_from_body(m, p)).is_some();
     let body_too = whole || it.difference.model && (choice.shape || it.difference.properties.iter().any(|(p, ..)| measured(p) && choice.property(named, p)));
     for (p, old, new) in &it.difference.properties {
         if !choice.property(named, p) && !(body_too && measured(p)) {

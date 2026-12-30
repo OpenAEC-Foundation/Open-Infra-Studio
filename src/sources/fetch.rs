@@ -205,7 +205,7 @@ pub enum Note {
     ToldTwice { objects: Vec<ToldTwice> },
     NotListed { files: Vec<String> },
     HeightsDisagree { form: String, file: String },
-    FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool },
+    FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool, older: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
     SheetOrder { says: String },
@@ -366,17 +366,24 @@ impl Delivery {
 
     pub fn filed_in_one_square(&self) -> Option<String> {
         const NAMED: usize = 3;
-        let (looked_metres, absent, too_many) = self.notes.iter().find_map(|note| match note {
-            Note::FiledInOneSquare { looked_metres, absent, too_many } => Some((looked_metres.round(), absent, *too_many)),
+        let (looked_metres, absent, too_many, older) = self.notes.iter().find_map(|note| match note {
+            Note::FiledInOneSquare { looked_metres, absent, too_many, older } => Some((looked_metres.round(), absent, *too_many, older)),
             _ => None,
         })?;
-        if too_many {
-            return Some(tr("De leverancier zet elk object in één vierkant. Voor de vierkanten ernaast is dit gebied te groot; aan de rand kunnen objecten ontbreken die daar staan.", "The supplier files each object in one square. This area is too large to read the squares beside it as well; at the edge, objects filed there can be missing.").to_owned());
+        let mut answer = if too_many {
+            tr("De leverancier zet elk object in één vierkant. Voor de vierkanten ernaast is dit gebied te groot; aan de rand kunnen objecten ontbreken die daar staan.", "The supplier files each object in one square. This area is too large to read the squares beside it as well; at the edge, objects filed there can be missing.").to_owned()
+        } else {
+            let looked = tr_format!("De leverancier zet elk object in één vierkant. De vierkanten tot {looked_metres} m om het gebied zijn meegelezen; een object dat vanuit een vierkant verderop tot hier reikt, kan ontbreken.", "The supplier files each object in one square. The squares up to {looked_metres} m around the area were read too; an object that reaches here from a square further away can be missing.");
+            let named = absent.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+            let more = absent.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})"));
+            if absent.is_empty() { looked } else { format!("{looked} {} {named}{more}.", tr("Hier ernaast heeft de leverancier geen bestand:", "Beside the area the supplier has no file:")) }
+        };
+        if !older.is_empty() {
+            let count = if older.len() > meaning::NAMED_AT_MOST { format!("{} · ", older.len()) } else { String::new() };
+            let names = older.iter().take(meaning::NAMED_AT_MOST).cloned().collect::<Vec<_>>().join(", ");
+            answer.push_str(&format!("\n{} {count}{names}.", tr("Niet gelezen, oudere uitgave:", "Not read, older edition:")));
         }
-        let looked = tr_format!("De leverancier zet elk object in één vierkant. De vierkanten tot {looked_metres} m om het gebied zijn meegelezen; een object dat vanuit een vierkant verderop tot hier reikt, kan ontbreken.", "The supplier files each object in one square. The squares up to {looked_metres} m around the area were read too; an object that reaches here from a square further away can be missing.");
-        let named = absent.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
-        let more = absent.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})"));
-        Some(if absent.is_empty() { looked } else { format!("{looked} {} {named}{more}.", tr("Hier ernaast heeft de leverancier geen bestand:", "Beside the area the supplier has no file:")) })
+        Some(answer)
     }
 
     pub fn sheet_order(&self) -> Option<&str> {

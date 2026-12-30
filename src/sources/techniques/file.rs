@@ -1683,7 +1683,7 @@ impl<'a> Several<'a> {
             files = grid.files.places(server, filed.around(grid.area, reach))?.into_iter().filter(|file| !asked.contains(&file.url)).collect();
             let too_many = asked.len() + files.len() > MOST_FILES;
             if files.is_empty() || too_many {
-                let beside = Some(Note::FiledInOneSquare { looked_metres: reach[0].max(reach[1]) * metres, absent, too_many });
+                let beside = Some(Note::FiledInOneSquare { looked_metres: reach[0].max(reach[1]) * metres, absent, too_many, older: grid.files.older_editions() });
                 return Ok(Several { beside, not_listed, ..read.together(server)? });
             }
         }
