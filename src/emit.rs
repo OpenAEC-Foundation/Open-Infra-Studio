@@ -1,5 +1,5 @@
 use ocs_plugin_api::host::codec::{
-    entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment},
+    entities::{RasterImage, TextHorizontalAlignment, TextVerticalAlignment, Viewport},
     Circle, Color, EntityType, LwPolyline, Text, Vector2, Vector3,
 };
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -29,6 +29,25 @@ pub(crate) fn attribute_text(v: &serde_json::Value) -> Option<String> {
 pub(crate) fn feature_data(feature: &Feature) -> ExtendedDataRecord {
     let pairs = feature.props.iter().filter_map(|(k, v)| attribute_text(v).map(|s| (k.as_str(), s)));
     crate::bridge::object_data(pairs.take(40))
+}
+
+pub(crate) fn viewport(c: XY, [width, height]: XY, target: XY, view_height: f64, twist: f64, layer: &str, data: &ExtendedDataRecord) -> EntityType {
+    let mut vp = Viewport::new();
+    vp.center = Vector3::new(c[0], c[1], 0.0);
+    vp.width = width;
+    vp.height = height;
+    vp.view_target = Vector3::new(target[0], target[1], 0.0);
+    vp.view_center = Vector3::new(0.0, 0.0, 0.0);
+    vp.view_direction = Vector3::new(0.0, 0.0, 1.0);
+    vp.view_height = view_height;
+    vp.twist_angle = twist;
+    vp.custom_scale = vp.height / vp.view_height;
+    vp.status.locked = true;
+    let mut e = EntityType::Viewport(Box::new(vp));
+    let cm = e.common_mut();
+    cm.layer = layer.to_string();
+    cm.extended_data.add_record(data.clone());
+    e
 }
 
 pub fn images(site: &Site, placed: &[PlacedImage], layer: &str, unit_factor: f64, fade: u8) -> Vec<EntityType> {

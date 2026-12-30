@@ -8,7 +8,7 @@ use crate::by_property::{self, Answer, Asked, Doing, Found, Known, Objects, Offe
 use crate::lang::{tr, tr_format};
 
 pub(super) const SIZE: [f32; 2] = [480.0, 800.0];
-pub(super) const AT_LEAST: [f32; 2] = [420.0, 560.0];
+pub(super) const AT_LEAST: [f32; 2] = [420.0, 400.0];
 
 #[derive(Default)]
 pub struct PropertyPage {
@@ -112,7 +112,7 @@ impl PropertyPage {
         if self.doing.is_some() || self.said.is_some() {
             egui::Panel::bottom("property-answer").frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8))).show(ui, |ui| self.answer(ui));
         }
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| {
             page_header(ui, "property", tr("Op eigenschap", "By property"), tr("Vind objecten op wat ervan bekend is.", "Find objects by what is known of them."));
             if self.known.is_none() {
                 ui.horizontal(|ui| job_status(ui, &self.reading));
@@ -121,7 +121,7 @@ impl PropertyPage {
             self.which_objects(ui);
             self.which_property(ui);
             self.which_values(ui, &question);
-        });
+        }));
     }
 
     fn which_objects(&mut self, ui: &mut egui::Ui) {
