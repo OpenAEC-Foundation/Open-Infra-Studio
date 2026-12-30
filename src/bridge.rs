@@ -358,6 +358,26 @@ fn layout_set(t: &Target, name: &str) -> Result<(), String> {
     }
 }
 
+fn current_layout(t: &Target) -> Result<String, String> {
+    match system_variable(t, "CTAB") {
+        Some(HostSettingValue::Text(name)) => Ok(name),
+        _ => Err(crate::lang::tr("onbekende indeling", "unknown layout").into()),
+    }
+}
+
+pub(crate) fn on_layout<R>(name: &str, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
+    let before = current_layout(&t)?;
+    layout_set(&t, name)?;
+    let saved = SHEET.replace(Some(Sheet { chosen: true, ..Default::default() }));
+    let result = write();
+    SHEET.set(saved);
+    if let Err(e) = layout_set(&t, &before) {
+        push_error(&crate::lang::tr_format!("Terug naar {before} is niet gelukt. {e}", "Could not return to {before}. {e}"));
+    }
+    result
+}
+
 fn back_to_sheet(t: &Target, sheet: &str, drawn: bool) {
     if back_from_model_space(t, sheet) && drawn {
         announce_back_on(t, sheet);
@@ -507,11 +527,25 @@ pub fn take_reply_id() -> Option<Reply> {
     bound.unwrap_or_else(|| pending_reply().lock().unwrap().take())
 }
 
+fn model_for_point(t: &Target) -> Result<(), String> {
+    if !current_layout(t)?.eq_ignore_ascii_case("Model") {
+        layout_set(t, "Model").map_err(|e| crate::lang::tr_format!("Open Model om een punt aan te wijzen. {e}", "Open Model to pick a point. {e}"))?;
+        push_info(crate::lang::tr("Model geopend om een punt aan te wijzen.", "Switched to Model to pick a point."));
+    }
+    Ok(())
+}
+
 pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCommand>) {
     let Some(target) = target() else { return };
+    let selected = host.selection();
+    if command.input_kind() == InteractiveInputKind::Point && command.modal_dialog().is_none() {
+        if let Err(e) = model_for_point(&target) {
+            warn(host, &e);
+            return reply(false, &e);
+        }
+    }
     let tab = target.tab_id;
     let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
-    let selected = host.selection();
     host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::on(tab) }));
 }
 
@@ -2618,6 +2652,11 @@ fn note_unsaved_changes() {
 }
 
 fn finish_step() -> Result<(), String> {
+    SHEET.with(|s| {
+        if s.borrow().as_ref().is_some_and(|sheet| sheet.chosen) {
+            s.replace(Some(Sheet::default()));
+        }
+    });
     if let Some(imports) = STEP_IMPORTS.take() {
         imports.finish();
     }
@@ -5267,6 +5306,9 @@ fn run_whole(line: &str, step: CommandRequest) -> Result<(), String> {
 }
 
 pub(crate) fn command_step(step: CommandRequest) -> Result<String, String> {
+    if matches!(step, CommandRequest::Start { .. }) {
+        model_for_point(&target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?)?;
+    }
     match request(PluginRequest::RunCommand { request: step.clone() })? {
         PluginResponse::CommandResult(result) => {
             let result = result?;

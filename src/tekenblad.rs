@@ -597,7 +597,7 @@ fn nice(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
-fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -> Result<(), String> {
+fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -> Result<String, String> {
     let mut number = 1;
     let (name, previous) = loop {
         let name = if number == 1 { "GIS".to_owned() } else { format!("GIS {number}") };
@@ -615,7 +615,7 @@ fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -
         number += 1;
     };
     bridge::change_table(TableOperation::LayoutSetPage { name: name.clone(), paper_size: Some([ph, pw]), rotation: Some(90), scale: Some([1.0, 1.0]) })?;
-    bridge::change_table(TableOperation::LayoutSetCurrent { name })?;
+    bridge::change_table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
     let center = [pw / 2.0, ph / 2.0];
     let target = [x + center[0] * k, y + center[1] * k];
     let mark = bridge::object_data([("blad", bridge::SHEET_GROUP.to_string()), ("gebied", bridge::corners(area))]);
@@ -625,13 +625,14 @@ fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -
             new.common = old.common;
             new.common.extended_data.upsert_record(mark);
             new.id = old.id;
+            new.frozen_layers = old.frozen_layers;
         }
         bridge::update_entities(label, vec![view])?;
     } else {
         bridge::append_entities(label, None, vec![view], &[])?;
         bridge::zoom_extents();
     }
-    Ok(())
+    Ok(name)
 }
 
 pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
@@ -667,7 +668,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
 
     let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
     let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
-    let (refreshed, taken_in) = bridge::with_import_undo(label, || {
+    let (refreshed, taken_in, layout) = bridge::with_import_undo(label, || {
         bridge::refuse_locked(label, &boarding.iter().flat_map(Boarding::layers).collect::<Vec<_>>())?;
         let mut entities = Vec::new();
         for (spec, parts) in s.out {
@@ -676,8 +677,8 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
         }
         let refreshed = bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })?;
         let taken_in = boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default();
-        print_layout(label, [pw, ph], origin, k, rect)?;
-        Ok((refreshed, taken_in))
+        let layout = print_layout(label, [pw, ph], origin, k, rect)?;
+        Ok((refreshed, taken_in, layout))
     })?;
     let n = refreshed.in_drawing();
     let mut msg = if shown == 0 && total > 0 {
@@ -687,6 +688,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&Le
     } else {
         crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} lagen.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} layers.", opt.scale)
     };
+    msg.push_str(&crate::lang::tr_format!(" Tabblad {layout}.", " Layout tab {layout}."));
     msg = refreshed.tell(msg) + &taken_in;
     for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
         msg.push(' ');
