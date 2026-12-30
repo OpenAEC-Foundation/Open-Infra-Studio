@@ -354,14 +354,23 @@ fn face_triangles(f: &Face3D) -> Vec<[P3; 3]> {
 
 pub fn points_from(doc: &CadDocument, selection: &HashSet<Handle>) -> Vec<P3> {
     let f = crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64);
-    points_from_in(doc, selection, f, &mut HeightReferences::default())
+    points_from_in(doc, selection, f, &mut HeightReferences::default()).0
+}
+
+fn is_contour(layer: &str) -> bool {
+    ["-OG-HOOGTELIJN-G", "-OG-HOOGTELIJN_MAJOR-G", "-OG-HOOGTELIJN_MINOR-G"].iter().any(|suffix| layer.ends_with(suffix))
+}
+
+fn recorded_zero_contour(e: &EntityType) -> bool {
+    is_contour(&e.common().layer) && ["hoogte", "hoogte_nap", "height_m"].iter()
+        .find_map(|key| crate::object_data::value(e, key)).and_then(|v| v.parse::<f64>().ok()) == Some(0.0)
 }
 
 fn heights_in(e: &EntityType, f: f64) -> Vec<P3> {
     match e {
         EntityType::Point(_) => crate::object_data::DrawingPoint::read(e).and_then(|p| Some([p.xy[0], p.xy[1], p.height_drawing(f)?])).into_iter().collect(),
         EntityType::Polyline3D(p) => p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
-        EntityType::LwPolyline(l) if l.elevation != 0.0 => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
+        EntityType::LwPolyline(l) if l.elevation != 0.0 || recorded_zero_contour(e) => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
         EntityType::Line(l) if (l.start.z != 0.0 || l.end.z != 0.0) && !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
         EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
         _ => Vec::new(),
@@ -387,8 +396,9 @@ fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, all_
     claim.after(format!("{source}: {}", counts.join(", ")))
 }
 
-fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, references: &mut HeightReferences) -> Vec<P3> {
+fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, references: &mut HeightReferences) -> (Vec<P3>, usize) {
     let mut out = Vec::new();
+    let mut skipped = 0;
     for e in doc.model_space_entities() {
         if !selection.contains(&e.common().handle) {
             continue;
@@ -396,10 +406,12 @@ fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, refere
         let points = heights_in(e, f);
         if !points.is_empty() {
             references.include(e);
+        } else if matches!(e, EntityType::LwPolyline(l) if l.elevation == 0.0 && is_contour(&l.common.layer)) {
+            skipped += 1;
         }
         out.extend(points);
     }
-    out
+    (out, skipped)
 }
 
 const MAX_TRIANGLES: usize = 275_000;
@@ -746,7 +758,14 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
             gaps = input.report;
             input.points
         } else {
-            points_from_in(&doc, &sel, ctx.f, &mut references)
+            let (points, skipped) = points_from_in(&doc, &sel, ctx.f, &mut references);
+            if skipped > 0 {
+                gaps = tr_format!(
+                    " Hoogtelijnen overgeslagen: {skipped}. Zonder vastgelegde hoogte kan Z=0 ook een vlakke lijn zijn. Lees het hoogteraster opnieuw in om echte nullijnen mee te nemen.",
+                    " Skipped {skipped} contours. Without a recorded height, Z=0 could be a flat drawing line. Import the height grid again to include genuine zero contours.",
+                );
+            }
+            points
         };
         let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
@@ -761,7 +780,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
         notes.extend(kept);
         tin
     } else if lines.is_empty() {
-        Tin::build(&points, max_edge)?
+        Tin::build(&points, max_edge).map_err(|why| format!("{why}{gaps}"))?
     } else {
         roles::constrained(&points, &lines, max_edge, ctx.f)?
     };
