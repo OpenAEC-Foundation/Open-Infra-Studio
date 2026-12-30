@@ -1133,7 +1133,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     let new = columns.remove(name).unwrap_or_default();
                     if old != &new { d.columns.push((name.clone(), old.clone(), new)); }
                 }
-                d.columns.extend(columns.into_iter().map(|(key, value)| (key, Json::Null, value)));
+                d.columns.extend(columns.into_iter().filter(|(_, value)| !value.is_null()).map(|(key, value)| (key, Json::Null, value)));
                 d.properties.retain(|(property, _, _)| !r.unread(property, Layer::Supplied));
                 let (after, stuck) = here.in_the_kind(&with_taken(r, &d), &news[*j].kind, &news[*j].properties);
                 let stuck: Vec<(String, Layer, Value)> = stuck.into_iter().filter(|(_, layer, _)| *layer != Layer::Supplied).collect();
@@ -1571,7 +1571,7 @@ fn item_line(here: &Here, it: &Item) -> String {
                 parts.push(format!("{} {} → {}", tr("status", "status"), said(kind, change::STATUS, Some(&status_value(a))), said(kind, change::STATUS, Some(&status_value(b)))));
             }
             for (name, old, new) in &it.difference.columns {
-                parts.push(format!("{} · {name} {old} → {new}", tr("Bron", "Source")));
+                parts.push(format!("{} · {name} {} → {}", tr("Bron", "Source"), record::source_text(old), record::source_text(new)));
             }
             if let Some((a, b)) = &it.difference.quality {
                 let word = |w: &Option<String>| w.clone().unwrap_or_else(|| tr("niets", "nothing").to_owned());

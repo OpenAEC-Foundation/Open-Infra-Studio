@@ -44,7 +44,8 @@ fn personal_details(text: &str) -> bool {
         }
         remaining = &remaining[word.len()..];
     }
-    lower.strip_prefix("own").is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+    words.iter().any(|word| word == "mail")
+        || lower.strip_prefix("own").is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
         || ["tax", "national", "steuer", "fiscaal", "ruf", "rekening", "paspoort", "lid", "mitglieds", "abonnee",
             "patient", "verzekerde", "melder"].iter().any(|&prefix| {
             joined.strip_prefix(prefix).is_some_and(|rest| matches!(rest, "nr" | "no" | "number" | "nummer" | "id" | "identifier"))
@@ -58,8 +59,9 @@ fn personal_details(text: &str) -> bool {
         })
 }
 
-pub(super) fn private(field: &Field) -> bool {
+pub(super) fn private(field: &Field, sample: &[Json]) -> bool {
     personal_details(&field.name) || field.alias.as_deref().is_some_and(personal_details) || field.description.as_deref().is_some_and(personal_details)
+        || sample.iter().any(|row| row["properties"][&field.name].as_str().is_some_and(|v| v.contains('@')))
 }
 
 fn long_number(s: &str) -> bool {
@@ -477,7 +479,7 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
 pub(super) fn read_selected(form: &mut form::Form, field: &str) -> Result<(), String> {
     let Some(area) = &form.draft_sample else { return Ok(()) };
     let (column, sample) = super::forms::column_sample(form, area, field)?;
-    if private(&column) { return Err(super::personal::private_column(field)); }
+    if private(&column, &sample) { return Err(super::personal::private_column(field)); }
     let all = sample.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect::<Vec<_>>();
     if all.is_empty() {
         return Err(crate::lang::tr_format!("Geen waarden in «{field}». Kies een andere kolom of maak het formulier opnieuw.",
@@ -511,7 +513,11 @@ pub(super) fn intervals(codes: &[(Json, usize)]) -> Option<[Limits; 2]> {
     for (raw, _) in codes {
         let text = raw.as_str()?.trim();
         let normal = text.to_lowercase().replace(['–', '—'], "-");
-        let number = |s: &str| s.trim().trim_end_matches(|c: char| c.is_alphabetic() || c == '.').trim().replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite());
+        let number = |s: &str| {
+            let digits = s.trim().trim_end_matches(|c: char| c.is_alphabetic() || c == '.').trim();
+            if digits.split_once(',').is_some_and(|(_, tail)| tail.len() == 3) { return None; }
+            meaning::bare_number(&Json::from(digits))
+        };
         let (lo, hi) = if let Some(end) = ["<", "under ", "less than ", "menos de ", "tot "].iter().find_map(|&p| normal.strip_prefix(p)) {
             (None, Some(number(end)?))
         } else if let Some(start) = [">", "over ", "more than ", "más de ", "mas de ", "vanaf "].iter().find_map(|&p| normal.strip_prefix(p)) {

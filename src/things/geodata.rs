@@ -328,7 +328,11 @@ fn write_table(db: &rusqlite::Connection, table: &str, rows: &[&Feature], srs: i
     let quoted = crate::gis::files::sql_name;
     let mut columns: Vec<&Field> = Vec::new();
     for field in rows.iter().flat_map(|row| &row.fields) {
-        if !columns.iter().any(|c| c.key.eq_ignore_ascii_case(&field.key)) {
+        if let Some(column) = columns.iter_mut().find(|c| c.key.eq_ignore_ascii_case(&field.key)) {
+            if column.value.is_none() || matches!(field.value, Some(Cell::Text(_))) {
+                *column = field;
+            }
+        } else {
             columns.push(field);
         }
     }
@@ -347,7 +351,8 @@ fn write_table(db: &rusqlite::Connection, table: &str, rows: &[&Feature], srs: i
         blob.extend_from_slice(&srs.to_le_bytes());
         blob.extend(wkb(row));
         let values = columns.iter().map(|c| match row.fields.iter().find(|f| f.key.eq_ignore_ascii_case(&c.key)).and_then(|f| f.value.clone()) {
-            Some(Cell::Number(n)) => Sql::Real(n),
+            Some(Cell::Number(n)) if c.numeric => Sql::Real(n),
+            Some(Cell::Number(n)) => Sql::Text(n.to_string()),
             Some(Cell::Text(t)) => Sql::Text(t),
             None => Sql::Null,
         });
@@ -362,7 +367,8 @@ fn write_table(db: &rusqlite::Connection, table: &str, rows: &[&Feature], srs: i
     db.execute("INSERT INTO gpkg_geometry_columns VALUES (?1, 'geom', ?2, ?3, ?4, 0)", params![table, geometry, srs, z])?;
     let mut titles = HashSet::new();
     for column in columns {
-        let title = Some(&column.title).filter(|title| titles.insert(title.to_lowercase())).unwrap_or(&column.key);
+        let title = std::iter::once(column.title.clone()).chain((2..).map(|n| format!("{}_{n}", column.title)))
+            .find(|name| titles.insert(name.to_lowercase())).expect("a free title");
         db.execute("INSERT INTO gpkg_data_columns (table_name, column_name, name, title, description) VALUES (?1, ?2, ?3, ?3, ?4)", params![table, column.key, title, column.unit])?;
     }
     Ok(())

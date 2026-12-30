@@ -126,6 +126,14 @@ pub enum Cell {
     Text(String),
 }
 
+pub fn source_text(value: &Json) -> String {
+    match value {
+        Json::Null => tr("leeg", "empty").into(),
+        Json::String(text) => text.clone(),
+        _ => value.to_string(),
+    }
+}
+
 impl Cell {
     pub fn from_source(value: &Json) -> Option<Cell> {
         match value {

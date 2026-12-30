@@ -26,7 +26,7 @@ pub(super) fn prepare(form: &mut Form) {
     let mut count = 0;
     form.questions.retain(|q| {
         if !q.claim.starts_with("column.") && !q.claim.starts_with("properties.") { return true; }
-        if !q.choices.iter().any(|c| c.source.is_some()) { return true; }
+        if !q.choices.iter().any(|c| c.source.is_some()) || q.choices.iter().any(|c| c.value == "z") { return true; }
         count += 1;
         if count <= 6 { return true; }
         for c in &q.choices {
@@ -71,7 +71,7 @@ pub(super) fn refresh(form: &mut Form) {
     choices.sort_by_key(|(rank, _)| *rank);
     let mut choices = choices.into_iter().map(|(_, c)| c).collect::<Vec<_>>();
     let example = choices[0].value.clone();
-    choices.insert(0, choice("map", tr("Kies eerst een eigenschap voor de aangevinkte kolommen", "Choose a property for the selected columns first")));
+    choices.insert(0, choice("map", tr("Kies eerst een eigenschap voor de gekozen kolommen", "Choose a property for the selected columns first")));
     if total > 0 {
         choices.insert(0, choice("all", format!("{} ({total})", tr("Alle bruikbare kolommen", "All useful columns"))));
     }
