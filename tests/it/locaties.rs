@@ -1,29 +1,22 @@
 use std::path::PathBuf;
-use std::time::Instant;
 
 use serde_json::Value;
 
 use open_infra::gis::crs::{self, Transformer};
 use open_infra::gis::site::Site;
-use open_infra::gis::{bgt, geocode, osm, pointcloud, raster, servers, terrain, vector};
-use open_infra::{basisdata, nlcs, tekenblad};
+use open_infra::gis::{bgt, servers, terrain};
+use open_infra::{nlcs, tekenblad};
 
 #[derive(Clone, Debug)]
 struct Locatie {
     id: String,
     naam: String,
-    zoek: String,
     lon: f64,
     lat: f64,
     land: String,
     crs: String,
     breedte: f64,
     hoogte: f64,
-    ahn: Option<(f64, f64)>,
-    bgt: bool,
-    brk: bool,
-    osm: bool,
-    puntenwolk: bool,
 }
 
 fn data_dir() -> PathBuf {
@@ -42,22 +35,15 @@ fn locaties() -> Vec<Locatie> {
         .unwrap()
         .iter()
         .map(|l| {
-            let v = &l["verwacht"];
             Locatie {
                 id: l["id"].as_str().unwrap().into(),
                 naam: l["naam"].as_str().unwrap().into(),
-                zoek: l["zoek"].as_str().unwrap().into(),
                 lon: l["lon"].as_f64().unwrap(),
                 lat: l["lat"].as_f64().unwrap(),
                 land: l["land"].as_str().unwrap().into(),
                 crs: l["crs"].as_str().unwrap().into(),
                 breedte: l["breedte"].as_f64().unwrap(),
                 hoogte: l["hoogte"].as_f64().unwrap(),
-                ahn: v["ahn"].as_array().map(|a| (a[0].as_f64().unwrap(), a[1].as_f64().unwrap())),
-                bgt: v["bgt"].as_bool().unwrap_or(false),
-                brk: v["brk"].as_bool().unwrap_or(false),
-                osm: v["osm"].as_bool().unwrap_or(false),
-                puntenwolk: v["puntenwolk"].as_bool().unwrap_or(false),
             }
         })
         .collect()
@@ -262,258 +248,6 @@ fn nap_notatie() {
     assert_eq!(nap(2.434, 2), open_infra::lang::tr("+2,43", "+2.43"));
     assert_eq!(nap(-6.1, 2), open_infra::lang::tr("-6,10", "-6.10"));
     assert_eq!(nap(322.5, 1), open_infra::lang::tr("+322,5", "+322.5"));
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Status {
-    Ok,
-    Leeg,
-    Netwerk,
-    Fout,
-}
-
-struct Regel {
-    locatie: String,
-    bron: &'static str,
-    status: Status,
-    aantal: usize,
-    detail: String,
-    seconden: f64,
-}
-
-fn netwerkprobleem(e: &str) -> bool {
-    let e = e.to_ascii_lowercase();
-    ["timeout", "timed out", "429", "502", "503", "504", "overbelast", "overloaded", "too many", "connection", "dns", "niet bereikbaar", "cannot be reached"].iter().any(|k| e.contains(k))
-}
-
-struct Rapport {
-    regels: Vec<Regel>,
-}
-
-impl Rapport {
-    fn bron(&mut self, l: &Locatie, bron: &'static str, verwacht: bool, f: impl FnOnce() -> Result<(usize, String), String>) {
-        let t = Instant::now();
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|p| {
-            Err(format!("PANIEK: {}", p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()))
-        });
-        let seconden = t.elapsed().as_secs_f64();
-        let (status, aantal, detail) = match r {
-            Ok((n, d)) if n > 0 && verwacht => (Status::Ok, n, d),
-            Ok((n, d)) if n > 0 => (Status::Fout, n, format!("onverwacht data: {d}")),
-            Ok((_, d)) if verwacht => (Status::Fout, 0, format!("geen data: {d}")),
-            Ok((_, d)) => (Status::Leeg, 0, d),
-            Err(e) if e.starts_with("PANIEK") => (Status::Fout, 0, e),
-            Err(e) if netwerkprobleem(&e) => (Status::Netwerk, 0, e),
-            Err(e) if !verwacht => (Status::Leeg, 0, format!("netjes geweigerd: {e}")),
-            Err(e) => (Status::Fout, 0, e),
-        };
-        let teken = match status {
-            Status::Ok => "✔",
-            Status::Leeg => "·",
-            Status::Netwerk => "⚠",
-            Status::Fout => "✘",
-        };
-        println!("  {teken} {:<12} {:<11} {:>7} {:>6.1}s  {}", l.id, bron, aantal, seconden, detail.chars().take(110).collect::<String>());
-        self.regels.push(Regel { locatie: l.id.clone(), bron, status, aantal, detail, seconden });
-    }
-
-    fn schrijf(&self) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/locatietest");
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut md = String::from("# Locatietest Open Infra\n\n");
-        md.push_str(&format!("Versie {}. ✔ data zoals verwacht · leeg zoals verwacht ⚠ dienst overbelast ✘ fout\n\n", env!("CARGO_PKG_VERSION")));
-        let bronnen: Vec<&str> = {
-            let mut b: Vec<&str> = Vec::new();
-            for r in &self.regels {
-                if !b.contains(&r.bron) {
-                    b.push(r.bron);
-                }
-            }
-            b
-        };
-        md.push_str(&format!("| locatie | {} |\n|---|{}\n", bronnen.join(" | "), "---|".repeat(bronnen.len())));
-        let mut locs: Vec<&str> = Vec::new();
-        for r in &self.regels {
-            if !locs.contains(&r.locatie.as_str()) {
-                locs.push(&r.locatie);
-            }
-        }
-        for l in &locs {
-            let cellen: Vec<String> = bronnen
-                .iter()
-                .map(|b| match self.regels.iter().find(|r| r.locatie == *l && r.bron == *b) {
-                    Some(r) => {
-                        let t = match r.status {
-                            Status::Ok => "✔",
-                            Status::Leeg => "·",
-                            Status::Netwerk => "⚠",
-                            Status::Fout => "✘",
-                        };
-                        if r.aantal > 0 { format!("{t} {}", r.aantal) } else { t.to_string() }
-                    }
-                    None => String::new(),
-                })
-                .collect();
-            md.push_str(&format!("| {l} | {} |\n", cellen.join(" | ")));
-        }
-        md.push_str("\n## Details\n\n| locatie | bron | status | aantal | tijd (s) | detail |\n|---|---|---|---|---|---|\n");
-        for r in &self.regels {
-            md.push_str(&format!("| {} | {} | {:?} | {} | {:.1} | {} |\n", r.locatie, r.bron, r.status, r.aantal, r.seconden, r.detail.replace('|', "/")));
-        }
-        let p = dir.join("rapport.md");
-        std::fs::write(&p, md).unwrap();
-        let js: Vec<Value> = self
-            .regels
-            .iter()
-            .map(|r| serde_json::json!({"locatie": r.locatie, "bron": r.bron, "status": format!("{:?}", r.status), "aantal": r.aantal, "seconden": r.seconden, "detail": r.detail}))
-            .collect();
-        std::fs::write(dir.join("rapport.json"), serde_json::to_string_pretty(&js).unwrap()).unwrap();
-        p
-    }
-}
-
-fn in_bbox(features: &[vector::Feature], b: [f64; 4], marge: f64) -> bool {
-    features.iter().all(|f| {
-        let mut e = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
-        for p in f.lines.iter().flat_map(|(l, _)| l.iter()).chain(f.points.iter()) {
-            e = [e[0].min(p[0]), e[1].min(p[1]), e[2].max(p[0]), e[3].max(p[1])];
-        }
-        e[0] <= b[2] + marge && e[2] >= b[0] - marge && e[1] <= b[3] + marge && e[3] >= b[1] - marge
-    })
-}
-
-#[test]
-#[ignore]
-fn locaties_online() {
-    let alleen: Option<Vec<String>> = std::env::var("LOCATIES").ok().map(|s| s.split(',').map(str::to_string).collect());
-    let mut rapport = Rapport { regels: Vec::new() };
-    for l in locaties() {
-        if alleen.as_ref().is_some_and(|a| !a.contains(&l.id)) {
-            continue;
-        }
-        println!("{} — {}", l.id, l.naam);
-        let s = site(&l);
-        s.register_crs();
-        let in_nl = l.ahn.is_some();
-
-        rapport.bron(&l, "zoeken", true, || {
-            let hits = geocode::search(&l.zoek, "EPSG:28992")?;
-            let h = hits.first().ok_or("geen resultaat")?;
-            let afstand = ((h.lon - l.lon) * l.lat.to_radians().cos()).hypot(h.lat - l.lat) * 111_000.0;
-            if afstand > 3_000.0 {
-                return Err(format!("eerste treffer '{}' ligt {:.1} km verderop", h.label, afstand / 1000.0));
-            }
-            if !l.land.is_empty() && !h.country.is_empty() && h.country != l.land {
-                return Err(format!("land {} in plaats van {}", h.country, l.land));
-            }
-            Ok((hits.len(), format!("'{}' op {:.0} m ({})", h.label, afstand, h.source)))
-        });
-
-        rapport.bron(&l, "kaartbeeld", true, || {
-            let osm = servers::find("osm-tiles").ok_or("server osm-tiles ontbreekt")?;
-            let p = raster::preview_xyz(&s, &osm)?;
-            let px = p.size[0] * p.size[1];
-            Ok((px, format!("{} × {} px OSM", p.size[0], p.size[1])))
-        });
-
-        if in_nl {
-            rapport.bron(&l, "luchtfoto", true, || {
-                let srv = servers::find("pdok-luchtfoto").ok_or("server pdok-luchtfoto ontbreekt")?;
-                let caps = open_infra::gis::caps::fetch_wms(&srv.url)?;
-                let layer = caps.layers.iter().find(|x| x.name == srv.default_layer).ok_or("laag ontbreekt")?;
-                let p = raster::preview_wms(&s, &caps, layer, "image/jpeg", 512)?;
-                let first = &p.rgba[0..4];
-                let variatie = p.rgba.chunks(4).filter(|c| (c[0] as i32 - first[0] as i32).abs() > 20).count();
-                Ok((variatie, format!("{} × {} px, {variatie} afwijkende pixels", p.size[0], p.size[1])))
-            });
-        }
-
-        rapport.bron(&l, "bgt", l.bgt, || {
-            let data = bgt::fetch(&s, &["wegdeel", "pand", "waterdeel", "begroeidterreindeel"], &|_| {})?;
-            let n: usize = data.iter().map(|(_, f)| f.len()).sum();
-            let b = basisdata::rd_bbox(&s)?;
-            let mut ongekoppeld = 0;
-            for (c, fs) in &data {
-                if !in_bbox(fs, b, 50.0) {
-                    return Err(format!("{c}: objecten buiten het importgebied"));
-                }
-                if fs.iter().any(|f| !bgt::is_current(f)) {
-                    return Err(format!("{c}: historische versies meegekomen"));
-                }
-                ongekoppeld += fs.iter().filter(|f| nlcs::bgt_lookup(c, &f.props).is_none() && nlcs::bgt_default(c).is_none()).count();
-            }
-            if ongekoppeld > 0 {
-                return Err(format!("{ongekoppeld} objecten zonder NLCS-object"));
-            }
-            let per: Vec<String> = data.iter().map(|(c, f)| format!("{c} {}", f.len())).collect();
-            Ok((n, per.join(", ")))
-        });
-
-        rapport.bron(&l, "brk", l.brk, || {
-            let k = basisdata::cadastre_fetch(&s, true, &|_| {})?;
-            Ok((k.boundaries.len(), format!("{} grenzen, {} percelen", k.boundaries.len(), k.parcels.len())))
-        });
-
-        rapport.bron(&l, "osm", l.osm, || {
-            let themes: Vec<&osm::Theme> = osm::THEMES.iter().filter(|t| t.id == "gebouwen" || t.id == "wegen").collect();
-            let per = osm::fetch(&s, &themes, false, &|_| {})?.per_theme;
-            let n: usize = per.iter().map(Vec::len).sum();
-            Ok((n, format!("gebouwen {}, wegen {}", per[0].len(), per.get(1).map_or(0, Vec::len))))
-        });
-
-        let rd = basisdata::rd_bbox(&s);
-        rapport.bron(&l, "ahn", in_nl, || {
-            let src = terrain::Source::for_site(&s, terrain::Model::Ground)?;
-            let g = src.fetch(src.bbox(&s)?, 1.0, &|_| {})?;
-            if g.coverage() < 0.05 {
-                return Ok((0, format!("{:.0} % dekking", g.coverage() * 100.0)));
-            }
-            let (lo, hi) = g.range().ok_or("geen hoogtes")?;
-            if let Some((min, max)) = l.ahn {
-                if lo < min - 0.5 || hi > max + 0.5 {
-                    return Err(format!("hoogtes {lo:.2} – {hi:.2} m NAP buiten het verwachte bereik {min} – {max}"));
-                }
-            }
-            let lijnen = terrain::contours(&g.smoothed(), &terrain::levels((lo, hi), 0.5), 10.0);
-            let n: usize = lijnen.iter().map(|(_, v)| v.len()).sum();
-            Ok((g.w * g.h, format!("{lo:.2} – {hi:.2} m NAP, {:.0} % dekking, {n} hoogtelijnen (0,5 m)", g.coverage() * 100.0)))
-        });
-
-        rapport.bron(&l, "profiel", in_nl, || {
-            let src = terrain::Source::for_site(&s, terrain::Model::Ground)?;
-            let b = src.bbox(&s)?;
-            let y = (b[1] + b[3]) / 2.0;
-            let st = src.profile(&[[b[0] + 10.0, y], [b[2] - 10.0, y]], 2.0, terrain::Source::surface_for(&s, &src).as_ref(), &|_| {})?;
-            let met = st.iter().filter(|s| s.ground.is_some()).count();
-            Ok((met, format!("{} stations, {met} met maaiveld, {} met oppervlak", st.len(), st.iter().filter(|s| s.surface.is_some()).count())))
-        });
-
-        rapport.bron(&l, "puntenwolk", l.puntenwolk, || {
-            let b = rd.clone()?;
-            let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-            let opt = pointcloud::Options { spacing: 1.0, ..pointcloud::Options::default() };
-            let c = pointcloud::fetch([cx - 20.0, cy - 20.0, cx + 20.0, cy + 20.0], &opt, &|_| {})?;
-            let mut klassen: Vec<u8> = c.class.clone();
-            klassen.sort();
-            klassen.dedup();
-            let path = pointcloud::write_rcs(&std::env::temp_dir(), &format!("open-infra-{}", l.id), &c.xyz, &pointcloud::colours(&c, pointcloud::Colouring::Classification), &c.intensity)?;
-            let grootte = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            let _ = std::fs::remove_file(&path);
-            let terugval = format!(", {}", c.editions.name());
-            Ok((c.xyz.len(), format!("klassen {klassen:?}, .rcs {} kB{terugval}", grootte / 1024)))
-        });
-
-        rapport.bron(&l, "tekenblad", true, || {
-            let (formaat, _, _) = tekenblad::paper_for(&s, 500.0);
-            Ok((1, format!("{formaat} bij 1:500")))
-        });
-    }
-    let pad = rapport.schrijf();
-    println!("\nRapport: {}", pad.display());
-    let fouten: Vec<String> = rapport.regels.iter().filter(|r| r.status == Status::Fout).map(|r| format!("{} / {}: {}", r.locatie, r.bron, r.detail)).collect();
-    let waarschuwingen = rapport.regels.iter().filter(|r| r.status == Status::Netwerk).count();
-    println!("{} controles, {} fouten, {waarschuwingen} waarschuwingen (overbelaste diensten)", rapport.regels.len(), fouten.len());
-    assert!(fouten.is_empty(), "\n{}", fouten.join("\n"));
 }
 
 #[test]

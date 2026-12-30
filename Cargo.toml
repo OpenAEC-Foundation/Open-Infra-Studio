@@ -32,7 +32,7 @@ ring = "0.17"
 roxmltree = "0.21"
 html5ever = "0.40"
 nlcspp = { path = "nlcspp" }
-quick-xml = "0.41"
+quick-xml = { version = "0.41", features = ["escape-html"] }
 parquet = { version = "60.2", default-features = false, features = ["zstd", "snap", "flate2-rust_backend"] }
 bytes = "1"
 half = "2"

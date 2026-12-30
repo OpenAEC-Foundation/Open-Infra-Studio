@@ -1268,7 +1268,7 @@ fn service_load_command(host: &mut dyn HostApi, cmd: &str) {
     let args = civiel::api::Args::parse(rest);
     let id = args.str("DIENST").or(args.str("SERVICE")).or(args.words.first().map(String::as_str)).unwrap_or("").to_string();
     let Some(service) = gis::catalog::all().into_iter().find(|s| s.id.eq_ignore_ascii_case(&id)) else {
-        let msg = lang::tr_format!("GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>]: onbekende dienst '{id}' (zie GIS_SERVICES)", "GIS_SERVICE_LOAD SERVICE=<id> [LAYER=<layer>]: unknown service '{id}' (see GIS_SERVICES)");
+        let msg = gis::servers::replacement(&id).unwrap_or_else(|| lang::tr_format!("GIS_SERVICE_LOAD DIENST=<id> [LAAG=<laag>]: onbekende dienst '{id}' (zie GIS_SERVICES)", "GIS_SERVICE_LOAD SERVICE=<id> [LAYER=<layer>]: unknown service '{id}' (see GIS_SERVICES)"));
         bridge::warn(host, &format!("[Open Infra] {msg}"));
         bridge::reply(false, &msg);
         return;
