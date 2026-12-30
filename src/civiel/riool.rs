@@ -300,6 +300,7 @@ pub struct Put {
     pub maaiveld_schatting_m: Option<f64>,
     pub maaiveld_vast: bool,
     existing_by_status: bool,
+    layer_status: Option<nlcs::Status>,
     pub maaiveld_referentie: HeightReference,
     pub bob_vast: Option<f64>,
     pub maat: Option<[f64; 2]>,
@@ -314,7 +315,7 @@ pub struct Put {
 
 impl Put {
     pub fn new(naam: String, xy: Metric, stelsel: Stelsel, maat: Option<[f64; 2]>) -> Put {
-        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, existing_by_status: false, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None, identity: None, ground_names: BTreeSet::new(), ground_area: None }
+        Put { naam, xy, maaiveld: None, maaiveld_schatting_m: None, maaiveld_vast: false, existing_by_status: false, layer_status: None, maaiveld_referentie: HeightReference::default(), bob_vast: None, maat, stelsel, bestaand: false, stelsel_iri: None, bron_naam: None, identity: None, ground_names: BTreeSet::new(), ground_area: None }
     }
 
     fn count_as_existing(&mut self) {
@@ -371,6 +372,7 @@ pub struct Leiding {
     pub verhang_min: f64,
     pub bestaand: bool,
     existing_by_status: bool,
+    layer_status: Option<nlcs::Status>,
     pub bob_referentie: HeightReference,
     pub grond: Vec<(f64, f64)>,
     pub grond_onvolledig: bool,
@@ -506,7 +508,7 @@ impl Leiding {
     }
 
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, existing_by_status: false, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, keeps_its_end: false, drawn: None, ground_names: BTreeSet::new() }
+        Leiding { van, naar, dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, existing_by_status: false, layer_status: None, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, keeps_its_end: false, drawn: None, ground_names: BTreeSet::new() }
     }
 
     pub fn d(&self) -> f64 {
@@ -1780,9 +1782,9 @@ impl Gelezen {
         self.net.leidingen.iter().any(Leiding::drawn_as_existing)
     }
 
-    fn give_status(&mut self, status: nlcs::Status) -> Option<String> {
+    fn give_status(&mut self, status: nlcs::Status) -> Result<Option<String>, String> {
         let net = &mut self.net;
-        match status {
+        let notice = match status {
             nlcs::Status::B => {
                 let (pipes, manholes) = (net.leidingen.iter().filter(|l| !l.bestaand).count(), net.putten.iter().filter(|p| !p.bestaand).count());
                 let given: Vec<bool> = (0..net.leidingen.len()).map(|i| net.start_was_given(i)).collect();
@@ -1808,8 +1810,33 @@ impl Gelezen {
                 let kept = (left > 0).then(|| t!("{} bestaande leiding(en) uit een bron of met een gemeten BOB blijven bestaand", "{} existing pipe(s) from a source or with a measured invert stay existing", left));
                 Some(turned.into_iter().chain(kept).collect::<Vec<_>>().join(", ")).filter(|said| !said.is_empty())
             }
+            _ if net.leidingen.iter().all(|l| l.bestaand) => return Err(t!(
+                "Alle leidingen in {} zijn bestaand en blijven op de B-laag.",
+                "All pipes in {} are existing and stay on the B layer.", net.naam
+            )),
             _ => None,
+        };
+        let mut routes = HashMap::new();
+        for (i, l) in net.leidingen.iter().enumerate() {
+            if l.bestaand && status != nlcs::Status::B {
+                continue;
+            }
+            let route = (l.stelsel, l.van.min(l.naar), l.van.max(l.naar));
+            if routes.insert(route, l.layer_status).is_some_and(|old| old != l.layer_status) {
+                return Err(t!(
+                    "Met STATUS={} zouden in {} meerdere {}-leidingen tussen dezelfde putten {} dezelfde status krijgen. Niets gewijzigd.",
+                    "STATUS={} would leave {} with multiple {} pipes of the same status between manholes {}. Nothing changed.",
+                    status.code(), net.naam, l.stelsel.code(), net.naam_leiding(i)
+                ));
+            }
         }
+        for pipe in net.leidingen.iter_mut().filter(|l| !l.bestaand) {
+            pipe.layer_status = Some(status);
+        }
+        for manhole in net.putten.iter_mut().filter(|p| !p.bestaand) {
+            manhole.layer_status = Some(status);
+        }
+        Ok(notice)
     }
 
     fn changes(&self) -> Vec<String> {
@@ -1978,7 +2005,7 @@ fn number_label<'a>(es: &[&'a EntityType], manhole: &str) -> Option<&'a EntityTy
 }
 
 fn status_of_layer(e: &EntityType) -> Option<nlcs::Status> {
-    nlcs::Status::from_code(e.common().layer.split('-').next()?).filter(|status| matches!(status, nlcs::Status::B | nlcs::Status::N))
+    nlcs::Status::from_code(e.common().layer.split('-').next()?)
 }
 
 fn identity_of(e: &EntityType) -> Option<ObjectId> {
@@ -2031,7 +2058,8 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
         p.stelsel_iri = data_value(e, "stelsel_uri");
         p.bron_naam = data_value(e, "bron_naam");
         p.identity = identity_of(e);
-        if !p.bestaand && status_of_layer(e) == Some(nlcs::Status::B) {
+        p.layer_status = status_of_layer(e);
+        if !p.bestaand && p.layer_status == Some(nlcs::Status::B) {
             p.count_as_existing();
             existing_by_layer.insert(e.common().handle);
         }
@@ -2077,7 +2105,8 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
             l.keeps_its_end = true;
             l.bob_geschat[1] |= measured == "nee";
         }
-        if !l.bestaand && status_of_layer(e) == Some(nlcs::Status::B) {
+        l.layer_status = status_of_layer(e);
+        if !l.bestaand && l.layer_status == Some(nlcs::Status::B) {
             l.count_as_existing(false);
             existing_by_layer.insert(e.common().handle);
         }
@@ -2134,6 +2163,7 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType]) -> Gelezen {
                 let measured = label.and_then(|e| num(e, "maaiveld"));
                 net.putten.push(Put {
                     bestaand,
+                    layer_status: labelled,
                     maaiveld: measured,
                     maaiveld_vast: measured.is_some(),
                     existing_by_status: ins.iter().chain(&outs).all(|&i| raw[i].2.drawn_as_existing()),
@@ -2444,8 +2474,8 @@ fn aligned(mut t: EntityType, h: TextHorizontalAlignment, v: TextVerticalAlignme
     t
 }
 
-fn drawn_status(ctx: &Ctx, bestaand: bool) -> nlcs::Status {
-    match (bestaand, ctx.opt.nlcs.status) {
+fn drawn_status(ctx: &Ctx, bestaand: bool, previous: Option<nlcs::Status>) -> nlcs::Status {
+    match (bestaand, previous.unwrap_or(ctx.opt.nlcs.status)) {
         (true, _) => nlcs::Status::B,
         (false, nlcs::Status::B) => nlcs::Status::N,
         (false, status) => status,
@@ -2458,7 +2488,7 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
     let tag = record(&[("riool", net.naam.clone()), ("rol", "label".into())]);
     let tag = Some(&tag);
     for (i, l) in net.leidingen.iter().enumerate() {
-        let layer = |name: &str, el: Element| ctx.layer_in(drawn_status(ctx, l.bestaand), "RI", name, el);
+        let layer = |name: &str, el: Element| ctx.layer_in(drawn_status(ctx, l.bestaand, l.layer_status), "RI", name, el);
         let label_layer = |what: &str| layer(&label_object(l.stelsel, what), Element::T);
         let spec = layer(&l.nlcs_object(), Element::G)?;
         let (pa, pb) = (&net.putten[l.van], &net.putten[l.naar]);
@@ -2495,8 +2525,8 @@ fn draw_plan(ctx: &Ctx, net: &Net, g: &Gelezen, labels: bool, out: &mut Uit) -> 
         }
     }
     for (i, p) in net.putten.iter().enumerate() {
-        let label_layer = |s: Stelsel, what: &str| ctx.layer_in(drawn_status(ctx, p.bestaand), "RI", &label_object(s, what), Element::T);
-        let spec = ctx.layer_in(drawn_status(ctx, p.bestaand), "RI", &put_object(p.stelsel), Element::G)?;
+        let label_layer = |s: Stelsel, what: &str| ctx.layer_in(drawn_status(ctx, p.bestaand, p.layer_status), "RI", &label_object(s, what), Element::T);
+        let spec = ctx.layer_in(drawn_status(ctx, p.bestaand, p.layer_status), "RI", &put_object(p.stelsel), Element::G)?;
         let c = ctx.drawn_at(p.xy);
         let data = put_record(ctx, net, i, g.referentie, &reference);
         let dir = net
@@ -2872,7 +2902,11 @@ fn next_putnr(net: &Net, others: &[Gelezen], netnr: u64) -> String {
 
 fn route_update(ctx: &Ctx, net: &Net, system: Stelsel, manholes: &[usize]) -> String {
     let args = api::Args::of_a_line(ctx.opt.typed.as_deref().unwrap_or_default());
-    let changes = api::spelled(&args.only(&["DIAMETER", "MATERIAAL", "DEKKING", "VERHANG"]));
+    let mut changes = args.only(&["DIAMETER", "MATERIAAL", "DEKKING", "VERHANG"]);
+    if matches!(ctx.opt.nlcs.status, nlcs::Status::T | nlcs::Status::V) {
+        changes.insert("STATUS".into(), ctx.opt.nlcs.status.code().into());
+    }
+    let changes = api::spelled(&changes);
     let names = manholes.iter().map(|&i| net.putten[i].naam.replace('%', "%25").replace(';', "%3B")).collect::<Vec<_>>().join(";");
     let route = api::quoted(&format!("{}:{names}", system.code()));
     let sewer = api::quoted(&net.naam);
@@ -2880,7 +2914,7 @@ fn route_update(ctx: &Ctx, net: &Net, system: Stelsel, manholes: &[usize]) -> St
 }
 
 fn same_connection(ctx: &Ctx, pipe: &Leiding, system: Stelsel, a: usize, b: usize) -> bool {
-    ctx.same_status(if pipe.bestaand { nlcs::Status::B } else { nlcs::Status::N })
+    ctx.same_status(drawn_status(ctx, pipe.bestaand, pipe.layer_status))
         && pipe.stelsel == system && ((a, b) == (pipe.van, pipe.naar) || (a, b) == (pipe.naar, pipe.van))
 }
 
@@ -2901,7 +2935,7 @@ fn route_pipes(ctx: &Ctx, net: &Net, handles: &[Option<Handle>], system: Stelsel
             "In {} several {} pipes connect each manhole pair listed here: {}. Erase only the extra pipes, leaving one per pair.",
             net.naam, system.code(), doubles.join("; ")
         );
-        if ctx.same_status(nlcs::Status::N) && pipes.iter().all(Option::is_some) {
+        if !ctx.same_status(nlcs::Status::B) && pipes.iter().all(Option::is_some) {
             msg.push_str(&t!(" Werk daarna dit traject bij met:\n{}", " Then update this route with:\n{}", route_update(ctx, net, system, manholes)));
         }
         return Err(msg);
@@ -2964,21 +2998,21 @@ fn existing_run(ctx: &Ctx, doc: &CadDocument, g: &Gelezen, manholes: &[usize], s
         "‘{}’ ({}) already follows this line. Nothing drawn.",
         net.naam, system.code()
     );
-    if !ctx.same_status(nlcs::Status::N) {
+    if ctx.same_status(nlcs::Status::B) {
         return Err(msg + tr(" De bestaande leidingen en gemeten hoogten blijven behouden.", " The existing pipes and measured levels are preserved."));
     }
     let omitted = args.only(&["BOB", "PUT", "PUTNR", "OMKEREN", "NAAM", "MAAIVELD"]);
     if !omitted.is_empty() {
         msg.push_str(&t!(" Niet overgenomen: {}.", " Not included in the update: {}.", api::spelled(&omitted)));
     }
-    if g.leiding_handles.iter().flatten().all(|&h| doc.get_entity(h).is_some_and(|e| crate::object_data::value(e, "bestaand").is_none())) {
+    if ctx.same_status(nlcs::Status::N) && g.leiding_handles.iter().flatten().all(|&h| doc.get_entity(h).is_some_and(|e| crate::object_data::value(e, "bestaand").is_none())) {
         msg.push_str(&t!(
             " Deze oudere tekening mist de leidingstatus. Is het hele riool bestaand? Geef dan eerst de volgende opdracht en teken het ontwerp daarna opnieuw:\nCIV_SEWER_UPDATE RIOOL={} STATUS=B\n",
             " This older drawing lacks pipe status. If the entire sewer is existing, run this first and then draw the design again:\nCIV_SEWER_UPDATE RIOOL={} STATUS=B\n",
             api::quoted(&net.naam)
         ));
     }
-    Err(msg + &t!(" Alleen voor een ontwerp, werk dit traject bij met:\n{}", " For a design only, update this route with:\n{}", route_update(ctx, net, system, manholes)))
+    Err(msg + &t!(" Werk dit traject bij met:\n{}", " Update this route with:\n{}", route_update(ctx, net, system, manholes)))
 }
 
 pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -2989,7 +3023,6 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
         _ => Vec::new(),
     };
     let doc = super::document(&["riool", "tin"], &extra)?;
-    let from_line = matches!(input, Invoer::Lijn(_));
     let mut pts = input_points(&ctx, &doc, input)?;
     if o.omkeren {
         pts.reverse();
@@ -2999,9 +3032,6 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
     let join_start = put_near(&nets, pts[0]);
     let existing = |p: Metric, g: &Gelezen| g.net.putten.iter().position(|q| q.xy.distance(p) <= q.straal().max(0.5));
     let joined = join_end.or(join_start).map(|j| j.0).or_else(|| {
-        if !from_line {
-            return None;
-        }
         nets.iter().position(|g| pts[1..pts.len() - 1].windows(2).any(|pair| {
             let (Some(a), Some(b)) = (existing(pair[0], g), existing(pair[1], g)) else { return false };
             g.net.leidingen.iter().any(|l| same_connection(&ctx, l, o.stelsel, a, b))
@@ -3045,7 +3075,7 @@ pub fn ontwerp(opt: &super::CivielOptions, input: Invoer, o: Ontwerp, progress: 
             }
         }
     }
-    if from_line && joined.is_some() {
+    if joined.is_some() {
         idx.dedup();
         existing_run(&ctx, &doc, &g, &idx, o.stelsel)?;
     }
@@ -3165,7 +3195,8 @@ impl Wijziging {
                 Some(_) => Ok(Some(a.f64(k)?)),
             }
         };
-        if a.str("TRAJECT").is_some() && (a.str("RIOOL").is_none() || ["STATUS", "LEIDING", "PUTNR", "INVOEGEN", "PUT", "BOB", "MAAIVELD", "REFERENTIE", "STELSEL"].iter().any(|key| a.str(key).is_some())) {
+        let status = a.str("STATUS").and_then(|s| nlcs::Status::from_code(&s.to_ascii_uppercase()));
+        if a.str("TRAJECT").is_some() && (a.str("RIOOL").is_none() || matches!(status, Some(nlcs::Status::B | nlcs::Status::N)) || ["LEIDING", "PUTNR", "INVOEGEN", "PUT", "BOB", "MAAIVELD", "REFERENTIE", "STELSEL"].iter().any(|key| a.str(key).is_some())) {
             return Err(tr(
                 "Geef bij TRAJECT= het RIOOL= en alleen DIAMETER=, MATERIAAL=, DEKKING= of VERHANG=.",
                 "With TRAJECT= give RIOOL= and only DIAMETER=, MATERIAAL=, DEKKING= or VERHANG=."
@@ -3185,16 +3216,12 @@ impl Wijziging {
             maat: a.str("PUT").map(parse_maat).transpose()?,
             referentie: a.str("REFERENTIE").map(|s| Referentie::parse(s).ok_or(tr("REFERENTIE: AUTO, ONTWERP of AHN", "REFERENTIE: AUTO, ONTWERP or AHN"))).transpose()?,
             invoegen: a.points("INVOEGEN")?.and_then(|p| p.first().copied()),
-            status: a.str("STATUS").and_then(|s| nlcs::Status::from_code(&s.to_ascii_uppercase())),
+            status,
         })
     }
 
-    fn changes_status(&self) -> bool {
-        matches!(self.status, Some(nlcs::Status::B | nlcs::Status::N))
-    }
-
     fn is_empty(&self) -> bool {
-        !self.changes_status() && self.put.is_none() && self.leiding.is_none() && self.traject.is_none() && self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
+        self.status.is_none() && self.put.is_none() && self.leiding.is_none() && self.traject.is_none() && self.dn.is_none() && self.materiaal.is_none() && self.stelsel.is_none() && self.dekking.is_none() && self.verhang.is_none() && self.bob.is_none() && self.maaiveld.is_none() && self.maat.is_none() && self.referentie.is_none() && self.invoegen.is_none()
     }
 }
 
@@ -3555,7 +3582,10 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
             g.existing_by_layer
         ));
         let changed = g.changes();
-        let given = w.status.and_then(|status| g.give_status(status));
+        let given = match w.status {
+            Some(status) if w.traject.is_none() => g.give_status(status)?,
+            _ => None,
+        };
         let applied = apply(&ctx, &mut g, &w)?;
         let changes: Vec<String> = changed.into_iter().chain(by_layer).chain(given).chain(applied).collect();
         g.changes.clear();
@@ -3786,7 +3816,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         out.put(&frame_t, [ctx.text([x - 1.0 * k, mid(3)], &dec(st[j], 2), 1.8, rot, &frame_t, tag)]);
         let low = [bob_in, bob_out].into_iter().flatten().reduce(f64::min).or(net.bob_laagst(p));
         if let (Some(low), Some(g)) = (low, put.maaiveld) {
-            let spec = ctx.layer_in(drawn_status(ctx, put.bestaand), "RI", &put_object(put.stelsel), Element::G)?;
+            let spec = ctx.layer_in(drawn_status(ctx, put.bestaand, put.layer_status), "RI", &put_object(put.stelsel), Element::G)?;
             let r = put.straal() * f;
             out.put(&spec, [pl(vec![[x - r, gy(low) - 0.15 * v * f], [x + r, gy(low) - 0.15 * v * f], [x + r, gy(g)], [x - r, gy(g)]], true, &spec)]);
         }
@@ -3796,7 +3826,7 @@ fn draw_profile(ctx: &Ctx, net: &Net, path: &[usize], ground: &mut Grond, exagge
         let pl_len = net.lengte(i);
         let (ra, rb) = (net.putten[l.van].straal(), net.putten[l.naar].straal());
         let (sa, sb) = (ra.min(pl_len / 2.0), (pl_len - rb).max(pl_len / 2.0));
-        let spec = ctx.layer_in(drawn_status(ctx, l.bestaand), "RI", &l.nlcs_object(), Element::G)?;
+        let spec = ctx.layer_in(drawn_status(ctx, l.bestaand, l.layer_status), "RI", &l.nlcs_object(), Element::G)?;
         let d = l.d();
         if let (Some(za), Some(zb)) = (l.bob_at(sa, pl_len), l.bob_at(sb, pl_len)) {
             out.put(&spec, [pl(vec![[gx(st[j] + sa), gy(za)], [gx(st[j] + sb), gy(zb)]], false, &spec), pl(vec![[gx(st[j] + sa), gy(za + d)], [gx(st[j] + sb), gy(zb + d)]], false, &spec)]);

@@ -655,6 +655,7 @@ pub static COMMANDS: &[Cmd] = &[
             k("port", "PORT", Ty::Text, "Connector of that existing instance, default out"),
             k("own", "OWN", Ty::Text, "Connector of the new item that joins it, default in"),
             k("confirm", "CONFIRM", Ty::Bool, "Accept a source conflict"),
+            k("parallel", "PARALLEL", Ty::Bool, "Place an additional instance of the same item on this path"),
             k("parameters", "", Ty::Params, "Numeric parameters with the keys of the catalogue"),
         ],
     },
@@ -779,7 +780,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd {
         name: "CIV_SLOPE",
         doc: "Slope from a (feature) line on one side: to the ground (cut/fill slopes), over a width, or to a level; joins the design surface. Using the same line and side revises the slope and keeps omitted settings.",
-        args: &[LINE, POINTS, k("side", "ZIJDE", Ty::Choice(&["LINKS", "RECHTS"]), "Side"), k("to", "NAAR", Ty::Choice(&["MAAIVELD", "AFSTAND", "PEIL"]), "Slope to"), k("slope", "TALUD", Ty::Num, "Slope 1:n"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("width", "BREEDTE", Ty::Num, "Width (m)"), k("level", "PEIL", Ty::Num, "Level (m)"), k("direction", "RICHTING", Ty::Choice(&["OP", "AF"]), "OP: upwards"), k("edge_level", "RANDPEIL", Ty::Num, "Level of the edge (m)"), NAME],
+        args: &[LINE, POINTS, k("side", "ZIJDE", Ty::Choice(&["LINKS", "RECHTS"]), "Side"), k("switch_side", "WISSEL", Ty::Bool, "Move the named slope to the other side"), k("to", "NAAR", Ty::Choice(&["MAAIVELD", "AFSTAND", "PEIL"]), "Slope to"), k("slope", "TALUD", Ty::Num, "Slope 1:n"), k("cut_slope", "TALUD_AF", Ty::Num, "Cut slope 1:n"), k("fill_slope", "TALUD_OP", Ty::Num, "Fill slope 1:n"), k("width", "BREEDTE", Ty::Num, "Width (m)"), k("level", "PEIL", Ty::Num, "Level (m)"), k("direction", "RICHTING", Ty::Choice(&["OP", "AF"]), "OP: upwards"), k("edge_level", "RANDPEIL", Ty::Num, "Level of the edge (m)"), NAME],
     },
     Cmd {
         name: "CIV_MASS_HAUL",

@@ -5,6 +5,8 @@ use super::{
 };
 use crate::{
     bridge,
+    civiel::{api, grading},
+    pointing,
     nlcs::{self, Element, LayerName, LayerSpec},
     object_data,
 };
@@ -690,9 +692,86 @@ fn entities_at(
 fn request(req: PluginRequest) -> Result<PluginResponse, String> {
     bridge::request(req)
 }
-pub fn place(p: Placement) -> Result<serde_json::Value, String> {
+fn check_path(doc: &CadDocument, units: f64, p: &Placement, args: &api::Args) -> Result<(), String> {
+    if p.path.is_empty() || p.link.is_some() || args.str("PARALLEL").is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "true" | "yes" | "ja" | "1")) {
+        return Ok(());
+    }
+    let site = bridge::site();
+    let area = super::find(&p.item)?.kind == "area";
+    let mut updates = Vec::new();
+    let mut unavailable = Vec::new();
+    let mut path = String::new();
+    let mut height_changed = false;
+    for e in doc.model_space_entities() {
+        if object_data::value(e, "infra_item") != Some(p.item.as_str()) {
+            continue;
+        }
+        let Some(old) = primary(e).map(|m| m.placement).filter(|v| v.status == p.status) else { continue };
+        let Some(line) = grading::line_of(e) else { continue };
+        let mut points: Vec<_> = line.pts.iter().map(|&[x, y, _]| {
+            site.as_ref().map_or([x / units, y / units], |s| s.from_drawing([x, y], units))
+        }).collect();
+        if line.closed && !area {
+            points.push(points[0]);
+        }
+        let local = p.local_path(points.clone());
+        if pointing::path_order((&p.path, area), (&local, line.closed), pointing::SAME_POINT_M).is_none() {
+            continue;
+        }
+        path = points.iter().map(|[x, y]| format!("{x},{y}")).collect::<Vec<_>>().join(";");
+        let replacement_path = p.values.is_empty().then_some(points);
+        if let Err(why) = prepare_update(doc, units, &old.instance, p.values.clone(), replacement_path) {
+            unavailable.push(format!("{}: {}", old.instance, why.trim_end_matches('.')));
+            continue;
+        }
+        height_changed |= p.elevation_known && (!old.elevation_known || old.at[2] != p.at[2]);
+        let mut update = format!("GIS_INFRA_UPDATE INSTANCE={}", old.instance);
+        if p.values.is_empty() {
+            update.push_str(&format!(" PATH={path}"));
+        }
+        for (key, value) in &p.values {
+            update.push_str(&format!(" {}={value}", key.to_ascii_uppercase()));
+        }
+        updates.push(update);
+    }
+    if updates.is_empty() && unavailable.is_empty() {
+        return Ok(());
+    }
+    let mut message = crate::lang::tr_format!(
+        "{} ligt al op dit pad. Niets geplaatst.",
+        "{} already follows this path. Nothing placed.", p.item
+    );
+    if !unavailable.is_empty() {
+        message.push_str(&crate::lang::tr_format!(
+            "\nNiet bij te werken:\n{}\nMaak een handmatige wijziging of kopie eerst ongedaan, of behoud de tekening zoals die is.",
+            "\nCannot update:\n{}\nUndo a manual edit or copy first, or keep the drawing as it is.", unavailable.join("\n")
+        ));
+    }
+    if height_changed {
+        message.push_str(&crate::lang::tr_format!(
+            "\nBijwerken behoudt de oorspronkelijke hoogte. De opgegeven hoogte van {} m geldt alleen voor een nieuw exemplaar.",
+            "\nUpdating keeps the original elevation. The requested elevation of {} m applies only to a new instance.", p.at[2]
+        ));
+    }
+    if !updates.is_empty() {
+        message.push_str(&crate::lang::tr_format!(
+            "\nWerk één exemplaar bij met:\n{}",
+            "\nUpdate one instance with:\n{}", updates.join("\n")
+        ));
+    }
+    let options = args.spelled_without(&["ITEM", "PATH", "ID", "INSTANCE", "PARALLEL"]);
+    let path = api::quoted(args.str("PATH").unwrap_or(&path));
+    let another = format!("GIS_INFRA_PLACE ITEM={} PATH={path} PARALLEL=ja {options}", p.item);
+    Err(message + &crate::lang::tr_format!(
+        "\nVoor een extra exemplaar op hetzelfde pad:\n{}",
+        "\nFor an additional instance on the same path:\n{}", another.trim_end()
+    ))
+}
+
+pub fn place(p: Placement, args: &api::Args) -> Result<serde_json::Value, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
+    check_path(&doc, t.unit_factor, &p, args)?;
     let mut network = network(&doc, t.unit_factor)?;
     if network.placements.iter().any(|v| v.instance == p.instance) {
         return Err(crate::lang::tr("instantie-ID bestaat al", "instance ID exists already").into());
@@ -941,7 +1020,25 @@ pub fn update(
 ) -> Result<serde_json::Value, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let doc = bridge::snapshot()?;
-    let Network { mut placements, earlier } = network(&doc, t.unit_factor)?;
+    let (replacements, report) = prepare_update(&doc, t.unit_factor, instance, values, path)?;
+    match request(PluginRequest::UpdateEntitiesTransaction {
+        label: crate::lang::tr("Open Infra: verbonden infra bijwerken", "Open Infra: update connected infra").into(),
+        entities: replacements,
+    })? {
+        PluginResponse::EntityTransactionResult(Ok(())) => {}
+        r => return Err(crate::lang::tr_format!("update niet bevestigd: {r:?}", "update not confirmed: {r:?}")),
+    }
+    Ok(report)
+}
+
+fn prepare_update(
+    doc: &CadDocument,
+    units: f64,
+    instance: &str,
+    values: BTreeMap<String, f64>,
+    path: Option<Vec<[f64; 2]>>,
+) -> Result<(Vec<EntityType>, serde_json::Value), String> {
+    let Network { mut placements, earlier } = network(doc, units)?;
     let target = placements
         .iter_mut()
         .find(|v| v.instance == instance)
@@ -976,11 +1073,11 @@ pub fn update(
         p.link.as_ref().is_some_and(|l| !affected.contains_key(l.instance.as_str()))
     };
     for p in solved.iter().filter(|p| affected.contains_key(p.instance.as_str())).filter(parent_stays) {
-        check_parent(&doc, p, &solved, t.unit_factor)?;
+        check_parent(doc, p, &solved, units)?;
     }
     let incomplete =
         || crate::lang::tr("aantal onderdelen gewijzigd of object onvolledig; update afgebroken", "the number of parts changed or the object is incomplete; update stopped").to_string();
-    let originals = members(&doc, |id, item| affected.get(id) == Some(&item));
+    let originals = members(doc, |id, item| affected.get(id) == Some(&item));
 
     let mut replacements = vec![];
     for p in &solved {
@@ -990,14 +1087,14 @@ pub fn update(
         let item = super::find(&p.item)?;
         let members = originals.get(p.instance.as_str()).and_then(Option::as_ref).ok_or_else(incomplete)?;
         if !earlier.contains(&p.instance)
-            && !drawn_as(members, t.unit_factor, super::metres_per_unit()).ok_or_else(incomplete)?
+            && !drawn_as(members, units, super::metres_per_unit()).ok_or_else(incomplete)?
         {
             return Err(format!("{} {}", p.instance, crate::lang::tr(
                 "is in de tekening gewijzigd. Automatisch bijwerken is gestopt om uw wijzigingen te bewaren.",
                 "has been edited in the drawing. Automatic update stopped to preserve your edits.",
             )));
         }
-        let (_, mut es) = entities(item, p, t.unit_factor)?;
+        let (_, mut es) = entities(item, p, units)?;
         if members.len() != es.len() {
             return Err(incomplete());
         }
@@ -1007,14 +1104,8 @@ pub fn update(
         }
         replacements.extend(es);
     }
-    match request(PluginRequest::UpdateEntitiesTransaction {
-        label: crate::lang::tr("Open Infra: verbonden infra bijwerken", "Open Infra: update connected infra").into(),
-        entities: replacements,
-    })? {
-        PluginResponse::EntityTransactionResult(Ok(())) => {}
-        r => return Err(crate::lang::tr_format!("update niet bevestigd: {r:?}", "update not confirmed: {r:?}")),
-    }
-    Ok(
+    Ok((
+        replacements,
         serde_json::json!({"updated":instance,"redrawn":solved.iter().map(|p|&p.instance).filter(|id|earlier.contains(*id)).collect::<Vec<_>>(),"instances":affected.len(),"objects":solved.iter().filter(|p|affected.contains_key(p.instance.as_str())).collect::<Vec<_>>()}),
-    )
+    ))
 }
