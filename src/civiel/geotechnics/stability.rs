@@ -314,6 +314,37 @@ pub struct Outcome {
     pub tried: usize,
 }
 
+const MIN_STEP: f64 = 0.02;
+
+fn refine_through_crossings(sec: &Section, s: &Search, mut best: Trial, tried: &mut usize) -> Trial {
+    let mut scale = 0.5;
+    loop {
+        let c = best.circle;
+        let (entry, exit) = (best.entry, best.exit);
+        let (za, zb) = (sec.ground(entry), sec.ground(exit));
+        let dx = exit - entry;
+        let dz = zb - za;
+        if scale * dx.hypot(dz) <= MIN_STEP {
+            return best;
+        }
+        for offset in [-scale, scale] {
+            let xc = c.xc - offset * dz;
+            let zc = c.zc + offset * dx;
+            if zc <= za.max(zb) {
+                continue;
+            }
+            let r = (xc - entry).hypot(zc - za);
+            *tried += 1;
+            if let Some(t) = evaluate(sec, &Circle { xc, zc, r }, s, s.method) {
+                if t.f < best.f {
+                    best = t;
+                }
+            }
+        }
+        scale *= 0.5;
+    }
+}
+
 pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     let (x0, x1) = (sec.surface.first()?[0], sec.surface.last()?[0]);
     let (zmin, zmax) = sec.surface.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
@@ -363,7 +394,7 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     }
     let mut cur = best?;
     let mut steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
-    while steps.iter().any(|d| *d > 0.02) {
+    while steps.iter().any(|d| *d > MIN_STEP) {
         let mut moved = false;
         for k in 0..3 {
             for sign in [-1.0, 1.0] {
@@ -390,7 +421,8 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
             }
         }
     }
-    Some(Outcome { critical: cur, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
+    let critical = refine_through_crossings(sec, s, cur, &mut tried);
+    Some(Outcome { critical, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
 }
 
 #[cfg(test)]
@@ -414,7 +446,7 @@ mod tests {
         let f = search(&sec, &Search { method: Method::Fellenius, ..Search::default() }).unwrap();
         let (fb, ff) = (b.critical.f, f.critical.f);
         println!("ACADS 1(a): Bishop {fb:.4} at {:?}, Fellenius {ff:.4} at {:?}", b.critical.circle, f.critical.circle);
-        assert!((0.97..=1.01).contains(&fb), "Bishop {fb:.3} at {:?}", b.critical.circle);
+        assert!((0.97..=0.987).contains(&fb), "Bishop {fb:.5} at {:?}", b.critical.circle);
         assert!((0.92..=0.97).contains(&ff), "Fellenius {ff:.3}");
         assert!(ff < fb);
         assert_eq!(b.critical.direction, 1.0);
