@@ -163,7 +163,7 @@ The method, as implemented in `src/civiel/geotechnics/model.rs`:
    - Where the ground (TIN or AHN) is higher than the model top, the top unit
      continues up to it.
    - Where it is lower, the soil above it is cut away.
-7. **In the calculations** (not in the drawing), bands thinner than 0.2 m
+7. **In settlement calculations**, bands thinner than 0.2 m
    join their thicker neighbour. These are the thin ends of wedges; near the
    surface the log laws of compression would otherwise give them a large
    strain at almost no effective stress.
@@ -290,9 +290,10 @@ the water farther leaves the factor unchanged.
 The calculation puts slice edges at changes of ground slope, the edges of
 a surcharge, shorelines, bends in the water line and changes in the soil
 column. It also splits the slip arc where it crosses a soil layer boundary
-or the water line. A band of weak clay at least 0.2 m thick can then
-contribute its own strength even when it occupies a very short arc.
-Thinner layers are merged with a neighbour before the search.
+or the water line. The stability calculation keeps thin layers, including
+those under 0.2 m. Even a short arc through weak clay contributes its own
+strength. When building a soil model from tests, check `MINLAAG` first.
+The calculation cannot recover layers already merged in that model.
 
 Each remaining arc is divided into equal angles, each at most one fiftieth
 of the angle of the full slip arc. This gives at least 50 slices and

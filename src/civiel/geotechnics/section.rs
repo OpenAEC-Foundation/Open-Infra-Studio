@@ -153,7 +153,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         if i % 2 != 0 && i + 1 != plan.len() {
             continue;
         }
-        let bands = model::merge_thin(model::clip_to_surface(&sub.at(project[i]), surf_at(*x)), super::THIN);
+        let bands = model::clip_to_surface(&sub.at(project[i]), surf_at(*x));
         let mut col = Vec::new();
         for b in &bands {
             let u = *index.entry(b.code.clone()).or_insert_with(|| {
