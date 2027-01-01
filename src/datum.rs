@@ -148,6 +148,10 @@ impl Datum {
         mentioned.map(Datum::known).or_else(|| named().map(Datum::Known))
     }
 
+    pub(crate) fn recognized(text: &str) -> Option<Datum> {
+        Datum::coded(text).filter(|datum| datum.code().is_some_and(|code| table().names.contains_key(&code)))
+    }
+
     pub fn declared(text: &str) -> Option<Datum> {
         Datum::coded(text).or_else(|| Datum::named(text))
     }

@@ -794,10 +794,12 @@ fn list_name(name: &str, axis: Option<&str>, range: Option<(f64, f64)>) -> Strin
 }
 
 pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
-    let mut mine: Vec<RunSections> = standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect();
-    if let Some(i) = mine.iter().position(|r| r.whole) {
-        let r = mine.swap_remove(i);
-        return Ok(Some((r.corridor, r.rows)));
+    counted_once(standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect())
+}
+
+fn counted_once(mut mine: Vec<RunSections>) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
+    if let Some((from, to)) = mine.iter().find(|r| r.whole).map(RunSections::span) {
+        mine.retain(|r| r.whole || r.span().0 < from - 1e-6 || r.span().1 > to + 1e-6);
     }
     let Some(name) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
     mine.sort_by(|a, b| a.rows[0][0].total_cmp(&b.rows[0][0]));
@@ -2166,6 +2168,10 @@ mod tests {
         assert_eq!(profile(200.0, 800.0).within_its_limits((0.0, 1000.0)), (200.0, 800.0));
         assert_eq!(profile(200.0, 800.0).within_its_limits((300.0, 900.0)), (300.0, 800.0));
         assert_eq!(profile(0.0, 1000.0).within_its_limits((0.0, 1000.0004)), (0.0, 1000.0004));
+        let run = |whole: bool, stations: &[f64]| RunSections { run: format!("{stations:?}"), corridor: "Corridor A".into(), axis: "8A".into(), whole, first: String::new(), rows: stations.iter().map(|s| [*s, 0.0, 10.0]).collect(), drawn_with: BTreeMap::new(), assembly: None };
+        let counted = |runs: Vec<RunSections>| counted_once(runs).map(|found| found.unwrap().1.into_iter().map(|row| row[0]).collect::<Vec<_>>());
+        assert_eq!(counted(vec![run(true, &[200.0, 500.0, 800.0]), run(false, &[0.0, 100.0, 200.0])]), Ok(vec![0.0, 100.0, 200.0, 500.0, 800.0]));
+        assert_eq!(counted(vec![run(true, &[0.0, 500.0, 1000.0]), run(false, &[0.0, 250.0, 400.0])]), Ok(vec![0.0, 500.0, 1000.0]));
     }
 
     #[test]

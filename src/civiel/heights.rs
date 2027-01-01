@@ -151,7 +151,7 @@ impl HeightReference {
     }
 
     pub(super) fn check_what_is_known_against(&self, other: &Self) -> Result<(), String> {
-        if !self.known() || !other.known() {
+        if self.meant().is_none() || other.meant().is_none() {
             return Ok(());
         }
         HeightReferences(BTreeSet::from([self.clone(), other.clone()])).resolve().map(|_| ())
@@ -161,7 +161,14 @@ impl HeightReference {
         !self.known() || (source.known() && self.agrees(source))
     }
 
+    fn meant(&self) -> Option<Datum> {
+        Datum::recognized(self.name())
+    }
+
     pub(super) fn agrees(&self, other: &Self) -> bool {
+        if let (Some(own), Some(others)) = (self.meant(), other.meant()) {
+            return own == others;
+        }
         fn name(s: &str) -> String {
             let s = s.to_lowercase();
             if s.trim_end_matches('.').split('.').all(|t| t.len() == 1 && t.as_bytes()[0].is_ascii_alphabetic()) {
@@ -377,7 +384,7 @@ impl HeightReferences {
             if !first.agrees(r) && !linked {
                 return Err(format!("{} ({}, {})", tr("verschillende hoogtereferenties", "different height references"), first.label(), r.label()));
             }
-            if !r.system.is_empty() && !r.system.eq_ignore_ascii_case(&first.system) {
+            if !r.system.is_empty() && !r.system.eq_ignore_ascii_case(&first.system) && Datum::recognized(&r.system).is_none_or(|system| first.meant() != Some(system)) {
                 result.system.clear();
             }
         }
