@@ -104,10 +104,10 @@ def main():
     def codes():
         out = cmd(f"CIV_POINTS_IMPORT {csv} CODES=JA", "codes", 120)
         d = out["data"]
-        kerbs = on_layer("B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G")
-        trees = on_layer("B-XX-GR-BOOM-S")
-        gullies = on_layer("B-XX-RI-GWA_KOLK-S")
-        building = on_layer("B-XX-OG-BEBOUWING-G")
+        kerbs = on_layer("B-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G")
+        trees = on_layer("B-WE-GR-BOOM-S")
+        gullies = on_layer("B-WE-RI-GWA_KOLK-S")
+        building = on_layer("B-WE-OG-BEBOUWING-G")
         xd = ocs.xdata(kerbs[0]["handle"]) if kerbs else []
         ok = (
             out["ok"]
@@ -126,10 +126,10 @@ def main():
         return ok, f"{d.get('lijnen')} lines, {d.get('symbolen')} symbols, {d.get('teksten')} text, unknown {d.get('onbekende_codes')}; kerbs {len(kerbs)}, trees {len(trees)}, gullies {len(gullies)}, building closed {closed}; kerb XDATA {xd[:3]}"
 
     def codes_again():
-        before = len(on_layer("B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G"))
+        before = len(on_layer("B-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G"))
         out = cmd("CIV_CODES_APPLY", "codes2", 120)
-        after = len(on_layer("B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G"))
-        trees = len(on_layer("B-XX-GR-BOOM-S"))
+        after = len(on_layer("B-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G"))
+        trees = len(on_layer("B-WE-GR-BOOM-S"))
         d = out["data"]
         return out["ok"] and before == after == 2 and trees == 2 and d.get("lijnen") == 5, f"kerbs {before} → {after}, trees {trees}: {out['message']}"
 
@@ -145,8 +145,8 @@ def main():
         csv_file = Path(out["data"].get("csv", ""))
         ok = out["ok"] and len(rows) == 5 and all(abs(a - 400.0) <= 0.01 for a in areas[:4]) and abs(areas[-1] - 500.0) <= 0.01 and abs(sum(areas) - 2100.0) <= 0.02 and csv_file.is_file()
         handles["parcels"] = [r["handle"] for r in rows]
-        layer = on_layer("N-XX-KG-GRENS_PERCEEL-G")
-        return ok and len(layer) == 5, f"areas {areas}, fronts {[r['front_m'] for r in rows]}, CSV {csv_file.name}, {len(layer)} on N-XX-KG-GRENS_PERCEEL-G"
+        layer = on_layer("N-WE-KG-GRENS_PERCEEL-G")
+        return ok and len(layer) == 5, f"areas {areas}, fronts {[r['front_m'] for r in rows]}, CSV {csv_file.name}, {len(layer)} on N-WE-KG-GRENS_PERCEEL-G"
 
     def parcels_equal():
         plot = create([[104900, 425375], [104950, 425375], [104950, 425392], [104900, 425392]], True)

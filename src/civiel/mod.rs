@@ -117,6 +117,14 @@ impl Default for CivielOptions {
 }
 
 pub fn settings() -> CivielOptions {
+    let mut o = as_chosen();
+    if let Ok(discipline) = crate::discipline::in_the_drawing(crate::discipline::DESIGN) {
+        o.nlcs.discipline = discipline.into();
+    }
+    o
+}
+
+pub(crate) fn as_chosen() -> CivielOptions {
     let mut o = store().lock().unwrap().clone();
     if let Some(style) = bridge::target().and_then(|t| style_of(t.tab_id)) {
         style.put_on(&mut o);
@@ -125,7 +133,7 @@ pub fn settings() -> CivielOptions {
 }
 
 pub fn plot_scale() -> f64 {
-    settings().nlcs.scale
+    as_chosen().nlcs.scale
 }
 
 pub fn set_plot_scale(scale: f64) -> Result<Option<String>, String> {
@@ -133,13 +141,13 @@ pub fn set_plot_scale(scale: f64) -> Result<Option<String>, String> {
         return Err(tr_format!("schaal 1:{scale} kan niet; geef een getal van 1 tot 1000000, zoals 50000 voor 1:50000", "scale 1:{scale} is not possible; give a number from 1 to 1000000, such as 50000 for 1:50000"));
     }
     let tab = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.tab_id;
-    let style = Style { scale, ..Style::of(&settings()) };
+    let style = Style { scale, ..Style::of(&as_chosen()) };
     styles().lock().unwrap().insert(tab, DrawingStyle { style: Some(style), in_the_drawing: false });
     write_style(tab)
 }
 
 pub fn set_settings(o: CivielOptions) {
-    change_settings(&settings(), o);
+    change_settings(&as_chosen(), o);
 }
 
 pub fn change_settings(before: &CivielOptions, mut after: CivielOptions) {

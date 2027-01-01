@@ -69,7 +69,7 @@ Each object goes on the most specific NLCS RI object, chosen in this order:
 
 An object whose system the source does not state goes on an `OVERIG` object, and its object data says "system not given". A manhole without a size is drawn as a 1.0 m circle and says "size not given".
 
-An example layer is `B-XX-RI-GWA_RIOOLLEIDING_BETON_600-G`.
+An example layer is `B-WE-RI-GWA_RIOOLLEIDING_BETON_600-G`.
 
 Manholes carry their name on the PUTNUMMER object, and every object carries its GWSW attributes as XDATA. Not every municipality publishes its network.
 

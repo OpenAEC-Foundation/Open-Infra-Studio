@@ -710,7 +710,7 @@ fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>)
         return layers;
     }
     match e {
-        EntityType::Insert(symbol) if nlcs::is_bgt_block(&symbol.block_name) => {
+        EntityType::Insert(symbol) if nlcs::is_official_symbol(&symbol.block_name) => {
             shown_layers(e, windows, None, 0, &mut layers);
             layers.into_iter().map(|layer| format!("{layer}/{}", symbol.block_name)).collect()
         }
@@ -1824,8 +1824,11 @@ fn starts_a_syllable(word: &[char], at: usize) -> bool {
 
 fn legend_key(name: &str) -> LegendKey {
     if let Some(block) = symbol_in(name) {
-        let (.., parts) = legend_key(drawn_on(name));
-        return (nlcs::BGT_SYMBOLS.into(), nlcs::bgt_symbol_label(block).unwrap_or_else(|| block.to_owned()).to_uppercase(), parts);
+        let (group, object, parts) = legend_key(drawn_on(name));
+        return match nlcs::bgt_symbol_label(block) {
+            Some(label) => (nlcs::BGT_SYMBOLS.into(), label.to_uppercase(), parts),
+            None => (group, object, parts),
+        };
     }
     let name = name.to_uppercase();
     if let Ok(p) = nlcs::parse_layer(&name) {

@@ -393,7 +393,7 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
         }
         EntityType::RasterImage(_) => Err("kaartbeeld (raster)"),
         EntityType::Hatch(_) => Err("arcering"),
-        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() || crate::basisdata::is_bgt_symbol(&i.block_name) => Ok(Geo::point(p(&i.insert_point))),
+        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() || crate::basisdata::is_imported_symbol(&i.block_name) => Ok(Geo::point(p(&i.insert_point))),
         EntityType::Insert(_) => Err("blokverwijzing"),
         EntityType::Viewport(_) => Err("viewport"),
         EntityType::Dimension(_) => Err("maatvoering"),
@@ -1050,15 +1050,21 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let inner_r = if t > 0.0 { real(d / 2.0) } else { "$".into() };
                 self.step.add("IFCSWEPTDISKSOLID", &format!("{line},{},{inner_r},$,$", real(d / 2.0 + t)))?
             }
-            (_, EntityType::Circle(c)) => {
+            (_, EntityType::Circle(_) | EntityType::Insert(_)) => {
                 let top = num("maaiveld").or_else(|| num("maaiveldhoogte"));
                 let bottom = num("bob_laagst").or_else(|| top.zip(num("hoogte_put")).map(|(t, h)| t - h / 1000.0));
                 let (Some(top), Some(bottom)) = (top, bottom) else { return Ok(None) };
                 if top <= bottom || unstated(&e.common().layer, data).size {
                     return Ok(None);
                 }
-                let at = self.fr.p(c.center.x, c.center.y, 0.0);
-                let r = num("breedte_put").filter(|w| *w > 100.0).map(|w| w / 2000.0).unwrap_or(c.radius / self.fr.f);
+                let stated = gwsw::manhole_size(num("breedte_put"), num("lengte_put"), get(data, "vorm_put")).map(|[width, _]| width / 2000.0);
+                let (centre, drawn) = match e {
+                    EntityType::Circle(c) => (c.center, Some(c.radius / self.fr.f)),
+                    EntityType::Insert(i) => (i.insert_point, None),
+                    _ => return Ok(None),
+                };
+                let Some(r) = stated.or(drawn) else { return Ok(None) };
+                let at = self.fr.p(centre.x, centre.y, 0.0);
                 let o = self.step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(at[0]), coord(at[1]), coord(bottom)))?;
                 let place = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{o},$,$"))?;
                 let profile = self.step.add("IFCCIRCLEPROFILEDEF", &format!(".AREA.,$,$,{}", real(r)))?;
