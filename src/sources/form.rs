@@ -1177,7 +1177,14 @@ impl Meaning {
     }
 
     pub fn fields_read(&self) -> BTreeSet<String> {
-        let mut fields: BTreeSet<String> = self.version.iter().chain(self.keep.iter().flatten()).cloned().collect();
+        let mut fields = self.fields_mapped();
+        fields.extend(self.keep.iter().flatten().cloned());
+        fields.remove(OWN_ID);
+        fields
+    }
+
+    pub fn fields_mapped(&self) -> BTreeSet<String> {
+        let mut fields: BTreeSet<String> = self.version.iter().cloned().collect();
         fields.extend(self.fields_by_part().into_values().flatten().filter(|field| self.series_behind(field).is_none()));
         fields.remove(OWN_ID);
         fields

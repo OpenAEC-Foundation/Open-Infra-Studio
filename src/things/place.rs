@@ -549,6 +549,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
     let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind)?;
     let id = Uuid::new_v4();
     let mut r = record_of(kind, thing, origin);
+    r.leave_out_columns_that_do_not_fit(id, kind)?;
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
     layers.entry(built.layer.name.clone()).or_insert(built.layer);
     let body = thing.body.as_ref().map(|body| body.placed(&to, setting.unit_factor)).transpose()?;
@@ -783,6 +784,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         refused.truncate(50);
         report["refusals"] = Json::Array(refused);
         report["unknown"] = json!(unknowns(&things));
+        report["columns_left_out"] = json!(columns_left_out(things.iter().map(|t| &t.record)));
         report["absent_fields"] = json!(outcome.absent_fields);
         if let Some(note) = request.form.reading_note() {
             report["reading"] = json!(note);
@@ -1292,10 +1294,21 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
     distinct(report["kinds_said"].as_array().into_iter().flatten().filter_map(Json::as_str))
 }
 
+pub(crate) fn columns_left_out<'a>(records: impl Iterator<Item = &'a Record>) -> Option<String> {
+    let mut objects: BTreeMap<&String, usize> = BTreeMap::new();
+    for (name, _) in records.flat_map(Record::columns_left_out) {
+        *objects.entry(name).or_default() += 1;
+    }
+    let named: Vec<String> = objects.iter().map(|(name, count)| format!("«{name}» ({count})")).collect();
+    (!named.is_empty()).then(|| format!("{}: {}.",
+        tr("Te veel tekst om bij het object te bewaren, dus deze kolommen zijn leeg gelaten (tussen haakjes bij hoeveel objecten)", "Too much text to keep with the object, so these columns were left empty (in brackets for how many objects)"),
+        meaning::some_of(&named, named.len())))
+}
+
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     let notes = |key: &'static str| layers().flat_map(move |l| l[key].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
+    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square", "columns_left_out"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {

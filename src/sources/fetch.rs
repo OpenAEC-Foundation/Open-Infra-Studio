@@ -843,6 +843,7 @@ pub struct Server<'a> {
     together: Option<&'a Together>,
     kept: Option<&'a Kept>,
     read_by_name: BTreeSet<String>,
+    mapped: BTreeSet<String>,
     caller: http::Caller,
     cancelled: &'a dyn Fn() -> bool,
     progress: Option<&'a dyn Fn(String)>,
@@ -883,13 +884,16 @@ impl<'a> Server<'a> {
     }
 
     fn asking_through(caller: http::Caller, form: &'a Form, layer: &'a Layer, cancelled: &'a dyn Fn() -> bool) -> Server<'a> {
+        let meaning = form.meaning(&layer.name);
+        let filtered = || form.filter.iter().chain(&layer.filter).map(|f| f.field.clone());
         Server {
             form,
             layer,
             area: None,
             together: None,
             kept: None,
-            read_by_name: form.meaning(&layer.name).map(|m| m.fields_read()).into_iter().flatten().chain(form.filter.iter().chain(&layer.filter).map(|f| f.field.clone())).collect(),
+            read_by_name: meaning.map(|m| m.fields_read()).into_iter().flatten().chain(filtered()).collect(),
+            mapped: meaning.map(|m| m.fields_mapped()).into_iter().flatten().chain(filtered()).collect(),
             caller,
             cancelled,
             progress: None,
@@ -923,12 +927,12 @@ impl<'a> Server<'a> {
         kinds.first().map(|kind| kind.shape)
     }
 
-    pub(super) fn kept_columns(&self) -> Option<&[String]> {
-        self.form.personal.then(|| self.form.meaning(&self.layer.name).and_then(|m| m.keep.as_deref()).unwrap_or_default())
+    pub(super) fn repeats(&self) -> Option<Repeats<'_>> {
+        self.form.personal.then(|| Repeats { kept: self.form.meaning(&self.layer.name).and_then(|m| m.keep.as_deref()).unwrap_or_default(), mapped: &self.mapped })
     }
 
     pub fn flat(&self, properties: Map<String, Json>) -> Map<String, Json> {
-        flat_columns(properties, &self.read_by_name, self.kept_columns())
+        flat_columns(properties, &self.read_by_name, self.repeats())
     }
 
     pub fn cancelled(&self) -> bool {
@@ -1714,8 +1718,14 @@ fn box_in(area: &Area, to: &str, round: Option<f64>) -> Result<(Vec<[f64; 4]>, b
     Ok((boxes, approximate))
 }
 
-pub(super) fn append_property(out: &mut Map<String, Json>, name: String, value: Json, kept: Option<&[String]>) {
-    let Some(kept) = kept else {
+#[derive(Clone, Copy)]
+pub(super) struct Repeats<'a> {
+    kept: &'a [String],
+    mapped: &'a BTreeSet<String>,
+}
+
+pub(super) fn append_property(out: &mut Map<String, Json>, name: String, value: Json, repeats: Option<Repeats>) {
+    let Some(Repeats { kept, .. }) = repeats.filter(|repeats| !repeats.mapped.contains(&name)) else {
         out.insert(name, value);
         return;
     };
@@ -1749,28 +1759,28 @@ pub fn flat(properties: Map<String, Json>, read_by_name: &BTreeSet<String>) -> M
     flat_columns(properties, read_by_name, None)
 }
 
-fn flat_columns(properties: Map<String, Json>, read_by_name: &BTreeSet<String>, kept: Option<&[String]>) -> Map<String, Json> {
-    fn inside(name: &str, nested: Map<String, Json>, read_by_name: &BTreeSet<String>, kept: Option<&[String]>) -> Map<String, Json> {
-        flat_columns(nested.into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value)).collect(), read_by_name, kept)
+fn flat_columns(properties: Map<String, Json>, read_by_name: &BTreeSet<String>, repeats: Option<Repeats>) -> Map<String, Json> {
+    fn inside(name: &str, nested: Map<String, Json>, read_by_name: &BTreeSet<String>, repeats: Option<Repeats>) -> Map<String, Json> {
+        flat_columns(nested.into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value)).collect(), read_by_name, repeats)
     }
     let mut out = Map::new();
     for (name, value) in properties {
         match value {
             Json::Object(whole) if read_by_name.contains(&name) => {
-                out.extend(inside(&name, whole.clone(), read_by_name, kept).into_iter().filter(|(inner, _)| read_by_name.contains(inner)));
+                out.extend(inside(&name, whole.clone(), read_by_name, repeats).into_iter().filter(|(inner, _)| read_by_name.contains(inner)));
                 out.insert(name, Json::Object(whole));
             }
-            Json::Object(nested) if kept.is_none() && nested.contains_key("coordinates") => {}
+            Json::Object(nested) if repeats.is_none() && nested.contains_key("coordinates") => {}
             Json::Object(mut nested) => {
                 if nested.remove("coordinates").is_some() && nested.get("type").and_then(Json::as_str).and_then(super::gml::shape_named).is_some() {
                     nested.remove("type");
                 }
-                out.extend(inside(&name, nested, read_by_name, kept));
+                out.extend(inside(&name, nested, read_by_name, repeats));
             }
-            mut rows if kept.is_some() && records(&rows) && !read_by_name.contains(&name) => {
+            mut rows if repeats.is_some() && records(&rows) && !read_by_name.contains(&name) => {
                 for row in rows.as_array_mut().into_iter().flatten().filter_map(Json::as_object_mut) {
-                    for (field, value) in inside(&name, std::mem::take(row), read_by_name, kept) {
-                        append_property(&mut out, field, value, kept);
+                    for (field, value) in inside(&name, std::mem::take(row), read_by_name, repeats) {
+                        append_property(&mut out, field, value, repeats);
                     }
                 }
             }

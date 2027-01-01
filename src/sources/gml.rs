@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value as Json};
 use crate::gis::crs::XY;
 use crate::gis::gml_curve::{self, CurveError};
 use crate::lang::tr;
+use crate::sources::fetch::{append_property, Repeats};
 use crate::things::kinds::Shape;
 
 pub struct Page {
@@ -263,27 +264,25 @@ fn joined(mut parts: Vec<Json>) -> Json {
     json!({"type": if area { "MultiPolygon" } else { "MultiLineString" }, "coordinates": coordinates})
 }
 
-fn flatten(node: Node, at: String, into: &mut Map<String, Json>, shapes: &[Node], kept: Option<&[String]>) {
-    use super::fetch::append_property;
-
+fn flatten(node: Node, at: String, into: &mut Map<String, Json>, shapes: &[Node], repeats: Option<Repeats>) {
     let xsi = "http://www.w3.org/2001/XMLSchema-instance";
     let nil = node.attribute((xsi, "nil")) == Some("true");
-    if nil && kept.is_none() { into.insert(at.clone(), Json::Null); }
+    if nil && repeats.is_none() { into.insert(at.clone(), Json::Null); }
     for attribute in node.attributes() {
         let name = attribute.name();
         if attribute.namespace() != Some(xsi) && name != "id" && name != "fid" {
-            append_property(into, format!("{at}@{name}"), Json::String(attribute.value().to_owned()), kept);
+            append_property(into, format!("{at}@{name}"), Json::String(attribute.value().to_owned()), repeats);
         }
     }
-    let mut elements = node.children().filter(|c| c.is_element() && (kept.is_some() || !shapes.contains(c))).peekable();
+    let mut elements = node.children().filter(|c| c.is_element() && (repeats.is_some() || !shapes.contains(c))).peekable();
     if elements.peek().is_none() {
         let value = text(node).trim().to_owned();
         if !value.is_empty() || !into.contains_key(&at) {
-            append_property(into, at, if value.is_empty() && nil { Json::Null } else { Json::String(value) }, kept);
+            append_property(into, at, if value.is_empty() && nil { Json::Null } else { Json::String(value) }, repeats);
         }
     } else {
-        for child in elements.filter(|c| kept.is_none() || !is_geometry(*c)) {
-            flatten(child, format!("{at}.{}", child.tag_name().name()), into, shapes, kept);
+        for child in elements.filter(|c| repeats.is_none() || !is_geometry(*c)) {
+            flatten(child, format!("{at}.{}", child.tag_name().name()), into, shapes, repeats);
         }
     }
 }
@@ -298,7 +297,7 @@ pub fn shape_named(name: &str) -> Option<Shape> {
     }
 }
 
-fn feature(node: Node, reader: &Reader, wanted: Option<Shape>, kept: Option<&[String]>) -> Json {
+fn feature(node: Node, reader: &Reader, wanted: Option<Shape>, repeats: Option<Repeats>) -> Json {
     let id = node.attributes().find(|a| a.name() == "id" && a.namespace().is_some_and(|ns| GML.contains(&ns))).or_else(|| node.attributes().find(|a| a.name() == "fid")).map(|a| a.value().to_owned());
     let mut properties = Map::new();
     let mut shapes = Vec::new();
@@ -316,17 +315,17 @@ fn feature(node: Node, reader: &Reader, wanted: Option<Shape>, kept: Option<&[St
         let name = property.tag_name().name().to_owned();
         if bounds_or_name(property) {
             if name != "boundedBy" {
-                super::fetch::append_property(&mut properties, format!("gml_{name}"), Json::String(text(property).trim().to_owned()), kept);
+                append_property(&mut properties, format!("gml_{name}"), Json::String(text(property).trim().to_owned()), repeats);
             }
             continue;
         }
-        if kept.is_none() {
+        if repeats.is_none() {
             let mut within = Vec::new();
             found(property, &[], &mut within);
             let holds_the_shape = within.iter().any(|f| parts.contains(&f.shape));
             if !within.is_empty() && (!holds_the_shape || property.children().any(is_geometry)) { continue; }
         }
-        flatten(property, name, &mut properties, &parts, kept);
+        flatten(property, name, &mut properties, &parts, repeats);
     }
     let others = shapes.len() - parts.len();
     if others > 0 {
@@ -347,7 +346,7 @@ pub fn read(text: &str, metres: &dyn Fn() -> Result<bool, String>, wanted: Optio
     read_columns(text, metres, wanted, None)
 }
 
-pub(super) fn read_columns(text: &str, metres: &dyn Fn() -> Result<bool, String>, wanted: Option<Shape>, kept: Option<&[String]>) -> Result<Page, String> {
+pub(super) fn read_columns(text: &str, metres: &dyn Fn() -> Result<bool, String>, wanted: Option<Shape>, repeats: Option<Repeats>) -> Result<Page, String> {
     let doc = crate::xmldoc::parse(text, false).map_err(|e| format!("GML: {e}"))?;
     let root = doc.root_element();
     if root.tag_name().name().contains("Exception") {
@@ -372,7 +371,7 @@ pub(super) fn read_columns(text: &str, metres: &dyn Fn() -> Result<bool, String>
     let mixed = members.iter().any(|m| m.tag_name().name() != members[0].tag_name().name());
     Ok(Page {
         features: members.into_iter().map(|m| {
-            let mut read = feature(m, &reader, wanted, kept);
+            let mut read = feature(m, &reader, wanted, repeats);
             if mixed {
                 read["properties"][TYPE] = Json::String(m.tag_name().name().to_owned());
             }
