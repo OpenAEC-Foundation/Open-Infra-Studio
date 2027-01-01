@@ -125,6 +125,7 @@ struct Reading<'a> {
     left: AtomicU64,
     requests_left: usize,
     omissions: Omissions,
+    nowhere: super::file::Nowhere,
     nodes: usize,
     faces: usize,
     values: usize,
@@ -132,7 +133,16 @@ struct Reading<'a> {
 
 impl<'a> Reading<'a> {
     fn new(server: &'a Server<'a>) -> Self {
-        Self { server, left: AtomicU64::new(MAX_BYTES), requests_left: MAX_REQUESTS, omissions: Omissions::default(), nodes: 0, faces: 0, values: 0 }
+        Self {
+            server,
+            left: AtomicU64::new(MAX_BYTES),
+            requests_left: MAX_REQUESTS,
+            omissions: Omissions::default(),
+            nowhere: super::file::Nowhere::default(),
+            nodes: 0,
+            faces: 0,
+            values: 0,
+        }
     }
 
     fn count(&self) -> String {
@@ -694,6 +704,7 @@ type Bounds = [f64; 4];
 struct Selection {
     area: Bounds,
     global: bool,
+    margin: f64,
     objects: BTreeMap<String, Object>,
     wanted: HashSet<u64>,
     meshes: Vec<Mesh>,
@@ -767,6 +778,7 @@ impl Selection {
                 fragments.push(Fragment { row, id, triangles, touches });
             }
         }
+        reading.nowhere.unread(bad as u64);
         reading.omissions.add(tr("Objecten met ongeldige of overlappende vlakken overgeslagen", "Objects with invalid or overlapping faces skipped"), bad);
         reading.omissions.add(tr("Driehoeken zonder object overgeslagen", "Triangles without an object skipped"), unused + faces - end);
         if !fragments.is_empty() {
@@ -860,11 +872,13 @@ impl Selection {
             }
         }
         let [w, s, e, n] = self.area;
+        let margin = self.margin;
         Ok(changed
             .into_iter()
             .map(|key| &self.objects[&key])
             .filter(|object| object.touches)
             .filter_map(|object| object.bounds)
+            .map(|[a, b, c, d]| [a - margin, b - margin, c + margin, d + margin])
             .filter(|b| b[0] < w || b[1] < s || b[2] > e || b[3] > n)
             .collect())
     }
@@ -1079,7 +1093,9 @@ impl Scene<'_> {
     }
 
     fn read(&mut self, area: [f64; 4], room: u64) -> Result<Part> {
-        let mut selection = Selection { area, global: crs::is_geographic(self.crs()), objects: BTreeMap::new(), wanted: HashSet::new(), meshes: Vec::new() };
+        let global = crs::is_geographic(self.crs());
+        let margin = if global { 0.0 } else { 0.01 / crs::metres_per_unit(self.crs()).ok_or_else(|| invalid("spatialReference"))? };
+        let mut selection = Selection { area, global, margin, objects: BTreeMap::new(), wanted: HashSet::new(), meshes: Vec::new() };
         for layer in &self.layers {
             self.reading.server.tell(layer.heights.model.clone());
             selection.traverse(layer, &mut self.reading)?;
@@ -1159,6 +1175,7 @@ impl Session for Scene<'_> {
                     .find(|code| crs::known_frame(code).zip(crs::known_frame(file)).is_some_and(|(a, b)| a != b))?;
                 Some(fetch::Note::HeightsDisagree { form, file: file.clone() })
             })
+            .chain(self.reading.nowhere.note())
             .chain(scene)
             .collect()
     }

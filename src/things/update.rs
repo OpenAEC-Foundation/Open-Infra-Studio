@@ -413,9 +413,15 @@ impl AreaText {
 
 fn open(form: &Form) -> Form {
     let mut open = form.clone();
-    open.filter.clear();
-    for l in &mut open.layers {
-        l.filter.clear();
+    let global = std::mem::take(&mut open.filter);
+    for layer in &mut open.layers {
+        let local = std::mem::take(&mut layer.filter);
+        if let Some(meaning) = layer.meaning.as_mut().or(open.meaning.as_mut()) {
+            for field in global.iter().chain(&local).map(|filter| &filter.field).filter(|field| !field.starts_with('@')) {
+                let kept = meaning.keep.get_or_insert_default();
+                if !kept.contains(field) { kept.push(field.clone()); }
+            }
+        }
     }
     open
 }
