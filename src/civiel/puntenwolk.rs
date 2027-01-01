@@ -229,12 +229,13 @@ impl Bron {
                     Some(site) => {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
-                        let height_unit = pointcloud::height_unit(path, site, &crs);
+                        let height_unit = pointcloud::height_unit(path, Some(site), &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() })
                     }
                     None => {
                         let (crs, crs_from) = crate::gis::rasterbestand::declared_point_crs(path, None, "").ok().flatten().unwrap_or_default();
-                        Ok(Bron { invoer: invoer.clone(), crs, crs_from, site: None, f: ctx.f, to_site: None, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() })
+                        let height_unit = pointcloud::height_unit(path, None, &crs);
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from, site: None, f: ctx.f, to_site: None, from_site: OnceCell::new(), height_unit, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() })
                     }
                 }
             }
@@ -245,8 +246,11 @@ impl Bron {
         self.copc
     }
 
+    fn drawing_units_per_unit_without_a_site(&self) -> f64 { crs::plane_unit_in_metres(&self.crs) * self.f }
+
     fn placing(&self) -> impl Fn([f64; 3]) -> Option<P3> + '_ {
         let place = self.site.as_ref().map(|site| site.placing(self.f));
+        let size = self.drawing_units_per_unit_without_a_site();
         move |s| {
             let q = match &self.to_site {
                 Some(t) => t.apply([s[0], s[1]]).ok()?,
@@ -254,7 +258,7 @@ impl Bron {
             };
             let d = match &place {
                 Some(place) => place(q),
-                None => [q[0] * self.f, q[1] * self.f],
+                None => [q[0] * size, q[1] * size],
             };
             Some([d[0], d[1], s[2] * self.f])
         }
@@ -262,7 +266,8 @@ impl Bron {
 
     fn source_bbox(&self, r: [f64; 4]) -> Result<[f64; 4], String> {
         let Some(site) = &self.site else {
-            return Ok([r[0] / self.f - 1.0, r[1] / self.f - 1.0, r[2] / self.f + 1.0, r[3] / self.f + 1.0]);
+            let size = self.drawing_units_per_unit_without_a_site();
+            return Ok([r[0] / size - 1.0, r[1] / size - 1.0, r[2] / size + 1.0, r[3] / size + 1.0]);
         };
         let a = site.from_drawing([r[0], r[1]], self.f);
         let b = site.from_drawing([r[2], r[3]], self.f);
@@ -279,7 +284,10 @@ impl Bron {
     }
 
     fn in_source(&self, ring: &[XY]) -> Result<Vec<XY>, String> {
-        let Some(site) = &self.site else { return Ok(ring.iter().map(|p| p.map(|v| v / self.f)).collect()) };
+        let Some(site) = &self.site else {
+            let size = self.drawing_units_per_unit_without_a_site();
+            return Ok(ring.iter().map(|p| p.map(|v| v / size)).collect());
+        };
         let to = self.from_site(site)?;
         ring.iter().map(|p| site.from_drawing(*p, self.f)).map(|p| to.map_or(Ok(p), |to| to.apply(p))).collect()
     }
@@ -385,7 +393,14 @@ impl Bron {
             Some(site) => crs::Placement::current().position_of_a_file(self.crs_from != "project", &self.crs, &site.crs),
             None if !self.crs.is_empty() => {
                 let name = crs::known(&self.crs).map_or_else(|| self.crs.clone(), |info| format!("{} · {}", info.code, info.name));
-                crs::Position::said(trf!("{name} zonder omzetting.", "{name} without conversion."))
+                crs::Position::said(if crs::plane_unit_in_metres(&self.crs) == 1.0 {
+                    trf!("{name} zonder omzetting.", "{name} without conversion.")
+                } else {
+                    trf!(
+                        "{name}, alleen de eenheid is omgerekend. Stel voor de juiste plek op de kaart eerst de projectlocatie in.",
+                        "{name}, only the unit was converted. For the right place on the map, set the project location first."
+                    )
+                })
             }
             None => crs::Position::said(tr("Tekeningcoördinaten. Het stelsel van het bestand is niet bekend.", "Drawing coordinates. The file's coordinate system is unknown.").into()),
         }
@@ -826,6 +841,10 @@ impl Samples {
             api::note("watercorrectie_m", water.adjustment);
             let levels = if high - low < 0.001 { fmt(low) } else { format!("{} {} {}", fmt(low), tr("tot", "to"), fmt(high)) };
             cut.push_str(&trf!(" Water per oppervlak getekend, grootste watervlak op {levels} m. Grootste aanpassing aan een waterpunt: {} m.", " Water drawn as separate surfaces, largest at {levels} m. Largest water point adjustment: {} m.", fmt(water.adjustment)));
+        }
+        if let Some((off, [x, y])) = water.off_level {
+            let place = format!("{x:.1},{y:.1}");
+            cut.push_str(&trf!(" Bij {place} ligt het getekende waterpeil {} m naast de metingen daar.", " Near {place} the drawn water level is {} m off the measurements there.", fmt(off)));
         }
         if matches!(v.invoer, Invoer::Ahn(_)) {
             tin.reference = super::heights::HeightReference::nap();

@@ -352,7 +352,7 @@ impl Preview<'_> {
             .unwrap_or_else(|| if project.is_empty() { tr("Tekeningcoördinaten", "Drawing coordinates").into() } else { format!("{} ({project})", tr("Projectstelsel", "Project system")) });
         if !project.is_empty() && code.as_deref().is_some_and(|c| c != project) { placement.push_str(&format!(" → {project}")); }
         if project.is_empty() && code.is_some() {
-            placement.push_str(tr(" · zonder omzetting", " · no conversion"));
+            placement.push_str(if code.as_deref().is_some_and(|c| crs::plane_unit_in_metres(c) != 1.0) { tr(" · alleen de eenheid omgerekend. Stel voor de juiste plek op de kaart eerst de projectlocatie in", " · only the unit converted. For the right place on the map, set the project location first") } else { tr(" · zonder omzetting", " · no conversion") });
         }
         let mut info = Values::from([("system".into(), Value::Text(placement))]);
         if form.file && request.crs.is_empty() {
@@ -420,7 +420,7 @@ struct Request {
     v: TinVraag,
     picked: Option<Handle>,
     crs: String,
-    modified: Option<(std::time::SystemTime, u64)>,
+    modified: Option<[Option<(std::time::SystemTime, u64)>; 2]>,
 }
 
 impl Request {
@@ -431,10 +431,12 @@ impl Request {
         self.picked == next.picked && self.modified == next.modified && self.crs == next.crs && v == next.v
     }
 
-    fn stamp(invoer: &Invoer) -> Option<(std::time::SystemTime, u64)> {
+    fn stamp(invoer: &Invoer) -> Option<[Option<(std::time::SystemTime, u64)>; 2]> {
         let Invoer::Bestand(path) = invoer else { return None };
-        let metadata = path.metadata().ok()?;
-        Some((metadata.modified().ok()?, metadata.len()))
+        Some([path.clone(), rasterbestand::system_file(path)].map(|file| {
+            let metadata = file.metadata().ok()?;
+            Some((metadata.modified().ok()?, metadata.len()))
+        }))
     }
 }
 
